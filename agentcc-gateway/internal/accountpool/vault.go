@@ -846,6 +846,41 @@ func (s *FileStore) PutPending(entry StoredPendingOAuth) error {
 	return nil
 }
 
+// UpdatePendingIfExists atomically updates an existing pending OAuth state
+// without resurrecting states that were deleted or consumed.
+func (s *FileStore) UpdatePendingIfExists(entry StoredPendingOAuth) (bool, error) {
+	if entry.State == "" {
+		return false, ErrInvalidInput
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev, exists := s.pendingOAuth[entry.State]
+	if !exists {
+		return false, nil
+	}
+	s.pendingOAuth[entry.State] = entry
+	if err := s.persistLocked(); err != nil {
+		s.pendingOAuth[entry.State] = prev
+		return false, err
+	}
+	return true, nil
+}
+
+// PeekPendingOwned verifies workspace & owner identity and returns the pending
+// OAuth entry without deleting it (used for RFC 8628 device-code polling).
+func (s *FileStore) PeekPendingOwned(state, workspaceID, ownerUserID string, _ time.Time) (StoredPendingOAuth, bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	entry, ok := s.pendingOAuth[state]
+	if !ok {
+		return StoredPendingOAuth{}, false, nil
+	}
+	if entry.WorkspaceID != workspaceID || (entry.OwnerUserID != "" && entry.OwnerUserID != ownerUserID) {
+		return StoredPendingOAuth{}, false, ErrForbidden
+	}
+	return entry, true, nil
+}
+
 // ConsumePendingOwned verifies workspace & owner identity, deletes state single-use, and persists.
 func (s *FileStore) ConsumePendingOwned(state, workspaceID, ownerUserID string, now time.Time) (StoredPendingOAuth, bool, error) {
 	s.mu.Lock()

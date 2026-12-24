@@ -14,7 +14,7 @@ const FloatingLabel = styled("label")(({ theme, error }) => ({
   position: "absolute",
   left: theme.spacing(1.75),
   top: -8,
-  fontSize: "12px",
+  fontSize: "11px",
   fontWeight: theme.typography.fontWeightMedium,
   color: error ? theme.palette.error.main : theme.palette.text.disabled,
   padding: `0 ${theme.spacing(1)}`,
@@ -212,7 +212,7 @@ const ChipsInput = forwardRef(
                 deleteIcon={
                   fixedVales.includes(item) ? null : (
                     <SvgColor
-                      sx={{ height: 12, width: 12, bgcolor: "primary.main" }}
+                      sx={{ height: 11, width: 11, bgcolor: "primary.main" }}
                       src="/assets/icons/ic_close.svg"
                     />
                   )

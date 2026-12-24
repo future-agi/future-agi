@@ -532,3 +532,141 @@ def test_public_automation_rules_list_detail_enable_disable_with_persisted_rule(
         f"/tracer/public/v1/projects/{project_b.id}/automation-rules/{rule.id}/"
     )
     assert cross_resp.status_code == status.HTTP_404_NOT_FOUND
+
+
+@pytest.mark.parametrize("window_on", ["created_at", "updated_at"])
+def test_public_scores_list_returns_own_scores_only(window_on):
+    """The public scores list answers 200 in both window modes and leaves out a
+    score provenanced through another organization's queue item."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
+    from model_hub.models.score import Score
+
+    org_a, ws_a, user_a, project_a = _make_tenant("sc-a")
+    org_b, ws_b, _user_b, project_b = _make_tenant("sc-b")
+    label = AnnotationsLabels.no_workspace_objects.create(
+        organization=org_a,
+        workspace=ws_a,
+        project=project_a,
+        name="quality",
+        type="numeric",
+        settings={"min": 0, "max": 1, "step_size": 0.1, "display_type": "slider"},
+    )
+
+    def _score(value):
+        # Score.trace has no DB constraint (CH-resident traces).
+        return Score.no_workspace_objects.create(
+            source_type="trace",
+            trace_id=uuid.uuid4(),
+            label=label,
+            value={"value": value},
+            organization=org_a,
+            workspace=ws_a,
+            tracer_project_id=project_a.id,
+        )
+
+    own = _score(0.7)
+    foreign = _score(0.2)
+    foreign_queue = AnnotationQueue.no_workspace_objects.create(
+        name="sc-foreign-queue",
+        organization=org_b,
+        workspace=ws_b,
+        project=project_b,
+    )
+    foreign_item = QueueItem.no_workspace_objects.create(
+        queue=foreign_queue,
+        source_type="trace",
+        trace_id=uuid.uuid4(),
+        organization=org_b,
+        workspace=ws_b,
+        project=project_b,
+    )
+    Score.all_objects.filter(pk=foreign.pk).update(queue_item=foreign_item)
+
+    read_key, read_secret = _mint_api_key(
+        org_a, user_a, scope="observe:read", workspace=ws_a
+    )
+    client = _api_key_client(read_key, read_secret)
+    now = timezone.now()
+    fmt = "%Y-%m-%dT%H:%M:%SZ"
+    resp = client.get(
+        f"/tracer/public/v1/projects/{project_a.id}/scores/",
+        {
+            "from": (now - timedelta(hours=1)).strftime(fmt),
+            "to": (now + timedelta(hours=1)).strftime(fmt),
+            "window_on": window_on,
+        },
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    body = resp.json()
+    assert [row["id"] for row in body["data"]] == [str(own.id)]
+    assert body["data"][0]["value"] == 0.7
+    assert body["data"][0]["deleted"] is False
+    assert body["has_more"] is False
+
+
+def test_public_trace_tags_answers_400_for_a_name_saved_tags_refuse(settings):
+    settings.FI_SAVED_TAGS_ENABLED = True
+    org, ws, user, project = _make_tenant("tag-name")
+    client = _api_key_client(*_mint_api_key(org, user, scope="full", workspace=ws))
+    trace = Trace.no_workspace_objects.create(project=project, name="tagged")
+
+    resp = client.post(
+        f"/tracer/public/v1/projects/{project.id}/traces/tags/",
+        {"trace_ids": [str(trace.id)], "add": ["x" * 101]},
+        format="json",
+    )
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+    assert "at most 100 characters" in resp.content.decode()
+    trace.refresh_from_db()
+    assert not trace.tags
+
+
+def test_public_export_error_says_what_to_change_when_a_limit_stopped_it():
+    from tracer.models.bulk_export import BulkExportJob
+    from tracer.services.bulk_export import EXPORT_TIMED_OUT_MESSAGE
+    from tracer.views.public_query import EXPORT_FAILED_MESSAGE
+
+    org, ws, user, project = _make_tenant("export-error")
+    client = _api_key_client(
+        *_mint_api_key(org, user, scope="observe:read", workspace=ws)
+    )
+
+    def error_shown_for(stored):
+        job = BulkExportJob.objects.create(
+            project=project,
+            created_by=user,
+            row_type="traces",
+            status="failed",
+            error=stored,
+        )
+        resp = client.get(f"/tracer/public/v1/projects/{project.id}/exports/{job.id}/")
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        return resp.json()["error"]
+
+    assert error_shown_for(EXPORT_TIMED_OUT_MESSAGE) == EXPORT_TIMED_OUT_MESSAGE
+    # Any other stored text stays private.
+    assert error_shown_for("bucket acme-private refused") == EXPORT_FAILED_MESSAGE
+
+
+def test_public_list_that_runs_out_of_time_suggests_a_shorter_range(monkeypatch):
+    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+    from tracer.views import public_query
+
+    def out_of_time(*_args, **_kwargs):
+        raise ReadDeadlineExceeded("deadline")
+
+    monkeypatch.setattr(public_query, "list_resource", out_of_time)
+    org, ws, user, project = _make_tenant("slow-read")
+    client = _api_key_client(
+        *_mint_api_key(org, user, scope="observe:read", workspace=ws)
+    )
+
+    resp = client.get(f"/tracer/public/v1/projects/{project.id}/runs/")
+
+    assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, resp.content
+    assert public_query.READ_TOO_LONG_MESSAGE in resp.content.decode()

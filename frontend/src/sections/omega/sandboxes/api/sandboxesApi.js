@@ -7,6 +7,7 @@ import {
   omegaFetch as sharedOmegaFetch,
   omegaJson as sharedOmegaJson,
   openOmegaStream as sharedOpenOmegaStream,
+  requireList,
 } from "src/sections/omega/shared";
 import {
   isCustomerSafe,
@@ -21,6 +22,7 @@ import {
 
 import { sandboxMessageFacts } from "../lib/offStateCopy";
 import { isSandboxesOff, SANDBOXES_UNAVAILABLE } from "../lib/offerCopy";
+import { onlyHere } from "../lib/requestPlace";
 
 /**
  * Client for EE's customer-scoped sandboxes (`omega-workspace-sandboxes/v1`),
@@ -61,6 +63,8 @@ export const sandboxRoutes = {
   lifecycle: (id, verb) => `${ROOT}/${segment(id)}/${verb}`,
   exec: (id) => `${ROOT}/${segment(id)}/exec`,
   code: (id) => `${ROOT}/${segment(id)}/code`,
+  codeRestart: (id) =>
+    `${ROOT}/${segment(id)}/code/contexts/default/restart`,
   cancel: (id, execId) =>
     `${ROOT}/${segment(id)}/exec/${segment(execId)}/cancel`,
   files: (id) => `${ROOT}/${segment(id)}/files`,
@@ -608,6 +612,7 @@ export function createSandboxesApi({
       data = await omegaJson(path, {
         ...options,
         onSend() {
+          options.onSend?.();
           sent += 1;
           candidate = null;
         },
@@ -899,7 +904,10 @@ function attachAuthProxyMeta(body) {
       observe(
         "create",
         sandboxRoutes.list(),
-        postOptions(sanitizeCreateInput(input), idempotencyKey),
+        {
+          ...postOptions(sanitizeCreateInput(input), idempotencyKey),
+          onSend: onlyHere(),
+        },
       ).then((body) =>
         normalizeSandboxRecord(body.sandbox || body, prototypeBuild),
       ),
@@ -973,8 +981,9 @@ function attachAuthProxyMeta(body) {
      * Run Python code in the sandbox code interpreter (`POST /workspace/sandboxes/:id/code`).
      * EE streams Server-Sent Events (`started`, `stdout`, `stderr`, `result`, `error`, `end`)
      * on success and returns a JSON refusal before opening the stream when unavailable.
+     * `onEvent(name, payload)` hears each event as it comes; the answer holds them all.
      */
-    runCode: (id, input, { signal } = {}) =>
+    runCode: (id, input, { signal, onEvent, onAlive } = {}) =>
       new Promise((resolve, reject) => {
         let stdout = "";
         let stderr = "";
@@ -987,6 +996,7 @@ function attachAuthProxyMeta(body) {
           json: input,
           resumable: false,
           signal,
+          onAlive,
           ...(omegaFetch !== sharedOmegaFetch ? { omegaFetch } : {}),
           onEvent: (event) => {
             const payload =
@@ -995,6 +1005,7 @@ function attachAuthProxyMeta(body) {
                 : event?.data && typeof event.data === "object"
                   ? event.data
                   : {};
+            onEvent?.(event?.event, payload);
             if (event?.event === "started") {
               startedInfo = payload;
             } else if (event?.event === "stdout") {
@@ -1014,7 +1025,9 @@ function attachAuthProxyMeta(body) {
         });
         Promise.resolve(handle?.done)
           .then((doneResult) => {
-            if (doneResult && doneResult.ok === false) {
+            // Once the sandbox has said how it ended, a connection that breaks
+            // after that changes nothing.
+            if (doneResult?.ok === false && endInfo === null) {
               reject(new OmegaError(doneResult));
               return;
             }
@@ -1070,6 +1083,8 @@ function attachAuthProxyMeta(body) {
           })
           .catch(reject);
       }),
+    /** Stop the sandbox's kept Python and start it anew: its variables are cleared. */
+    restartCode: (id) => post(sandboxRoutes.codeRestart(id), {}),
     networkPolicy: (id, { signal } = {}) =>
       omegaJson(sandboxRoutes.networkPolicy(id), signal ? { signal } : {}).then(
         (b) => b.policy,
@@ -1189,7 +1204,9 @@ function attachAuthProxyMeta(body) {
         (body) => body.folder,
       ),
     snapshots: (id) =>
-      omegaJson(sandboxRoutes.snapshots(id)).then((body) => body.snapshots),
+      omegaJson(sandboxRoutes.snapshots(id)).then((body) =>
+        requireList(body, "snapshots"),
+      ),
     snapshot: (id, { idempotencyKey } = {}) =>
       post(sandboxRoutes.snapshots(id), undefined, idempotencyKey).then(
         (body) => body.snapshot,
@@ -1208,7 +1225,11 @@ function attachAuthProxyMeta(body) {
       read("settings", sandboxRoutes.settings(), signal),
     /** Owners and admins only; EE answers 403 role_forbidden otherwise. */
     saveSettings: (input) =>
-      omegaJson(sandboxRoutes.settings(), { method: "PUT", json: input }),
+      omegaJson(sandboxRoutes.settings(), {
+        method: "PUT",
+        json: input,
+        onSend: onlyHere(),
+      }),
     /**
      * Container templates come from the workspace's environment profiles.
      * This workspace has none to start from, which is not an error to show,
@@ -1233,13 +1254,14 @@ function attachAuthProxyMeta(body) {
      * Run one command as an SSE stream. Never resumable: re-sending the POST
      * would run the command a second time.
      */
-    exec: (id, input, { onEvent, onState, signal } = {}) =>
+    exec: (id, input, { onEvent, onState, onAlive, signal } = {}) =>
       openOmegaStream(sandboxRoutes.exec(id), {
         method: "POST",
         json: input,
         resumable: false,
         onEvent,
         onState,
+        onAlive,
         signal,
         ...(omegaFetch !== sharedOmegaFetch ? { omegaFetch } : {}),
       }),

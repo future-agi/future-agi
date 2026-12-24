@@ -16,7 +16,7 @@ export function RlLoadError({ title, error = null, onRetry }) {
           variant="outlined"
           color="inherit"
           size="small"
-          startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+          startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
           onClick={onRetry}
         >
           {RL_COPY.retry}
@@ -82,7 +82,7 @@ export default function RlHelpDrawer({
             onClick={onClose}
             aria-label={RL_HELP_COPY.close}
           >
-            <Iconify icon="solar:close-linear" width={16} />
+            <Iconify icon="solar:close-linear" width={14} />
           </IconButton>
         </Stack>
         <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2.5, py: 2 }}>

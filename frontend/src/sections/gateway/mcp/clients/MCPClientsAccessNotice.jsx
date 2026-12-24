@@ -1,6 +1,7 @@
 import React from "react";
 import PropTypes from "prop-types";
-import Box from "@mui/material/Box";
+import Alert from "@mui/material/Alert";
+import AlertTitle from "@mui/material/AlertTitle";
 import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 
@@ -20,45 +21,50 @@ export function MCPClientsBlockedNotice({
   unreachable,
   refetchStatus,
 }) {
-  return (
-    <>
-      {clientStatusKnown && canEdit ? (
-        <Box
-          data-testid="mcp-clients-off-admin"
-          sx={{
-            maxWidth: 640,
-            minWidth: 0,
-            overflowWrap: "anywhere",
-          }}
-        >
-          <Typography>{CLIENTS_OFF_ADMIN_LINE}</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-            {CLIENTS_OFF_ADMIN_REMEDY}
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-            {CLIENTS_SETUP_DOCS}
-          </Typography>
-        </Box>
-      ) : (
-        <Typography>
-          {clientStatusKnown
-            ? CLIENTS_OFF_MEMBER_LINE
-            : fetchStatus === "fetching"
-              ? "Checking MCP client status."
-              : "MCP client status could not be checked."}
+  // Status errors and unreachable gateways already have a retry in the banner.
+  const retry =
+    !clientStatusKnown &&
+    !statusError &&
+    !unreachable &&
+    fetchStatus === "idle" &&
+    refetchStatus ? (
+      <Button
+        variant="outlined"
+        size="small"
+        color="inherit"
+        onClick={() => refetchStatus()}
+      >
+        Try again
+      </Button>
+    ) : undefined;
+  if (clientStatusKnown && canEdit) {
+    return (
+      <Alert
+        severity="info"
+        data-testid="mcp-clients-off-admin"
+        sx={{ minWidth: 0, overflowWrap: "anywhere" }}
+      >
+        <AlertTitle>{CLIENTS_OFF_ADMIN_LINE}</AlertTitle>
+        <Typography typography="s2">{CLIENTS_OFF_ADMIN_REMEDY}</Typography>
+        <Typography typography="s2" sx={{ mt: 0.5 }}>
+          {CLIENTS_SETUP_DOCS}
         </Typography>
-      )}
-      {/* Status errors and unreachable gateways already have a retry in the banner. */}
-      {!clientStatusKnown &&
-        !statusError &&
-        !unreachable &&
-        fetchStatus === "idle" &&
-        refetchStatus && (
-          <Button variant="outlined" onClick={() => refetchStatus()}>
-            Try again
-          </Button>
-        )}
-    </>
+      </Alert>
+    );
+  }
+  const failed = !clientStatusKnown && fetchStatus !== "fetching";
+  return (
+    <Alert
+      severity={failed ? "error" : "info"}
+      action={retry}
+      sx={{ minWidth: 0, overflowWrap: "anywhere" }}
+    >
+      {clientStatusKnown
+        ? CLIENTS_OFF_MEMBER_LINE
+        : fetchStatus === "fetching"
+          ? "Checking MCP client status."
+          : "MCP client status could not be checked."}
+    </Alert>
   );
 }
 

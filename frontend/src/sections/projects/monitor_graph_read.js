@@ -61,6 +61,13 @@ export function keepPreviousMonitorGraphData(previousData) {
   return previousData;
 }
 
+export function keepPreviousGraphDataForMonitor(monitorId) {
+  return (previousData, previousQuery) =>
+    monitorId != null && previousQuery?.queryKey?.[1] === monitorId
+      ? previousData
+      : undefined;
+}
+
 export function monitorGraphDisplayState({
   latestData,
   retainedData,

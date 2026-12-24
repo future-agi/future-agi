@@ -87,7 +87,7 @@ describe("BuilderActions", () => {
       useAgentPlaygroundStore.setState({
         currentAgent: { is_draft: false, version_id: "v1" },
       });
-      render(<BuilderActions width="300px" hasNodes={true} />);
+      render(<BuilderActions hasNodes={true} />);
       expect(screen.getByText("Run Agent Workflow")).toBeInTheDocument();
       expect(
         screen.getByTestId("step-concurrency-control"),
@@ -98,7 +98,7 @@ describe("BuilderActions", () => {
       useAgentPlaygroundStore.setState({
         currentAgent: { is_draft: true },
       });
-      render(<BuilderActions width="300px" hasNodes={true} />);
+      render(<BuilderActions hasNodes={true} />);
       const button = screen.getByText("Run Agent Workflow");
       expect(button.closest("button")).not.toBeDisabled();
       fireEvent.click(button);
@@ -110,7 +110,7 @@ describe("BuilderActions", () => {
       useAgentPlaygroundStore.setState({
         currentAgent: { is_draft: true },
       });
-      render(<BuilderActions width="300px" hasNodes={true} />);
+      render(<BuilderActions hasNodes={true} />);
       fireEvent.click(screen.getByText("Run Agent Workflow"));
       expect(mockRunWorkflow).not.toHaveBeenCalled();
     });
@@ -119,25 +119,25 @@ describe("BuilderActions", () => {
       useAgentPlaygroundStore.setState({
         currentAgent: { is_draft: false, version_id: "v1" },
       });
-      render(<BuilderActions width="300px" hasNodes={true} />);
+      render(<BuilderActions hasNodes={true} />);
       fireEvent.click(screen.getByText("Run Agent Workflow"));
       expect(mockRunWorkflow).toHaveBeenCalled();
     });
 
     it("hidden when hasNodes=false", () => {
-      render(<BuilderActions width="300px" hasNodes={false} />);
+      render(<BuilderActions hasNodes={false} />);
       expect(screen.queryByText("Run Agent Workflow")).not.toBeInTheDocument();
     });
 
     it("hidden when isLoadingTemplate=true", () => {
       useTemplateLoadingStore.setState({ isLoadingTemplate: true });
-      render(<BuilderActions width="300px" hasNodes={true} />);
+      render(<BuilderActions hasNodes={true} />);
       expect(screen.queryByText("Run Agent Workflow")).not.toBeInTheDocument();
     });
 
     it("hidden when isRunning=true", () => {
       useWorkflowRunStore.getState().setWorkflowState(WORKFLOW_STATE.RUNNING);
-      render(<BuilderActions width="300px" hasNodes={true} />);
+      render(<BuilderActions hasNodes={true} />);
       expect(screen.queryByText("Run Agent Workflow")).not.toBeInTheDocument();
     });
   });
@@ -145,13 +145,13 @@ describe("BuilderActions", () => {
   describe("Exit Workflow button", () => {
     it("renders when running", () => {
       useWorkflowRunStore.getState().setWorkflowState(WORKFLOW_STATE.RUNNING);
-      render(<BuilderActions width="300px" />);
+      render(<BuilderActions />);
       expect(screen.getByText("Exit Workflow")).toBeInTheDocument();
     });
 
     it("calls stopWorkflow on click", () => {
       useWorkflowRunStore.getState().setWorkflowState(WORKFLOW_STATE.RUNNING);
-      render(<BuilderActions width="300px" />);
+      render(<BuilderActions />);
       fireEvent.click(screen.getByText("Exit Workflow"));
       expect(mockStopWorkflow).toHaveBeenCalled();
     });
@@ -160,13 +160,13 @@ describe("BuilderActions", () => {
   describe("Stop (template) button", () => {
     it("renders when loading template", () => {
       useTemplateLoadingStore.setState({ isLoadingTemplate: true });
-      render(<BuilderActions width="300px" />);
+      render(<BuilderActions />);
       expect(screen.getByText("Stop")).toBeInTheDocument();
     });
 
     it("opens confirm dialog on click", () => {
       useTemplateLoadingStore.setState({ isLoadingTemplate: true });
-      render(<BuilderActions width="300px" />);
+      render(<BuilderActions />);
       fireEvent.click(screen.getByText("Stop"));
       expect(useTemplateLoadingStore.getState().showStopConfirmDialog).toBe(
         true,
@@ -177,13 +177,13 @@ describe("BuilderActions", () => {
   describe("Show/Hide Outcome button", () => {
     it("renders when hasRun", () => {
       useWorkflowRunStore.setState({ hasRun: true, showOutput: false });
-      render(<BuilderActions width="300px" hasNodes={true} />);
+      render(<BuilderActions hasNodes={true} />);
       expect(screen.getByText("Show Outcome")).toBeInTheDocument();
     });
 
     it("toggles text on click", () => {
       useWorkflowRunStore.setState({ hasRun: true, showOutput: false });
-      render(<BuilderActions width="300px" hasNodes={true} />);
+      render(<BuilderActions hasNodes={true} />);
       fireEvent.click(screen.getByText("Show Outcome"));
       // After click, showOutput is toggled in store
       expect(useWorkflowRunStore.getState().showOutput).toBe(true);

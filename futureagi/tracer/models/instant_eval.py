@@ -16,6 +16,9 @@ class InstantEvalRun(models.Model):
     ``cityHash64(row id)`` order, which is a uniform random sample that reads
     the same rows every time. ``hash_cursor`` is the largest hash read so far,
     so "Read 1,000 more" continues with the next rows in that order.
+
+    Canonical row-lock order across Instant eval and deletion paths:
+    ``InstantEvalRun -> EvalTask -> EvalLogger -> InstantEvalAnswer``.
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

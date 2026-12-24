@@ -16,6 +16,7 @@ from xml.etree import ElementTree
 import structlog
 from django.conf import settings
 from django.db import connection, models, transaction
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from accounts.authentication import generate_encrypted_message
@@ -336,7 +337,7 @@ def admit_attempt(
         with connection.cursor() as cursor:
             cursor.execute(
                 "SELECT pg_advisory_xact_lock(hashtext(%s))",
-                [f"saml_attempt:{user.id}"],
+                ["saml_attempt_capacity"],
             )
         _delete_limited(SamlResponseCandidate, "expires_at__lt", now)
         _delete_limited(SamlLoginAttempt, "expires_at__lt", retention_cutoff)
@@ -348,12 +349,21 @@ def admit_attempt(
         window = SamlLoginAttempt.objects.filter(
             user_hint=user,
             created_at__gt=now - timedelta(seconds=settings.SAML_ATTEMPT_TTL_SECONDS),
-        ).order_by("created_at")
+        ).order_by("created_at", "id")
         excess = window.count() - settings.SAML_MAX_ATTEMPTS_PER_USER_PER_TTL + 1
         if excess > 0:
-            SamlLoginAttempt.objects.filter(
-                id__in=list(window.values_list("id", flat=True)[:excess])
-            ).delete()
+            no_candidates = ~Exists(
+                SamlResponseCandidate.objects.filter(attempt_id=OuterRef("pk"))
+            )
+            evict_ids = list(
+                window.filter(no_candidates)
+                .select_for_update(skip_locked=True)
+                .values_list("id", flat=True)[:excess]
+            )
+            if evict_ids:
+                SamlLoginAttempt.objects.filter(
+                    no_candidates, id__in=evict_ids
+                ).delete()
         return SamlLoginAttempt.objects.create(
             relay_key=secrets.token_urlsafe(32),
             request_id=f"pending-{secrets.token_urlsafe(32)}",
@@ -394,6 +404,11 @@ def store_candidate(*, attempt: Any, payload: bytes) -> Any:
             or locked_attempt.expires_at <= now
         ):
             raise SamlDenied("attempt_unavailable")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(hashtext(%s))",
+                ["saml_candidate_capacity"],
+            )
         _delete_limited(SamlResponseCandidate, "expires_at__lt", now)
         live_candidates = SamlResponseCandidate.objects.filter(expires_at__gt=now)
         candidate_rows = live_candidates.count()
@@ -587,11 +602,42 @@ def _tx_b_barrier(stage: str) -> None:
         )
 
 
-def _delete_limited(model: Any, lookup: str, before: datetime) -> None:
+def delete_expired_batch(model: Any, before: datetime, limit: int) -> int:
+    """Delete up to ``limit`` unlocked expired rows inside the active transaction.
+
+    For ``SamlLoginAttempt``, skips any attempt that still has an attached
+    ``SamlResponseCandidate`` and re-checks that predicate at delete time so
+    cleanup never cascade-deletes stored SAML responses.
+    """
+    from saml2_auth.models import SamlLoginAttempt, SamlResponseCandidate
+
+    filters: dict[str, Any] = {"expires_at__lt": before}
+    if model is SamlLoginAttempt:
+        no_candidates = ~Exists(
+            SamlResponseCandidate.objects.filter(attempt_id=OuterRef("pk"))
+        )
+        ids = list(
+            model.objects.select_for_update(skip_locked=True)
+            .filter(no_candidates, **filters)
+            .order_by("expires_at", "id")
+            .values_list("id", flat=True)[:limit]
+        )
+        if not ids:
+            return 0
+        count, _ = model.objects.filter(no_candidates, id__in=ids, **filters).delete()
+        return int(count)
+
     ids = list(
-        model.objects.filter(**{lookup: before})
-        .order_by("expires_at")
-        .values_list("id", flat=True)[: settings.SAML_INLINE_CLEANUP_ROWS]
+        model.objects.select_for_update(skip_locked=True)
+        .filter(**filters)
+        .order_by("expires_at", "id")
+        .values_list("id", flat=True)[:limit]
     )
-    if ids:
-        model.objects.filter(id__in=ids).delete()
+    if not ids:
+        return 0
+    count, _ = model.objects.filter(id__in=ids, **filters).delete()
+    return int(count)
+
+
+def _delete_limited(model: Any, lookup: str, before: datetime) -> None:
+    delete_expired_batch(model, before, settings.SAML_INLINE_CLEANUP_ROWS)

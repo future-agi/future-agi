@@ -113,7 +113,7 @@ const SOSLoginPage = () => {
           padding: "10px",
           backgroundColor: "var(--bg-default)",
           borderRadius: "5px",
-          fontSize: "12px",
+          fontSize: "11px",
         }}
       >
         <ShowComponent condition={Boolean(error)}>

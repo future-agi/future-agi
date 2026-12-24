@@ -71,6 +71,7 @@ const ADMITTED_MANIFEST_ROUTES = Object.freeze([
   "servicePreviewToken",
   "resize",
   "code",
+  "codeRestart",
   "metrics",
   "images",
   "imageBuild",

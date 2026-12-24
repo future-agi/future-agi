@@ -77,7 +77,7 @@ describe("Budget dialog Threshold field", () => {
   it("reserves no blank helper line under an empty or valid Threshold in Add Usage Budget", async () => {
     mount();
     fireEvent.click(await screen.findByRole("button", { name: "Add Budget" }));
-    const threshold = screen.getByLabelText("Threshold");
+    const threshold = screen.getByLabelText(/^Threshold/);
     expect(helperLine(threshold)).toBeNull();
     expect(threshold).not.toHaveAttribute("aria-describedby");
 
@@ -89,7 +89,7 @@ describe("Budget dialog Threshold field", () => {
   it("still shows the error under an invalid Threshold, and removes it once valid", async () => {
     mount();
     fireEvent.click(await screen.findByRole("button", { name: "Add Budget" }));
-    const threshold = screen.getByLabelText("Threshold");
+    const threshold = screen.getByLabelText(/^Threshold/);
 
     fireEvent.change(threshold, { target: { value: "1e5" } });
     expect(helperLine(threshold)).toHaveTextContent("Enter a positive number");
@@ -110,7 +110,7 @@ describe("Budget dialog Threshold field", () => {
     expect(
       await screen.findByRole("dialog", { name: "Edit Budget" }),
     ).toBeVisible();
-    const threshold = screen.getByLabelText("Threshold");
+    const threshold = screen.getByLabelText(/^Threshold/);
     expect(threshold).toHaveValue("500");
     expect(helperLine(threshold)).toBeNull();
     expect(threshold).not.toHaveAttribute("aria-describedby");

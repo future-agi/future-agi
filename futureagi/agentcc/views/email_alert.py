@@ -80,7 +80,9 @@ class AgentccEmailAlertViewSet(
         )
 
         try:
-            serializer = AgentccEmailAlertWriteSerializer(data=request.data)
+            serializer = AgentccEmailAlertWriteSerializer(
+                data=request.data, context={"organization": org}
+            )
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
             alert = serializer.save(organization=org)

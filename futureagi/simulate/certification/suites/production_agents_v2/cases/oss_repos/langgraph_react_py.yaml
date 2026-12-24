@@ -1,0 +1,18 @@
+case_key: langgraph_react_py
+name: LangGraph ReAct Python agent (parks on TAVILY_API_KEY)
+tiers:
+- full
+source:
+  kind: github
+  repository: langchain-ai/react-agent
+  commit_sha: f4795e42c9911d562362f1dc53f2bda40dcc3dc8
+agent:
+  connector: auto
+  credentials:
+  - anthropic-agentcc
+  env_preset: agentcc-anthropic
+authorization: futureagi
+expect:
+  outcome: parked
+  fields:
+  - TAVILY_API_KEY

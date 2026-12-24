@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import useBaseNodeActions from "../useBaseNodeActions";
-import { NODE_X_OFFSET } from "../../../../utils/constants";
+import { NODE_X_GAP, NODE_X_OFFSET } from "../../../../utils/constants";
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -201,6 +201,24 @@ describe("useBaseNodeActions", () => {
         200,
         { duration: 800, zoom: 1 },
       );
+    });
+
+    it("places the next node clear of a wide card's add button", async () => {
+      const props = makeProps();
+      mockGetNode.mockReturnValue({
+        position: { x: 100, y: 200 },
+        measured: { width: 426, height: 80 },
+      });
+
+      const { result } = renderHook(() => useBaseNodeActions(props));
+      await act(async () => {
+        result.current.handleNodeSelect("http_request", "tpl-http");
+      });
+
+      const { position } = mockAddNode.mock.calls[0][0];
+      expect(position).toEqual({ x: 100 + 426 + NODE_X_GAP, y: 200 });
+      // The add button reaches 140 px past the card; the next node starts beyond it.
+      expect(position.x).toBeGreaterThan(100 + 426 + 140);
     });
 
     it("refuses to attach to a source node that no longer exists (TH-4549 deferred Agent add, PRD R-13)", async () => {

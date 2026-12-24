@@ -202,7 +202,7 @@ const PrimitiveValue = ({ value, tokens }) => {
       <Typography
         component="span"
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           color: "text.disabled",
           fontFamily: "monospace",
         }}
@@ -216,7 +216,7 @@ const PrimitiveValue = ({ value, tokens }) => {
     return (
       <Typography
         component="span"
-        sx={{ fontSize: 12, color: "text.disabled", fontStyle: "italic" }}
+        sx={{ fontSize: 11, color: "text.disabled", fontStyle: "italic" }}
       >
         empty {isArr ? "array" : "object"}
       </Typography>
@@ -230,7 +230,7 @@ const PrimitiveValue = ({ value, tokens }) => {
     <Typography
       component="span"
       sx={{
-        fontSize: 12,
+        fontSize: 11,
         fontFamily: "monospace",
         color: typeof value === "string" ? "syntax.string" : "text.primary",
         overflowWrap: "anywhere",
@@ -291,13 +291,13 @@ const ValueCell = ({ value, tokens }) => {
                 ? "solar:alt-arrow-down-linear"
                 : "solar:alt-arrow-right-linear"
             }
-            width={12}
+            width={11}
             sx={{ color: "text.disabled" }}
           />
           <Typography
             component="span"
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.secondary",
               fontFamily: "monospace",
             }}
@@ -377,7 +377,7 @@ const NestedRow = ({ path, value, tokens, defaultOpen }) => {
       <Typography
         onClick={toggleOpen}
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: 500,
           fontFamily: "monospace",
           color: "text.secondary",
@@ -410,13 +410,13 @@ const NestedRow = ({ path, value, tokens, defaultOpen }) => {
                     ? "solar:alt-arrow-down-linear"
                     : "solar:alt-arrow-right-linear"
                 }
-                width={12}
+                width={11}
                 sx={{ color: "text.disabled" }}
               />
               <Typography
                 component="span"
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.secondary",
                   fontFamily: "monospace",
                 }}
@@ -485,7 +485,7 @@ export const FlatMatchRow = ({ path, value, tokens }) => (
     <Typography
       component="span"
       sx={{
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: 500,
         fontFamily: "monospace",
         color: "text.secondary",
@@ -580,7 +580,7 @@ const NestedJsonTable = ({
           py: 2,
         }}
       >
-        <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+        <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
           {emptyMessage}
         </Typography>
       </Box>
@@ -594,7 +594,7 @@ const NestedJsonTable = ({
           {header}
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.disabled",
               fontStyle: "italic",
               px: 0.5,
@@ -622,7 +622,7 @@ const NestedJsonTable = ({
         {overflow > 0 && (
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.disabled",
               fontStyle: "italic",
               px: 0.5,

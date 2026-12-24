@@ -324,7 +324,7 @@ function ChatFileRows({ names, reading }) {
             "& + &": { borderTop: 1, borderColor: "divider" },
           }}
         >
-          <Iconify icon="solar:file-text-linear" width={16} />
+          <Iconify icon="solar:file-text-linear" width={14} />
           <Typography
             variant="body2"
             sx={{ flex: 1, overflowWrap: "anywhere" }}

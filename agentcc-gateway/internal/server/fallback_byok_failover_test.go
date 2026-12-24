@@ -25,14 +25,14 @@ import (
 func TestModelFallback_BYOKFailoverTimeoutAnd503(t *testing.T) {
 	t.Parallel()
 
-	for _, mode := range []string{"timeout_nonstream", "timeout_stream", "upstream_503"} {
+	for _, mode := range []string{"timeout_nonstream", "timeout_stream", "upstream_503", "slow_fallback"} {
 		t.Run(mode, func(t *testing.T) {
 			var primaryHits atomic.Int32
 			var fallbackHits atomic.Int32
 
 			primarySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				primaryHits.Add(1)
-				if mode == "upstream_503" {
+				if mode == "upstream_503" || mode == "slow_fallback" {
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(http.StatusServiceUnavailable)
 					_, _ = w.Write([]byte(`{"error":{"message":"primary down","type":"server_error","code":503}}`))
@@ -59,6 +59,13 @@ func TestModelFallback_BYOKFailoverTimeoutAnd503(t *testing.T) {
 
 			fallbackSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				fallbackHits.Add(1)
+				if mode == "slow_fallback" {
+					select {
+					case <-time.After(400 * time.Millisecond):
+					case <-r.Context().Done():
+						return
+					}
+				}
 				if mode == "timeout_stream" {
 					w.Header().Set("Content-Type", "text/event-stream")
 					w.WriteHeader(http.StatusOK)
@@ -107,6 +114,12 @@ func TestModelFallback_BYOKFailoverTimeoutAnd503(t *testing.T) {
 				},
 			})
 
+			if mode == "slow_fallback" {
+				cfg := tenantStore.Get("org-byok-fb")
+				cfg.Routing.ModelTimeouts["openai/gpt-4o-mini"] = "35ms"
+				tenantStore.Set("org-byok-fb", cfg)
+			}
+
 			orgCache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{"slowbyok": {BaseURL: primarySrv.URL + "/v1", APIFormat: "openai"}, "fastbyok": {BaseURL: fallbackSrv.URL + "/v1", APIFormat: "openai"}}, false)
 			reg, err := providers.NewRegistry(config.DefaultConfig())
 			if err != nil {
@@ -151,6 +164,13 @@ func TestModelFallback_BYOKFailoverTimeoutAnd503(t *testing.T) {
 			rec := httptest.NewRecorder()
 			h.ChatCompletion(rec, req)
 
+			if mode == "slow_fallback" {
+				// The fallback's own timeout cuts it, and no model is left.
+				if rec.Code == http.StatusOK || fallbackHits.Load() < 1 {
+					t.Fatalf("status = %d after %d fallback calls, want the fallback cut by its timeout; body = %s", rec.Code, fallbackHits.Load(), rec.Body)
+				}
+				return
+			}
 			if rec.Code != http.StatusOK {
 				t.Fatalf("%s: status = %d, want 200; body = %s", mode, rec.Code, rec.Body.String())
 			}

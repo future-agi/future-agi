@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { Link as RouterLink, useNavigate } from "react-router-dom";
 import {
@@ -10,13 +10,13 @@ import {
   ToggleButtonGroup,
   Tooltip,
   Typography,
-  useMediaQuery,
 } from "@mui/material";
-import { useTheme } from "@mui/material/styles";
 import { visuallyHidden } from "@mui/utils";
 import Iconify from "src/components/iconify";
 import { askLink } from "src/sections/projects/observeHandoff";
 import PairTraces from "./PairTraces";
+import { changedLine, hasLines } from "./changedLine";
+import useFlashLine from "./useFlashLine";
 import { seeAllSeed, seeAllText } from "./whyBehaviour";
 
 // One matched pair side by side: the run before the change and the run
@@ -35,23 +35,31 @@ import { seeAllSeed, seeAllText } from "./whyBehaviour";
 
 const DIFFERS = "This turn differs.";
 const FAILED = "This turn differs. This run failed.";
-const FLASH_MS = 1300;
 
-// The prompt diff's first added line, else its first removed one. The diff
-// is drawn elsewhere on the page, and only for a prompt change. Where the
-// page marks the part that shows the leading change, only that part's diff
-// counts; otherwise the first diff on the page does.
+// The prompt diff the failing turn links to. The diff is drawn elsewhere on
+// the page, and only for a prompt change. Where the page marks the part that
+// shows the leading change, only that part's diff counts; otherwise the
+// first diff on the page with a changed line does. Inside it the link points
+// at the line the failing reply follows (changedLine), or at the whole diff
+// when no line is clearly it.
 const DIFF = '[data-testid="why-prompt-diff"]';
-const firstLine = (root) =>
-  root.querySelector(`${DIFF} [data-op="add"]`) ??
-  root.querySelector(`${DIFF} [data-op="del"]`);
-const diffLine = (eventId) => {
-  if (!eventId) return firstLine(document);
+const diffIn = (root) => {
+  const diffs = root.matches?.(DIFF)
+    ? [root]
+    : Array.from(root.querySelectorAll(DIFF));
+  return diffs.find(hasLines) ?? null;
+};
+const diffOf = (eventId) => {
+  if (!eventId) return diffIn(document);
   const own = Array.from(document.querySelectorAll("[data-event]")).filter(
     (node) => node.getAttribute("data-event") === eventId,
   );
-  if (!own.length) return firstLine(document);
-  return own.map(firstLine).find(Boolean) ?? null;
+  if (!own.length) return diffIn(document);
+  return own.map(diffIn).find(Boolean) ?? null;
+};
+const diffLine = (eventId, reply) => {
+  const diff = diffOf(eventId);
+  return diff ? changedLine(diff, reply) : null;
 };
 
 // Whether the page shows a diff line to link to, kept up to date as the
@@ -63,7 +71,7 @@ function useDiffOnPage(enabled, eventId) {
       setPresent(false);
       return undefined;
     }
-    const check = () => setPresent(Boolean(diffLine(eventId)));
+    const check = () => setPresent(Boolean(diffOf(eventId)));
     check();
     if (typeof MutationObserver === "undefined") return undefined;
     const observer = new MutationObserver(check);
@@ -71,57 +79,6 @@ function useDiffOnPage(enabled, eventId) {
     return () => observer.disconnect();
   }, [enabled, eventId]);
   return present;
-}
-
-// Scrolls to the diff line, moves focus to it and outlines it for a moment.
-// The line's own outline comes back afterwards, and on unmount; a tab stop
-// added for the focus goes once focus leaves the line, so focus is not
-// dropped to the page.
-function useFlashDiffLine(eventId) {
-  const theme = useTheme();
-  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const flashed = useRef(null);
-  const restore = useCallback(() => {
-    const current = flashed.current;
-    if (!current) return;
-    flashed.current = null;
-    clearTimeout(current.timer);
-    const { line } = current;
-    line.style.outline = current.outline;
-    line.style.outlineOffset = current.offset;
-    delete line.dataset.flash;
-    if (!current.addedTabIndex) return;
-    if (line === document.activeElement) {
-      line.addEventListener("blur", () => line.removeAttribute("tabindex"), {
-        once: true,
-      });
-    } else {
-      line.removeAttribute("tabindex");
-    }
-  }, []);
-  useEffect(() => restore, [restore]);
-  return useCallback(() => {
-    const line = diffLine(eventId);
-    if (!line) return;
-    restore();
-    const addedTabIndex = !line.hasAttribute("tabindex");
-    flashed.current = {
-      line,
-      outline: line.style.outline,
-      offset: line.style.outlineOffset,
-      addedTabIndex,
-      timer: setTimeout(restore, FLASH_MS),
-    };
-    if (addedTabIndex) line.setAttribute("tabindex", "-1");
-    line.dataset.flash = "true";
-    line.style.outline = `2px solid ${theme.palette.primary.main}`;
-    line.style.outlineOffset = "-2px";
-    line.scrollIntoView?.({
-      behavior: reduceMotion ? "auto" : "smooth",
-      block: "center",
-    });
-    line.focus?.({ preventScroll: true });
-  }, [eventId, reduceMotion, restore, theme]);
 }
 
 const traceHref = (projectId, traceId) =>
@@ -233,7 +190,7 @@ function Side({ which, side, first, failed, href, onChangedLine }) {
                     gap: 0.5,
                   }}
                 >
-                  <Iconify icon="solar:notes-linear" width={14} aria-hidden />
+                  <Iconify icon="solar:notes-linear" width={13} aria-hidden />
                   Changed line
                 </Link>
               )}
@@ -277,7 +234,10 @@ export default function ExamplePair({
   const navigate = useNavigate();
   const [view, setView] = useState(VIEW.TRANSCRIPT);
   const diffOnPage = useDiffOnPage(!measurement, eventId);
-  const flash = useFlashDiffLine(eventId);
+  const failing = pair.after.turns.find((turn) => turn.differs)?.text ?? "";
+  const flash = useFlashLine(
+    useCallback(() => diffLine(eventId, failing), [eventId, failing]),
+  );
   const hrefOf = (side) =>
     projectId && side.traceId ? traceHref(projectId, side.traceId) : null;
   const traces = Boolean(
@@ -290,7 +250,14 @@ export default function ExamplePair({
   const openAsk = () => {
     const seed = seeAllSeed(explanation);
     if (projectId && seed) {
-      navigate(askLink(projectId, seed, { target: "hub" }));
+      // Its run leads back here, to the explanation it was asked from.
+      const { pathname = "", search = "" } = globalThis.location || {};
+      const back = {
+        label: "Back to the explanation",
+        href: `${pathname}${search}`,
+        from: "From the explanation",
+      };
+      navigate(askLink(projectId, { ...seed, back }, { target: "hub" }));
     }
   };
   return (

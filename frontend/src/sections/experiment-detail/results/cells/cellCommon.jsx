@@ -281,7 +281,7 @@ export const MutedText = ({ children, icon }) => (
       minWidth: 0,
     }}
   >
-    {icon && <Iconify icon={icon} width={14} />}
+    {icon && <Iconify icon={icon} width={13} />}
     <Typography typography="s2" color="text.disabled" noWrap>
       {children}
     </Typography>
@@ -309,7 +309,7 @@ export const CellAction = ({ title, icon, onClick, className }) => (
         "&:hover": { bgcolor: "action.hover" },
       }}
     >
-      <Iconify icon={icon} width={14} />
+      <Iconify icon={icon} width={13} />
     </IconButton>
   </CustomTooltip>
 );

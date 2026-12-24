@@ -137,7 +137,7 @@ const TaskSourceSelector = ({
         <Typography
           variant="caption"
           color="text.secondary"
-          sx={{ fontSize: "12px", display: "block", mb: 0.75 }}
+          sx={{ fontSize: "11px", display: "block", mb: 0.75 }}
         >
           Evaluation source
         </Typography>
@@ -153,7 +153,7 @@ const TaskSourceSelector = ({
             disabled={locked && sourceType !== "trace"}
             label={
               <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                <Iconify icon="solar:map-point-wave-linear" width={14} />
+                <Iconify icon="solar:map-point-wave-linear" width={13} />
                 Live trace traffic
               </Box>
             }
@@ -163,7 +163,7 @@ const TaskSourceSelector = ({
             disabled={locked && sourceType !== "dataset"}
             label={
               <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                <Iconify icon="solar:database-linear" width={14} />
+                <Iconify icon="solar:database-linear" width={13} />
                 Dataset
               </Box>
             }
@@ -265,7 +265,7 @@ const TaskSourceSelector = ({
                   size="small"
                   variant="text"
                   onClick={handleAddMappingRow}
-                  startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                  startIcon={<Iconify icon="solar:add-linear" width={13} />}
                 >
                   Add column mapping
                 </Button>
@@ -316,7 +316,7 @@ const TaskSourceSelector = ({
                         aria-label={`Remove mapping ${idx + 1}`}
                         onClick={() => handleRemoveMappingRow(idx)}
                       >
-                        <Iconify icon="solar:close-linear" width={14} />
+                        <Iconify icon="solar:close-linear" width={13} />
                       </IconButton>
                     )}
                   </Stack>

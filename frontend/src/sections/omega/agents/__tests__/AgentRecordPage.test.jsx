@@ -209,13 +209,11 @@ describe("AgentRecordPage", () => {
       expect(within(dev).getByText("Observe")).toBeInTheDocument();
     });
 
-    it("shows no owner, no spend and the failure rate", async () => {
+    it("shows no owner, no spend tile and the failure rate", async () => {
       renderRecord(hostedRoute(invoiceReader));
       const header = await screen.findByTestId("agent-header");
       expect(within(header).getByText("No owner")).toBeInTheDocument();
-      expect(
-        within(screen.getByTestId("activity-spend")).getByText("—"),
-      ).toBeInTheDocument();
+      expect(screen.queryByTestId("activity-spend")).not.toBeInTheDocument();
       expect(
         within(screen.getByTestId("activity-failure-rate")).getByText("30%"),
       ).toBeInTheDocument();

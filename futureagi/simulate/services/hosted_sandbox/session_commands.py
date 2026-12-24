@@ -24,6 +24,28 @@ EXIT_FILE_CAP_BYTES = 32
 ISOLATION_MARKER = "/opt/alk/process-isolation"
 # What that harness holds: start a declared user, then stop and remove what it owns.
 ISOLATION_CAPABILITIES = "+chown,+dac_override,+fowner,+kill,+setgid,+setuid"
+# Verify the runtime's hosted_chat_entrypoint calls establish_isolation() without
+# executing module imports. Images built between 2026-11-12 and 2026-12-15 carry
+# ISOLATION_MARKER but predate chat-entrypoint isolation; probing prevents capability
+# leakage on older templates or snapshots.
+_CHAT_ISOLATION_PROBE_SCRIPT = (
+    "import importlib.util, pathlib, sys; "
+    "spec = importlib.util.find_spec('fi.alk.harness.hosted_chat_entrypoint'); "
+    "origin = getattr(spec, 'origin', None); "
+    "sys.exit(0 if origin and origin.endswith('.py') and "
+    "'establish_isolation' in pathlib.Path(origin).read_text(encoding='utf-8', errors='ignore') "
+    "else 1)"
+)
+
+
+def chat_isolation_probe(runtime_path: str, *, pythonpath: str | None = None) -> str:
+    """Shell probe verifying hosted_chat_entrypoint supports process isolation."""
+    env_prefix = f"PATH={shlex.quote(runtime_path)}"
+    if pythonpath:
+        env_prefix += f" PYTHONPATH={shlex.quote(pythonpath)}"
+    return f"{env_prefix} python -c {shlex.quote(_CHAT_ISOLATION_PROBE_SCRIPT)}"
+
+
 # Atomic no-follow exit-file writer: walks parent directories with O_NOFOLLOW,
 # creates a fresh 0600 file, transfers ownership on the open fd, then replaces
 # the exit path via renameat so a guest-planted link is never followed.
@@ -101,11 +123,17 @@ def plain_session_command(command: str, log_path: str, exit_path: str) -> str:
 
 
 def isolated_session_command(
-    steps: Sequence[SandboxCommandStep], os_user: str, log_path: str, exit_path: str
+    steps: Sequence[SandboxCommandStep],
+    os_user: str,
+    log_path: str,
+    exit_path: str,
+    *,
+    lock_work: bool = True,
 ) -> str:
     """The root shell of an isolated session. It only wraps each step: every step runs as the
     sandbox user, and only a harness step holds the capabilities and asks for isolation. Root
-    locks /work down first, since it can hold files a declared user owns, and writes the exit
+    locks /work down first when ``lock_work`` is True (skipped when joining an already
+    locked-down sandbox so group read bits on /work/source stay intact), and writes the exit
     file without following links, so a step that could not even start still ends with its code."""
     name = os_user
     user = shlex.quote(name)
@@ -132,12 +160,13 @@ def isolated_session_command(
         )
 
     chain = " && ".join(drop(step) for step in steps)
+    lock_prefix = "chmod -R go-rwx /work && chmod 0711 /work && " if lock_work else ""
     log = shlex.quote(log_path)
     write_exit = write_exit_file_command(exit_path, name)
     return (
         f"install -d -m 0700 -o {user} -g {user} {shlex.quote(COMMAND_DIR)} && "
         f"install -m 0600 -o {user} -g {user} /dev/null {log}; set +e; "
-        f"( chmod -R go-rwx /work && chmod 0711 /work && {chain} ) >> {log} 2>&1; "
+        f"( {lock_prefix}{chain} ) >> {log} 2>&1; "
         "_futureagi_code=$?; "
         f"{write_exit}; "
         'exit "$_futureagi_code"'

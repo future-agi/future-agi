@@ -140,11 +140,11 @@ const ModelsTable = ({
             backgroundColor: `${theme.palette.primary.main}07`,
           },
           "& .MuiDataGrid-columnHeaders": {
-            fontSize: "12px",
+            fontSize: "11px",
             padding: "8px",
           },
           "& .MuiDataGrid-cell": {
-            fontSize: "12px",
+            fontSize: "11px",
             padding: "8px",
           },
         }}

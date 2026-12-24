@@ -393,7 +393,7 @@ const ColumnStatsPopover = ({ anchorEl, onClose, column, onAction }) => {
                     sx={{ typography: "s2", py: 0.75 }}
                   >
                     <ListItemIcon sx={{ minWidth: 28 }}>
-                      <Iconify icon={a.icon} width={16} />
+                      <Iconify icon={a.icon} width={14} />
                     </ListItemIcon>
                     {a.label}
                   </MenuItem>

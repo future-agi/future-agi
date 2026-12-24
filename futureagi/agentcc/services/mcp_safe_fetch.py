@@ -66,12 +66,18 @@ _FORBIDDEN = tuple(
         "0.0.0.0/8",
         "169.254.0.0/16",
         "224.0.0.0/4",
+        "240.0.0.0/4",
         "255.255.255.255/32",
-        "::/128",
+        "100::/64",
+        "::/8",
+        "64:ff9b:1::/48",
+        "2001::/32",
         "fe80::/10",
         "ff00::/8",
         "100.100.100.200/32",
-        "fd00:ec2::254/128",
+        "192.0.0.192/32",
+        "fd00:ec2::/32",
+        "fd00:c1::a9fe:a9fe/128",
         "fd20:ce::254/128",
         "168.63.129.16/32",
     )
@@ -85,14 +91,15 @@ _PRIVATE = tuple(
         "192.168.0.0/16",
         "100.64.0.0/10",
         "fc00::/7",
+        "fe00::/9",
+        "fec0::/10",
+        "2001:db8::/32",
+        "3fff::/20",
     )
 )
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
-_IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
-_IPV6_SPECIAL = ipaddress.ip_network("::/127")
 
 PUBLIC, PRIVATE, LOOPBACK, FORBIDDEN = "public", "private", "loopback", "forbidden"
-_STRICTNESS = {PUBLIC: 0, PRIVATE: 1, LOOPBACK: 2, FORBIDDEN: 3}
 
 _MESSAGES = {
     "invalid_url": "egress refused: the URL is not an http(s) URL with a host",
@@ -152,19 +159,12 @@ class _AllowEntry:
 
 
 def classify(ip) -> str:
-    """netguard's class of ``ip``: an IPv4-mapped address is its IPv4
-    address, and one that carries an IPv4 address for a translator or tunnel
-    (NAT64, 6to4, Teredo, IPv4-compatible) is in the stricter of the two."""
+    """netguard's class of ``ip``: an IPv4-mapped, well-known NAT64 or 6to4
+    address is in the class of the IPv4 address it carries."""
     ip = ipaddress.ip_address(ip)
-    if ip.version == 6 and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    found = _classify_address(ip)
     if ip.version == 6:
-        for embedded in _embedded_ipv4(ip):
-            other = _classify_address(embedded)
-            if _STRICTNESS[other] > _STRICTNESS[found]:
-                found = other
-    return found
+        ip = _carried_ipv4(ip) or ip
+    return _classify_address(ip)
 
 
 def private_allow() -> tuple[_AllowEntry, ...]:
@@ -392,27 +392,23 @@ def _hop_headers(headers: dict[str, str], origin, url: str) -> dict[str, str]:
 
 
 def _classify_address(ip) -> str:
-    if any(ip.version == n.version and ip in n for n in _FORBIDDEN):
-        return FORBIDDEN
+    # Loopback first, as netguard does: ``::1`` is also inside ``::/8``.
     if any(ip.version == n.version and ip in n for n in _LOOPBACK):
         return LOOPBACK
+    if any(ip.version == n.version and ip in n for n in _FORBIDDEN):
+        return FORBIDDEN
     if any(ip.version == n.version and ip in n for n in _PRIVATE):
         return PRIVATE
     return PUBLIC
 
 
-def _embedded_ipv4(ip: ipaddress.IPv6Address) -> list[ipaddress.IPv4Address]:
-    """netguard's embeddedIPv4: NAT64's well-known prefix, 6to4, Teredo (both
-    addresses) and IPv4-compatible (not ``::`` or ``::1``)."""
+def _carried_ipv4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
+    """The IPv4 address an IPv4-mapped, well-known NAT64 or 6to4 address reaches."""
+    if ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
     if ip in _NAT64:
-        return [ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)]
-    if ip.sixtofour is not None:
-        return [ip.sixtofour]
-    if ip.teredo is not None:
-        return list(ip.teredo)
-    if ip in _IPV4_COMPATIBLE and ip not in _IPV6_SPECIAL:
-        return [ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)]
-    return []
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return ip.sixtofour
 
 
 def _parse_entry(raw: str) -> _AllowEntry | None:

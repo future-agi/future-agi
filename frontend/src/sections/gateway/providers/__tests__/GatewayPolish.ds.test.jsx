@@ -32,8 +32,9 @@ describe("Gateway providers, connectors, guardrails, and logs DS alignment", () 
       />,
     );
 
-    expect(screen.getByText("Connected providers")).toBeInTheDocument();
-    expect(screen.getByText("Available models")).toBeInTheDocument();
+    // Empty state only: a flat list of popular providers, no KPI cards.
+    expect(screen.queryByText("Connected providers")).toBeNull();
+    expect(screen.getByText("Popular providers")).toBeInTheDocument();
 
     const card = screen.getByTestId("quick-connect-openai");
     expect(window.getComputedStyle(card).boxShadow).toBe("");
@@ -49,8 +50,7 @@ describe("Gateway providers, connectors, guardrails, and logs DS alignment", () 
     expect(stripSrc).not.toMatch(
       /\b(?:gap|px|py)\s*:\s*(?:0\.15|0\.2|0\.4|0\.6|0\.85|1\.15)\b/,
     );
-    expect(stripSrc).toContain("status.success.fg");
-    expect(stripSrc).toContain("status.success.bg");
+    expect(stripSrc).not.toMatch(/fontSize\s*:/);
 
     const mgmtSrc = readFileSync(
       resolve(

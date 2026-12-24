@@ -145,7 +145,7 @@ const TextArrayJsonCellRenderer = ({
               <CustomJsonViewer object={parsedJson} clickToExpandNode />
             ) : originType === "evaluation_reason" ||
               originType === "run_prompt" ? (
-              <CellMarkdown text={value} />
+              <CellMarkdown text={value} fontSize={12} spacing={4} />
             ) : typeof value === "string" && !GENERATED.has(originType) ? (
               // R2 (P6): typed summaries, YAML hint, size badge, View as.
               <GridValueSummary

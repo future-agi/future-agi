@@ -33,6 +33,7 @@ from simulate.models import (
 )
 from simulate.pydantic_schemas.agent_fix import (
     BUDGET_CREDITS_MAX,
+    LEGACY_BUDGET_CREDITS_MAX,
     CandidateOutcome,
     CheckRunRequest,
     Ending,
@@ -483,7 +484,8 @@ class TestBudgetPreservationAndContinue:
             notified_at=timezone.now(),
         )
 
-        # Empty body or cap over BUDGET_CREDITS_MAX refused with 400
+        # Empty body or cap over LEGACY_BUDGET_CREDITS_MAX refused with 400; a cap
+        # between BUDGET_CREDITS_MAX and that is read as legacy $0.01 credits.
         assert (
             browser_client.post(
                 f"{BASE}/{fix.id}/continue/", {}, format="json"
@@ -492,10 +494,20 @@ class TestBudgetPreservationAndContinue:
         )
         too_high = browser_client.post(
             f"{BASE}/{fix.id}/continue/",
-            {"budget_credits": BUDGET_CREDITS_MAX + 1},
+            {"budget_credits": LEGACY_BUDGET_CREDITS_MAX + 1},
             format="json",
         )
         assert too_high.status_code == 400
+
+        # A legacy $0.01-credit budget of 1000 is $10: not above the lineage's $10.
+        with patch("simulate.services.agent_fix_runs.require_agent_fix_usage"):
+            legacy_too_low = browser_client.post(
+                f"{BASE}/{fix.id}/continue/",
+                {"budget_credits": 1000},
+                format="json",
+            )
+            assert legacy_too_low.status_code == 400
+            assert legacy_too_low.data["error"] == "fix_budget_too_low"
 
         # Budget <= current lineage budget refused with 400
         with patch(
@@ -1579,3 +1591,49 @@ class TestStaleRecheckAndDisposition:
 
         asyncio.run(_run_wf())
         assert calls == ["prepare:run-123", "advance:run-123"]
+
+
+def test_drop_variation_rows_locks_suite_version_and_rechecks_newer_epoch():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+    from uuid import uuid4
+
+    from simulate.services import agent_fix_runs
+
+    events = []
+    fix_run = SimpleNamespace(
+        id=uuid4(),
+        suite_version=SimpleNamespace(id=uuid4()),
+        suite_version_id=uuid4(),
+        environment_id=uuid4(),
+        created_at="2026-12-20T00:00:00Z",
+    )
+
+    mock_sv_qs = MagicMock()
+    mock_sv_qs.filter.return_value.first.side_effect = lambda: events.append("lock_sv")
+
+    mock_run_qs = MagicMock()
+
+    def check_newer(**kwargs):
+        events.append("check_newer")
+        res = MagicMock()
+        res.exists.return_value = True
+        return res
+
+    mock_run_qs.filter.side_effect = check_newer
+
+    with (
+        patch.object(agent_fix_runs, "written_variations", return_value=["var-1"]),
+        patch.object(
+            agent_fix_runs.HarnessSuiteVersion.no_workspace_objects,
+            "select_for_update",
+            return_value=mock_sv_qs,
+        ),
+        patch.object(agent_fix_runs.AgentFixRun, "no_workspace_objects", mock_run_qs),
+        patch.object(agent_fix_runs.transaction, "atomic") as mock_atomic,
+    ):
+        mock_atomic.return_value.__enter__.return_value = None
+        mock_atomic.return_value.__exit__.return_value = False
+        assert agent_fix_runs.drop_variation_rows(fix_run) is True
+
+    assert events == ["lock_sv", "check_newer"]

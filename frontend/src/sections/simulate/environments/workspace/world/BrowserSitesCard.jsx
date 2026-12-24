@@ -238,7 +238,7 @@ export default function BrowserSitesCard({
                 ? "solar:monitor-linear"
                 : "solar:global-linear"
             }
-            width={18}
+            width={16}
           />
           <Typography variant="subtitle2">
             {surface.works_by === "screen"
@@ -379,7 +379,7 @@ export default function BrowserSitesCard({
           <Button
             size="small"
             variant="outlined"
-            startIcon={<Iconify icon="solar:add-circle-linear" width={15} />}
+            startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
             onClick={onRequestSimulatedSite}
           >
             Request a simulated site

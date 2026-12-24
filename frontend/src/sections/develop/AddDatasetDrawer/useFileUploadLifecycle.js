@@ -5,6 +5,10 @@ import { apiPath } from "src/api/contracts/api-surface";
 import { isPrototypeMode } from "src/utils/prototype";
 import { notify } from "src/sections/common/ux/toast";
 
+const TERMINAL_PROCESSING_STATUSES = ["completed", "partial", "failed"];
+const PARTIAL_IMPORT_FALLBACK_MESSAGE =
+  "Dataset import completed partially. Some rows could not be saved.";
+
 /** Queued acceptance is not creation. Keep the drawer until a terminal state. */
 export function useFileUploadLifecycle({ onSuccess, onError }) {
   const [pending, setPending] = useState(null);
@@ -22,6 +26,10 @@ export function useFileUploadLifecycle({ onSuccess, onError }) {
       const result = response?.data?.result;
       if (!result?.dataset_id)
         throw new Error("Upload did not return a dataset ID.");
+      if (result.processing_status === "partial") {
+        setFailure(result.error_message || PARTIAL_IMPORT_FALLBACK_MESSAGE);
+        return;
+      }
       if (
         (result.processing_status === "completed" &&
           !["pending", "failed"].includes(result.media_dispatch_status)) ||
@@ -56,7 +64,7 @@ export function useFileUploadLifecycle({ onSuccess, onError }) {
     refetchInterval: (query) => {
       const data = query.state.data;
       if (data?.media_dispatch_status === "pending") return 1000;
-      return ["completed", "failed"].includes(data?.processing_status)
+      return TERMINAL_PROCESSING_STATUSES.includes(data?.processing_status)
         ? false
         : 1000;
     },
@@ -66,7 +74,7 @@ export function useFileUploadLifecycle({ onSuccess, onError }) {
   useEffect(() => {
     if (!pending || consumed.current === pending.id) return;
     const state = progress.data?.processing_status;
-    if (state !== "completed" && state !== "failed") return;
+    if (!TERMINAL_PROCESSING_STATUSES.includes(state)) return;
     if (
       state === "completed" &&
       ["pending", "failed"].includes(progress.data?.media_dispatch_status)
@@ -79,6 +87,10 @@ export function useFileUploadLifecycle({ onSuccess, onError }) {
     setPending(null);
     if (state === "completed") {
       callbacks.current.onSuccess(pending.response, pending.form);
+    } else if (state === "partial") {
+      setFailure(
+        progress.data.error_message || PARTIAL_IMPORT_FALLBACK_MESSAGE,
+      );
     } else {
       setFailure(
         progress.data.error_message ||

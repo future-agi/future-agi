@@ -771,6 +771,7 @@ class PluginProtocolTest(unittest.TestCase):
                     "PYTHONPATH": str(CI),
                     "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
                     "PYTEST_ADDOPTS": "",
+                    "PYTEST_XDIST_WORKER": "",
                 },
                 capture_output=True,
                 text=True,

@@ -1247,3 +1247,141 @@ test("streaming helpers enforce explicit byte, line, and collected-diff bounds",
     (err) => err?.code === "EMAXCOLLECTEDBYTES" && /exceeded 20 bytes/.test(err.message),
   );
 });
+
+const STATEFUL_HARNESS_FILES = [
+  "futureagi/simulate/services/hosted_harness.py",
+  "futureagi/simulate/services/hosted_harness_conversation.py",
+  "futureagi/simulate/services/hosted_harness_gateway.py",
+  "futureagi/simulate/services/harness_releases.py",
+  "futureagi/simulate/services/harness_build_retry.py",
+  "futureagi/simulate/services/harness_build_questions.py",
+  "futureagi/simulate/services/harness_cancel.py",
+  "futureagi/simulate/services/harness_provider.py",
+  "futureagi/simulate/services/harness_failure_attribution.py",
+];
+
+test("stateful harness services classify as B3/simulate while sibling services stay E5/simulate", () => {
+  for (const p of STATEFUL_HARNESS_FILES) {
+    assert.deepEqual(
+      classifyPath(p),
+      { cls: "B3", area: "simulate" },
+      `expected B3/simulate for ${p}`,
+    );
+  }
+  for (const sibling of [
+    "futureagi/simulate/services/harness_build_checkpoint.py",
+    "futureagi/simulate/services/test_executor.py",
+  ]) {
+    assert.deepEqual(
+      classifyPath(sibling),
+      { cls: "E5", area: "simulate" },
+      `expected E5/simulate for ${sibling}`,
+    );
+  }
+});
+
+test("stateful harness diff is not auto-exempt and blocks every E2E: exempt reason", () => {
+  const fileDiffs = {
+    "futureagi/simulate/services/harness_releases.py": {
+      status: "M",
+      added: ['    raise still_stopping_error("customization", "still stopping")'],
+      removed: [],
+    },
+  };
+  const catalogWith123 = {
+    ids: [...REAL_FLOWS.ids, "SIM-E2E-123"],
+    areas: REAL_FLOWS.areas,
+  };
+
+  const noMarker = classifyChange({
+    fileDiffs,
+    specs: REAL_SPECS,
+    flowCatalog: catalogWith123,
+    titleType: "fix",
+    body: "",
+  });
+  assert.notEqual(noMarker.classification, "EXEMPT");
+  assert.notEqual(noMarker.autoReason, "backend-internal");
+  assert.equal(noMarker.verdict, "needs-marker");
+  assert.deepEqual(noMarker.areas, ["simulate"]);
+  assert.doesNotMatch(noMarker.explanation, /E2E: exempt/);
+  assert.match(noMarker.explanation, /SIM-E2E-/);
+
+  for (const exemptBody of [
+    "E2E: exempt (backend-internal)",
+    "E2E: exempt (refactor)",
+    "E2E: exempt (unclassified)",
+    "E2E: exempt (tests-only)",
+    "E2E: exempt (harness-gap external provider not in stack)",
+  ]) {
+    const blocked = classifyChange({
+      fileDiffs,
+      specs: REAL_SPECS,
+      flowCatalog: catalogWith123,
+      titleType: "fix",
+      body: exemptBody,
+    });
+    assert.equal(blocked.verdict, "block", `expected block for ${exemptBody}`);
+    assert.match(blocked.explanation, /stateful harness services/);
+  }
+
+  const wrongAreaCovered = classifyChange({
+    fileDiffs,
+    specs: REAL_SPECS,
+    flowCatalog: {
+      ids: [...catalogWith123.ids, "AUTH-E2E-026"],
+      areas: catalogWith123.areas,
+    },
+    titleType: "fix",
+    body: "E2E: covered-by AUTH-E2E-026",
+  });
+  assert.equal(wrongAreaCovered.verdict, "block");
+  assert.match(wrongAreaCovered.explanation, /simulate flow \(SIM-E2E-/);
+
+  const multiAreaCovered = classifyChange({
+    fileDiffs,
+    specs: REAL_SPECS,
+    flowCatalog: {
+      ids: [...catalogWith123.ids, "AUTH-E2E-026"],
+      areas: catalogWith123.areas,
+    },
+    titleType: "fix",
+    body: "E2E: covered-by AUTH-E2E-026, SIM-E2E-123",
+  });
+  assert.equal(multiAreaCovered.verdict, "pass");
+
+  const covered = classifyChange({
+    fileDiffs,
+    specs: REAL_SPECS,
+    flowCatalog: catalogWith123,
+    titleType: "fix",
+    body: "E2E: covered-by SIM-E2E-123",
+  });
+  assert.equal(covered.verdict, "pass");
+
+  const addedNew = classifyChange({
+    fileDiffs,
+    specs: REAL_SPECS,
+    flowCatalog: catalogWith123,
+    newFlowIds: ["SIM-E2E-123"],
+    titleType: "fix",
+    body: "E2E: new SIM-E2E-123",
+  });
+  assert.equal(addedNew.verdict, "pass");
+
+  const updated = classifyChange({
+    fileDiffs: {
+      ...fileDiffs,
+      "e2e/flows/simulate/customize-park-continue-lifecycle.spec.ts": {
+        status: "M",
+        added: ["SIM-E2E-123"],
+        removed: [],
+      },
+    },
+    specs: REAL_SPECS,
+    flowCatalog: catalogWith123,
+    titleType: "fix",
+    body: "E2E: updated SIM-E2E-123",
+  });
+  assert.equal(updated.verdict, "pass");
+});

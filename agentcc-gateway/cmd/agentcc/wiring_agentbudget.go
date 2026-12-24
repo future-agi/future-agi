@@ -39,6 +39,12 @@ func initAgentBudget(d *wiringDeps) error {
 			}
 			return d.handlers.Deps().Prices(providerID, model, endpointID)
 		},
+		OwnKeyPrices: func(providerID, model, endpointID string) (models.PriceCard, bool) {
+			if d.handlers == nil {
+				return models.PriceCard{}, false
+			}
+			return d.handlers.OwnKeyPrice(providerID, model, endpointID)
+		},
 		MaxOutput: func(providerID, model string) int {
 			if d.handlers == nil {
 				return 0

@@ -5,7 +5,7 @@ export const EvalsButton = styled(Button)(({ theme }) => ({
   color: theme.palette.text.primary,
   backgroundColor: "transparent",
   border: "1px solid",
-  fontSize: "12px",
+  fontSize: "11px",
   fontWeight: 400,
   px: 1,
   borderColor: theme.palette.divider,
@@ -13,5 +13,5 @@ export const EvalsButton = styled(Button)(({ theme }) => ({
   "&:hover": {
     backgroundColor: theme.palette.action.hover,
   },
-  lineHeight: "16px",
+  lineHeight: "14px",
 }));

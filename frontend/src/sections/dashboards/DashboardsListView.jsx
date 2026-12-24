@@ -29,6 +29,8 @@ import {
   useDashboardList,
   useCreateDashboard,
   useDeleteDashboard,
+  useExportDashboard,
+  useImportDashboard,
 } from "src/hooks/useDashboards";
 import Iconify from "src/components/iconify";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
@@ -39,6 +41,8 @@ import { useSnackbar } from "src/components/snackbar";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { format } from "date-fns";
 import useCanEditDashboard from "./hooks/useCanEditDashboard";
+import ImportDashboardDialog from "./ImportDashboardDialog";
+import { downloadDashboardJson } from "./dashboardExportImport";
 
 const DASHBOARD_DOCS_URL =
   "https://docs.futureagi.com/docs/observe/features/dashboard";
@@ -87,7 +91,7 @@ function CreatorAvatar({ db }) {
               sx={{
                 width: 24,
                 height: 24,
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: 600,
               }}
             >
@@ -161,7 +165,7 @@ function CreatorAvatar({ db }) {
           sx={{
             width: 26,
             height: 26,
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: 600,
           }}
         >
@@ -203,8 +207,12 @@ export default function DashboardsListView() {
   } = useDashboardList();
   const createMutation = useCreateDashboard();
   const deleteMutation = useDeleteDashboard();
+  const exportMutation = useExportDashboard();
+  const importMutation = useImportDashboard();
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [exportingId, setExportingId] = useState(null);
   const [newName, setNewName] = useState("");
   const [newDescription, setNewDescription] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -268,6 +276,34 @@ export default function DashboardsListView() {
     setDeleteTarget(null);
   };
 
+  const handleExport = async (e, db) => {
+    e.stopPropagation();
+    if (exportingId) return;
+    setExportingId(db.id);
+    try {
+      const res = await exportMutation.mutateAsync(db.id);
+      const payload = res?.data?.result;
+      if (!payload) {
+        throw new Error("Empty export payload");
+      }
+      downloadDashboardJson(payload, db.name);
+      enqueueSnackbar("Dashboard exported as JSON", { variant: "success" });
+    } catch {
+      enqueueSnackbar("Failed to export dashboard", { variant: "error" });
+    } finally {
+      setExportingId(null);
+    }
+  };
+
+  const handleImport = async (payload) => {
+    const res = await importMutation.mutateAsync(payload);
+    const id = res?.data?.result?.id;
+    enqueueSnackbar("Dashboard imported", { variant: "success" });
+    if (id) {
+      navigate(paths.dashboard.dashboards.detail(id));
+    }
+  };
+
   if (isLoading) {
     return <LoadingScreen sx={{ height: "60vh" }} />;
   }
@@ -312,9 +348,9 @@ export default function DashboardsListView() {
               size="small"
               variant={creatorFilter.length > 0 ? "contained" : "outlined"}
               onClick={(e) => setCreatorMenuAnchor(e.currentTarget)}
-              startIcon={<Iconify icon="solar:user-linear" width={20} />}
+              startIcon={<Iconify icon="solar:user-linear" width={18} />}
               endIcon={
-                <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+                <Iconify icon="solar:alt-arrow-down-linear" width={14} />
               }
               sx={{
                 borderColor: "divider",
@@ -346,7 +382,7 @@ export default function DashboardsListView() {
                   sx={{ mr: 0.5 }}
                 />
                 <Stack direction="row" alignItems="center" gap={1}>
-                  <Iconify icon="solar:users-group-rounded-linear" width={16} />
+                  <Iconify icon="solar:users-group-rounded-linear" width={14} />
                   <Typography variant="body2">Anyone</Typography>
                 </Stack>
               </MenuItem>
@@ -371,7 +407,7 @@ export default function DashboardsListView() {
                         sx={{
                           width: 22,
                           height: 22,
-                          fontSize: "12px",
+                          fontSize: "11px",
                           fontWeight: 600,
                         }}
                       >
@@ -397,12 +433,31 @@ export default function DashboardsListView() {
             >
               <SvgColor
                 src="/assets/icons/agent/docs.svg"
-                sx={{ height: 16, width: 16, mr: 1 }}
+                sx={{ height: 14, width: 14, mr: 1 }}
               />
               <Typography typography="s2" fontWeight="fontWeightMedium">
                 View Docs
               </Typography>
             </Button>
+            <CustomTooltip
+              show={!canCreate}
+              type=""
+              title="You don't have permission to import dashboards."
+              size="small"
+              arrow
+            >
+              <span>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  startIcon={<Iconify icon="solar:import-linear" width={16} />}
+                  onClick={() => setImportOpen(true)}
+                  disabled={!canCreate}
+                >
+                  Import JSON
+                </Button>
+              </span>
+            </CustomTooltip>
             <CustomTooltip
               show={!canCreate}
               type=""
@@ -471,27 +526,50 @@ export default function DashboardsListView() {
               linkText="Read the docs"
               icon="/assets/icons/navbar/ic_dashboard.svg"
               action={
-                <CustomTooltip
-                  show={!canCreate}
-                  type=""
-                  title="You don't have permission to create dashboards."
-                  size="small"
-                  arrow
-                >
-                  <span>
-                    <Button
-                      variant="contained"
-                      color="primary"
-                      size="small"
-                      onClick={handleCreate}
-                      disabled={createMutation.isPending || !canCreate}
-                    >
-                      {createMutation.isPending
-                        ? "Creating..."
-                        : "Create dashboard"}
-                    </Button>
-                  </span>
-                </CustomTooltip>
+                <Stack direction="row" spacing={1} justifyContent="center">
+                  <CustomTooltip
+                    show={!canCreate}
+                    type=""
+                    title="You don't have permission to import dashboards."
+                    size="small"
+                    arrow
+                  >
+                    <span>
+                      <Button
+                        variant="outlined"
+                        size="small"
+                        startIcon={
+                          <Iconify icon="solar:import-linear" width={16} />
+                        }
+                        onClick={() => setImportOpen(true)}
+                        disabled={!canCreate}
+                      >
+                        Import JSON
+                      </Button>
+                    </span>
+                  </CustomTooltip>
+                  <CustomTooltip
+                    show={!canCreate}
+                    type=""
+                    title="You don't have permission to create dashboards."
+                    size="small"
+                    arrow
+                  >
+                    <span>
+                      <Button
+                        variant="contained"
+                        color="primary"
+                        size="small"
+                        onClick={handleCreate}
+                        disabled={createMutation.isPending || !canCreate}
+                      >
+                        {createMutation.isPending
+                          ? "Creating..."
+                          : "Create dashboard"}
+                      </Button>
+                    </span>
+                  </CustomTooltip>
+                </Stack>
               }
             />
           )
@@ -537,7 +615,7 @@ export default function DashboardsListView() {
               >
                 Created By
               </Typography>
-              {canDelete && <Box sx={{ width: 30, flexShrink: 0 }} />}
+              <Box sx={{ width: canDelete ? 64 : 30, flexShrink: 0 }} />
             </Stack>
 
             {filteredDashboards.map((db) => {
@@ -584,7 +662,7 @@ export default function DashboardsListView() {
                 >
                   <Iconify
                     icon="solar:widget-4-linear"
-                    width={20}
+                    width={18}
                     sx={{ color: "primary.main", mr: 1.5, flexShrink: 0 }}
                   />
 
@@ -649,21 +727,46 @@ export default function DashboardsListView() {
                     )}
                   </Stack>
 
-                  {canDelete && (
-                    <IconButton
-                      className="row-actions"
-                      size="small"
-                      aria-label="Delete dashboard"
-                      onClick={(e) => handleDelete(e, db)}
-                      sx={{
-                        opacity: 0,
-                        transition: "opacity 0.15s",
-                        flexShrink: 0,
-                      }}
-                    >
-                      <Iconify icon="solar:trash-bin-trash-linear" width={20} />
-                    </IconButton>
-                  )}
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    spacing={0.5}
+                    className="row-actions"
+                    sx={{
+                      opacity: exportingId === db.id ? 1 : 0,
+                      transition: "opacity 0.15s",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Tooltip title="Export dashboard as JSON">
+                      <span>
+                        <IconButton
+                          size="small"
+                          aria-label="Export dashboard as JSON"
+                          onClick={(e) => handleExport(e, db)}
+                          disabled={exportingId === db.id}
+                        >
+                          {exportingId === db.id ? (
+                            <CircularProgress size={16} color="inherit" />
+                          ) : (
+                            <Iconify
+                              icon="solar:download-minimalistic-linear"
+                              width={18}
+                            />
+                          )}
+                        </IconButton>
+                      </span>
+                    </Tooltip>
+                    {canDelete && (
+                      <IconButton
+                        size="small"
+                        aria-label="Delete dashboard"
+                        onClick={(e) => handleDelete(e, db)}
+                      >
+                        <Iconify icon="solar:trash-bin-trash-linear" width={18} />
+                      </IconButton>
+                    )}
+                  </Stack>
                 </Stack>
               );
             })}
@@ -753,6 +856,13 @@ export default function DashboardsListView() {
           </Button>
         </DialogActions>
       </ClosableDialog>
+
+      <ImportDashboardDialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImport={handleImport}
+        isImporting={importMutation.isPending}
+      />
 
       <ConfirmDialog
         open={!!deleteTarget}

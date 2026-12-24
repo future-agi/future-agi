@@ -60,7 +60,9 @@ function MetadataSample({ onClose, properties }) {
       Array.isArray(propertiesToValidate) ||
       typeof propertiesToValidate !== "object"
     ) {
-      setInputError("Metadata must be a JSON object, not null, an array or a scalar.");
+      setInputError(
+        "Metadata must be a JSON object, not null, an array or a scalar.",
+      );
       return;
     }
 
@@ -105,12 +107,12 @@ function MetadataSample({ onClose, properties }) {
         <Stack spacing={2.5} sx={{ mt: 1 }}>
           <Box>
             <Typography typography="s1">
-              Check a metadata sample against saved schemas only. Unknown properties
-              are allowed by the current API.
+              Check a metadata sample against saved schemas only; unknown
+              properties are allowed.
             </Typography>
             <Typography typography="s2" color="text.secondary" sx={{ mt: 0.5 }}>
-              Passing validation does not prove request ingestion or gateway enforcement.
-              No inference request is sent and no schemas are changed.
+              Passing doesn&apos;t prove the gateway accepts or enforces it;
+              nothing is sent or changed.
             </Typography>
           </Box>
           <Box>
@@ -140,13 +142,16 @@ function MetadataSample({ onClose, properties }) {
                 inputError ||
                 "Enter the metadata object itself, without a properties or metadata wrapper."
               }
-              InputProps={{ sx: { typography: "s2", fontFamily: GATEWAY_MONO } }}
+              InputProps={{
+                sx: { typography: "s2", fontFamily: GATEWAY_MONO },
+              }}
               inputProps={{ spellCheck: false }}
             />
           </Box>
           {requestFailed && (
             <Alert severity="error" variant="outlined">
-              Could not validate metadata. Your sample is unchanged. Choose Try again to validate once more.
+              Could not validate metadata. Your sample is unchanged. Choose Try
+              again to validate once more.
             </Alert>
           )}
           {result && (
@@ -181,8 +186,7 @@ function MetadataSample({ onClose, properties }) {
             </Alert>
           )}
           <Typography typography="s2" color="text.secondary">
-            Closing discards this sample and its result. Reopening starts with examples
-            from the saved schemas shown on this page.
+            Closing discards this sample and its result.
           </Typography>
         </Stack>
       </DialogContent>
@@ -209,7 +213,9 @@ MetadataSample.propTypes = {
 // Unmount the draft and mutation observer on close. A response from an old
 // opening must not appear as the result for a new sample, and no draft is stored.
 export default function TestMetadataDialog({ open, onClose, properties = [] }) {
-  return open ? <MetadataSample onClose={onClose} properties={properties} /> : null;
+  return open ? (
+    <MetadataSample onClose={onClose} properties={properties} />
+  ) : null;
 }
 
 TestMetadataDialog.propTypes = {

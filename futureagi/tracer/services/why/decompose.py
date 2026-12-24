@@ -433,6 +433,68 @@ def cost_factors(row: dict) -> dict[str, dict[str, float]] | None:
     return factors
 
 
+# The lanes whose change can move each factor: a model or a gateway route
+# sets the price per token, and what the agent is asked and does sets the
+# tokens a run takes.
+FACTOR_LANES = {
+    COST_PER_TOKEN: frozenset({"model", "gateway"}),
+    TOKENS_PER_TRACE: frozenset({"prompt", "agent", "tool", "kb", "traffic"}),
+}
+# A factor that moved less than this share moved with no change.
+FACTOR_MOVED = 0.01
+
+
+def attribute_factors(saved: dict | None, waterfall: list[dict]) -> dict | None:
+    """The saved cost split (``result.decompose``) with each factor of a
+    change that landed with others named by the one change among them that
+    can move it (``FACTOR_LANES``): ``event_id`` and ``lane`` on the factor.
+    No sessions ran with one of them and not another, so which lane can move
+    a factor is all that tells them apart: a factor two of them could move,
+    or none, or one that barely moved, is left unnamed. None when there is
+    no cost split or no changes landed together, so the split is kept as
+    saved."""
+    if not isinstance(saved, dict):
+        return None
+    holder_key = "factors" if isinstance(saved.get("factors"), dict) else "split"
+    holder = saved.get(holder_key)
+    factors = holder.get("factors") if isinstance(holder, dict) else None
+    if not isinstance(holder, dict) or not isinstance(factors, dict):
+        return None
+    together: list[tuple[str, str]] = []
+    for step in waterfall:
+        if not isinstance(step, dict) or step.get("kind") != "joint":
+            continue
+        ids = step.get("event_ids") or []
+        lanes_of = step.get("sources") or []
+        together.extend(
+            (str(event_id), str(lane))
+            for event_id, lane in zip(ids, lanes_of, strict=False)
+            if event_id and lane
+        )
+    if not together:
+        return None
+    named: dict[str, dict] = {}
+    for key, factor in factors.items():
+        if not isinstance(factor, dict):
+            named[key] = factor
+            continue
+        change = factor.get("change")
+        movers = [
+            (event_id, lane)
+            for event_id, lane in together
+            if lane in FACTOR_LANES.get(key, frozenset())
+        ]
+        moved = isinstance(change, int | float) and abs(change) >= FACTOR_MOVED
+        if moved and len(movers) == 1:
+            event_id, lane = movers[0]
+            named[key] = {**factor, "event_id": event_id, "lane": lane}
+        else:
+            named[key] = {
+                k: v for k, v in factor.items() if k not in ("event_id", "lane")
+            }
+    return {**saved, holder_key: {**holder, "factors": named}}
+
+
 def _per_trace(row: dict, side: int) -> float | None:
     """Cost per trace on one side; None with no traces there, or with usage
     of unknown price, whose cost is not known. A known zero stays zero."""

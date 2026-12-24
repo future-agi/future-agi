@@ -13,6 +13,12 @@ const access = vi.hoisted(() => ({ write: false }));
 vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => access.write,
 }));
+// Over time reads the changes marked as expected; none here (the grid's
+// own tests cover them).
+vi.mock("src/sections/topics/why/releaseMarkers", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useExpectedMarks: () => [],
+}));
 afterEach(() => {
   access.write = false;
 });
@@ -141,6 +147,57 @@ describe("live topics table", () => {
       );
   });
 
+  it.each(["bars", "table"])(
+    "warns a filtered chip opens its saved explanation unfiltered (%s)",
+    (view) => {
+      const why = {
+        explanation_id: "e1",
+        cause: "Prompt v2.4",
+        confidence: "likely",
+        clickable: true,
+      };
+      const rows = topics.map((t) => (t.id === "refund" ? { ...t, why } : t));
+      const explain = vi.fn();
+      render(
+        <ThemeProvider theme={theme}>
+          <MemoryRouter>
+            <Results
+              topics={rows}
+              model={{
+                measure,
+                splits: [],
+                unit_label: { many: "Sessions" },
+                source: "live",
+              }}
+              view={view}
+              lens={lens}
+              topicPath={(t) => `/topics/${t.id}`}
+              onOpen={vi.fn()}
+              handoffs={{
+                live: true,
+                busy: false,
+                whyOn: true,
+                filtered: true,
+                explain,
+                check: vi.fn(),
+              }}
+            />
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+      // As the design's chips say under a filter: the cause, then that the
+      // explanation covers every session and the filter is not applied.
+      const chip = screen.getByTestId("why-delta-link");
+      expect(chip).toHaveAccessibleName(
+        /See why this changed: Prompt v2\.4 · Likely\. Opens the explanation for all sessions\. Your filters are not applied there\.$/,
+      );
+      fireEvent.click(chip);
+      expect(explain).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "refund" }),
+      );
+    },
+  );
+
   it("names each chip the server sends, two at most", () => {
     renderTable({ source: "live" });
     const address = rowOf("Change delivery address");
@@ -156,12 +213,451 @@ describe("live topics table", () => {
     expect(screen.queryByText("runs")).toBeNull();
   });
 
-  it("keeps the measure's header on one line in the table", () => {
-    renderTable({ source: "live" }, topics, "table");
-    expect(screen.getByText("Resolution rate")).toHaveAttribute(
-      "title",
-      "Resolution rate",
+  it("greys a topic still sorting, with a striped bar and Sorting", () => {
+    renderTable({ source: "live" }, [
+      ...topics,
+      row("added", "Late delivery", 0, 0, 0, {
+        chips: ["sorting", "from_reports"],
+        sorting: { done: 10, total: 100 },
+      }),
+    ]);
+    const added = rowOf("Late delivery");
+    expect(added).toHaveAttribute("data-sorting", "true");
+    expect(within(added).getByTestId("sorting-bar")).toBeInTheDocument();
+    // Its count stays empty until the sorting finishes.
+    expect(within(added).getByTestId("sorting-count")).toBeEmptyDOMElement();
+    expect(within(added).getByText("From Reports")).toBeVisible();
+    expect(within(added).getByText("Sorting")).toBeVisible();
+    expect(within(added).queryByRole("img")).toBeNull();
+    // The heading counts it apart, as the design does.
+    expect(
+      screen.getByRole("heading", {
+        name: "What users want · 4 topics · 1 sorting",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  // A topic that couldn't sort read like a normal row with a count of 0 and
+  // counted as a topic.
+  it("mutes a topic that couldn't sort, with no count, and counts it apart", () => {
+    renderTable({ source: "live" }, [
+      ...topics,
+      row("probe", "Price match request", 0, 0, 0, {
+        chips: ["unsorted", "new"],
+      }),
+    ]);
+    const probe = rowOf("Price match request");
+    expect(probe).toHaveAttribute("data-unsorted", "true");
+    expect(within(probe).getByTestId("unsorted-count")).toBeEmptyDOMElement();
+    expect(within(probe).getByText("Couldn't sort")).toBeVisible();
+    expect(
+      screen.getByRole("heading", {
+        name: "What users want · 4 topics · 1 couldn't sort",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("puts the sessions with no problem under Where AI falls short", () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter>
+          <Results
+            topics={topics}
+            model={{ measure, splits: [], source: "live" }}
+            view="bars"
+            lens={{ id: "short", name: "Where AI falls short" }}
+            topicPath={(t) => `/topics/${t.id}`}
+            onOpen={vi.fn()}
+            handoffs={{ live: true, busy: false, whyOn: false }}
+            noProblem={{ sessions: 52000, share: 0.72 }}
+          />
+        </MemoryRouter>
+      </ThemeProvider>,
     );
+    const none = screen.getByTestId("no-problem-row");
+    expect(none).toHaveTextContent("No problem · 72%");
+    expect(none).toHaveTextContent("52k");
+  });
+
+  it("adds the No problem found row to the table, so the rows add up", () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter>
+          <Results
+            topics={topics}
+            model={{ measure, splits: [], source: "live" }}
+            view="table"
+            lens={{ id: "short", name: "Where AI falls short" }}
+            topicPath={(t) => `/topics/${t.id}`}
+            onOpen={vi.fn()}
+            handoffs={{ live: true, busy: false, whyOn: false }}
+            noProblem={{ sessions: 52000, share: 0.72 }}
+          />
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+    const none = screen.getByTestId("no-problem-table-row");
+    expect(none).toHaveTextContent("No problem found");
+    expect(none).toHaveTextContent("52,000");
+    expect(none).toHaveTextContent("72%");
+  });
+
+  it("names a row by its description and share, and its New chip's day", async () => {
+    renderTable({ source: "live" }, [
+      row("cancel", "Cancel subscription", 7200, 0.29, 0.29, {
+        chips: ["new"],
+        share: 0.07,
+        description: "Wants to cancel",
+        first_seen_at: "2026-11-26T08:00:00Z",
+      }),
+    ]);
+    expect(screen.getByText("Cancel subscription")).toHaveAttribute(
+      "title",
+      "Wants to cancel · 7% of all Sessions",
+    );
+    // The name and the count show the design-system tooltip on hover, as
+    // the bar's segments do.
+    fireEvent.mouseOver(screen.getByTestId("topic-row-name"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Wants to cancel · 7% of all Sessions",
+    );
+  });
+
+  it("shows a row's full count in the design-system tooltip", async () => {
+    renderTable({ source: "live" }, [
+      row("cancel", "Cancel subscription", 7200, 0.29, 0.29),
+    ]);
+    fireEvent.mouseOver(screen.getByTestId("topic-row-count"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "7,200 Sessions",
+    );
+  });
+
+  it("draws Over time as small charts, the changed ones first", () => {
+    renderTable({ source: "live" }, topics, "time");
+    const grid = screen.getByRole("region", { name: "Topics over time" });
+    // The design's header and key (it counted "0 got better" and had no
+    // key before).
+    expect(within(grid).getByTestId("time-grid-header")).toHaveTextContent(
+      "1 got worse, 1 new vs the period before. Changes first. Faint bars are sessions a day.",
+    );
+    expect(within(grid).getByTestId("time-grid-key")).toHaveTextContent(
+      "WorseBetterNewSame",
+    );
+    const cards = within(grid).getAllByRole("link");
+    expect(cards.map((card) => card.getAttribute("data-tone"))).toEqual([
+      "worse",
+      "new",
+      "same",
+      "same",
+    ]);
+    expect(cards[0]).toHaveTextContent("Refund status");
+  });
+
+  it("draws each card's 14 days, its line in its card's colour", () => {
+    const days = Array.from({ length: 14 }, (_, i) => ({
+      date: `2026-12-${String(i + 1).padStart(2, "0")}`,
+      value: 100,
+    }));
+    const refund = row("refund", "Refund status", 12500, 0.61, 0.92, {
+      chips: ["got_worse"],
+      // The time range is 7 days; the cards still draw the server's 14.
+      sparkline: days.slice(-7),
+      trend: days,
+      measure_daily: days.map((d, i) => ({
+        date: d.date,
+        value: i < 9 ? 0.92 : 0.6,
+      })),
+    });
+    renderTable({ source: "live" }, [refund], "time");
+    expect(
+      screen.getByRole("heading", { name: "Resolution rate · 14 days" }),
+    ).toBeInTheDocument();
+    const grid = screen.getByRole("region", { name: "Topics over time" });
+    expect(within(grid).getByTestId("time-card-days")).toHaveTextContent(
+      "Dec 1Dec 14",
+    );
+    expect(within(grid).getByTestId("time-card-line")).toHaveAttribute(
+      "data-tone",
+      "worse",
+    );
+    expect(within(grid).getByText("100%")).toBeInTheDocument();
+  });
+
+  it("draws and names a release only on the card the server attributes it to", () => {
+    const days = Array.from({ length: 14 }, (_, i) => ({
+      date: `2026-12-${String(i + 1).padStart(2, "0")}`,
+      value: 100 + i,
+    }));
+    const daily = (drop) =>
+      days.map((d, i) => ({ date: d.date, value: i < 10 ? 0.92 : drop }));
+    const refund = row("refund", "Refund status", 12500, 0.61, 0.92, {
+      chips: ["got_worse"],
+      trend: days,
+      measure_daily: daily(0.6),
+      release: {
+        id: "m1",
+        name: "Prompt v2.4",
+        at: "2026-12-11T23:59:00+00:00",
+      },
+    });
+    const track = row("track", "Track an order", 47900, 0.86, 0.85, {
+      trend: days,
+      measure_daily: daily(0.86),
+      release: null,
+    });
+    renderTable({ source: "live" }, [refund, track], "time");
+    const grid = screen.getByRole("region", { name: "Topics over time" });
+    const [first, second] = within(grid).getAllByRole("link");
+    expect(first).toHaveTextContent("Refund status");
+    expect(within(first).getByTestId("time-card-release")).toHaveTextContent(
+      "Prompt v2.4 · Dec 11",
+    );
+    expect(
+      within(first).getByTestId("time-card-release-line"),
+    ).toBeInTheDocument();
+    // A steady topic draws no release line and names none.
+    expect(within(second).queryByTestId("time-card-release-line")).toBeNull();
+    expect(within(second).queryByTestId("time-card-release")).toBeNull();
+
+    // Hovering the release day reads it out with the measure and sessions.
+    const chart = within(first).getByTestId("time-card-chart");
+    chart.getBoundingClientRect = () => ({
+      left: 0,
+      top: 0,
+      width: 140,
+      height: 64,
+      right: 140,
+      bottom: 64,
+    });
+    fireEvent.mouseMove(chart, { clientX: 105 });
+    const readout = screen.getByTestId("time-card-readout");
+    expect(readout).toHaveTextContent("Dec 11 · Prompt v2.4");
+    expect(readout).toHaveTextContent("Resolution rate 60%");
+    expect(readout).toHaveTextContent("110 Sessions");
+  });
+
+  it("says who reads the ending, and what Ended badly counts", async () => {
+    renderTable({
+      source: "live",
+      outcome_labels: { escalated: "Returned", unresolved: "Failed" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "What the colours mean" }),
+    );
+    expect(
+      await screen.findByText(/Nobody labels them by hand/),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("ended-badly-meaning")).toHaveTextContent(
+      "Ended badly (on Where AI falls short) = returned + failed.",
+    );
+  });
+
+  // The design's table: Topic, Sessions (with a small bar), Share, the
+  // measure, Change, Users, Avg cost and Trend, each header sorting it.
+  it("sorts the table by a header, and back the other way", () => {
+    renderTable(
+      { source: "live" },
+      topics.map((topic, i) => ({ ...topic, share: 0.1 * (i + 1), users: i })),
+      "table",
+    );
+    const table = screen.getByRole("table", { name: "Topics" });
+    for (const name of ["Share", "Change", "Users", "Avg cost", "Trend"])
+      expect(
+        within(table).getByRole("columnheader", { name }),
+      ).toBeInTheDocument();
+    const names = () =>
+      within(table)
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => within(row).getAllByRole("link")[0].textContent);
+    fireEvent.click(within(table).getByRole("button", { name: "Sessions" }));
+    expect(names()[0]).toBe("Track an order");
+    fireEvent.click(within(table).getByRole("button", { name: "Sessions" }));
+    expect(names()[0]).toBe("Change delivery address");
+    // The measure and its change sort worst first: the lowest rate, the
+    // biggest drop.
+    fireEvent.click(
+      within(table).getByRole("button", { name: "Resolution rate" }),
+    );
+    expect(names()[0]).toBe("Change delivery address");
+    fireEvent.click(
+      within(table).getByRole("button", { name: "Resolution rate" }),
+    );
+    expect(names()[0]).toBe("Track an order");
+    fireEvent.click(within(table).getByRole("button", { name: "Change" }));
+    expect(names()[0]).toBe("Refund status");
+  });
+
+  it("draws the measure a day and its release on a row's Trend", () => {
+    // What the live read brings with the measure a day: each day's measure
+    // and the release the topic is clearly worse on.
+    const days = ["2026-11-29", "2026-11-30", "2026-12-01"];
+    const refund = row("refund", "Refund status", 12500, 0.61, 0.92, {
+      sparkline: days.map((date) => ({ date, value: 1700 })),
+      measure_daily: days.map((date, i) => ({
+        date,
+        value: i < 2 ? 0.92 : 0.61,
+      })),
+      release: { id: "r1", name: "Prompt v2.4", at: "2026-11-30T23:59:00Z" },
+    });
+    renderTable({ source: "live" }, [refund], "table");
+    const table = screen.getByRole("table", { name: "Topics" });
+    const trend = within(table).getByTestId("topic-trend");
+    expect(trend).toHaveAttribute("data-measure", "true");
+    expect(within(table).getByTestId("topic-trend-release")).toHaveTextContent(
+      "Prompt v2.4 · Nov 30",
+    );
+  });
+
+  it("draws the Trend red only on a clear drop, with the outcome key", () => {
+    const days = ["2026-11-29", "2026-11-30", "2026-12-01"];
+    const daily = (now) =>
+      days.map((date, i) => ({ date, value: i < 2 ? 0.9 : now }));
+    renderTable(
+      { source: "live" },
+      [
+        row("refund", "Refund status", 12500, 0.61, 0.92, {
+          measure_daily: daily(0.61),
+        }),
+        row("track", "Track an order", 47900, 0.86, 0.85, {
+          measure_daily: daily(0.86),
+        }),
+      ],
+      "table",
+    );
+    const table = screen.getByRole("table", { name: "Topics" });
+    const [refund, track] = within(table).getAllByTestId("topic-trend");
+    expect(refund).toHaveAttribute("data-tone", "worse");
+    expect(track).toHaveAttribute("data-tone", "quiet");
+    // The table's heading carries the outcome key, as the bars' does.
+    expect(
+      screen.getByRole("button", { name: "What the colours mean" }),
+    ).toBeInTheDocument();
+  });
+
+  // QA: on How users feel the key still led with the outcome colours and
+  // Ended badly. The design fills that lens by feeling, its bars and its
+  // key alike (overview.js:553-566, 1974, 2735).
+  it.each(["bars", "table"])(
+    "fills How users feel by feeling and defines only the feelings (%s)",
+    async (view) => {
+      const felt = (id, count) => ({
+        lens: "feel",
+        feelings: {
+          satisfied: 0,
+          neutral: 0,
+          confused: 0,
+          frustrated: 0,
+          [id]: count,
+        },
+      });
+      const feelTopics = [
+        row("satisfied", "Satisfied", 750, 0.9, 0.9, felt("satisfied", 750)),
+        row("frustrated", "Frustrated", 250, 0.2, 0.2, felt("frustrated", 250)),
+      ];
+      render(
+        <ThemeProvider theme={theme}>
+          <MemoryRouter>
+            <Results
+              topics={feelTopics}
+              model={{
+                measure,
+                splits: [],
+                source: "live",
+                feelings: {
+                  satisfied: 750,
+                  neutral: 0,
+                  confused: 0,
+                  frustrated: 250,
+                },
+              }}
+              view={view}
+              lens={{ id: "feel", name: "How users feel" }}
+              topicPath={(t) => `/topics/${t.id}`}
+              onOpen={vi.fn()}
+              handoffs={{ live: true, busy: false, whyOn: false }}
+            />
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+      // Each feeling's bar is its own colour, not its outcomes.
+      expect(
+        screen.getByRole("img", { name: "Frustrated 100%" }),
+      ).toBeInTheDocument();
+      const key = screen.getByRole("button", { name: "What the colours mean" });
+      expect(key).toHaveAccessibleDescription("Satisfied 75%, Frustrated 25%");
+      fireEvent.click(key);
+      const meaning = await screen.findByTestId("feel-legend-meaning");
+      expect(meaning).toHaveTextContent(
+        "When a session ends, Topics reads the whole conversation and its tool results and picks one ending.",
+      );
+      expect(meaning).toHaveTextContent(
+        "Satisfied: thanked the agent or left happy.",
+      );
+      expect(meaning).toHaveTextContent(
+        "Frustrated: complained, swore, or gave up angry.",
+      );
+      expect(meaning).not.toHaveTextContent("Resolved");
+      expect(screen.queryByTestId("ended-badly-meaning")).toBeNull();
+    },
+  );
+
+  it("keeps the outcome key on How users feel when its rows carry no feelings", async () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter>
+          <Results
+            topics={[
+              row("satisfied", "Satisfied", 750, 0.9, 0.9),
+              row("frustrated", "Frustrated", 250, 0.2, 0.2),
+            ]}
+            model={{
+              measure,
+              splits: [],
+              source: "live",
+              feelings: {
+                satisfied: 750,
+                neutral: 0,
+                confused: 0,
+                frustrated: 250,
+              },
+            }}
+            view="bars"
+            lens={{ id: "feel", name: "How users feel" }}
+            topicPath={(t) => `/topics/${t.id}`}
+            onOpen={vi.fn()}
+            handoffs={{ live: true, busy: false, whyOn: false }}
+          />
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "What the colours mean" }),
+    );
+    // The bars are drawn by outcome, so the key says what those mean.
+    expect(
+      await screen.findByTestId("ended-badly-meaning"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("feel-legend-meaning")).toBeNull();
+  });
+
+  it("says New where a new topic's change would be", () => {
+    renderTable(
+      { source: "live" },
+      [
+        row("cancel", "Cancel subscription", 7200, 0.29, null, {
+          chips: ["new"],
+          measure: { value: 0.29, previous: null, delta: null },
+        }),
+      ],
+      "table",
+    );
+    const table = screen.getByRole("table", { name: "Topics" });
+    const [, first] = within(table).getAllByRole("row");
+    // Topic, Sessions, Share, the measure, then Change.
+    const change = within(first).getAllByRole("cell")[4];
+    expect(change).toHaveTextContent(/^New$/);
   });
 
   it("names the colours without shares, which it still reads out", async () => {

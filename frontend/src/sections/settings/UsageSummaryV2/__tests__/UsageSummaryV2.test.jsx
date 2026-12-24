@@ -18,9 +18,25 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
-vi.mock("src/utils/format-number", () => ({
-  fCurrency: (val) => `$${Number(val || 0).toFixed(2)}`,
-  fUsage: (val, unit) => `${Number(val || 0).toLocaleString()} ${unit}`,
+vi.mock("src/utils/format-number", async () => {
+  const actual = await vi.importActual("src/utils/format-number");
+  return {
+    ...actual,
+    fCurrency: (val) => `$${Number(val || 0).toFixed(2)}`,
+  };
+});
+
+vi.mock("src/api/simulate-environments/runPolicy", () => ({
+  runPolicyKey: ["simulation-run-policy"],
+  useSimulationRunPolicy: () => ({
+    isLoading: false,
+    isError: false,
+    data: { billing_active: true, can_edit: true, max_run_credits: null },
+  }),
+  useUpdateSimulationRunPolicy: () => ({
+    isPending: false,
+    mutate: vi.fn(),
+  }),
 }));
 
 vi.mock("react-apexcharts", () => ({
@@ -70,6 +86,45 @@ describe("UsageSummaryV2", () => {
   it("should be importable", async () => {
     const module = await import("../UsageSummaryV2");
     expect(module.default).toBeDefined();
+  });
+
+  it("shows the credit that is left, with the way to its place on Billing", async () => {
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    renderWithQuery(
+      <UsageSummaryV2 credits={{ available_usd: "12.500000" }} />,
+    );
+
+    const link = await screen.findByRole("link", { name: "$12.50 available" });
+    expect(link).toHaveAttribute(
+      "href",
+      "/dashboard/settings/billing#ai-gateway-credits",
+    );
+    expect(screen.getByTestId("usage-credit-balance")).toHaveTextContent(
+      "AI Gateway credits: $12.50 available",
+    );
+  });
+
+  it("shows a used-up credit as zero", async () => {
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    renderWithQuery(
+      <UsageSummaryV2 credits={{ available_usd: "0", granted_usd: "10" }} />,
+    );
+
+    expect(
+      await screen.findByRole("link", { name: /^\$0(\.00)? available$/ }),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["the balance is not known", { enabled: true, available_usd: null }],
+    ["there never was any credit", { available_usd: "0", granted_usd: "0" }],
+    ["the credit was not read", null],
+  ])("shows no credit line when %s", async (_, credits) => {
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    renderWithQuery(<UsageSummaryV2 credits={credits} />);
+
+    expect(await screen.findByText("Usage & Billing")).toBeInTheDocument();
+    expect(screen.queryByTestId("usage-credit-balance")).toBeNull();
   });
 
   it("does not show countdown chip for lifetime free plan", async () => {
@@ -208,7 +263,9 @@ describe("UsageSummaryV2", () => {
 
     renderWithQuery(<UsageSummaryV2 />);
 
-    expect(await screen.findByText("0.1 GB")).toBeInTheDocument();
+    expect(await screen.findByText("0.1")).toBeInTheDocument();
+    expect(screen.getByText(/of 50 GB free/)).toBeInTheDocument();
+    expect(screen.queryByText(/0\.1 GB of 50 GB free/)).not.toBeInTheDocument();
     expect(screen.queryByText(/91\.6M GB/)).not.toBeInTheDocument();
   });
 
@@ -448,6 +505,222 @@ describe("UsageSummaryV2", () => {
       screen.getByText("Usage by workspace — Simulation (Voice)"),
     ).toBeInTheDocument();
   });
+  it("renders human-readable non-duplicated units and consistent Daily usage total", async () => {
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    mockUsageOverview({
+      ...BASE_OVERVIEW,
+      dimensions: [
+        {
+          key: "sandbox_vcpu_hours",
+          display_name: "Sandbox Compute",
+          display_unit: "vCPU-hours",
+          current_usage: 0,
+          projected_usage: 0,
+          free_allowance: 10,
+          estimated_cost: 0,
+          tier_breakdown: [],
+        },
+        {
+          key: "observe_ingest_gb",
+          display_name: "Observe Trace Ingest",
+          display_unit: "GB",
+          current_usage: 0,
+          projected_usage: 0,
+          free_allowance: 1,
+          estimated_cost: 0,
+          tier_breakdown: [],
+        },
+        {
+          key: "mcp_tool_calls",
+          display_name: "MCP Tool Calls",
+          display_unit: "calls",
+          current_usage: 1,
+          projected_usage: 1,
+          free_allowance: 0,
+          estimated_cost: 0,
+          tier_breakdown: [],
+        },
+      ],
+    });
+
+    renderWithQuery(<UsageSummaryV2 />);
+
+    expect(await screen.findByText(/of 10 vCPU-hr free/)).toBeInTheDocument();
+    expect(screen.getByText(/of 1 GB free/)).toBeInTheDocument();
+    expect(screen.getByText("1 call")).toBeInTheDocument();
+    expect(screen.getByText("0 vCPU-hr total")).toBeInTheDocument();
+    expect(screen.queryByText(/vCPU-hours/)).not.toBeInTheDocument();
+  });
+
+  it("assigns fitting icons to current dimensions and uses primary contrast tokens for selected chips", async () => {
+    const { default: UsageSummaryV2, DIMENSION_CONFIG } = await import(
+      "../UsageSummaryV2"
+    );
+    mockUsageOverview({
+      ...BASE_OVERVIEW,
+      dimensions: [
+        {
+          key: "sandbox_vcpu_hours",
+          display_name: "Sandbox vCPU",
+          display_unit: "vCPU-hours",
+          current_usage: 2,
+          projected_usage: 2,
+          free_allowance: 10,
+          estimated_cost: 0,
+          tier_breakdown: [],
+        },
+        {
+          key: "eval_runs",
+          display_name: "Eval Runs",
+          display_unit: "runs",
+          current_usage: 5,
+          projected_usage: 5,
+          free_allowance: 100,
+          estimated_cost: 0,
+          tier_breakdown: [],
+        },
+        {
+          key: "mcp_tool_calls",
+          display_name: "MCP Tool Calls",
+          display_unit: "calls",
+          current_usage: 3,
+          projected_usage: 3,
+          free_allowance: 100,
+          estimated_cost: 0,
+          tier_breakdown: [],
+        },
+      ],
+    });
+
+    renderWithQuery(<UsageSummaryV2 />);
+
+    const sandboxChip = await screen.findByTestId(
+      "dimension-chip-sandbox_vcpu_hours",
+    );
+    const evalChip = screen.getByTestId("dimension-chip-eval_runs");
+    const mcpChip = screen.getByTestId("dimension-chip-mcp_tool_calls");
+
+    expect(sandboxChip).toHaveAttribute("data-icon", "solar:cpu-linear");
+    expect(evalChip).toHaveAttribute("data-icon", "solar:check-circle-linear");
+    expect(mcpChip).toHaveAttribute("data-icon", "solar:plug-circle-linear");
+    expect(DIMENSION_CONFIG.protect_ai_checks.icon).toBe(
+      "solar:shield-check-linear",
+    );
+    expect(DIMENSION_CONFIG.observe_ingest_gb.icon).toBe(
+      "solar:chart-2-linear",
+    );
+
+    // Selected chip uses filled variant and switches cleanly when another product is clicked.
+    expect(sandboxChip.className).toContain("MuiChip-filled");
+    await userEvent.click(evalChip);
+    expect(evalChip.className).toContain("MuiChip-filled");
+    expect(sandboxChip.className).toContain("MuiChip-outlined");
+  });
+
+  it("formats billing period naturally, labels current range This month, preserves unsaved input during range switch, and shows Refresh feedback", async () => {
+    const { default: UsageSummaryV2, formatBillingPeriodRange } = await import(
+      "../UsageSummaryV2"
+    );
+
+    expect(formatBillingPeriodRange("2026-12-01", "2026-12-31")).toBe(
+      "1 – 31 Dec 2026",
+    );
+    expect(formatBillingPeriodRange("2026-10-01", "2026-12-31")).toBe(
+      "1 Oct – 31 Dec 2026",
+    );
+    expect(formatBillingPeriodRange("2025-12-01", "2026-01-31")).toBe(
+      "1 Dec 2025 – 31 Jan 2026",
+    );
+
+    let resolveRangeSwitch;
+    let shouldFailRefresh = false;
+
+    mockGet.mockImplementation((url, config) => {
+      if (url === "/usage/v2/usage-overview/") {
+        if (shouldFailRefresh) {
+          return Promise.reject(new Error("Network unavailable"));
+        }
+        if (config?.params?.period_end) {
+          return new Promise((resolve) => {
+            resolveRangeSwitch = () =>
+              resolve({
+                data: {
+                  result: {
+                    ...BASE_OVERVIEW,
+                    billing_period_start: "2026-10-01",
+                    billing_period_end: "2026-12-31",
+                    total_estimated_cost: 42,
+                    total_with_platform: 42,
+                  },
+                },
+              });
+          });
+        }
+        return Promise.resolve({
+          data: {
+            result: {
+              ...BASE_OVERVIEW,
+              billing_period_start: "2026-12-01",
+              billing_period_end: "2026-12-31",
+            },
+          },
+        });
+      }
+      if (url === "/usage/v2/notifications/") {
+        return Promise.resolve({ data: { result: { banners: [] } } });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    renderWithQuery(<UsageSummaryV2 />);
+
+    expect(await screen.findByText("1 – 31 Dec 2026")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "This month" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "MTD" })).not.toBeInTheDocument();
+
+    // Type an unsaved value in SimulationRunLimitCard before switching ranges.
+    const creditInput = await screen.findByTestId(
+      "run-policy-max-credits-input",
+    );
+    await userEvent.type(creditInput, "250");
+    expect(creditInput).toHaveValue("250");
+
+    // Switch to 3M while the request is still in flight: page must NOT blank or lose input.
+    await userEvent.click(screen.getByRole("button", { name: "3M" }));
+    expect(screen.getByText("Usage & Billing")).toBeInTheDocument();
+    expect(screen.getByTestId("usage-data-loading")).toBeInTheDocument();
+    expect(screen.getByTestId("run-policy-max-credits-input")).toHaveValue(
+      "250",
+    );
+
+    // Resolve 3M fetch and verify updated dates + preserved input.
+    resolveRangeSwitch();
+    expect(await screen.findByText("1 Oct – 31 Dec 2026")).toBeInTheDocument();
+    expect(screen.getByTestId("run-policy-max-credits-input")).toHaveValue(
+      "250",
+    );
+
+    // Switch back to This month and test Refresh success -> "Updated just now".
+    await userEvent.click(screen.getByRole("button", { name: "This month" }));
+    expect(await screen.findByText("1 – 31 Dec 2026")).toBeInTheDocument();
+
+    const refreshBtn = screen.getByRole("button", {
+      name: "Refresh usage data",
+    });
+    await userEvent.click(refreshBtn);
+    expect(await screen.findByTestId("usage-refresh-status")).toHaveTextContent(
+      "Updated just now",
+    );
+
+    // Test Refresh failure -> inline error alert.
+    shouldFailRefresh = true;
+    await userEvent.click(refreshBtn);
+    expect(await screen.findByTestId("usage-refresh-error")).toHaveTextContent(
+      "Network unavailable",
+    );
+  });
 });
 
 describe("WorkspaceBreakdown", () => {
@@ -495,5 +768,138 @@ describe("WorkspaceBreakdown", () => {
     expect((await screen.findAllByText("Observe Trace Ingest")).length).toBeGreaterThan(0);
     expect(screen.getByText("1 to 26 GB")).toBeInTheDocument();
     expect(screen.getByText("Hide pricing tiers")).toBeInTheDocument();
+  });
+
+  it("derives full multi-month billing period end and scales CSV export for 3M/6M/12M", async () => {
+    const {
+      default: UsageSummaryV2,
+      resolveEffectiveBillingPeriodEnd,
+      buildUsageCSV,
+      buildUsageCSVFilename,
+      formatBillingPeriodRange,
+    } = await import("../UsageSummaryV2");
+
+    // Helper unit assertions: when API returns only the start month's end date,
+    // extend to the last calendar day of period_end (including leap years).
+    expect(resolveEffectiveBillingPeriodEnd("2026-10-31", "2026-12")).toBe(
+      "2026-12-31",
+    );
+    expect(resolveEffectiveBillingPeriodEnd("2026-01-31", "2026-12")).toBe(
+      "2026-12-31",
+    );
+    expect(resolveEffectiveBillingPeriodEnd("2024-01-31", "2024-02")).toBe(
+      "2024-02-29",
+    );
+    expect(resolveEffectiveBillingPeriodEnd("2026-12-31", undefined)).toBe(
+      "2026-12-31",
+    );
+    expect(resolveEffectiveBillingPeriodEnd("2026-12-31", "2026-12")).toBe(
+      "2026-12-31",
+    );
+
+    // CSV filename reflects multi-month ranges while preserving single-month naming.
+    expect(buildUsageCSVFilename("2026-12", undefined)).toBe(
+      "usage-2026-12.csv",
+    );
+    expect(buildUsageCSVFilename("2026-10", "2026-12")).toBe(
+      "usage-2026-10-to-2026-12.csv",
+    );
+    expect(buildUsageCSVFilename("2026-01", "2026-12")).toBe(
+      "usage-2026-01-to-2026-12.csv",
+    );
+
+    // CSV rows include Period column and scale Free Allowance by periodMonthCount,
+    // making 3M and 12M exports distinct even when usage is zero.
+    const sampleDims = [
+      {
+        display_name: "Simulations",
+        current_usage: 0,
+        display_unit: "runs",
+        free_allowance: 10,
+        projected_usage: 0,
+        estimated_cost: 0,
+      },
+    ];
+    const csv3m = buildUsageCSV(sampleDims, {
+      period: "2026-10",
+      periodEnd: "2026-12",
+      periodMonthCount: 3,
+      billingPeriodStart: "2026-10-01",
+      billingPeriodEnd: "2026-12-31",
+    });
+    const csv12m = buildUsageCSV(sampleDims, {
+      period: "2026-01",
+      periodEnd: "2026-12",
+      periodMonthCount: 12,
+      billingPeriodStart: "2026-01-01",
+      billingPeriodEnd: "2026-12-31",
+    });
+    expect(csv3m).not.toBe(csv12m);
+    expect(csv3m).toContain(
+      '"Period","Dimension","Current Usage","Unit","Free Allowance","Projected","Estimated Cost"',
+    );
+    expect(csv3m).toContain(
+      '"2026-10-01 to 2026-12-31","Simulations","0","runs","30","0","0"',
+    );
+    expect(csv12m).toContain(
+      '"2026-01-01 to 2026-12-31","Simulations","0","runs","120","0","0"',
+    );
+
+    // Rendered component test: when API returns only start-month billing_period_end
+    // on 3M, UI still renders the full 3M range and non-zero days remaining.
+    const now = new Date();
+    const curYear = now.getFullYear();
+    const curMonth = now.getMonth() + 1;
+    const endYYYYMM = `${curYear}-${String(curMonth).padStart(2, "0")}`;
+    const startDate = new Date(curYear, now.getMonth() - 2, 1);
+    const startYear = startDate.getFullYear();
+    const startMonth = startDate.getMonth() + 1;
+    const startLastDay = new Date(startYear, startMonth, 0).getDate();
+    const startFirstIso = `${startYear}-${String(startMonth).padStart(2, "0")}-01`;
+    const startLastIso = `${startYear}-${String(startMonth).padStart(2, "0")}-${String(startLastDay).padStart(2, "0")}`;
+    const expectedEndIso = resolveEffectiveBillingPeriodEnd(
+      startLastIso,
+      endYYYYMM,
+    );
+    const expectedRangeText = formatBillingPeriodRange(
+      startFirstIso,
+      expectedEndIso,
+    );
+
+    mockGet.mockImplementation((url, config) => {
+      if (url === "/usage/v2/usage-overview/") {
+        if (config?.params?.period_end) {
+          return Promise.resolve({
+            data: {
+              result: {
+                ...BASE_OVERVIEW,
+                plan: "payg",
+                plan_display_name: "Pay-as-you-go",
+                period: config.params.period,
+                billing_period_start: startFirstIso,
+                billing_period_end: startLastIso,
+              },
+            },
+          });
+        }
+        return Promise.resolve({
+          data: {
+            result: {
+              ...BASE_OVERVIEW,
+              plan: "payg",
+              plan_display_name: "Pay-as-you-go",
+            },
+          },
+        });
+      }
+      return Promise.resolve({
+        data: { result: { banners: [], series: [], workspaces: [] } },
+      });
+    });
+
+    renderWithQuery(<UsageSummaryV2 />);
+    await userEvent.click(await screen.findByRole("button", { name: "3M" }));
+
+    expect(await screen.findByText(expectedRangeText)).toBeInTheDocument();
   });
 });

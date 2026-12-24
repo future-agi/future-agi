@@ -490,7 +490,7 @@ export default function SourceCards({
             <InputAdornment position="start">
               <Iconify
                 icon="solar:magnifer-linear"
-                width={18}
+                width={16}
                 sx={{ color: "text.disabled" }}
               />
             </InputAdornment>

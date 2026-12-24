@@ -69,7 +69,7 @@ function AgentTypeCell({ row }) {
       {config.icon && (
         <SvgColor
           src={config.icon}
-          sx={{ width: 16, height: 16, color: "text.primary" }}
+          sx={{ width: 14, height: 14, color: "text.primary" }}
         />
       )}
       <Typography variant="caption" sx={{ fontWeight: 500 }}>
@@ -88,7 +88,7 @@ function LanguagesCell({ getValue }) {
     .map((lang) => languageMap[lang] || lang);
   const remaining = value.length - maxVisible;
   return (
-    <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+    <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
       {visible.join(", ")}
       {remaining > 0 ? `, +${remaining}` : ""}
     </Typography>
@@ -167,7 +167,7 @@ function AgentDefinitions() {
         size: 140,
         enableSorting: false,
         cell: ({ getValue }) => (
-          <Typography variant="body2" sx={{ fontSize: 12 }}>
+          <Typography variant="body2" sx={{ fontSize: 11 }}>
             {getValue() ? camelCaseToTitleCase(getValue()) : "-"}
           </Typography>
         ),
@@ -181,7 +181,7 @@ function AgentDefinitions() {
         cell: ({ row, getValue }) => {
           const isChat = row.original.agent_type === AGENT_TYPES.CHAT;
           return (
-            <Typography variant="body2" sx={{ fontSize: 12 }}>
+            <Typography variant="body2" sx={{ fontSize: 11 }}>
               {isChat ? "NA" : getValue() || "-"}
             </Typography>
           );
@@ -202,7 +202,7 @@ function AgentDefinitions() {
         size: 100,
         enableSorting: false,
         cell: ({ getValue }) => (
-          <Typography variant="body2" sx={{ fontSize: 12 }}>
+          <Typography variant="body2" sx={{ fontSize: 11 }}>
             {getValue() ? `v${getValue()}` : "-"}
           </Typography>
         ),
@@ -274,7 +274,7 @@ function AgentDefinitions() {
                   >
                     <SvgColor
                       src="/assets/icons/agent/docs.svg"
-                      sx={{ height: 16, width: 16, mr: 1 }}
+                      sx={{ height: 14, width: 14, mr: 1 }}
                     />
                     <Typography typography="s1" fontWeight="fontWeightMedium">
                       View Docs
@@ -283,7 +283,7 @@ function AgentDefinitions() {
                   <Button
                     variant="contained"
                     color="primary"
-                    startIcon={<Iconify icon="solar:add-linear" width={16} />}
+                    startIcon={<Iconify icon="solar:add-linear" width={14} />}
                     disabled={
                       !RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role]
                     }

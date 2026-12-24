@@ -116,6 +116,7 @@ class FakeInstallation(Installation):
         self.extra_containers = []
         self.hidden = set()         # references `docker image inspect` cannot find
         self.failures = {}          # compose verb -> exception, or callable run first
+        self.results = {}           # compose verb -> CommandResult (check raises on rc)
         self.up_skip = set()        # services `up` does not recreate
         self.third_party = {"postgres": "postgres:16"}  # services whose image is not a Future AGI one
         self.up_pull_never = False  # what supports_up_pull_never() answers
@@ -202,6 +203,11 @@ class FakeInstallation(Installation):
             if isinstance(failure, BaseException):
                 raise failure
             failure(*args)
+        result = self.results.get(verb)
+        if result is not None:
+            if check and result.returncode != 0:
+                raise InstallError(self.explain_failure(result))
+            return result
         if verb == "pull":
             resolved = self.resolved_images()
             for service in args[1:]:
@@ -415,6 +421,10 @@ class UpdaterCase(unittest.TestCase):
                  f"AGENTCC_MCP_STATE_KEYS={'synthetic-mcp-state-' + 'x' * 32}"]
         if self.mode == "distributed":
             lines.append("COMPOSE_FILE=docker-compose.distributed.yml")
+            # As ./bin/install writes them: an empty pair would get new values
+            # (deploy/update/gateway_tokens.py, test_gateway_token_rotation.py).
+            lines += [f"AGENTCC_ADMIN_TOKEN={'synthetic-gateway-admin-' + 'x' * 32}",
+                      f"AGENTCC_INTERNAL_API_KEY={'synthetic-gateway-internal-' + 'x' * 32}"]
         lines.append("")
         for variable, value in values.items():
             if value is not None:
@@ -991,6 +1001,24 @@ class ApplySuccessTests(UpdaterCase):
             ),
             ("receipt", "succeeded"),
             ("clear_journal",),
+            # After the receipt: the harness versions backfill.
+            (
+                "compose",
+                (
+                    "exec",
+                    "-T",
+                    "-e",
+                    "SERVICE_TYPE=bootstrap",
+                    "-e",
+                    "STARTUP_DB_MUTATION_MODE=operator",
+                    "app",
+                    "python",
+                    "manage.py",
+                    "harness_versions_backfill",
+                    "--auto",
+                ),
+                False,
+            ),
         ])
 
     def test_journal_is_on_disk_before_the_env_file_changes(self):
@@ -1146,6 +1174,19 @@ class ApplyModeTests(UpdaterCase):
                 ("pull", "backend", "frontend", "worker"),
                 ("up", "-d", "--no-build", "--wait", "--wait-timeout", "1200"),
                 ("exec", "-T", "backend", "python", "manage.py", "seal_org_api_keys", "--status", "--check"),
+                (
+                    "exec",
+                    "-T",
+                    "-e",
+                    "SERVICE_TYPE=bootstrap",
+                    "-e",
+                    "STARTUP_DB_MUTATION_MODE=operator",
+                    "backend",
+                    "python",
+                    "manage.py",
+                    "harness_versions_backfill",
+                    "--auto",
+                ),
             ],
         )
         self.assertIn(("wait_api",), self.log)
@@ -1185,11 +1226,12 @@ class ApplyModeTests(UpdaterCase):
     def test_standalone_apply_runs_seal_org_api_keys_check_and_fails_closed(self):
         self.apply()
         exec_calls = [c for c in self.compose_calls() if c[0] == "exec"]
-        self.assertEqual(len(exec_calls), 1)
-        self.assertEqual(exec_calls[0][:6], ("exec", "-T", "-w", "/app/backend", "app", "sh"))
-        self.assertIn("seal_org_api_keys --status --check", exec_calls[0][-1])
+        seal_calls = [c for c in exec_calls if "seal_org_api_keys" in " ".join(c)]
+        self.assertEqual(len(seal_calls), 1)
+        self.assertEqual(seal_calls[0][:6], ("exec", "-T", "-w", "/app/backend", "app", "sh"))
+        self.assertIn("seal_org_api_keys --status --check", seal_calls[0][-1])
         self.assertGreater(
-            self.log.index(("compose", exec_calls[0], False)),
+            self.log.index(("compose", seal_calls[0], False)),
             self.log.index(("wait_standalone",)),
         )
 
@@ -1209,8 +1251,78 @@ class ApplyModeTests(UpdaterCase):
         self.build("production")
         staged_by(self)
         self.apply(finishing_plan(self))
-        self.assertNotIn("exec", [c[0] for c in self.compose_calls()])
+        self.assertEqual(
+            [c for c in self.compose_calls() if "seal_org_api_keys" in " ".join(c)],
+            [],
+        )
         self.assertIn("reconcile_oss_upgrade_data --phase post-rollout", self.out.getvalue())
+
+    def seal_check_answers(self, returncode, stderr):
+        self.inst.results["exec"] = CommandResult(
+            ["docker", "compose", "exec"], returncode, "", stderr)
+
+    def test_apply_skips_seal_check_when_the_target_has_no_command(self):
+        # Releases without the command: their startup guard refuses it before
+        # Django looks it up (v1.50.0 to v1.68.0), or Django finds no such command.
+        answers = (
+            "Traceback (most recent call last):\n"
+            '  File "/app/backend/manage.py", line 22, in <module>\n'
+            "RuntimeError: seal_org_api_keys is disabled during mutation-free "
+            "startup. Only ['migrate'] may run in a one-shot SERVICE_TYPE=bootstrap "
+            "process\n",
+            "Unknown command: 'seal_org_api_keys'\n"
+            "Type 'manage.py help' for usage.\n",
+        )
+        for mode in ("standalone", "distributed"):
+            for stderr in answers:
+                with self.subTest(mode=mode, stderr=stderr):
+                    self.build(mode)
+                    self.seal_check_answers(1, stderr)
+                    self.apply()
+                    receipt = self.last_receipt()
+                    self.assertEqual(receipt["status"], "succeeded")
+                    self.assertEqual(
+                        receipt["note"],
+                        f"Skipped the API key sealing check: {TARGET} "
+                        "has no `manage.py seal_org_api_keys --status --check`",
+                    )
+                    self.assertIn(receipt["note"], self.out.getvalue())
+                    seal_execs = [
+                        c for c in self.compose_calls()
+                        if c[0] == "exec" and "seal_org_api_keys" in " ".join(c)
+                    ]
+                    self.assertEqual(len(seal_execs), 1)
+
+    def test_apply_with_a_passing_seal_check_records_no_skip(self):
+        for mode in ("standalone", "distributed"):
+            with self.subTest(mode=mode):
+                self.build(mode)
+                self.seal_check_answers(0, "")
+                self.apply()
+                receipt = self.last_receipt()
+                self.assertEqual(receipt["status"], "succeeded")
+                self.assertNotIn("note", receipt)
+                self.assertNotIn("Skipped the API key", self.out.getvalue())
+
+    def test_apply_fails_closed_when_the_seal_check_command_fails(self):
+        # The command exists and reports unsealed keys, or exec itself fails:
+        # the run stops after the restart, whatever the mode.
+        answers = (
+            "CommandError: OrgApiKey seal/hash check failed (legacy_plaintext=1).",
+            'service "app" is not running',
+        )
+        for mode in ("standalone", "distributed"):
+            for stderr in answers:
+                with self.subTest(mode=mode, stderr=stderr):
+                    self.build(mode)
+                    self.seal_check_answers(1, stderr)
+                    with self.assertRaises(UpdateError) as ctx:
+                        self.apply()
+                    self.assertIn("failed with exit code 1", str(ctx.exception))
+                    self.assertIn(stderr, str(ctx.exception))
+                    receipt = self.last_receipt()
+                    self.assertEqual(receipt["status"], "failed_during_rollout")
+                    self.assertNotIn("note", receipt)
 
     def test_distributed_changes_every_version_key_only(self):
         self.build("distributed")
@@ -4194,7 +4306,7 @@ class StagedUpdateTests(UpdaterCase):
         self.assertEqual({c["component"]: c["current_tags"] for c in receipt["components"]},
                          {"standalone": ["v1.0.0"]})
         # The staged images are on the host with their signed digests: verified again, not pulled again.
-        self.assertEqual([c[0] for c in self.compose_calls()], ["config", "up", "exec"])
+        self.assertEqual([c[0] for c in self.compose_calls()], ["config", "up", "exec", "exec"])
         self.assertEqual([e[1] for e in self.log if e[0] == "env_write"], [{}])
         self.assertNotIn(("env_restore",), self.log)
         self.assertEqual(self.inst.running["app"]["image_id"], id_of("futureagi/standalone", "v1.1.0"))
@@ -6317,7 +6429,7 @@ class Round4PullOnlyWhatIsNeededTests(UpdaterCase):
         self.apply(finishing_plan(self))
         receipt = self.last_receipt()
         self.assertEqual((receipt["status"], receipt["resumes"]), ("succeeded", str(staged)))
-        self.assertEqual([call[0] for call in self.compose_calls()], ["config", "up", "exec"])
+        self.assertEqual([call[0] for call in self.compose_calls()], ["config", "up", "exec", "exec"])
         self.assertEqual(self.inst.running["app"]["image_id"], id_of("futureagi/standalone", TARGET))
         self.assertIn("Already on this host with the expected digest, not pulled: futureagi/standalone:v1.1.0",
                       self.out.getvalue())
@@ -9689,6 +9801,179 @@ class DeploymentComparisonMutationTests(GitCheckoutCase):
         self.assertEqual(self.differences()["absent"], ["deploy/new.conf"])
 
 
+# ------------------------------------- apply: the earlier bundled MinIO store --
+
+class LegacyObjectStoreTests(UpdaterCase):
+    """A Standalone apply on the bundled store stops before the restart while the volume holds MinIO's files.
+
+    The release's object store refuses MinIO's tree until deploy/standalone/migrate-object-store has moved it,
+    so a restart onto it would leave uploads and every stored file unavailable. The updater asks the verified
+    app image's copier (`preflight`, read-only) and keeps the previous release running unless the answer is
+    "nothing" or "done".
+    """
+
+    VOLUME = f"{PROJECT}_app-data"
+    TARGET_ID = id_of("futureagi/standalone", TARGET)
+    UP = ("compose", ("up", "-d", "--no-build"), True)
+
+    def setUp(self):
+        super().setUp()
+        self.storage = {"STORAGE_BACKEND": "minio", "STORAGE_BUNDLED": "true"}
+        self.volume_answer = CommandResult([], 0, self.VOLUME + "\n", "")
+        self.preflight_answer = CommandResult([], 0, "status=copy\nowner=0:0\nused=10\nfree=99\nneeded=20\n", "")
+        self.arm()
+
+    def arm(self):
+        """The checkout ships the migration script; the app's resolved environment selects the bundled store."""
+
+        script = self.root / "deploy" / "standalone" / "migrate-object-store"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+        inst = self.inst
+        real_config = inst.config
+        real_docker_run = inst.docker_run
+
+        def config(refresh=False):
+            model = real_config(refresh)
+            if "app" in model["services"]:
+                model["services"]["app"]["environment"] = dict(self.storage)
+            model["volumes"] = {"app-data": {"name": self.VOLUME}}
+            return model
+
+        def docker_run(*args, check=True):
+            if args[:2] == ("volume", "inspect"):
+                self.log.append(("docker", tuple(args)))
+                return self.volume_answer
+            if args[:1] == ("run",):
+                self.log.append(("docker", tuple(args)))
+                return self.preflight_answer
+            return real_docker_run(*args, check=check)
+
+        inst.config = config
+        inst.docker_run = docker_run
+
+    def probes(self):
+        return [entry[1] for entry in self.log if entry[0] == "docker" and entry[1][0] in ("volume", "run")]
+
+    def assertRefused(self, exc):
+        self.assertEqual(exc.exit_code, 4)
+        self.assertEqual(self.env_bytes(), self.original)
+        self.assertIsNone(self.journal())
+        receipt = self.last_receipt()
+        self.assertEqual((receipt["status"], receipt["stage"]), ("failed_before_rollout", "pulled"))
+        self.assertNotIn(self.UP, self.log)
+        self.assertEqual(self.inst.running["app"]["image_id"], id_of("futureagi/standalone", "v1.0.0"))
+        self.assertIn("stopped before restarting anything", str(exc))
+        self.assertIn("deploy/standalone/migrate-object-store --to-image futureagi/standalone:v1.1.0", str(exc))
+        self.assertIn("--latest-only", str(exc))
+        self.assertIn("then run `./bin/update apply` again", str(exc))
+        return receipt
+
+    def test_a_volume_with_minio_files_stops_the_apply_before_the_restart(self):
+        exc = self.assertRaisesExactly(FailedBeforeRollout, self.apply)
+        self.assertRefused(exc)
+        self.assertIn(f"the app-data volume ({self.VOLUME}) still holds the files of the object store earlier "
+                      "releases bundled (MinIO)", str(exc))
+        self.assertIn("uploads and every stored file", str(exc))
+        volume, probe = self.probes()
+        self.assertEqual(volume, ("volume", "inspect", "--format", "{{.Name}}", self.VOLUME))
+        # The verified image, never pulled, no network, the volume mounted read-only: the check changes nothing.
+        self.assertEqual(probe, (
+            "run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--user", "0:0",
+            "--label", "ai.futureagi.object-migration=probe",
+            "--mount", f"type=volume,src={self.VOLUME},dst=/data,readonly,volume-nocopy",
+            "--entrypoint", "python", self.TARGET_ID, "-I", "-B", "/opt/futureagi/bin/migrate_objects.py",
+            "preflight", "--data", "/data"))
+
+    def test_a_swap_that_stopped_part_way_stops_the_apply_too(self):
+        self.preflight_answer = CommandResult([], 0, "status=swap\n", "")
+        exc = self.assertRaisesExactly(FailedBeforeRollout, self.apply)
+        self.assertRefused(exc)
+        self.assertIn("stopped part way through its swap; the same command finishes it", str(exc))
+
+    def test_a_check_that_does_not_answer_stops_the_apply(self):
+        self.preflight_answer = CommandResult(
+            [], 3, "", "migrate-object-store: not enough free space on the volume: 1.0 GiB free\n")
+        exc = self.assertRaisesExactly(FailedBeforeRollout, self.apply)
+        self.assertRefused(exc)
+        self.assertIn("did not answer (exit code 3: migrate-object-store: not enough free space", str(exc))
+
+    def test_an_unexpected_answer_stops_the_apply(self):
+        self.preflight_answer = CommandResult([], 0, "", "")
+        exc = self.assertRaisesExactly(FailedBeforeRollout, self.apply)
+        self.assertRefused(exc)
+        self.assertIn("did not answer (unexpected answer 'none')", str(exc))
+
+    def test_a_volume_that_cannot_be_inspected_stops_the_apply(self):
+        self.volume_answer = CommandResult(["docker", "volume", "inspect"], 1, "",
+                                           "Cannot connect to the Docker daemon\n")
+        exc = self.assertRaisesExactly(FailedBeforeRollout, self.apply)
+        self.assertRefused(exc)
+        self.assertEqual([call[0] for call in self.probes()], ["volume"])
+
+    def assertRestartsAsBefore(self, status):
+        self.preflight_answer = CommandResult([], 0, f"status={status}\n", "")
+        self.apply()
+        self.assertEqual(self.last_receipt()["status"], "succeeded")
+        self.assertEqual(self.inst.running["app"]["image_id"], self.TARGET_ID)
+        probe = ("docker", self.probes()[-1])
+        self.assertEqual(probe[1][0], "run")
+        self.assertLess(self.log.index(probe), self.log.index(self.UP))
+
+    def test_nothing_to_move_restarts_as_before(self):
+        self.assertRestartsAsBefore("nothing")
+
+    def test_a_finished_migration_restarts_as_before(self):
+        self.assertRestartsAsBefore("done")
+
+    def test_no_app_data_volume_yet_is_nothing_to_move(self):
+        self.volume_answer = CommandResult(["docker", "volume", "inspect"], 1, "",
+                                           f"Error response from daemon: get {self.VOLUME}: no such volume\n")
+        self.apply()
+        self.assertEqual(self.last_receipt()["status"], "succeeded")
+        self.assertEqual([call[0] for call in self.probes()], ["volume"])
+
+    def assertNotChecked(self, storage):
+        self.storage = storage
+        self.apply()
+        self.assertEqual(self.last_receipt()["status"], "succeeded")
+        self.assertEqual(self.probes(), [])
+
+    def test_external_object_storage_is_not_checked(self):
+        self.assertNotChecked({"STORAGE_BACKEND": "s3", "STORAGE_BUNDLED": "true"})
+
+    def test_an_app_without_the_bundled_store_is_not_checked(self):
+        self.assertNotChecked({"STORAGE_BACKEND": "minio"})
+
+    def test_an_app_without_storage_settings_is_not_checked(self):
+        self.assertNotChecked({})
+
+    def test_a_checkout_without_the_migration_script_is_not_checked(self):
+        (self.root / "deploy" / "standalone" / "migrate-object-store").unlink()
+        self.apply()
+        self.assertEqual(self.last_receipt()["status"], "succeeded")
+        self.assertEqual(self.probes(), [])
+
+    def test_a_distributed_install_is_not_checked(self):
+        self.build(mode="distributed")
+        self.arm()
+        self.apply()
+        self.assertEqual(self.last_receipt()["status"], "succeeded")
+        self.assertEqual(self.probes(), [])
+
+    def test_a_stage_restarts_nothing_and_is_not_checked(self):
+        plan = self.plan()
+        self.updater().apply(lambda history: plan, {"version": TARGET}, backup_command=BACKUP, stage=True)
+        self.assertEqual(self.last_receipt()["status"], "staged")
+        self.assertEqual(self.probes(), [])
+
+    def test_a_rollback_is_not_checked(self):
+        self.preflight_answer = CommandResult([], 0, "status=done\n", "")
+        self.applied()
+        self.preflight_answer = CommandResult([], 0, "status=copy\n", "")
+        self.rollback()
+        self.assertEqual(self.last_receipt()["status"], "rolled_back")
+        self.assertEqual(self.probes(), [])
 
 
 if __name__ == "__main__":

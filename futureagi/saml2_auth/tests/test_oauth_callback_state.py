@@ -191,9 +191,16 @@ class _Providers:
     def get(self, url, **_kwargs):
         self.calls.append(("GET", url))
         if url == f"{GITHUB_API}/user":
+            import zlib
+
             return _Reply(
                 200,
-                {"email": self.email, "name": "Synthetic GitHub", "login": "synthetic"},
+                {
+                    "id": zlib.crc32(self.email.encode()) + 1,
+                    "email": self.email,
+                    "name": "Synthetic GitHub",
+                    "login": "synthetic",
+                },
             )
         if url == f"{GITHUB_API}/user/emails":
             return _Reply(

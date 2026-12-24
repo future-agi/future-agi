@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import axios, { endpoints } from "src/utils/axios";
 import {
@@ -32,6 +33,7 @@ import {
   downloadSandboxLog,
   mapSandboxLog,
   mergeSandboxLogPages,
+  resolveSandboxLogParams,
   shouldPollSandboxLog,
   useRunSandboxLogs,
 } from "src/api/simulate-environments/sandboxLogs";
@@ -544,6 +546,69 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
     expect(result.current.data).toBeUndefined();
     expect(result.current.hasMore).toBe(false);
     expect(result.current.loadingMore).toBe(false);
+  });
+
+  it("opts live sandbox log fetches into tail=1 while preserving explicit overrides and completed forward windows", async () => {
+    expect(resolveSandboxLogParams({}, true)).toEqual({ tail: 1 });
+    expect(resolveSandboxLogParams({ level: "error" }, true)).toEqual({
+      level: "error",
+      tail: 1,
+    });
+    expect(resolveSandboxLogParams({}, false)).toEqual({});
+    expect(resolveSandboxLogParams({ tail: 0 }, true)).toEqual({ tail: 0 });
+    expect(resolveSandboxLogParams({ cursor: 2000 }, true)).toEqual({
+      cursor: 2000,
+    });
+    expect(resolveSandboxLogParams({ after_sequence: 500 }, true)).toEqual({
+      after_sequence: 500,
+    });
+    expect(resolveSandboxLogParams({ before_sequence: 500 }, true)).toEqual({
+      before_sequence: 500,
+    });
+
+    const getSpy = vi.spyOn(axios, "get").mockResolvedValue({
+      data: {
+        scope: "run",
+        available: true,
+        live: true,
+        outcome: "running",
+        steps: [],
+      },
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const wrapper = ({ children }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+
+    const { rerender, unmount } = renderHook(
+      ({ live }) => useRunSandboxLogs("exec-live-tail", { enabled: true, live }),
+      { initialProps: { live: true }, wrapper },
+    );
+
+    try {
+      await waitFor(() => {
+        expect(getSpy).toHaveBeenCalledWith(
+          endpoints.sandboxLogs.run("exec-live-tail"),
+          { params: { tail: 1 } },
+        );
+      });
+
+      getSpy.mockClear();
+      rerender({ live: false });
+
+      await waitFor(() => {
+        expect(getSpy).toHaveBeenCalledWith(
+          endpoints.sandboxLogs.run("exec-live-tail"),
+          { params: {} },
+        );
+      });
+    } finally {
+      unmount();
+      queryClient.clear();
+      getSpy.mockRestore();
+    }
   });
 
   it("merges paginated sandbox log pages and clears truncated on the final page", () => {
@@ -1124,6 +1189,55 @@ describe("LogViewer", () => {
         "Download (up to 4 MiB / 50k lines) · kept 30 days · secrets are hidden",
       ),
     ).toBeInTheDocument();
+  });
+
+  describe("sandbox time range", () => {
+    const start = formatClock(BASE_START);
+    const end = formatClock(BASE_START + 95000);
+    const headerFor = (live, endedAt) => {
+      const sample = makeSampleLog();
+      render(
+        <LogViewer
+          log={{
+            ...sample,
+            live,
+            outcome: live ? "running" : "failed",
+            sandbox: {
+              ...sample.sandbox,
+              endedAt,
+              cleanedAt: null,
+              exitCode: live ? null : 1,
+            },
+          }}
+        />,
+      );
+    };
+
+    it("shows the start to now while live with no end time", () => {
+      headerFor(true, null);
+      expect(
+        screen.getByText(new RegExp(`${start} → now`)),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(new RegExp(`→ ${end}`)),
+      ).not.toBeInTheDocument();
+    });
+
+    it("shows the start to the end once it is not live", () => {
+      headerFor(false, BASE_START + 95000);
+      expect(
+        screen.getByText(new RegExp(`${start} → ${end}`)),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/→ now/)).not.toBeInTheDocument();
+    });
+
+    it("keeps the real end while still live after the run ended", () => {
+      headerFor(true, BASE_START + 95000);
+      expect(
+        screen.getByText(new RegExp(`${start} → ${end}`)),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/→ now/)).not.toBeInTheDocument();
+    });
   });
 });
 

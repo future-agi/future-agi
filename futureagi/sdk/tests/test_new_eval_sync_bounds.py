@@ -1,10 +1,12 @@
 """Synchronous bounds and timing logs on POST /sdk/api/v1/new-eval/.
 
 Covers:
-  1. The sync batch cap and the equal-length check refuse before any run or
-     charge; async batches are not capped.
-  2. The sync batch time budget is checked only between items. An item that has
-     started always finishes, so a charged item is always in
+  1. The sync batch cap and time budget are off by default, so a large sync
+     batch runs in full as before. When the cap is set in settings, it and the
+     equal-length check refuse before any run or charge; async batches are not
+     capped.
+  2. A configured sync batch time budget is checked only between items. An
+     item that has started always finishes, so a charged item is always in
      ``completed_results`` and is never reported as the timed-out item.
   3. A single (non-batched) sync call has no deadline: a slow, charged run
      returns its result.
@@ -156,9 +158,46 @@ def test_new_eval_rejects_sync_batch_exceeding_limit_before_execution(
 
 
 @pytest.mark.django_db
-def test_new_eval_default_sync_batch_cap_is_twenty(sdk_client, eval_template):
-    # The request serializer already caps batches of two or more string lists
-    # at 3 items; a single-key batch is bounded only by this cap.
+def test_new_eval_default_sync_batch_has_no_cap_and_no_deadline(
+    sdk_client, eval_template
+):
+    # Released SDKs send a whole single-key batch in one synchronous request
+    # and do not split it, so by default a large sync batch runs in full with
+    # no time budget. (The request serializer separately caps batches of two
+    # or more string lists at 3 items.)
+    eval_template.config = {**eval_template.config, "required_keys": ["input"]}
+    eval_template.save(update_fields=["config"])
+
+    def post(size):
+        return sdk_client.post(
+            "/sdk/api/v1/new-eval/",
+            {
+                "eval_name": eval_template.name,
+                "inputs": {"input": [f"i{n}" for n in range(size)]},
+                "is_async": False,
+            },
+            format="json",
+        )
+
+    with patch(
+        "sdk.views.evaluations._run_batched_standalone_eval", return_value=[]
+    ) as run_batched:
+        small = post(20)
+        large = post(50)
+
+    assert small.status_code == 200, small.data
+    assert large.status_code == 200, large.data
+    assert run_batched.call_count == 2
+    for call in run_batched.call_args_list:
+        assert "timeout_seconds" not in call.kwargs
+    assert len(run_batched.call_args_list[1].kwargs["inputs"]["input"]) == 50
+
+
+@pytest.mark.django_db
+def test_new_eval_sync_batch_cap_applies_when_configured(
+    sdk_client, eval_template, settings
+):
+    settings.SDK_NEW_EVAL_MAX_SYNC_BATCH_SIZE = 20
     eval_template.config = {**eval_template.config, "required_keys": ["input"]}
     eval_template.save(update_fields=["config"])
 

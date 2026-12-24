@@ -493,4 +493,45 @@ describe("BuildStoppedStrip missing-input recovery and code-issue display", () =
       screen.getByRole("button", { name: /Start over from step 1/i }),
     ).toBeTruthy();
   });
+
+  it("shows native-addon failure summary message, excerpt, and action hint even when owner is environment", () => {
+    const step = stepOfStage("validating_environment");
+    const status = {
+      stage: "failed",
+      retry_from: "start",
+      failure: {
+        domain: "environment",
+        stage: "validating_environment",
+        code: "agent_exited_before_ready",
+        cause: "agent_exited_before_ready",
+      },
+      failure_summary: {
+        owner: "environment",
+        code: "node_native_addon_unsupported",
+        title: "Node.js native addon binary is not available in the sandbox",
+        message:
+          "A Node.js package's native binary could not be loaded. Hosted builds install packages with install scripts disabled (--ignore-scripts).",
+        evidence_excerpt:
+          "Error: Cannot find module 'node_modules/bcrypt/lib/binding/napi-v3/bcrypt_lib.node'",
+        action_hint:
+          "Upgrade to a version that ships its Linux binary inside the npm package (for example bcrypt 6 or better-sqlite3 13.2), or use a pure-JavaScript or WebAssembly alternative (such as bcryptjs or sql.js), then rebuild.",
+      },
+    };
+
+    expect(stopCase(status, step)).toBe("agentConfig");
+    expect(stopSentence(status, step)).toContain("--ignore-scripts");
+
+    renderWithQuery(
+      <BuildStoppedStrip
+        envId="env-addon"
+        status={status}
+        step={step}
+        readsAgent
+      />,
+    );
+
+    expect(screen.getByTestId("build-agent-code-issue")).toBeTruthy();
+    expect(screen.getByText(/bcrypt_lib\.node/)).toBeTruthy();
+    expect(screen.getByText(/bcrypt 6 or better-sqlite3 13\.2/)).toBeTruthy();
+  });
 });

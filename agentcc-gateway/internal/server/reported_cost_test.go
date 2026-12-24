@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -46,7 +47,7 @@ func (o *reportedObservation) ProcessResponse(_ context.Context, rc *models.Requ
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	copy := make(map[string]string)
-	for _, key := range []string{"cost", "cost_source", "cost_reported_unit", "cost_catalogue"} {
+	for _, key := range []string{"cost", "cost_source", "cost_reported_unit", "cost_catalogue", "cost_fallback"} {
 		copy[key] = rc.Metadata[key]
 	}
 	o.values = append(o.values, copy)
@@ -118,6 +119,7 @@ func reportedServer(t *testing.T, f reportedFixture, typ, id, host string, ignor
 	srv := New(cfg, "", registry, pipeline.NewEngine(cost, observer), nil, nil, nil, nil, db, nil, nil)
 	cost.SetPriceTables(srv.PriceTableName)
 	cost.SetReportedCostVendors(srv.ReportedCostVendor)
+	cost.SetStatedCostProviders(srv.AcceptsStatedCost)
 	srv.ready.Store(true)
 	return srv, observer
 }
@@ -302,5 +304,53 @@ func TestReportedCostPerplexityResponsesToolsAndEffort(t *testing.T) {
 				t.Errorf("client response lost original usage cost: %s", body)
 			}
 		})
+	}
+}
+
+// A provider that is no trusted vendor states a cost for a model the price
+// list lacks: the cost is recorded, unless its config ignores it.
+func TestStatedCostPricesAnUnlistedModel(t *testing.T) {
+	f := reportedFixture{model: "nobody-lists-this", chatCost: `"cost":0.00042`}
+	for _, ignore := range []bool{false, true} {
+		srv, observed := reportedServer(t, f, "", "acme", "api.acme.example", ignore, `"cost":0.00042`)
+		want := map[string]string{"cost": "0.000420", "cost_source": "provider_reported", "cost_reported_unit": "usd", "cost_catalogue": "", "cost_fallback": "response"}
+		if ignore {
+			want = map[string]string{"cost": "", "cost_source": "unpriced", "cost_reported_unit": "", "cost_catalogue": "", "cost_fallback": ""}
+		}
+		for _, route := range []struct{ name, path, request string }{
+			{"chat", "/v1/chat/completions", `{"model":"nobody-lists-this","messages":[{"role":"user","content":"hi"}]}`},
+			{"chat stream", "/v1/chat/completions", `{"model":"nobody-lists-this","messages":[{"role":"user","content":"hi"}],"stream":true}`},
+			{"responses", "/v1/responses", `{"model":"nobody-lists-this","input":"hi"}`},
+			{"messages", "/v1/messages", `{"model":"nobody-lists-this","max_tokens":32,"messages":[{"role":"user","content":"hi"}]}`},
+		} {
+			t.Run(fmt.Sprintf("%s, ignore=%t", route.name, ignore), func(t *testing.T) {
+				reportedPost(t, srv, route.path, route.request, false)
+				if got := observed.last(t); !maps.Equal(got, want) {
+					t.Errorf("metadata = %v, want %v", got, want)
+				}
+			})
+		}
+	}
+}
+
+// An org's own instance of a provider keeps the config entry's
+// ignore_provider_cost.
+func TestStatedCostOrgInstanceKeepsIgnore(t *testing.T) {
+	for _, ignore := range []bool{false, true} {
+		cfg := config.DefaultConfig()
+		cfg.Providers["acme"] = config.ProviderConfig{APIFormat: "openai", BaseURL: "https://api.acme.example", APIKey: "fake", IgnoreProviderCost: ignore}
+		registry, err := providers.NewRegistry(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), tenant.NewStore(), nil)
+		orgCfg := &tenant.ProviderConfig{APIKey: "org-key", Enabled: true, BaseURL: "https://8.8.8.8", APIFormat: "openai"}
+		org, err := srv.OrgProviderCache.GetOrCreateWithTenantConfig("org-1", "acme", orgCfg.APIKey, orgCfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := srv.AcceptsStatedCost(&models.RequestContext{Provider: "acme", ServedBy: org}); got == ignore {
+			t.Errorf("ignore_provider_cost %t: accepted = %t", ignore, got)
+		}
 	}
 }

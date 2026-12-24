@@ -46,6 +46,7 @@ from evaluations.usage_step import (
     usage_event_id_kwargs,
 )
 from model_hub.utils.eval_input_validation import MissingEvalInputError
+from simulate.models.chat_message import ChatMessageModel
 from simulate.models.eval_config import resolve_eval_config_kb_id
 from simulate.models.test_execution import CallExecution, CallTranscript, TestExecution
 from simulate.selectors.call_transcripts import with_speakers
@@ -66,6 +67,7 @@ from simulate.services.livekit_tool_evaluation import (
 from simulate.services.scoring_status import (
     REASON_EVAL_GRADING_FAILED,
     REASON_EVAL_RESULT_NOT_SAVED,
+    update_eval_config_status_if_changed,
 )
 from simulate.temporal.types.activities import (
     RunSimulateEvaluationsInput,
@@ -85,6 +87,7 @@ from simulate.utils.test_execution_utils import (
     eval_source,
 )
 from simulate.utils.verdicts import (
+    eval_config_revision,
     has_stored_verdict,
     is_pending_placeholder,
     store_eval_row,
@@ -510,6 +513,115 @@ def sealed_tool_call_lines(provider_call_data) -> list[str]:
     return lines
 
 
+def _bound_eval_transcript(text: str, *, max_chars: int | None = None) -> str:
+    """Bound an evaluation transcript to ``max_chars`` while keeping opening and end.
+
+    Defaults to ``harness_call_context.MAX_TRANSCRIPT_CHARS`` (40,000 chars) so
+    long conversations stay within the per-eval cost hold and judge context window.
+    """
+    if not text:
+        return text
+    if max_chars is None:
+        from simulate.services.harness_call_context import MAX_TRANSCRIPT_CHARS
+
+        max_chars = MAX_TRANSCRIPT_CHARS
+    if max_chars <= 0 or len(text) <= max_chars:
+        return text
+    marker = "\n... [transcript truncated to fit evaluation budget] ...\n"
+    if max_chars <= len(marker) + 2:
+        return text[:max_chars]
+    remaining = max_chars - len(marker)
+    head_len = remaining // 2
+    tail_len = remaining - head_len
+    return f"{text[:head_len]}{marker}{text[-tail_len:]}"
+
+
+_PROVIDER_USER_ROLES = frozenset({"user", "human", "customer", "caller", "client"})
+_PROVIDER_ASSISTANT_ROLES = frozenset({"assistant", "agent", "bot", "ai", "model"})
+
+
+def _normalize_provider_speaker_role(raw_role):
+    if not isinstance(raw_role, str):
+        return None
+    role = raw_role.strip().lower()
+    if role in _PROVIDER_USER_ROLES:
+        return CallTranscript.SpeakerRole.USER
+    if role in _PROVIDER_ASSISTANT_ROLES:
+        return CallTranscript.SpeakerRole.ASSISTANT
+    return None
+
+
+def _extract_provider_transcript_lines(call_execution, provider, is_outbound):
+    """Extract formatted transcript lines from ``provider_call_data`` when
+    ``CallTranscript`` rows were not ingested for a voice call."""
+    from simulate.utils.speaker_roles import SpeakerRoleResolver
+
+    raw = call_execution.provider_call_data
+    if not isinstance(raw, dict) or not raw:
+        return []
+
+    containers = []
+    for key in ("vapi", "retell", "bland", "livekit", "elevenlabs", "pipecat"):
+        nested = raw.get(key)
+        if isinstance(nested, dict):
+            artifact = nested.get("artifact")
+            if isinstance(artifact, dict):
+                containers.append(artifact)
+            containers.append(nested)
+    artifact = raw.get("artifact")
+    if isinstance(artifact, dict):
+        containers.append(artifact)
+    containers.append(raw)
+
+    # 1. Prefer structured message/turn lists so speaker labels align with CallTranscript.
+    for container in containers:
+        for list_key in (
+            "transcript_with_tool_calls",
+            "transcript_object",
+            "transcripts",
+            "messages",
+            "transcript",
+        ):
+            entries = container.get(list_key)
+            if not isinstance(entries, list) or not entries:
+                continue
+            lines = []
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                content = (
+                    entry.get("content")
+                    or entry.get("message")
+                    or entry.get("text")
+                    or ""
+                )
+                if not isinstance(content, str) or not content.strip():
+                    continue
+                raw_role = (
+                    entry.get("role") or entry.get("speaker") or entry.get("user") or ""
+                )
+                speaker_role = _normalize_provider_speaker_role(raw_role)
+                if speaker_role is None:
+                    continue
+                eval_role = SpeakerRoleResolver.get_eval_role_label(
+                    speaker_role,
+                    provider=provider,
+                    is_outbound=is_outbound,
+                )
+                lines.append(f"{eval_role}: {content.strip()}")
+            if lines:
+                return lines
+
+    # 2. Fall back to flat transcript strings when no structured turns exist.
+    for container in containers:
+        for str_key in ("transcript", "concatenated_transcript"):
+            value = container.get(str_key)
+            if isinstance(value, str) and value.strip():
+                return [value.strip()]
+
+    return []
+
+
 def _build_transcript_data(call_execution):
     """
     Build transcript data dict from DB records.
@@ -535,13 +647,33 @@ def _build_transcript_data(call_execution):
         )
 
         if is_text:
-            transcripts = call_execution.chat_messages.all().order_by("created_at")
+            transcripts = call_execution.chat_messages.order_by(
+                *ChatMessageModel.TRANSCRIPT_ORDER
+            )
         else:
             transcripts = with_speakers(call_execution.transcripts.all()).order_by(
                 "start_time_ms"
             )
 
-        if transcripts.exists():
+        has_db_transcripts = transcripts.exists()
+        fallback_voice_lines = []
+        if not has_db_transcripts and not is_text:
+            from simulate.utils.speaker_roles import SpeakerRoleResolver
+
+            fallback_provider = SpeakerRoleResolver.detect_provider(
+                call_execution.provider_call_data,
+                call_metadata=call_execution.call_metadata or {},
+            )
+            fallback_is_outbound = SpeakerRoleResolver.detect_is_outbound(
+                call_execution
+            )
+            fallback_voice_lines = _extract_provider_transcript_lines(
+                call_execution,
+                provider=fallback_provider,
+                is_outbound=fallback_is_outbound,
+            )
+
+        if has_db_transcripts or fallback_voice_lines:
             transcript_text = []
             user_chat_transcript_text = []
             assistant_chat_transcript_text = []
@@ -600,7 +732,7 @@ def _build_transcript_data(call_execution):
                                 user_chat_transcript_text.append(message)
                             elif chat_message.role == "assistant":
                                 assistant_chat_transcript_text.append(message)
-            else:
+            elif has_db_transcripts:
                 from simulate.utils.speaker_roles import SpeakerRoleResolver
 
                 provider = SpeakerRoleResolver.detect_provider(
@@ -628,18 +760,22 @@ def _build_transcript_data(call_execution):
                         is_outbound=is_outbound,
                     )
                     transcript_text.append(f"{eval_role}: {transcript.content}")
+            else:
+                transcript_text.extend(fallback_voice_lines)
 
             tool_lines = sealed_tool_call_lines(call_execution.provider_call_data)
             if tool_lines:
                 transcript_text.append("=== TOOL CALLS ===")
                 transcript_text.extend(tool_lines)
 
-            transcript_data["transcript"] = "\n".join(transcript_text)
-            transcript_data["user_chat_transcript"] = "\n".join(
-                user_chat_transcript_text
+            transcript_data["transcript"] = _bound_eval_transcript(
+                "\n".join(transcript_text)
             )
-            transcript_data["assistant_chat_transcript"] = "\n".join(
-                assistant_chat_transcript_text
+            transcript_data["user_chat_transcript"] = _bound_eval_transcript(
+                "\n".join(user_chat_transcript_text)
+            )
+            transcript_data["assistant_chat_transcript"] = _bound_eval_transcript(
+                "\n".join(assistant_chat_transcript_text)
             )
 
         # Read recording URLs from call_execution fields (already stored by Phase 4)
@@ -875,24 +1011,27 @@ def assert_recording_slot_available(
     mapping_key, source_value, resolved_value, transcript_data
 ):
     """Raise an actionable error when an eval variable is mapped to a recording
-    the call has no audio for. Combined-only providers (e.g. Bland) produce no
-    stereo or per-channel track, so a stereo/assistant/customer mapping resolves
-    empty; without this the eval engine only reports an opaque "No input
-    received for '<var>'". Whole-conversation evals should map to
-    call.voice_recording (the combined recording).
+    the call has no audio for. Without this the eval engine only reports an
+    opaque "No input received for '<var>'".
     """
     if source_value not in _RECORDING_SOURCES or resolved_value:
         return
     available = sorted(k for k in _RECORDING_KEYS if transcript_data.get(k))
-    hint = (
-        f"Available recordings: {', '.join(available)}."
-        if available
-        else "This call has no recordings."
+    if not available:
+        raise EvalConfigError(
+            f"'{mapping_key}' is mapped to '{source_value}', but this call has no "
+            f"recordings. Choose an input that meets this eval's requirements."
+        )
+    reason = (
+        "this call only has a combined recording"
+        if available == ["voice_recording"]
+        else "this call's provider did not produce that recording track"
     )
+    hint = f"Available recordings: {', '.join(available)}."
     raise EvalConfigError(
         f"'{mapping_key}' is mapped to '{source_value}', but this call has no such "
-        f"recording — combined-only providers produce no stereo or per-channel "
-        f"audio. {hint} Choose a recording that meets this eval's input requirements."
+        f"recording ({reason}). {hint} Choose a recording that meets this eval's "
+        f"input requirements."
     )
 
 
@@ -1365,9 +1504,9 @@ def _run_single_evaluation(
                     ):
                         call_execution.save(update_fields=["eval_outputs"])
 
-                if getattr(eval_config, "status", None) != StatusType.FAILED.value:
-                    eval_config.status = StatusType.FAILED.value
-                    eval_config.save(update_fields=["status", "updated_at"])
+                update_eval_config_status_if_changed(
+                    eval_config, StatusType.FAILED.value
+                )
 
                 raise EvalConfigError(error_message)
 
@@ -1424,12 +1563,14 @@ def _run_single_evaluation(
             call_context_for,
             is_harness_call,
         )
+        from simulate.services.harness_evals import resolve_simulation_eval_model
 
+        effective_model = resolve_simulation_eval_model(
+            eval_config.model, eval_config.mapping
+        )
         if is_harness_call(call_execution):
             _call_context = (
-                call_context_for(
-                    call_execution, config, eval_template, eval_config.model
-                )
+                call_context_for(call_execution, config, eval_template, effective_model)
                 or _call_context
             )
 
@@ -1458,12 +1599,16 @@ def _run_single_evaluation(
                 mappings=updated_mapping,
                 template=eval_template,
                 org=organization,
-                model=eval_config.model,
+                model=effective_model,
                 kb_id=resolve_eval_config_kb_id(eval_config),
                 error_localizer=eval_config.error_localizer and not check_run,
                 workspace=call_execution.test_execution.run_test.workspace,
                 source=source,
                 call_context=_call_context,
+                usage_properties={
+                    "test_execution_id": str(call_execution.test_execution_id),
+                    "call_execution_id": str(call_execution.id),
+                },
                 on_billed=partial(
                     accrue_run_eval_cost, call_execution.test_execution_id
                 ),
@@ -1498,6 +1643,7 @@ def _run_single_evaluation(
                 "reason": eval_reason,
                 "output_type": eval_result.get("output_type"),
                 "name": eval_config.name,
+                "eval_revision": eval_config_revision(eval_config),
             }
 
             if _is_persisted_call_execution(call_execution):
@@ -1556,9 +1702,9 @@ def _run_single_evaluation(
                         error=str(e),
                     )
 
-            if getattr(eval_config, "status", None) != StatusType.COMPLETED.value:
-                eval_config.status = StatusType.COMPLETED.value
-                eval_config.save(update_fields=["status", "updated_at"])
+            update_eval_config_status_if_changed(
+                eval_config, StatusType.COMPLETED.value
+            )
 
     except EvaluationDenied as denial:
         record_evaluation_denial(
@@ -1634,9 +1780,7 @@ def _run_single_evaluation(
             ):
                 call_execution.save(update_fields=["eval_outputs"])
 
-        if getattr(eval_config, "status", None) != StatusType.FAILED.value:
-            eval_config.status = StatusType.FAILED.value
-            eval_config.save(update_fields=["status", "updated_at"])
+        update_eval_config_status_if_changed(eval_config, StatusType.FAILED.value)
 
         raise
 
@@ -1724,16 +1868,21 @@ def _check_eval_completion(
         if not run_test:
             run_test = call_execution.test_execution.run_test
 
+        from simulate.services.harness_evals import filter_configs_for_recordings
+
         if eval_config_ids is not None:
-            expected_eval_configs = SimulateEvalConfig.objects.filter(
+            raw_expected = SimulateEvalConfig.objects.filter(
                 id__in=eval_config_ids, deleted=False
             )
         else:
-            expected_eval_configs = SimulateEvalConfig.objects.filter(
+            raw_expected = SimulateEvalConfig.objects.filter(
                 run_test=run_test, deleted=False
             )
+        expected_eval_configs = filter_configs_for_recordings(
+            raw_expected, getattr(run_test, "id", None)
+        )
 
-        if not expected_eval_configs.exists():
+        if not expected_eval_configs:
             with transaction.atomic():
                 locked = CallExecution.objects.select_for_update().get(
                     id=call_execution.id
@@ -1923,7 +2072,11 @@ def _run_evaluations_standalone(
                 run_test=run_test, deleted=False
             ).select_related("eval_template")
 
-        configs = list(eval_configs)
+        from simulate.services.harness_evals import filter_configs_for_recordings
+
+        configs = filter_configs_for_recordings(
+            eval_configs, getattr(run_test, "id", None)
+        )
         if not configs:
             logger.info(f"No evaluation configs found for run test {run_test.id}")
             with transaction.atomic():
@@ -2196,26 +2349,31 @@ def _run_evaluations_standalone(
             close_old_connections()
             target_configs: list[Any] | None = configs
             if target_configs is None:
+                from simulate.services.harness_evals import (
+                    filter_configs_for_recordings,
+                )
+
+                run_test_id = (
+                    run_test.id
+                    if run_test is not None
+                    else CallExecution.objects.filter(id=call_execution.id)
+                    .values_list("test_execution__run_test_id", flat=True)
+                    .first()
+                )
                 if eval_config_ids is not None:
-                    target_configs = list(
+                    target_configs = filter_configs_for_recordings(
                         SimulateEvalConfig.objects.filter(
                             id__in=eval_config_ids, deleted=False
-                        ).select_related("eval_template")
+                        ).select_related("eval_template"),
+                        run_test_id,
                     )
-                else:
-                    run_test_id = (
-                        run_test.id
-                        if run_test is not None
-                        else CallExecution.objects.filter(id=call_execution.id)
-                        .values_list("test_execution__run_test_id", flat=True)
-                        .first()
+                elif run_test_id is not None:
+                    target_configs = filter_configs_for_recordings(
+                        SimulateEvalConfig.objects.filter(
+                            run_test_id=run_test_id, deleted=False
+                        ).select_related("eval_template"),
+                        run_test_id,
                     )
-                    if run_test_id is not None:
-                        target_configs = list(
-                            SimulateEvalConfig.objects.filter(
-                                run_test_id=run_test_id, deleted=False
-                            ).select_related("eval_template")
-                        )
 
             if target_configs is not None:
                 with transaction.atomic():

@@ -101,16 +101,22 @@ def monitor_detail(monitor) -> dict[str, Any]:
 def set_muted(project, monitor_id, muted: bool):
     """Set ``is_mute``; the monitor's record, or None when it is not here.
 
-    The same single-column update the app's bulk mute makes, so a repeat is a
-    no-op that answers the same.
+    Mute stays a single-column update; unmute goes through ``save()`` so the
+    model re-validates the Slack destination and refuses an invalid URL. A
+    repeat is a no-op that answers the same.
     """
     monitor = get_monitor(project, monitor_id)
     if monitor is None:
         return None
     if monitor.is_mute != muted:
-        UserAlertMonitor.no_workspace_objects.filter(
-            pk=monitor.pk, project_id=project.id
-        ).update(is_mute=muted)
+        if muted:
+            UserAlertMonitor.no_workspace_objects.filter(
+                pk=monitor.pk, project_id=project.id
+            ).update(is_mute=True)
+        else:
+            monitor.is_mute = False
+            # save() re-checks the Slack destination when a muted row is enabled.
+            monitor.save(update_fields=["is_mute"])
         monitor = get_monitor(project, monitor_id)
         if monitor is None:
             return None

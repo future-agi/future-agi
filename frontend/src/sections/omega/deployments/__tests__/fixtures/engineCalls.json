@@ -1,0 +1,75 @@
+{
+  "succeeded": {
+    "status": "succeeded",
+    "runId": "workflow_run_00000000-0000-4000-8000-000000000001",
+    "output": {
+      "id": "tool_call_00000000-0000-4000-8000-000000000001",
+      "name": "lookup_order",
+      "ok": true,
+      "content": {
+        "order": "1042",
+        "region": "eu-west",
+        "status": "shipped"
+      },
+      "metadata": {
+        "durationMs": 7
+      }
+    },
+    "error": null,
+    "ms": 524
+  },
+  "failed": {
+    "status": "failed",
+    "runId": "workflow_run_00000000-0000-4000-8000-000000000001",
+    "output": {
+      "error": "Invalid input for lookup_order: input.order must be a string. Fix the arguments and call the tool again."
+    },
+    "error": {
+      "code": "run_failed",
+      "message": "Invalid input for lookup_order: input.order must be a string. Fix the arguments and call the tool again."
+    },
+    "ms": 439
+  },
+  "running": {
+    "status": "running",
+    "runId": "workflow_run_00000000-0000-4000-8000-000000000001",
+    "output": null,
+    "error": {
+      "code": "still_running",
+      "message": "The run takes longer than the 55 seconds a test waits. It goes on; its id is workflow_run_00000000-0000-4000-8000-000000000001."
+    },
+    "ms": 55056
+  },
+  "tokenNeeded": {
+    "status": 409,
+    "error": {
+      "code": "access_token_needed",
+      "message": "This server has no public endpoint, so it holds no access token of the agent. Give the deployment's access token with the test; it is used once and not kept."
+    }
+  },
+  "tokenRefused": {
+    "status": 409,
+    "error": {
+      "code": "access_token_refused",
+      "message": "The agent does not accept this access token. Use the newest one, or make a new token in the deployment's settings."
+    }
+  },
+  "tracingOff": {
+    "projectName": "deploy/test-helper",
+    "enabled": false,
+    "captureContent": false,
+    "appliesFromRevision": 4,
+    "relay": "on",
+    "projectId": null,
+    "link": "off",
+    "linkError": null,
+    "alertsDeferred": null
+  },
+  "tracingConflict": {
+    "status": 409,
+    "error": {
+      "code": "revision_conflict",
+      "message": "Revision 3 is live, not 8; refresh and decide again."
+    }
+  }
+}

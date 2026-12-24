@@ -73,6 +73,7 @@ local recordJSON = ARGV[4]
 local heldBefore = tonumber(redis.call('HGET',KEYS[2],ARGV[1]) or '0')
 ` + mergeOwnedJournal + `
 if record.InclusiveBindings then a.binding=record.InclusiveBindings[ARGV[2]] end
+if record.UnansweredMicros then a.unanswered_micros=record.UnansweredMicros[ARGV[2]] end
 a.dispatched, o.dispatched = true, true
 o.record_json = ARGV[4]
 redis.call('SET',KEYS[1],cjson.encode(o))
@@ -96,7 +97,7 @@ if o.dispatched then
  for _, evidence in ipairs(record.Dimensional.inclusive_attempts or {}) do
   local a = o.attempts[evidence.attempt_id]
   if seen[evidence.attempt_id] or not a or not a.dispatched or a.token_priced or a.model ~= evidence.model or a.micros ~= evidence.hold_micros or evidence.billed_micros < 0 then return redis.error_reply('attempt evidence conflict') end
-  if evidence.estimated and evidence.billed_micros ~= a.micros then return redis.error_reply('estimate must consume full hold') end
+  if evidence.estimated and evidence.billed_micros ~= (a.unanswered_micros or a.micros) then return redis.error_reply('estimate must be the amount without usage') end
   if a.binding then
    local b=record.InclusiveBindings and record.InclusiveBindings[evidence.attempt_id]
    if not b or b.Provider~=a.binding.Provider or b.Credential~=a.binding.Credential or b.Scope~=a.binding.Scope or b.SnapshotModels~=a.binding.SnapshotModels then return redis.error_reply('attempt credential binding conflict') end

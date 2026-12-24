@@ -69,8 +69,8 @@ func EstimateResponseUsage(req *models.ChatCompletionRequest, resp *models.ChatC
 			}
 		}
 		n += len(m.ReasoningContent)
-		for _, tc := range m.ToolCalls {
-			n += len(tc.Function.Name) + len(tc.Function.Arguments)
+		for _, call := range m.FunctionCalls() {
+			n += len(call.Name) + len(call.Arguments)
 		}
 	}
 	return EstimateUsage(req, n)

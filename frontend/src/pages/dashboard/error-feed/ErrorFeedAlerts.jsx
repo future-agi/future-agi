@@ -753,7 +753,7 @@ function AlertRuleForm({ rule, draft, onClose }) {
                     <Stack direction="row" alignItems="center" gap={0.85} sx={{ minWidth: 0 }}>
                       <Iconify
                         icon={dest.icon}
-                        width={16}
+                        width={14}
                         sx={{
                           color: dest.active ? "text.primary" : "text.secondary",
                           flexShrink: 0,
@@ -774,7 +774,7 @@ function AlertRuleForm({ rule, draft, onClose }) {
                           ? "solar:check-circle-bold"
                           : "solar:add-circle-linear"
                       }
-                      width={16}
+                      width={14}
                       sx={{
                         color: dest.active ? "text.primary" : "text.disabled",
                         flexShrink: 0,
@@ -818,7 +818,7 @@ function AlertRuleForm({ rule, draft, onClose }) {
                     <Stack direction="row" alignItems="flex-start" gap={1.1} sx={{ minWidth: 0 }}>
                       <Iconify
                         icon="simple-icons:slack"
-                        width={16}
+                        width={14}
                         sx={{
                           color: fieldErrors.connection
                             ? "status.danger.fg"
@@ -1053,7 +1053,7 @@ function AlertRuleForm({ rule, draft, onClose }) {
                     <Button
                       size="small"
                       variant="outlined"
-                      startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                      startIcon={<Iconify icon="solar:add-linear" width={13} />}
                       onClick={() => {
                         setEmailRecipients((prev) =>
                           toEmailTags([...prev, currentUserEmail]),
@@ -1412,7 +1412,7 @@ function AlertRuleForm({ rule, draft, onClose }) {
                   ? "solar:letter-linear"
                   : "solar:bell-bing-linear"
             }
-            width={14}
+            width={13}
             sx={{ color: "text.secondary", flexShrink: 0, mt: 0.2 }}
           />
           <Typography typography="s3" color="text.secondary" sx={{ lineHeight: 1.45 }}>
@@ -1619,7 +1619,7 @@ export default function ErrorFeedAlerts() {
         <Button
           size="small"
           variant="contained"
-          startIcon={<Iconify icon="solar:add-linear" width={20} />}
+          startIcon={<Iconify icon="solar:add-linear" width={18} />}
           onClick={() => setCreateOpen(true)}
         >
           Create alert
@@ -1767,7 +1767,7 @@ export default function ErrorFeedAlerts() {
                             <Stack direction="row" alignItems="center" gap={0.55}>
                               <Iconify
                                 icon="simple-icons:slack"
-                                width={14}
+                                width={13}
                                 sx={{ color: "text.secondary", flexShrink: 0 }}
                               />
                               <Typography typography="s2" noWrap>
@@ -1779,7 +1779,7 @@ export default function ErrorFeedAlerts() {
                             <Stack direction="row" alignItems="center" gap={0.55}>
                               <Iconify
                                 icon="solar:letter-linear"
-                                width={14}
+                                width={13}
                                 sx={{ color: "text.secondary", flexShrink: 0 }}
                               />
                               <Typography typography="s2" noWrap>
@@ -1842,7 +1842,7 @@ export default function ErrorFeedAlerts() {
                             startIcon={
                               <Iconify
                                 icon="solar:play-circle-linear"
-                                width={16}
+                                width={14}
                               />
                             }
                           >
@@ -1855,7 +1855,7 @@ export default function ErrorFeedAlerts() {
                           >
                             <SvgColor
                               src="/assets/icons/ic_edit.svg"
-                              sx={{ width: 18, height: 18 }}
+                              sx={{ width: 16, height: 16 }}
                             />
                           </IconButton>
                           <IconButton
@@ -1872,7 +1872,7 @@ export default function ErrorFeedAlerts() {
                           >
                             <SvgColor
                               src="/assets/icons/ic_delete.svg"
-                              sx={{ width: 18, height: 18 }}
+                              sx={{ width: 16, height: 16 }}
                             />
                           </IconButton>
                         </Stack>
@@ -1930,8 +1930,8 @@ export default function ErrorFeedAlerts() {
                         <Box display="flex" alignItems="center" gap={0.5}>
                           <Iconify
                             icon="solar:alt-arrow-left-linear"
-                            width={18}
-                            height={18}
+                            width={16}
+                            height={16}
                             sx={{ path: { strokeWidth: 1.5 } }}
                           />
                           Back
@@ -1942,8 +1942,8 @@ export default function ErrorFeedAlerts() {
                           Next
                           <Iconify
                             icon="solar:alt-arrow-right-linear"
-                            width={18}
-                            height={18}
+                            width={16}
+                            height={16}
                             sx={{ path: { strokeWidth: 1.5 } }}
                           />
                         </Box>

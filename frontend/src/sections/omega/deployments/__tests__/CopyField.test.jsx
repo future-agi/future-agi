@@ -9,9 +9,19 @@ import {
   keepAccessToken,
   resetAccessTokensForTests,
 } from "../lib/accessTokens";
-import { ID, detailView, renderDeployments } from "./helpers";
+import {
+  ID,
+  TOKEN_OWNER,
+  clearSignIn,
+  detailView,
+  renderDeployments,
+  signInAs,
+} from "./helpers";
 import { session, workspace } from "./session-mock";
 
+vi.mock("src/auth/hooks/use-auth-context", () => ({
+  useSafeAuthContext: () => ({ user: { id: "user-1" }, authenticated: true }),
+}));
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => workspace,
 }));
@@ -68,10 +78,13 @@ function expectSilentFailure(field) {
 beforeEach(() => {
   Object.assign(session, { state: "ready", code: null, message: null });
   resetAccessTokensForTests();
+  signInAs();
   vi.stubGlobal("isSecureContext", true);
 });
 
 afterEach(() => {
+  resetAccessTokensForTests();
+  clearSignIn();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   if (clipboardDescriptor) {
@@ -87,7 +100,7 @@ describe.each(["missing clipboard", "rejected write"])(
     it("keeps the overview URL silent but shows recovery for the access token", async () => {
       const writeText = installClipboard(failure);
       const deployment = detailView();
-      keepAccessToken({ id: ID, accessToken: token });
+      keepAccessToken({ id: ID, accessToken: token }, TOKEN_OWNER);
       renderDeployments(<OverviewTab deployment={deployment} />);
       const field = await screen.findByTestId("overview-url");
       const accessToken = screen.getByTestId("access-token");

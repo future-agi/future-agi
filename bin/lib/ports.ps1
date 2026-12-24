@@ -87,3 +87,55 @@ function Test-HostPorts {
     Die "Re-run after resolving the conflicts above."
   }
 }
+
+# Releases up to v1.68.0 published the UI and the LLM gateway on every
+# interface (IPv4 and IPv6); FI_UI_BIND and FI_GATEWAY_BIND now default to
+# 127.0.0.1 when unset, so an upgrade alone would cut off browsers and SDK
+# clients on other machines. When this project's container publishes one of
+# them on every interface today and its variable is unset in .env and not set
+# in the environment, preserve that bind (empty for dual-stack IPv4+IPv6,
+# 0.0.0.0 for IPv4-only wildcard, :: for IPv6-only wildcard). A fresh install,
+# one already on 127.0.0.1 and any value set by hand (including empty) keep
+# what they have. As keep_wide_binds in bin/lib/ports.sh.
+function Set-UpgradeWideBinds {
+  param([string]$ProjectName)
+  # VAR:service:container port, for Standalone (app) and Distributed (whose
+  # frontend listened on 80 up to v1.68.0 and on 8080 now).
+  $entries = @('FI_UI_BIND:app:3000', 'FI_UI_BIND:frontend:80', 'FI_UI_BIND:frontend:8080',
+    'FI_GATEWAY_BIND:app:8080', 'FI_GATEWAY_BIND:agentcc-gateway:8080')
+  foreach ($entry in $entries) {
+    $var, $service, $port = $entry.Split(':')
+    if ($null -ne [Environment]::GetEnvironmentVariable($var)) { continue }
+    if ($null -ne (Get-EnvRawValue $var)) { continue }
+    $ids = @(Invoke-Probe { docker ps -aq --filter "label=com.docker.compose.project=$ProjectName" --filter "label=com.docker.compose.service=$service" })
+    foreach ($id in $ids) {
+      if (-not $id) { continue }
+      $json = "$(Invoke-Probe { docker inspect --format '{{json .HostConfig.PortBindings}}' $id })"
+      try { $bindings = $json | ConvertFrom-Json } catch { continue }
+      if ($null -eq $bindings) { continue }
+      $rows = $bindings.PSObject.Properties["$port/tcp"]
+      if ($null -eq $rows) { continue }
+      $ips = @($rows.Value | ForEach-Object { "$($_.HostIp)" })
+      $hasEmpty = $ips -contains ''
+      $hasV4 = $ips -contains '0.0.0.0'
+      $hasV6 = $ips -contains '::'
+      $bindVal = $null
+      if ($hasEmpty -or ($hasV4 -and $hasV6)) {
+        $bindVal = ''
+      } elseif ($hasV4) {
+        $bindVal = '0.0.0.0'
+      } elseif ($hasV6) {
+        $bindVal = '::'
+      }
+      if ($null -ne $bindVal) {
+        Set-EnvValue $var $bindVal
+        if ($bindVal -eq '') {
+          Warn "$var= (all IPv4/IPv6 interfaces) written to .env: this install published it on every interface before, and the release defaults it to 127.0.0.1. Set $var=127.0.0.1 in .env to keep it to this machine."
+        } else {
+          Warn "$var=$bindVal written to .env: this install published it on every interface before, and the release defaults it to 127.0.0.1. Set $var=127.0.0.1 in .env to keep it to this machine."
+        }
+        break
+      }
+    }
+  }
+}

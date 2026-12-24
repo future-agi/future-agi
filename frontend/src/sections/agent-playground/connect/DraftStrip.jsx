@@ -54,7 +54,7 @@ export function DraftRow({
       <Stack direction="row" alignItems="center" spacing={1.25}>
         <Iconify
           icon={icon}
-          width={20}
+          width={18}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Box flex={1} minWidth={0}>
@@ -107,7 +107,7 @@ export function DraftRow({
           disabled={disabled}
           onClick={onDiscard}
         >
-          <Iconify icon="solar:close-linear" width={16} />
+          <Iconify icon="solar:close-linear" width={14} />
         </IconButton>
       </Stack>
       <Collapse in={running} timeout={reduce ? 0 : "auto"} unmountOnExit>

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from clickhouse_connect.driver.exceptions import DatabaseError
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -1057,6 +1058,94 @@ class TestAddToExistingDatasetAPI:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
+    @pytest.mark.parametrize(
+        "selection_payload",
+        [
+            {"trace_ids": ["00000000-0000-4000-8000-000000000001"]},
+            {"span_ids": ["00000000-0000-4000-8000-000000000002"]},
+            {"select_all": True, "project": None},
+        ],
+    )
+    def test_empty_resolved_selection_adds_no_columns(
+        self,
+        auth_client,
+        dataset,
+        dataset_columns,
+        observe_project,
+        selection_payload,
+    ):
+        before_count = Column.no_workspace_objects.filter(
+            dataset=dataset, deleted=False
+        ).count()
+        before_order = list(dataset.column_order or [])
+
+        payload = {
+            "dataset_id": str(dataset.id),
+            "project": str(observe_project.id),
+            "mapping_config": [{"col_name": "input", "span_field": "input"}],
+            "new_mapping_config": [
+                {"col_name": "zz_new", "span_field": "input", "data_type": "text"}
+            ],
+            **selection_payload,
+        }
+        if payload.get("project") is None:
+            payload.pop("project", None)
+
+        response = auth_client.post(
+            "/tracer/dataset/add_to_existing_dataset/",
+            payload,
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "No rows match the selection." in str(response.json())
+        assert (
+            Column.no_workspace_objects.filter(dataset=dataset, deleted=False).count()
+            == before_count
+        )
+        assert not Column.no_workspace_objects.filter(
+            dataset=dataset, name="zz_new", deleted=False
+        ).exists()
+        dataset.refresh_from_db()
+        assert list(dataset.column_order or []) == before_order
+
+    def test_add_to_new_dataset_empty_selection_creates_no_dataset(
+        self,
+        auth_client,
+        organization,
+        observe_project,
+    ):
+        before_count = Dataset.no_workspace_objects.filter(
+            organization=organization, deleted=False
+        ).count()
+
+        response = auth_client.post(
+            "/tracer/dataset/add_to_new_dataset/",
+            {
+                "new_dataset_name": "Empty Selection Orphan Check",
+                "project": str(observe_project.id),
+                "trace_ids": ["00000000-0000-4000-8000-000000000003"],
+                "mapping_config": [
+                    {"col_name": "input", "span_field": "input", "data_type": "text"}
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "No rows match the selection." in str(response.json())
+        assert (
+            Dataset.no_workspace_objects.filter(
+                organization=organization, deleted=False
+            ).count()
+            == before_count
+        )
+        assert not Dataset.no_workspace_objects.filter(
+            organization=organization,
+            name="Empty Selection Orphan Check",
+            deleted=False,
+        ).exists()
+
     def test_column_not_found(self, auth_client, dataset, observe_spans):
         """Request with non-existent column name should return 400."""
         response = auth_client.post(
@@ -2081,6 +2170,135 @@ class TestFilteredSelectAllAddsExactSelection:
         assert set(_dispatched_span_ids(mock_task)) == {
             root_id for _trace_id, root_id in traces
         }
+
+    @pytest.mark.parametrize("selection", ["trace_ids", "span_ids"])
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_select_all_without_filters_over_the_row_ceiling_is_refused(
+        self,
+        mock_check_allowed,
+        mock_task,
+        auth_client,
+        observe_project,
+        ch_seed,
+        monkeypatch,
+        selection,
+    ):
+        import tracer.views.dataset as dataset_views
+
+        monkeypatch.setattr(dataset_views, "_FILTERED_SELECT_ALL_PAGE_SIZE", 2)
+        monkeypatch.setattr(dataset_views, "_FILTERED_SELECT_ALL_MAX_PAGES", 1)
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        _seed_ch_traces(ch_seed, observe_project, 3)
+
+        response = auth_client.post(
+            self.NEW_URL,
+            {
+                "new_dataset_name": "Too Large Legacy Select All",
+                "project": str(observe_project.id),
+                "select_all": True,
+                selection: [],
+                "mapping_config": self.MAPPING,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "too large to add at once" in str(response.json())
+        mock_task.delay.assert_not_called()
+        assert not Dataset.no_workspace_objects.filter(
+            name="Too Large Legacy Select All"
+        ).exists()
+
+    @pytest.mark.parametrize(
+        ("refusal", "message"),
+        [
+            ("code: 159, server response: private", "took too long to read"),
+            (
+                "code: 62, server response: private Max query size exceeded",
+                "Too many rows are excluded",
+            ),
+        ],
+        ids=["time-limit", "statement-size"],
+    )
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_select_all_without_filters_that_cannot_be_read_is_refused(
+        self,
+        mock_check_allowed,
+        mock_task,
+        auth_client,
+        observe_project,
+        refusal,
+        message,
+    ):
+        """The read runs under the request wall, which the server enforces."""
+        import tracer.views.dataset as dataset_views
+        from tracer.services.clickhouse.application_read_policy import (
+            _application_read_execution_cap_ms,
+        )
+        from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        caps = []
+
+        def refuse(*_args, **_kwargs):
+            caps.append(_application_read_execution_cap_ms.get())
+            raise DatabaseError(f"Received ClickHouse exception, {refusal}")
+
+        with patch.object(CHSpanReader, "root_ids_by_project", side_effect=refuse):
+            response = auth_client.post(
+                self.NEW_URL,
+                {
+                    "new_dataset_name": "Unreadable Select All",
+                    "project": str(observe_project.id),
+                    "select_all": True,
+                    "trace_ids": [],
+                    "mapping_config": self.MAPPING,
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert message in str(response.json())
+        assert "private" not in str(response.json())
+        assert caps == [dataset_views._FILTERED_SELECT_ALL_WALL_MS]
+        mock_task.delay.assert_not_called()
+        assert not Dataset.no_workspace_objects.filter(
+            name="Unreadable Select All"
+        ).exists()
+
+    @pytest.mark.parametrize("selection", ["trace_ids", "span_ids"])
+    @patch("tracer.views.dataset.get_reader")
+    def test_named_rows_over_the_row_ceiling_are_refused_unread(
+        self, mock_reader, auth_client, observe_project, monkeypatch, selection
+    ):
+        import tracer.views.dataset as dataset_views
+
+        monkeypatch.setattr(dataset_views, "_FILTERED_SELECT_ALL_PAGE_SIZE", 2)
+        monkeypatch.setattr(dataset_views, "_FILTERED_SELECT_ALL_MAX_PAGES", 1)
+        named = {
+            selection: [str(uuid.uuid4()) for _ in range(3)],
+            "mapping_config": self.MAPPING,
+        }
+
+        responses = [
+            auth_client.post(
+                self.NEW_URL,
+                {**named, "new_dataset_name": "Too Many Named Rows"},
+                format="json",
+            ),
+            auth_client.post(
+                self.EXISTING_URL,
+                {**named, "dataset_id": str(uuid.uuid4())},
+                format="json",
+            ),
+        ]
+
+        for response in responses:
+            assert response.status_code == status.HTTP_400_BAD_REQUEST
+            assert "too large to add at once" in str(response.json())
+        mock_reader.assert_not_called()
 
 
 @pytest.mark.integration

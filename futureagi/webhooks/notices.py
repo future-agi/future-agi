@@ -24,7 +24,7 @@ import logging
 import threading
 from datetime import datetime, timedelta
 
-from django.db.models import F, Q
+from django.db.models import Exists, F, OuterRef, Q
 
 from webhooks.core import health
 from webhooks.core.schedule import _ms
@@ -53,7 +53,10 @@ REASON_TEXT = {
 def recipients(ep: Endpoint) -> list[str]:
     """The owner, then the workspace admins (org admins and owners for an org-wide endpoint); active users only."""
     from accounts.models import User
-    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.organization_membership import (
+        OrganizationMembership,
+        org_admin_q,
+    )
     from accounts.models.workspace import WorkspaceMembership
     from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles
@@ -64,9 +67,9 @@ def recipients(ep: Endpoint) -> list[str]:
         if owner:
             out.append(owner.email)
     org_admins = OrganizationMembership.no_workspace_objects.filter(
+        org_admin_q(),
         organization_id=ep.organization_id,
         is_active=True,
-        level__gte=Level.ADMIN,
         user__is_active=True,
     ).values_list("user__email", flat=True)
     out += list(org_admins)
@@ -75,7 +78,16 @@ def recipients(ep: Endpoint) -> list[str]:
             organization_id=ep.organization_id,
             is_active=True,
             organization_role__in=[OrganizationRoles.OWNER, OrganizationRoles.ADMIN],
-        ).values_list("email", flat=True)
+        )
+        .exclude(
+            Exists(
+                OrganizationMembership._base_manager.filter(
+                    user_id=OuterRef("pk"),
+                    organization_id=ep.organization_id,
+                )
+            )
+        )
+        .values_list("email", flat=True)
     )
     if ep.workspace_id:
         seats = (

@@ -186,6 +186,9 @@ func (s *RedisIdempotencyStore) storageKey(org, key string) string {
 	return s.prefix + "{" + hex.EncodeToString(orgHash[:]) + "}:" + hex.EncodeToString(keyHash[:])
 }
 
+// idempotencyClaimTimeout bounds a claim's Redis calls together.
+const idempotencyClaimTimeout = 2 * time.Second
+
 func (s *RedisIdempotencyStore) Claim(ctx context.Context, org, key, fingerprint, owner string) (IdempotencyEntry, bool, error) {
 	if s.client == nil {
 		return IdempotencyEntry{}, false, errIdempotencyUnavailable
@@ -196,6 +199,9 @@ func (s *RedisIdempotencyStore) Claim(ctx context.Context, org, key, fingerprint
 		return IdempotencyEntry{}, false, errIdempotencyUnavailable
 	}
 	storageKey := s.storageKey(org, key)
+	// A caller's ended deadline is not a Redis failure: see MCPSessionStore.do.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), idempotencyClaimTimeout)
+	defer cancel()
 	var existing []byte
 	var claimed bool
 	err = s.client.Do(func(rdb redis.UniversalClient) error {

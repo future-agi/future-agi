@@ -40,7 +40,7 @@ const EvalTypeBadge = ({ type = "llm" }) => {
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
         <Iconify
           icon={config.icon}
-          width={16}
+          width={14}
           sx={{ color: "text.secondary" }}
         />
         <Typography variant="caption" color="text.secondary">
@@ -59,7 +59,7 @@ const EvalTypeBadge = ({ type = "llm" }) => {
           <Iconify
             key={t}
             icon={config.icon}
-            width={16}
+            width={14}
             sx={{ color: "text.secondary" }}
           />
         );

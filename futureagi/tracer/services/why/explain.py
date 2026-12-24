@@ -46,6 +46,16 @@ TIMING = "timing"
 UNKNOWN = "unknown"
 # The metric is an eval whose own definition changed as it moved.
 EVAL_CHANGED = "eval_changed"
+# A number over every topic moved because a new kind of request came in: the
+# users verdict, read from the split by topic (``topic_mix``).
+MIX = "mix"
+# A new kind of request is the verdict when it carries at least this share
+# of the change ("About half is a new kind of request"), "Mostly" from
+# MOSTLY_SHARE, and only when it carries more than any measured agent change.
+USERS_SHARE = 0.4
+MOSTLY_SHARE = 0.55
+USERS_CHECK = "Same requests vs new requests"
+OTHER_TOPICS = "Other topics"
 
 PASS = "pass"
 FAIL = "fail"
@@ -63,11 +73,14 @@ FIT_BEFORE = timedelta(days=3)
 STEP = {"hour": timedelta(hours=1), "day": timedelta(days=1)}
 # Unchecked changes on different lanes less than this apart landed together.
 TOGETHER = timedelta(hours=1)
-# Lanes left out of that grouping: nothing compares agent releases yet and
-# tool changes are never compared, so they fit by timing only. Eval changes
-# join them when the caller says what the metric is (``explain``'s
-# ``eval_config_id``).
-NOT_GROUPED_KINDS = frozenset({"agent", "tool"})
+# Lanes left out of that grouping: a release is compared only when the spans
+# name it (a marker alone has no traces to split), and tool changes and new
+# kinds of requests are never compared, so without a comparison they fit by
+# timing only. A new kind of request is not something sessions ran with or
+# without, so "no sessions ran with one and not the other" never holds for
+# it. Eval changes join them when the caller says what the metric is
+# (``explain``'s ``eval_config_id``).
+NOT_GROUPED_KINDS = frozenset({"agent", "tool", "traffic"})
 EVAL = "eval"
 # A tool change reached every session, so when the leading measured change is
 # a prompt version or a model and the sessions without it held across the
@@ -92,6 +105,9 @@ STRONG_SHARE = 0.6
 LEADS_SHARE = 0.15
 # change_points draws the normal band at mean ± 2 sd.
 BAND_SD = 2.0
+# Series units whose values are never below zero: rates, latency, cost,
+# counts and scores. Any other unit ("" when it is not known) is left as is.
+NON_NEGATIVE_UNITS = frozenset({"%", "ms", "USD", "spans", "count", "score"})
 # A headline is at most this many words, counting "·" and "+". Labels are cut
 # to fit, and a cut label never ends on one of these words.
 HEADLINE_WORDS = 10
@@ -251,6 +267,34 @@ def _before(events: list[dict], at: datetime) -> str:
     return "just before" if early else "as"
 
 
+def shipped_at(event: dict) -> datetime:
+    """When a change reached the agent, for whether it fits by timing: a
+    prompt version or model folded with the release that shipped it
+    (``FOLDED``) shipped with that release when the release came first. A
+    release marked at 23:59 whose prompt version the spans first show at
+    00:00 is one change that landed at 23:59, so around that release it is
+    the change at the split, not one that came after."""
+    own: datetime = lanes.utc(event["at"])
+    folded = event.get(FOLDED)
+    shipped = _at(folded.get("at")) if isinstance(folded, dict) else None
+    return min(own, shipped) if shipped is not None else own
+
+
+def _landed(event: dict, at: datetime | None) -> datetime:
+    """When the sentence says a change landed: a prompt version folded with
+    the release that shipped it lands when the release did, the time its
+    chart marker and Compare show, unless that puts it on the other side of
+    the onset ``at`` from the version itself, which "just before" reads."""
+    own: datetime = lanes.utc(event["at"])
+    folded = event.get(FOLDED)
+    if event.get("kind") != "prompt" or not isinstance(folded, dict) or at is None:
+        return own
+    shipped = _at(folded.get("at"))
+    if shipped is None or (shipped < at) != (own < at):
+        return own
+    return shipped
+
+
 def _share_word(share: float) -> str:
     if share >= 0.9:
         return "almost all of"
@@ -351,15 +395,41 @@ def _band_odds(band: dict, value: float | None) -> dict | None:
     return _chance(p, lo=lo, hi=hi, inside=lo <= value <= hi)
 
 
+def bounded(band: dict | None, unit: str) -> dict | None:
+    """The band with its limits held to what the unit can read: none of
+    these numbers goes below zero, and a rate never above 100. The band is
+    the mean ± 2 sd of the days before, so a small, noisy number reaches
+    past them ("−$20.34 to $22.69"). Its chance of noise and whether the
+    last point is inside were read from the band itself, so they stay."""
+    if not band or unit not in NON_NEGATIVE_UNITS:
+        return band
+    held = dict(band)
+    if _finite(held.get("lo")):
+        held["lo"] = max(0.0, float(held["lo"]))
+    if unit == "%" and _finite(held.get("hi")):
+        held["hi"] = min(100.0, float(held["hi"]))
+    return held
+
+
 def _tangled(
-    fits: list[dict], roles: dict, comparisons: dict, loose=NOT_GROUPED_KINDS
+    fits: list[dict],
+    roles: dict,
+    comparisons: dict,
+    loose=NOT_GROUPED_KINDS,
+    near: datetime | None = None,
 ) -> list[dict]:
     """Uncompared changes on two or more lanes, each less than an hour after
     the one before: no sessions ran with one and not the other. On one lane
     each session ran one version, so changes there can still be split. Every
     such run counts, not only the largest. Changes on the ``loose`` lanes
     (agent releases and tool changes) are left out: with no comparison of
-    their own they stay candidates by timing only."""
+    their own they stay candidates by timing only.
+
+    Only a run that reached the break counts: its last change landed at or
+    after ``near`` (the start of the bucket before the onset's), as two
+    changes in the hour cost rose do. A run that landed earlier, with the
+    number holding level in the buckets after it, is not what moved it: its
+    changes fit by timing only. With no ``near`` every run counts."""
     uncompared = [
         event
         for event in fits
@@ -371,6 +441,7 @@ def _tangled(
         event
         for run in _together(uncompared)
         if len({e["kind"] for e in run}) >= 2
+        and (near is None or lanes.utc(run[-1]["at"]) >= near)
         for event in run
     ]
 
@@ -381,6 +452,7 @@ def _decide(
     delta: float,
     loose=NOT_GROUPED_KINDS,
     compared: bool = True,
+    near: datetime | None = None,
 ) -> tuple[str, str | None, dict[str, str], dict[str, float]]:
     """``(kind, cause id, roles, parts)`` from the changes that fit by
     timing. Roles map event ids to lane states; parts map each change whose
@@ -388,7 +460,8 @@ def _decide(
     change whose part is zero holds none of the metric and is ruled out.
     Changes on the ``loose`` lanes never count as landed together. Without
     ``compared`` no same-days comparison was read, so changes that landed
-    together fit by timing only: they are not read as one change."""
+    together fit by timing only: they are not read as one change. Changes
+    that landed together before ``near`` fit by timing only (``_tangled``)."""
     roles: dict[str, str] = {}
     parts: dict[str, float] = {}
     # In time, then lane, order, so parts that tie go to the first of them
@@ -420,7 +493,7 @@ def _decide(
         if cause:
             roles[cause] = CAUSE
         return (CAUSE if cause else PARTIAL), cause, roles, parts
-    tangled = _tangled(fits, roles, comparisons, loose) if compared else []
+    tangled = _tangled(fits, roles, comparisons, loose, near) if compared else []
     if tangled:
         roles.update({event["id"]: PARTLY for event in tangled})
         return OVERLAP, None, roles, parts
@@ -441,6 +514,160 @@ def _eval_change(fits, roles, eval_config_id) -> dict | None:
         and str((event.get("diff") or {}).get("config_id")) == str(eval_config_id)
     ]
     return max(mine, key=_order) if mine else None
+
+
+def _users(mix, fits, roles, parts) -> dict | None:
+    """The new kind of request a number over every topic moved with:
+    ``{event, d, share, total}`` for the topic new after the change that
+    carries most of it the way it moved, read from the split by topic
+    (``topic_mix``'s ``mix``), when a traffic change that fits by timing
+    names it, it carries at least USERS_SHARE of the change and more than
+    any measured agent change. None otherwise."""
+    if not isinstance(mix, dict):
+        return None
+    total = mix.get("delta")
+    if not _finite(total) or not total:
+        return None
+    new = {
+        str(row.get("topic_id")): row
+        for row in mix.get("new_topics") or []
+        if isinstance(row, dict) and _finite(row.get("d"))
+    }
+    found = []
+    for event in fits:
+        row = new.get(str(event.get("ref")))
+        if event["kind"] != "traffic" or row is None:
+            continue
+        if roles.get(event["id"]) not in (NOT_TESTED, None):
+            continue
+        if row["d"] * total > 0:
+            found.append((abs(row["d"]), event, row))
+    if not found:
+        return None
+    size, event, row = max(found, key=lambda item: (item[0], _order(item[1])))
+    share = size / abs(total)
+    agent = max((abs(part) for part in parts.values()), default=0.0)
+    if share < USERS_SHARE or size <= agent:
+        return None
+    return {"event": event, "d": float(row["d"]), "share": share, "total": total}
+
+
+def _tenths(value: float, sign: bool = False) -> str:
+    """Rate points at one decimal, rounded half up, with a whole number
+    written without its ".0", as the design writes a change split by kind
+    of request and the page draws its bars: 2.98 is "3", 5.11 is "5.1"."""
+    rounded = math.floor(abs(value) * 10 + 0.5) / 10
+    text = f"{rounded:.1f}".removesuffix(".0")
+    if not sign or rounded == 0:
+        return text
+    return f"{'+' if value > 0 else '-'}{text}"
+
+
+def _amount(part: float, whole: float, unit: str) -> str:
+    """The part of the whole: in points for a rate ("2.5 of 4.4 points"),
+    else both in the unit."""
+    if unit == "%":
+        return f"{_tenths(part)} of {_tenths(whole)} points"
+    return f"{_in_unit(abs(part), unit)} of {_in_unit(abs(whole), unit)}"
+
+
+def _signed(value: float, unit: str) -> str:
+    if unit == "%":
+        return f"{_tenths(value, True)} points"
+    sign = "+" if value > 0 else ""
+    return f"{sign}{_in_unit(value, unit)}"
+
+
+def _users_rest(mix: dict, cause: dict, leads: list[dict], unit: str) -> str:
+    """What the rest of the change is, after the new kind of request: a
+    measured agent change, else the existing topic that moved it most."""
+    measured = [event for event in leads if event["id"] != cause["id"]]
+    if measured:
+        return f"The rest is mostly {_labels(measured[:1])}."
+    total = float(mix["delta"])
+    steps = [
+        step
+        for step in mix.get("steps") or []
+        if isinstance(step, dict) and not step.get("new") and _finite(step.get("d"))
+    ]
+    same_way = [step for step in steps if step["d"] * total > 0]
+    if same_way:
+        top = max(same_way, key=lambda step: abs(step["d"]))
+        handled = "worse" if total < 0 else "better"
+        return f"The rest is mostly {top['label']}, handled {handled}."
+    if _finite(mix.get("same_part")) and abs(mix["same_part"]) > 0:
+        return f"Existing topics moved it {_signed(mix['same_part'], unit)}."
+    return "The rest is spread thin across topics."
+
+
+def _users_verdict(users, mix, leads, unit) -> dict:
+    """The new topic and its points as a cause's headline reads them
+    ("Cancel subscription · 2.5 of 4.4 points"; the page writes it "New
+    request: Cancel subscription · explains 57%"), and the design's
+    sentence: "Mostly a new kind of request: Cancel subscription (2.5 of
+    4.4 points). The rest is …"."""
+    name = str(users["event"]["label"])
+    prefix = "Mostly" if users["share"] >= MOSTLY_SHARE else "About half is"
+    lead = f"{prefix} a new kind of request:"
+    points = f"{_tenths(users['d'])} of {_tenths(users['total'])} points"
+    headline = _named([users["event"]], points)
+    amount = _amount(users["d"], users["total"], unit)
+    rest = _users_rest(mix, users["event"], leads, unit)
+    sentence = f"{lead} {name} ({amount}). {rest}"
+    return {"kind": MIX, "headline": headline, "sentence": sentence}
+
+
+def _users_checks(users, mix, at, metric, unit) -> list[dict]:
+    event = users["event"]
+    move = "drop" if users["total"] < 0 else "rise"
+    started = lanes.utc(event["at"])
+    text = (
+        f"{event['label']} started {_day(started)}, {_before([event], at)} "
+        f"{metric} started to {move}."
+    )
+    new, same = float(mix.get("new_part") or 0.0), float(mix.get("same_part") or 0.0)
+    split = f"New topics {_signed(new, unit)}, existing topics {_signed(same, unit)}."
+    return _items(
+        ("Timing fits", PASS, text),
+        (USERS_CHECK, PASS, split),
+        ("Replay", NOT_APPLICABLE, "Not needed for a change in who is asking."),
+    )
+
+
+def _users_waterfall(users, mix) -> list[dict]:
+    """The change split by kind of request, as Explore's "What moved" shows
+    it: one step per topic named there, the rest as one step."""
+    cause = users["event"]
+    steps: list[dict] = []
+    for step in mix.get("steps") or []:
+        if not isinstance(step, dict) or not _finite(step.get("d")):
+            continue
+        row = {
+            "kind": "step",
+            "label": str(step.get("label") or ""),
+            "d": float(step["d"]),
+            "d_display": step.get("d_display"),
+            "topic_id": step.get("topic_id"),
+            "new": bool(step.get("new")),
+            "source": "traffic",
+            "event_id": None,
+        }
+        if str(step.get("topic_id")) == str(cause.get("ref")):
+            row["event_id"] = cause["id"]
+        steps.append(row)
+    rest = float(mix.get("rest") or 0.0)
+    return [
+        {"kind": "anchor", "label": "Before", "value": float(mix["before"])},
+        *steps,
+        {
+            "kind": "rest",
+            "label": OTHER_TOPICS,
+            "d": rest,
+            "d_display": mix.get("rest_display"),
+            "leads": None,
+        },
+        {"kind": "anchor", "label": "After", "value": float(mix["after"])},
+    ]
 
 
 def _level(points: list[dict]) -> float | None:
@@ -591,6 +818,15 @@ def _lane(lane, source, events, roles, onset, last_change, reasons=None) -> dict
     return {**row, "state": NO_CHANGE, "word": word}
 
 
+def _mix_confidence(users: dict, unchecked: list[str]) -> str:
+    """A new kind of request counted on both sides is "Very likely" when it
+    carries most of the change and every lane was read, else "Likely"."""
+    strong = users["share"] >= MOSTLY_SHARE
+    if strong and not unchecked and VERY_LIKELY_ENABLED:
+        return VERY_LIKELY
+    return LIKELY
+
+
 def _confidence(kind, strong, share, unchecked) -> str | None:
     if kind == OVERLAP:
         return CANT_SEPARATE
@@ -637,13 +873,45 @@ def _quiet(at, delta, later, unread, missing) -> str:
     )
 
 
+def _inside_range(metric, at, band, unit, method, bucket) -> str:
+    """Normal ups and downs read against the range the run read: the day
+    the last point is on, inside that range, and for a range read from the
+    same weekday (and hour) in the weeks before, which day it is normal for,
+    "Error rate on Dec 1 is inside its normal range for a Sunday, 3.1% to
+    4.2%." so a slow weekday reads as one."""
+    limits = f"{_in_unit(band['lo'], unit)} to {_in_unit(band['hi'], unit)}"
+    weekday = ""
+    if method == "same_weekday_4w":
+        weekday = f" for a {at:%A}"
+        if bucket == "hour":
+            weekday += f" at {at:%H}:00 UTC"
+    name = f"{metric[:1].upper()}{metric[1:]}"
+    return f"{name} on {_day(at)} is inside its normal range{weekday}, {limits}."
+
+
 def _verdict(
-    kind, leads, fits, roles, parts, at, delta, metric, band, idle, quiet
+    kind,
+    leads,
+    fits,
+    roles,
+    parts,
+    at,
+    delta,
+    metric,
+    band,
+    idle,
+    quiet,
+    *,
+    unit="",
+    band_method="",
+    bucket="hour",
 ) -> dict:
     """A headline of at most ten words with the numbers, and one sentence.
     Changes that landed together are named run by run. ``idle`` holds the
     changes ruled out because they hold none of the metric; ``quiet`` is the
-    sentence when no change fits by timing."""
+    sentence when no change fits by timing. Normal ups and downs inside a
+    range the run read name the day and the range (``band_method`` says how
+    it was read, ``unit`` writes its limits)."""
     move = "drop" if delta < 0 else "rise"
     # A cause verdict counts only the cause; a partial one every part.
     counted = leads[:1] if kind == CAUSE else leads
@@ -654,13 +922,15 @@ def _verdict(
         headline = "Not a real change"
         sentence = f"{metric[:1].upper()}{metric[1:]} stays within its normal "
         sentence += "ups and downs."
+        if band and band["inside"] and at is not None:
+            sentence = _inside_range(metric, at, band, unit, band_method, bucket)
         if band and not band["inside"]:
             headline = "Not a lasting change"
             sentence = "The last point is outside its normal range, but no "
             sentence += "lasting change stands out."
     elif kind == CAUSE:
         # Only the cause is named; part causes show on the strip.
-        name, landed = leads[0]["label"], lanes.utc(leads[0]["at"])
+        name, landed = leads[0]["label"], _landed(leads[0], at)
         headline = _named(leads[:1], points)
         # Read from the numbers the headline prints, so "31 of 31 points"
         # never sits next to "almost all".
@@ -691,6 +961,10 @@ def _verdict(
         for run in others:
             sentence += f", as did {_labels(run)}"
         sentence += ", so no sessions ran with one and not the other."
+        # What they did together (the waterfall gives them the whole change
+        # as one step), and the one way to tell them apart.
+        sentence += f" Together they account for the {move}; only a replay "
+        sentence += "could separate them."
     elif kind == EVAL_CHANGED:
         name, landed = str(leads[0]["label"]), lanes.utc(leads[0]["at"])
         headline = f"Eval changed: {_clip(name, HEADLINE_WORDS - 2)}"
@@ -852,9 +1126,17 @@ def explain(
     eval_config_id: str | None = None,
     compared: bool = True,
     unit: str = "",
+    mix: dict | None = None,
 ) -> dict:
     """``{family, verdict, cause_event_id, confidence, confidence_capped_by,
     odds, replay_confirmed, checks, sources, waterfall}`` for one change.
+
+    ``mix`` is the change of a number over every topic split by kind of
+    request (``topic_mix``'s ``mix``). When a new kind of request that fits
+    by timing carries most of it (``_users``), the verdict is that users
+    changed (``mix``): the new topic is the cause, a measured agent change
+    stays a part cause, the waterfall is the split by topic and the second
+    check sets new requests against the same requests.
 
     ``comparisons`` maps an event id to its same-days comparison. A change
     that separates the groups explains its gap times the comparison's
@@ -906,6 +1188,7 @@ def explain(
     # last point is only read against the normal band.
     noise = bool(change.get("is_noise")) or not (onset and onset.get("delta"))
     band = _band_odds(change.get("normal_band") or {}, latest) if noise else None
+    band = bounded(band, unit)
     ref = (segments[-1]["end"] if segments else None) if noise else onset["t"]
     at = lanes.utc(ref) if ref is not None else None
     kind, delta = NOISE, 0.0
@@ -914,9 +1197,10 @@ def explain(
     roles: dict[str, str] = {}
     parts: dict[str, float] = {}
     later: list[dict] = []
+    users: dict | None = None
     if at is not None:
         early, late = at - FIT_BEFORE, bucket_end(at, bucket)
-        fits = [e for e in events if early <= lanes.utc(e["at"]) < late]
+        fits = [e for e in events if early <= shipped_at(e) < late]
         if noise:
             # Nothing moved: a compared change is not it, the rest fit only
             # by timing, and nothing came after.
@@ -926,18 +1210,19 @@ def explain(
             loose = NOT_GROUPED_KINDS
             if eval_config_id is not None:
                 loose = NOT_GROUPED_KINDS | {EVAL}
+            # Changes landed together are what moved the number only when
+            # they reached the break: in the onset's bucket or the one before.
+            near = bucket_end(at, bucket) - 2 * STEP[bucket]
             kind, cause, roles, parts = _decide(
-                fits, comparisons, delta, loose, compared
+                fits, comparisons, delta, loose, compared, near
             )
-            later = sorted(
-                (e for e in events if lanes.utc(e["at"]) >= late), key=_order
-            )
+            later = sorted((e for e in events if shipped_at(e) >= late), key=_order)
             for event in events:
                 if event["id"] in roles:
                     continue
                 if _read(comparisons.get(event["id"]), delta) == NOT_IT:
                     roles[event["id"]] = NOT_IT
-                elif lanes.utc(event["at"]) >= late:
+                elif shipped_at(event) >= late:
                     roles[event["id"]] = AFTER
             # The metric's own eval changed and nothing measured explains the
             # change: until old sessions are re-scored that is the verdict.
@@ -950,6 +1235,16 @@ def explain(
                     )
                 kind, cause = EVAL_CHANGED, str(rescored["id"])
                 roles[rescored["id"]] = CAUSE
+            # A new kind of request that carries most of a number over every
+            # topic: users changed. A measured agent change stays a part.
+            if kind != EVAL_CHANGED and mix:
+                users = _users(mix, fits, roles, parts)
+            if users is not None:
+                kind, cause = MIX, str(users["event"]["id"])
+                for key, role in list(roles.items()):
+                    if role == CAUSE:
+                        roles[key] = PARTLY
+                roles[cause] = CAUSE
     leads = sorted(
         (event for event in fits if roles[event["id"]] in (CAUSE, PARTLY)),
         key=lambda e: (e["id"] != cause, -abs(parts.get(e["id"], 0.0)), _order(e)),
@@ -970,9 +1265,14 @@ def explain(
         chance = band if band and band["inside"] else None
     elif kind == OVERLAP:
         chance = _chance(onset.get("p"))
+    elif kind == MIX:
+        # Who asked is counted, not sampled: there are no groups to test.
+        chance = None
     else:
         chance = _pair_odds(lead_cmp) if lead_cmp else None
     confidence = _confidence(kind, strong, share, unchecked)
+    if users is not None:
+        confidence = _mix_confidence(users, unchecked)
     rows = [
         _lane(lane, by_lane.get(lane, {}), events, roles, at, last_change, reasons)
         for lane in lanes.LANES
@@ -981,7 +1281,9 @@ def explain(
     if leads:
         family = LANE_FAMILY.get(leads[0]["kind"], AGENT)
     waterfall: list[dict] = []
-    if kind != NOISE:
+    if users is not None and isinstance(mix, dict):
+        waterfall = _users_waterfall(users, mix)
+    elif kind != NOISE:
         waterfall = _waterfall(change, kind, delta, leads, parts, rows)
     # Changes ruled out for holding none of the metric, though their groups
     # differ the way it moved.
@@ -995,8 +1297,28 @@ def explain(
     missing = [lane for lane in unchecked if lane not in unread]
     quiet = _quiet(at, delta, later, unread, missing) if at is not None else ""
     verdict = _verdict(
-        kind, leads, fits, roles, parts, at, delta, metric, band, idle, quiet
+        kind,
+        leads,
+        fits,
+        roles,
+        parts,
+        at,
+        delta,
+        metric,
+        band,
+        idle,
+        quiet,
+        unit=unit,
+        band_method=str((change.get("normal_band") or {}).get("method") or ""),
+        bucket=bucket,
     )
+    if users is not None and isinstance(mix, dict):
+        verdict = _users_verdict(users, mix, leads, unit)
+        checks = _users_checks(users, mix, at, metric, unit)
+    else:
+        checks = _checks(
+            kind, fits, leads, roles, lead_cmp, band, at, delta, idle, unit
+        )
     return {
         "family": family,
         "verdict": verdict,
@@ -1005,9 +1327,7 @@ def explain(
         "confidence_capped_by": unchecked if confidence == LIKELY else [],
         "odds": chance,
         "replay_confirmed": False,
-        "checks": _checks(
-            kind, fits, leads, roles, lead_cmp, band, at, delta, idle, unit
-        ),
+        "checks": checks,
         "sources": rows,
         "waterfall": waterfall,
     }

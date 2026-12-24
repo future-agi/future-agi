@@ -229,6 +229,7 @@ type orgIPACLGateway struct {
 	url    string
 	orgs   atomic.Value // string: the org settings the control plane serves
 	synced atomic.Int64 // org-settings fetches answered so far
+	reads  sync.Map     // query of each spend-summary request so far
 }
 
 // syncOrgs makes the control plane serve orgsJSON and waits until the
@@ -280,6 +281,7 @@ func startOrgIPACLGatewayWithSpend(t *testing.T, extraYAML, orgsJSON, spendJSON 
 			loadedOnce.Do(func() { close(orgsLoaded) })
 			fmt.Fprint(w, orgIPACLKeyList("org-local", "sk-org-local-0001"))
 		case "/agentcc/spend-summary/":
+			g.reads.Store(r.URL.Query().Encode(), true)
 			if spendJSON != "" {
 				select {
 				case <-orgsLoaded:

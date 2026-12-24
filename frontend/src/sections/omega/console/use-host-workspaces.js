@@ -39,8 +39,16 @@ import {
 import { CONSOLE_BASE_PATH } from "./console-config";
 
 const FRAME_SELECTOR = '[data-testid="omega-embed-frame"]';
-// An organization owner or admin holds that role in every workspace.
+// An organization owner or admin holds that role in every workspace. The
+// server's list calls both "Workspace Admin".
 const ORG_WIDE_ROLES = new Set(["Owner", "Admin"]);
+const LISTED_ORG_WIDE = new Set(["", "workspace_admin", "owner", "admin"]);
+// The list's own word for a role ("Workspace Member"), written as the workspace
+// context writes it ("workspace_member").
+const listedRole = (workspace) =>
+  typeof workspace.user_ws_role === "string"
+    ? workspace.user_ws_role.trim().toLowerCase().replace(/\s+/g, "_")
+    : "";
 const FORBIDDEN_STATUS = new Set([403, 404]);
 
 // Where the page lands: the Console route in view, or the Console home.
@@ -89,13 +97,20 @@ export function useHostWorkspaceMessages({
       frameWindow()?.postMessage(message, expectedOrigin);
     const refuse = (reason) => reply(workspaceSwitchResultMessage(reason));
 
-    // The role the person holds in a workspace, as far as this page knows it:
-    // the current one's from the workspace context, an organization owner's or
-    // admin's everywhere, and otherwise not known here (an empty string).
-    const roleIn = (current) => {
-      if (current) return latest.current.currentWorkspaceRole || "";
-      const orgRole = latest.current.currentOrganizationRole;
-      return ORG_WIDE_ROLES.has(orgRole) ? orgRole : "";
+    // The role the person holds in a workspace, from the server's list, which
+    // is read again for every answer: a role that changed since this page
+    // loaded shows. An organization owner or admin reads as that while the
+    // list agrees, and what the page remembers fills in for a list without a
+    // role.
+    const roleIn = (workspace, current) => {
+      const { currentWorkspaceRole, currentOrganizationRole } = latest.current;
+      const listed = listedRole(workspace);
+      if (
+        ORG_WIDE_ROLES.has(currentOrganizationRole) &&
+        LISTED_ORG_WIDE.has(listed)
+      )
+        return currentOrganizationRole;
+      return listed || (current && currentWorkspaceRole) || "";
     };
 
     const answerList = async () => {
@@ -110,14 +125,15 @@ export function useHostWorkspaceMessages({
         const current = workspace.id === currentId;
         return {
           id: workspace.id,
-          name: workspace.display_name || workspace.name || "",
-          role: roleIn(current),
+          name: workspace.display_name?.trim() || workspace.name,
+          role: roleIn(workspace, current),
           current,
         };
       });
-      // The Console shows exactly one current workspace; with none (or a list
-      // that cannot be told) there is nothing true to send.
-      if (items.filter((item) => item.current).length !== 1) return;
+      // The Console shows exactly one current workspace; with none there is
+      // nothing true to send. A row that came twice (a workspace was added
+      // while the list was read) is sent once.
+      if (!items.some((item) => item.current)) return;
       reply(workspacesMessage(items));
     };
 

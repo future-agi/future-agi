@@ -630,3 +630,65 @@ def test_rejected_event_lowercase_method_is_canonical(monkeypatch):
 
     capture.assert_called_once()
     assert capture.call_args.kwargs["properties"]["method"] == "PATCH"
+
+
+def test_rejected_limiter_global_cap_bounds_wide_burst_across_routes():
+    from tfc.middleware.posthog_middleware import (
+        REJECTED_BUCKET_CAPACITY,
+        REJECTED_BUCKET_MAX_KEYS,
+        REJECTED_GLOBAL_CAPACITY,
+    )
+
+    clock = _FakeClock()
+    limiter = RejectedEventLimiter(clock=clock)
+    sent = 0
+    for i in range(100):
+        for _ in range(REJECTED_BUCKET_CAPACITY):
+            allowed, _ = limiter.acquire((f"route-{i}", 401))
+            sent += allowed
+
+    assert sent == REJECTED_GLOBAL_CAPACITY
+    assert sent < REJECTED_BUCKET_MAX_KEYS * REJECTED_BUCKET_CAPACITY
+
+
+def test_rejected_limiter_global_cap_preserves_tokens_and_suppressed_counts():
+    clock = _FakeClock()
+    limiter = RejectedEventLimiter(
+        capacity=2, period_s=60.0, max_keys=8, global_capacity=3, clock=clock
+    )
+    a, b, c = ("r/a", 401), ("r/b", 401), ("r/c", 403)
+
+    assert limiter.acquire(a) == (True, 0)
+    assert limiter.acquire(a) == (True, 0)
+    # Per-key rejections on route A must not consume the remaining global token.
+    assert limiter.acquire(a) == (False, 0)
+    assert limiter.acquire(a) == (False, 0)
+
+    # Route B can still spend the third global token.
+    assert limiter.acquire(b) == (True, 0)
+    # Global cap is exhausted; route C is suppressed without losing its key token.
+    assert limiter.acquire(c) == (False, 0)
+
+    # One-third of the period refills one global token (3 per 60 s).
+    clock.advance(20.0)
+    assert limiter.acquire(c) == (True, 1)
+    assert limiter.acquire(c) == (False, 0)
+
+
+def test_rejected_middleware_respects_global_cap_across_routes(monkeypatch):
+    from analytics.posthog_util import PostHogTracker
+
+    monkeypatch.setenv("POSTHOG_API_KEY", "phc_test")
+    clock = _FakeClock()
+    response = HttpResponse(status=401)
+    with patch("analytics.posthog_util.Posthog") as client:
+        middleware = PostHogMiddleware(lambda r: response)
+        middleware._tracker = PostHogTracker()
+        middleware._rejected_limiter = RejectedEventLimiter(
+            capacity=5, period_s=60.0, max_keys=10, global_capacity=3, clock=clock
+        )
+        for i in range(5):
+            middleware._capture_api_event(_routed_request(f"r/{i}"), response, 1.0)
+        sent = _rejected_calls(client.return_value.capture)
+
+    assert len(sent) == 3

@@ -156,8 +156,8 @@ const MemberRow = React.memo(
             }}
           >
             <SvgColor
-              height={20}
-              width={20}
+              height={18}
+              width={18}
               src="/assets/icons/ic_delete.svg"
             />
           </IconButton>
@@ -903,8 +903,8 @@ const SetupOrganization = ({ getStarted = false }) => {
                   >
                     <SvgColor
                       src="/assets/icons/ic_add.svg"
-                      width={15}
-                      height={15}
+                      width={14}
+                      height={14}
                       sx={{ mr: 1 }}
                     />
 
@@ -942,7 +942,7 @@ const SetupOrganization = ({ getStarted = false }) => {
                 width: "414px",
               }}
               color="primary.main"
-              fontSize={"12px"}
+              fontSize={"11px"}
               fontWeight="fontWeightMedium"
             >
               Skip for now

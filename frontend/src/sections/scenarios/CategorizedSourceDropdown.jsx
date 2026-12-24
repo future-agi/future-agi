@@ -276,7 +276,7 @@ const CategorizedSourceDropdownInner = React.forwardRef(
               <InputAdornment position="start">
                 <SvgColor
                   src={startAdornmentIcon}
-                  sx={{ width: 18, height: 18 }}
+                  sx={{ width: 16, height: 16 }}
                 />
               </InputAdornment>
             ) : null,
@@ -288,8 +288,8 @@ const CategorizedSourceDropdownInner = React.forwardRef(
                     sx={{
                       cursor: "pointer",
                       color: "text.primary",
-                      width: 20,
-                      height: 20,
+                      width: 18,
+                      height: 18,
                     }}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -302,8 +302,8 @@ const CategorizedSourceDropdownInner = React.forwardRef(
                     sx={{
                       cursor: disabled ? "not-allowed" : "pointer",
                       color: "text.primary",
-                      width: 20,
-                      height: 20,
+                      width: 18,
+                      height: 18,
                       transform: `rotateX(${openDropdown ? 0 : -180}deg)`,
                       transition: "transform 0.2s",
                     }}
@@ -378,12 +378,12 @@ const CategorizedSourceDropdownInner = React.forwardRef(
                       {cat.svgSrc ? (
                         <SvgColor
                           src={cat.svgSrc}
-                          sx={{ width: 16, height: 16, flexShrink: 0 }}
+                          sx={{ width: 14, height: 14, flexShrink: 0 }}
                         />
                       ) : (
                         <Iconify
                           icon={cat.iconifyIcon}
-                          sx={{ width: 16, height: 16, flexShrink: 0 }}
+                          sx={{ width: 14, height: 14, flexShrink: 0 }}
                         />
                       )}
                       <ListItemText
@@ -393,7 +393,7 @@ const CategorizedSourceDropdownInner = React.forwardRef(
                           typography: "s2_1",
                           sx: {
                             fontWeight: selected ? 600 : 400,
-                            fontSize: "12px",
+                            fontSize: "11px",
                           },
                         }}
                       />
@@ -429,7 +429,7 @@ const CategorizedSourceDropdownInner = React.forwardRef(
                       <InputAdornment position="start">
                         <Iconify
                           icon="solar:magnifier-linear"
-                          sx={{ color: "text.disabled", width: 16, height: 16 }}
+                          sx={{ color: "text.disabled", width: 14, height: 14 }}
                         />
                       </InputAdornment>
                     ),
@@ -463,7 +463,7 @@ const CategorizedSourceDropdownInner = React.forwardRef(
                       >
                         <SvgColor
                           src={getOptionIcon(option)}
-                          sx={{ width: 16, height: 16, flexShrink: 0 }}
+                          sx={{ width: 14, height: 14, flexShrink: 0 }}
                         />
                         <Typography typography="s2_1" noWrap sx={{ flex: 1 }}>
                           {option.label}

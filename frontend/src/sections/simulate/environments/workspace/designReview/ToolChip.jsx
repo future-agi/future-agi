@@ -76,7 +76,7 @@ export default function ToolChip({
             >
               <Iconify
                 icon={removed ? "solar:undo-left-linear" : "solar:close-linear"}
-                width={12}
+                width={11}
               />
             </IconButton>
           )}

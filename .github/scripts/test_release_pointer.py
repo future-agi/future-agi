@@ -365,6 +365,50 @@ class MainTests(unittest.TestCase):
         self.assertEqual((code, output), (1, ""))
         self.assertIn("::error::", stdout)
 
+    def test_derive_git_fetch_clears_saved_github_extraheader(self):
+        root = Path(tempfile.mkdtemp(prefix="release-pointer-fetch-"))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        fixture = Fixture(root)
+        clone = fixture.shallow_clone(root)
+        seen_cmds: list[list[str]] = []
+        real_run = subprocess.run
+
+        def record_run(cmd, *args, **kwargs):
+            seen_cmds.append(list(cmd))
+            return real_run(cmd, *args, **kwargs)
+
+        with patch.object(pointer.subprocess, "run", side_effect=record_run):
+            derived = pointer.derive(
+                clone, "pull_request", HEAD, "main", fixture.tested, fetch=True
+            )
+        self.assertEqual(derived, f"release/dev-{fixture.released[:9]}")
+        fetch_cmds = [cmd for cmd in seen_cmds if "fetch" in cmd]
+        self.assertTrue(fetch_cmds)
+        for cmd in fetch_cmds:
+            idx = cmd.index("fetch")
+            self.assertEqual(
+                cmd[idx - 2 : idx],
+                ["-c", "http.https://github.com/.extraheader="],
+            )
+
+    def test_refuse_release_line_quotes_caps_base_and_escapes_error_line(self):
+        raw_base = ("feature/" + "x" * 200) + "\n::add-mask::injected"
+        code, output, stdout = self.run_main(
+            {
+                "GITHUB_EVENT_NAME": "pull_request",
+                "HEAD": "release/v1.68",
+                "BASE": raw_base,
+                "GITHUB_SHA": "a" * 40,
+            }
+        )
+        self.assertEqual((code, output), (1, ""))
+        lines = [line for line in stdout.splitlines() if line.strip()]
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("::error::"))
+        self.assertNotIn("::add-mask::", lines[0])
+        self.assertIn("target base 'feature/", lines[0])
+        self.assertIn("...'", lines[0])
+
 
 if __name__ == "__main__":
     with contextlib.redirect_stdout(io.StringIO()):

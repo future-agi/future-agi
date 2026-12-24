@@ -21,6 +21,10 @@ from tracer.services.clickhouse.application_read_policy import (
 from tracer.services.clickhouse.application_read_transport import (
     application_native_read_transport,
 )
+from tracer.services.clickhouse.external_id_sets import (
+    external_kwargs,
+    externalize_id_sets,
+)
 from tracer.services.clickhouse.native_read_stream import (
     _ManagedNativeReadStream,
     logger,
@@ -392,11 +396,15 @@ class ClickHouseClient:
 
         try:
             logger.debug("Executing ClickHouse query", query=query[:200])
+            query, bound, external_tables = externalize_id_sets(
+                query, bind_outer_skill_bounds(query, params or {})
+            )
             result = client.execute(
                 query,
-                bind_outer_skill_bounds(query, params or {}),
+                bound,
                 with_column_types=with_column_types,
                 settings=settings,
+                **external_kwargs(external_tables),
             )
 
             query_time_ms = (time.monotonic() - t_start) * 1000
@@ -604,6 +612,11 @@ class ClickHouseClient:
                     timeout_ms=timeout_ms,
                 )
             params = bind_outer_skill_bounds(query, params or {})
+            # A large id list goes as external data, never as SQL text.
+            query, params, external_tables = externalize_id_sets(query, params)
+            retained: dict[str, Any] = (
+                {"retained_until": retained_until} if retained_lookup else {}
+            )
             retry_attempt = 0
             while True:
                 try:
@@ -614,11 +627,8 @@ class ClickHouseClient:
                         query_settings=query_settings,
                         started_at=t_start,
                         timeout_ms=timeout_ms,
-                        **(
-                            {"retained_until": retained_until}
-                            if retained_lookup
-                            else {}
-                        ),
+                        **retained,
+                        **external_kwargs(external_tables),
                     )
                     break
                 except CHError as exc:
@@ -735,6 +745,7 @@ class ClickHouseClient:
         started_at: float,
         timeout_ms: int | None,
         retained_until: float | None = None,
+        external_tables: list[dict[str, Any]] | None = None,
     ):
         """Keep connect + socket wait inside the read's remaining wall.
 
@@ -749,10 +760,14 @@ class ClickHouseClient:
         Test doubles and alternate native clients do not necessarily expose a
         clickhouse-driver ``Connection``. They continue through the same
         guarded query settings without transport mutation.
+
+        ``external_tables`` (from ``externalize_id_sets``) go with the
+        statement; the driver is called without the keyword when none do.
         """
 
         connection = getattr(client, "connection", None)
         connected = getattr(connection, "connected", None)
+        external = external_kwargs(external_tables or [])
         if retained_until is not None and (
             timeout_ms is None
             or query_settings is None
@@ -767,6 +782,7 @@ class ClickHouseClient:
                     params,
                     with_column_types=True,
                     settings=query_settings,
+                    **external,
                 )
         if connected not in {True, False}:
             return client.execute(
@@ -774,6 +790,7 @@ class ClickHouseClient:
                 params,
                 with_column_types=True,
                 settings=query_settings,
+                **external,
             )
 
         deadline = started_at + (timeout_ms / 1000.0)
@@ -827,6 +844,7 @@ class ClickHouseClient:
                     params,
                     with_column_types=True,
                     settings=query_settings,
+                    **external,
                 )
         finally:
             if original_connect_timeout is not None:
@@ -873,10 +891,13 @@ class ClickHouseClient:
             query_settings = application_read_settings(settings)
             if self.server_enforced_readonly:
                 query_settings.pop("readonly", None)
+        query, bound, external_tables = externalize_id_sets(
+            query, bind_outer_skill_bounds(query, params or {})
+        )
         return _ManagedNativeReadStream(
             self,
             query,
-            bind_outer_skill_bounds(query, params or {}),
+            bound,
             timeout_ms=(
                 None
                 if application_read
@@ -887,6 +908,7 @@ class ClickHouseClient:
             ),
             block_size=block_size,
             query_settings=query_settings,
+            external_tables=external_tables,
         )
 
     def execute_iter(

@@ -54,7 +54,17 @@ export async function undoTopicChange({
  * the result) with an Undo button. Undo posts the change's undo ref,
  * refreshes everything and calls `onUndone`. A failure shows the server's
  * reason. Resolves the result, or null when the change failed.
+ *
+ * `optimistic` ({apply, revert}) draws the change before the server has it:
+ * `apply` runs at once and `revert` when the change fails or on Undo (and
+ * `apply` again if the undo is refused); the refreshed reads confirm it.
+ *
+ * `lasting` keeps the message (and its Undo) up for LASTING_MS: a split or
+ * merge shows its result elsewhere only once the topics re-sort, so its
+ * Undo must outlast that.
  */
+export const LASTING_MS = 20000;
+
 export async function runTopicEdit({
   client,
   projectId,
@@ -64,29 +74,62 @@ export async function runTopicEdit({
   skip,
   onDone,
   onUndone,
+  openTopic,
+  optimistic,
+  lasting = false,
 }) {
   let result;
+  optimistic?.apply();
   try {
     result = await postTopicEdit({ project_id: projectId, lens, ...body });
   } catch (error) {
+    optimistic?.revert();
     enqueueSnackbar(editErrorText(error), { variant: "error" });
     return null;
   }
   refresh(client, projectId, skip);
   onDone?.(result);
   const editId = result?.undo?.edit_id;
-  const undo = (key) => {
+  const undo = async (key) => {
     closeSnackbar(key);
-    undoTopicChange({ client, projectId, lens, editId, onUndone });
+    optimistic?.revert();
+    const undone = await undoTopicChange({
+      client,
+      projectId,
+      lens,
+      editId,
+      onUndone,
+    });
+    if (!undone) optimistic?.apply();
   };
+  // A topic the change made (an added one) opens from the toast too.
+  const made = result?.topic_ids?.[0];
+  const open = openTopic && made ? () => openTopic(made) : null;
   enqueueSnackbar(typeof message === "function" ? message(result) : message, {
     variant: "success",
-    ...(editId
+    ...(lasting ? { autoHideDuration: LASTING_MS } : {}),
+    ...(editId || open
       ? {
           action: (key) => (
-            <Button color="inherit" size="small" onClick={() => undo(key)}>
-              Undo
-            </Button>
+            <>
+              {open && (
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={() => {
+                    closeSnackbar(key);
+                    open();
+                  }}
+                >
+                  Open topic
+                </Button>
+              )}
+              {editId && (
+                <Button color="inherit" size="small" onClick={() => undo(key)}>
+                  Undo
+                </Button>
+              )}
+            </>
           ),
         }
       : {}),

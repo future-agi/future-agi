@@ -136,7 +136,7 @@ export function ScopeReview({ requested, checked, checking }) {
                       ? "solar:alt-arrow-up-linear"
                       : "solar:alt-arrow-down-linear"
                   }
-                  width={14}
+                  width={13}
                 />
               }
               sx={{ mt: 1, color: "text.primary" }}

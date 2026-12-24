@@ -69,6 +69,7 @@ ROW_BATCHING_MARKER = "experiment-row-batching-v1"
 CLEANUP_MARKER = "experiment-child-failure-cleanup-v1"
 NATIVE_ADMISSION_MARKER = "native-admission-ack-v1"
 AGENT_ROW_SETTLEMENT_MARKER = "agent-row-settlement-v1"
+AGENT_ROW_BATCHING_MARKER = "agent-experiment-row-batching-v1"
 FAILED_ROW = "row-1"
 V1_ROWS = ["r-0", "r-1", "r-2"]
 V2_ROWS = ["row-0", "row-1", "row-2", "row-3"]
@@ -1836,3 +1837,86 @@ async def test_prompt_v2_plan_bound_native_run_pause_resume_and_cancel(
     cancelled_rows, cancelled_phases, _ = await _run_paused_scenario(resume=False)
     assert cancelled_rows == ["row-a"]
     assert cancelled_phases == ["STOPPED"]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_agent_batched_continue_as_new_history_replays(
+    temporal_test_server_options: dict[str, str],
+) -> None:
+    setup_calls = 0
+
+    @activity.defn(name="setup_agent_activity")
+    async def setup_agent(_arg: dict[str, Any]) -> dict[str, Any]:
+        nonlocal setup_calls
+        setup_calls += 1
+        return {
+            "status": "READY",
+            "experiment_dataset_id": "edt-agent-can-1",
+            "graph_version_id": "gv-1",
+            "node_column_mapping": {"node-1": "col-agent-1"},
+            "terminal_column_ids": ["col-agent-1"],
+            "row_ids": V2_ROWS,
+        }
+
+    @activity.defn(name="prepare_agent_row_activity")
+    async def prepare_agent_row(arg: dict[str, Any]) -> dict[str, Any]:
+        if arg["row_id"] == FAILED_ROW:
+            return {"status": "FAILED", "error": "prep failed"}
+        return {
+            "status": "READY",
+            "graph_execution_id": f"ge-{arg['row_id']}",
+            "input_payload": {"row_id": arg["row_id"]},
+        }
+
+    activities: list[Callable[..., Awaitable[Any]]] = [
+        _reply("bind_experiment_run_activity", status="OK"),
+        _reply("persist_experiment_run_state_activity", status="OK"),
+        setup_agent,
+        prepare_agent_row,
+        _reply(
+            "create_error_agent_cells_activity",
+            status="SUCCESS",
+            row_status="FAILED",
+        ),
+        _reply("process_batch_template_eval_activity", status="COMPLETED"),
+        _reply("create_error_eval_cells_activity", status="COMPLETED"),
+        _reply("check_column_status_activity", status="COMPLETED"),
+        _reply("check_experiment_dataset_status_activity", status="COMPLETED"),
+    ]
+
+    result, first_history, last_history = await _record(
+        temporal_test_server_options,
+        wf.ProcessAgentWorkflow,
+        ProcessAgentWorkflowInput(
+            experiment_id="exp-agent-can",
+            dataset_id="ds-1",
+            experiment_agent_config_id="eac-1",
+            eval_template_ids=["eval-a", "eval-b"],
+            max_concurrent_rows=2,
+            task_queue=TASK_QUEUE,
+            continue_as_new_batch_threshold=1,
+        ),
+        activities=activities,
+        workflow_id="process-agent-batched-can",
+        children=(_SucceedingGraphChild,),
+    )
+
+    assert setup_calls == 1
+    assert result.total_rows == 4
+    assert result.completed_rows == 3
+    assert result.failed_rows == 1
+    assert result.status == "PARTIAL"
+    assert any(e.event_type == CONTINUED for e in first_history.events)
+    assert _has_marker(first_history, AGENT_ROW_BATCHING_MARKER)
+    assert _has_marker(last_history, AGENT_ROW_BATCHING_MARKER)
+    assert "setup_agent_activity" in _scheduled(first_history)
+    assert "setup_agent_activity" not in _scheduled(last_history)
+
+    eval_inputs_hop2 = _inputs(last_history, "process_batch_template_eval_activity")
+    assert len(eval_inputs_hop2) == 2
+    assert all(call["row_ids"] == ["row-2", "row-3"] for call in eval_inputs_hop2)
+
+    for history in (first_history, last_history):
+        replay = await _replay(wf.ProcessAgentWorkflow, history)
+        assert replay.replay_failure is None

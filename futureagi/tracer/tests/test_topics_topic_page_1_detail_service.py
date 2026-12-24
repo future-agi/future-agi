@@ -294,6 +294,26 @@ def test_escalated_moves_by_its_rate_in_points(observe_project, config):
     assert escalated["why_metric"] == "escalation_rate"
 
 
+def test_a_topic_new_in_the_window_has_no_escalated_before(observe_project, config):
+    """Nothing before the window: Escalated has no count to compare with,
+    so the page says New there as on the other counts."""
+    fresh = make_topic(observe_project, "Cancel subscription")
+    add_facts(
+        observe_project,
+        fresh,
+        12,
+        outcome=lambda i: "escalated" if i < 3 else "resolved",
+    )
+
+    result = read(observe_project, fresh)
+    escalated = metric(result, "escalated")
+
+    assert escalated["value"] == 3
+    assert escalated["previous"] is None
+    assert escalated["delta"] is None
+    assert metric(result, "sessions")["previous"] is None
+
+
 def test_users_are_callers_on_a_voice_project(observe_project, config):
     observe_project.source = "simulator"
     observe_project.save(update_fields=["source"])
@@ -307,6 +327,18 @@ def test_users_are_callers_on_a_voice_project(observe_project, config):
     assert users["value"] == 2
     assert result["unit_label"] == {"one": "call", "many": "calls"}
     assert metric(result, "sessions")["label"] == "Calls"
+
+
+def test_users_are_developers_on_a_project_of_runs(observe_project, config):
+    config.unit = "traces"
+    config.save(update_fields=["unit"])
+    lint = make_topic(observe_project, "Fix lint errors")
+    add_facts(observe_project, lint, 4, unit="traces", user_id=lambda i: f"dev-{i}")
+
+    result = read(observe_project, lint)
+
+    assert result["unit_label"] == {"one": "run", "many": "runs"}
+    assert metric(result, "users")["label"] == "Developers"
 
 
 def test_small_samples_never_move(observe_project, config):
@@ -539,6 +571,49 @@ def test_the_page_names_its_compare_window_and_series_span(observe_project, conf
     assert result["outcome_labels"] is None
 
 
+def test_each_day_counts_the_units_that_ended_badly(
+    observe_project, config, monkeypatch
+):
+    asked = []
+
+    def daily(project, lens, topic_ids, *, window, measure_id, unit_ids):
+        asked.append(measure_id)
+        share = 0.25 if measure_id == "ended_badly" else 0.75
+        return {
+            str(topic_ids[0]): [
+                {"date": "2026-11-30", "sessions": 8, "measure": share},
+                {"date": "2026-12-01", "sessions": 0, "measure": None},
+            ]
+        }
+
+    analytics = types.SimpleNamespace(
+        topic_rows=lambda *args, **kwargs: [],
+        daily=daily,
+        compare_window=lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        topic_detail,
+        "_optional",
+        lambda name: analytics if name == "analytics" else None,
+    )
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 4)
+
+    result = read(observe_project, refunds, measure_id="resolution_rate")
+
+    # The page's own measure, then Ended badly for the count beside it.
+    assert asked == ["resolution_rate", "ended_badly"]
+    assert result["series"][0]["measure"] == pytest.approx(0.75)
+    assert result["series"][0]["ended_badly"] == 2
+    assert result["series"][1]["ended_badly"] is None
+
+    # On Ended badly itself the same read gives the count.
+    asked.clear()
+    result = read(observe_project, refunds, measure_id="ended_badly")
+    assert asked == ["ended_badly"]
+    assert result["series"][0]["ended_badly"] == 2
+
+
 def test_outcome_labels_come_in_the_project_words(observe_project, config, monkeypatch):
     asked = []
     words = {
@@ -619,6 +694,25 @@ def test_cross_lens_is_high_at_twice_its_usual_share(observe_project, config):
     assert cross["Slow reply"]["high"] is False
 
 
+def test_cross_lens_leaves_out_the_catch_all_other(observe_project, config):
+    refunds = make_topic(observe_project, "Refund status")
+    other = make_topic(observe_project, "Other", lens="short")
+    kinds = [
+        make_topic(observe_project, f"Failure {index}", lens="short")
+        for index in range(4)
+    ]
+    mine = add_facts(observe_project, refunds, 40)
+    # Other is the biggest, but no kind of failure: four real ones show.
+    assign(observe_project, mine[:20], other)
+    for index, kind in enumerate(kinds):
+        assign(observe_project, mine[20 + index * 2 : 22 + index * 2], kind)
+
+    names = [c["name"] for c in read(observe_project, refunds)["cross_lens"]]
+
+    assert "Other" not in names
+    assert sorted(names) == [f"Failure {index}" for index in range(4)]
+
+
 def test_signals_are_empty_when_every_fact_was_read_without_a_model(
     observe_project, config
 ):
@@ -659,6 +753,65 @@ def test_a_silent_failure_needs_no_errors_and_users_showing_it(observe_project, 
     assert silent["topic"]["silent_failure"] is True
     assert silent["story"] == "silent"
     assert loud["topic"]["silent_failure"] is False
+
+
+@pytest.mark.parametrize("with_analytics", [False, True])
+def test_the_page_marks_a_silent_failure_as_the_topics_list_does(
+    observe_project, config, monkeypatch, with_analytics
+):
+    """Promo code: users re-ask and the readings saw the agent fall short,
+    but no error was logged. The list calls it a silent failure, so the page
+    does too (it once counted any shortfall as an error), and it never says
+    "Costs the most" from a read of this one topic. With the list's read
+    installed, the page runs the list's own rule on the row's counts."""
+    from tracer.services.topics import analytics
+
+    asked = []
+    if with_analytics:
+        monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+        real = analytics.silent_signal
+
+        def spy(group, base):
+            asked.append((group.get("topic_id"), base.get("reasked")))
+            return real(group, base)
+
+        monkeypatch.setattr(analytics, "silent_signal", spy)
+    promo = make_topic(observe_project, "Promo code not working")
+    add_facts(
+        observe_project,
+        promo,
+        40,
+        signals={"reasked": 1},
+        failure_present=True,
+        metrics={"error_count": 0, "cost_usd": 0.05},
+    )
+    # The rest of the lens: read and sorted, in no topic (Other).
+    add_facts(observe_project, None, 160, signals={"reasked": 0}, lens="want")
+
+    result = read(observe_project, promo)
+
+    assert result["topic"]["silent_failure"] is True
+    assert result["topic"]["chips"][0] == "silent_failure"
+    assert "costs_most" not in result["topic"]["chips"]
+    assert result["story"] == "silent"
+    # The error count agrees with the silent rule: none logged, though the
+    # readings saw all 40 fall short (it read 40 beside the silent chip).
+    assert result["errors"] == 0
+    if with_analytics:
+        # The page's call: the row's group against the page's project rate.
+        assert any(
+            tid == str(promo.id) and base == pytest.approx(0.2) for tid, base in asked
+        ), asked
+        rows = analytics.topic_rows(
+            observe_project,
+            "want",
+            window=window(),
+            compare="prev7",
+            measure_id=topic_detail.default_measure("want"),
+            unit_ids=None,
+        )
+        row = next(r for r in rows if r["id"] == str(promo.id))
+        assert "silent_failure" in row["chips"]
 
 
 # ─── Incidence ───────────────────────────────────────────────────────────────
@@ -710,6 +863,49 @@ def test_incidence_flags_a_value_that_hits_this_twice_as_often(observe_project, 
     assert not all(v["value"] == pytest.approx(1.0) for v in card["values"])
     assert all(v["all"] >= v["sessions"] for v in card["values"])
     assert values["v2.4"]["all"] == 250
+
+
+def test_a_key_picked_in_another_case_reads_the_stored_one(observe_project, config):
+    """The picker's "Prompt_Version" (as a catalog search names it) reads
+    the readings' ``prompt_version``, not "No values"."""
+    failed = make_topic(observe_project, "Said done but tool failed", lens="short")
+    seed_versions(observe_project, failed)
+
+    card = incidence(observe_project, failed, prop={**PROMPT, "key": "Prompt_Version"})
+
+    assert card["property"]["key"] == "prompt_version"
+    assert card["answer"] == "v2.4 12% vs 4%"
+
+
+def test_a_picked_attribute_is_titled_by_its_name_not_its_key(observe_project, config):
+    """The picker names some attributes by their key ("language", "Ide"):
+    the card reads "Language", "IDE", as Split by names them."""
+    failed = make_topic(observe_project, "Said done but tool failed", lens="short")
+    add_facts(observe_project, failed, 3, attrs={"ide": "vscode", "language": "en"})
+
+    for key, label, shown in (
+        ("language", "language", "Language"),
+        ("ide", "Ide", "IDE"),
+        ("language", "Spoken language", "Spoken language"),
+    ):
+        prop = {"key": key, "type": "attribute", "value_type": "string"}
+        card = incidence(observe_project, failed, prop={**prop, "label": label})
+        assert card["property"]["label"] == shown
+
+
+def test_a_user_id_card_says_it_differs_per_topic(observe_project, config):
+    """One value per user: the card says to use Split by, never "No values"
+    (topic.js "Differs per topic · use Split by")."""
+    failed = make_topic(observe_project, "Said done but tool failed", lens="short")
+    add_facts(observe_project, failed, 3, user_id="u1")
+
+    prop = {"key": "user.id", "type": "attribute", "value_type": "string"}
+    card = incidence(observe_project, failed, prop={**prop, "label": "user.id"})
+
+    assert card["folded"] is True
+    assert card["answer"] == "Differs per topic"
+    assert card["values"] == []
+    assert card["property"]["label"] == "User"
 
 
 def test_incidence_needs_thirty_units(observe_project, config):
@@ -875,6 +1071,174 @@ def fake_split(topic_id):
     return module, calls
 
 
+def test_with_no_suggestion_the_top_attribute_still_shows(
+    observe_project, config, monkeypatch
+):
+    """Which groups never disappears for want of a clearly worse group: the
+    first system attribute with two values or more is drawn anyway."""
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 3, attrs={"prompt_version": "v2.4"})
+    add_facts(observe_project, refunds, 3, attrs={"prompt_version": "v2.3"})
+    module, calls = fake_split(str(refunds.id))
+    module.suggest = lambda project, **kwargs: []
+    monkeypatch.setattr(
+        topic_detail, "_optional", lambda name: module if name == "split" else None
+    )
+
+    cards = read(observe_project, refunds)["concentration"]
+
+    assert [c["property"]["key"] for c in cards] == ["prompt_version"]
+    assert [c["prop"]["key"] for c in calls.split] == ["prompt_version"]
+
+
+def test_a_lone_card_gets_the_next_attribute_beside_it(
+    observe_project, config, monkeypatch
+):
+    """Which groups never leaves half its row empty (topic.js concentrated):
+    with one card, the next system attribute with two values or more is
+    drawn beside it, then the attributes the units hold most."""
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(
+        observe_project,
+        refunds,
+        3,
+        attrs={"prompt_version": "v2.4", "service_version": "agent-1"},
+    )
+    add_facts(
+        observe_project,
+        refunds,
+        3,
+        attrs={"prompt_version": "v2.3", "service_version": "agent-2"},
+    )
+    module, calls = fake_split(str(refunds.id))
+    monkeypatch.setattr(
+        topic_detail, "_optional", lambda name: module if name == "split" else None
+    )
+
+    cards = read(observe_project, refunds)["concentration"]
+
+    assert [c["property"]["key"] for c in cards] == [
+        "prompt_version",
+        "service_version",
+    ]
+    assert [c["prop"]["key"] for c in calls.split] == [
+        "prompt_version",
+        "service_version",
+    ]
+
+
+def test_a_lone_card_takes_an_attribute_the_units_hold(
+    observe_project, config, monkeypatch
+):
+    """Without another system attribute, the lone card gets the attribute
+    the topic's units hold most that has a few values: never the user's,
+    nor one with a value per unit."""
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 3, attrs={"prompt_version": "v2.4"})
+    add_facts(observe_project, refunds, 3, attrs={"prompt_version": "v2.3"})
+    module, calls = fake_split(str(refunds.id))
+    held = []
+
+    def attribute_keys(project, **kwargs):
+        held.append(kwargs)
+        return [
+            {"key": "user.id", "value_type": "string", "distinct": 6, "units": 6},
+            {"key": "request_id", "value_type": "string", "distinct": 900},
+            {"key": "language", "value_type": "string", "distinct": 4, "units": 6},
+            {"key": "country", "value_type": "string", "distinct": 5, "units": 5},
+        ]
+
+    module.attribute_keys = attribute_keys
+    monkeypatch.setattr(
+        topic_detail, "_optional", lambda name: module if name == "split" else None
+    )
+
+    cards = read(observe_project, refunds)["concentration"]
+
+    assert [c["property"]["key"] for c in cards] == ["prompt_version", "language"]
+    assert held and held[0]["topic_id"] == str(refunds.id)
+    assert [c["prop"]["key"] for c in calls.split] == ["prompt_version", "language"]
+
+
+def test_a_falls_short_topic_falls_back_when_its_suggestions_give_no_card(
+    observe_project, config, monkeypatch
+):
+    """Which groups on a falls-short topic: a suggested attribute with too
+    many values to draw gives no card, so the first system attribute with
+    two values or more is drawn instead, as on every other topic."""
+    failed = make_topic(observe_project, "Hung up early", lens="short")
+    add_facts(
+        observe_project,
+        failed,
+        60,
+        attrs=lambda i: {
+            "caller_id": f"c{i}",
+            "prompt_version": "v2.4" if i % 2 else "v2.3",
+        },
+    )
+    module, _calls = fake_split(str(failed.id))
+    module.suggest = lambda project, **kwargs: [
+        {
+            "key": "caller_id",
+            "label": "Caller",
+            "type": "attribute",
+            "value_type": "string",
+        }
+    ]
+    monkeypatch.setattr(
+        topic_detail, "_optional", lambda name: module if name == "split" else None
+    )
+
+    cards = read(observe_project, failed)["concentration"]
+
+    assert [c["property"]["key"] for c in cards] == ["prompt_version"]
+    assert cards[0]["kind"] == "incidence"
+
+
+def test_the_cards_read_the_topics_units_once_and_say_the_same(
+    observe_project, config, monkeypatch
+):
+    """Which groups splits every suggested attribute over one read of the
+    topic's units: the cards are the ones a read per card gives."""
+    from django.core.cache import cache
+
+    from tracer.services.topics import split
+
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(
+        observe_project,
+        refunds,
+        40,
+        outcome="unresolved",
+        attrs={"prompt_version": "v2.4", "plan_tier": "free"},
+    )
+    add_facts(
+        observe_project,
+        refunds,
+        60,
+        attrs={"prompt_version": "v2.3", "plan_tier": "team"},
+    )
+    monkeypatch.setattr(
+        topic_detail, "_optional", lambda name: split if name == "split" else None
+    )
+    reads = []
+    real = split.read_batch
+
+    def counted(*args, **kwargs):
+        reads.append([prop["key"] for prop in kwargs["props"]])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(split, "read_batch", counted)
+    cache.clear()
+    batched = read(observe_project, refunds)["concentration"]
+    assert reads and len(reads) == 1
+    assert batched and any(card["worst"] for card in batched)
+
+    monkeypatch.setattr(topic_detail, "_card_batch", lambda ctx, props: None)
+    cache.clear()
+    assert read(observe_project, refunds)["concentration"] == batched
+
+
 def test_auto_picks_skip_model_and_provider(observe_project, config, monkeypatch):
     refunds = make_topic(observe_project, "Refund status")
     add_facts(observe_project, refunds, 5)
@@ -1005,6 +1369,298 @@ def test_the_alert_says_whether_it_is_on_muted_or_off(observe_project, config):
     assert read(observe_project, refunds)["alert"]["status"] == "disabled"
 
 
+def test_the_measure_line_leads_when_the_default_alert_saves_two(
+    observe_project, config
+):
+    """The default alert saves a drop below N% and a growth in a day, both
+    under the page's measure; the drop leads whichever was saved last, so
+    the chart can draw its "Alert below N%" line."""
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 3)
+
+    def save(kind, threshold):
+        return alerts.save_alert(
+            observe_project,
+            organization=observe_project.organization,
+            workspace=observe_project.workspace,
+            user=None,
+            topic=refunds,
+            lens="want",
+            kind=kind,
+            measure="resolution_rate",
+            threshold=threshold,
+            emails=["owner@example.com"],
+        )
+
+    below = save("measure_below", 0.5)
+    save("volume_jump", 0.5)
+
+    alert = read(observe_project, refunds)["alert"]
+    assert alert["id"] == str(below.id)
+    assert alert["kind"] == "measure_below"
+    assert alert["threshold"] == pytest.approx(0.5)
+
+
+def test_the_chart_draws_the_changes_marked_as_expected(observe_project, config):
+    """A change marked as expected is a break on every chart of the
+    project: the topic page lists it with its explainer name, beside the
+    releases, while it falls inside the chart's days."""
+    from tracer.models.why import EXPECTED, SOURCE_UI, ChangeMarker
+
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 6)
+
+    def mark(days_ago, key):
+        return ChangeMarker.no_workspace_objects.create(
+            project=observe_project,
+            organization_id=observe_project.organization_id,
+            workspace_id=observe_project.workspace_id,
+            kind=EXPECTED,
+            name=f"Expected change {key}",
+            at=timezone.now() - timedelta(days=days_ago),
+            source=SOURCE_UI,
+            metadata={"event_key": key, "display_name": "Tone v4"},
+        )
+
+    shown = mark(2, "k1")
+    # Older than the chart's days: not drawn.
+    mark(40, "k2")
+
+    markers = read(observe_project, refunds)["markers"]
+    assert markers == [
+        {
+            "id": str(shown.id),
+            "name": "Tone v4",
+            "at": topic_detail._iso(shown.at),
+            "kind": EXPECTED,
+            "attributed": False,
+            "rule": None,
+        }
+    ]
+
+
+def test_a_mark_made_on_an_explanation_is_drawn_on_its_own_number(
+    observe_project, config
+):
+    """The design: marking Tone v4 as expected puts its break on every Tone
+    chart, not on Resolution rate's. A mark made on an explanation is drawn
+    on charts of the number it explained; one with none behind it on all."""
+    from tracer.models.why import (
+        COMPLETED,
+        EXPECTED,
+        SOURCE_UI,
+        ChangeMarker,
+        WhyExplanation,
+    )
+
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 6)
+
+    def explained(metric):
+        return WhyExplanation.no_workspace_objects.create(
+            project=observe_project,
+            organization_id=observe_project.organization_id,
+            workspace_id=observe_project.workspace_id,
+            status=COMPLETED,
+            request={"metric": metric},
+            result={},
+        )
+
+    def mark(hours_ago, key, explanation=None):
+        metadata = {"event_key": key, "display_name": key}
+        if explanation is not None:
+            metadata["explanation_id"] = str(explanation.id)
+        return ChangeMarker.no_workspace_objects.create(
+            project=observe_project,
+            organization_id=observe_project.organization_id,
+            workspace_id=observe_project.workspace_id,
+            kind=EXPECTED,
+            name=f"Expected change {key}",
+            at=timezone.now() - timedelta(days=2, hours=hours_ago),
+            source=SOURCE_UI,
+            metadata=metadata,
+        )
+
+    eval_id = "906e2edd-a45c-540d-88ba-96b8012f5ff8"
+    mark(3, "Tone v4", explained({"type": "eval_metric", "id": eval_id}))
+    resolution = mark(
+        2,
+        "Resolution step",
+        explained({"type": "topic_measure", "id": "resolution_rate"}),
+    )
+    by_hand = mark(1, "By hand")
+
+    names = [
+        (item["id"], item["name"])
+        for item in read(observe_project, refunds)["markers"]
+        if item["kind"] == EXPECTED
+    ]
+    assert names == [
+        (str(resolution.id), "Resolution step"),
+        (str(by_hand.id), "By hand"),
+    ]
+    upper = {"metric": {"type": "eval_metric", "id": eval_id.upper()}}
+    assert topic_detail._explained_measure(upper) == f"eval:{eval_id}"
+    assert topic_detail._explained_measure({"metric": {"type": "cost"}}) is None
+
+
+def test_a_topic_just_tracked_reads_as_sorting_with_where_it_came_from(
+    observe_project, config
+):
+    # Tracked from Ask a moment ago: its sort has started but counted
+    # nothing yet, and no unit is in it.
+    tracked = make_topic(
+        observe_project,
+        "No: Did the assistant resolve the customer's issue",
+        lens="short",
+        status=TopicStatus.CANDIDATE,
+        origin="ask",
+        sort_progress={
+            "done": 0,
+            "total": 0,
+            "started_at": timezone.now().isoformat(),
+            "finished_at": None,
+        },
+    )
+
+    topic = read(observe_project, tracked)["topic"]
+
+    assert topic["sessions"] == 0
+    assert topic["sorting"] == {"done": 0, "total": 0, "pct": 0.0}
+    assert topic["chips"][:2] == ["sorting", "from_ask"]
+
+
+def test_a_topic_being_split_keeps_its_own_and_its_parts_units(observe_project, config):
+    # Its units sort into the parts at once; until they finish, the page
+    # reads them all, as the Topics list keeps its count.
+    parts = [
+        make_topic(observe_project, name) for name in ("Unexpected bill", "Co-pay")
+    ]
+    progress = {
+        "done": 0,
+        "total": 100,
+        "started_at": timezone.now().isoformat(),
+        "finished_at": None,
+    }
+    source = make_topic(
+        observe_project,
+        "Billing question",
+        sort_progress=progress,
+        origin_ref={"split_into": [str(part.id) for part in parts]},
+    )
+    add_facts(observe_project, source, 10)
+    add_facts(observe_project, parts[0], 20)
+    add_facts(observe_project, parts[1], 15, outcome="unresolved")
+
+    topic = read(observe_project, source)["topic"]
+
+    assert topic["sessions"] == 45
+    assert topic["outcomes"]["unresolved"] == 15
+    assert topic["sorting"] == {"done": 0, "total": 100, "pct": 0.0}
+    assert topic["origin_ref"]["split_into"] == [str(part.id) for part in parts]
+    # A part reads only its own.
+    assert read(observe_project, parts[0])["topic"]["sessions"] == 20
+    # The page's units read (the list, Build dataset and Ask picks) agrees
+    # with the strip: the source's own and its parts' units.
+    units = topic_detail.topic_units(
+        observe_project, source, window=window(), unit_ids=None
+    )
+    assert len(units["unit_ids"]) == 45
+    assert units["truncated"] is False
+    part_units = topic_detail.topic_units(
+        observe_project, parts[0], window=window(), unit_ids=None
+    )
+    assert len(part_units["unit_ids"]) == 20
+
+
+def test_a_finished_sort_reads_as_settled(observe_project, config):
+    settled = make_topic(
+        observe_project,
+        "Refund status",
+        origin="ask",
+        sort_progress={
+            "done": 40,
+            "total": 40,
+            "started_at": timezone.now().isoformat(),
+            "finished_at": timezone.now().isoformat(),
+        },
+    )
+    add_facts(observe_project, settled, 3)
+
+    topic = read(observe_project, settled)["topic"]
+
+    assert topic["sorting"] is None
+    assert "sorting" not in topic["chips"]
+    assert "unsorted" not in topic["chips"]
+
+
+def test_an_added_topic_nothing_could_seed_says_it_could_not_sort(
+    observe_project, config
+):
+    # Added by hand, its sort finished with nothing to seed it from: it
+    # holds no session, and the page offers to remove it.
+    added = make_topic(
+        observe_project,
+        "Price match request",
+        status=TopicStatus.CANDIDATE,
+        origin="user",
+        sort_progress={
+            "done": 0,
+            "total": 0,
+            "started_at": timezone.now().isoformat(),
+            "finished_at": timezone.now().isoformat(),
+            "error": "no_seed",
+        },
+    )
+
+    topic = read(observe_project, added)["topic"]
+
+    assert topic["sessions"] == 0
+    assert topic["sorting"] is None
+    assert topic["chips"][0] == "unsorted"
+    assert topic["chips"].count("unsorted") == 1
+
+
+def test_a_found_topic_never_reads_as_unsorted(observe_project, config):
+    found = make_topic(
+        observe_project,
+        "Refund status",
+        origin="discovered",
+        sort_progress={
+            "started_at": timezone.now().isoformat(),
+            "finished_at": timezone.now().isoformat(),
+            "error": "no_seed",
+        },
+    )
+
+    topic = read(observe_project, found)["topic"]
+
+    assert "unsorted" not in topic["chips"]
+
+
+def test_a_topic_its_sort_could_not_seed_reads_as_unsorted(observe_project, config):
+    # Added by a person on a deployment that can't compare its words with
+    # the sessions: the sort finished with none, so the page says so.
+    added = make_topic(
+        observe_project,
+        "Flaky test retry",
+        origin="user",
+        sort_progress={
+            "done": 0,
+            "total": 0,
+            "started_at": timezone.now().isoformat(),
+            "finished_at": timezone.now().isoformat(),
+            "error": "no_seed",
+        },
+    )
+
+    topic = read(observe_project, added)["topic"]
+
+    assert topic["sessions"] == 0
+    assert topic["sorting"] is None
+    assert topic["chips"][0] == "unsorted"
+
+
 def test_the_page_opens_without_the_optional_modules(
     observe_project, config, monkeypatch
 ):
@@ -1052,6 +1708,150 @@ def test_a_failing_module_empties_only_its_section(
     assert result["series"] == []
     assert result["topic"]["sessions"] == 4
     assert metric(result, "sessions")["value"] == 4
+
+
+# ─── The head read ───────────────────────────────────────────────────────────
+def head(project, topic, **kwargs):
+    return topic_detail.detail(
+        project,
+        topic,
+        window=window(),
+        compare=kwargs.pop("compare", "prev7"),
+        measure_id=topic_detail.default_measure(topic.lens),
+        unit_ids=None,
+        part=topic_detail.PART_HEAD,
+    )
+
+
+def test_the_head_reads_the_strip_as_the_whole_page_does(observe_project, config):
+    """The header and the strip read first: the same row, cells, signals
+    and route as the whole page, the sections below left empty."""
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 40, days_ago=9, outcome="resolved")
+    add_facts(
+        observe_project,
+        refunds,
+        30,
+        outcome="unresolved",
+        signals={"reasked": 1},
+        attrs={"prompt_version": "v2.4"},
+    )
+    add_facts(observe_project, refunds, 20, attrs={"prompt_version": "v2.3"})
+    add_facts(observe_project, None, 60, lens="want")
+
+    whole = read(observe_project, refunds)
+    first = head(observe_project, refunds)
+
+    assert first["partial"] is True
+    assert "partial" not in whole
+    assert first["topic"] == whole["topic"]
+    assert first["metrics"] == whole["metrics"]
+    assert first["signals"] == whole["signals"]
+    assert first["errors"] == whole["errors"]
+    assert first["route"] == whole["route"]
+    assert first["compare"]["mode"] == whole["compare"]["mode"] == "prev7"
+    for section in ("series", "subtopics", "cross_lens", "concentration", "markers"):
+        assert first[section] == [], section
+    assert first["goal"] is None and first["count_goal"] is None
+
+
+def test_a_head_asked_for_once_the_page_is_kept_is_the_page(
+    observe_project, config, monkeypatch
+):
+    from django.core.cache import cache
+
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 6)
+    monkeypatch.setattr(topic_detail, "_detail_key", lambda ctx: "topics-detail:t")
+    cache.clear()
+    whole = read(observe_project, refunds)
+
+    def never(ctx):
+        raise AssertionError("the kept page answers the head")
+
+    monkeypatch.setattr(topic_detail, "_detail_head", never)
+    again = head(observe_project, refunds)
+
+    assert "partial" not in again
+    assert again["metrics"] == whole["metrics"]
+    cache.clear()
+
+
+def test_the_head_is_kept_apart_from_the_page(observe_project, config, monkeypatch):
+    """A head is kept under its own key: a second head reads nothing again,
+    and the whole page after it is still read in full."""
+    from django.core.cache import cache
+
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 6)
+    monkeypatch.setattr(topic_detail, "_detail_key", lambda ctx: "topics-detail:t")
+    cache.clear()
+    heads = []
+    bodies = []
+    real_head, real_body = topic_detail._detail_head, topic_detail._detail_body
+    monkeypatch.setattr(
+        topic_detail, "_detail_head", lambda ctx: heads.append(1) or real_head(ctx)
+    )
+    monkeypatch.setattr(
+        topic_detail, "_detail_body", lambda ctx: bodies.append(1) or real_body(ctx)
+    )
+
+    head(observe_project, refunds)
+    second = head(observe_project, refunds)
+    whole = read(observe_project, refunds)
+
+    assert heads == [1]
+    assert second["partial"] is True
+    assert bodies == [1]
+    assert "partial" not in whole
+    cache.clear()
+
+
+def test_topics_of_one_window_share_the_scope_summary(
+    observe_project, config, monkeypatch
+):
+    """The project's every unit over the window is summed once per data
+    stamp: another topic's page of the same window reads it from the copy,
+    and the numbers are the ones a fresh read gives."""
+    from django.core.cache import cache
+
+    refunds = make_topic(observe_project, "Refund status")
+    orders = make_topic(observe_project, "Track an order")
+    add_facts(observe_project, refunds, 12, outcome="unresolved")
+    add_facts(observe_project, orders, 30)
+    monkeypatch.setattr(
+        topic_detail._Context, "stamp", property(lambda self: "stamp-1")
+    )
+    scans = []
+    real = topic_detail._summary
+
+    def counted(qs, measure_ids, *, scope=False):
+        if scope:
+            scans.append(1)
+        return real(qs, measure_ids, scope=scope)
+
+    monkeypatch.setattr(topic_detail, "_summary", counted)
+    cache.clear()
+    span = window()
+
+    def page_of(topic):
+        return topic_detail.detail(
+            observe_project,
+            topic,
+            window=span,
+            compare="prev7",
+            measure_id="resolution_rate",
+            unit_ids=None,
+        )
+
+    first = page_of(refunds)
+    second = page_of(orders)
+
+    assert scans == [1]
+    assert metric(first, "sessions")["value"] == 12
+    assert metric(second, "sessions")["value"] == 30
+    assert first["measure_average"] == second["measure_average"]
+    cache.clear()
 
 
 @pytest.mark.parametrize(

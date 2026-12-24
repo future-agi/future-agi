@@ -180,13 +180,35 @@ describe("EditAgentDetails observability capability gate", () => {
     );
   });
 
-  it("forces observability OFF for hosted voice agents when capability is OFF even if initially enabled", async () => {
+  it("keeps saved observability ON for hosted voice agents when capability is OFF, so a save does not stop import", async () => {
     render(
       <Providers>
         <EditAgentHarness
           agentKind="hosted"
           apiKey="synthetic-vapi-key"
           assistantId="asst_123"
+          observabilityEnabled={true}
+        />
+      </Providers>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("observability-value")).toHaveTextContent(
+        "true",
+      );
+    });
+    const checkbox = getObservabilityCheckbox();
+    expect(checkbox).toBeDisabled();
+    expect(checkbox).toBeChecked();
+  });
+
+  it("still forces saved observability OFF when capability is OFF and the assistant id is cleared", async () => {
+    render(
+      <Providers>
+        <EditAgentHarness
+          agentKind="hosted"
+          apiKey="synthetic-vapi-key"
+          assistantId=""
           observabilityEnabled={true}
         />
       </Providers>,

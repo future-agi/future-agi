@@ -53,11 +53,13 @@ logger = structlog.get_logger(__name__)
 
 # ── Groups and ids ──────────────────────────────────────────────────────────
 MEASURE_GROUPS: list[dict] = [
-    {"id": "builtin", "label": "This grouping"},
+    # Falls short's own measure (Ended badly), alone at the top.
+    {"id": "grouping", "label": "This grouping"},
+    {"id": "builtin", "label": "Built in"},
     {"id": "signals", "label": "Detected from behaviour"},
     {"id": "feelings", "label": "How users feel"},
-    {"id": "evals", "label": "Evals"},
-    {"id": "attributes", "label": "Attributes"},
+    {"id": "evals", "label": "Your evals"},
+    {"id": "attributes", "label": "Your attributes"},
 ]
 GROUP_LABELS = {group["id"]: group["label"] for group in MEASURE_GROUPS}
 
@@ -195,7 +197,7 @@ BUILTIN: dict[str, dict] = {
     "signal_reasked": _rate(
         "Re-asked",
         False,
-        "The user sent the same request again in the session",
+        "The user sent the same request again in the {one}",
         "signals",
     ),
     "signal_corrected": _rate(
@@ -216,7 +218,7 @@ BUILTIN: dict[str, dict] = {
     "frustrated_share": _rate(
         "Frustrated share",
         False,
-        "Share of these sessions where the user ended frustrated",
+        "Share of these {many} where the user ended frustrated",
         "feelings",
     ),
     "satisfied_share": _rate(
@@ -269,12 +271,31 @@ UNIT_WORDS: dict[str, dict[str, dict[str, str]]] = {
         },
     },
     "call": {
-        "resolution_rate": {"label": "Call resolved"},
+        "resolution_rate": {
+            "label": "Call resolved",
+            "hint": "Ended with what the caller came for",
+        },
         "ended_badly": {
             "hint": "Transferred or unresolved: handed to staff, or ended "
             "without what the caller came for.",
         },
         "escalation_rate": {"label": "Transfer rate", "hint": "Handed to staff"},
+        "unresolved_rate": {
+            "hint": "Ended without what the caller came for, or the caller hung up",
+        },
+        "signal_reasked": {
+            "hint": "The caller asked for the same thing again in the call",
+        },
+        "signal_corrected": {
+            "hint": "The caller said the agent got something wrong",
+        },
+        "frustrated_share": {
+            "hint": "Share of these calls where the caller ended frustrated",
+        },
+        "satisfied_share": {
+            "hint": "Share where the caller ended satisfied",
+        },
+        "confused_share": {"hint": "Share where the caller ended confused"},
         "signal_left_mid": {
             "label": "Left mid-call",
             "hint": "The caller hung up before the request was done",
@@ -321,6 +342,8 @@ SHORT_ORDER = (
     "escalation_rate",
     "unresolved_rate",
 )
+# Falls short's own measure, in its menu's "This grouping".
+SHORT_OWN = "ended_badly"
 
 
 # ── Ids ─────────────────────────────────────────────────────────────────────
@@ -772,7 +795,12 @@ def builtin_words(measure_id: str, words: dict) -> tuple[str, str]:
     spec = BUILTIN[measure_id]
     own = UNIT_WORDS.get(str(words.get("one") or ""), {}).get(measure_id, {})
     label = str(own.get("label") or spec["label"]).format(one=words["one"])
-    return label, str(own.get("hint") or spec["hint"])
+    # A hint that names the unit takes the project's word too ("again in
+    # the run", "these calls").
+    hint = str(own.get("hint") or spec["hint"]).format(
+        one=words["one"], many=words.get("many") or f"{words['one']}s"
+    )
+    return label, hint
 
 
 def outcome_words(project, unit: str | None) -> dict[str, str]:
@@ -938,17 +966,26 @@ def build_catalog(project, lens: str, sample: list[dict], unit: str) -> dict:
     }
     if lens == "feel":
         groups.append(feelings)
+    if lens == "short":
+        # Falls short's own measure leads alone, as the design's menu does;
+        # the rest are built in.
+        own = [item for item in builtin if item["id"] == SHORT_OWN]
+        builtin = [item for item in builtin if item["id"] != SHORT_OWN]
+        groups.append(
+            {"id": "grouping", "label": GROUP_LABELS["grouping"], "items": own}
+        )
     groups.append({"id": "builtin", "label": GROUP_LABELS["builtin"], "items": builtin})
     # Basic reading writes every signal as 0: shown only once a model read
-    # some units, never as false zeros (C8).
-    if has["model_reading"]:
-        groups.append(
-            {
-                "id": "signals",
-                "label": GROUP_LABELS["signals"],
-                "items": [_builtin_item(m, words, default_id) for m in SIGNAL_OF],
-            }
-        )
+    # some units, never as false zeros (C8). The design lists them last.
+    signals = (
+        {
+            "id": "signals",
+            "label": GROUP_LABELS["signals"],
+            "items": [_builtin_item(m, words, default_id) for m in SIGNAL_OF],
+        }
+        if has["model_reading"]
+        else None
+    )
 
     eval_ids: set[str] = set()
     for row in sample:
@@ -978,6 +1015,8 @@ def build_catalog(project, lens: str, sample: list[dict], unit: str) -> dict:
                 "items": attribute_items,
             }
         )
+    if signals:
+        groups.append(signals)
     return {"default": default_id, "caption": CAPTION, "groups": groups}
 
 

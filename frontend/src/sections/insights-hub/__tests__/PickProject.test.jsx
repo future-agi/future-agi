@@ -16,8 +16,31 @@ const state = vi.hoisted(() => ({
   projects: { data: [], isLoading: false, isError: false },
   workspace: { currentWorkspaceId: "ws-1", isReady: true },
   recent: { runs: [], isLoading: false, isError: false, hidden: false },
+  // Each project's headline measure (E21), and whether it was asked for.
+  headlines: undefined,
+  headlinesAsked: [],
+  // The read is still out.
+  headlinesLoading: false,
 }));
 
+// The read itself is in orgHeadlines.test.js.
+vi.mock("../orgHeadlines", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useOrgHeadlines: (enabled) => {
+    state.headlinesAsked.push(enabled);
+    return {
+      data: enabled ? state.headlines : undefined,
+      isLoading: Boolean(enabled && state.headlinesLoading),
+    };
+  },
+}));
+// The All projects overview has its own tests (OrgOverview.test.jsx):
+// with no project live here, the Topics pick page keeps its cards. A read
+// already made (state.org) is returned whether or not it is asked for, as
+// a cached query is.
+vi.mock("src/sections/topics/explore/live/customize/customizeApi", () => ({
+  useOrgOverview: () => state.org ?? { data: undefined },
+}));
 // One fixture of catalog rows for both hooks, as they share one query.
 vi.mock("src/api/errorFeed/error-feed", () => ({
   useObserveProjectCatalog: () => state.projects,
@@ -34,16 +57,19 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
   useFeatureDenied: () => false,
   useFeatureAllowed: () => ({
-    allowed: true,
+    allowed: state.insightsAllowed !== false,
     reasonCode: null,
-    isLoading: false,
+    isLoading: Boolean(state.capabilitiesLoading),
     isError: false,
   }),
 }));
 // The card's own read and states are in RecentQuestions.test.jsx.
 vi.mock("../recentQuestions.js", async (importOriginal) => ({
   ...(await importOriginal()),
-  useRecentQuestions: () => state.recent,
+  useRecentQuestions: (options) => {
+    state.recentAsked.push(options?.enabled ?? true);
+    return state.recent;
+  },
 }));
 vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -138,6 +164,13 @@ beforeEach(() => {
   };
   state.workspace = { currentWorkspaceId: "ws-1", isReady: true };
   state.recent = { runs: [], isLoading: false, isError: false, hidden: false };
+  state.recentAsked = [];
+  state.headlines = undefined;
+  state.headlinesAsked = [];
+  state.headlinesLoading = false;
+  state.org = undefined;
+  state.insightsAllowed = true;
+  state.capabilitiesLoading = false;
   refetch.mockClear();
   vi.mocked(trackEvent).mockClear();
   vi.mocked(enqueueSnackbar).mockClear();
@@ -150,15 +183,28 @@ afterEach(() => {
 });
 
 describe("PickProject", () => {
+  // Recent questions is read beside the project list, not once it lands.
+  it("reads Ask's recent questions while the projects still load", () => {
+    state.projects = { data: undefined, isLoading: true, isError: false };
+    renderAt("/dashboard/insights/ask");
+    expect(state.recentAsked).toContain(true);
+  });
+
+  it("reads no recent questions on the Reports pick page", () => {
+    renderAt("/dashboard/insights/reports");
+    expect(state.recentAsked).toEqual([]);
+  });
+
   it("asks for a project and opens the tab for the one picked", () => {
     renderAt("/dashboard/insights/ask");
     expect(screen.getByText("Pick a project")).toBeInTheDocument();
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
     fireEvent.click(screen.getByRole("option", { name: "Alpha" }));
     expect(location()).toBe("/dashboard/insights/p1/ask");
-    expect(enqueueSnackbar).toHaveBeenCalledWith("Showing Alpha", {
-      variant: "info",
-    });
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Switched to Alpha. Everything on this page now uses its data.",
+      { variant: "info" },
+    );
   });
 
   it("shows a card per project with its 30-day count and last activity", () => {
@@ -429,6 +475,7 @@ describe("the Topics pick page and landing, by the topicsTab flag", () => {
     // Unmount first, so no mounted flag listener updates state outside act().
     cleanup();
     setTopicsTabOverride(null);
+    vi.unstubAllGlobals();
   });
 
   it("sends the Topics pick page to the Reports one while the flag is off", () => {
@@ -454,6 +501,98 @@ describe("the Topics pick page and landing, by the topicsTab flag", () => {
     expect(location()).toBe("/dashboard/insights/p1/topics");
   });
 
+  it("asks for a project on Ask and Reports though All projects was read on Topics", () => {
+    setTopicsTabOverride(true);
+    state.org = {
+      data: { projects: [{ id: "p1", name: "Alpha", topics_live: true }] },
+      isLoading: false,
+      isError: false,
+    };
+    for (const tab of ["ask", "reports"]) {
+      renderAt(`/dashboard/insights/${tab}`);
+      expect(screen.getByText("Pick a project")).toBeInTheDocument();
+      expect(card(/Alpha/)).toBeInTheDocument();
+      cleanup();
+    }
+  });
+
+  it("opens Ask from its own pick page, with its recent questions and inert pills, though All projects was read on Topics", async () => {
+    setTopicsTabOverride(true);
+    state.org = {
+      data: { projects: [{ id: "p1", name: "Alpha", topics_live: true }] },
+      isLoading: false,
+      isError: false,
+    };
+    state.recent = {
+      ...state.recent,
+      runs: [
+        recentRun({
+          task_id: "t1",
+          project_id: "p2",
+          project_name: "Beta",
+          name: "Instant eval · Was the issue resolved?",
+          created_at: "2026-12-07T09:00:00Z",
+          status: "completed",
+          run_type: "historical",
+          unit: "sessions",
+          config_ids: ["c1"],
+          questions: ["Was the issue resolved?"],
+          counts: { c1: { Yes: 3, No: 1 } },
+          answered: 4,
+          pending: 0,
+          answer_type: "yes_no",
+          labels: ["Yes", "No"],
+        }),
+      ],
+    };
+    // A wide screen, where the header keeps its date and Filter pills.
+    vi.stubGlobal("matchMedia", (query) => ({
+      matches: query.includes("min-width: 1040px"),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }));
+    renderAt("/dashboard/insights/ask");
+    expect(screen.queryByText("Biggest movers")).toBeNull();
+    const alpha = card(/Alpha/);
+    expect(alpha).toHaveAttribute("href", "/dashboard/insights/p1/ask");
+    expect(
+      screen.getByRole("list", { name: "Recent questions" }),
+    ).toBeInTheDocument();
+    // The pills stay in place, inert until a project is picked.
+    const date = screen.getByText("Past 7D").closest("button");
+    expect(date).toBeDisabled();
+    expect(screen.getByText("Filter").closest("button")).toBeDisabled();
+    fireEvent.mouseOver(date.parentElement);
+    expect(await screen.findByText("Pick a project first")).toBeInTheDocument();
+    fireEvent.click(alpha);
+    expect(location()).toBe("/dashboard/insights/p1/ask");
+  });
+
+  it.each(["loading", "error", "empty"])(
+    "previews the %s state on All projects in place of the overview",
+    (preview) => {
+      setTopicsTabOverride(true);
+      state.org = {
+        data: { projects: [{ id: "p1", name: "Alpha", topics_live: true }] },
+        isLoading: false,
+        isError: false,
+      };
+      renderAt(`/dashboard/insights/topics?state=${preview}`);
+      expect(screen.queryByText("Biggest movers")).toBeNull();
+      const shown = {
+        loading: () => screen.getByText("loading"),
+        error: () => screen.getByText("Could not load projects"),
+        empty: () => screen.getByText("No projects yet"),
+      };
+      expect(shown[preview]()).toBeInTheDocument();
+    },
+  );
+
   it("says beside the heading that Topics reads one project at a time, and that All projects opens this page", async () => {
     setTopicsTabOverride(true);
     renderAt("/dashboard/insights/topics");
@@ -477,7 +616,9 @@ describe("the Topics pick page and landing, by the topicsTab flag", () => {
     expect(location()).toBe("/dashboard/insights/topics");
   });
 
-  it("disables the How they fit together links until a project is picked", async () => {
+  // As in the design (goHubTab), a column opens its tab on All projects too:
+  // Ask and Reports then ask for a project there.
+  it("opens each tab from How they fit together on All projects", async () => {
     setTopicsTabOverride(true);
     renderAt("/dashboard/insights/topics");
     fireEvent.click(
@@ -492,18 +633,95 @@ describe("the Topics pick page and landing, by the topicsTab flag", () => {
       "Ask, Is this happening?",
       "Reports, Why is it happening?",
     ]);
-    links.forEach((link) => {
-      expect(link).toHaveAttribute("aria-disabled", "true");
-      expect(link).not.toHaveAttribute("href");
-    });
+    links.forEach((link) => expect(link).not.toHaveAttribute("aria-disabled"));
+    expect(links[1]).toHaveAttribute("href", "/dashboard/insights/ask");
+    expect(links[2]).toHaveAttribute("href", "/dashboard/insights/reports");
     // How Topics counts needs a project: none on the pick page.
     expect(
       within(dialog).queryByRole("heading", { name: /^How Topics counts/ }),
     ).toBeNull();
-    fireEvent.click(links[2]);
-    expect(location()).toBe("/dashboard/insights/topics");
     fireEvent.mouseOver(links[2]);
-    expect(await screen.findByText("Pick a project first")).toBeInTheDocument();
+    expect(await screen.findByText("Open the Reports tab")).toBeInTheDocument();
+    fireEvent.click(links[2]);
+    expect(location()).toBe("/dashboard/insights/reports");
+  });
+
+  it("shows each project's headline measure, as Topics measured it", () => {
+    setTopicsTabOverride(true);
+    state.headlines = new Map([
+      ["p1", { label: "Resolution rate · 7 days", text: "71%" }],
+    ]);
+    renderAt("/dashboard/insights/reports");
+    expect(state.headlinesAsked).toContain(true);
+    const alpha = card("Alpha");
+    expect(within(alpha).getByText("1,234")).toBeInTheDocument();
+    expect(within(alpha).getByText("71%")).toBeInTheDocument();
+    expect(
+      within(alpha).getByText("Resolution rate · 7 days"),
+    ).toBeInTheDocument();
+    // A project Topics measured nothing for keeps its count alone.
+    expect(within(card("Beta")).queryByText(/Resolution rate/)).toBeNull();
+  });
+
+  // The card says what the project's Topics tab says: this week's units, in
+  // its own word, not the 30-day traces.
+  it("counts the week Topics read where it is live, and traces elsewhere", () => {
+    setTopicsTabOverride(true);
+    state.headlines = new Map([
+      [
+        "p1",
+        {
+          label: "Resolution rate · 7 days",
+          text: "71%",
+          total: { count: 184230, label: "Sessions · 7 days" },
+        },
+      ],
+    ]);
+    renderAt("/dashboard/insights/ask");
+    const alpha = card("Alpha");
+    expect(within(alpha).getByText("184,230")).toBeInTheDocument();
+    expect(within(alpha).getByText("Sessions · 7 days")).toBeInTheDocument();
+    expect(within(alpha).queryByText("Traces · 30 days")).toBeNull();
+    expect(
+      within(card("Beta")).getByText("Traces · 30 days"),
+    ).toBeInTheDocument();
+  });
+
+  it("holds the numbers' place while the week's read is out", () => {
+    setTopicsTabOverride(true);
+    state.headlinesLoading = true;
+    renderAt("/dashboard/insights/ask");
+    const alpha = card("Alpha");
+    expect(within(alpha).getAllByTestId("pick-number-loading")).toHaveLength(2);
+    expect(within(alpha).queryByText("1,234")).toBeNull();
+    expect(within(alpha).queryByText("Traces · 30 days")).toBeNull();
+  });
+
+  // The headline is Insights data: it is never read before the licence
+  // check, nor for an organization without Insights.
+  it.each([
+    ["without the Insights licence", { insightsAllowed: false }],
+    ["while the licence check loads", { capabilitiesLoading: true }],
+  ])("reads no measure %s", (_label, caps) => {
+    setTopicsTabOverride(true);
+    Object.assign(state, caps);
+    state.headlines = new Map([
+      ["p1", { label: "Resolution rate · 7 days", text: "71%" }],
+    ]);
+    renderAt("/dashboard/insights/reports");
+    expect(state.headlinesAsked.length).toBeGreaterThan(0);
+    expect(state.headlinesAsked.every((asked) => !asked)).toBe(true);
+    expect(screen.queryByText("71%")).toBeNull();
+  });
+
+  it("reads no measure while the flag is off", () => {
+    state.headlines = new Map([
+      ["p1", { label: "Resolution rate", text: "71%" }],
+    ]);
+    renderAt("/dashboard/insights/reports");
+    expect(state.headlinesAsked.length).toBeGreaterThan(0);
+    expect(state.headlinesAsked.every((asked) => !asked)).toBe(true);
+    expect(screen.queryByText("71%")).toBeNull();
   });
 });
 

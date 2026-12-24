@@ -4,10 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import DeploymentDetailPage from "../DeploymentDetailPage";
-import {
-  DeploymentEnvSecretsPane,
-  DeploymentRevisionsPane,
-} from "../detail/DeploymentLiveWorkspace";
+import { DeploymentEnvSecretsPane } from "../detail/DeploymentLiveWorkspace";
+import RevisionsTab from "../detail/RevisionsTab";
 import {
   CONFLICT_COPY,
   SCALE_CONFLICT_COPY,
@@ -200,8 +198,8 @@ describe("Keyed deployment mutations and conflict handling", () => {
       }),
     );
 
-    renderDeployments(<DeploymentRevisionsPane deployment={dep} />, { api });
-    await userEvent.click(screen.getByTestId("rollback-to-1"));
+    renderDeployments(<RevisionsTab deployment={dep} />, { api });
+    await userEvent.click(screen.getByTestId("rollback"));
     const dialog = await screen.findByRole("dialog");
     await userEvent.click(within(dialog).getByTestId("confirm-rollback"));
 

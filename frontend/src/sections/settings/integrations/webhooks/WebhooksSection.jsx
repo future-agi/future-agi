@@ -191,7 +191,7 @@ function WebhooksList({ access, destinations, workspaceRouteId }) {
                         badgeLabel="Unencrypted (HTTP)"
                       />
                     </TableCell>
-                    <TableCell sx={{ fontFamily: "monospace", fontSize: 12 }}>
+                    <TableCell sx={{ fontFamily: "monospace", fontSize: 11 }}>
                       {eventsText(ep.subscriptions)}
                     </TableCell>
                     <TableCell>

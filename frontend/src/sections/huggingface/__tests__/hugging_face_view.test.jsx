@@ -18,6 +18,16 @@ vi.mock("src/utils/Mixpanel", () => ({
   Events: {},
   PropertyName: {},
 }));
+// The route opens the catalog only when the server allows Hugging Face import.
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useCapabilities: () => ({
+    data: { features: { huggingface_import: { allowed: true } } },
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
+}));
 
 const sourceId = "example/synthetic-rows";
 const detail = {
@@ -103,12 +113,12 @@ function renderView(existing = true) {
   return client;
 }
 
-async function openAndLoad() {
+async function openAndLoad(answer = configs) {
   const user = userEvent.setup();
   await user.click(await screen.findByText(sourceId));
   await waitFor(() => expect(resolveConfigs).toBeTypeOf("function"));
   expect(screen.getByLabelText(/Subset/)).toHaveValue("");
-  await act(async () => resolveConfigs(configs));
+  await act(async () => resolveConfigs(answer));
   await waitFor(() =>
     expect(screen.getByLabelText(/Subset/)).toHaveValue("default"),
   );
@@ -130,6 +140,7 @@ async function submit(
   split,
   rows,
   name = "Synthetic rows",
+  extra = {},
 ) {
   await user.click(screen.getByRole("button", { name: "Start Experimenting" }));
   const payload = {
@@ -138,6 +149,7 @@ async function submit(
     huggingface_dataset_split: split,
     num_rows: rows,
     ...(existing ? {} : { name, model_type: "GenerativeLLM" }),
+    ...extra,
   };
   await waitFor(() =>
     expect(axios.post).toHaveBeenCalledWith(
@@ -222,6 +234,20 @@ describe("Hugging Face parent import form", () => {
     );
     await submit(user, true, "default", "train", 1);
   });
+
+  it.each([true, false])(
+    "imports the commit the configuration answer pinned (existing=%s)",
+    async (existing) => {
+      const commit = "c".repeat(40);
+      const pinned = structuredClone(configs);
+      pinned.data.result.dataset_info.revision = commit;
+      renderView(existing);
+      const user = await openAndLoad(pinned);
+      await submit(user, existing, "default", "train", 1, "Synthetic rows", {
+        revision: commit,
+      });
+    },
+  );
 
   it("preserves the new dataset name and selected subset through split updates", async () => {
     renderView(false);

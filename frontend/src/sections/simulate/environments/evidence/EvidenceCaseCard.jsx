@@ -18,6 +18,11 @@ import {
   cutAtWord,
   partGroups,
 } from "./evidence.constants";
+import {
+  formatRedactedPlainText,
+  isRedactionToken,
+  splitRedactedText,
+} from "./redactionTokens";
 
 const PARTS = Object.keys(PART_LABELS);
 // Only a dataset row records an expected outcome.
@@ -31,11 +36,25 @@ const TITLE_CHARS = 90;
 const PREVIEW_CHARS = 240;
 const BODY = { typography: "s1", color: "text.secondary" };
 
-// A case is named by what the user asked, as the person saw it.
+// A transcript's user-given name is preferred when it is not a bare redaction token.
+const transcriptOwnName = (item, kind) => {
+  if (kind !== "transcript") return "";
+  const trimmed = String(item?.name ?? "").replace(/\s+/g, " ").trim();
+  if (!trimmed || isRedactionToken(trimmed)) return "";
+  return trimmed;
+};
+
+// A case is named by the transcript's own name (when given) or by what the user asked.
 const caseTitle = (item, kind) => {
+  const ownName = transcriptOwnName(item, kind);
+  if (ownName) {
+    return cutAtWord(formatRedactedPlainText(ownName), TITLE_CHARS);
+  }
   const turns = item.transcript?.turns ?? [];
   const first = turns.find((turn) => turn.role === "user") ?? turns[0];
-  const text = (first?.text ?? "").replace(/\s+/g, " ").trim();
+  const text = formatRedactedPlainText(first?.text ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
   return text ? cutAtWord(text, TITLE_CHARS) : EVIDENCE_COPY.untitled(kind);
 };
 
@@ -64,11 +83,37 @@ PartsLine.propTypes = {
   parts: PropTypes.arrayOf(PropTypes.string).isRequired,
 };
 
+function RedactedText({ text }) {
+  const parts = splitRedactedText(text);
+  return parts.map((part) =>
+    part.type === "token" ? (
+      <Box
+        key={`${part.token}-${part.offset}`}
+        component="span"
+        sx={{ display: "inline-flex", verticalAlign: "middle", mx: 0.25 }}
+      >
+        <StatusBadge
+          role="neutral"
+          label={part.label}
+          size="sm"
+          variant="badge"
+        />
+      </Box>
+    ) : (
+      <Box key={`text-${part.offset}`} component="span">
+        {part.value}
+      </Box>
+    ),
+  );
+}
+
+RedactedText.propTypes = { text: PropTypes.string };
+
 function Turn({ turn }) {
   return (
-    <Typography sx={{ ...BODY, whiteSpace: "pre-wrap" }}>
+    <Typography component="div" sx={{ ...BODY, whiteSpace: "pre-wrap" }}>
       <Label>{turn.role === "user" ? "User" : "Agent"}:</Label>{" "}
-      {cutAtWord(turn.text, PREVIEW_CHARS)}
+      <RedactedText text={cutAtWord(turn.text, PREVIEW_CHARS)} />
     </Typography>
   );
 }
@@ -83,7 +128,9 @@ function Origin({ item, kind, observeHref, datasetHref }) {
   const label =
     observe && item.source_id
       ? EVIDENCE_COPY.observeSource(kind, item.source_id)
-      : item.name;
+      : transcriptOwnName(item, kind)
+        ? ""
+        : item.name;
   if (!label) return null;
   const href = observe ? observeHref : kind === "dataset" ? datasetHref : null;
   return (
@@ -276,11 +323,14 @@ export default function EvidenceCaseCard({
       ) : null}
       {item.expected_outcome?.text ? (
         <Typography
+          component="div"
           sx={{ ...BODY, whiteSpace: "pre-wrap", mt: 0.5 }}
           data-testid="evidence-expected-outcome"
         >
           <Label>{EVIDENCE_COPY.expectedOutcome}:</Label>{" "}
-          {cutAtWord(item.expected_outcome.text, PREVIEW_CHARS)}
+          <RedactedText
+            text={cutAtWord(item.expected_outcome.text, PREVIEW_CHARS)}
+          />
         </Typography>
       ) : null}
       {item.status === "drafted" || item.status === "added" ? (

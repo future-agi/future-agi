@@ -148,7 +148,7 @@ const BottomGuardrailTab = ({ observationSpan, isLoading }) => {
                   role={statusRole}
                   icon={
                     statusIcon ? (
-                      <Iconify icon={statusIcon} width={14} />
+                      <Iconify icon={statusIcon} width={13} />
                     ) : undefined
                   }
                 />
@@ -159,7 +159,7 @@ const BottomGuardrailTab = ({ observationSpan, isLoading }) => {
                 sx={{
                   backgroundColor: "background.paper",
                   borderRadius: "8px",
-                  fontSize: "12px",
+                  fontSize: "11px",
                   whiteSpace: "pre-wrap",
                   maxHeight: "72vh",
                   overflow: "auto",

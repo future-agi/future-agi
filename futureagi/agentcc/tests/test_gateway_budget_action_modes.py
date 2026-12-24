@@ -133,3 +133,31 @@ class TestGatewayBudgetActionModes:
         assert budgets["org_period"] == "monthly"
         assert budgets["action"] == "block"
         assert budgets["hard_limit"] is True
+
+    @patch("agentcc.services.config_push._assemble_providers", return_value={})
+    @patch("agentcc.services.config_push.get_gateway_client")
+    def test_saved_admission_estimate_reaches_the_gateway(
+        self, mock_get_client, _mock_providers, auth_client, organization
+    ):
+        """A field the contract does not know stops the whole push."""
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization, version=1, is_active=True
+        )
+
+        response = auth_client.post(
+            "/agentcc/gateways/default/update-config/",
+            {
+                "budgets": {
+                    "enabled": True,
+                    "org_limit": 5,
+                    "action": "block",
+                    "admission_estimate": True,
+                }
+            },
+            format="json",
+        )
+
+        assert response.status_code == 200, response.json()
+        push = mock_get_client.return_value.set_org_config
+        push.assert_called_once()
+        assert push.call_args.args[1]["budgets"]["admission_estimate"] is True

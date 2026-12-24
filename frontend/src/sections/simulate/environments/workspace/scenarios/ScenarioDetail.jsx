@@ -40,7 +40,7 @@ export default function ScenarioDetail({ row, defaultOpen = false, mark = null }
       >
         <Iconify
           icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
-          width={13}
+          width={12}
           sx={{ color: "text.subtitle", flexShrink: 0 }}
         />
         <Typography

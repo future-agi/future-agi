@@ -132,6 +132,14 @@ func TestKeyAuthBeforeFirstSyncReturnsGatewayStarting(t *testing.T) {
 			}
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, req)
+			if isGenAIPath(tc.path) {
+				body := w.Body.String()
+				if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") != strconv.Itoa(GatewayStartingRetryAfterSec) ||
+					!strings.Contains(body, `"status":"UNAVAILABLE"`) || !strings.Contains(body, `"reason":"gateway_starting"`) {
+					t.Fatalf("status %d, Retry-After %q, body %s; want Google's 503", w.Code, w.Header().Get("Retry-After"), body)
+				}
+				return
+			}
 			assertGatewayStartingResponse(t, w, tc.anthropicShape)
 		})
 	}

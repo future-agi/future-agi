@@ -5,7 +5,10 @@ import threading
 from django.utils import timezone
 
 from model_hub.models.choices import StatusType
-from simulate.services.scoring_status import locked_store_eval_row
+from simulate.services.scoring_status import (
+    locked_store_eval_row,
+    update_eval_config_status_if_changed,
+)
 from simulate.utils.eval_summary import derive_kpi_output_type
 
 
@@ -51,5 +54,4 @@ def record_evaluation_denial(
         return
     if not written and expected_reset is not None:
         return
-    eval_config.status = StatusType.FAILED.value
-    eval_config.save(update_fields=["status", "updated_at"])
+    update_eval_config_status_if_changed(eval_config, StatusType.FAILED.value)

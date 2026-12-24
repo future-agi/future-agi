@@ -129,7 +129,7 @@ function ChoicesBlock({ choices, actions, onDone }) {
               size="small"
               color="inherit"
               data-testid={`view-action-${a.id}`}
-              startIcon={a.icon ? <Iconify icon={a.icon} width={16} /> : null}
+              startIcon={a.icon ? <Iconify icon={a.icon} width={14} /> : null}
               onClick={(e) => {
                 onDone?.();
                 a.onClick?.(e);
@@ -353,7 +353,7 @@ export default function ViewMenu({
       onClick={() => setOpen(true)}
       sx={{ color: "text.secondary", position: "relative" }}
     >
-      <Iconify icon="solar:tuning-2-linear" width={18} />
+      <Iconify icon="solar:tuning-2-linear" width={16} />
       {modified && <Dot sx={{ position: "absolute", top: 4, right: 4 }} />}
     </IconButton>
   ) : (
@@ -367,7 +367,7 @@ export default function ViewMenu({
       aria-expanded={open}
       disabled={disabled}
       onClick={() => setOpen(true)}
-      startIcon={<Iconify icon="solar:tuning-2-linear" width={16} />}
+      startIcon={<Iconify icon="solar:tuning-2-linear" width={14} />}
       sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
     >
       View
@@ -576,7 +576,7 @@ export default function ViewMenu({
                             aria-label={`Delete ${v.name}`}
                             onClick={() => handleDeleteSavedView(v)}
                           >
-                            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+                            <Iconify icon="solar:trash-bin-trash-linear" width={14} />
                           </IconButton>
                         </CustomTooltip>
                       )}
@@ -589,7 +589,7 @@ export default function ViewMenu({
                       color="inherit"
                       disabled={model.notStored}
                       startIcon={
-                        <Iconify icon="solar:diskette-linear" width={16} />
+                        <Iconify icon="solar:diskette-linear" width={14} />
                       }
                       onClick={() => {
                         setOpen(false);
@@ -602,7 +602,7 @@ export default function ViewMenu({
                     <Button
                       size="small"
                       color="inherit"
-                      startIcon={<Iconify icon="solar:link-linear" width={16} />}
+                      startIcon={<Iconify icon="solar:link-linear" width={14} />}
                       onClick={() => model.copyLink(null)}
                       sx={{ typography: "s2", color: "text.secondary" }}
                     >
@@ -618,7 +618,7 @@ export default function ViewMenu({
                 size="small"
                 color="inherit"
                 disabled={!modified}
-                startIcon={<Iconify icon="solar:restart-linear" width={16} />}
+                startIcon={<Iconify icon="solar:restart-linear" width={14} />}
                 onClick={() => {
                   setOpen(false);
                   resetView();
@@ -828,7 +828,7 @@ export default function ViewMenu({
                             aria-label={`Delete ${v.name}`}
                             onClick={() => handleDeleteSavedView(v)}
                           >
-                            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+                            <Iconify icon="solar:trash-bin-trash-linear" width={14} />
                           </IconButton>
                         </CustomTooltip>
                       )}
@@ -841,7 +841,7 @@ export default function ViewMenu({
                       color="inherit"
                       disabled={model.notStored}
                       startIcon={
-                        <Iconify icon="solar:diskette-linear" width={16} />
+                        <Iconify icon="solar:diskette-linear" width={14} />
                       }
                       onClick={() => {
                         setOpen(false);
@@ -854,7 +854,7 @@ export default function ViewMenu({
                     <Button
                       size="small"
                       color="inherit"
-                      startIcon={<Iconify icon="solar:link-linear" width={16} />}
+                      startIcon={<Iconify icon="solar:link-linear" width={14} />}
                       onClick={() => model.copyLink(null)}
                       sx={{ typography: "s2", color: "text.secondary" }}
                     >
@@ -870,7 +870,7 @@ export default function ViewMenu({
                 size="small"
                 color="inherit"
                 disabled={!modified}
-                startIcon={<Iconify icon="solar:restart-linear" width={16} />}
+                startIcon={<Iconify icon="solar:restart-linear" width={14} />}
                 onClick={() => {
                   setOpen(false);
                   resetView();

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from unittest import mock
 
 import pytest
 from django.utils import timezone
@@ -152,3 +153,71 @@ def test_expire_retirement_sets_cancel_time_on_uncancelled_run(observe_project):
     assert run.cancelled_at >= before
     assert run.answers_version == 1
     assert EvalTask._base_manager.get(pk=task.pk).deleted is True
+
+
+def test_retire_instant_task_keeps_deleted_tombstone_and_skips_pause_when_ended(
+    observe_project, django_capture_on_commit_callbacks
+):
+    earlier = timezone.now() - timedelta(hours=4)
+    task, run = _instant_task(
+        observe_project,
+        earlier,
+        unit="spans",
+        cancelled_at=earlier,
+        answers_version=2,
+        deleted=True,
+    )
+    before = EvalTask._base_manager.get(pk=task.pk)
+
+    with mock.patch(
+        "tracer.services.project_deletion._pause_eval_task_workflows"
+    ) as pause:
+        with django_capture_on_commit_callbacks(execute=True):
+            retired = retention._retire_instant_task(
+                task.pk, organization_id=observe_project.organization_id
+            )
+
+    assert retired == 1
+    after = EvalTask._base_manager.get(pk=task.pk)
+    assert after.deleted is True
+    assert after.deleted_at == before.deleted_at
+    assert after.updated_at == before.updated_at
+    assert after.status == before.status
+    run.refresh_from_db()
+    assert run.cancelled_at == earlier
+    assert run.answers_version == 3
+    pause.assert_not_called()
+
+
+def test_retire_instant_task_keeps_deleted_tombstone_but_pauses_live_run(
+    observe_project, django_capture_on_commit_callbacks
+):
+    earlier = timezone.now() - timedelta(hours=4)
+    task, run = _instant_task(
+        observe_project,
+        earlier,
+        unit="spans",
+        cancelled_at=None,
+        answers_version=1,
+        deleted=True,
+    )
+    before = EvalTask._base_manager.get(pk=task.pk)
+
+    with mock.patch(
+        "tracer.services.project_deletion._pause_eval_task_workflows"
+    ) as pause:
+        with django_capture_on_commit_callbacks(execute=True):
+            retired = retention._retire_instant_task(
+                task.pk, organization_id=observe_project.organization_id
+            )
+
+    assert retired == 1
+    after = EvalTask._base_manager.get(pk=task.pk)
+    assert after.deleted is True
+    assert after.deleted_at == before.deleted_at
+    assert after.updated_at == before.updated_at
+    assert after.status == before.status
+    run.refresh_from_db()
+    assert run.cancelled_at is not None
+    assert run.answers_version == 2
+    pause.assert_called_once_with([str(task.pk)])

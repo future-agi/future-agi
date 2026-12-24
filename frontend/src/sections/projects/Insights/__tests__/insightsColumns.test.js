@@ -113,6 +113,14 @@ describe("visible columns and prefs", () => {
     ]);
   });
 
+  // The design locks Share, as Category: it can't be hidden.
+  it("keeps Share shown, whatever was saved", () => {
+    const saved = { on: [], off: ["share"] };
+    expect(visibleColumns(columns, saved).map((c) => c.key)).toContain("share");
+    expect(toggleColumn(columns, saved, "share")).toBe(saved);
+    expect(columns.find((c) => c.key === "share").locked).toBe(true);
+  });
+
   it("lets a default column appear on a later run when it was never touched", () => {
     const first = availableColumns({ unit: "sessions" });
     const prefs = toggleColumn(first, null, "sentiment");

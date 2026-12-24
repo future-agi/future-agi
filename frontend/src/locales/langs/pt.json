@@ -10,7 +10,7 @@
     "fullNamePlaceholder": "Jane Cooper",
     "emailLabel": "Endereço de e-mail",
     "emailPlaceholder": "voce@empresa.com",
-    "emailPasswordHelp": "Enviaremos uma senha por e-mail para concluir o cadastro.",
+    "emailPasswordHelp": "Enviaremos por e-mail um link para você definir sua senha.",
     "passwordLabel": "Senha",
     "passwordPlaceholder": "Digite sua senha",
     "setPasswordLabel": "Definir senha",

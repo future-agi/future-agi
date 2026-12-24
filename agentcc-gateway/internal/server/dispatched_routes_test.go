@@ -12,6 +12,8 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+
+	"github.com/futureagi/agentcc-gateway/internal/config"
 )
 
 type dispatchRoute struct{ name, path, body, contentType string }
@@ -61,9 +63,8 @@ func dispatchRefusingRoutes() []dispatchRoute {
 // counting the calls.
 func dispatchGateway(t *testing.T) (*managedTestGateway, *atomic.Int32) {
 	t.Helper()
-	g := newManagedTestGateway(t, dxBYOKOrg())
 	calls := new(atomic.Int32)
-	fail := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
 			w.WriteHeader(http.StatusOK)
 			return
@@ -72,9 +73,14 @@ func dispatchGateway(t *testing.T) (*managedTestGateway, *atomic.Int32) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte(`{"error":{"message":"upstream down","type":"server_error"}}`))
-	})
-	g.operator.Server.Config.Handler = fail
-	g.managed.Server.Config.Handler = fail
+	}))
+	t.Cleanup(failing.Close)
+	g := newManagedTestGatewayWith(t, dxBYOKOrg(), managedGatewayOptions{configure: func(cfg *config.Config) {
+		for name, p := range cfg.Providers {
+			p.BaseURL = failing.URL
+			cfg.Providers[name] = p
+		}
+	}})
 	return g, calls
 }
 

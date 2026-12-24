@@ -65,7 +65,7 @@ export default function SyncVersionButton({ agent, onSynced }) {
             change.isPending ? (
               <CircularProgress size={12} color="inherit" />
             ) : (
-              <Iconify icon={next.icon} width={14} />
+              <Iconify icon={next.icon} width={13} />
             )
           }
           sx={{ ...T12, color: "text.secondary" }}

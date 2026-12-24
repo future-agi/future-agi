@@ -32,8 +32,8 @@ const ScenarioItem = ({ title, description, iconSrc, onClick, disabled }) => {
       <SvgColor
         src={iconSrc}
         sx={{
-          width: 24,
-          height: 24,
+          width: 22,
+          height: 22,
           flexShrink: 0,
           color: "text.primary",
         }}

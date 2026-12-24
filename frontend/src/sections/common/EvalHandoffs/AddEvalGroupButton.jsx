@@ -217,7 +217,7 @@ export default function AddEvalGroupButton({
         variant="outlined"
         disabled={disabled}
         startIcon={
-          <Iconify icon="solar:folder-with-files-linear" width={16} />
+          <Iconify icon="solar:folder-with-files-linear" width={14} />
         }
         onClick={(e) => setAnchor(e.currentTarget)}
         data-testid="add-eval-group"
@@ -244,7 +244,7 @@ export default function AddEvalGroupButton({
             InputProps={{
               startAdornment: (
                 <InputAdornment position="start">
-                  <Iconify icon="solar:magnifier-linear" width={16} />
+                  <Iconify icon="solar:magnifier-linear" width={14} />
                 </InputAdornment>
               ),
               endAdornment: busy ? (

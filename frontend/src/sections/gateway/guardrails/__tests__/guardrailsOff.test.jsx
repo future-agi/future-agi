@@ -125,9 +125,13 @@ describe("Guardrails on a gateway that runs no check", () => {
     nodePipeline = OFF;
     renderPage(<RulesView gatewayId="gw-1" />);
     const pii = await screen.findByTestId("row-pii-detection");
+    // The page banner says guardrails are off; rows do not repeat it.
     await waitFor(() =>
-      expect(within(pii).getByText("Not enforced")).toBeInTheDocument(),
+      expect(
+        within(pii).getByRole("checkbox", { name: "PII detection saved on" }),
+      ).toBeInTheDocument(),
     );
+    expect(within(pii).queryByText("Not enforced")).toBeNull();
     const toggle = within(pii).getByRole("checkbox", {
       name: "PII detection saved on",
     });
@@ -212,12 +216,16 @@ describe("Guardrails on a gateway that runs no check", () => {
     const user = userEvent.setup();
     renderPage(<RulesView gatewayId="gw-1" />);
     const pii = await screen.findByTestId("row-pii-detection");
+    // The page banner says guardrails are off; rows do not repeat it.
     await waitFor(() =>
-      expect(within(pii).getByText("Not enforced")).toBeInTheDocument(),
+      expect(
+        within(pii).getByRole("checkbox", { name: "PII detection saved on" }),
+      ).toBeInTheDocument(),
     );
+    expect(within(pii).queryByText("Not enforced")).toBeNull();
     await user.click(within(pii).getByText("PII detection"));
     const drawer = await screen.findByRole("presentation");
-    expect(within(drawer).getByText(BANNER)).toBeInTheDocument();
+    expect(within(drawer).queryByText(BANNER)).toBeNull();
     expect(within(drawer).queryByText(/403/)).toBeNull();
     expect(
       within(drawer).getByText(
@@ -250,16 +258,11 @@ describe("Guardrails on a gateway that runs no check", () => {
     );
   });
 
-  // With history recorded in the window, the analytics stay readable under a
-  // line that says no check runs now (GuardrailAnalyticsTab hasHistory).
-  it("says guardrails are off and keeps the recorded analytics readable", async () => {
+  // With history recorded in the window, the analytics stay readable; the
+  // page banner (not the tab) says no check runs now.
+  it("keeps the recorded analytics readable while guardrails are off", async () => {
     nodePipeline = OFF;
     renderPage(<GuardrailAnalyticsTab gatewayId="gw-1" />);
-    expect(
-      await screen.findByText(
-        "Guardrails are off on this gateway. No check runs now; recorded history remains available.",
-      ),
-    ).toBeInTheDocument();
     const strip = await screen.findByRole("group", { name: "Last 7 days" });
     expect(await within(strip).findByText("592")).toBeInTheDocument();
     expect(screen.queryByText(/once requests/)).toBeNull();

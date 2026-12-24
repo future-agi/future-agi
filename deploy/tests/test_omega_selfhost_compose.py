@@ -188,18 +188,27 @@ class OmegaSelfhostComposeTests(unittest.TestCase):
     ) -> None:
         self.assertTrue(gw["read_only"])
         mounts = {v["target"]: v for v in gw["volumes"]}
-        for target, env_name in (
-            ("/etc/omega-gateway/jwks.json", "OMEGA_ASSERTION_JWKS_FILE"),
-            (
-                "/etc/omega-gateway/host-events-secrets.json",
-                "OMEGA_HOST_EVENTS_SECRETS_FILE",
-            ),
-            ("/etc/omega-gateway/route-policy.json", "OMEGA_GATEWAY_ROUTE_POLICY_FILE"),
+        # The key files are copies in a volume omega-keys-init fills; the
+        # route policy, which is no secret, comes from the host.
+        keys = "/etc/omega-gateway/keys"
+        policy = "/etc/omega-gateway/route-policy.json"
+        for target, source in (
+            (keys, "omega_gateway_keys"),
+            (policy, OVERLAY_ENV["OMEGA_GATEWAY_ROUTE_POLICY_FILE"]),
         ):
             self.assertIn(target, mounts)
-            self.assertEqual(mounts[target]["source"], OVERLAY_ENV[env_name])
+            self.assertEqual(mounts[target]["source"], source)
             self.assertTrue(mounts[target]["read_only"])
-            self.assertEqual(gw["environment"][env_name], target)
+        for env_name, path in (
+            ("OMEGA_ASSERTION_JWKS_FILE", f"{keys}/jwks.json"),
+            ("OMEGA_HOST_EVENTS_SECRETS_FILE", f"{keys}/host-events-secrets.json"),
+            ("OMEGA_GATEWAY_ROUTE_POLICY_FILE", policy),
+        ):
+            self.assertEqual(gw["environment"][env_name], path)
+        self.assertEqual(
+            gw["depends_on"]["omega-keys-init"]["condition"],
+            "service_completed_successfully",
+        )
         self.assertIn("/srv/omega-console", mounts)
         self.assertEqual(mounts["/srv/omega-console"]["source"], console_source)
         self.assertTrue(mounts["/srv/omega-console"]["read_only"])
@@ -1054,7 +1063,7 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
         backend_env = dist_default["services"]["backend"]["environment"]
         self.assertEqual(
             backend_env["OMEGA_HOST_EVENTS_SECRETS_FILE"],
-            "/etc/futureagi/omega-host-events-secrets.json",
+            "/etc/futureagi/omega-keys/host-events-secrets.json",
         )
         self.assertEqual(
             backend_env["OMEGA_HOST_EVENTS_KEY_ID"],
@@ -1065,14 +1074,18 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
         backend_mounts = {
             v["target"]: v for v in dist_default["services"]["backend"]["volumes"]
         }
-        self.assertIn("/etc/futureagi/omega-host-events-secrets.json", backend_mounts)
+        # A copy omega-keys-init makes of the host's file, for the backend's user.
+        self.assertIn("/etc/futureagi/omega-keys", backend_mounts)
         self.assertEqual(
-            backend_mounts["/etc/futureagi/omega-host-events-secrets.json"]["source"],
-            OVERLAY_ENV["OMEGA_HOST_EVENTS_SECRETS_FILE"],
+            backend_mounts["/etc/futureagi/omega-keys"]["source"], "omega_app_keys"
         )
-        self.assertTrue(
-            backend_mounts["/etc/futureagi/omega-host-events-secrets.json"]["read_only"]
-        )
+        self.assertTrue(backend_mounts["/etc/futureagi/omega-keys"]["read_only"])
+        copy_mounts = {
+            v["source"]: v["target"]
+            for v in dist_default["services"]["omega-keys-init"]["volumes"]
+        }
+        self.assertEqual(copy_mounts["omega_app_keys"], "/out/app")
+        self.assertIn(OVERLAY_ENV["OMEGA_HOST_EVENTS_SECRETS_FILE"], copy_mounts)
 
         custom_url = "rediss://django-redis.example.test:6380/0"
         dist_override = _compose_config(
@@ -1380,10 +1393,11 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
                 )
             ee_env = ee["environment"]
             self.assertEqual(ee_env["OMEGA_RELEASE_PROFILE"], "selfhost", files)
-            self.assertEqual(str(ee_env["OMEGA_WORKSPACE_SANDBOXES"]), "1", files)
-            self.assertEqual(str(ee_env["OMEGA_CONTAINER_SANDBOX"]), "1", files)
+            # Off: this service has no Docker engine to run sandboxes on.
+            self.assertEqual(str(ee_env["OMEGA_WORKSPACE_SANDBOXES"]), "0", files)
+            self.assertEqual(str(ee_env["OMEGA_CONTAINER_SANDBOX"]), "0", files)
             self.assertEqual(
-                str(ee_env["OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL"]), "1", files
+                str(ee_env["OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL"]), "0", files
             )
             gw = ee_cfg["services"]["omega-gateway"]
             self.assertEqual(
@@ -1438,16 +1452,8 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
                 files,
             )
 
-    def test_bin_install_with_omega_flag_wires_all_three_profiles(self) -> None:
-        install_script = (ROOT / "bin/install").read_text(encoding="utf-8")
-        self.assertIn("--with-omega)", install_script)
-        self.assertIn("deploy/docker-compose.omega.standalone.yml", install_script)
-        self.assertIn("deploy/docker-compose.omega.distributed.yml", install_script)
-        self.assertIn(
-            "for omega_profile in omega omega-console-bundle omega-ee; do",
-            install_script,
-        )
-        self.assertIn('new_omega_remote_setting="http://omega-ee:8787"', install_script)
+    # test_standalone_omega_install.py runs the option and reads what it writes.
+    def test_bin_install_documents_the_with_omega_flag(self) -> None:
         # Verify bin/install --help documents --with-omega and passes bash -n.
         syntax = subprocess.run(
             ["bash", "-n", str(ROOT / "bin/install")],

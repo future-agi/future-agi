@@ -119,13 +119,15 @@ func (s *SpendGuardStore) totalSpendPauseKey(org string) string {
 	return s.prefix + "pause:" + org + ":total_spend"
 }
 
-// run executes fn through the client's circuit breaker on its own timeout.
-// Any failure is billing.ErrUnavailable: managed billing fails closed.
+// run executes fn through the client's circuit breaker on its own timeout,
+// not the request's: a caller's short deadline must not count as a Redis
+// failure against the breaker every store shares. Any failure is
+// billing.ErrUnavailable: managed billing fails closed.
 func (s *SpendGuardStore) run(ctx context.Context, fn func(ctx context.Context, rdb redis.UniversalClient) error) error {
 	if s.client == nil || !s.client.Available() {
 		return billing.ErrUnavailable
 	}
-	ctx, cancel := context.WithTimeout(ctx, managedOpTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), managedOpTimeout)
 	defer cancel()
 	if err := s.client.Do(func(rdb redis.UniversalClient) error { return fn(ctx, rdb) }); err != nil {
 		return fmt.Errorf("%w: %v", billing.ErrUnavailable, err)

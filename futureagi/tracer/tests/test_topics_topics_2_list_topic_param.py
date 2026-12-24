@@ -107,6 +107,17 @@ def test_the_three_lists_use_the_topic_serializers_and_filter():
     _wired(TraceSessionView.list_sessions, TraceSessionListTopicQuerySerializer)
     _wired(TraceView.list_traces_of_session, TraceObserveListTopicQuerySerializer)
     _wired(TraceView.list_traces, TraceListTopicQuerySerializer)
+    # The Trace lists hold the topic's newest TRACE_LIST_MAX_IDS units, which
+    # their bounded read pages through; Sessions keeps the full cap.
+    for method in (TraceView.list_traces_of_session, TraceView.list_traces):
+        handler = unwrap(method)
+        assert "TRACE_LIST_MAX_IDS" in handler.__code__.co_names
+        assert (
+            handler.__globals__["TRACE_LIST_MAX_IDS"]
+            is observe_filter.TRACE_LIST_MAX_IDS
+        )
+    sessions = unwrap(TraceSessionView.list_sessions)
+    assert "TRACE_LIST_MAX_IDS" not in sessions.__code__.co_names
 
 
 # ─── The session list, end to end (ClickHouse stubbed) ──────────────────────
@@ -241,6 +252,260 @@ def test_an_unknown_read_post_field_is_still_refused(observe_project):
         response = TraceSessionView.list_sessions(view, request)
     assert response.status_code == 400
     assert captured == {}
+
+
+def _bulk_sorted(observe_project, count):
+    """A topic of ``count`` sessions, one a second back from now, newest
+    first in the returned facts."""
+    from tracer.models.topics import TopicAssignment, TopicSessionFact
+
+    refunds = _topics.topic(observe_project, "Refunds")
+    now = timezone.now()
+    facts = [
+        TopicSessionFact(
+            project=observe_project,
+            unit="sessions",
+            unit_id=str(uuid.uuid4()),
+            started_at=now - timedelta(seconds=index + 1),
+        )
+        for index in range(count)
+    ]
+    TopicSessionFact.no_workspace_objects.bulk_create(facts, batch_size=2000)
+    TopicAssignment.no_workspace_objects.bulk_create(
+        [
+            TopicAssignment(
+                project=observe_project,
+                lens="want",
+                fact=fact,
+                unit_id=fact.unit_id,
+                started_at=fact.started_at,
+                topic=refunds,
+                assigned_by="centroid",
+                taxonomy_version=1,
+            )
+            for fact in facts
+        ],
+        batch_size=2000,
+    )
+    return refunds, facts, now
+
+
+@pytest.mark.django_db
+def test_a_13k_topic_filters_to_its_newest_10000_and_counts_all(observe_project):
+    refunds, facts, now = _bulk_sorted(observe_project, 13_000)
+
+    entries, meta = observe_filter.topic_filter_entries(
+        str(observe_project.id),
+        f"want:{refunds.id}",
+        "sessions",
+        (now - timedelta(days=1), now),
+    )
+
+    (id_filter,) = entries
+    assert id_filter["column_id"] == "session_id"
+    assert id_filter["filter_config"]["filter_value"] == [
+        fact.unit_id for fact in facts[: observe_filter.MAX_IDS]
+    ]
+    topic_filter = meta["topic_filter"]
+    assert topic_filter["matched"] == 13_000
+    assert topic_filter["truncated"] is True
+
+
+@pytest.mark.django_db
+def test_the_session_list_statements_send_a_10k_topic_as_external_data():
+    """Every statement the session list issues for a topic of 10,000
+    sessions keeps the ids out of its SQL text: the client sends them as
+    an external table, so the statement stays far under max_query_size."""
+    from tracer.services.clickhouse.external_id_sets import externalize_id_sets
+    from tracer.services.clickhouse.v2.query_builders.session_list import (
+        SessionListQueryBuilderV2,
+    )
+
+    ids = [str(uuid.uuid4()) for _ in range(observe_filter.MAX_IDS)]
+    end = timezone.now()
+    builder = SessionListQueryBuilderV2(
+        project_id=PROJECT,
+        filters=[
+            {
+                "column_id": "created_at",
+                "filter_config": {
+                    "filter_type": "datetime",
+                    "filter_op": "between",
+                    "filter_value": [
+                        (end - timedelta(days=7)).isoformat(),
+                        end.isoformat(),
+                    ],
+                },
+            },
+            {
+                "column_id": "session_id",
+                "filter_config": {
+                    "filter_type": "text",
+                    "filter_op": "in",
+                    "filter_value": ids,
+                },
+            },
+        ],
+        page_size=25,
+    )
+    statements = [
+        builder.build_candidate_page_query(),
+        builder.build_candidate_count_query(),
+    ]
+    for sql, params in statements:
+        assert any(
+            isinstance(value, tuple) and len(value) == len(ids)
+            for value in params.values()
+        )
+        sent, bound, tables = externalize_id_sets(sql, params)
+        assert tables, sql[:400]
+        assert all(len(table["data"]) == len(ids) for table in tables)
+        inlined = [
+            name
+            for name, value in bound.items()
+            if isinstance(value, tuple | list) and len(value) > 100
+        ]
+        assert inlined == [], [
+            sql[max(0, sql.find(f"%({name})s") - 200) :][:400] for name in inlined
+        ]
+        assert ids[0] not in sent and ids[-1] not in sent
+        assert len(sent) < 200_000
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("column", ["session_id", "trace_id"])
+def test_the_trace_list_statement_sends_a_10k_topic_as_external_data(column):
+    """The Trace list narrowed to a topic: by session (a sessions project)
+    or by trace (a project read by traces or calls)."""
+    from tracer.services.clickhouse.external_id_sets import externalize_id_sets
+    from tracer.services.clickhouse.v2.query_builders.observe_usage import (
+        ObserveTraceListQueryBuilderV2,
+    )
+
+    ids = [str(uuid.uuid4()) for _ in range(observe_filter.MAX_IDS)]
+    end = timezone.now()
+    builder = ObserveTraceListQueryBuilderV2(
+        project_id=PROJECT,
+        filters=[
+            {
+                "column_id": "created_at",
+                "filter_config": {
+                    "filter_type": "datetime",
+                    "filter_op": "between",
+                    "filter_value": [
+                        (end - timedelta(days=7)).isoformat(),
+                        end.isoformat(),
+                    ],
+                },
+            },
+            {
+                "column_id": column,
+                "filter_config": {
+                    "filter_type": "text",
+                    "filter_op": "in",
+                    "filter_value": ids,
+                },
+            },
+        ],
+        page_size=25,
+    )
+    sql, params = builder.build()
+    sent, bound, tables = externalize_id_sets(sql, params)
+    assert tables, sql[:400]
+    inlined = [
+        name
+        for name, value in bound.items()
+        if isinstance(value, tuple | list) and len(value) > 100
+    ]
+    assert inlined == [], [
+        sql[max(0, sql.find(f"%({name})s") - 200) :][:400] for name in inlined
+    ]
+    assert ids[0] not in sent and ids[-1] not in sent
+
+
+class _Recorder:
+    """A ClickHouse stand-in that answers every statement with no rows and
+    keeps each one, as the client would send it after external data."""
+
+    def __init__(self):
+        from types import SimpleNamespace
+
+        from clickhouse_driver import Client
+
+        self.driver = Client(host="localhost")
+        # Never connected, so tell the renderer the server's zone for dates.
+        self.driver.connection.context.server_info = SimpleNamespace(
+            get_timezone=lambda: "UTC"
+        )
+        self.sizes: list[int] = []
+        self.external = 0
+
+    def execute_ch_query(self, query, params=None, timeout_ms=None, settings=None, **_):
+        from tracer.services.clickhouse.external_id_sets import externalize_id_sets
+        from tracer.services.clickhouse.query_service import QueryResult
+
+        sent, bound, tables = externalize_id_sets(query, dict(params or {}))
+        rendered = self.driver.substitute_params(
+            sent, bound or {}, self.driver.connection.context
+        )
+        self.sizes.append(len(rendered))
+        self.external += len(tables)
+        return QueryResult(
+            data=[], row_count=0, backend_used="clickhouse", query_time_ms=1.0
+        )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("column", ["session_id", "trace_id"])
+def test_the_trace_list_reader_sends_a_10k_topic_as_external_data(column):
+    """The Trace list's bounded filter page (where QA saw the 500): every
+    statement it issues for a 10,000-id topic stays under max_query_size."""
+    from tracer.selectors.trace_filter_reads import read_bounded_filter_page
+    from tracer.services.clickhouse.v2.query_builders.observe_usage import (
+        ObserveTraceListQueryBuilderV2,
+    )
+
+    ids = [str(uuid.uuid4()) for _ in range(observe_filter.MAX_IDS)]
+    end = timezone.now()
+    filters = [
+        {
+            "column_id": "created_at",
+            "filter_config": {
+                "filter_type": "datetime",
+                "filter_op": "between",
+                "filter_value": [
+                    (end - timedelta(days=7)).isoformat(),
+                    end.isoformat(),
+                ],
+            },
+        },
+        {
+            "column_id": column,
+            "filter_config": {
+                "filter_type": "text",
+                "filter_op": "in",
+                "filter_value": ids,
+            },
+        },
+    ]
+    builder = ObserveTraceListQueryBuilderV2(
+        project_id=PROJECT, filters=filters, page_size=25
+    )
+    recorder = _Recorder()
+
+    read_bounded_filter_page(
+        builder=builder,
+        analytics=recorder,
+        filters=filters,
+        key_field="trace_id",
+        page_number=0,
+        page_size=25,
+        deadline_ms=60_000,
+    )
+
+    assert recorder.sizes
+    assert recorder.external > 0
+    assert max(recorder.sizes) < 262_144, recorder.sizes
 
 
 @pytest.mark.django_db

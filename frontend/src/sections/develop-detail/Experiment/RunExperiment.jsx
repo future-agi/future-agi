@@ -1753,7 +1753,7 @@ const RunExperimentForm = ({
             >
               <Iconify
                 icon="solar:danger-circle-linear"
-                width={16}
+                width={14}
                 sx={{ color: "error.main", flexShrink: 0 }}
               />
               <Typography
@@ -1782,7 +1782,7 @@ const RunExperimentForm = ({
             >
               <Iconify
                 icon="solar:danger-circle-linear"
-                width={16}
+                width={14}
                 sx={{ color: "error.main", flexShrink: 0 }}
               />
               <Typography
@@ -1825,7 +1825,7 @@ const RunExperimentForm = ({
             >
               <Iconify
                 icon="solar:danger-circle-linear"
-                width={16}
+                width={14}
                 sx={{ color: "error.main", flexShrink: 0 }}
               />
               <CustomTooltip
@@ -1920,7 +1920,7 @@ const RunExperimentForm = ({
           >
             <Iconify
               icon="solar:danger-triangle-linear"
-              width={16}
+              width={14}
               sx={{ color: "warning.main", flexShrink: 0 }}
             />
             <Typography
@@ -1971,7 +1971,7 @@ const RunExperimentForm = ({
           >
             <Iconify
               icon="solar:danger-triangle-linear"
-              width={16}
+              width={14}
               sx={{ color: "warning.main", flexShrink: 0 }}
             />
             <Typography
@@ -2004,7 +2004,7 @@ const RunExperimentForm = ({
           >
             <Iconify
               icon="solar:danger-circle-linear"
-              width={16}
+              width={14}
               sx={{ color: "error.main", flexShrink: 0 }}
             />
             <Typography
@@ -2620,7 +2620,7 @@ const RunExperiment = ({
                     aria-label="Learn more about experiments (opens in a new tab)"
                   >
                     Learn more
-                    <Iconify icon="solar:square-top-down-linear" width={14} />
+                    <Iconify icon="solar:square-top-down-linear" width={13} />
                   </Link>
                   <IconButton
                     onClick={requestClose}

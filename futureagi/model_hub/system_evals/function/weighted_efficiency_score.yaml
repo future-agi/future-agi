@@ -1,0 +1,100 @@
+eval_id: 275
+name: weighted_efficiency_score
+display_name: "Weighted Efficiency Score"
+description: Computes the OSWorld-Human Weighted Efficiency Score (WES), weighting task success by human-to-agent step efficiency.
+criteria: Measures CUA efficiency as min(1.0, human_steps / agent_steps) for passed tasks and 0.0 for failed tasks.
+eval_tags:
+- CUA
+- Agent
+- Trajectory
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Task result dict or JSON list of {passed, agent_steps, human_steps} records.
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+
+        def _parse_bool(val, label):
+            if isinstance(val, bool):
+                return val
+            if isinstance(val, (int, float)) and val in (0, 1):
+                return bool(val)
+            if isinstance(val, str):
+                norm = val.strip().lower()
+                if norm in ("true", "yes", "1"):
+                    return True
+                if norm in ("false", "no", "0"):
+                    return False
+            raise ValueError(f"Invalid boolean value for {label}: {val!r}")
+
+        def _pos_num(val, label):
+            if isinstance(val, bool):
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}")
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}") from exc
+            if not math.isfinite(num) or num <= 0:
+                raise ValueError(f"{label} must be finite and > 0: {val!r}")
+            return num
+
+        def _load(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse JSON input: {exc}") from exc
+            return val
+
+        raw = _load(output)
+        if raw is None:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no task efficiency records provided",
+            }
+
+        rows = raw if isinstance(raw, list) else [raw]
+        wes_values = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            if "passed" in row and row["passed"] is not None:
+                passed = _parse_bool(row["passed"], "passed")
+            elif "success" in row and row["success"] is not None:
+                passed = _parse_bool(row["success"], "success")
+            else:
+                continue
+            if row.get("agent_steps") is None or row.get("human_steps") is None:
+                continue
+            agent_steps = _pos_num(row["agent_steps"], "agent_steps")
+            human_steps = _pos_num(row["human_steps"], "human_steps")
+            wes_values.append(min(1.0, human_steps / agent_steps) if passed else 0.0)
+
+        if not wes_values:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no complete WES records (passed, agent_steps, human_steps)",
+            }
+
+        score = round(sum(wes_values) / len(wes_values), 4)
+        return {
+            "score": score,
+            "reason": f"Weighted efficiency score (WES): {score:.4f} across {len(wes_values)} task(s)",
+        }

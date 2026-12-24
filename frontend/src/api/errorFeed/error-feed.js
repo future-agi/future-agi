@@ -44,6 +44,7 @@ const KEYS = {
     clusterId,
     traceId,
   ],
+  rcaTrace: (clusterId) => ["errorFeed", "rcaTrace", clusterId],
   linearTeams: (orgId) => ["errorFeed", "linearTeams", orgId ?? null],
   projects: ["errorFeed", "projects"],
 };
@@ -345,6 +346,27 @@ export const useErrorFeedTrends = (clusterId, params = {}, options = {}) => {
  * with the Overview tab's trace selection. ``traceId`` is part of
  * the query key so switching selection triggers a refetch.
  */
+/**
+ * Lazily fetch the persisted RCA investigation trail for a cluster.
+ *
+ * Only enabled by AnalyzeTab when an issue has a persisted synthesis so the
+ * core detail payload stays small.
+ */
+export const useErrorFeedRcaTrace = (clusterId, options = {}) => {
+  const enabled = !!clusterId && (options.enabled ?? true);
+
+  return useQuery({
+    ...options,
+    queryKey: KEYS.rcaTrace(clusterId),
+    queryFn: ({ signal }) =>
+      axios.get(endpoints.errorFeed.rcaTrace(clusterId), { signal }),
+    select: (res) => res?.data?.result?.trace ?? [],
+    enabled,
+    staleTime: 60_000,
+    retry: false,
+  });
+};
+
 export const useErrorFeedSidebar = (clusterId, traceId, options = {}) => {
   const enabled = !!clusterId && (options.enabled ?? true);
 

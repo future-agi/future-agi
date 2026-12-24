@@ -133,3 +133,8 @@ def get_models_by_input_type(input_type: str) -> list[str]:
         for model_name, config in ALL_MODEL_CONFIGS.items()
         if input_type in config.get("input_types", [])
     ]
+
+
+def trust_remote_code_enabled() -> bool:
+    """Return whether model loaders may execute remote repository code."""
+    return os.getenv("TRUST_REMOTE_CODE", "false").strip().lower() == "true"

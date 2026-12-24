@@ -37,6 +37,7 @@ from mcp_server.api_executor import (
 from mcp_server.generated_registry import registry
 from model_hub.models.ai_model import AIModel
 from simulate.authentication import CODING_AGENT_ROUTES
+from simulate.held_back_metadata import FULL_SCOPE_READ_AT, HELD_BACK_METADATA_KEY
 from simulate.models import (
     AgentDefinition,
     AgentFixCandidate,
@@ -97,7 +98,6 @@ from simulate.selectors.agent_fix_outside import (
 from simulate.selectors.agent_fix_wording import FixNames
 from simulate.selectors.held_back import (
     CODING_AGENT_TOOL_GROUPS,
-    HELD_BACK_METADATA_KEY,
     held_back,
     verify_result,
 )
@@ -309,7 +309,9 @@ def _grade(fix_run, winner_id, *, evals=("relevance",), queued=1, lands=True):
     configs = _Configs(SimpleNamespace(id=name) for name in evals)
     sent = []
 
-    def queue(execution, chosen, *, keep_replaced, bill_to=None):
+    def queue(
+        execution, chosen, *, keep_replaced, bill_to=None, expected_revisions=None
+    ):
         # A fix's own check is a machine regrade: it never keeps a replaced answer.
         assert keep_replaced is False
         sent.append(execution.id)
@@ -2108,6 +2110,38 @@ class TestBrief:
             "greeted",
         ):
             assert line in instructions
+
+    def test_never_names_a_case_held_back_by_another_epoch_on_the_run(
+        self, coding_client, auth_client, both_failing
+    ):
+        other_epoch = _fix_run(both_failing, state=State.NO_IMPROVEMENT)
+        AgentFixRun.no_workspace_objects.filter(id=other_epoch.id).update(
+            request={
+                **other_epoch.request,
+                "target_scenario_keys": KEYS,
+                "held_back_scenario_keys": [SEEN],
+            }
+        )
+
+        coding_resp = coding_client.get(
+            f"{EPOCHS}/coding-agent-brief/",
+            {"source_run_id": str(both_failing.test_execution_id)},
+        )
+        assert coding_resp.status_code == 200, coding_resp.content
+        coding_body = coding_resp.json()
+        coding_text = json.dumps(coding_body)
+        assert HELD not in coding_text
+        assert SEEN not in coding_text
+        assert coding_body["targets"] == []
+        assert coding_body["failures"] == []
+
+        full_resp = auth_client.get(
+            f"{EPOCHS}/coding-agent-brief/",
+            {"source_run_id": str(both_failing.test_execution_id)},
+        )
+        assert full_resp.status_code == 200, full_resp.content
+        full_body = full_resp.json()
+        assert {one["key"] for one in full_body["targets"]} == set(KEYS)
 
     def test_a_run_with_no_case_held_back_promises_no_unseen_check(
         self, auth_client, both_failing
@@ -4205,7 +4239,7 @@ class TestAnEpochOnlySignIn:
         _key_holds_back(environment, [HELD])
 
     def test_its_brief_holds_back_the_environment_s_set_and_a_full_sign_in_none(
-        self, user, workspace, both_failing
+        self, user, workspace, environment, both_failing
     ):
         source = str(both_failing.test_execution_id)
 
@@ -4216,9 +4250,21 @@ class TestAnEpochOnlySignIn:
             EPOCH_ONLY,
             source_run_id=source,
         )
+        environment.refresh_from_db()
+        stored = environment.payload["metadata"][HELD_BACK_METADATA_KEY]
+        assert FULL_SCOPE_READ_AT not in environment.payload["metadata"]
+        assert stored["read_keys"] == [SEEN]
         full = _tool(
-            user, workspace, "get_epoch_coding_agent_brief", None, source_run_id=source
+            user,
+            workspace,
+            "get_epoch_coding_agent_brief",
+            frozenset({"epoch", "context", "simulation"}),
+            source_run_id=source,
         )
+        environment.refresh_from_db()
+        assert environment.payload["metadata"][FULL_SCOPE_READ_AT]
+        stored = environment.payload["metadata"][HELD_BACK_METADATA_KEY]
+        assert stored["read_keys"] == [SEEN]
 
         assert [one["key"] for one in epoch_only["targets"]] == [SEEN]
         assert HELD not in json.dumps(epoch_only, default=str)
@@ -6780,3 +6826,98 @@ class TestARefusedCandidateShipsOnlyInItsEpoch:
 def _uploaded_environment(user, workspace, storage):
     """An environment whose agent is an uploaded folder, so an upload can replace it."""
     return _environment(user, workspace, "uploaded-env", storage, edit=_archive)
+
+
+class TestAttemptQueryBounds:
+    """The verdict poll and attempt counter stay bounded in query count and work."""
+
+    def test_used_attempts_and_count_use_single_exists_query(
+        self, auth_client, source_run
+    ):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from simulate.selectors.agent_fix_outside import (
+            used_attempts,
+            used_attempts_count,
+        )
+
+        # Two unchecked failed retries (should not count and should not be loaded).
+        for _ in range(2):
+            failed = _submit(auth_client, source_run)
+            assert failed.status_code == 201, failed.content
+            close_fix_run(
+                failed.json()["id"],
+                State.FAILED,
+                failure={"code": "fix_engine_failed", "message": "x"},
+            )
+
+        # One stopped attempt that already got a candidate verdict (counts).
+        verdicted_resp = _submit(auth_client, source_run)
+        assert verdicted_resp.status_code == 201, verdicted_resp.content
+        verdicted = AgentFixRun.no_workspace_objects.get(id=verdicted_resp.json()["id"])
+        AgentFixCandidate.no_workspace_objects.create(
+            fix_run=verdicted,
+            attempt=1,
+            agent_version_id=verdicted.base_agent_version_id,
+            patch_object_key="k",
+            verdict={"accepted": False, "reason": "", "must_pass_regressions": []},
+        )
+        close_fix_run(verdicted.id, State.STOPPED)
+
+        # One still-active attempt (counts).
+        active_resp = _submit(
+            auth_client,
+            source_run,
+            files={**FIXED, "agent.py": b"PROMPT = 'second-attempt'\n"},
+        )
+        assert active_resp.status_code == 201, active_resp.content
+        active_id = active_resp.json()["id"]
+
+        with CaptureQueriesContext(connection) as list_ctx:
+            counted = used_attempts(source_run)
+
+        assert [str(item.id) for item in counted] == [str(verdicted.id), active_id]
+        assert len(list_ctx) == 1
+        assert "EXISTS" in list_ctx[0]["sql"].upper()
+
+        with CaptureQueriesContext(connection) as count_ctx:
+            capped = used_attempts_count(source_run, limit=1)
+
+        assert capped == 1
+        assert len(count_ctx) == 1
+        sql_upper = count_ctx[0]["sql"].upper()
+        assert "EXISTS" in sql_upper
+        assert "LIMIT 1" in sql_upper
+
+    def test_verdict_poll_uses_slim_queryset_without_full_epoch_read(
+        self, auth_client, source_run
+    ):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        submitted = _submit(auth_client, source_run)
+        assert submitted.status_code == 201, submitted.content
+        attempt = AgentFixRun.no_workspace_objects.get(id=submitted.json()["id"])
+        AgentFixCandidate.no_workspace_objects.create(
+            fix_run=attempt,
+            attempt=1,
+            agent_version_id=attempt.base_agent_version_id,
+            patch_object_key="k",
+            verdict={"accepted": False, "reason": "", "must_pass_regressions": []},
+        )
+        close_fix_run(attempt.id, State.STOPPED)
+
+        with CaptureQueriesContext(connection) as verdict_ctx:
+            verdict_resp = auth_client.get(f"{EPOCHS}/{attempt.id}/verdict/")
+
+        with CaptureQueriesContext(connection) as detail_ctx:
+            detail_resp = auth_client.get(f"{EPOCHS}/{attempt.id}/")
+
+        assert verdict_resp.status_code == 200, verdict_resp.content
+        assert detail_resp.status_code == 200, detail_resp.content
+        assert verdict_resp.json()["counted"] is True
+        assert len(verdict_ctx) < len(detail_ctx)
+        verdict_sql = "\n".join(q["sql"] for q in verdict_ctx)
+        assert '"simulate_hosted_harness_job"."fix_run_id" IN' not in verdict_sql
+        assert "SUM(" not in verdict_sql.upper()

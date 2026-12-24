@@ -275,21 +275,21 @@ class ErrorClusteringDB:
                 detail.location_spans or []
             )
 
-            # Update affected traces using junction table
-            trace = detail.analysis.trace
+            # Use trace_id directly; ClickHouse-only traces have no PG row.
+            tid = detail.analysis.trace_id
 
             # Prepare junction entries for bulk creation
             junction_entries = []
             if detail.location_spans:
                 # Create entries for each span
                 junction_entries = [
-                    ErrorClusterTraces(cluster=cluster, trace=trace, span_id=span_id)
+                    ErrorClusterTraces(cluster=cluster, trace_id=tid, span_id=span_id)
                     for span_id in detail.location_spans
                 ]
             else:
                 # Create entry for trace without specific span
                 junction_entries = [
-                    ErrorClusterTraces(cluster=cluster, trace=trace, span=None)
+                    ErrorClusterTraces(cluster=cluster, trace_id=tid, span=None)
                 ]
 
             # Bulk create with ignore_conflicts to handle duplicates
@@ -457,10 +457,10 @@ class ErrorClusteringDB:
             h = hashlib.md5(base.encode(), usedforsecurity=False).hexdigest()[:8]
             cluster_id = f"K-{h.upper()}"
 
-            # Get error details
+            # Omit analysis__trace join so CH-only traces are not dropped.
             details = TraceErrorDetail.objects.filter(
                 id__in=error_detail_pks
-            ).select_related("analysis__trace")
+            ).select_related("analysis")
 
             if not details:
                 return None
@@ -488,13 +488,13 @@ class ErrorClusteringDB:
                 total_events += len(detail.location_spans or [])
 
                 # Collect trace-span pairs for later insertion
-                trace = detail.analysis.trace
+                trace_id = detail.analysis.trace_id
                 if detail.location_spans:
                     for span_id in detail.location_spans:
-                        trace_span_pairs.append((trace, span_id))
+                        trace_span_pairs.append((trace_id, span_id))
                 else:
                     # Add trace without specific span
-                    trace_span_pairs.append((trace, None))
+                    trace_span_pairs.append((trace_id, None))
 
                 imp = detail.impact or "MEDIUM"
                 if order.get(imp, 0) > order.get(combined_impact, 0):
@@ -534,13 +534,13 @@ class ErrorClusteringDB:
             junction_entries = []
             seen_pairs = set()  # To avoid duplicates
 
-            for trace, span_id in trace_span_pairs:
-                pair = (trace.id, span_id)
+            for trace_id, span_id in trace_span_pairs:
+                pair = (trace_id, span_id)
                 if pair not in seen_pairs:
                     seen_pairs.add(pair)
                     junction_entries.append(
                         ErrorClusterTraces(
-                            cluster=cluster, trace=trace, span_id=span_id
+                            cluster=cluster, trace_id=trace_id, span_id=span_id
                         )
                     )
 

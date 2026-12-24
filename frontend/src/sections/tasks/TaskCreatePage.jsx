@@ -358,7 +358,7 @@ const TaskCreatePage = () => {
             loading={testState.isTesting}
             disabled={!testState.canTest || !canCreateTask}
             onClick={() => previewRef.current?.runTest()}
-            startIcon={<Iconify icon="solar:play-circle-linear" width={14} />}
+            startIcon={<Iconify icon="solar:play-circle-linear" width={13} />}
           >
             Test on this row
           </LoadingButton>

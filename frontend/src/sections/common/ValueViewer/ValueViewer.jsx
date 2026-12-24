@@ -63,7 +63,7 @@ function structured(value, sniffed) {
 
 const MismatchNote = ({ text }) => (
   <Stack direction="row" alignItems="center" gap={0.5} sx={{ mt: 0.75 }}>
-    <Iconify icon="solar:danger-triangle-linear" width={14} sx={{ color: "amber.500" }} />
+    <Iconify icon="solar:danger-triangle-linear" width={13} sx={{ color: "amber.500" }} />
     <Typography typography="s3" color="text.secondary">
       {text}
     </Typography>
@@ -77,7 +77,7 @@ const LongText = ({ value, clampChars }) => {
   const { text, clamped, length } = clampText(value, expanded ? 0 : clampChars);
   return (
     <Box sx={{ wordBreak: "break-word" }}>
-      <CellMarkdown text={text} fontSize={14} />
+      <CellMarkdown text={text} fontSize={13} />
       {(clamped || expanded) && length > clampChars && (
         <Button
           size="small"
@@ -564,7 +564,7 @@ function renderView(p) {
       return (
         <CellMarkdown
           text={String(sniffed.normalized ?? value)}
-          fontSize={14}
+          fontSize={13}
         />
       );
     // W3-2 B4: HTML in a sandboxed frame (no scripts, no network).

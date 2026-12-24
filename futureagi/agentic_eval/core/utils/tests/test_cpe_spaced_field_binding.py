@@ -63,6 +63,11 @@ def make_judge(monkeypatch):
 
 @pytest.fixture
 def judge_logger(monkeypatch):
+    from agentic_eval.core_evals.fi_evals.llm.custom_prompt_evaluator.evaluator import (
+        _reset_template_fallback_log_state,
+    )
+
+    _reset_template_fallback_log_state()
     logger = Mock()
     monkeypatch.setattr(evaluator_module, "logger", logger)
     return logger

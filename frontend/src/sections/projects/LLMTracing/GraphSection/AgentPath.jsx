@@ -81,10 +81,10 @@ const SankeyChart = ({ layout, width, height, zoom, onNodeClick, theme }) => {
   nodePositions.forEach(({ x, y, h, color, node }, id) => {
     const tooltipContent = (
       <div style={{ lineHeight: 1.3 }}>
-        <div style={{ fontSize: 12, fontWeight: 600, color: color.text }}>
+        <div style={{ fontSize: 11, fontWeight: 600, color: color.text }}>
           {node.name}
         </div>
-        <div style={{ fontSize: 12, color: "var(--text-disabled)" }}>
+        <div style={{ fontSize: 11, color: "var(--text-disabled)" }}>
           {(node.span_count || 0).toLocaleString()}{" "}
           {(node.span_count || 0) === 1 ? "span" : "spans"}
         </div>
@@ -140,7 +140,7 @@ const SankeyChart = ({ layout, width, height, zoom, onNodeClick, theme }) => {
               <div style={{ maxWidth: labelW, lineHeight: 1.25 }}>
                 <div
                   style={{
-                    fontSize: 12,
+                    fontSize: 11,
                     fontWeight: 600,
                     color: color.text,
                     whiteSpace: "nowrap",
@@ -152,7 +152,7 @@ const SankeyChart = ({ layout, width, height, zoom, onNodeClick, theme }) => {
                 </div>
                 <div
                   style={{
-                    fontSize: 12,
+                    fontSize: 11,
                     color: "var(--text-disabled)",
                     whiteSpace: "nowrap",
                     overflow: "hidden",
@@ -211,10 +211,16 @@ const AgentPathInner = ({
   const [isHovering, setIsHovering] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [zoom, setZoom] = useState(1);
-  const layout = useMemo(
-    () => (isLoading || isError || !data ? null : computeSankeyLayout(data)),
-    [data, isError, isLoading],
-  );
+  const { layout, layoutError } = useMemo(() => {
+    if (isLoading || isError || !data) {
+      return { layout: null, layoutError: false };
+    }
+    try {
+      return { layout: computeSankeyLayout(data), layoutError: false };
+    } catch {
+      return { layout: null, layoutError: true };
+    }
+  }, [data, isError, isLoading]);
   const natural = useMemo(() => computeNaturalSize(layout), [layout]);
 
   useEffect(() => {
@@ -284,7 +290,7 @@ const AgentPathInner = ({
     );
   }
 
-  if (isError) {
+  if (isError || layoutError) {
     return (
       <Box
         sx={{
@@ -385,7 +391,7 @@ const AgentPathInner = ({
             onClick={() => setZoom((value) => Math.min(MAX_ZOOM, value + 0.2))}
             sx={btnSx}
           >
-            <Iconify icon="solar:add-linear" width={14} />
+            <Iconify icon="solar:add-linear" width={13} />
           </IconButton>
           <IconButton
             size="small"
@@ -393,7 +399,7 @@ const AgentPathInner = ({
             onClick={() => setZoom((value) => Math.max(MIN_ZOOM, value - 0.2))}
             sx={btnSx}
           >
-            <Iconify icon="solar:minus-linear" width={14} />
+            <Iconify icon="solar:minus-linear" width={13} />
           </IconButton>
           <IconButton
             size="small"
@@ -401,7 +407,7 @@ const AgentPathInner = ({
             onClick={() => setZoom(fitZoom)}
             sx={btnSx}
           >
-            <Iconify icon="solar:target-linear" width={14} />
+            <Iconify icon="solar:target-linear" width={13} />
           </IconButton>
           <IconButton
             size="small"
@@ -415,7 +421,7 @@ const AgentPathInner = ({
                   ? "solar:quit-full-screen-linear"
                   : "solar:full-screen-linear"
               }
-              width={14}
+              width={13}
             />
           </IconButton>
           <IconButton
@@ -430,7 +436,7 @@ const AgentPathInner = ({
                   ? "solar:alt-arrow-up-linear"
                   : "solar:alt-arrow-down-linear"
               }
-              width={14}
+              width={13}
             />
           </IconButton>
         </Box>

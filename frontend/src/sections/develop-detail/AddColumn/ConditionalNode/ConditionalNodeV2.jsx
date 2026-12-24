@@ -16,6 +16,7 @@ import {
   _transformDynamicColumnConfig,
   getConditionalNodeDefaultValues,
   getConditionalNodeValidation,
+  resolveRunPromptBranchConfig,
 } from "./common";
 import { RunPromptForm } from "../../RunPrompt/RunPrompt";
 import { RetrievalChild } from "../Retrieval/Retrieval";
@@ -57,9 +58,10 @@ const FormRenderer = ({
     ? _transformDynamicColumnConfig(openForm.formType, config, allColumns)
     : config;
 
+  const runPromptConfig = resolveRunPromptBranchConfig(transformedInitialData);
   const model = transformedInitialData?.model;
-  const provider = transformedInitialData?.runPromptConfig?.providers;
-  const modelType = transformedInitialData?.runPromptConfig?.modelType;
+  const provider = runPromptConfig?.providers;
+  const modelType = runPromptConfig?.model_type || runPromptConfig?.modelType;
 
   const { data: modelParams, isLoading: isLoadingModelParams } = useQuery({
     queryKey: ["model-params", model, provider, modelType],
@@ -85,15 +87,17 @@ const FormRenderer = ({
   if (!FormComponent) return null;
 
   const transformedModelParamsSliders = modelParams?.sliders?.map((item) => {
-    if (
-      transformedInitialData?.runPromptConfig[_.camelCase(item?.label)] !==
-      undefined
-    ) {
+    const camelKey = _.camelCase(item?.label);
+    const snakeKey = _.snakeCase(item?.label);
+    const savedValue =
+      runPromptConfig?.[camelKey] !== undefined
+        ? runPromptConfig[camelKey]
+        : runPromptConfig?.[snakeKey];
+    if (savedValue !== undefined) {
       return {
         ...item,
-        id: _.camelCase(item?.label),
-        value:
-          transformedInitialData?.runPromptConfig[_.camelCase(item?.label)],
+        id: camelKey,
+        value: savedValue,
       };
     }
     return item;
@@ -104,14 +108,14 @@ const FormRenderer = ({
     ...(modelParams?.booleans && {
       booleans: transformParameterType(
         modelParams?.booleans,
-        transformedInitialData?.runPromptConfig,
+        runPromptConfig,
         "booleans",
       ),
     }),
     ...(modelParams?.dropdowns && {
       dropdowns: transformParameterType(
         modelParams?.dropdowns,
-        transformedInitialData?.runPromptConfig,
+        runPromptConfig,
         "dropdowns",
       ),
     }),

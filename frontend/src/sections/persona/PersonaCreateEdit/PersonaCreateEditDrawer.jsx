@@ -93,7 +93,7 @@ const PersonaCreateEditDrawer = ({
                     <SvgColor
                       src={e?.icon}
                       sx={{
-                        width: 20,
+                        width: 18,
                         color: "text.primary",
                         flexShrink: 0,
                         mt: 0.25,

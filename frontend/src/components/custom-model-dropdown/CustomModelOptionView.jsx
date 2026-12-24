@@ -48,8 +48,8 @@ const CustomModelOptionView = ({ toolConfig }) => {
         <Iconify
           // @ts-ignore
           icon="solar:tuning-2-linear"
-          width="18px"
-          height="18px"
+          width="16px"
+          height="16px"
           sx={{
             cursor: "pointer",
             color: "text.primary",

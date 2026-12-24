@@ -599,6 +599,38 @@ class UserAlertMonitorPreviewGraphSerializer(UserAlertMonitorSerializer):
     name = serializers.CharField(required=False, allow_blank=True)
 
 
+class UserAlertMonitorThresholdPreviewPointSerializer(serializers.Serializer):
+    timestamp = serializers.DateTimeField()
+    end_timestamp = serializers.DateTimeField()
+    value = serializers.FloatField(allow_null=True)
+    critical_threshold = serializers.FloatField(allow_null=True)
+    warning_threshold = serializers.FloatField(allow_null=True)
+    status = serializers.ChoiceField(
+        choices=("healthy", "warning", "critical", "insufficient_data")
+    )
+
+
+class UserAlertMonitorThresholdPreviewResultSerializer(serializers.Serializer):
+    series = UserAlertMonitorThresholdPreviewPointSerializer(many=True)
+    fired_buckets = UserAlertMonitorThresholdPreviewPointSerializer(many=True)
+    fire_count = serializers.IntegerField(min_value=0)
+    bucket_count = serializers.IntegerField(min_value=0)
+    evaluated_count = serializers.IntegerField(min_value=0)
+    window_start = serializers.DateTimeField()
+    window_end = serializers.DateTimeField()
+    window_limited = serializers.BooleanField()
+    interval_minutes = serializers.IntegerField(min_value=5)
+    reason = serializers.ChoiceField(
+        choices=("anomaly_not_supported", "interval_exceeds_window"),
+        required=False,
+    )
+
+
+class UserAlertMonitorThresholdPreviewResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = UserAlertMonitorThresholdPreviewResultSerializer()
+
+
 class UserAlertMonitorGraphPointSerializer(serializers.Serializer):
     """One bucket from a saved or preview monitor graph."""
 

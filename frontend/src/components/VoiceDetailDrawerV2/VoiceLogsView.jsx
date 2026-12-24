@@ -200,7 +200,7 @@ const LogAttributes = ({ attributes, body }) => {
         >
           <Iconify
             icon="solar:magnifier-linear"
-            width={12}
+            width={11}
             color="text.disabled"
           />
           <Box
@@ -214,7 +214,7 @@ const LogAttributes = ({ attributes, body }) => {
               border: "none",
               outline: "none",
               bgcolor: "transparent",
-              fontSize: 12,
+              fontSize: 11,
               color: "text.primary",
               fontFamily: "inherit",
               py: 0,
@@ -225,7 +225,7 @@ const LogAttributes = ({ attributes, body }) => {
           {query && (
             <Iconify
               icon="solar:close-linear"
-              width={12}
+              width={11}
               onClick={handleClearQuery}
               sx={{
                 cursor: "pointer",
@@ -245,7 +245,7 @@ const LogAttributes = ({ attributes, body }) => {
         <Box sx={{ mb: hasAttrs ? 1 : 0 }}>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.secondary",
               textTransform: "none",
@@ -257,7 +257,7 @@ const LogAttributes = ({ attributes, body }) => {
           </Typography>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.primary",
               fontFamily: "monospace",
               whiteSpace: "pre-wrap",
@@ -318,7 +318,7 @@ const LogLine = ({ row, expanded, onToggle, onCategoryClick }) => {
       >
         <Iconify
           icon="solar:alt-arrow-right-linear"
-          width={12}
+          width={11}
           sx={{
             color: "text.disabled",
             flexShrink: 0,
@@ -331,11 +331,11 @@ const LogLine = ({ row, expanded, onToggle, onCategoryClick }) => {
         {/* Full timestamp — monospace, fixed-width so everything aligns */}
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontFamily: "monospace",
             color: "text.disabled",
             flexShrink: 0,
-            lineHeight: "16px",
+            lineHeight: "14px",
             letterSpacing: "-0.01em",
           }}
         >
@@ -345,7 +345,7 @@ const LogLine = ({ row, expanded, onToggle, onCategoryClick }) => {
         {/* Level label */}
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: s.color,
             fontFamily: "monospace",
@@ -353,7 +353,7 @@ const LogLine = ({ row, expanded, onToggle, onCategoryClick }) => {
             letterSpacing: 0,
             flexShrink: 0,
             minWidth: 36,
-            lineHeight: "16px",
+            lineHeight: "14px",
           }}
         >
           {s.label}
@@ -378,10 +378,10 @@ const LogLine = ({ row, expanded, onToggle, onCategoryClick }) => {
           sx={{
             flex: 1,
             minWidth: 0,
-            fontSize: 12,
+            fontSize: 11,
             fontFamily: "monospace",
             color: "text.primary",
-            lineHeight: "16px",
+            lineHeight: "14px",
             whiteSpace: "nowrap",
             overflow: "hidden",
             textOverflow: "ellipsis",
@@ -623,7 +623,7 @@ const VoiceLogsView = ({ callLogId, vapiId, module, callLogs }) => {
           >
             <Iconify
               icon="solar:magnifier-linear"
-              width={14}
+              width={13}
               color="text.disabled"
             />
             <Box
@@ -636,7 +636,7 @@ const VoiceLogsView = ({ callLogId, vapiId, module, callLogs }) => {
                 border: "none",
                 outline: "none",
                 bgcolor: "transparent",
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.primary",
                 fontFamily: "inherit",
                 py: 0.25,
@@ -646,7 +646,7 @@ const VoiceLogsView = ({ callLogId, vapiId, module, callLogs }) => {
             {search && (
               <Iconify
                 icon="solar:close-linear"
-                width={12}
+                width={11}
                 onClick={() => setSearch("")}
                 sx={{
                   cursor: "pointer",
@@ -702,7 +702,7 @@ const VoiceLogsView = ({ callLogId, vapiId, module, callLogs }) => {
           <Box sx={{ flex: 1 }} />
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.disabled",
               fontFamily: "monospace",
             }}
@@ -745,10 +745,10 @@ const VoiceLogsView = ({ callLogId, vapiId, module, callLogs }) => {
             }}
           >
             <CircularProgress size={18} thickness={5} />
-            <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+            <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
               Collecting logs from provider
             </Typography>
-            <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+            <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
               This usually takes a few seconds
             </Typography>
           </Box>
@@ -792,13 +792,13 @@ const VoiceLogsView = ({ callLogId, vapiId, module, callLogs }) => {
           >
             <Iconify
               icon="solar:file-search-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.disabled" }}
             />
-            <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+            <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
               No logs match the filters
             </Typography>
-            <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+            <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
               Try clearing level / category / search above
             </Typography>
           </Box>

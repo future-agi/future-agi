@@ -236,6 +236,11 @@ COPY: Mapping[str, str] = {
     "design_unfinished": (
         "The design ran out of time. Continue it from where it stopped."
     ),
+    "service_schema_change_refused": (
+        "This environment's service tried to change the database schema, "
+        "which isn't allowed while it runs. Move the schema change into "
+        "the environment's setup."
+    ),
     EGRESS_BLOCKED: egress_blocked_message(),
     "cua_endpoint_unreachable": (
         "We couldn't get a reply from your CUA endpoint. Check that it's "
@@ -424,7 +429,12 @@ _PLATFORM_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
     "tool_not_bound": (Attribution.USER_ACTIONABLE, "tool_not_bound"),
     "design_waiting": (Attribution.USER_ACTIONABLE, "design_waiting"),
     "design_unfinished": (Attribution.USER_ACTIONABLE, "design_unfinished"),
+    "service_schema_change_refused": (
+        Attribution.USER_ACTIONABLE,
+        "service_schema_change_refused",
+    ),
     "dependency_not_ready_in_time": (Attribution.PLATFORM_INTERNAL, "internal_error"),
+    "capability_lost": (Attribution.PLATFORM_INTERNAL, "internal_error"),
 }
 
 # Guest v1 cause fallback when no v2 reason.code is present (Precedence 4).
@@ -457,6 +467,10 @@ _GUEST_V1_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
     "tool_not_bound": (Attribution.USER_ACTIONABLE, "tool_not_bound"),
     "design_waiting": (Attribution.USER_ACTIONABLE, "design_waiting"),
     "design_unfinished": (Attribution.USER_ACTIONABLE, "design_unfinished"),
+    "service_schema_change_refused": (
+        Attribution.USER_ACTIONABLE,
+        "service_schema_change_refused",
+    ),
     "cua_endpoint_unreachable": (
         Attribution.USER_ACTIONABLE,
         "cua_endpoint_unreachable",
@@ -482,6 +496,7 @@ _GUEST_V1_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
         "surface_mismatch",
     ),
     "dependency_not_ready_in_time": (Attribution.PLATFORM_INTERNAL, "internal_error"),
+    "capability_lost": (Attribution.PLATFORM_INTERNAL, "internal_error"),
 }
 
 
@@ -490,6 +505,7 @@ _GUEST_V1_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
 AUTHORING_VALIDATION_FAILED = "authoring_runtime_validation_failed"
 _PROVIDER_CONFIG_CODES: Mapping[str, str] = {
     "provider_import_public_capability_ambiguous": "entrypoint_ambiguous",
+    "provider_import_public_capability_invalid": "entrypoint_ambiguous",
     "provider_tool_implementation_missing": "tool_not_bound",
 }
 _CAPABILITY_CANDIDATES_RE = re.compile(r"found \[([^\]]*)\]")
@@ -1057,6 +1073,9 @@ def provider_config_failure(
         if public_code == "entrypoint_ambiguous" and found:
             names = (name.strip().strip("'\"") for name in found.group(1).split(","))
             fields["options"] = [name for name in names if name]
+            # No HTTP capability at all: no public code fits, so it stays internal.
+            if not fields["options"]:
+                return None
         return public_code, validate_public_fields(fields)
     if any(
         _PROVIDER_REQUEST_RE.search(line) and _REJECTED_STATUS_RE.search(line)
@@ -1509,13 +1528,39 @@ def _harness_failure_dict(failure: Mapping[str, Any] | None) -> Mapping[str, Any
     return raw_hf if isinstance(raw_hf, Mapping) else {}
 
 
+_BUNDLE_AUTHOR_ERROR_RE = re.compile(r"^BundleAuthorError:")
+
+
+def _is_bundle_author_error(harness_failure: Mapping[str, Any]) -> bool:
+    """Return True when ``harness_failure`` reports an ALK ``BundleAuthorError``
+    as its own exception prefix with no running process recorded (never matching
+    customer stdout/suffixes; billing remains D3-safe because ``evidence_source``
+    stays ``guest`` and ``charge_waived`` stays ``False``)."""
+    if harness_failure.get("process") is not None:
+        return False
+    for field in ("message", "detail"):
+        raw = str(harness_failure.get(field) or "")
+        if not raw:
+            continue
+        cleaned, _ = _strip_agent_suffixes(raw)
+        cleaned = cleaned.split(_UNTRUSTED_RESPONSE, 1)[0].lstrip()
+        if _BUNDLE_AUTHOR_ERROR_RE.match(cleaned):
+            return True
+    return False
+
+
 def agent_domain_failure(failure: Mapping[str, Any] | None) -> bool:
     """Return True when ``details.harness_failure`` explicitly reports
-    ``domain == "agent"``. Never reads top-level ``failure.domain`` (which
-    platform steps use for e.g. ``agent_reading_crashed``) and never trusts
-    ``domain == "harness"``."""
+    ``domain == "agent"`` for an agent-runtime failure (excluding ALK's own
+    ``BundleAuthorError`` authoring errors). Never reads top-level
+    ``failure.domain`` (which platform steps use for e.g.
+    ``agent_reading_crashed``) and never trusts ``domain == "harness"``."""
     harness_failure = _harness_failure_dict(failure)
-    return str(harness_failure.get("domain") or "").strip() == "agent"
+    if str(harness_failure.get("domain") or "").strip() != "agent":
+        return False
+    if _is_bundle_author_error(harness_failure):
+        return False
+    return True
 
 
 # Environment-domain codes that only ever attribute to USER_ACTIONABLE (always
@@ -1961,7 +2006,7 @@ def render_code_sentence(
         options = safe_fields.get("options")
         if options:
             return COPY[code].format(options=", ".join(options))
-        return "We found more than one way to start your agent."
+        return "We couldn't tell which way to start your agent."
     if code == "tool_not_bound":
         tools = safe_fields.get("tools")
         shape = _expected_shape_for(

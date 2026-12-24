@@ -87,7 +87,7 @@ const ACCOUNTS = "/agentcc/mcp/connect/";
 const DELETE = `/agentcc/connectors/apps/${SLATE}/add/`;
 const START = `/agentcc/mcp/connect/${SLATE}/start/`;
 const LOST =
-  "We sent the removal but didn't get a reply. We don't know whether the setup was removed or whether agents still have access.";
+  "We sent the removal but didn't get a reply, so the setup and agents' access may still be in place.";
 const ABSENT =
   "This setup is no longer listed. We couldn't confirm the removal or gateway update.";
 const NO_STATUS = "We couldn't check the previous removal status.";

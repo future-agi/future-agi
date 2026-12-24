@@ -181,7 +181,7 @@ const CreateEditOptimizationForm = ({ onClose, defaultValues, onSuccess }) => {
             startAdornment: optimizerValue && (
               <InputAdornment position="start">
                 <SvgColor
-                  sx={{ color: "primary.main", width: 20, height: 20 }}
+                  sx={{ color: "primary.main", width: 18, height: 18 }}
                   src={getSelectedOptimizerIcon(optimizerValue)}
                 />
               </InputAdornment>

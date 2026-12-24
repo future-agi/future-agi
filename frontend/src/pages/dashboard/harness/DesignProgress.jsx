@@ -94,7 +94,7 @@ export default function DesignProgress({ job, conversation, stage, failure }) {
               <Iconify
                 icon={GLYPHS[state].icon}
                 color={GLYPHS[state].color}
-                width={16}
+                width={14}
               />
               <Typography
                 variant="body2"
@@ -133,7 +133,7 @@ export default function DesignProgress({ job, conversation, stage, failure }) {
                 continuing ? (
                   <CircularProgress size={14} color="inherit" />
                 ) : (
-                  <Iconify icon="solar:play-linear" width={16} />
+                  <Iconify icon="solar:play-linear" width={14} />
                 )
               }
             >

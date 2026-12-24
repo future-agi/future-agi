@@ -40,8 +40,8 @@ func orgOwnProviders(org string) map[string]*tenant.ProviderConfig {
 // Exercise the real org config path: an org's customer key runs the org's own
 // failover over the org's own providers, and breaker state must survive the
 // requests and a routing reload. The org's providers fail with a 5xx, which
-// the org's breaker counts; a key rejected by its provider is answered, not
-// routed around (TestOrgFailoverRejectedOwnKeyIsAnswered).
+// the org's breaker counts; a rejected key moves the request to the org's next
+// provider (TestOrgFailoverMovesPastARejectedOwnKey).
 func TestOrgConfiguredFailoverKeepsBreakers(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		for _, globalEnabled := range []bool{false, true} {
@@ -216,24 +216,44 @@ func TestOrgFailoverAllRefusedOverHTTP(t *testing.T) {
 	}
 }
 
-// A provider that rejects a customer's own key (401) is answered with that
-// provider's error on every request: it is not routed around, and neither the
-// org's breaker nor the operator's providers come into it.
-func TestOrgFailoverRejectedOwnKeyIsAnswered(t *testing.T) {
-	srv, gateway, keyed := orgBreakerGatewayWithConfig(t, http.StatusUnauthorized, func(cfg *config.Config) {
-		cfg.Providers["backup"] = cfg.Providers["primary"]
-	}, "synthetic-org-a-key", "synthetic-org-a-backup-key")
-	orgCfg := *srv.handlers.tenantStore.Get("org-a")
-	orgCfg.Providers = orgOwnProviders("org-a")
-	orgCfg.Routing = orgFailoverConfig(false, true)
-	srv.handlers.tenantStore.Set("org-a", &orgCfg)
-	for i := 0; i < 6; i++ {
-		status, body := adaptiveHTTP(t, gateway, "adaptive-sample", "synthetic-org-a-probe", false)
-		if status != http.StatusBadGateway || !strings.Contains(body, "rejected the API key") {
-			t.Fatalf("request %d: status=%d body=%s, want 502 with the provider's rejected-key error", i, status, body)
+// A provider that rejects the org's key (401) moves the request to the org's
+// next provider. When that one rejects its key too, the caller gets the
+// provider's error: neither the org's breaker nor the operator's providers
+// come into it.
+func TestOrgFailoverMovesPastARejectedOwnKey(t *testing.T) {
+	for _, backupWorks := range []bool{false, true} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("backup works=%t/stream=%t", backupWorks, stream), func(t *testing.T) {
+				rejected := []string{"synthetic-org-a-key"}
+				if !backupWorks {
+					rejected = append(rejected, "synthetic-org-a-backup-key")
+				}
+				srv, gateway, keyed := orgBreakerGatewayWithConfig(t, http.StatusUnauthorized, func(cfg *config.Config) {
+					cfg.Providers["backup"] = cfg.Providers["primary"]
+				}, rejected...)
+				orgCfg := *srv.handlers.tenantStore.Get("org-a")
+				orgCfg.Providers = orgOwnProviders("org-a")
+				orgCfg.Routing = orgFailoverConfig(false, true)
+				srv.handlers.tenantStore.Set("org-a", &orgCfg)
+				wantStatus, wantBody := http.StatusBadGateway, "rejected the API key"
+				if backupWorks {
+					wantStatus, wantBody = http.StatusOK, "synthetic response"
+				}
+				for i := 0; i < 6; i++ {
+					status, body := adaptiveHTTP(t, gateway, "adaptive-sample", "synthetic-org-a-probe", stream)
+					if status != wantStatus || !strings.Contains(body, wantBody) {
+						t.Fatalf("request %d: status=%d body=%s, want %d with %q", i, status, body, wantStatus, wantBody)
+					}
+				}
+				// Round robin starts half of the requests at each provider: all
+				// six reach the backup only when the first one's 401 moves them.
+				if got := keyed.count("synthetic-org-a-backup-key"); got != 6 {
+					t.Errorf("the org's backup got %d calls, want 6", got)
+				}
+				if got := keyed.count("synthetic-operator-key"); got != 0 {
+					t.Errorf("a rejected customer key reached the operator's providers: %d calls, want 0", got)
+				}
+			})
 		}
-	}
-	if got := keyed.count("synthetic-operator-key"); got != 0 {
-		t.Fatalf("a rejected customer key reached the operator's providers: %d calls, want 0", got)
 	}
 }

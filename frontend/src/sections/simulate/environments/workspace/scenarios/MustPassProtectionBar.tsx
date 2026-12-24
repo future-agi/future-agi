@@ -126,7 +126,7 @@ export default function MustPassProtectionBar({
                     ? "solar:shield-check-bold"
                     : "solar:shield-check-linear"
                 }
-                width={15}
+                width={14}
                 sx={{
                   color: mustPassFilterActive
                     ? "primary.main"

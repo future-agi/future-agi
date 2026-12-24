@@ -176,6 +176,10 @@ class TopicSetupPreviewV2Serializer(TopicSetupPreviewSerializer):
     daily = TopicDailyCountSerializer(many=True)
     first_finding = TopicFirstFindingSerializer(allow_null=True)
     estimate = TopicEstimateV2Serializer()
+    # On a failed preview only, why as a code: "no_model" when the models
+    # refuse this install, "no_values" when no unit read holds the
+    # attribute a grouping splits by: trying again won't help either.
+    error_code = serializers.CharField(required=False, allow_blank=True)
 
 
 class TopicSetupPreviewV2ResponseSerializer(serializers.Serializer):
@@ -242,17 +246,46 @@ class TopicLensFromSerializer(serializers.Serializer):
         }
 
 
+def lens_attribute(attrs) -> str:
+    """The attribute a grouping is split by, checked: one Split by can split
+    whose values are read back, on a grouping that finds its own groups (a
+    list grouping sorts by its labels instead). "" for none."""
+    from tracer.services.topics import lens_attribute as attribute_lens
+
+    key = (attrs.get("attribute") or "").strip()
+    if not key:
+        return ""
+    if not attribute_lens.readable(key):
+        raise serializers.ValidationError(
+            {"attribute": "This attribute can't split a grouping."}
+        )
+    if (attrs.get("mode") or "auto") != "auto":
+        raise serializers.ValidationError(
+            {"attribute": "A grouping by your list isn't split by an attribute."}
+        )
+    return key
+
+
+# The attribute key a grouping is split by (New grouping's attribute picks).
+def _attribute_field():
+    return serializers.CharField(max_length=255, required=False, allow_blank=True)
+
+
 class TopicLensCreateV2RequestSerializer(TopicLensCreateRequestSerializer):
     def get_fields(self):
         # "from" is a Python keyword, so it can't be declared on the class.
         fields = super().get_fields()
         fields["from"] = TopicLensFromSerializer(required=False, allow_null=True)
+        fields["attribute"] = _attribute_field()
         return fields
 
     def validate(self, attrs):
         result = super().validate(attrs)
         if attrs.get("from"):
             result["from"] = attrs["from"]
+        attribute = lens_attribute(attrs)
+        if attribute:
+            result["attribute"] = attribute
         return result
 
 
@@ -273,15 +306,22 @@ class TopicLensGroupsPreviewRequestSerializer(serializers.Serializer):
         default=SETUP_SAMPLE_SIZE,
     )
 
+    def get_fields(self):
+        fields = super().get_fields()
+        fields["attribute"] = _attribute_field()
+        return fields
+
     def validate(self, attrs):
         name = attrs["name"].strip()
         if not name:
             raise serializers.ValidationError({"name": "Name the grouping."})
+        attribute = lens_attribute(attrs)
         return {
             "project_id": attrs["project_id"],
             "name": name,
             "sample_size": attrs["sample_size"],
             **custom_lens_answers(attrs),
+            **({"attribute": attribute} if attribute else {}),
         }
 
 

@@ -248,6 +248,8 @@ class TestRetryAfterAFailedReading:
             user, workspace, django_capture_on_commit_callbacks, can_retry=True
         )
         assert retryable(job)
+        job.current_attempt_number = 1
+        job.save(update_fields=["current_attempt_number"])
 
         with patch(AUTHORING), patch(START) as start, patch(SCHEDULE) as schedule:
             retried, point = retry_failed_build(job, user=user, base_url=BASE_URL)
@@ -263,6 +265,7 @@ class TestRetryAfterAFailedReading:
         assert (job.failure, job.terminal_at) == (None, None)
         assert stored_review(job)["status"] == READING
         assert retried.state == HostedHarnessJob.State.RECEIVED
+        assert job.credentials_revoked_through == 1
 
     def test_a_reading_stuck_past_its_deadline_can_be_tried_again(
         self, user, workspace, django_capture_on_commit_callbacks
@@ -609,12 +612,18 @@ def _counted(cut):
     return f"{len(cut)}\n{base64.encodebytes(cut).decode()}"
 
 
+def _strip_system_path(command: str) -> str:
+    if command.startswith("PATH="):
+        return command.partition("; ")[2]
+    return command
+
+
 def _head_read(command, download):
     """Answers the capped read (``test -f <path> || ...; head -c <n> <path>``) from
     ``download``, as the sandbox's shell would: the byte count of the file's first
     bytes, then those bytes in base64, or exit 1 with the probe's absence line for a
     missing file. Any other failure raises."""
-    words = shlex.split(command)
+    words = shlex.split(_strip_system_path(command))
     path, limit = words[2], int(words[words.index("head") + 2])
     try:
         body = download(path)
@@ -1384,9 +1393,10 @@ class _SeedProcess(_Process):
     def exec(self, command, **kwargs):
         if " head -c " in command:
             return _head_read(command, self.fs.download_file)
-        if not command.startswith("test -f "):
+        body_cmd = _strip_system_path(command)
+        if not body_cmd.startswith("test -f "):
             return super().exec(command, **kwargs)
-        if self.fs.exists(shlex.split(command)[2]):
+        if self.fs.exists(shlex.split(body_cmd)[2]):
             return SimpleNamespace(exit_code=0, result="")
         return SimpleNamespace(exit_code=1, result="futureagi-path-absent\n")
 
@@ -3426,7 +3436,7 @@ def test_an_existence_probe_reads_no_file_and_never_takes_unknown_for_absent(
 
     assert _sandbox_has_file(sandbox, path, 5) is expected
     [(command, timeout)] = sandbox.commands
-    assert shlex.split(command)[:3] == ["test", "-f", path]
+    assert shlex.split(_strip_system_path(command))[:3] == ["test", "-f", path]
     assert timeout == 5
 
 
@@ -3543,13 +3553,14 @@ def test_a_receipt_is_read_capped_with_head_on_every_provider(answer, expected):
 
     assert _seed_receipt_read(sandbox, 5) == expected
     [(command, timeout)] = sandbox.commands
-    words = shlex.split(command)
+    words = shlex.split(_strip_system_path(command))
     assert words[:3] == ["test", "-f", SEED_RESULT]
     assert words[words.index("head") :][:4] == ["head", "-c", "4097", SEED_RESULT]
     # The same cut is counted in the sandbox, and the count printed first, then the
     # cut in base64.
     assert f'head -c 4097 {SEED_RESULT} >"$t" 2>/dev/null; s=$?;' in command
-    assert 'wc -c <"$t"; base64 <"$t"; b=$?;' in command
+    assert 'n=$(wc -c <"$t") || { rm -f "$t"; exit 2; };' in command
+    assert 'if [ "$n" -le 4096 ]; then base64 <"$t"; b=$?; fi;' in command
     assert timeout == 5
 
 
@@ -3661,7 +3672,9 @@ def test_a_lookup_that_fails_for_another_reason_is_not_taken_for_absence(
     ls = tools / "ls"
     ls.write_text(f'#!/bin/sh\necho "ls: cannot access $3: {error}" >&2\nexit 2\n')
     ls.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    path_with_tools = f"{tools}{os.pathsep}{os.environ['PATH']}"
+    monkeypatch.setenv("PATH", path_with_tools)
+    monkeypatch.setattr(f"{GUEST_FILES}._SYSTEM_PATH", f"PATH={path_with_tools}")
 
     assert _sandbox_has_file(_Shell(), str(path), 5) is None
     assert _seed_receipt_read(_Shell(), 5) == (None, None)
@@ -3677,6 +3690,7 @@ def test_a_sandbox_without_base64_reads_the_receipt_as_not_known(tmp_path, monke
     for name in ("sh", "dirname", "ls", "mktemp", "head", "wc", "rm"):
         (tools / name).symlink_to(shutil.which(name))
     monkeypatch.setenv("PATH", str(tools))
+    monkeypatch.setattr(f"{GUEST_FILES}._SYSTEM_PATH", f"PATH={tools}")
     sandbox = _Shell()
 
     assert _seed_receipt_read(sandbox, 5) == (None, None)
@@ -3758,8 +3772,12 @@ def test_a_receipt_read_never_takes_more_than_the_cap_and_one_byte(
     [output] = sandbox.printed
     count, _newline, encoded = output.partition(b"\n")
     cut = base64.b64decode(b"".join(encoded.split()), validate=True)
-    assert int(count) == len(cut) == min(len(body), 4097)
-    assert cut == body[:4097]
+    if len(body) > 4096:
+        assert int(count) == 4097
+        assert cut == b""
+    else:
+        assert int(count) == len(cut) == len(body)
+        assert cut == body
 
 
 class _E2BShell:
@@ -3827,9 +3845,12 @@ def test_a_receipt_past_the_cap_is_told_by_the_sandbox_count_on_e2b(
     [returned] = sandbox.returned
     count, _newline, encoded = returned.partition("\n")
     assert int(count) == min(len(body), 4097)
-    # What came back through E2B's line handling decodes to the sandbox's cut, byte
-    # for byte.
-    assert base64.b64decode("".join(encoded.split()), validate=True) == body[:4097]
+    if len(body) > 4096:
+        assert encoded.strip() == ""
+    else:
+        # What came back through E2B's line handling decodes to the sandbox's cut,
+        # byte for byte.
+        assert base64.b64decode("".join(encoded.split()), validate=True) == body
 
 
 @pytest.mark.parametrize(
@@ -3909,6 +3930,8 @@ class TestRetryACanceledBuild:
     ):
         job = _canceled(user, workspace, review=APPROVED)
         stopped_at = job.terminal_at
+        job.current_attempt_number = 1
+        job.save(update_fields=["current_attempt_number"])
 
         with (
             patch(AUTHORING),
@@ -3925,6 +3948,7 @@ class TestRetryACanceledBuild:
             USER_CANCELED,
         )
         assert job.terminal_at == stopped_at
+        assert job.credentials_revoked_through == 1
         assert job.cancel_requested_at is not None
         assert retryable(job)
 
@@ -4039,6 +4063,8 @@ class TestRetryAnUnapprovedDesign:
         review,
     ):
         job = _failed_build(user, workspace, review)
+        job.current_attempt_number = 1
+        job.save(update_fields=["current_attempt_number"])
 
         with patch(AUTHORING), patch(START) as start:
             response = _retry(client, workspace, job)
@@ -4048,6 +4074,7 @@ class TestRetryAnUnapprovedDesign:
         start.assert_called_once()
         job.refresh_from_db()
         assert job.state == HostedHarnessJob.State.QUEUED
+        assert job.credentials_revoked_through == 1
 
     @pytest.mark.parametrize("stopped", ["canceled", "failed"])
     @pytest.mark.parametrize(

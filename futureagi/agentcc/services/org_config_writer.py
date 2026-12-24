@@ -314,6 +314,9 @@ def write_config_version_with(
         config.mcp = _enforced_mcp(active, config)
         _revoke_server_clients_left_behind(org, config.mcp, active)
         _enforce_tools(active, config)
+        config_push.refuse_new_routing_secrets(
+            config.routing, _stored_section(active, "routing")
+        )
         _encrypt_secrets(active, config)
 
         routing_warnings = check_routing_keys(active, config)
@@ -583,7 +586,7 @@ def _copy_of(active: AgentccOrgConfig | None, org: Organization) -> AgentccOrgCo
         config = AgentccOrgConfig(
             organization=org, managed_models=initial_managed_models(org)
         )
-        config.disable_auto_workspace_assignment = True  # type: ignore[attr-defined]
+        config.disable_auto_workspace_assignment = True
         return config
     sections = {
         section: copy.deepcopy(getattr(active, section)) for section in CONFIG_SECTIONS
@@ -592,7 +595,7 @@ def _copy_of(active: AgentccOrgConfig | None, org: Organization) -> AgentccOrgCo
         sections["cost_tracking"]
     )
     config = AgentccOrgConfig(organization=org, **sections)
-    config.disable_auto_workspace_assignment = True  # type: ignore[attr-defined]
+    config.disable_auto_workspace_assignment = True
     return config
 
 

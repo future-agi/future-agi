@@ -12,7 +12,7 @@ export const useAnnotationsColumnDefs = () => {
         flex: 1,
         headerStyle: {
           fontWeight: "600",
-          fontSize: "16px",
+          fontSize: "14px",
           color: "text.disabled",
         },
       },
@@ -22,7 +22,7 @@ export const useAnnotationsColumnDefs = () => {
         flex: 1,
         headerStyle: {
           fontWeight: "600",
-          fontSize: "16px",
+          fontSize: "14px",
           color: "text.disabled",
         },
         cellRenderer: AnnotationValueCellRenderer,
@@ -33,7 +33,7 @@ export const useAnnotationsColumnDefs = () => {
         flex: 1,
         headerStyle: {
           fontWeight: "600",
-          fontSize: "16px",
+          fontSize: "14px",
           color: "var(--text-secondary)",
         },
         cellRenderer: (params) => (
@@ -47,8 +47,8 @@ export const useAnnotationsColumnDefs = () => {
               <Iconify
                 icon="solar:user-circle-linear"
                 color="text.disabled"
-                width={16}
-                height={16}
+                width={14}
+                height={14}
               />
             </Box>
             <Box

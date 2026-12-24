@@ -317,6 +317,9 @@ def test_a_shared_trace_whose_link_organization_is_unknown_serves_no_url(
         "tracer.services.clickhouse.v2.get_reader", lambda: nullcontext(reader)
     )
     monkeypatch.setattr(CHSpanReader, "to_django_dict", staticmethod(lambda s: s))
+    monkeypatch.setattr(
+        "tracer.utils.shared_trace_projection._policy_mode", lambda _pid: None
+    )
     link = SimpleNamespace(
         id=uuid.uuid4(),
         resource_type="trace",
@@ -369,6 +372,9 @@ def test_a_shared_issue_trace_whose_link_organization_is_unknown_serves_no_url(
     monkeypatch.setattr(
         "tracer.services.clickhouse.v2.query_service.V2AnalyticsQueryService",
         lambda: None,
+    )
+    monkeypatch.setattr(
+        "tracer.utils.shared_trace_projection._policy_mode", lambda _pid: None
     )
     link = SimpleNamespace(organization=None, workspace=None, created_by=None)
 

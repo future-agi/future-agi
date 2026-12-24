@@ -343,7 +343,7 @@ const FilterChips = ({
             },
           }}
         >
-          <Iconify icon="solar:add-linear" width={14} />
+          <Iconify icon="solar:add-linear" width={13} />
         </Box>
       </Box>
 
@@ -371,18 +371,24 @@ const FilterChips = ({
           Clear
         </Button>
         {onSave && (
-          <Button
-            size="small"
-            onClick={onSave}
-            sx={{
-              color: "primary.dark",
-              minWidth: "auto",
-              p: 0,
-              "&:hover": { bgcolor: "transparent" },
-            }}
+          <Tooltip
+            title="Keep these filters for this project next time"
+            describeChild
+            arrow
           >
-            Save
-          </Button>
+            <Button
+              size="small"
+              onClick={onSave}
+              sx={{
+                color: "primary.dark",
+                minWidth: "auto",
+                p: 0,
+                "&:hover": { bgcolor: "transparent" },
+              }}
+            >
+              Save
+            </Button>
+          </Tooltip>
         )}
       </Box>
     </Box>

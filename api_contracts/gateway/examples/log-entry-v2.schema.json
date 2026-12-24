@@ -407,6 +407,7 @@
             "content_filter",
             "network",
             "skipped_insufficient_credits",
+            "skipped_budget",
             "retry_budget",
             "attempt_budget",
             "deadline",

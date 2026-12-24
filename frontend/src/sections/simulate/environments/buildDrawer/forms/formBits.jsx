@@ -102,7 +102,7 @@ export function HintLine({ text, hint }) {
         <CustomTooltip show title={hint} arrow size="small">
           <Iconify
             icon="solar:info-circle-linear"
-            width={14}
+            width={13}
             aria-label={hint}
             sx={{ color: "text.disabled", cursor: "help", flexShrink: 0 }}
           />
@@ -243,7 +243,7 @@ export function ChipToggle({
       {icon && (
         <Iconify
           icon={icon}
-          width={14}
+          width={13}
           sx={{ color: on ? "text.primary" : "text.secondary" }}
         />
       )}
@@ -293,8 +293,8 @@ export function SegmentedToggle({ value, onChange, options, label }) {
               px: 1.25,
               gap: 0.75,
               borderRadius: "4px",
-              fontSize: 12,
-              lineHeight: "24px",
+              fontSize: 11,
+              lineHeight: "22px",
               fontWeight: 500,
               color: on ? "text.primary" : "text.secondary",
               bgcolor: on ? "background.paper" : "transparent",
@@ -406,7 +406,7 @@ export function WhereOption({
     >
       <Iconify
         icon={icon}
-        width={16}
+        width={14}
         sx={{ color: "text.secondary", mt: 0.25, flexShrink: 0 }}
       />
       <Box flex={1} minWidth={0}>
@@ -423,7 +423,7 @@ export function WhereOption({
       ) : (
         <Iconify
           icon={on ? "solar:check-circle-bold" : "solar:circle-linear"}
-          width={16}
+          width={14}
           sx={{ color: on ? "text.primary" : "text.disabled", flexShrink: 0 }}
         />
       )}
@@ -860,7 +860,7 @@ export function PreflightRow({
             icon={
               ready ? "solar:check-circle-bold" : "solar:danger-triangle-bold"
             }
-            width={16}
+            width={14}
             sx={{
               color: toneOf(ready, missingOnly || unreachedOnly),
               flexShrink: 0,
@@ -881,7 +881,7 @@ export function PreflightRow({
           <Button variant="outlined"
             size="small"
             onClick={onRun}
-            startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+            startIcon={<Iconify icon="solar:refresh-linear" width={13} />}
             sx={{ ...BTN_SX, color: "text.secondary", flexShrink: 0 }}
           >
             Re-run
@@ -903,7 +903,7 @@ export function PreflightRow({
           ) : (
             <Iconify
               icon="solar:shield-check-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.secondary", flexShrink: 0 }}
             />
           )}
@@ -1107,7 +1107,7 @@ export function UiOnlyNotice({ text = UI_ONLY_NOTICE }) {
     >
       <Iconify
         icon="solar:info-circle-linear"
-        width={16}
+        width={14}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
       <Typography sx={{ ...T12, color: "text.secondary" }}>{text}</Typography>
@@ -1440,7 +1440,7 @@ export function FormCard({
                     )
                 : build.commitBuild
             }
-            startIcon={<Iconify icon="solar:link-circle-linear" width={14} />}
+            startIcon={<Iconify icon="solar:link-circle-linear" width={13} />}
             sx={{ ...BTN_SX, flexShrink: 0 }}
           >
             {sampleConnect

@@ -305,10 +305,10 @@ func TestBufferedEmitIngestionClaimedWritesClaimWithEvent(t *testing.T) {
 	if !reflect.DeepEqual(plain, claimed) {
 		t.Fatalf("claimed event %v, EmitIngestion %v", claimed, plain)
 	}
-	if mr.Exists(claim.KeyPrefix + billingEventID("trace-plain")) {
+	if mr.Exists(claim.key(goldenOrg, billingEventID("trace-plain"))) {
 		t.Fatal("the unclaimed event wrote a claim")
 	}
-	key := claim.KeyPrefix + billingEventID("trace-claimed")
+	key := claim.key(goldenOrg, billingEventID("trace-claimed"))
 	if !mr.Exists(key) || mr.TTL(key) != claim.TTL {
 		t.Fatalf("claim exists=%v ttl=%s, want ttl %s", mr.Exists(key), mr.TTL(key), claim.TTL)
 	}
@@ -414,7 +414,7 @@ func TestEmitStorageBatchClaimFirstOnlyOnce(t *testing.T) {
 	if !res[0].FirstBilled || res[1].FirstBilled || !res[2].FirstBilled {
 		t.Fatalf("same job: %+v", res)
 	}
-	key := claim.KeyPrefix + billingEventID("t1")
+	key := claim.key(goldenOrg, billingEventID("t1"))
 	if ttl := mr.TTL(key); ttl != claim.TTL {
 		t.Fatalf("claim key %s ttl %s, want %s", key, ttl, claim.TTL)
 	}
@@ -426,7 +426,7 @@ func TestEmitStorageBatchClaimFirstOnlyOnce(t *testing.T) {
 		t.Fatalf("a duplicate must not extend the claim: ttl %s", ttl)
 	}
 	// Another pod's claim, whatever its clock, is the same key.
-	if err := rdb.Set(context.Background(), claim.KeyPrefix+billingEventID("t3"), "1", time.Hour).Err(); err != nil {
+	if err := rdb.Set(context.Background(), claim.key(goldenOrg, billingEventID("t3")), "1", time.Hour).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if res := u.EmitStorageBatch(context.Background(), []StorageUsageRecord{rec("t3")}); res[0].FirstBilled {
@@ -561,11 +561,11 @@ func TestEmitIngestionClaimedFieldsMatchDev(t *testing.T) {
 		if !reflect.DeepEqual(got[0], dev) {
 			t.Fatalf("%s: claimed event %v, dev %v", mode, got[0], dev)
 		}
-		claimed := mr.Exists(claim.KeyPrefix + billingEventID("trace-y"))
+		claimed := mr.Exists(claim.key(goldenOrg, billingEventID("trace-y")))
 		if claimed != (mode == "storage") {
 			t.Fatalf("%s: claimed=%v", mode, claimed)
 		}
-		if claimed && mr.TTL(claim.KeyPrefix+billingEventID("trace-y")) != claim.TTL {
+		if claimed && mr.TTL(claim.key(goldenOrg, billingEventID("trace-y"))) != claim.TTL {
 			t.Fatalf("%s: dev-path claim has no TTL", mode)
 		}
 	}
@@ -652,7 +652,7 @@ func TestEmitIngestionClaimedDuplicateClaimNotCounted(t *testing.T) {
 		// Another pod's claim on a fresh org: nothing counted at all.
 		const otherOrg = "00000000-0000-4000-8000-0000000000b1"
 		setTracingMode(t, rdb, otherOrg, "storage")
-		if err := rdb.Set(context.Background(), claim.KeyPrefix+billingEventID("trace-other-pod"), "1", time.Hour).Err(); err != nil {
+		if err := rdb.Set(context.Background(), claim.key(otherOrg, billingEventID("trace-other-pod")), "1", time.Hour).Err(); err != nil {
 			t.Fatal(err)
 		}
 		u.EmitIngestionClaimed(otherOrg, 1, 3, 10_000, "trace-other-pod", claim)
@@ -706,7 +706,7 @@ func TestEmitIngestionClaimedRefusedWriteNotCounted(t *testing.T) {
 		setTracingMode(t, rdb, goldenOrg, "storage")
 		refuseUsageXAdds(t, rdb, mr)
 		u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-refused", claim)
-		if !mr.Exists(claim.KeyPrefix + billingEventID("trace-refused")) {
+		if !mr.Exists(claim.key(goldenOrg, billingEventID("trace-refused"))) {
 			t.Fatal("fixture: the claim must be set in the same transaction as the refused XADD")
 		}
 		if v, ok := ingestCounterNow(t, mr, goldenOrg); ok {
@@ -729,7 +729,7 @@ func TestEmitIngestionClaimedRefusedWriteNotCounted(t *testing.T) {
 		refuseUsageXAdds(t, rdb, mr)
 		u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-refused", claim)
 		u.Close()
-		if !mr.Exists(claim.KeyPrefix + billingEventID("trace-refused")) {
+		if !mr.Exists(claim.key(goldenOrg, billingEventID("trace-refused"))) {
 			t.Fatal("fixture: the claim must be set in the same transaction as the refused XADD")
 		}
 		if v, ok := ingestCounterNow(t, mr, goldenOrg); ok {
@@ -812,7 +812,7 @@ func TestBufferedUnclaimedCountsBesideDuplicateClaim(t *testing.T) {
 	u, rdb, mr, release := blockedBufferedEmitter(t, &logs)
 	claim := testClaim()
 	// Another pod already holds the claim.
-	if err := rdb.Set(context.Background(), claim.KeyPrefix+billingEventID("trace-dup"), "1", time.Hour).Err(); err != nil {
+	if err := rdb.Set(context.Background(), claim.key(goldenOrg, billingEventID("trace-dup")), "1", time.Hour).Err(); err != nil {
 		t.Fatal(err)
 	}
 	// The worker is inside its first entry, so both join that batch.
@@ -826,5 +826,37 @@ func TestBufferedUnclaimedCountsBesideDuplicateClaim(t *testing.T) {
 	}
 	if v, ok := ingestCounterNow(t, mr, goldenOrg); !ok || v != "2000" {
 		t.Fatalf("counter %q (exists %v), want 2000 from the unclaimed event only", v, ok)
+	}
+}
+
+// TestBilledClaimsIsolatedByOrg verifies that two organisations using the same
+// dedup key receive independent Redis claims and neither organisation's claim
+// marks the other's event as a duplicate.
+func TestBilledClaimsIsolatedByOrg(t *testing.T) {
+	u, _, mr := newTestEmitter(t)
+	const (
+		orgA = "00000000-0000-4000-8000-0000000000a1"
+		orgB = "00000000-0000-4000-8000-0000000000b2"
+	)
+	claim := testClaim()
+	sharedKey := "shared-trace-id"
+	res := u.EmitStorageBatch(context.Background(), []StorageUsageRecord{
+		{OrgID: orgA, DedupKey: sharedKey, AcceptedAt: goldenAt, Properties: goldenProps(BasisDedupedStorage, true), Claim: claim},
+		{OrgID: orgB, DedupKey: sharedKey, AcceptedAt: goldenAt, Properties: goldenProps(BasisDedupedStorage, true), Claim: claim},
+		{OrgID: orgA, DedupKey: sharedKey, AcceptedAt: goldenAt, Properties: goldenProps(BasisDedupedStorage, true), Claim: claim},
+	})
+	if len(res) != 3 || res[0].Err != nil || res[1].Err != nil || res[2].Err != nil {
+		t.Fatalf("unexpected errors: %+v", res)
+	}
+	if !res[0].FirstBilled || !res[1].FirstBilled || res[2].FirstBilled {
+		t.Fatalf("want orgA=first, orgB=first, orgA-dup=not-first; got %+v", res)
+	}
+	id := billingEventID(sharedKey)
+	keyA, keyB := claim.key(orgA, id), claim.key(orgB, id)
+	if keyA == keyB {
+		t.Fatalf("claim keys must differ by org: %q", keyA)
+	}
+	if !mr.Exists(keyA) || !mr.Exists(keyB) {
+		t.Fatalf("both org claims must exist: orgA=%v orgB=%v", mr.Exists(keyA), mr.Exists(keyB))
 	}
 }

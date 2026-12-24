@@ -19,6 +19,7 @@ from agentcc.urls_mcp_revisions import urlpatterns as mcp_revisions_urlpatterns
 from agentcc.urls_mcp_toolcalls import urlpatterns as mcp_toolcalls_urlpatterns
 from agentcc.urls_mcp_vendors import urlpatterns as mcp_vendors_urlpatterns
 from agentcc.urls_siem import urlpatterns as siem_urlpatterns
+from agentcc.views.agent_runs import AgentccAgentRunViewSet
 from agentcc.views.analytics import AgentccAnalyticsViewSet
 from agentcc.views.api_key import AgentccAPIKeyViewSet
 from agentcc.views.api_key_bulk import APIKeyBulkView
@@ -67,6 +68,7 @@ router.register(r"api-keys", AgentccAPIKeyViewSet, basename="agentcc-api-key")
 router.register(
     r"request-logs", AgentccRequestLogViewSet, basename="agentcc-request-log"
 )
+router.register(r"agent-runs", AgentccAgentRunViewSet, basename="agentcc-agent-run")
 router.register(r"analytics", AgentccAnalyticsViewSet, basename="agentcc-analytics")
 router.register(r"org-configs", AgentccOrgConfigViewSet, basename="agentcc-org-config")
 router.register(

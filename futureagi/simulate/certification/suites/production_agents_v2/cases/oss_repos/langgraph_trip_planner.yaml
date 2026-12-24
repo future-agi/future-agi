@@ -1,0 +1,22 @@
+case_key: langgraph_trip_planner
+name: LangGraph Trip Planner backend (parks on AMAP_API_KEY)
+tiers:
+- full
+source:
+  kind: github
+  repository: Kyle-liu888/langgraph-trip-planner
+  commit_sha: 04508887af99760be7b6ef759c7ca17021f61804
+  subfolder: backend
+agent:
+  connector: auto
+  credentials:
+  - openai-agentcc
+  env_preset: agentcc-openai
+  env:
+    LLM_PROVIDER: openai
+    LLM_MODEL: vertex_ai/gemini-3.7-flash
+authorization: futureagi
+expect:
+  outcome: parked
+  fields:
+  - AMAP_API_KEY

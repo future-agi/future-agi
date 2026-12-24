@@ -23,7 +23,7 @@ const monoInput = {
   "& input": {
     fontFamily:
       '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace',
-    fontSize: 13,
+    fontSize: 12,
   },
 };
 
@@ -175,7 +175,7 @@ export default function RunOptions({
               <InputAdornment position="start">
                 <Box
                   component="span"
-                  sx={{ fontFamily: "monospace", fontSize: 13 }}
+                  sx={{ fontFamily: "monospace", fontSize: 12 }}
                 >
                   {WORKSPACE_ROOT}/
                 </Box>

@@ -247,7 +247,7 @@ class _PublicEvalTaskView(_PublicQueryView):
             organization=project.organization,
             workspace=workspace,
             reads_every_workspace=reads_all,
-        )
+        ).defer("failed_spans", "evals_details", "filters")
 
     def _task(self, request, project, task_id):
         return self._tasks(request, project).filter(id=task_id).first()

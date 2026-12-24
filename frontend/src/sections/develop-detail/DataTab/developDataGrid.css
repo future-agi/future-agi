@@ -48,7 +48,7 @@
   background-color: color-mix(in srgb, var(--primary-main) 4%, transparent);
 }
 .versioned-grid.density-compact .ag-cell {
-  line-height: 20px;
+  line-height: 18px;
 }
 .versioned-grid .ag-header-cell[col-id="system:order"] .ag-header-cell-label {
   padding-left: 8px;

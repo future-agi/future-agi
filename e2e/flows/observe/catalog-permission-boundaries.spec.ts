@@ -30,6 +30,7 @@ const FOREIGN_WORKSPACE_REFUSAL = { status: false, type: 'permission_error', cod
   detail: FOREIGN_WORKSPACE, message: FOREIGN_WORKSPACE, error: FOREIGN_WORKSPACE, result: FOREIGN_WORKSPACE,
   details: { detail: [FOREIGN_WORKSPACE] } };
 const UI_READY = 60_000; // README: browser first-paint budget.
+const PAGE_LOAD = 2 * UI_READY; // Two app pages load at once here; CI needed 50 s for each.
 const API_CONCURRENCY = 3;
 const SEED_CONCURRENCY = 4;
 const CDC_POLL = { timeout: POLL.CDC_VISIBLE.timeout, intervals: [1000, 2000] };
@@ -277,8 +278,8 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
           probe.pg('SELECT name, organization_id, workspace_id FROM model_hub_dataset WHERE id = $1 AND NOT deleted', [s.datasetId]),
           probe.pg<{ id: string; name: string; data_type: string }>(
             'SELECT id, name, data_type FROM model_hub_column WHERE dataset_id = $1 AND NOT deleted ORDER BY name', [s.datasetId]),
-          probe.ch('SELECT id, project_id, org_id FROM spans FINAL WHERE trace_id IN ({a:String}, {b:String}) ORDER BY id',
-            { a: s.traces[0].traceId, b: s.traces[1].traceId }),
+          probe.ch('SELECT id, project_id, org_id FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id IN ({a:String}, {b:String}) ORDER BY id',
+            { p: s.projectId, a: s.traces[0].traceId, b: s.traces[1].traceId }),
           // observed_catalog/schema.sql: AggregatingMergeTree, NOT FINAL and not
           // physical counts. Full canonical identity includes fingerprint + bytes.
           probe.catalogCh<{ organization_id: string; workspace_id: string; project_id: string;
@@ -432,9 +433,10 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
     await page.evaluate(org => sessionStorage.setItem('workspaceOrgId', org), a1.organizationId);
 
     // UI_READY is one browser action's first-paint budget. An inspection chains several page
-    // loads and pickers per seed, so each family and the dataset page is its own step under
-    // that budget; the stage is bounded by the flow's test.setTimeout ceiling. (CI cut the
-    // single 60 s stage at exactly 60.0 s, at whichever action happened to be running.)
+    // loads and pickers per seed, so each page load has its own step under PAGE_LOAD, and each
+    // family and each dataset action its own under UI_READY; the stage is bounded by the flow's
+    // test.setTimeout ceiling. (CI cut the single 60 s stage at exactly 60.0 s, at whichever
+    // action happened to be running.)
     const inspectObserve = async (s: Seed, targetPage: Page) => {
       const observeFamilies = families(s).filter(f => f.kind !== 'dataset');
       // Inspect read-only eval and annotation pickers first, clearing via the
@@ -444,10 +446,11 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
         ...observeFamilies.filter(f => f.kind !== 'span'),
         ...observeFamilies.filter(f => f.kind === 'span'),
       ];
-      for (const [index, f] of orderedFamilies.entries()) await test.step(`${s.label}: ${f.kind} family`, async () => {
-        if (index === 0) {
-          await targetPage.goto(`/dashboard/observe/${s.projectId}/llm-tracing?tab=traces&selectedTab=spans`, { waitUntil: 'domcontentloaded' });
-        }
+      await test.step(`${s.label}: observe page`, async () => {
+        await targetPage.goto(`/dashboard/observe/${s.projectId}/llm-tracing?tab=traces&selectedTab=spans`, { waitUntil: 'domcontentloaded' });
+        await expect(targetPage.getByRole('button', { name: 'Filter', exact: true })).toBeVisible({ timeout: PAGE_LOAD });
+      }, { timeout: PAGE_LOAD });
+      for (const f of orderedFamilies) await test.step(`${s.label}: ${f.kind} family`, async () => {
         await targetPage.getByRole('button', { name: 'Filter', exact: true }).click();
         await targetPage.getByRole('button', { name: 'Property', exact: true }).first().click();
         await targetPage.getByPlaceholder('Search properties...').fill(f.search);
@@ -487,12 +490,12 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
     };
     const inspectDataset = async (s: Seed, targetPage: Page) => {
       // Three page-level actions (grid load, value picker, filtered grid), each under its own
-      // UI_READY: the single dataset-page step was cut at 60.0 s on CI at the values response.
+      // budget: the single dataset-page step was cut at 60.0 s on CI at the values response.
       const cells = targetPage.locator(`.ag-row [col-id="${s.columnId}"]`);
       await test.step(`${s.label}: dataset page grid`, async () => {
         await targetPage.goto(`/dashboard/develop/${s.datasetId}`, { waitUntil: 'domcontentloaded' });
-        await expect(cells).toHaveText(['catalog-west', 'catalog-east', 'catalog-west'], { timeout: UI_READY });
-      }, { timeout: UI_READY });
+        await expect(cells).toHaveText(['catalog-west', 'catalog-east', 'catalog-west'], { timeout: PAGE_LOAD });
+      }, { timeout: PAGE_LOAD });
       await test.step(`${s.label}: dataset value picker`, async () => {
         await targetPage.getByRole('button', { name: 'Filter', exact: true }).click();
         await targetPage.getByRole('button', { name: 'Property', exact: true }).first().click();

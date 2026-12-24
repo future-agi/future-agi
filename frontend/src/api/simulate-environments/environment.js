@@ -53,6 +53,7 @@ export const HARNESS_DETAIL_ENABLED = true;
 
 const REFETCH_MS = MIN_FALLBACK_POLL_MS;
 const REFETCH_ACTIVE_MS = MIN_FALLBACK_POLL_MS;
+const ENVIRONMENT_DETAIL_STALE_TIME_MS = 30_000;
 
 // A READY env is terminal, so without the conversation check a chat reply would
 // never poll in. Poll fast while the agent has a turn in flight; otherwise stop
@@ -217,6 +218,7 @@ export const useHarnessJob = (envId, { enabled } = {}) => {
   const isEnabled = Boolean(envId) && (enabled ?? true);
   const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
+    dedupeKey: ["harness-job", envId],
     matches: (event) => {
       if (
         event.resource !== ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
@@ -259,6 +261,7 @@ export const harnessEnvironmentQuery = (envId, { enabled = true } = {}) => ({
   queryKey: harnessEnvironmentKey(envId),
   queryFn: () => getHarnessEnvironment(envId),
   enabled: Boolean(envId) && enabled,
+  staleTime: ENVIRONMENT_DETAIL_STALE_TIME_MS,
   refetchOnWindowFocus: false,
   retry: (failureCount, error) => !isJobNotFound(error) && failureCount < 3,
 });
@@ -478,7 +481,7 @@ export const canRunHeader = (
 // Overlay only the keys `extra` actually defines onto `base`, so a real §6 field
 // (or a new structured field like amendments) wins while an absent one leaves the
 // job-poll value in place rather than blanking it with undefined.
-const overlayDefined = (base, extra) => {
+export const overlayDefined = (base, extra) => {
   const merged = { ...base };
   for (const [key, value] of Object.entries(extra)) {
     if (value !== undefined) merged[key] = value;

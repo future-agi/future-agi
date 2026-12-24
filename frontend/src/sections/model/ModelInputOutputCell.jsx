@@ -7,7 +7,7 @@ import TruncatedText from "src/components/truncate-string/TruncateString";
 
 const PerformanceTableCell = styled(TableCell)({
   padding: "8px",
-  fontSize: "12px",
+  fontSize: "11px",
 });
 
 const ModelInputOutputCell = ({ contentType, content, onImageClick }) => {
@@ -52,7 +52,7 @@ const ModelInputOutputCell = ({ contentType, content, onImageClick }) => {
           {content
             ?.filter((v) => v?.text?.length)
             ?.map(({ text }) => (
-              <Typography key={text} fontSize="12px">
+              <Typography key={text} fontSize="11px">
                 <TruncatedText>{text}</TruncatedText>
               </Typography>
             ))}

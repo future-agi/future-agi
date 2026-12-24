@@ -15,6 +15,23 @@ import pytest
 _GATEWAY_PATH = (
     Path(__file__).resolve().parents[1] / "services" / "hosted_harness_gateway.py"
 )
+_BUILD_OVERRIDES_PATH = (
+    Path(__file__).resolve().parents[1] / "services" / "harness_build_overrides.py"
+)
+
+
+def _load_native_pythons() -> tuple[str, ...]:
+    source = _BUILD_OVERRIDES_PATH.read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(_BUILD_OVERRIDES_PATH))
+    for node in tree.body:
+        if (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "NATIVE_PYTHONS"
+            and node.value is not None
+        ):
+            return tuple(ast.literal_eval(node.value))
+    raise AssertionError("NATIVE_PYTHONS not found in harness_build_overrides.py")
 
 
 class _HostedHarnessError(Exception):
@@ -48,6 +65,10 @@ def _load_egress_helpers(
         "_EGRESS_DNS_LABEL",
         "_EGRESS_HOSTNAME_PATTERN",
         "_PYTHON_PACKAGE_EGRESS_DOMAINS",
+        "_PYTHON_DOWNLOAD_EGRESS_DOMAINS",
+        "_BUNDLED_PYTHON_MINORS",
+        "_PYTHON_SPEC_CLAUSE_RE",
+        "_PYTHON_RUNTIME_LANGUAGES",
         "_NODE_PACKAGE_EGRESS_DOMAINS",
         "_NODE_RUNTIME_LANGUAGES",
         "_DNS_LABEL",
@@ -56,7 +77,9 @@ def _load_egress_helpers(
     wanted_funcs = {
         "_normalize_egress_domains",
         "_validate_egress_host",
+        "_bundled_python_satisfies",
         "_code_agent_runtime_language",
+        "_code_agent_requires_python_download",
         "_default_package_install_egress_domains",
         "_validate_package_egress_entries",
         "_extra_package_install_egress_domains",
@@ -99,6 +122,7 @@ def _load_egress_helpers(
         "Mapping": Mapping,
         "CODE_AGENT": "code_agent",
         "HostedHarnessError": _HostedHarnessError,
+        "NATIVE_PYTHONS": _load_native_pythons(),
         "ipaddress": ipaddress,
         "re": re,
         "settings": settings_obj,
@@ -462,6 +486,28 @@ def test_certify_call_site_wires_source_kind_and_runtime_language():
     assert kw_exprs["max_domains"] == "self.client.max_egress_domains"
     assert kw_exprs["language"] == "_code_agent_runtime_language(payload)"
     assert kw_exprs["include_source_hosts"] == "_certify_include_source_hosts(payload)"
+    assert (
+        kw_exprs["include_python_downloads"]
+        == "_code_agent_requires_python_download(payload)"
+    )
+
+    install_calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_with_package_install_egress"
+    ]
+    assert len(install_calls) == 1
+    install_kw_exprs = {
+        kw.arg: ast.unparse(kw.value) for kw in install_calls[0].keywords if kw.arg
+    }
+    assert install_kw_exprs["max_domains"] == "self.client.max_egress_domains"
+    assert install_kw_exprs["language"] == "_code_agent_runtime_language(payload)"
+    assert (
+        install_kw_exprs["include_python_downloads"]
+        == "_code_agent_requires_python_download(payload)"
+    )
 
 
 def test_launch_sites_assign_compacted_egress_domains_for_sandbox_spec():
@@ -539,3 +585,120 @@ def test_compact_egress_domains_exact_20_vs_21_boundary_and_early_break():
     with pytest.raises(_HostedHarnessError) as exc_info:
         ns["_validate_resolved_egress_domains"](at_21, max_domains=20)
     assert exc_info.value.code == "egress_domain_limit_exceeded"
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [
+        (">=3.10", False),
+        ("3.10+", False),
+        (">=3.10,<3.14", False),
+        ("~=3.10", False),
+        ("~=3.12.1", False),
+        ("3.11", False),
+        ("3.12.4", False),
+        ("3.10", True),
+        ("3.10.14", True),
+        ("==3.10.*", True),
+        ("~=3.10.2", True),
+        ("~=3.15", True),
+        ("~=2.7", True),
+        (">=3.10,<3.11", True),
+        ("<3.11", True),
+    ],
+)
+def test_python_download_egress_only_for_non_bundled_python_versions(
+    version: str, expected: bool
+):
+    ns = _load_egress_helpers()
+    payload = {
+        "metadata": {
+            "code_agent": {"runtime": {"language": "python", "version": version}}
+        }
+    }
+    assert ns["_code_agent_requires_python_download"](payload) is expected
+
+    hosts = ns["_package_install_egress_domains"](
+        language="python", include_python_downloads=expected
+    )
+    assert ("release-assets.githubusercontent.com" in hosts) is expected
+
+    authoring = ns["_authoring_egress_domains"](
+        {},
+        "",
+        provider_profile=False,
+        job=SimpleNamespace(payload=payload),
+        include_source_hosts=False,
+    )
+    assert ("release-assets.githubusercontent.com" in authoring) is expected
+    assert ("github.com" in authoring) is expected
+
+
+@pytest.mark.parametrize(
+    ("language", "version"),
+    [
+        ("go", "1.22"),
+        ("bun", "1.1"),
+        ("node", "20.11"),
+        ("rust", "1.78"),
+    ],
+)
+def test_non_python_runtimes_never_trigger_python_download_egress(
+    language: str, version: str
+):
+    ns = _load_egress_helpers()
+    payload = {"runtime": {"language": language, "version": version}}
+    assert ns["_code_agent_requires_python_download"](payload) is False
+    hosts = ns["_package_install_egress_domains"](
+        language=language, include_python_downloads=True
+    )
+    assert "release-assets.githubusercontent.com" not in hosts
+
+
+def test_simulation_only_payload_wires_python_download_egress_on_run_and_certify():
+    ns = _load_egress_helpers()
+    payload = {"runtime": {"version": "3.10"}}
+    language = ns["_code_agent_runtime_language"](payload)
+    needs_download = ns["_code_agent_requires_python_download"](payload)
+    assert language == "python"
+    assert needs_download is True
+
+    install_domains = ns["_with_package_install_egress"](
+        {"api.example.test"},
+        max_domains=20,
+        language=language,
+        include_python_downloads=needs_download,
+    )
+    assert "release-assets.githubusercontent.com" in install_domains
+    assert {"github.com", "objects.githubusercontent.com"} <= install_domains
+
+    certify_domains = ns["_with_certify_egress"](
+        {"api.example.test"},
+        {},
+        max_domains=20,
+        language=language,
+        include_source_hosts=False,
+        include_python_downloads=needs_download,
+    )
+    assert "release-assets.githubusercontent.com" in certify_domains
+    assert {"github.com", "objects.githubusercontent.com"} <= certify_domains
+
+    bundled_payload = {"runtime": {"version": "3.12"}}
+    bundled_needs_download = ns["_code_agent_requires_python_download"](bundled_payload)
+    assert bundled_needs_download is False
+    bundled_install = ns["_with_package_install_egress"](
+        {"api.example.test"},
+        max_domains=20,
+        language=ns["_code_agent_runtime_language"](bundled_payload),
+        include_python_downloads=bundled_needs_download,
+    )
+    assert "release-assets.githubusercontent.com" not in bundled_install
+    bundled_certify = ns["_with_certify_egress"](
+        {"api.example.test"},
+        {},
+        max_domains=20,
+        language=ns["_code_agent_runtime_language"](bundled_payload),
+        include_source_hosts=False,
+        include_python_downloads=bundled_needs_download,
+    )
+    assert "release-assets.githubusercontent.com" not in bundled_certify

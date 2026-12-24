@@ -37,7 +37,7 @@ export default function Header() {
       >
         <SvgColor
           src="/assets/icons/agent/docs.svg"
-          sx={{ height: 16, width: 16, mr: 1 }}
+          sx={{ height: 14, width: 14, mr: 1 }}
         />
         <Typography typography="s2" fontWeight="fontWeightMedium">
           View Docs

@@ -14,13 +14,13 @@ vi.mock("./hooks/useMetadataValues", () => ({
 const renderPanel = () =>
   render(<FilterPanel open onClose={vi.fn()} filters={{}} onApply={vi.fn()} />);
 
-// Design system v0.2.3: the request-logs filter drawer uses a subtitle1
-// title and sentence-case labels.
+// Design system: the request-logs filter drawer titles itself with a level-2
+// heading on a typography token (not the h6 variant) and uses sentence-case
+// labels.
 describe("FilterPanel design system", () => {
-  it("renders the Filters title as subtitle1, not h6", () => {
+  it("renders the Filters title as a level-2 heading, not h6", () => {
     renderPanel();
-    const title = screen.getByText("Filters");
-    expect(title).toHaveClass("MuiTypography-subtitle1");
+    const title = screen.getByRole("heading", { level: 2, name: "Filters" });
     expect(title).not.toHaveClass("MuiTypography-h6");
   });
 

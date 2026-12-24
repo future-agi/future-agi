@@ -130,7 +130,7 @@ function Header({ title, subtitle, uiOnly = false, onBack, onClose }) {
         >
           <Iconify
             icon="solar:alt-arrow-left-linear"
-            width={20}
+            width={18}
             sx={{ color: "text.secondary" }}
           />
         </IconButton>
@@ -154,7 +154,7 @@ function Header({ title, subtitle, uiOnly = false, onBack, onClose }) {
       <IconButton aria-label="Close" size="small" onClick={onClose}>
         <Iconify
           icon="solar:close-circle-linear"
-          width={20}
+          width={18}
           sx={{ color: "text.secondary" }}
         />
       </IconButton>
@@ -306,7 +306,7 @@ function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
       >
         <Iconify
           icon="solar:link-circle-linear"
-          width={20}
+          width={18}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Box flex={1} minWidth={0}>
@@ -322,7 +322,7 @@ function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
         </Box>
         <Iconify
           icon="solar:alt-arrow-right-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
       </ButtonBase>

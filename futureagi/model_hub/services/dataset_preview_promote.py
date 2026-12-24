@@ -294,9 +294,19 @@ class PreviewPromoteEvaluationRunner(EvaluationRunner):
         return None
 
     def format_output(
-        self, result_data: Any, row: Any = None, eval_template: Any = None
+        self,
+        result_data: Any,
+        row: Any = None,
+        eval_template: Any = None,
+        *,
+        multi_choice: Any = None,
     ) -> Any:
-        return super().format_output(result_data, row=None, eval_template=eval_template)
+        return super().format_output(
+            result_data,
+            row=None,
+            eval_template=eval_template,
+            multi_choice=multi_choice,
+        )
 
     def evaluate_item(
         self, item: DatasetVersionItem

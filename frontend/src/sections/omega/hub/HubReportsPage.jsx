@@ -87,6 +87,10 @@ function Resolve({ report }) {
         ...(yank ? { version: yankVersion } : {}),
       });
       setConfirming(false);
+      // A report whose publisher was asked stays here, with an empty form.
+      setAction("dismiss");
+      setExtra("");
+      setNote("");
     } catch {
       // Keep the confirmation open and show resolve.error for a retry.
     }
@@ -217,7 +221,7 @@ export default function HubReportsPage() {
     <MaintainerGate
       title="Reports"
       documentTitle="Reports"
-      description="Private reports from signed-in users. The reporter gets one email with the outcome."
+      description="Private reports from signed-in users. The reporter gets an email when the publisher is asked, and one with the outcome."
       testId="hub-reports"
     >
       <SortTabsLite
@@ -276,6 +280,15 @@ export default function HubReportsPage() {
               <Typography typography="s2" sx={{ whiteSpace: "pre-wrap" }}>
                 {report.details}
               </Typography>
+              {report.status === "open" && report.publisherAskedAt && (
+                <Typography
+                  typography="s2"
+                  color="text.secondary"
+                  data-testid="hub-report-asked"
+                >
+                  {`The publisher was asked on ${formatDateTime(report.publisherAskedAt)}. The report stays open until you choose an outcome.`}
+                </Typography>
+              )}
               {report.status === "open" ? (
                 <Resolve report={report} />
               ) : (

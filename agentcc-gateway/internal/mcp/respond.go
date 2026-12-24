@@ -574,9 +574,11 @@ func (s *Server) guardSentResult(cc *CallContext, result json.RawMessage) *Denia
 		if s.guard == nil {
 			return nil
 		}
-		if reason = s.guard.CheckPost(cc.Tool.ExposedName, cc.Upstream.ServerID, view); reason == "" {
+		if reason = cc.guardPost(s.guard, view); reason == "" {
 			return nil
 		}
+	} else {
+		cc.Guardrail.add(GuardVerdict{Checked: []string{CheckValidateOutputs}, Blocked: CheckValidateOutputs})
 	}
 	slog.Warn("mcp tool call blocked (post, sent result)",
 		"tool", cc.Tool.ExposedName,

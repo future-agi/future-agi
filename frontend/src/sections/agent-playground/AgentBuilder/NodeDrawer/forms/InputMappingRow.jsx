@@ -49,7 +49,7 @@ export default function InputMappingRow({
                 <Iconify
                   icon="solar:lock-linear"
                   color="text.secondary"
-                  sx={{ width: 16, height: 16 }}
+                  sx={{ width: 14, height: 14 }}
                 />
               ),
             }}
@@ -71,7 +71,7 @@ export default function InputMappingRow({
       <SvgColor
         src="/assets/icons/ic_mapping_arrow.svg"
         sx={{
-          width: 40,
+          width: 36,
           height: 8,
           flexShrink: 0,
           color: "text.disabled",

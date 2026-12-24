@@ -517,17 +517,24 @@ def _gate_system_filter_values(
     deadline: ReadDeadline | None = None,
     trace_execute: EvidenceExecute | None = None,
     memo: dict[Any, Any] | None = None,
-) -> tuple[tuple[str, ...], frozenset[str], bool]:
-    """Gate URL-bearing system filter values by source-trace recording verdicts."""
+) -> tuple[tuple[str, ...], frozenset[str]]:
+    """Gate URL-bearing system filter values by source-trace recording verdicts.
+
+    Returns ``(kept, dropped)``. A URL-bearing value is kept only when one of
+    its source traces keeps its recordings. Withheld values and values that
+    cannot be verified (no span source, e.g. a saved-only tag; a failed or
+    timed-out lookup; a read-only lane) are dropped, and every other value of
+    the page is still served.
+    """
 
     url_values = tuple(dict.fromkeys(v for v in values if value_holds_a_url(v)))
     if not url_values:
-        return tuple(values), frozenset(), True
+        return tuple(values), frozenset()
 
     spec = system_metric_url_source_spec(metric_name)
     if spec is None:
         dropped = frozenset(url_values)
-        return tuple(v for v in values if v not in dropped), dropped, False
+        return tuple(v for v in values if v not in dropped), dropped
 
     value_sql, held_sql, use_tag_array = spec
     verdicts = decide_url_values(
@@ -545,7 +552,7 @@ def _gate_system_filter_values(
     )
     dropped = frozenset(v for v in url_values if v not in verdicts.served)
     kept = tuple(v for v in values if v not in dropped)
-    return kept, dropped, verdicts.complete
+    return kept, dropped
 
 
 def gate_end_user_filter_values(
@@ -559,7 +566,12 @@ def gate_end_user_filter_values(
     trace_execute: EvidenceExecute | None = None,
     memo: dict[Any, Any] | None = None,
 ) -> tuple[tuple[str, ...], bool]:
-    """Gate URL-bearing end-user filter values via ``end_users`` -> ``spans``."""
+    """Gate URL-bearing end-user filter values via ``end_users`` -> ``spans``.
+
+    A URL-bearing value is kept only when one of its end users' source traces
+    keeps its recordings; withheld and unverifiable values are dropped and the
+    returned values stay complete (the flag is True).
+    """
 
     if source_column not in {"user_id", "user_id_type", "user_id_hash"}:
         raise ValueError("unsupported end-user filter-value column")
@@ -570,7 +582,7 @@ def gate_end_user_filter_values(
     non_url = tuple(v for v in values if not value_holds_a_url(v))
     project_scope = tuple(dict.fromkeys(str(p) for p in project_ids if p))
     if not project_scope:
-        return non_url, False
+        return non_url, True
 
     result_limit = max(256, len(url_values) * DEFAULT_URL_SOURCE_TRACES)
     lookup_sql = f"""
@@ -612,16 +624,15 @@ def gate_end_user_filter_values(
                 "max_result_rows": result_limit,
             },
         )
-    except Exception as exc:  # noqa: BLE001 - fail closed when lookup fails
+    except Exception as exc:  # noqa: BLE001 - unverified URL values are dropped
         logger.warning(
             "end_user_url_value_unverified",
             values=len(url_values),
             error_type=type(exc).__name__,
         )
-        return non_url, False
+        return non_url, True
 
     rows = list(result.data or [])
-    lookup_truncated = len(rows) >= result_limit
     ids_by_value: dict[str, list[str]] = {}
     all_ids: list[str] = []
     seen_ids: set[str] = set()
@@ -637,7 +648,7 @@ def gate_end_user_filter_values(
             all_ids.append(uid)
 
     if not all_ids:
-        return non_url, False
+        return non_url, True
 
     verdicts = decide_url_values(
         all_ids,
@@ -649,18 +660,13 @@ def gate_end_user_filter_values(
         trace_execute=trace_execute,
         memo=memo,
     )
-    served_values: set[str] = set()
-    complete = True
-    for url_value in url_values:
-        uids = ids_by_value.get(url_value, [])
-        if any(uid in verdicts.served for uid in uids):
-            served_values.add(url_value)
-        elif (
-            not uids or lookup_truncated or any(uid in verdicts.omitted for uid in uids)
-        ):
-            complete = False
+    served_values = {
+        url_value
+        for url_value in url_values
+        if any(uid in verdicts.served for uid in ids_by_value.get(url_value, []))
+    }
     kept = tuple(v for v in values if not value_holds_a_url(v) or v in served_values)
-    return kept, complete
+    return kept, True
 
 
 def gate_session_filter_options(
@@ -672,11 +678,15 @@ def gate_session_filter_options(
     trace_execute: EvidenceExecute | None = None,
     memo: dict[Any, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
-    """Gate hydrated session filter options whose labels or ids hold a URL."""
+    """Gate hydrated session filter options whose labels or ids hold a URL.
+
+    A URL-bearing option is kept only when one of its session's source traces
+    keeps its recordings; withheld and unverifiable options are dropped and the
+    returned options stay complete (the flag is True).
+    """
 
     url_flags: list[bool] = []
     session_ids: list[str] = []
-    complete = True
     for option in options:
         holds_url = any(
             value_holds_a_url(option.get(field))
@@ -688,8 +698,6 @@ def gate_session_filter_options(
         session_id = option.get("value")
         if isinstance(session_id, str) and session_id:
             session_ids.append(session_id)
-        else:
-            complete = False
 
     if not any(url_flags):
         return list(options), True
@@ -700,7 +708,7 @@ def gate_session_filter_options(
             option
             for option, holds_url in zip(options, url_flags, strict=True)
             if not holds_url
-        ], False
+        ], True
 
     verdicts = decide_url_values(
         session_ids,
@@ -720,7 +728,7 @@ def gate_session_filter_options(
         if not holds_url
         or (isinstance(option.get("value"), str) and option["value"] in verdicts.served)
     ]
-    return kept, complete and verdicts.complete
+    return kept, True
 
 
 def read_span_system_filter_values(
@@ -812,7 +820,7 @@ def read_span_system_filter_values(
     )
     rows = tuple(str(row["val"]) for row in (result.data or []))
     truncated = len(rows) > int(limit)
-    gated_values, _dropped, complete = _gate_system_filter_values(
+    gated_values, _dropped = _gate_system_filter_values(
         rows[: int(limit)],
         project_ids=project_scope,
         metric_name=metric_name,
@@ -822,15 +830,6 @@ def read_span_system_filter_values(
         deadline=deadline,
         trace_execute=trace_execute,
     )
-    if not complete:
-        return FilterValueRead(
-            gated_values,
-            False,
-            "recording_gate_unavailable",
-            window_start,
-            window_end,
-            has_more=truncated,
-        )
     return FilterValueRead(
         gated_values,
         not truncated,
@@ -1312,7 +1311,7 @@ def read_span_system_filter_value_cursor_page(
         query_count += 1
         rows = tuple(str(row["val"]) for row in (result.data or []))
         if any(value_holds_a_url(value) for value in rows):
-            _kept, slice_dropped, complete = _gate_system_filter_values(
+            _kept, slice_dropped = _gate_system_filter_values(
                 rows,
                 project_ids=project_scope,
                 metric_name=metric_name,
@@ -1323,21 +1322,6 @@ def read_span_system_filter_value_cursor_page(
                 trace_execute=trace_execute,
                 memo=memo,
             )
-            if not complete:
-                return FilterValueCursorPageRead(
-                    (),
-                    start,
-                    end,
-                    False,
-                    current_end,
-                    None,
-                    None,
-                    seen,
-                    "exhausted",
-                    (),
-                    resolved_seen_count,
-                    complete=False,
-                )
         else:
             slice_dropped = frozenset()
         emitted_before_query = len(emitted)
@@ -1544,20 +1528,13 @@ def read_session_message_filter_values(
             deadline=deadline,
             trace_execute=trace_execute,
         )
+        # Withheld and unverifiable URL values are dropped; the page stays
+        # complete so the other session messages are still listed.
         served = tuple(
             v
             for v in candidate_values
             if not value_holds_a_url(v) or v in verdicts.served
         )
-        if not verdicts.complete:
-            return FilterValueRead(
-                served,
-                False,
-                "recording_gate_unavailable",
-                window_start,
-                window_end,
-                has_more=has_more,
-            )
         return FilterValueRead(
             served,
             True,

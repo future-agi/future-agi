@@ -118,11 +118,19 @@ export const useUpdateGraph = (options = {}) => {
  */
 export const useDeleteGraphs = (options = {}) =>
   useMutation({
-    mutationFn: ({ selectAll, ids, excludeIds }) =>
-      axios.post(endpoints.agentPlayground.deleteGraphs, {
+    mutationFn: ({ selectAll, ids, excludeIds, search }) => {
+      const body = {
         select_all: selectAll,
         ...(selectAll ? { exclude_ids: excludeIds } : { ids }),
-      }),
+      };
+      const trimmedSearch = typeof search === "string" ? search.trim() : "";
+      if (selectAll && trimmedSearch) {
+        return axios.post(endpoints.agentPlayground.deleteGraphs, body, {
+          params: { search: trimmedSearch },
+        });
+      }
+      return axios.post(endpoints.agentPlayground.deleteGraphs, body);
+    },
     onSuccess: (...args) => options.onSuccess?.(...args),
     ...options,
   });

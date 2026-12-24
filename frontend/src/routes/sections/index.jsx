@@ -1,5 +1,6 @@
 import React, { Suspense, useLayoutEffect, useMemo } from "react";
 import { initGoogleAnalytics } from "src/utils/googleAnalytics";
+import { setApiErrorPageRoutes } from "src/utils/apiErrorEvent";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import { registerPreloadRoutes } from "src/routes/preload";
 import { Navigate, useLocation, useRoutes } from "react-router-dom";
@@ -33,6 +34,9 @@ const GatewayOAuthConsent = lazyWithRetry(
   () => import("src/pages/mcp/GatewayOAuthConsent"),
 );
 const SharedView = lazyWithRetry(() => import("src/pages/shared/SharedView"));
+const SharedRunReport = lazyWithRetry(
+  () => import("src/pages/shared/SharedRunReport"),
+);
 import { SHOW_UNRELEASED_PARTS } from "src/launch/launchSwitch";
 import { madeRealSurfaceIds } from "src/launch/madeReal";
 
@@ -189,6 +193,16 @@ export default function Router() {
       // Dashboard routes
       ...dashboardRoutesArray,
 
+      // Shared simulation run report (public — no dashboard layout, no auth guard)
+      {
+        path: "/shared/runs/:token",
+        element: (
+          <Suspense fallback={<SplashScreen />}>
+            <SharedRunReport />
+          </Suspense>
+        ),
+      },
+
       // Shared resource viewer (public — no dashboard layout, no auth guard)
       {
         path: "/shared/:token",
@@ -240,6 +254,12 @@ export default function Router() {
   // Abandoned renders and the provisional deployment-mode tree never start GA.
   useLayoutEffect(() => {
     if (!isDeploymentModeLoading) return initGoogleAnalytics(routes);
+    return undefined;
+  }, [isDeploymentModeLoading, routes]);
+
+  // API error events name the page by the committed tree's route templates.
+  useLayoutEffect(() => {
+    if (!isDeploymentModeLoading) return setApiErrorPageRoutes(routes);
     return undefined;
   }, [isDeploymentModeLoading, routes]);
 

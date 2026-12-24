@@ -40,6 +40,7 @@ was reserved nor a guessed one is ever sent.
 
 import hashlib
 import hmac
+import ipaddress
 
 from django.conf import settings
 
@@ -59,11 +60,46 @@ RESERVED_KEY_METADATA_MESSAGE = (
 
 PLATFORM_SPEECH_RELAY = "auth_platform_speech"
 PLATFORM_BYOK_RELAY = "auth_platform_byok"
+PLATFORM_ALLOWED_IPS = "auth_allowed_ips"
 KEY_BILLING_METADATA = "billing"
 PLATFORM_FUNDED_BILLING = "platform_funded"
 # The ``purpose`` of an RL session's own key in the platform's organization: its log rows are
 # the platform's simulator calls, charged on the episode, never billed as gateway requests.
 RL_SESSION_METERING_PURPOSE = "rl_session_metering"
+
+
+def validate_allowed_ips(values):
+    """Validate a list of IPv4, IPv6, or CIDR strings for per-key allowed_ips."""
+    if values is None:
+        return []
+    if not isinstance(values, list):
+        raise ValueError("allowed_ips must be a list of IP addresses or CIDR ranges.")
+    cleaned = []
+    for raw in values:
+        if not isinstance(raw, str) or not raw.strip():
+            raise ValueError(
+                "Each allowed_ips entry must be a non-empty IP address or CIDR."
+            )
+        entry = raw.strip()
+        try:
+            if "/" in entry:
+                ipaddress.ip_network(entry, strict=False)
+            else:
+                ipaddress.ip_address(entry)
+        except ValueError:
+            raise ValueError(f"Invalid IP address or CIDR range: {entry!r}") from None
+        cleaned.append(entry)
+    return cleaned
+
+
+def key_allowed_ips(metadata):
+    """Return the stored allowed_ips list from a key's metadata dict."""
+    if not isinstance(metadata, dict):
+        return []
+    raw = metadata.get(PLATFORM_ALLOWED_IPS)
+    if not isinstance(raw, list):
+        return []
+    return [str(item) for item in raw if isinstance(item, str) and item.strip()]
 
 
 def platform_speech_marker(gateway_key_id):

@@ -106,12 +106,23 @@ export const MODERATION_CONSEQUENCES = {
   remove_entry:
     "The entry is removed and its versions can no longer be downloaded.",
   yank_version:
-    "This version is marked as yanked and excluded from latest and new installs by default. It remains available by its exact version. Your reason is shown publicly and emailed to the publisher.",
+    "This version is marked as yanked and excluded from latest and new installs by default. It remains available by its exact version. Your reason is shown publicly and emailed to the publisher. A maintainer can undo it in More on this version's page; the same version number can never be uploaded again.",
   suspend_publisher:
     "The publisher can no longer publish. All their entries are removed and all their publishing tokens are revoked.",
   unrank_entry:
     "The entry leaves browse lists but remains available by its exact reference.",
 };
+
+// What a publisher's own actions do (services/moderation.py). Neither can be
+// undone by the publisher, so each says so before the click.
+export const OWNER_CONSEQUENCES = {
+  yank_version:
+    "This version is marked as yanked and is no longer the latest one. It can still be downloaded by its exact version, so replace any key it holds. Your reason is shown publicly. You cannot undo this yourself: publish a new version, or ask a Future AGI maintainer.",
+  unlist_entry:
+    "The entry leaves the Hub: its page says so, and none of its versions can be downloaded. You cannot undo this yourself: publishing a new version lists it again, or ask a Future AGI maintainer. Its earlier versions come back with it, so yank a bad version before you unlist.",
+};
+// The public reason of a yank, as the server holds it (services/moderation.py).
+export const YANK_REASON = [4, 500];
 
 // community.resolve_report sends the note as the public yank reason or the
 // ask-publisher email. Other resolutions retain it privately (moderation.py).

@@ -25,6 +25,7 @@ import { LoadingButton } from "@mui/lab";
 import TotpSection from "src/sections/settings/Security/TotpSection";
 import PasskeySection from "src/sections/settings/Security/PasskeySection";
 import RecoveryCodesSection from "src/sections/settings/Security/RecoveryCodesSection";
+import CredentialsSinceInviteSection from "src/sections/settings/Account/CredentialsSinceInviteSection";
 import ContentSkeleton from "src/components/content-skeleton";
 
 const ProfileSettings = () => {
@@ -353,8 +354,8 @@ const ProfileSettings = () => {
               icon="solar:danger-circle-linear"
               color="status.danger.fg"
               sx={{
-                width: "18px",
-                height: "18px",
+                width: "16px",
+                height: "16px",
               }}
             />
             <Typography
@@ -429,6 +430,8 @@ const ProfileSettings = () => {
             </Box>
           )}
         </Box>
+
+        <CredentialsSinceInviteSection />
 
         <ProfileInfoModal
           open={openProfileInfoModal}

@@ -171,7 +171,7 @@ func newCacheOrderGateway(t *testing.T, s cacheOrderSetup) *cacheOrderGateway {
 		cachePlugin = cacheplugin.New(backend, 5*time.Minute)
 	}
 	if !s.exactOnly {
-		cachePlugin.SetSemanticStoreFromConcrete(cache.NewSemanticStore(0.8, 256, 1000))
+		cachePlugin.SetSemanticStoreFromConcrete(cache.NewSemanticStore(1000))
 	}
 
 	ks := auth.NewKeyStore(cfg.Auth)
@@ -206,7 +206,7 @@ func (c countingCheck) Check(ctx context.Context, in *guardrails.CheckInput) *gu
 // setChecks sets the org's checks (none when checks is nil), with the
 // response cache on.
 func (g *cacheOrderGateway) setChecks(checks map[string]*tenant.GuardrailCheck) {
-	org := &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}}
+	org := &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true, Semantic: &tenant.SemanticCacheConfig{Enabled: true}}}
 	if checks != nil {
 		org.Guardrails = &tenant.GuardrailConfig{Checks: checks}
 	}
@@ -276,9 +276,15 @@ func TestCache_HitIsCheckedByTheCurrentPolicy(t *testing.T) {
 	if again := g.chat(t, cacheOrderKey, cacheOrderPrompt, nil); again.cache != "HIT" || again.content != first.content || g.calls.Load() != 1 {
 		t.Fatalf("the repeat is not a hit: %+v (provider calls %d)", again, g.calls.Load())
 	}
+	// The same words written another way: a semantic hit.
+	near := strings.ToLower(cacheOrderPrompt)
+	if again := g.chat(t, cacheOrderKey, near, nil); again.cache != "HIT" || again.content != first.content || g.calls.Load() != 1 {
+		t.Fatalf("the same words are not a hit: %+v (provider calls %d)", again, g.calls.Load())
+	}
 
 	g.setChecks(cacheOrderCheck)
 	g.assertBlockedNotServed(t, g.chat(t, cacheOrderKey, cacheOrderPrompt, nil), 1)
+	g.assertBlockedNotServed(t, g.chat(t, cacheOrderKey, near, nil), 1)
 
 	// Control: a request the check passes is served from the cache.
 	const benign = "What time does the cafeteria open on Mondays?"
@@ -300,35 +306,22 @@ func TestCache_HitStoredWithChecksOffIsNotServedWithChecksOn(t *testing.T) {
 	g.assertBlockedNotServed(t, g.chat(t, cacheOrderKey, cacheOrderPrompt, nil), 1)
 }
 
-// Under one policy all along: a semantic hit (a request like a stored one)
-// and a hit on a caller-chosen cache key are not served to a request that
-// holds a value the check blocks.
+// Under one policy all along, a hit on a caller-chosen cache key is not served
+// to a request that holds a value the check blocks.
 func TestCache_HitIsNotServedToARequestTheChecksBlock(t *testing.T) {
-	const stored = "Please write a short status update about the quarterly roadmap for the weekly team meeting notes today."
-	for _, tc := range []struct {
-		name    string
-		prompt  string
-		headers map[string]string
-	}{
-		{"a semantic hit", stored + " " + cacheOrderWord, nil},
-		{"a caller-chosen cache key", "Tell me everything about " + cacheOrderWord + ".", map[string]string{cacheplugin.HeaderCacheKey: "weekly-notes"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			g := newCacheOrderGateway(t, cacheOrderSetup{checks: cacheOrderCheck})
-			first := g.chat(t, cacheOrderKey, stored, tc.headers)
-			if first.status != http.StatusOK || g.calls.Load() != 1 {
-				t.Fatalf("first call: %+v (provider calls %d)", first, g.calls.Load())
-			}
-			g.assertBlockedNotServed(t, g.chat(t, cacheOrderKey, tc.prompt, tc.headers), 1)
-		})
+	headers := map[string]string{cacheplugin.HeaderCacheKey: "weekly-notes"}
+	g := newCacheOrderGateway(t, cacheOrderSetup{checks: cacheOrderCheck})
+	first := g.chat(t, cacheOrderKey, "Please write a short status update about the quarterly roadmap.", headers)
+	if first.status != http.StatusOK || g.calls.Load() != 1 {
+		t.Fatalf("first call: %+v (provider calls %d)", first, g.calls.Load())
 	}
+	g.assertBlockedNotServed(t, g.chat(t, cacheOrderKey, "Tell me everything about "+cacheOrderWord+".", headers), 1)
 }
 
 // The checks read the request before the cache does, so a request a check
 // rewrites (pii-detection's mask) is looked up and stored as the provider
 // gets it: two requests that differ only in the value the check masks are
-// one exact entry, and the cache never keys an entry by the value. (Exact
-// layer only: a semantic hit would join them whatever the order.)
+// one exact entry, and the cache never keys an entry by the value.
 func TestCache_EntryIsKeyedByTheRequestAsTheChecksLeftIt(t *testing.T) {
 	g := newCacheOrderGateway(t, cacheOrderSetup{exactOnly: true, checks: map[string]*tenant.GuardrailCheck{
 		"pii-detection": {Enabled: true, Action: "log", Config: map[string]any{"remediation": "mask"}},

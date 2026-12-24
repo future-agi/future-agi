@@ -32,15 +32,32 @@ export const FIX_POLL_DISCONNECTED_MS = 15_000;
 export const FIX_POLL_MS = FIX_POLL_FALLBACK_MS;
 
 // Failures that are ours, not the agent's: the user can only retry.
+// Keep in sync with PLATFORM_FAILURE_CODES in futureagi/simulate/selectors/agent_fix.py.
 export const OUR_FAILURES = new Set([
   "fix_engine_failed",
   "fix_engine_died",
+  "fix_recheck_prepare_failed",
+  "fix_sandbox_failed",
+  "fix_sandbox_unavailable",
+  "fix_verify_unavailable",
   "fix_watch_failed",
   "fix_workflow_lost",
   "fix_dispatch_failed",
   "fix_variations_failed",
   "fix_variations_timeout",
+  "public_base_url_missing",
   "scheduler_unavailable",
+]);
+
+// Subset of OUR_FAILURES whose stored failure.message holds internal operator
+// config or workflow-activity text; suppressed from the inline EpochEnding excerpt
+// while pre-existing engine failures (e.g. fix_engine_died) keep their excerpt.
+export const INTERNAL_CONFIG_FAILURE_CODES = new Set([
+  "fix_recheck_prepare_failed",
+  "fix_sandbox_failed",
+  "fix_sandbox_unavailable",
+  "fix_verify_unavailable",
+  "public_base_url_missing",
 ]);
 
 export const FIX_RUNS_PAGE_SIZE = 25;

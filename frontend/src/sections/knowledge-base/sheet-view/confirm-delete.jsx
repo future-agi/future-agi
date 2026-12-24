@@ -73,8 +73,8 @@ const DeleteItem = (props) => {
       >
         <Iconify
           sx={{
-            height: "16px",
-            width: "16px",
+            height: "14px",
+            width: "14px",
           }}
           icon="solar:close-linear"
         />
@@ -198,7 +198,7 @@ export default function ConfirmDelete({
           <Typography
             variant="s2"
             fontWeight={"fontWeightMedium"}
-            fontSize={"12px"}
+            fontSize={"11px"}
           >
             Cancel
           </Typography>
@@ -218,7 +218,7 @@ export default function ConfirmDelete({
           <Typography
             variant="s2"
             fontWeight={"fontWeightSemiBold"}
-            fontSize={"12px"}
+            fontSize={"11px"}
           >
             Delete
           </Typography>

@@ -124,6 +124,21 @@ def test_list_by_trace_ids_limits_rows_only_when_asked():
     assert client.params["limit"] == 5001
 
 
+def test_list_by_trace_ids_caps_child_spans_of_each_trace():
+    client = _RecordingClient()
+    _reader_with(client).list_by_trace_ids(
+        ["t1", "t2"], project_id="p", child_types=["agent", "llm"], limit_per_trace=40
+    )
+    # The kind is filtered before the cap, so other spans do not use it up.
+    assert "parent_span_id != ''" in client.sql
+    assert "lower(observation_type) IN %(child_types)s" in client.sql
+    assert client.params["child_types"] == ("agent", "llm")
+    assert client.sql.endswith(
+        "ORDER BY trace_id, start_time, id LIMIT %(limit_per_trace)s BY trace_id"
+    )
+    assert client.params["limit_per_trace"] == 40
+
+
 def test_list_by_trace_ids_lean_stubs_fat_columns():
     client = _RecordingClient()
     _reader_with(client).list_by_trace_ids(["t1"], project_id="p", include_heavy=False)

@@ -1,11 +1,16 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { enqueueSnackbar } from "notistack";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 
+const copied = vi.hoisted(() => vi.fn());
+vi.mock("src/utils/copyToClipboard", () => ({ copyToClipboard: copied }));
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => true,
@@ -140,5 +145,151 @@ describe("A topic row's ⋯ menu", () => {
         hidden: true,
       }),
     );
+  });
+
+  // As the design's row menu: a new report on the topic's sessions.
+  it("explains a live topic in Reports", () => {
+    const onReport = vi.fn();
+    openMenu({ live: true, onReport, unitsWord: "calls" });
+    const item = screen.getByRole("menuitem", { name: /Explain in Reports/ });
+    expect(item).toHaveTextContent("New report on these calls");
+    fireEvent.click(item);
+    expect(onReport).toHaveBeenCalledWith(topic);
+  });
+
+  it("offers no Explain in Reports without a way to start one", () => {
+    openMenu({ live: true });
+    expect(
+      screen.queryByRole("menuitem", { name: /Explain in Reports/ }),
+    ).toBeNull();
+  });
+
+  it("copies a feature request from a live topic the agent has no tool for", async () => {
+    copied.mockResolvedValue(true);
+    openMenu({
+      live: true,
+      topic: {
+        ...topic,
+        chips: ["no_tool"],
+        outcomes: { unresolved: 11000 },
+      },
+    });
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Copy feature request" }),
+    );
+    await waitFor(() => expect(copied).toHaveBeenCalledTimes(1));
+    expect(copied.mock.calls[0][0]).toBe(
+      "12,500 sessions asked for “Refund status” in this period and the AI could not do it (88% unresolved). The agent has no tool for it.",
+    );
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Copied a feature request for Refund status",
+        { variant: "success" },
+      ),
+    );
+  });
+
+  it("offers no feature request on a topic the agent can serve", () => {
+    openMenu({ live: true });
+    expect(
+      screen.queryByRole("menuitem", { name: "Copy feature request" }),
+    ).toBeNull();
+  });
+
+  // As the design's row menu: its sessions in Sessions, then the changes.
+  it("opens its sessions, its changes, and hides it", () => {
+    const onEdit = vi.fn();
+    const onHide = vi.fn();
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <TopicRowMenu
+            live
+            topic={topic}
+            onOpen={vi.fn()}
+            onExplain={vi.fn()}
+            onCheck={vi.fn()}
+            unitsWord="calls"
+            listName="Trace"
+            sessionsLink={() => "/dashboard/observe/p1/llm-tracing?topic=x"}
+            onEdit={onEdit}
+            onHide={onHide}
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refund status actions" }),
+    );
+    expect(
+      screen.getByRole("menuitem", { name: "Open its calls in Trace" }),
+    ).toHaveAttribute("href", "/dashboard/observe/p1/llm-tracing?topic=x");
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Rename, merge or split…" }),
+    );
+    expect(onEdit).toHaveBeenCalledWith(topic);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refund status actions" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Hide topic" }));
+    expect(onHide).toHaveBeenCalledWith(topic);
+  });
+
+  // QA: the row of an added topic that couldn't sort said Hide topic while
+  // its page says Remove topic; the server removes it either way.
+  it("offers Remove topic for an added topic nothing was sorted into", () => {
+    const onHide = vi.fn();
+    const unsorted = { ...topic, sessions: 0, chips: ["new", "unsorted"] };
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <TopicRowMenu
+            live
+            topic={unsorted}
+            onOpen={vi.fn()}
+            onExplain={vi.fn()}
+            onCheck={vi.fn()}
+            onHide={onHide}
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refund status actions" }),
+    );
+    expect(screen.queryByRole("menuitem", { name: "Hide topic" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove topic" }));
+    expect(onHide).toHaveBeenCalledWith(unsorted);
+  });
+
+  it("opens a sorting topic's list, which says it is still sorting", () => {
+    const sorting = {
+      ...topic,
+      sessions: 0,
+      sorting: { done: 0, total: 900, pct: 0 },
+    };
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <TopicRowMenu
+            live
+            topic={sorting}
+            onOpen={vi.fn()}
+            onExplain={vi.fn()}
+            onCheck={vi.fn()}
+            unitsWord="sessions"
+            listName="Sessions"
+            sessionsLink={() => "/dashboard/observe/p1/sessions?topic=x"}
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refund status actions" }),
+    );
+    const item = screen.getByRole("menuitem", {
+      name: "Open its sessions in Sessions",
+    });
+    expect(item).not.toHaveAttribute("aria-disabled", "true");
   });
 });

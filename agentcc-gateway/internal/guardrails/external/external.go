@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -19,6 +21,11 @@ import (
 // defaultExternalTimeout bounds one external-provider call when the rule
 // sets none.
 const defaultExternalTimeout = 5 * time.Second
+
+// maxExternalDetailBytes bounds free-text provider detail copied into
+// CheckResult.Message so third-party responses cannot bloat or inject
+// control characters into gateway errors, headers, or logs.
+const maxExternalDetailBytes = 512
 
 // providerAdapter builds HTTP requests and parses responses for a specific provider.
 type providerAdapter interface {
@@ -110,6 +117,12 @@ func build(name string, cfg map[string]interface{}, mkClient func(time.Duration)
 	if cfg == nil {
 		g.client = mkClient(timeout)
 		return g
+	}
+
+	if g.configErr == nil {
+		if err := validateExternalThresholds(name, cfg); err != nil {
+			g.configErr = err
+		}
 	}
 
 	if v, ok := cfg["retry"]; ok {
@@ -424,6 +437,58 @@ func getFloatConfig(cfg map[string]interface{}, key string, defaultVal float64) 
 		}
 	}
 	return defaultVal
+}
+
+// validateExternalThresholds rejects non-numeric, non-finite, or out-of-range
+// [0, 1] threshold settings in an external provider config so misconfigured
+// checks fail closed instead of silently bypassing or triggering on every call.
+func validateExternalThresholds(name string, cfg map[string]interface{}) error {
+	for _, key := range []string{"confidence_threshold", "score_threshold"} {
+		raw, present := cfg[key]
+		if !present || raw == nil {
+			continue
+		}
+		var val float64
+		switch n := raw.(type) {
+		case float64:
+			val = n
+		case int:
+			val = float64(n)
+		default:
+			return fmt.Errorf("external guardrail %q: %s must be a number in [0, 1]", name, key)
+		}
+		if math.IsNaN(val) || math.IsInf(val, 0) || val < 0 || val > 1 {
+			return fmt.Errorf("external guardrail %q: %s must be finite and in [0, 1]", name, key)
+		}
+	}
+	return nil
+}
+
+// boundExternalDetail normalizes ASCII control characters to spaces and caps
+// provider-supplied detail text to maxBytes on a UTF-8 rune boundary.
+func boundExternalDetail(s string, maxBytes int) string {
+	var b strings.Builder
+	b.Grow(min(len(s), maxBytes))
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			b.WriteByte(' ')
+			continue
+		}
+		b.WriteRune(r)
+	}
+	cleaned := strings.TrimSpace(b.String())
+	if maxBytes <= 0 || len(cleaned) <= maxBytes {
+		return cleaned
+	}
+	const ellipsis = "..."
+	if maxBytes <= len(ellipsis) {
+		return cleaned[:maxBytes]
+	}
+	limit := maxBytes - len(ellipsis)
+	for limit > 0 && !utf8.RuneStart(cleaned[limit]) {
+		limit--
+	}
+	return strings.TrimRight(cleaned[:limit], " ") + ellipsis
 }
 
 func getIntConfig(cfg map[string]interface{}, key string, defaultVal int) int {

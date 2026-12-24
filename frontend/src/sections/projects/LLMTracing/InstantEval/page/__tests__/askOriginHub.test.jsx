@@ -1,0 +1,495 @@
+import React from "react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { palette } from "src/theme/palette";
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
+import { readHandoff } from "src/sections/projects/observeHandoff";
+import { enqueueSnackbar } from "notistack";
+
+const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+vi.mock("src/utils/axios", async (importOriginal) => ({
+  ...(await importOriginal()),
+  default: { get: http.get, post: http.post },
+}));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+// The trace drawer says which topic its opener gave its header.
+vi.mock("src/components/traceDetail/TraceDetailDrawerV2", async () => {
+  const { useContext } = await import("react");
+  const { TraceTopicContext } = await import(
+    "src/components/traceDetail/traceTopicContext"
+  );
+  const Drawer = () => {
+    const topic = useContext(TraceTopicContext);
+    return (
+      <div role="dialog" aria-label="Trace">
+        {topic ? `Topic: ${topic.name} at ${topic.href}` : "No topic"}
+      </div>
+    );
+  };
+  return { default: Drawer };
+});
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useFeatureDenied: () => false,
+}));
+vi.mock("../../results/KeepAnswering", () => ({ default: () => null }));
+// The session drawer says which topic it was handed.
+vi.mock("../../../../TracesDrawer/TracesDrawer", () => ({
+  // eslint-disable-next-line react/prop-types
+  default: ({ topic }) => (
+    <div role="dialog" aria-label="Session">
+      {topic ? `Topic: ${topic.name} at ${topic.href}` : "No topic"}
+    </div>
+  ),
+}));
+// Topics off, as on a deployment without it: no Track as topic to read.
+vi.mock("src/sections/topics/topicsTabFlag", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useTopicsTabEnabled: () => false,
+}));
+
+import AskRunView from "../AskRunView";
+
+const CONFIG = "config-1";
+const QUESTION = {
+  configId: CONFIG,
+  templateId: "template-1",
+  question: "Did the assistant resolve the customer's issue?",
+  answerType: "yes_no",
+  labels: ["Yes", "No"],
+};
+const WHY_PAGE = "/dashboard/insights/project-1/topics/why/e1";
+const HUB = {
+  inHub: true,
+  projectId: "project-1",
+  hasReports: true,
+  setProject: () => {},
+};
+const theme = createTheme({ palette: palette("light") });
+
+const runOf = ({ origin, counts = { Yes: 600, No: 400 }, ...extra } = {}) => ({
+  taskId: "task-1",
+  status: "done",
+  questions: [QUESTION],
+  records: null,
+  summary: {
+    total: 1000,
+    counts: { [CONFIG]: counts },
+    unsure: {},
+    groups: {},
+    scope: { label: "Past 7D", filters: [], date_preset: "7D", origin },
+  },
+  unit: "sessions",
+  tz: "UTC",
+  window: ["2026-11-25T00:00:00Z", "2026-12-02T00:00:00Z"],
+  total: 1000,
+  answered: 1000,
+  failed: 0,
+  pending: 0,
+  notRead: 0,
+  sample: null,
+  control: vi.fn(),
+  refetch: vi.fn(),
+  ...extra,
+});
+const SAMPLE = {
+  is_sample: true,
+  can_extend: false,
+  population: 184230,
+  population_is_lower_bound: false,
+  requested: 1000,
+  read: 1000,
+  next_size: 0,
+};
+const ok = (result) => Promise.resolve({ data: { result } });
+
+// The last place the router went to, with its state.
+const placed = { current: null };
+
+function Where() {
+  const location = useLocation();
+  placed.current = location;
+  return (
+    <output data-testid="where">{location.pathname + location.search}</output>
+  );
+}
+
+function renderRun(run, at = "/") {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <InsightsHubContext.Provider value={HUB}>
+      <QueryClientProvider client={client}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter initialEntries={[at]}>
+            <AskRunView projectId="project-1" run={run} unit={run.unit} />
+            <Where />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>
+    </InsightsHubContext.Provider>,
+  );
+}
+
+// The summary with a split, Topics' rate, History and the rows table.
+function serve({ split, rate, runs = [] } = {}) {
+  http.get.mockImplementation((url, { params = {} } = {}) => {
+    if (url.includes("instant-eval/summary")) return ok({ split });
+    if (url.includes("topics/rate")) return ok(rate);
+    if (url.includes("instant-eval/runs")) return ok({ runs, has_more: false });
+    return ok({ rows: [], total: 0, next_cursor: null, params });
+  });
+}
+
+beforeEach(() => {
+  http.get.mockReset();
+  http.post.mockReset();
+  globalThis.sessionStorage?.clear?.();
+});
+
+describe("a run seeded from a change explanation, in the hub", () => {
+  const origin = {
+    kind: "why",
+    label: "The explanation",
+    href: WHY_PAGE,
+    split: { by: "prompt_version", value: "v-24", label: "Prompt v2.4" },
+    problem: "Yes",
+  };
+
+  it("leads back to the explanation and splits its answers by version", async () => {
+    serve({
+      split: {
+        by: "prompt_version",
+        value: "v-24",
+        available: true,
+        with: { n: 400, answers: { [CONFIG]: { Yes: 100, No: 300 } } },
+        without: { n: 600, answers: { [CONFIG]: { Yes: 90, No: 510 } } },
+      },
+    });
+    renderRun(runOf({ origin, counts: { Yes: 190, No: 810 } }));
+    const back = screen.getByRole("link", { name: "The explanation" });
+    expect(back).toHaveAttribute("href", WHY_PAGE);
+    const card = await screen.findByRole("region", { name: "Split" });
+    expect(
+      within(card).getByRole("heading", { name: "Split by prompt version" }),
+    ).toBeInTheDocument();
+    expect(
+      within(card).getByRole("group", {
+        name: "Prompt v2.4 sessions: 25.0% Yes",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(card).getByRole("group", { name: "Earlier versions: 15.0% Yes" }),
+    ).toBeInTheDocument();
+    // "Yes" is the problem answer here, and the newer version has more.
+    expect(card.querySelector('[data-worse="newer"]')).not.toBeNull();
+    // Its ⓘ names the days both sides were read, as the design does.
+    expect(
+      within(card).getByLabelText("About Split by prompt version"),
+    ).toHaveAttribute(
+      "title",
+      expect.stringMatching(/, same days \(\w+ \d+ – \w+ \d+\) · 40% of /),
+    );
+    const asked = http.get.mock.calls.find(([url]) =>
+      url.includes("instant-eval/summary"),
+    );
+    expect(JSON.parse(asked[1].params.split)).toEqual({
+      by: "prompt_version",
+      value: "v-24",
+    });
+  });
+
+  it("hands the explanation its way back to this run (its Ask crumb)", async () => {
+    serve({ split: { by: "prompt_version", available: false } });
+    const here = "/dashboard/insights/project-1/ask?run=task-1";
+    renderRun(runOf({ origin }), here);
+    fireEvent.click(screen.getByRole("link", { name: "The explanation" }));
+    expect(placed.current.pathname).toBe(WHY_PAGE);
+    expect(placed.current.state).toEqual({ from: "ask", back: here });
+  });
+
+  it("draws no split the run can't make", async () => {
+    serve({ split: { by: "prompt_version", available: false } });
+    renderRun(runOf({ origin }));
+    await waitFor(() =>
+      expect(http.get.mock.calls.some(([url]) => url.includes("summary"))).toBe(
+        true,
+      ),
+    );
+    expect(screen.queryByRole("region", { name: "Split" })).toBeNull();
+  });
+});
+
+describe("a sample of a resolution question, against Topics", () => {
+  const origin = { kind: "ask", check: "resolution" };
+
+  it("says it differs from Topics when the gap is past its margin", async () => {
+    serve({ rate: { value: 0.712, n: 9000, margin95: 0.01, source: "live" } });
+    renderRun(runOf({ origin, sample: SAMPLE }));
+    const chip = await screen.findByText("Differs from Topics");
+    fireEvent.mouseOver(chip);
+    // It names Topics' measure, which a handover asked for counts towards,
+    // so it is not read against Topics' Resolved share.
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "60.0% Yes vs Topics 71.2% resolved or handed over on request, give or take 3.0 points on a random 1,000.",
+    );
+    const asked = http.get.mock.calls.find(([url]) =>
+      url.includes("topics/rate"),
+    );
+    expect(asked[1].params).toMatchObject({
+      // A handover the user asked for counts as resolved, as Ask's Yes does.
+      measure: "ask_resolution",
+      start: "2026-11-25T00:00:00Z",
+      end: "2026-12-02T00:00:00Z",
+    });
+  });
+
+  it("puts agreement in the numbers' ⓘ, not on the page", async () => {
+    serve({ rate: { value: 0.61, n: 9000, margin95: 0.01, source: "live" } });
+    renderRun(runOf({ origin, sample: SAMPLE }));
+    await waitFor(() =>
+      expect(
+        http.get.mock.calls.some(([url]) => url.includes("topics/rate")),
+      ).toBe(true),
+    );
+    fireEvent.mouseOver(await screen.findByLabelText("About these numbers"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Agrees with Topics: 60.0% Yes vs 61.0% resolved",
+    );
+    expect(screen.queryByText("Differs from Topics")).toBeNull();
+  });
+
+  it("asks nothing of Topics for the rows in view", () => {
+    serve();
+    renderRun(runOf({ origin }));
+    expect(
+      http.get.mock.calls.some(([url]) => url.includes("topics/rate")),
+    ).toBe(false);
+  });
+});
+
+describe("a session opened from its answer, in the hub", () => {
+  it("shows the topic Topics put it in, leading to it", async () => {
+    http.get.mockImplementation((url) =>
+      url.includes("instant-eval/rows")
+        ? ok({
+            rows: [
+              {
+                id: "s1",
+                time: "2026-11-30T10:00:00Z",
+                excerpt: "Where is my refund?",
+                user_id: "user-1",
+                answers: {
+                  [CONFIG]: { answer: "No", confidence: 0.9, status: "done" },
+                },
+              },
+            ],
+            total: 1,
+            next_cursor: null,
+          })
+        : ok({}),
+    );
+    http.post.mockImplementation((url, body) =>
+      url.includes("assignments/lookup")
+        ? ok({
+            topics: {
+              [body.unit_ids[0]]: [
+                { lens: "want", topic_id: "t-1", name: "Refund status" },
+              ],
+            },
+          })
+        : ok({}),
+    );
+    renderRun(runOf());
+    fireEvent.click(await screen.findByText("Where is my refund?"));
+    const drawer = await screen.findByRole("dialog", { name: "Session" });
+    await waitFor(() =>
+      expect(drawer).toHaveTextContent(
+        "Topic: Refund status at /dashboard/insights/project-1/topics/want/t-1",
+      ),
+    );
+    expect(http.post).toHaveBeenCalledWith(
+      expect.stringContaining("assignments/lookup"),
+      { project_id: "project-1", unit_ids: ["s1"], lenses: ["want"] },
+      expect.anything(),
+    );
+  });
+});
+
+describe("a trace opened from its answer, in the hub", () => {
+  // An agent's runs are its traces, and Topics counts them: the trace drawer
+  // shows the topic as the session drawer does.
+  it("shows the topic Topics put it in, leading to it", async () => {
+    http.get.mockImplementation((url) =>
+      url.includes("instant-eval/rows")
+        ? ok({
+            rows: [
+              {
+                id: "t1",
+                time: "2026-11-30T10:00:00Z",
+                excerpt: "Fix the failing test",
+                answers: {
+                  [CONFIG]: { answer: "No", confidence: 0.9, status: "done" },
+                },
+              },
+            ],
+            total: 1,
+            next_cursor: null,
+          })
+        : ok({}),
+    );
+    http.post.mockImplementation((url, body) =>
+      url.includes("assignments/lookup")
+        ? ok({
+            topics: {
+              [body.unit_ids[0]]: [
+                { lens: "want", topic_id: "t-9", name: "Fix a test" },
+              ],
+            },
+          })
+        : ok({}),
+    );
+    renderRun(runOf({ unit: "traces" }));
+    fireEvent.click(await screen.findByText("Fix the failing test"));
+    const drawer = await screen.findByRole("dialog", { name: "Trace" });
+    await waitFor(() =>
+      expect(drawer).toHaveTextContent(
+        "Topic: Fix a test at /dashboard/insights/project-1/topics/want/t-9",
+      ),
+    );
+    expect(http.post).toHaveBeenCalledWith(
+      expect.stringContaining("assignments/lookup"),
+      { project_id: "project-1", unit_ids: ["t1"], lenses: ["want"] },
+      expect.anything(),
+    );
+  });
+});
+
+describe("the run's ⋯ menu in the hub", () => {
+  const openMenu = () =>
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+
+  it("edits as a new question, opens the evaluator, exports, copies and deletes", async () => {
+    serve();
+    http.post.mockResolvedValue({ data: { status: true } });
+    renderRun(runOf());
+    openMenu();
+    [
+      "Edit as a new question",
+      "Open the evaluator in Evals",
+      "Export answers (CSV)",
+      "Copy link to this run",
+      "Delete",
+    ].forEach((name) =>
+      expect(screen.getByRole("menuitem", { name })).toBeInTheDocument(),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Edit as a new question" }),
+    );
+    const where = new URL(
+      screen.getByTestId("where").textContent,
+      "http://app.test",
+    );
+    expect(where.pathname).toBe("/dashboard/insights/project-1/ask");
+    const seed = readHandoff(where.searchParams.get("seed"));
+    expect(seed.questions[0]).toMatchObject({
+      question: QUESTION.question,
+      answerType: "yes_no",
+    });
+    expect(seed.dateOption).toBe("7D");
+
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Delete/ }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Delete this run?",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() =>
+      expect(http.post).toHaveBeenCalledWith(
+        expect.stringContaining("mark_eval_tasks_deleted"),
+        { eval_task_ids: ["task-1"] },
+      ),
+    );
+  });
+
+  it("keeps Delete off while the run is still answering", () => {
+    serve();
+    renderRun(runOf({ status: "running", pending: 10, answered: 990 }));
+    openMenu();
+    expect(screen.getByRole("menuitem", { name: /^Delete/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  it("asks a resolution question of the rows in view on a random 1,000", () => {
+    serve();
+    renderRun(runOf({ origin: { kind: "view", check: "resolution" } }));
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Ask on 1,000/ }));
+    const where = new URL(
+      screen.getByTestId("where").textContent,
+      "http://app.test",
+    );
+    const seed = readHandoff(where.searchParams.get("seed"));
+    // Its way back names the run it came from. The toast that says what was
+    // filled in now comes from the composer once it has counted the whole
+    // population, so it can name it (askComposerHub covers it): it asks for
+    // that toast here instead of giving one without the count.
+    expect(seed).toMatchObject({
+      check: "resolution",
+      filters: [],
+      sampleNotice: 1000,
+      origin: { kind: "ask", label: "The run on 1,000 sessions" },
+    });
+    expect(enqueueSnackbar).not.toHaveBeenCalledWith(
+      expect.stringMatching(/^Same question, on a random 1,000/),
+    );
+  });
+
+  it("opens the random 1,000 already asked", async () => {
+    serve({
+      runs: [
+        {
+          task_id: "task-1k",
+          status: "completed",
+          run_type: "historical",
+          unit: "sessions",
+          rows: 1000,
+          is_sample: true,
+          population: 184230,
+          config_ids: [CONFIG],
+          questions: [QUESTION.question],
+          counts: {},
+        },
+      ],
+    });
+    renderRun(runOf({ origin: { kind: "view", check: "resolution" } }));
+    await waitFor(() =>
+      expect(
+        http.get.mock.calls.some(([url]) => url.includes("instant-eval/runs")),
+      ).toBe(true),
+    );
+    openMenu();
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: /^See 1,000 run/ }),
+    );
+    expect(screen.getByTestId("where")).toHaveTextContent(
+      "/dashboard/insights/project-1/ask?run=task-1k&unit=sessions",
+    );
+  });
+});

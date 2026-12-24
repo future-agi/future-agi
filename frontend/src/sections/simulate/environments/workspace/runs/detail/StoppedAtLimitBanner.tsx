@@ -218,7 +218,7 @@ export default function StoppedAtLimitBanner({
         <Stack direction="row" alignItems="center" spacing={1.25} minWidth={0}>
           <Iconify
             icon="solar:wallet-money-linear"
-            width={16}
+            width={14}
             sx={{ color: "status.warning.fg", flexShrink: 0 }}
           />
           <Box minWidth={0}>
@@ -367,7 +367,7 @@ export default function StoppedAtLimitBanner({
                 data-testid="org-limit-resume-btn"
                 disabled={!access.canRun || resume.isPending}
                 onClick={handleOrgResume}
-                startIcon={<Iconify icon="solar:play-linear" width={15} />}
+                startIcon={<Iconify icon="solar:play-linear" width={14} />}
                 sx={{ whiteSpace: "nowrap" }}
               >
                 {resume.isPending ? "Resuming…" : "Resume"}

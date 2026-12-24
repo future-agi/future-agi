@@ -1,0 +1,21 @@
+case_key: mastra_deep_research
+name: Mastra deep research TypeScript agent
+tiers:
+- full
+source:
+  kind: github
+  repository: mastra-ai/template-deep-research
+  commit_sha: 8a33c09983f55d1fc75152b64e4ff486ad50fc86
+agent:
+  connector: auto
+  credentials:
+  - openai-agentcc
+  env_preset: agentcc-openai
+  env:
+    MODEL: openai/vertex_ai/gemini-3.7-flash
+authorization: futureagi
+expect:
+  outcome: completed
+known_issue:
+  url: https://github.com/future-agi/future-agi/issues/14909
+  reason: pnpm_install_and_start_mastra_deep_research

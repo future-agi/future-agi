@@ -1,0 +1,16 @@
+case_key: ready_env_customize_banking
+name: Ready environment customization with park-and-continue
+tiers:
+- full
+runner: customize
+flow:
+  name: cert-customize-banking
+  change: Add a brief escalation rule requiring supervisor approval for wire transfers over 10000 USD.
+  auto_continue: true
+  max_continues: 2
+authorization: futureagi
+expect:
+  outcome: completed
+known_issue:
+  url: https://github.com/future-agi/future-agi/issues/14912
+  reason: customize_park_continue_stability

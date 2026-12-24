@@ -2,11 +2,13 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -58,6 +60,105 @@ func TestDXUnknownModelIsNotFoundWithSuggestions(t *testing.T) {
 	// Nothing close: no suggestion, no metadata.
 	w = g.chat(t, chatBody("my-model"), nil)
 	expectDXAnswer(t, w, http.StatusNotFound, `{"error":{"message":"model \"my-model\" was not found: no provider your organization can use serves it. GET /v1/models lists the models this key can call.","type":"not_found","param":null,"code":"model_not_found"}}`)
+}
+
+// An org's model id routes as listed, so a not-found answer offers it as
+// listed: in the listed letter case, and with its vendor prefix. Catalogue
+// ids are offered only when the org can call them.
+func TestDXSuggestionsAreIDsTheOrgCanCall(t *testing.T) {
+	for _, c := range []struct {
+		name, model string
+		listed      []string
+		want        string // the suggestions, comma-separated
+	}{
+		{"another letter case", "GPT-4o", []string{"gpt-4o"}, "gpt-4o"},
+		{"another letter case with a prefix", "OpenAI/gpt-oss-20b", []string{"openai/gpt-oss-20b"}, "openai/gpt-oss-20b"},
+		{"another letter case behind the provider's prefix", "operator/GPT-4o", []string{"gpt-4o"}, "operator/gpt-4o"},
+		{"a bare name of a prefixed id", "gpt-oss-20b", []string{"openai/gpt-oss-20b", "openai/gpt-oss-120b"}, "openai/gpt-oss-20b,openai/gpt-oss-120b"},
+		{"a catalogue id with credits off", "qwen3.7-flsh", []string{"gpt-4o"}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			org := dxBYOKOrg()
+			org.Providers["operator"].Models = c.listed
+			g := newManagedTestGateway(t, org)
+			w := g.chat(t, chatBody(c.model), nil)
+			var body struct {
+				Error struct {
+					Code     string `json:"code"`
+					Metadata struct {
+						Suggestions []string `json:"suggestions"`
+					} `json:"metadata"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Join(body.Error.Metadata.Suggestions, ",")
+			if w.Code != http.StatusNotFound || body.Error.Code != "model_not_found" || got != c.want {
+				t.Fatalf("answer = %d %s, want 404 model_not_found suggesting %q", w.Code, dxBody(w), c.want)
+			}
+		})
+	}
+}
+
+// A not-found answer never names a model the key may not call: one of a
+// provider, a model list or an access group that the key is not given, or one
+// the org's managed policy denies. Neither a wrong letter case nor a typo of
+// that model's id gets it.
+func TestDXAnswersNameNoModelTheKeyMayNotCall(t *testing.T) {
+	for _, c := range []struct {
+		name, hidden string
+		asked        map[string]int // another letter case and a typo, and the status each gets
+		key          func(*config.AuthKeyConfig)
+		org          func(*tenant.OrgConfig)
+	}{
+		{"allowed providers", "secret-model", map[string]int{"Secret-Model": 403, "secret-modle": 404},
+			func(k *config.AuthKeyConfig) { k.Providers = []string{"other"} }, nil},
+		{"allowed models", "secret-model", map[string]int{"Secret-Model": 403, "secret-modle": 403},
+			func(k *config.AuthKeyConfig) { k.Models = []string{"gpt-4o"} }, nil},
+		{"allowed models that name what was asked", "secret-model", map[string]int{"Secret-Model": 403, "secret-modle": 404},
+			func(k *config.AuthKeyConfig) { k.Models = []string{"Secret-Model", "secret-modle"} }, nil},
+		{"access groups", "secret-model", map[string]int{"Secret-Model": 403, "Secret-modle": 404},
+			func(k *config.AuthKeyConfig) { k.Metadata["access_groups"] = "team" }, nil},
+		// A managed id in another letter case is that model, so the policy's own
+		// refusal names it (managed_model_not_allowed).
+		{"managed policy", "qwen3.7-flash", map[string]int{"qwen3.7-flsh": 404}, nil,
+			func(o *tenant.OrgConfig) { o.ManagedModels.DenyModels = []string{"qwen/qwen3.7-flash"} }},
+	} {
+		for asked, status := range c.asked {
+			t.Run(c.name+"/"+asked, func(t *testing.T) {
+				org := dxBYOKOrg()
+				org.Providers["operator"].Models = []string{"secret-model"}
+				org.ManagedModels = managedOptIn().ManagedModels
+				if c.org != nil {
+					c.org(org)
+				}
+				g := newManagedTestGatewayWith(t, org, managedGatewayOptions{authPlugin: true, configure: func(cfg *config.Config) {
+					cfg.Routing.AccessGroups = config.AccessGroupsConfig{"team": {Models: []string{"Secret-*"}}}
+					if c.key != nil {
+						c.key(&cfg.Auth.Keys[0])
+					}
+				}})
+				w := g.chat(t, chatBody(asked), nil)
+				if w.Code != status {
+					t.Errorf("answer = %d %s, want %d", w.Code, dxBody(w), status)
+				}
+				if strings.Contains(w.Body.String(), c.hidden) {
+					t.Errorf("answer = %d %s: it names %s, which the key may not call", w.Code, dxBody(w), c.hidden)
+				}
+			})
+		}
+	}
+}
+
+// A model asked for in the wrong letter case is a model nothing serves, so the
+// caller's own fallbacks serve the request.
+func TestDXOtherLetterCaseMovesToTheCallersFallbacks(t *testing.T) {
+	g := newManagedTestGateway(t, dxBYOKOrg())
+	w := g.chat(t, `{"model":"GPT-4o","models":["gpt-4o"],"messages":[{"role":"user","content":"hi"}]}`, nil)
+	if w.Code != http.StatusOK || g.operator.calls() != 1 {
+		t.Fatalf("answer = %d %s after %d calls, want 200 from the fallback", w.Code, dxBody(w), g.operator.calls())
+	}
 }
 
 // A Future AGI model while the org's Future AGI credits are off says so and
@@ -231,6 +332,10 @@ func TestDXInvalidJSONNamesNoGoTypes(t *testing.T) {
 		`{"error":{"message":"Invalid JSON in request body: the body must be a JSON object, not a number.","type":"invalid_request_error","param":null,"code":"invalid_json"}}`)
 	expectDXAnswer(t, g.chat(t, `{"model":"gpt-4o","messages":"hi"}`, nil), http.StatusBadRequest,
 		`{"error":{"message":"Invalid JSON in request body: \"messages\" must be an array, not a string.","type":"invalid_request_error","param":null,"code":"invalid_json"}}`)
+	expectDXAnswer(t, g.chat(t, `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}],"extra_body":{"temperature":"hot"}}`, nil), http.StatusBadRequest,
+		`{"error":{"message":"extra_body does not fit the request: \"temperature\" must be a number, not a string.","type":"invalid_request_error","param":"extra_body","code":"invalid_extra_body"}}`)
+	expectDXAnswer(t, dxRequest(g.srv, http.MethodPost, "/v1/batches", `{"requests":"hi"}`, map[string]string{"Authorization": "Bearer " + managedOrgKey}), http.StatusBadRequest,
+		`{"error":{"message":"invalid JSON: \"requests\" must be an array, not a string.","type":"invalid_request_error","param":null,"code":"invalid_request"}}`)
 	// A syntax error keeps encoding/json's description, which names only JSON.
 	expectDXAnswer(t, g.chat(t, `{"model": "gpt-4o", "messages": [`, nil), http.StatusBadRequest,
 		`{"error":{"message":"Invalid JSON in request body: unexpected end of JSON input","type":"invalid_request_error","param":null,"code":"invalid_json"}}`)

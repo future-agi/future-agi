@@ -52,7 +52,7 @@ export default function RemixBlock({
             color: "text.secondary",
             typography: "s3",
             fontWeight: 500,
-            lineHeight: "18px",
+            lineHeight: "16px",
           }}
         >
           {remixCount}

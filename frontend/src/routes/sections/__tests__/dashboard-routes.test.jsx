@@ -29,8 +29,10 @@ import { paths } from "../../paths";
 import CapabilityGate from "src/components/capability-gate";
 import HarnessToEnvironment from "../../components/harness-to-environment";
 import LegacyMetricsRedirect from "../../components/legacy_metrics_redirect";
+import RoleProtection from "../../components/role-protection";
 import { dashboardRoutes } from "../dashboard";
 import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
+import ObserveToHub from "src/sections/insights-hub/ObserveToHub";
 import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 
 function findChildRoute(route, path) {
@@ -102,6 +104,14 @@ describe("dashboard route registry", () => {
     const element = findChildRoute(observeRoute, path)?.element;
     expect(element?.type).toBe(CapabilityGate);
     expect(element.props.feature).toBe(feature);
+  });
+
+  // With the Insights hub on, a project's Ask and Insights open the hub. The
+  // redirect wraps the project page, so it runs before that page mounts.
+  it("wraps the observe project page in the hub redirect", () => {
+    const [dashboardRoute] = dashboardRoutes(null, null, { isCloud: false });
+    const observeRoute = findChildRoute(dashboardRoute, "observe/:observeId");
+    expect(observeRoute?.element?.type).toBe(ObserveToHub);
   });
 
   // The Insights hub mounts the same pages in the same gates as Observe.
@@ -728,6 +738,41 @@ describe("Gateway billing redirect route", () => {
       "/dashboard/gateway/billing",
     )?.at(-1)?.route;
     expect(cloudMemberLeaf?.element?.props?.to).toBe("/dashboard/gateway");
+  });
+});
+
+// Usage & Billing, open to everybody, links to these pages.
+describe("Billing pages for a member without a billing role", () => {
+  const settingsLeaf = (path, isCloud) =>
+    matchRoutes(
+      dashboardRoutes(
+        {
+          organization_role: "Member",
+          default_workspace_role: "workspace_member",
+        },
+        "workspace_member",
+        { isCloud },
+      ),
+      path,
+    )?.at(-1)?.route;
+
+  it.each([paths.dashboard.settings.billing, paths.dashboard.settings.pricing])(
+    "%s says whom to ask instead of a 404",
+    (path) => {
+      const { element } = settingsLeaf(path, true);
+      expect(element.type).toBe(RoleProtection);
+      expect(element.props.allowedRoles).toEqual([
+        "Owner",
+        "Admin",
+        "workspace_admin",
+      ]);
+    },
+  );
+
+  it("does not exist on a self-hosted install", () => {
+    expect(settingsLeaf(paths.dashboard.settings.billing, false)).toBe(
+      undefined,
+    );
   });
 });
 

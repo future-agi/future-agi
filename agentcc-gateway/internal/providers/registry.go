@@ -95,6 +95,9 @@ func NewRegistry(cfg *config.Config) (*Registry, error) {
 		pcfg := cfg.Providers[name]
 		// Apply provider presets (auto-fill base_url, api_format from type).
 		applyProviderPreset(&pcfg)
+		if strings.EqualFold(pcfg.APIFormat, "cohere") && isCohereCompatURL(pcfg.BaseURL) {
+			pcfg.APIFormat = "openai"
+		}
 		if !slices.Contains(providerFormats, pcfg.APIFormat) {
 			r.skipped[name] = true
 			slog.Warn("skipping provider with unsupported api_format", "provider", name, "api_format", pcfg.APIFormat)
@@ -208,6 +211,9 @@ func (r *Registry) activeTargets(cfg config.RoutingConfig) config.RoutingConfig 
 var providerFormats = []string{"openai", "anthropic", "gemini", "google", "bedrock", "cohere", "azure", APIFormatSystemOne, apiFormatTypeSafe, "deepgram", "cartesia", "twelvelabs"}
 
 func createProvider(name string, cfg config.ProviderConfig) (Provider, error) {
+	if strings.EqualFold(cfg.APIFormat, "cohere") && isCohereCompatURL(cfg.BaseURL) {
+		cfg.APIFormat = "openai"
+	}
 	switch cfg.APIFormat {
 	case "openai":
 		if cfg.DecisionProxy == nil && cfg.DecisionDialContext == nil && cfg.Proxy == nil && cfg.DialContext == nil {
@@ -969,7 +975,7 @@ func (r *Registry) ResolveForScopeWithUnrestricted(model string, excluded map[st
 		snap = router.Snapshot(model)
 	}
 	independent = askOnceEach(independent)
-	result, err := r.resolveFrom(router, explicitModelRequested, snap, model, excluded, independent)
+	result, err := r.resolveFrom(router, explicitModelRequested, snap, model, excluded, independent, false, nil)
 	var u Unrestricted
 	if router != nil && len(excluded) > 0 {
 		u = r.unrestrictedFrom(snap, explicitModelRequested, model, independent)
@@ -1019,10 +1025,23 @@ func (r *Registry) ResolveForScope(model string, excluded map[string]bool, indep
 	if router != nil {
 		snap = router.Snapshot(model)
 	}
-	return r.resolveFrom(router, explicitModelRequested, snap, model, excluded, independent)
+	return r.resolveFrom(router, explicitModelRequested, snap, model, excluded, independent, false, nil)
 }
 
-func (r *Registry) resolveFrom(router *routing.Router, explicitModelRequested bool, snap routing.TargetSnapshot, model string, excluded map[string]bool, independent func(string) bool) (*ResolveResult, error) {
+// ResolveKnownForScope is ResolveForScope under ResolveKnownWithRouting's
+// catalogue-only rule: a "<provider>/<model>" match or the only configured
+// provider serves only a model that provider lists or known has for it.
+// Router targets and model_map entries are unchanged.
+func (r *Registry) ResolveKnownForScope(model string, excluded map[string]bool, independent func(string) bool, known func(providerID, model string) bool) (*ResolveResult, error) {
+	router, explicitModelRequested := r.routerFor(model)
+	var snap routing.TargetSnapshot
+	if router != nil {
+		snap = router.Snapshot(model)
+	}
+	return r.resolveFrom(router, explicitModelRequested, snap, model, excluded, independent, true, known)
+}
+
+func (r *Registry) resolveFrom(router *routing.Router, explicitModelRequested bool, snap routing.TargetSnapshot, model string, excluded map[string]bool, independent func(string) bool, knownOnly bool, known func(providerID, model string) bool) (*ResolveResult, error) {
 	if router != nil && snap.Len() > 0 {
 		routingResult, err := router.SelectFromSnapshot(snap, excluded, explicitModelRequested, independent)
 		if err == nil {
@@ -1045,9 +1064,17 @@ func (r *Registry) resolveFrom(router *routing.Router, explicitModelRequested bo
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if providerID, p, ok := r.mappedProvider(model); ok {
+		routed := router != nil && snap.Len() > 0
 		if p != nil && !excluded[providerID] {
-			routed := router != nil && snap.Len() > 0
 			return &ResolveResult{Provider: p, ModelMapAfterRouting: routed}, nil
+		}
+		for _, altID := range r.modelProviders[model] {
+			if excluded[altID] {
+				continue
+			}
+			if altP, exists := r.providers[altID]; exists {
+				return &ResolveResult{Provider: altP, ModelMapAfterRouting: routed}, nil
+			}
 		}
 		return nil, models.ErrInternal(fmt.Sprintf("provider %q configured for model %q but not found", r.modelMap[model], model))
 	}
@@ -1055,6 +1082,9 @@ func (r *Registry) resolveFrom(router *routing.Router, explicitModelRequested bo
 	if idx := strings.Index(model, "/"); idx > 0 {
 		providerID := model[:idx]
 		if p, ok := r.providers[providerID]; ok && !excluded[providerID] {
+			if knownOnly && !r.knowsModel(providerID, known, model[idx+1:], model) {
+				return nil, modelNotFound(model)
+			}
 			return &ResolveResult{Provider: p, ModelOverride: r.prefixUpstreamModel(providerID, p, model)}, nil
 		}
 	}
@@ -1062,6 +1092,9 @@ func (r *Registry) resolveFrom(router *routing.Router, explicitModelRequested bo
 	if len(r.providers) == 1 && len(r.skipped) == 0 {
 		for id, p := range r.providers {
 			if !excluded[id] {
+				if knownOnly && !r.knowsModel(id, known, model, ResolveModelName(model)) {
+					return nil, modelNotFound(model)
+				}
 				return &ResolveResult{Provider: p}, nil
 			}
 		}

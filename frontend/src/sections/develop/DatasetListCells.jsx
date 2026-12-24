@@ -198,7 +198,7 @@ export const NameCell = ({ row, query }) => {
             else ev.preventDefault();
           }}
           typography="s1"
-          fontWeight="fontWeightSemiBold"
+          fontWeight="fontWeightMedium"
           color="text.primary"
           title={row.name}
           sx={{
@@ -229,7 +229,7 @@ export const NameCell = ({ row, query }) => {
             >
               <Iconify
                 icon="solar:lock-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.secondary" }}
               />
             </Box>
@@ -769,7 +769,7 @@ export const SourceCell = ({ value }) => {
   };
   return (
     <Stack direction="row" alignItems="center" gap={0.5}>
-      <Iconify icon={s.icon} width={14} sx={{ color: "text.secondary" }} />
+      <Iconify icon={s.icon} width={13} sx={{ color: "text.secondary" }} />
       <Typography typography="s2" color="text.secondary">
         {s.label}
       </Typography>
@@ -976,7 +976,7 @@ export const RowMenuList = ({
                     ...(it.note && { mt: 0.25, opacity: 0.6 }),
                   }}
                 >
-                  <Iconify icon={it.icon} width={16} />
+                  <Iconify icon={it.icon} width={14} />
                 </ListItemIcon>
                 <ListItemText
                   sx={it.note ? { my: 0 } : undefined}
@@ -1035,7 +1035,7 @@ export const RowMenu = ({ row, actions, canEdit, canDelete }) => {
             setAnchor(e.currentTarget);
           }}
         >
-          <Iconify icon="solar:menu-dots-vertical-linear" width={18} />
+          <Iconify icon="solar:menu-dots-vertical-linear" width={16} />
         </IconButton>
       </CustomTooltip>
       <RowMenuList

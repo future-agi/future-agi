@@ -71,7 +71,7 @@ export default function DraftCostLine({
           data-testid="source-cost-help"
           sx={{ color: "text.secondary" }}
         >
-          <Iconify icon="solar:question-circle-linear" width={14} />
+          <Iconify icon="solar:question-circle-linear" width={13} />
         </IconButton>
       </CustomTooltip>
     </Stack>

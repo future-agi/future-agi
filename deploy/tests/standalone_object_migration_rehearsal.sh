@@ -312,9 +312,9 @@ on_volume "$VOLUME" 'test -f /data/objects-migration/DONE &&
   test -f /data/objects.minio-legacy/.minio.sys/format.json &&
   ! test -e /data/objects/.minio.sys && ! test -e /data/objects-v2' \
   || fail "(b) the trees are not in place after the migration"
-# No policy is accepted: the app, which writes one on its next upload, does not
-# run here.
-check_to_store b /work/seed.json --policy same-or-absent
+# The copier translates MinIO's bucket policy into the equivalent VersityGW
+# policy so public URLs return 200 and private prefixes stay 403 immediately.
+check_to_store b /work/seed.json --policy equivalent
 manifest_of > "$WORK/manifest-b.txt"
 rows=$(wc -l < "$WORK/manifest-b.txt")
 [ "$rows" -eq "$seeded" ] || fail "(b) the manifest has $rows rows for $seeded objects"
@@ -397,7 +397,7 @@ if ! cmp -s "$WORK/manifest-b.txt" "$WORK/manifest-d.txt"; then
   diff "$WORK/manifest-b.txt" "$WORK/manifest-d.txt" | head -n 20 >&2 || true
   fail "(d) the manifest after a stopped copy differs from (b)'s"
 fi
-check_to_store d /work/seed.json --policy same-or-absent
+check_to_store d /work/seed.json --policy equivalent
 pass "(d) a copy killed after $killed objects continues on the next run and ends with (b)'s manifest"
 
 # ---- (f) not enough free space ----------------------------------------------
@@ -481,5 +481,5 @@ on_volume "$VOLUME" 'test -f /data/objects-migration/DONE &&
   ! test -e /data/objects/.minio.sys && ! test -e /data/objects/futureagi/small.txt &&
   test -f /data/objects/futureagi/drift/added.txt' \
   || fail "(g) the swapped-in tree does not hold the new object without the deleted one"
-check_to_store g /work/seed-g.json --policy same-or-absent
+check_to_store g /work/seed-g.json --policy equivalent
 pass "(g) after a run stopped at the swap, an object written and one deleted through the old MinIO: the next run copies the new one, drops the deleted one, and swaps in a tree with exactly the old store's objects"

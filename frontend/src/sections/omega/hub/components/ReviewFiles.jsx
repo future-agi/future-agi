@@ -1,17 +1,31 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 
-import { useReviewFile } from "../api/queries";
+import { useReviewFile, useReviewPicture } from "../api/queries";
 import { findingsByFile, marksFor } from "../lib/report";
 
 import FileTree from "./FileTree";
-import FileViewer from "./FileViewer";
+import FileViewer, { isPicture } from "./FileViewer";
+
+// A local address for a picture's bytes, given back when they change or the
+// page closes. Null until there is one for these bytes.
+function useLocalUrl(blob) {
+  const [made, setMade] = useState(null);
+  useEffect(() => {
+    if (!blob) return undefined;
+    const url = URL.createObjectURL(blob);
+    setMade({ blob, url });
+    return () => URL.revokeObjectURL(url);
+  }, [blob]);
+  return blob && made?.blob === blob ? made.url : null;
+}
 
 // The submission's files for a reviewer (SPEC §5.2): the tree with per-file
-// findings, and a plain-text viewer that marks each finding's line. The page
-// may choose the file (a flag's place opens its file here); otherwise the
-// first file with a finding opens.
+// findings, and a viewer that shows the chosen file whole: a picture as a
+// picture, anything else as plain text with each finding's line marked. The
+// page may choose the file (a flag's place opens its file here); otherwise
+// the first file with a finding opens.
 export default function ReviewFiles({ submission, selected, onSelect }) {
   const byFile = findingsByFile(submission.report);
   const files = submission.files || [];
@@ -25,8 +39,12 @@ export default function ReviewFiles({ submission, selected, onSelect }) {
     setOwn(next);
     onSelect?.(next);
   };
-  const image = /\.(png|jpe?g|gif|webp)$/i.test(path || "");
+  const image = isPicture(path);
   const file = useReviewFile(submission.id, image ? null : path);
+  const picture = useReviewPicture(submission.id, image ? path : null);
+  const imageUrl = useLocalUrl(picture.data);
+  const shown = image ? picture : file;
+  const opening = Boolean(picture.data) && !imageUrl;
   return (
     <Box
       data-testid="hub-review-files"
@@ -46,8 +64,9 @@ export default function ReviewFiles({ submission, selected, onSelect }) {
       <FileViewer
         path={path}
         text={file.data}
-        isLoading={file.isLoading}
-        error={file.error}
+        imageUrl={imageUrl}
+        isLoading={shown.isLoading || opening}
+        error={shown.error}
         marks={marksFor(path, { report: submission.report })}
       />
     </Box>

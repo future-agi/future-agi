@@ -357,6 +357,19 @@ def embed_trace_inputs(trace_ids: List[str], project_id: str) -> int:
     embeddings = embed_texts(texts)
 
     stored = store_trace_input_embeddings(embeddable, embeddings)
+    if stored:
+        try:
+            from tracer.services.embedding_projection import (
+                invalidate_projection,
+            )
+
+            for target_project_id in {str(inp.project_id) for inp in embeddable} or {
+                str(project_id)
+            }:
+                invalidate_projection(target_project_id)
+        except Exception:
+            # The insert already succeeded; a cache error must not fail it.
+            logger.warning("embedding_projection_invalidate_failed", exc_info=True)
     logger.info(
         "trace_inputs_embedded",
         project_id=project_id,

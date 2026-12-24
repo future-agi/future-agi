@@ -32,11 +32,13 @@ type ToolCallLimit struct {
 	Limit int64
 }
 
+// do runs fn detached from the caller's cancellation and deadline, which are not
+// Redis failures and must not count against the shared breaker.
 func (s *ToolCallBudgetStore) do(ctx context.Context, fn func(context.Context, redis.UniversalClient) error) error {
 	if s == nil || s.client == nil {
 		return errors.New("tool limits unavailable")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 500*time.Millisecond)
 	defer cancel()
 	return s.client.Do(func(r redis.UniversalClient) error { return fn(ctx, r) })
 }

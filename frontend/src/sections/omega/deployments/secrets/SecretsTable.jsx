@@ -16,7 +16,7 @@ import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import { relativeTime } from "../lib/format";
 import { kindLabel, usageLabel } from "../lib/secretForm";
 
-const mono = { fontFamily: "monospace", fontSize: 12 };
+const mono = { fontFamily: "monospace", fontSize: 11 };
 const headCell = {
   typography: "s2",
   fontWeight: 500,

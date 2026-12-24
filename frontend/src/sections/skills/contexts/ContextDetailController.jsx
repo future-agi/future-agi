@@ -41,6 +41,14 @@ function ContextCheckTracing({ contextId, name }) {
 }
 ContextCheckTracing.propTypes = { contextId: PropTypes.string.isRequired, name: PropTypes.string.isRequired };
 
+// The connected apps with their "Connect an app" button. What was connected last is kept here, because the button
+// is mounted again when the first app replaces the empty state.
+function ConnectedApps({ contextId, canRegister, ...view }) {
+  const [registered, setRegistered] = useState(null);
+  return <ContextConsumersView {...view} registrationAction={<ContextTargetRegistration contextId={contextId} canRegister={canRegister} registered={registered} onRegistered={setRegistered} />} />;
+}
+ConnectedApps.propTypes = { contextId: PropTypes.string.isRequired, canRegister: PropTypes.bool.isRequired };
+
 // Intent: authors inspect one exact context before choosing a draft origin.
 // Hierarchy: immutable identity first, delivery observations separate from use.
 // Palette/depth/surfaces: existing neutral theme and flat divider surfaces.
@@ -116,7 +124,7 @@ function Detail() {
           source={{ testingDraft, draftAvailable: Boolean(query.data?.ownDraft), releaseAvailable: Boolean(selectedVersion), isLoading: testingDraft && draft.isLoading, isError: testingDraft && draft.isError, onRetry: draft.refetch,
             onSelect: (useDraft) => setParams((current) => { const next = new URLSearchParams(current); if (useDraft) next.set('draft', '1'); else next.delete('draft'); return next; }) }} />,
         versions: <ContextVersionsTable viewedNumber={selectedVersion?.number} latestVersion={query.data?.context.latestVersion} contextId={contextId} query={versions} productionVersion={query.data?.context.labels?.find((label) => label.name === 'production')?.version} page={versionPage} onPageChange={setVersionPage} onSelectVersion={(value) => { selectPath('AGENTS.md'); setParams((current) => { const next = new URLSearchParams(current); next.set('version', String(value)); return next; }); }} />,
-        consumers: <Stack spacing={1.5}><ContextConsumersView registrationAction={<ContextTargetRegistration contextId={contextId} canRegister={!query.isError && query.data?.releaseState.permissions.canPublish === true} />} scopeKey={scopeKey} state={params.get('tab') === 'consumers' && PREVIEW_STATES.includes(params.get('state')) ? params.get('state') : consumers.isLoading ? 'loading' : consumers.isError ? 'error' : consumers.data ? 'ready' : 'unavailable'} data={consumers.data} windowDays={windowDays} onWindowChange={(days) => { setWindowDays(days); setConsumerPage(1); }} onPageChange={setConsumerPage} onRetry={consumers.refetch} versionNumbers={Object.fromEntries(allChoices.map((row) => [row.id, row.number]))} /></Stack>,
+        consumers: <Stack spacing={1.5}><ConnectedApps contextId={contextId} canRegister={!query.isError && query.data?.releaseState.permissions.canPublish === true} scopeKey={scopeKey} state={params.get('tab') === 'consumers' && PREVIEW_STATES.includes(params.get('state')) ? params.get('state') : consumers.isLoading ? 'loading' : consumers.isError ? 'error' : consumers.data ? 'ready' : 'unavailable'} data={consumers.data} windowDays={windowDays} onWindowChange={(days) => { setWindowDays(days); setConsumerPage(1); }} onPageChange={setConsumerPage} onRetry={consumers.refetch} versionNumbers={Object.fromEntries(allChoices.map((row) => [row.id, row.number]))} /></Stack>,
         // J6: incident recovery choice and local/application recovery guidance.
         recovery: query.data?.context ? <J6RecoveryPanel contextId={contextId} contextName={query.data.context.name} /> : null,
         use: <Stack spacing={2}>

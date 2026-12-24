@@ -5,7 +5,7 @@ topics did in the window against the compare window, all recomputed on the
 filtered units (F123):
 
 - built-in lenses use the story kinds in their priority order
-  (want: regression, new, unmet, silent, concentration, cost, grew/fewer,
+  (want: regression, new, unmet, silent, cost, concentration, grew/fewer,
   most_unresolved; short: regression (a count), silent, unmet, peaks,
   concentration, grew/fewer, most_unresolved);
 - the feel lens and custom lenses use the generated set: the biggest drops
@@ -18,19 +18,27 @@ thresholds marked "new" are this chunk's (tune them on real data).
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
+import re
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
 import structlog
+from django.core.cache import cache
 from django.db.models import Count, F, Q, Sum
 from django.db.models.fields.json import KeyTextTransform
 
-from tracer.services.topics import analytics, measures, stats
+from tracer.services.topics import analytics, measures, pg_memory, stats
 
 logger = structlog.get_logger(__name__)
 
 MAX_CARDS = 3
+# Kept as long as the Topics list's copy, keyed the same way.
+CARDS_CACHE_S = analytics.OVERVIEW_CACHE_S
+CARDS_CACHE_PREFIX = "topics-changes:v2"
 MIN_N = 30
 DROP_POINTS = 0.03  # overview.js:1369
 COUNT_RATIO = 1.5  # new
@@ -49,6 +57,9 @@ CONCENTRATION_GAP = -0.08
 CONCENTRATION_TOPICS = 2
 GENERIC_DROPS = 2
 GENERIC_PEAKS = 2
+# How a drop's "picked by" line ends on a card whose fix Simulate can test;
+# a card that only opens its topic leaves it out.
+FIX_TESTED = ", where a fix can be tested"
 
 KIND_CHIP = {
     "regression": "got_worse",
@@ -65,13 +76,17 @@ KIND_CHIP = {
 }
 NOT_HERO = frozenset({"cost", "unmet", "new", "mix_changed"})
 PRIORITY = {
+    # The cheaper route comes before "worst on": the design's coding
+    # overview shows a drop, a new topic and the cost card (data.js
+    # whatChanged), and two concentrated topics would otherwise always fill
+    # the last slots.
     "want": (
         "regression",
         "new",
         "unmet",
         "silent",
-        "concentration",
         "cost",
+        "concentration",
         "volume",
         "most_unresolved",
     ),
@@ -127,11 +142,38 @@ def _short_marker(name: str) -> str:
     return name
 
 
-def _period_words(window) -> tuple[str, str]:
+def _period_words(window, compared: dict | None = None) -> tuple[str, str]:
+    """(this period, the period before) in words. A compare longer than the
+    window (the 30 days before a week) is named for what its counts are: a
+    stretch as long as this one, read off the 30 days before."""
     days = (window[1] - window[0]).total_seconds() / 86400
+    longer = analytics.count_scale(compared) != 1
+    # A window shorter than a week on the 7 days before is set against the
+    # same span a week earlier (``analytics._previous``), named as its label
+    # names it: "the same day last week".
+    label = str((compared or {}).get("label") or "")
+    if not longer and label.startswith("Same "):
+        return "this period", f"the {label[:1].lower()}{label[1:]}"
     if 6.5 <= days <= 7.5:
-        return "this week", "the week before"
-    return "this period", "the period before"
+        return "this week", (
+            "a week in the 30 days before" if longer else "the week before"
+        )
+    return "this period", (
+        "as long in the 30 days before" if longer else "the period before"
+    )
+
+
+def goal_before_words(window, compared: dict | None) -> str:
+    """The level a goal goes back to, as its tooltip names it, in the same
+    words on the overview's cards and on the topic page: before the release
+    the changes are measured against, else the period before ("of the week
+    before"; "of the 30 days before" for a longer compare)."""
+    marker = compared.get("marker") if isinstance(compared, dict) else None
+    if isinstance(marker, dict) and marker.get("name"):
+        return f"before {marker['name']}"
+    if analytics.count_scale(compared) != 1:
+        return "of the 30 days before"
+    return f"of {_period_words(window, compared)[1]}"
 
 
 # ── Goals (overview.js:607-678) ─────────────────────────────────────────────
@@ -172,6 +214,52 @@ def count_goal(per_day, prev_per_day) -> int:
     return nice_down(per_day * 0.7)
 
 
+def rate_goal_why(
+    value,
+    previous,
+    average,
+    higher_is_better: bool,
+    *,
+    many: str = "sessions",
+    before: str = "of the period before",
+) -> str | None:
+    """Why ``rate_goal`` suggests its goal, as the goal's tooltip says it
+    (overview.js:675-677): back to the level before a drop, up to the
+    project's average, or 5 points short of today. None without a goal.
+    ``before`` names the level before: "of the week before", or "before
+    Prompt v2.4" when the change is measured against a release."""
+    goal = rate_goal(value, previous, average, higher_is_better)
+    if goal is None:
+        return None
+
+    def flip(v):
+        return v if v is None or higher_is_better else 1 - v
+
+    v, p, a = flip(value), flip(previous), flip(average)
+    if p is not None and p - v >= 0.05:
+        # "just under the 92%" when the goal is rounded down from it.
+        near = abs(flip(goal) - p) >= 0.005
+        word = ("just under " if higher_is_better else "just over ") if near else ""
+        return f"{word}the {_pct(previous)} {before}"
+    if a is not None and v < a:
+        return f"the average across all {many}: {_pct(average)}"
+    side = "under" if higher_is_better else "over"
+    return f"about 5 points {side} today, so a slip is caught early"
+
+
+def count_goal_why(
+    per_day, prev_per_day, *, before: str = "of the period before"
+) -> str:
+    """Why ``count_goal`` suggests its goal: the level before the topic
+    grew, else a 30% cut to start from (overview.js:633-646)."""
+    if prev_per_day and per_day >= prev_per_day * 1.15:
+        return f"the level {before}: {round(prev_per_day):,} a day"
+    return (
+        f"a starting goal Topics suggests, 30% under today ({round(per_day):,} "
+        "a day). Set your own any time"
+    )
+
+
 def worse_than(value: float | None, goal: float | None, higher_is_better: bool) -> bool:
     if value is None or goal is None:
         return False
@@ -200,7 +288,8 @@ def _series_ids(project, unit, filters, span):
             "topics_changes_series_scope_unreadable", project_id=str(project.id)
         )
         return set()
-    return None if found is None else set(found)
+    # A set as it came (scope.AllUnits stays one).
+    return None if found is None else found if isinstance(found, set) else set(found)
 
 
 def _attributed_marker(project, lens, topic_id, window, measure_id):
@@ -284,9 +373,51 @@ def _cross(project, lens, other_lens, window, unit_ids) -> dict:
     return {(str(r["topic_id"]), str(r["other"])): int(r["n"]) for r in rows}
 
 
+class _WantReads:
+    """What the peaks and "mix changed" cards read of What users want, read
+    once for both: the units sorted into a topic of each grouping, and the
+    want topics' counts with their resolution rate. Those counts are the
+    want Topics list's own grouped read (no users), so they come from its
+    copy when the list was read on this window (``analytics.shared_read``)."""
+
+    def __init__(self, project, lens, window, unit_ids):
+        self.project = project
+        self.lens = lens
+        self.window = window
+        self.unit_ids = unit_ids
+        self._cross = None
+        self._rows = None
+
+    def cross(self) -> dict:
+        if self._cross is None:
+            self._cross = _cross(
+                self.project, self.lens, "want", self.window, self.unit_ids
+            )
+        return self._cross
+
+    def rows(self) -> dict:
+        if self._rows is None:
+            stamp = analytics.data_stamp(
+                analytics._latest_read(self.project),
+                analytics._taxonomy_version(self.project, "want"),
+                analytics.topics_stamp(self.project, "want"),
+            )
+            self._rows = analytics.topic_aggregates(
+                self.project,
+                "want",
+                window=self.window,
+                unit_ids=self.unit_ids,
+                measure_id="resolution_rate",
+                with_users=False,
+                _stamp=stamp,
+            )
+        return self._rows
+
+
 def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
     """The cheapest model that already serves the topic at its resolution
-    (within 2 points) on 30+ units: {"model", "cost"}, or None."""
+    (within 2 points) on 30+ units: {"model", "cost", "n", "resolution"}
+    (the units it served and how many it resolved), or None."""
     model = KeyTextTransform("model", "fact__attrs")
     rows = (
         _store()
@@ -309,11 +440,57 @@ def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
         if not row["model_name"] or n < MIN_N or not cost_n:
             continue
         per = float(row["cost_sum"] or 0) / cost_n
-        if int(row["resolved"] or 0) / n < resolution - COST_GUARD or per >= cost:
+        rate = int(row["resolved"] or 0) / n
+        if rate < resolution - COST_GUARD or per >= cost:
             continue
         if best is None or per < best["cost"]:
-            best = {"model": row["model_name"], "cost": per}
+            best = {"model": row["model_name"], "cost": per, "n": n, "resolution": rate}
     return best
+
+
+def _route_chip(row: dict, cheaper: dict | None) -> str:
+    """The cheaper-route card's chip. "costs_most" only on the row the topic
+    list marks Costs the most (its chips, read from the same rows: the top
+    spend holding COSTS_MOST_SHARE of it), so one page never names two
+    topics, or a topic the list does not mark. Else "cheaper" (Could run
+    cheaper) only when a cheaper model already serves the topic, as its tip
+    says; else "worth_a_look". The overview shows no chip on a cost card (its
+    title says it); the chip is for the API's other readers."""
+    if "costs_most" in (row.get("chips") or []):
+        return "costs_most"
+    return "cheaper" if cheaper else "worth_a_look"
+
+
+def cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
+    """``_cheaper_model`` for the topic page's Cheaper model step."""
+    return _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost)
+
+
+_VERSION_COLUMNS = ("prompt_version", "service_version")
+
+
+def _pinned_versions(filters) -> set[str]:
+    """The one prompt or service version each such filter holds the units to
+    ("Prompt version is v2.4"); a column held to several keeps none."""
+    from tracer.services.topics.scope import pinned_values
+
+    pinned = pinned_values(filters or [])
+    held = set()
+    for column in _VERSION_COLUMNS:
+        values = pinned.get(column) or []
+        if len(values) == 1 and values[0]:
+            held.add(str(values[0]))
+    return held
+
+
+def _release_kept(marker, versions: set[str]) -> bool:
+    """Whether ``versions`` (``_pinned_versions``) name the release
+    ``marker``, by its name ("v2.4") or the version it names ("Prompt v2.4"
+    names "v2.4")."""
+    if not marker or not versions:
+        return False
+    named = str(marker.get("version") or "")
+    return marker.get("name") in versions or bool(named and named in versions)
 
 
 def _filtered_note(
@@ -393,6 +570,7 @@ def _effective_compare(compare: str, window) -> str:
     return "prev7" if days <= 8 else "prev30"
 
 
+@pg_memory.parallel_fallback()
 def cards(
     project,
     lens: str,
@@ -402,8 +580,184 @@ def cards(
     measure_id: str,
     unit_ids,
     filters: list[dict],
+    _lean: bool = False,
 ) -> dict:
-    """E09: {"hero_id", "cards": [...]} (CONTRACT §2.7.2)."""
+    """E09: {"hero_id", "cards": [...]} (CONTRACT §2.7.2).
+
+    Kept CARDS_CACHE_S per exact window and request, keyed as the Topics
+    list's copy is (the newest read, the taxonomy version and
+    ``analytics.topics_stamp``); the page reads both beside each other on
+    one window. A drop's why link is looked up on every read, outside the
+    copy. ``_lean`` reads the cards' Topics list without the users and the
+    daily series (``analytics.topic_rows``'s ``_context["lean"]``), which no
+    card reads: for a caller that does not share the list's own copy (All
+    projects under a filter). The cards are the same."""
+    # The cards test their changes with scipy: imported beside these reads.
+    stats.warm()
+    measure_id = measures.parse_id(measure_id)
+    stamp = analytics.data_stamp(
+        analytics._latest_read(project),
+        analytics._taxonomy_version(project, lens),
+        analytics.topics_stamp(project, lens),
+    )
+    key = _cards_key(
+        project,
+        lens,
+        window=window,
+        compare=compare,
+        measure_id=measure_id,
+        unit_ids=unit_ids,
+        filters=filters,
+        stamp=stamp,
+    )
+    try:
+        cached = cache.get(key)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a read
+        cached = None
+    if isinstance(cached, dict) and "result" in cached:
+        result: dict = cached["result"]
+        rows = cached.get("why_rows") or []
+        refs = (
+            analytics.why_refs(project, lens, rows, window, measure_id) if rows else {}
+        )
+        for card in result["cards"]:
+            if card["kind"] == "regression":
+                card["why"] = refs.get(card["topic_id"])
+        return result
+    why_rows: list[dict] = []
+    result = _cards_body(
+        project,
+        lens,
+        window=window,
+        compare=compare,
+        measure_id=measure_id,
+        unit_ids=unit_ids,
+        filters=filters,
+        why_rows=why_rows,
+        stamp=stamp,
+        lean=_lean,
+    )
+    try:
+        cache.set(key, {"result": result, "why_rows": why_rows}, CARDS_CACHE_S)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a read
+        logger.warning("topics_changes_cache_unwritable", exc_info=True)
+    return result
+
+
+def _cards_key(
+    project, lens, *, window, compare, measure_id, unit_ids, filters, stamp: str
+) -> str:
+    """The cards' copy: the request and the lens's ``analytics.data_stamp``
+    (the newest read, the taxonomy version and the topics)."""
+    payload = {
+        "window": [analytics._iso(window[0]), analytics._iso(window[1])],
+        "compare": compare,
+        "measure": measure_id,
+        "ids": analytics.ids_digest(unit_ids),
+        "filters": filters or [],
+        "stamp": stamp,
+    }
+    raw = json.dumps(payload, sort_keys=True, default=str)
+    digest = hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()
+    return f"{CARDS_CACHE_PREFIX}:{project.id}:{lens}:{digest}"
+
+
+def _read_ahead(
+    project,
+    lens: str,
+    *,
+    window,
+    compare: str,
+    measure_id: str,
+    unit: str,
+    config,
+    stamp: str,
+    want_reads: _WantReads,
+) -> None:
+    """The cards' independent reads at once, as the Topics list's first read
+    runs its own (``analytics.prefetch``): the window's totals, the rows'
+    grouped reads, the series the cards draw and, beside a lens other than
+    What users want, its reads. Each is kept (under the stamp, or on
+    ``want_reads``), so the cards then read them from their copies."""
+    ids = [
+        str(t)
+        for t in analytics._open_topics(project, lens).values_list("id", flat=True)
+    ]
+
+    def totals() -> dict:
+        return analytics.window_totals(
+            project,
+            lens,
+            unit,
+            window,
+            None,
+            analytics.resolved_measure(project, measure_id, window),
+            stamp=stamp,
+        )
+
+    calls: list[Callable[[], object]] = [
+        totals,
+        lambda: analytics.topic_rows(
+            project,
+            lens,
+            window=window,
+            compare=_effective_compare(compare, window),
+            measure_id=measure_id,
+            unit_ids=None,
+            filters=[],
+            # The units in the window from the totals' copy, read beside.
+            _context={
+                "config": config,
+                "stamp": stamp,
+                "matched_of": lambda: totals()["matched"],
+            },
+        ),
+        lambda: analytics.daily(
+            project,
+            lens,
+            ids,
+            window=window,
+            measure_id=measure_id,
+            unit_ids=None,
+            _stamp=stamp,
+        ),
+    ]
+    if lens != "want":
+        calls += [want_reads.rows, want_reads.cross]
+    if lens != "short":
+        # A drop names the release it follows: which units carry each
+        # release is read (and kept) here, over the span its chart draws.
+        end = window[1]
+        span_start = min(window[0], end - timedelta(days=analytics.DAILY_DAYS))
+        calls.append(lambda: _warm_releases(project, lens, (span_start, end)))
+    analytics.prefetch(calls)
+
+
+def _warm_releases(project, lens: str, window) -> None:
+    try:
+        from tracer.services.topics.release_attribution import warm_bases
+    except ImportError:
+        return
+    warm_bases(project, lens, window=window)
+
+
+def _cards_body(
+    project,
+    lens: str,
+    *,
+    window,
+    compare: str,
+    measure_id: str,
+    unit_ids,
+    filters: list[dict],
+    why_rows: list[dict],
+    stamp: str | None = None,
+    lean: bool = False,
+) -> dict:
+    """The cards (``cards``); ``why_rows`` gets the drops' rows the why
+    lookup reads, so a copy can look their links up again. ``stamp`` shares
+    the grouped reads with the Topics list (``analytics.shared_read``);
+    ``lean`` reads that list without the users and the daily series."""
     from tracer.models.topics import Topic, TopicConfig
 
     measure_id = measures.parse_id(measure_id)
@@ -417,10 +771,42 @@ def cards(
     # A worse change is a drop where higher is better, else a rise.
     move = "drop" if hib else "rise"
     start, end = window
-    this_period, period_before = _period_words(window)
-    store = _store()
+    # Peaks and "mix changed" read What users want: once, for both.
+    want_reads = _WantReads(project, lens, window, unit_ids)
+    if stamp is not None and unit_ids is None and not filters:
+        _read_ahead(
+            project,
+            lens,
+            window=window,
+            compare=compare,
+            measure_id=measure_id,
+            unit=unit,
+            config=config,
+            stamp=stamp,
+            want_reads=want_reads,
+        )
 
-    context: dict[str, Any] = {"config": config}
+    # The window's units and the measure over them, read once and kept beside
+    # the Topics list's (whose read is the same).
+    totals = analytics.window_totals(
+        project,
+        lens,
+        unit,
+        window,
+        unit_ids,
+        analytics.resolved_measure(project, measure_id, window),
+        stamp=stamp,
+    )
+    context: dict[str, Any] = {
+        "config": config,
+        "stamp": stamp,
+        "matched": totals["matched"],
+        # Where AI falls short: silent failures against every unit of the
+        # window, as the Topics list reads them.
+        "base_rates": analytics.window_signal_rates(totals, lens),
+    }
+    if lean:
+        context["lean"] = True
     rows = analytics.topic_rows(
         project,
         lens,
@@ -436,6 +822,7 @@ def cards(
     now, prev = context["now"], context["prev"]
     compared = context["compare"]
     agg_measure = context["agg_measure"]
+    this_period, period_before = _period_words(window, compared)
     by_id = {row["id"]: row for row in rows}
     topics = {
         str(t.id): t for t in Topic.objects.filter(project=project, id__in=list(by_id))
@@ -446,16 +833,16 @@ def cards(
         tid for tid, t in topics.items() if getattr(t, "expected_handoff", False)
     }
 
-    facts = store.facts(project, unit=unit, window=window, unit_ids=unit_ids)
-    total = context.get("matched") or facts.count()
-    average = measures.value(agg_measure, facts) if agg_measure else None
+    total = totals["matched"]
+    average = totals["measure"] if agg_measure else None
     days = max(1.0, (end - start).total_seconds() / 86400)
     prev_days = days
     if compared["start"] is not None:
         prev_days = max(
             1.0, (compared["end"] - compared["start"]).total_seconds() / 86400
         )
-    project_rates = analytics.project_rates(now)
+    project_rates = context.get("base_rates") or analytics.project_rates(now)
+    goal_before = goal_before_words(window, compared)
 
     span = (end - timedelta(days=analytics.DAILY_DAYS), end)
     # A release is looked for over the days the card's chart draws, or the
@@ -469,6 +856,7 @@ def cards(
         window=window,
         measure_id=measure_id,
         unit_ids=_series_ids(project, unit, filters, span),
+        _stamp=stamp,
     )
 
     unfiltered_before: dict[str, dict] = {}
@@ -482,6 +870,8 @@ def cards(
                 window=(compared["start"], compared["end"]),
                 unit_ids=None,
                 measure_id=agg_measure,
+                with_users=False,
+                _stamp=stamp,
             )
         return unfiltered_before["groups"]
 
@@ -499,7 +889,8 @@ def cards(
         return bad / n if n else 0.0
 
     def frame(tid) -> dict:
-        """{"goal", "bad", "count"}: what fixing the topic means."""
+        """{"goal", "why", "bad", "count"}: what fixing the topic means, and
+        why the goal is where it is."""
         row = by_id[tid]
         if lens == "short":
             per = n_of(tid) / days
@@ -507,6 +898,7 @@ def cards(
             goal: float | None = count_goal(per, prev_per)
             return {
                 "goal": goal,
+                "why": count_goal_why(per, prev_per, before=goal_before),
                 "bad": per > goal,
                 "count": True,
                 "per": per,
@@ -514,8 +906,22 @@ def cards(
             }
         value = row["measure"]["value"]
         if m_unit == measures.PCT:
-            goal = rate_goal(value, row["measure"]["previous"], average, hib)
-            return {"goal": goal, "bad": worse_than(value, goal, hib), "count": False}
+            previous = row["measure"]["previous"]
+            goal = rate_goal(value, previous, average, hib)
+            why = rate_goal_why(
+                value,
+                previous,
+                average,
+                hib,
+                many=words["many"],
+                before=goal_before,
+            )
+            return {
+                "goal": goal,
+                "why": why,
+                "bad": worse_than(value, goal, hib),
+                "count": False,
+            }
         worse = row["measure"]["significant"] and analytics.is_worse(
             row["measure"]["delta"], hib
         )
@@ -542,6 +948,7 @@ def cards(
             for p in points
         ]
 
+    pinned_versions = _pinned_versions(filters) if unit_ids is not None else set()
     # Regressions: rates by points (a count on falls short).
     for tid, row in by_id.items():
         n, n0 = n_of(tid), n_of(tid, prev)
@@ -575,10 +982,40 @@ def cards(
             continue
         # Filters can leave no units before (a filter on the release keeps
         # only units after it): the drop is then found on every unit before,
-        # and the card says there is no before (F123).
+        # and the card says there is no before (F123). A filter holding the
+        # version to the topic's release keeps, in the week before, only the
+        # units after the release (a release late in that week leaves it
+        # hundreds): none of them is a before either.
         before_group = prev.get(tid) or {}
         fallback = False
-        if n0 < MIN_N and unit_ids is not None and compared["start"] is not None:
+        comparable = unit_ids is not None and compared["start"] is not None
+        after_release = False
+        if comparable and n0 >= MIN_N and pinned_versions:
+            # The release is looked up only for a topic worse than every
+            # unit before, the only kind this can make a card of.
+            trial = _rate_change(
+                agg_measure, now.get(tid) or {}, prev_all().get(tid) or {}
+            )
+            if trial["delta"] is not None and analytics.is_worse(trial["delta"], hib):
+                marker = _attributed_marker(
+                    project, lens, tid, release_span, measure_id
+                )
+                if _release_kept(marker, pinned_versions):
+                    # Only when this week's units are all on the release
+                    # too; a filter that leaves it out keeps its before.
+                    kept = _filtered_note(
+                        project,
+                        unit,
+                        lens,
+                        tid,
+                        window,
+                        unit_ids,
+                        marker,
+                        words,
+                        move=move,
+                    )
+                    after_release = bool(kept) and kept[0] == "only"
+        if comparable and (n0 < MIN_N or after_release):
             before_group = prev_all().get(tid) or {}
             fallback = True
         if int(before_group.get("n") or 0) < MIN_N:
@@ -615,7 +1052,7 @@ def cards(
             tooltip=(
                 f"{m_label} {fmt(change['previous'], m_unit)} to {fmt(change['value'], m_unit)} "
                 f"{this_period}. Biggest {move} {this_period}: picked by the {move} in "
-                f"{m_label.lower()} times {words['many']}, where a fix can be tested."
+                f"{m_label.lower()} times {words['many']}{FIX_TESTED}."
             ),
             value={
                 "now": change["value"],
@@ -731,6 +1168,8 @@ def cards(
                 "cost",
                 tid,
                 row["cost"]["total_usd"],
+                # "Costs the most" only where the topic list says it.
+                chip=_route_chip(row, cheaper),
                 title=title,
                 tooltip=(
                     f"{_pct(resolution)} resolved and {_pct(row['share'])} of "
@@ -745,11 +1184,16 @@ def cards(
                 volume=False,
             )
 
-    # Volume: the biggest change in units.
+    # Volume: the biggest change in units. A compare longer than the window
+    # (the 30 days before a week) is counted at the window's length.
+    scale = analytics.count_scale(compared)
     volume = []
     for tid in by_id:
-        n, n0 = n_of(tid), n_of(tid, prev)
-        if n0 < VOLUME_MIN_PREV:
+        n, n0_raw = n_of(tid), n_of(tid, prev)
+        if n0_raw < VOLUME_MIN_PREV:
+            continue
+        n0 = round(n0_raw * scale) if scale != 1 else n0_raw
+        if not n0:
             continue
         r = (n - n0) / n0
         if abs(r) >= VOLUME_CHANGE:
@@ -796,12 +1240,12 @@ def cards(
 
     # Peaks: a topic that over-indexes on one request (falls short, generic).
     def peaks():
-        cross = _cross(project, lens, "want", window, unit_ids)
+        cross = want_reads.cross()
         if not cross:
             return
-        want_rows = analytics.topic_aggregates(
-            project, "want", window=window, unit_ids=unit_ids, measure_id=None
-        )
+        # Only the want topics' sizes: no users (a distinct count costs more
+        # than the rest of the read).
+        want_rows = want_reads.rows()
         want_names = {
             str(t.id): t.name
             for t in Topic.objects.filter(
@@ -810,7 +1254,12 @@ def cards(
         }
         picks = []
         for (tid, wid), n in cross.items():
-            if tid not in by_id or wid not in want_names or n < PEAK_MIN_N:
+            if (
+                tid not in by_id
+                or analytics._is_other(by_id[tid])
+                or wid not in want_names
+                or n < PEAK_MIN_N
+            ):
                 continue
             w_n = int((want_rows.get(wid) or {}).get("n") or 0)
             t_n = n_of(tid)
@@ -877,8 +1326,10 @@ def cards(
             if filtered:
                 note = filtered[1]
                 if filtered[0] == "only":
+                    # No before: the card names the topic, not a drop.
                     value["before"] = None
                     value["delta"] = None
+                    title = row["name"]
                 marker = None
             elif marker and hib:
                 title = f"{row['name']} dropped after {_short_marker(marker['name'])}"
@@ -893,6 +1344,7 @@ def cards(
             "tooltip": candidate["tooltip"],
             "value": value,
             "goal": goal,
+            "goal_why": fr.get("why") if goal is not None else None,
             "chip": chip,
             "series": series_of(tid, volume=candidate.get("volume", False)),
             "marker": _card_marker(marker),
@@ -906,6 +1358,29 @@ def cards(
 
     chosen: list[dict] = []
     used: set[str] = set()
+
+    def read_drops_ahead(limit: int) -> None:
+        """The releases behind the drops a card may name, read at once for
+        the first ``limit`` drops in the order ``take`` picks them (each
+        topic's attribution is kept), so picking them reads their copies."""
+        drops = [
+            candidate["topic_id"]
+            for candidate in sorted(
+                candidates.get("regression", []),
+                key=lambda c: (-c["score"], c["topic_id"]),
+            )
+            if (candidate.get("card_kind") or candidate["kind"]) == "regression"
+            and candidate["topic_id"] not in used
+            and not frame(candidate["topic_id"])["count"]
+        ]
+        analytics.prefetch(
+            [
+                lambda tid=tid: _attributed_marker(
+                    project, lens, tid, release_span, measure_id
+                )
+                for tid in list(dict.fromkeys(drops))[:limit]
+            ]
+        )
 
     def take(kind, limit=None):
         taken = 0
@@ -927,6 +1402,11 @@ def cards(
         if lens == "short":
             peaks()
         for kind in PRIORITY[lens]:
+            if len(chosen) >= MAX_CARDS:
+                # Every card is picked: the kinds left would only be read.
+                break
+            if kind == "regression":
+                read_drops_ahead(MAX_CARDS - len(chosen))
             if kind == "concentration":
                 _concentration_cards(
                     candidates,
@@ -941,9 +1421,8 @@ def cards(
                 )
             take(kind)
     else:
-        _mix_changed(
-            candidates, project, lens, window, unit_ids, start, measure_id, words
-        )
+        _mix_changed(candidates, project, lens, start, want_reads)
+        read_drops_ahead(GENERIC_DROPS)
         take("regression", GENERIC_DROPS)
         peaks()
         take("peaks", GENERIC_PEAKS)
@@ -951,6 +1430,9 @@ def cards(
         take("most_unresolved")
 
     regression_rows = [c["_row"] for c in chosen if c["kind"] == "regression"]
+    why_rows.extend(
+        {"id": row["id"], "measure": row["measure"]} for row in regression_rows
+    )
     refs = (
         analytics.why_refs(project, lens, regression_rows, window, measure_id)
         if regression_rows
@@ -964,12 +1446,17 @@ def cards(
         row = card.pop("_row")
         bad = card.pop("_bad")
         fr = card.pop("_frame")
+        # The catch-all Other is not a kind of request anyone can fix, and a
+        # topic that clearly got better is not the one to fix first, even
+        # below its goal (voice's Billing question, up 21 points).
         eligible = (
             lens != "feel"
             and card["kind"] not in NOT_HERO
             and card["topic_id"] not in handoffs
+            and not analytics._is_other(row)
             and share(card["topic_id"], "no_tool") < analytics.NO_TOOL_SHARE
             and bad
+            and not _improved(row, hib, fr)
         )
         if eligible and hero_id is None:
             hero_id = card_id
@@ -983,10 +1470,31 @@ def cards(
                 if eligible
                 else {"id": "open_topic", "label": "Open topic"}
             )
+        # Only a card whose fix can be simulated says one can be tested.
+        if card["action"]["id"] != "simulate_fix" and card.get("tooltip"):
+            card["tooltip"] = card["tooltip"].replace(FIX_TESTED, "")
         if card["kind"] == "regression":
             card["why"] = refs.get(card["topic_id"])
         out.append({"id": card_id, **card})
     return {"hero_id": hero_id, "cards": out}
+
+
+def _improved(row: dict, hib: bool, fr: dict | None = None) -> bool:
+    """Whether the topic clearly moved the right way this period. On a frame
+    that counts (Where AI falls short) the count is the story: its units a
+    day fell to two thirds or fewer. Otherwise its measure changed
+    significantly, and not for the worse."""
+    if fr and fr.get("count"):
+        per, prev_per = fr.get("per"), fr.get("prev_per")
+        return bool(prev_per) and per is not None and per * COUNT_RATIO <= prev_per
+    measure = row.get("measure") or {}
+    delta = measure.get("delta")
+    return (
+        bool(measure.get("significant"))
+        and delta is not None
+        and abs(delta) > 1e-12
+        and not analytics.is_worse(delta, hib)
+    )
 
 
 def _hero_frame(card: dict, row: dict, fr: dict, m_unit: str, series_of) -> None:
@@ -1010,6 +1518,20 @@ def _hero_frame(card: dict, row: dict, fr: dict, m_unit: str, series_of) -> None
         }
         card["series"] = series_of(card["topic_id"], volume=False)
     card["goal"] = fr.get("goal")
+    card["goal_why"] = fr.get("why") if card["goal"] is not None else None
+
+
+def _whole_pct(value: float) -> int:
+    """A rate as the card prints it: whole percent, halves rounded up."""
+    return math.floor(float(value) * 100 + 0.5)
+
+
+def _shown_points(why: str, group_value: float, rest_value: float) -> str:
+    """``why`` ("Language = Go is 20 points lower on …") with its points
+    taken from the two rounded rates the card prints beside it (41% and
+    62% read 21 points, though 41.3 against 61.7 is 20.4)."""
+    points = abs(_whole_pct(group_value) - _whole_pct(rest_value))
+    return re.sub(r" is \d+ points? ", f" is {points} points ", why, count=1)
 
 
 def _concentration_cards(
@@ -1025,10 +1547,26 @@ def _concentration_cards(
         for tid, row in sorted(
             by_id.items(), key=lambda pair: -int(pair[1]["sessions"] or 0)
         )
-        if tid not in used and int(row["sessions"] or 0) >= MIN_N and frame(tid)["bad"]
+        if tid not in used
+        and not analytics._is_other(row)
+        and int(row["sessions"] or 0) >= MIN_N
+        and frame(tid)["bad"]
     ][:CONCENTRATION_TOPICS]
+    # Each topic's suggestions at once (each read on its own), then in order.
+    found: dict[str, dict | None] = {}
+
+    def suggest(tid):
+        return lambda: found.__setitem__(
+            tid, _concentration(project, lens, tid, window, measure_id, unit_ids)
+        )
+
+    analytics.prefetch([suggest(tid) for tid in bad])
     for tid in bad:
-        item = _concentration(project, lens, tid, window, measure_id, unit_ids)
+        if tid not in found:
+            found[tid] = _concentration(
+                project, lens, tid, window, measure_id, unit_ids
+            )
+        item = found[tid]
         if not item:
             continue
         why = str(item.get("why") or "")
@@ -1036,6 +1574,19 @@ def _concentration_cards(
         value = (
             group.split(" = ", 1)[1] if " = " in group else group or item.get("label")
         )
+        # The card draws the group against the rest of its topic ("47% vs
+        # 80% for the rest"), as a peak draws its ask against all; without
+        # the group's own values it keeps the topic's.
+        group_value = item.get("group_value")
+        rest_value = item.get("rest_value")
+        compared = group_value is not None and rest_value is not None
+        if (
+            group_value is not None
+            and rest_value is not None
+            and why
+            and measures.unit_of(measure_id) == measures.PCT
+        ):
+            why = _shown_points(why, group_value, rest_value)
         candidates["concentration"].append(
             {
                 "kind": "concentration",
@@ -1044,9 +1595,9 @@ def _concentration_cards(
                 "title": f"{by_id[tid]['name']}: worst on {value}",
                 "tooltip": why or item.get("gap_label") or "",
                 "value": {
-                    "now": by_id[tid]["measure"]["value"],
-                    "before": None,
-                    "unit": measures.PCT,
+                    "now": group_value if compared else by_id[tid]["measure"]["value"],
+                    "before": rest_value if compared else None,
+                    "unit": measures.unit_of(measure_id) if compared else measures.PCT,
                     "delta": item.get("gap"),
                 },
                 "volume": False,
@@ -1054,7 +1605,7 @@ def _concentration_cards(
         )
 
 
-def _mix_changed(candidates, project, lens, window, unit_ids, start, measure_id, words):
+def _mix_changed(candidates, project, lens, start, want_reads: _WantReads):
     """Generic drops caused by a new request joining the topic: a want topic
     first seen in the window that is 10%+ of the topic's units."""
     drops = candidates.get("regression") or []
@@ -1073,10 +1624,8 @@ def _mix_changed(candidates, project, lens, window, unit_ids, start, measure_id,
     }
     if not new_want:
         return
-    cross = _cross(project, lens, "want", window, unit_ids)
-    want_rows = analytics.topic_aggregates(
-        project, "want", window=window, unit_ids=unit_ids, measure_id="resolution_rate"
-    )
+    cross = want_reads.cross()
+    want_rows = want_reads.rows()
     for candidate in drops:
         tid = candidate["topic_id"]
         n = candidate.get("_n") or sum(v for (t, _), v in cross.items() if t == tid)

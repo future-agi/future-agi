@@ -14,6 +14,7 @@ from agentcc.services.playground_stream import (
     accumulate_tool_calls,
     relay_chat_stream,
 )
+from agentcc.services.settings_errors import GATEWAY_SILENT
 
 
 def _parse_sse_frames(frames: list[str]) -> list[tuple[str, dict]]:
@@ -599,8 +600,65 @@ def test_playground_stream_emits_safe_error_frame_and_revokes_key_on_timeout(
 
     assert len(events) == 1
     assert events[0][0] == "error"
-    assert "secret-internal-host" not in events[0][1]["message"]
+    assert events[0][1]["message"] == GATEWAY_SILENT
     revoke_key.assert_called_once_with("playground-err-key")
+
+
+@pytest.mark.django_db
+def test_playground_test_says_that_the_model_was_silent(auth_client):
+    with (
+        patch("agentcc.services.gateway_client.httpx.Client") as http_client,
+        patch("agentcc.services.gateway_client.GatewayClient.revoke_key") as revoke_key,
+        patch(
+            "agentcc.views.gateway.AgentccGatewayViewSet._ensure_org_config_pushed",
+            return_value=True,
+        ),
+        patch(
+            "agentcc.views.gateway.AgentccGatewayViewSet._create_playground_api_key",
+            return_value=("playground-err-key", "test-key"),
+        ),
+    ):
+        http_client.return_value.__enter__.return_value.post.side_effect = (
+            httpx.ReadTimeout("secret-internal-host:9999 timed out")
+        )
+        response = auth_client.post(
+            "/agentcc/gateways/default/test-playground/",
+            {"prompt": "Hello", "model": "openai/gpt-4o-mini"},
+            format="json",
+        )
+
+    assert response.status_code == 400
+    assert response.json()["message"] == GATEWAY_SILENT
+    revoke_key.assert_called_once_with("playground-err-key")
+
+
+@pytest.mark.parametrize("send", ["send_chat_completion", "stream_chat_completion"])
+def test_a_test_waits_longer_than_the_gateway_works_on_a_request(send):
+    # The gateway ends a request after 300 s and says why.
+    with patch("agentcc.services.gateway_client.httpx.Client") as http_client:
+        call = getattr(GatewayClient("http://gateway.test"), send)(
+            prompt="Hello", model="m", api_key="test-key"
+        )
+        if send == "stream_chat_completion":
+            with call:
+                pass
+    assert http_client.call_args.kwargs["timeout"].read > 300
+
+
+@pytest.mark.parametrize("field", ["reasoning_content", "reasoning"])
+def test_relay_chat_stream_passes_the_thinking_on(field):
+    chunks = [
+        {"choices": [{"index": 0, "delta": {field: "Step 1. "}}]},
+        {"choices": [{"index": 0, "delta": {field: "Step 2."}}]},
+        {"choices": [{"index": 0, "delta": {"content": "42"}}]},
+    ]
+    response = _FakeSSEResponse([f"data: {json.dumps(c)}" for c in chunks])
+    frames = _parse_sse_frames(list(relay_chat_stream(response, "m")))
+    assert [data for event, data in frames if event == "delta"] == [
+        {"reasoning": "Step 1. "},
+        {"reasoning": "Step 2."},
+        {"content": "42"},
+    ]
 
 
 class _TrackingStreamContext:

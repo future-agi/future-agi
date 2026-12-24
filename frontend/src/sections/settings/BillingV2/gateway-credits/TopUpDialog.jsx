@@ -46,14 +46,22 @@ export default function TopUpDialog({ open, onClose, minTopup }) {
           if (url) window.location.assign(url);
           else setError("The payment page could not be opened. Try again.");
         },
-        onError: (err) =>
-          setError(
+        onError: (err) => {
+          const status = err?.response?.status ?? err?.status;
+          const serverMessage =
             typeof err?.result === "string"
               ? err.result
               : err?.result?.message ||
-                  (typeof err?.error === "string" ? err.error : "") ||
-                  "Credit purchase is not available right now. Nothing was charged.",
-          ),
+                (typeof err?.error === "string" ? err.error : "") ||
+                (typeof err?.response?.data?.result === "string"
+                  ? err.response.data.result
+                  : err?.response?.data?.result?.message || "");
+          const fallback =
+            status && status >= 500
+              ? "Credit purchase is not available right now. Nothing was charged."
+              : "Could not start checkout. Nothing was charged.";
+          setError(serverMessage || fallback);
+        },
       },
     );
   };

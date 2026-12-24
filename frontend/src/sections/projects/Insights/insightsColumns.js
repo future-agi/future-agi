@@ -14,6 +14,8 @@ const BASE_COLUMNS = [
     label: "Share",
     width: 140,
     defaultOn: true,
+    // Always shown, as Category is: the table is about each one's share.
+    locked: true,
     help: "Share of the analysed items in this category, and how many. Hover the bar for its 95% confidence interval.",
   },
   {
@@ -167,6 +169,7 @@ export function writeColumnPrefs(reportId, prefs) {
 }
 
 const isOn = (column, prefs) => {
+  if (column.locked) return true;
   if (prefs?.on?.includes(column.key)) return true;
   if (prefs?.off?.includes(column.key)) return false;
   return Boolean(column.defaultOn);
@@ -179,7 +182,7 @@ export const visibleColumns = (columns, prefs) =>
 /** The choice after switching one column; a disabled one can't be switched. */
 export function toggleColumn(columns, prefs, key) {
   const column = columns.find((c) => c.key === key);
-  if (column?.disabled) return prefs;
+  if (column?.disabled || column?.locked) return prefs;
   const on = new Set(prefs?.on || []);
   const off = new Set(prefs?.off || []);
   if (column && isOn(column, prefs)) {

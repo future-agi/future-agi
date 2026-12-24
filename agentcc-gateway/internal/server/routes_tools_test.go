@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/mcp"
 	"github.com/futureagi/agentcc-gateway/internal/toolrouter"
 )
 
@@ -127,6 +129,14 @@ func TestGatewayToolsRoutesListSearchExecute(t *testing.T) {
 	}
 	if liveBody.OK || liveBody.Code != "execution_not_supported" {
 		t.Fatalf("dry_run=false got %+v, want OK=false Code=execution_not_supported", liveBody)
+	}
+	if strings.Contains(liveBody.Error, "/mcp") {
+		t.Errorf("dry_run=false names /mcp on a gateway without MCP: %q", liveBody.Error)
+	}
+	withMCP := httptest.NewRecorder()
+	(&Server{cfg: config.DefaultConfig(), mcp: &mcp.Server{}}).handleExecuteTool(withMCP, httptest.NewRequest(http.MethodPost, "/v1/tools/execute", strings.NewReader(`{"tool":"gmail__get_message","dry_run":false}`)))
+	if !strings.Contains(withMCP.Body.String(), "/mcp") {
+		t.Errorf("dry_run=false on a gateway with MCP does not name /mcp: %s", withMCP.Body.String())
 	}
 
 	// 5. Truthfulness: unverified connectors must never be reported as verified,

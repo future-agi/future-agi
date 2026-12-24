@@ -5,7 +5,12 @@ import { Chip } from "@mui/material";
 const InheritedBadge = ({ variant = "inherited" }) => {
   if (variant === "custom") {
     return (
-      <Chip label="Custom" size="small" variant="outlined" color="primary" />
+      <Chip
+        label="Custom"
+        size="small"
+        variant="outlined"
+        sx={{ color: "text.primary", borderColor: "border.strong" }}
+      />
     );
   }
 

@@ -16,11 +16,21 @@ from simulate.models import AgentEpochConstraint
 from simulate.pydantic_schemas.agent_fix import (
     BUDGET_CREDIT_UNIT_KEY,
     BUDGET_CREDIT_UNIT_USD,
+    BUDGET_CREDITS_MAX,
+    LEGACY_BUDGET_CREDITS_MAX,
     legacy_cent_credits_to_usd_credits,
     mark_budget_in_usd_credits,
     stored_budget_in_usd_credits,
 )
 from simulate.pydantic_schemas.agent_fix_issue import IssueLaunch
+from simulate.serializers.agent_epoch_constraints import (
+    AgentEpochConstraintsPatchSerializer,
+    BudgetCreditsField,
+)
+from simulate.serializers.agent_fix import (
+    AgentFixContinueSerializer,
+    AgentFixLaunchSerializer,
+)
 from simulate.services.agent_epoch_constraints import (
     read_epoch_constraints,
     set_epoch_constraints,
@@ -67,6 +77,50 @@ def test_legacy_issue_launch_reads_in_dollars_not_cents():
         IssueLaunch.model_validate(stored_budget_in_usd_credits(default)).budget_credits
         == 15
     )
+
+
+@pytest.mark.parametrize(
+    ("sent", "credits"),
+    [
+        (1, 1),
+        (15, 15),
+        (BUDGET_CREDITS_MAX, BUDGET_CREDITS_MAX),
+        (BUDGET_CREDITS_MAX + 1, 5),
+        (1500, 15),
+        ("1500", 15),
+        (25000, 250),
+        (LEGACY_BUDGET_CREDITS_MAX, 500),
+    ],
+)
+def test_request_budget_above_the_dollar_maximum_reads_as_legacy_cents(sent, credits):
+    """API callers sent budget_credits in $0.01 credits before Billing V2 (up to
+    50,000). A value above today's 500 maximum can only be one of those."""
+    for serializer in (
+        AgentFixContinueSerializer(data={"budget_credits": sent}),
+        AgentEpochConstraintsPatchSerializer(data={"budget_credits": sent}),
+    ):
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["budget_credits"] == credits
+
+
+@pytest.mark.parametrize("sent", [0, LEGACY_BUDGET_CREDITS_MAX + 1, "abc"])
+def test_request_budget_outside_both_ranges_is_still_refused(sent):
+    for serializer in (
+        AgentFixContinueSerializer(data={"budget_credits": sent}),
+        AgentEpochConstraintsPatchSerializer(data={"budget_credits": sent}),
+    ):
+        assert not serializer.is_valid()
+        assert "budget_credits" in serializer.errors
+
+
+def test_request_budget_schema_keeps_the_dollar_maximum():
+    for field in (
+        AgentFixLaunchSerializer().fields["budget_credits"],
+        AgentFixContinueSerializer().fields["budget_credits"],
+        AgentEpochConstraintsPatchSerializer().fields["budget_credits"],
+    ):
+        assert isinstance(field, BudgetCreditsField)
+        assert field.max_value == BUDGET_CREDITS_MAX
 
 
 @pytest.mark.django_db

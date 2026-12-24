@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -74,8 +75,10 @@ func (e *StoreError) Error() string {
 	return "batch store " + e.Op + ": redis operation failed"
 }
 
-func (s *RedisStore) key(id, name string) string { return s.prefix + "{" + id + "}:" + name }
-func (s *RedisStore) pendingKey() string         { return s.prefix + "pending" }
+func (s *RedisStore) key(id, name string) string        { return s.prefix + "{" + id + "}:" + name }
+func (s *RedisStore) pendingKey() string                { return s.prefix + "pending" }
+func (s *RedisStore) indexAllKey() string               { return s.prefix + "index:all" }
+func (s *RedisStore) indexOwnerKey(owner string) string { return s.prefix + "index:owner:" + owner }
 
 func (s *RedisStore) do(op string, fn func(rdb redis.UniversalClient) error) error {
 	err := s.exec(fn)
@@ -145,7 +148,7 @@ if redis.call('HEXISTS', KEYS[1], 'accepted') == 1 then return -1 end
 if redis.call('HEXISTS', KEYS[1], 'completed_ns') == 1 then return -1 end
 if redis.call('EXISTS', KEYS[3]) == 1 then return -1 end
 if redis.call('EXISTS', KEYS[4]) == 1 then return -1 end
-redis.call('HSET', KEYS[1], 'status', 'cancelled', 'cancel', '1', 'completed_ns', ARGV[1])
+redis.call('HSET', KEYS[1], 'status', 'cancelled', 'cancel', '1', 'completed_ns', ARGV[1], 'kept_ms', ARGV[2])
 redis.call('DEL', KEYS[2])
 redis.call('PEXPIRE', KEYS[1], ARGV[2])
 return 1
@@ -188,6 +191,9 @@ if redis.call('GET', KEYS[1]) ~= ARGV[1] .. ':' .. ARGV[2] then return -1 end
 local remaining = redis.call('PTTL', KEYS[3])
 if remaining <= 0 then return -1 end
 local written = redis.call('HSETNX', KEYS[2], ARGV[3], ARGV[4])
+if written == 1 and ARGV[6] ~= '' then
+  redis.call('HINCRBY', KEYS[3], ARGV[6], 1)
+end
 redis.call('PEXPIRE', KEYS[2], math.min(remaining, tonumber(ARGV[5])))
 return written
 `)
@@ -209,7 +215,7 @@ end
 if redis.call('HGET', KEYS[1], 'status') == 'processing' then
   redis.call('HSET', KEYS[1], 'status', 'completed')
 end
-redis.call('HSET', KEYS[1], 'completed_ns', ARGV[3])
+redis.call('HSET', KEYS[1], 'completed_ns', ARGV[3], 'kept_ms', ARGV[4])
 redis.call('DEL', KEYS[3])
 redis.call('PEXPIRE', KEYS[1], ARGV[4])
 redis.call('PEXPIRE', KEYS[4], ARGV[4])
@@ -282,13 +288,31 @@ func (s *RedisStore) Register(ctx context.Context, id string, maxAge time.Durati
 	})
 }
 
-// Confirm accepts a created batch so it can be claimed and run.
+// Confirm accepts a created batch so it can be claimed and run, and records
+// it in the listing indexes. confirmScript is idempotent, so retries after a
+// transient index write error safely complete indexing.
 func (s *RedisStore) Confirm(ctx context.Context, id string) error {
 	var res int64
 	err := s.do("confirm", func(rdb redis.UniversalClient) error {
 		var err error
-		res, err = confirmScript.Run(ctx, rdb, []string{s.key(id, "meta")}).Int64()
-		return err
+		metaKey := s.key(id, "meta")
+		res, err = confirmScript.Run(ctx, rdb, []string{metaKey}).Int64()
+		if err != nil || res != 1 {
+			return err
+		}
+		owner, err := rdb.HGet(ctx, metaKey, "owner").Result()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return err
+		}
+		pttl, err := rdb.PTTL(ctx, metaKey).Result()
+		if err != nil {
+			return err
+		}
+		minTTL := 2 * pttl
+		if minTTL <= 0 {
+			minTTL = 2 * defaultBatchMaxAge
+		}
+		return s.indexBatch(ctx, rdb, id, owner, minTTL)
 	})
 	if err != nil {
 		return err
@@ -297,6 +321,39 @@ func (s *RedisStore) Confirm(ctx context.Context, id string) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+func (s *RedisStore) indexBatch(ctx context.Context, rdb redis.UniversalClient, id, owner string, minTTL time.Duration) error {
+	keys := []string{s.indexAllKey()}
+	if owner != "" {
+		keys = append(keys, s.indexOwnerKey(owner))
+	}
+	if _, err := rdb.Pipelined(ctx, func(p redis.Pipeliner) error {
+		for _, k := range keys {
+			p.SAdd(ctx, k, id)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, k := range keys {
+		extendIndexTTL(ctx, rdb, k, minTTL)
+	}
+	return nil
+}
+
+func extendIndexTTL(ctx context.Context, rdb redis.UniversalClient, key string, minTTL time.Duration) {
+	if minTTL <= 0 {
+		return
+	}
+	pttl, err := rdb.PTTL(ctx, key).Result()
+	if err != nil {
+		return
+	}
+	// pttl == -1 means key exists with no expiry; only extend when missing expiry or shorter than minTTL.
+	if pttl < 0 || pttl < minTTL {
+		_ = rdb.PExpire(ctx, key, minTTL).Err()
+	}
 }
 
 // Discard ends a batch that was never accepted; see SharedStore.Discard.
@@ -345,7 +402,7 @@ func (s *RedisStore) Meta(ctx context.Context, id string) (*Meta, error) {
 	}
 	if ns, err := strconv.ParseInt(fields["completed_ns"], 10, 64); err == nil {
 		t := time.Unix(0, ns)
-		m.CompletedAt = &t
+		m.CompletedAt, m.ExpiresAt = &t, expiryOf(t, fields)
 	}
 	return m, nil
 }
@@ -447,7 +504,11 @@ func (s *RedisStore) Renew(ctx context.Context, l Lease, ttl, maxAge time.Durati
 		}
 		// The index is shared across batches (a different Redis Cluster slot).
 		// A batch near its own expiry must not shorten other batches' discovery window.
-		return rdb.PExpire(ctx, s.pendingKey(), 2*maxAge).Err()
+		if err := rdb.PExpire(ctx, s.pendingKey(), 2*maxAge).Err(); err != nil {
+			return err
+		}
+		extendIndexTTL(ctx, rdb, s.indexAllKey(), 2*maxAge)
+		return nil
 	})
 	if err != nil {
 		return err
@@ -544,10 +605,21 @@ func (s *RedisStore) SetResult(ctx context.Context, l Lease, idx int, r *Result,
 	if err != nil {
 		return errEncode
 	}
+	countField := ""
+	if r != nil {
+		switch r.Status {
+		case "success":
+			countField = "count_completed"
+		case "error":
+			countField = "count_failed"
+		case "cancelled":
+			countField = "count_cancelled"
+		}
+	}
 	var res int64
 	err = s.do("set result", func(rdb redis.UniversalClient) error {
 		var err error
-		res, err = setResultScript.Run(ctx, rdb, []string{s.key(l.ID, "lease"), s.key(l.ID, "res"), s.key(l.ID, "meta")}, l.Owner, l.Fence, idx, body, maxAge.Milliseconds()).Int64()
+		res, err = setResultScript.Run(ctx, rdb, []string{s.key(l.ID, "lease"), s.key(l.ID, "res"), s.key(l.ID, "meta")}, l.Owner, l.Fence, idx, body, maxAge.Milliseconds(), countField).Int64()
 		return err
 	})
 	if err != nil {
@@ -594,5 +666,132 @@ func (s *RedisStore) Finish(ctx context.Context, l Lease, at time.Time, retentio
 	if res != 1 {
 		return ErrLeaseLost
 	}
-	return s.do("finish", func(rdb redis.UniversalClient) error { return rdb.SRem(ctx, s.pendingKey(), l.ID).Err() })
+	return s.do("finish", func(rdb redis.UniversalClient) error {
+		if err := rdb.SRem(ctx, s.pendingKey(), l.ID).Err(); err != nil {
+			return err
+		}
+		if retention > 0 {
+			extendIndexTTL(ctx, rdb, s.indexAllKey(), retention)
+			if owner, err := rdb.HGet(ctx, s.key(l.ID, "meta"), "owner").Result(); err == nil && owner != "" {
+				extendIndexTTL(ctx, rdb, s.indexOwnerKey(owner), retention)
+			}
+		}
+		return nil
+	})
+}
+
+// List returns metadata rows for accepted batches in the store: for owner when
+// non-empty, or across every owner when owner is "". Expired and discarded
+// unaccepted batch IDs are pruned from the index lazily.
+func (s *RedisStore) List(ctx context.Context, owner string) ([]ListRow, error) {
+	indexKey := s.indexAllKey()
+	if owner != "" {
+		indexKey = s.indexOwnerKey(owner)
+	}
+	var out []ListRow
+	err := s.do("list", func(rdb redis.UniversalClient) error {
+		ids, err := rdb.SMembers(ctx, indexKey).Result()
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		cmds := make([]*redis.MapStringStringCmd, len(ids))
+		if _, err := rdb.Pipelined(ctx, func(p redis.Pipeliner) error {
+			for i, id := range ids {
+				cmds[i] = p.HGetAll(ctx, s.key(id, "meta"))
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		var stale []any
+		for i, id := range ids {
+			fields, err := cmds[i].Result()
+			if err != nil {
+				return err
+			}
+			if len(fields) == 0 {
+				stale = append(stale, id)
+				continue
+			}
+			if fields["accepted"] != "1" {
+				if fields["completed_ns"] != "" {
+					stale = append(stale, id)
+				}
+				continue
+			}
+			if owner != "" && fields["owner"] != owner {
+				continue
+			}
+			row := listRowFromMetaFields(id, fields)
+			_, hasComp := fields["count_completed"]
+			_, hasFail := fields["count_failed"]
+			_, hasCanc := fields["count_cancelled"]
+			if !hasComp && !hasFail && !hasCanc && row.Total > 0 {
+				// Pre-upgrade records lacked inline counters; count status
+				// fields from the results hash without returning bodies.
+				if resMap, resErr := rdb.HGetAll(ctx, s.key(id, "res")).Result(); resErr == nil && len(resMap) > 0 {
+					for _, raw := range resMap {
+						var st struct {
+							Status string `json:"status"`
+						}
+						if json.Unmarshal([]byte(raw), &st) == nil {
+							switch st.Status {
+							case "success":
+								row.Counts.Completed++
+							case "error":
+								row.Counts.Failed++
+							case "cancelled":
+								row.Counts.Cancelled++
+							}
+						}
+					}
+				}
+			}
+			if row.Status == "completed" && row.Total > 0 && row.Counts.Failed == row.Total {
+				row.Status = "failed"
+			}
+			out = append(out, row)
+		}
+		if len(stale) > 0 {
+			_ = rdb.SRem(ctx, indexKey, stale...).Err()
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func listRowFromMetaFields(id string, fields map[string]string) ListRow {
+	row := ListRow{
+		ID:     id,
+		Status: fields["status"],
+		OrgID:  fields["owner"],
+		KeyID:  fields["key_id"],
+	}
+	row.Total, _ = strconv.Atoi(fields["total"])
+	row.Counts.Completed, _ = strconv.Atoi(fields["count_completed"])
+	row.Counts.Failed, _ = strconv.Atoi(fields["count_failed"])
+	row.Counts.Cancelled, _ = strconv.Atoi(fields["count_cancelled"])
+	if ns, err := strconv.ParseInt(fields["created_ns"], 10, 64); err == nil {
+		row.CreatedAt = time.Unix(0, ns)
+	}
+	if ns, err := strconv.ParseInt(fields["completed_ns"], 10, 64); err == nil {
+		t := time.Unix(0, ns)
+		row.CompletedAt, row.ExpiresAt = &t, expiryOf(t, fields)
+	}
+	return row
+}
+
+// expiryOf is until when a batch that ended at ended is kept, nil for one
+// that ended on a version that did not record it.
+func expiryOf(ended time.Time, fields map[string]string) *time.Time {
+	ms, err := strconv.ParseInt(fields["kept_ms"], 10, 64)
+	if err != nil {
+		return nil
+	}
+	at := ended.Add(time.Duration(ms) * time.Millisecond).UTC()
+	return &at
 }

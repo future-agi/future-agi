@@ -1,0 +1,267 @@
+{
+  "_comment": "Grafana SLO and data-loss alert rules for core platform services (LLM gateway error rate, trace collector span loss / dead-letter failures / usage drops, and Redis memory saturation). Apply each rule with POST /api/v1/provisioning/alert-rules (folderUID and Prometheus datasourceUid filled in at apply time). Routed by alert_group=platform-slos to #critical / pager (see notification_policy_route).",
+  "rules": [
+    {
+      "uid": "collector-span-rows-lost",
+      "title": "Trace collector losing span rows",
+      "ruleGroup": "platform-slos",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "OK",
+      "execErrState": "Error",
+      "for": "1m",
+      "labels": {
+        "alert_group": "platform-slos",
+        "severity": "critical",
+        "kind": "collector_data_loss"
+      },
+      "annotations": {
+        "summary": "Trace collector lost {{ $values.B.Value }} span rows in the last 5m on {{ $labels.instance }}",
+        "description": "fi_collector_writer_rows_lost_total or fi_collector_writer_dead_letter_write_failures_total increased over 5m. Spans were neither confirmed in ClickHouse nor durably written to the dead-letter file. Check ClickHouse health, collector PVC disk space, and collector logs."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 600,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "sum by (instance) (increase(fi_collector_writer_rows_lost_total[5m]) + increase(fi_collector_writer_dead_letter_write_failures_total[5m]))",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "gt",
+                  "params": [0]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "uid": "collector-usage-events-dropped",
+      "title": "Trace collector dropping or failing usage events",
+      "ruleGroup": "platform-slos",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "OK",
+      "execErrState": "Error",
+      "for": "2m",
+      "labels": {
+        "alert_group": "platform-slos",
+        "severity": "critical",
+        "kind": "collector_usage_drops"
+      },
+      "annotations": {
+        "summary": "Trace collector dropped/failed {{ $values.B.Value }} usage events in the last 5m on {{ $labels.instance }}",
+        "description": "fi_collector_usage_events_dropped_total or fi_collector_usage_events_failed_total increased over 5m. Metering events are failing to reach Redis. Check Redis memory/noeviction status and collector Redis connectivity."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 600,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "sum by (instance) (increase(fi_collector_usage_events_dropped_total[5m]) + increase(fi_collector_usage_events_failed_total[5m]))",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "gt",
+                  "params": [0]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "uid": "gateway-5xx-error-rate",
+      "title": "LLM gateway 5xx error ratio above 2%",
+      "ruleGroup": "platform-slos",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "OK",
+      "execErrState": "Error",
+      "for": "5m",
+      "labels": {
+        "alert_group": "platform-slos",
+        "severity": "critical",
+        "kind": "gateway_error_slo"
+      },
+      "annotations": {
+        "summary": "LLM gateway 5xx ratio is {{ $values.B.Value | printf \"%.2f\" }}% over 5m",
+        "description": "Over 2% of LLM gateway responses returned 5xx over the last 5 minutes (agentcc_requests_total). Check provider_busy saturation, upstream provider health, Redis budget store status, and gateway pod CPU/memory."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 600,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "100 * (sum(rate(agentcc_requests_total{status=~\"5..\"}[5m])) / clamp_min(sum(rate(agentcc_requests_total[5m])), 1))",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "gt",
+                  "params": [2]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "uid": "redis-memory-saturation",
+      "title": "Redis memory usage above 80% of container limit",
+      "ruleGroup": "platform-slos",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "OK",
+      "execErrState": "Error",
+      "for": "5m",
+      "labels": {
+        "alert_group": "platform-slos",
+        "severity": "critical",
+        "kind": "redis_memory_saturation"
+      },
+      "annotations": {
+        "summary": "Redis pod {{ $labels.pod }} memory at {{ $values.B.Value | printf \"%.1f\" }}% of limit",
+        "description": "Redis working-set memory exceeded 80% of its Kubernetes limit for 5m. Under noeviction policy, hitting maxmemory rejects writes for gateway auth/quota, collector usage metering, and locks. Raise Redis memory or migrate to Memorystore HA."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 600,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "100 * (sum by (namespace, pod) (container_memory_working_set_bytes{container=~\"redis.*\"}) / sum by (namespace, pod) (kube_pod_container_resource_limits{container=~\"redis.*\",resource=\"memory\"}))",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "gt",
+                  "params": [80]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "rule_group_interval_seconds": 60,
+  "notification_policy_route": {
+    "_comment": "Child route added under the root of GET/PUT /api/v1/provisioning/policies. receiver is the existing #critical / pager contact point's name, filled in at apply time.",
+    "receiver": "__CRITICAL_CONTACT_POINT__",
+    "object_matchers": [["alert_group", "=", "platform-slos"]],
+    "group_by": ["alertname", "namespace", "pod", "instance"],
+    "group_wait": "30s",
+    "group_interval": "5m",
+    "repeat_interval": "1h"
+  }
+}

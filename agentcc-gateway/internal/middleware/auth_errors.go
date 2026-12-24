@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
+	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/httppath"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -132,19 +133,36 @@ func isMessagesPath(p string) bool {
 }
 
 // writeGateError writes a refusal of the key gate: in the Anthropic error
-// shape on the Messages API, whose clients read only that shape, else the
-// OpenAI shape. A 401 carries the gateway's Bearer challenge either way.
+// shape on the Messages API, whose clients read only that shape, else as
+// writeKeyError does. A 401 carries the gateway's Bearer challenge either way.
 func writeGateError(w http.ResponseWriter, r *http.Request, apiErr *models.APIError) {
 	defer notifyGateRefusal(w, r, apiErr)
 	if !isMessagesPath(r.URL.Path) {
-		models.WriteError(w, apiErr)
+		writeKeyError(w, r, apiErr)
 		return
 	}
 	if apiErr.RetryAfterSec > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(apiErr.RetryAfterSec))
 	}
+	setBearerChallenge(w, apiErr)
+	anthropicfmt.WriteAPIError(w, apiErr)
+}
+
+// writeKeyError writes a refusal of a key, a key scope or a license token: in
+// Google's error shape on the native Google API, whose clients read only that
+// shape, else in the OpenAI shape.
+func writeKeyError(w http.ResponseWriter, r *http.Request, apiErr *models.APIError) {
+	if !isGenAIPath(r.URL.Path) {
+		models.WriteError(w, apiErr)
+		return
+	}
+	setBearerChallenge(w, apiErr)
+	genaifmt.WriteAPIError(w, apiErr)
+}
+
+// setBearerChallenge gives a 401 the challenge models.WriteError gives it.
+func setBearerChallenge(w http.ResponseWriter, apiErr *models.APIError) {
 	if apiErr.Status == http.StatusUnauthorized && w.Header().Get("WWW-Authenticate") == "" {
 		w.Header().Set("WWW-Authenticate", models.BearerChallenge)
 	}
-	anthropicfmt.WriteAPIError(w, apiErr)
 }

@@ -88,7 +88,7 @@ export default function ScenarioRowMenu({
             onClick={handleOpen}
             sx={{ color: "text.subtitle" }}
           >
-            <Iconify icon="solar:menu-dots-bold" width={16} />
+            <Iconify icon="solar:menu-dots-bold" width={14} />
           </IconButton>
         </Box>
       </Tooltip>
@@ -123,7 +123,7 @@ export default function ScenarioRowMenu({
             onClick={runAction(() => onToggleMustPass(row))}
           >
             <ListItemIcon>
-              <Iconify icon="solar:shield-check-linear" width={16} />
+              <Iconify icon="solar:shield-check-linear" width={14} />
             </ListItemIcon>
             <ListItemText
               primary={isMustPass ? "Remove must pass" : "Mark must pass"}
@@ -134,7 +134,7 @@ export default function ScenarioRowMenu({
         {onEdit && (
           <MenuItem onClick={runAction(() => onEdit(row))}>
             <ListItemIcon>
-              <Iconify icon="solar:pen-new-square-linear" width={16} />
+              <Iconify icon="solar:pen-new-square-linear" width={14} />
             </ListItemIcon>
             <ListItemText primary="Edit scenario" />
           </MenuItem>
@@ -149,7 +149,7 @@ export default function ScenarioRowMenu({
                     ? "solar:restart-linear"
                     : "solar:archive-linear"
                 }
-                width={16}
+                width={14}
               />
             </ListItemIcon>
             <ListItemText primary={archived ? "Restore" : "Archive…"} />
@@ -159,7 +159,7 @@ export default function ScenarioRowMenu({
         {onValidate && canLifecycleAct && !archived && (
           <MenuItem onClick={runAction(() => onValidate(row))}>
             <ListItemIcon>
-              <Iconify icon="solar:check-circle-linear" width={16} />
+              <Iconify icon="solar:check-circle-linear" width={14} />
             </ListItemIcon>
             <ListItemText primary="Validate" />
           </MenuItem>
@@ -173,7 +173,7 @@ export default function ScenarioRowMenu({
             <ListItemIcon
               sx={{ color: archived ? "text.disabled" : "text.secondary" }}
             >
-              <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+              <Iconify icon="solar:trash-bin-trash-linear" width={14} />
             </ListItemIcon>
             <ListItemText
               primary="Remove from environment"

@@ -57,7 +57,7 @@ describe("Admission draft editor copy", () => {
     const disclosure = screen.getByTestId("admission-binding-disclosure");
     expect(proseOf(disclosure)).not.toMatch(CODES);
     expect(proseOf(disclosure)).toContain(
-      "While any agent cap exists, the gateway refuses requests from every execution key that has no binding below, including keys that have no cap at all.",
+      "While any agent cap exists, the gateway refuses every execution key without a binding below, even keys with no cap.",
     );
     expect(within(disclosure).queryByTestId("admission-code")).toBeNull();
   });
@@ -70,7 +70,7 @@ describe("Admission draft editor copy", () => {
     const disclosure = screen.getByTestId("admission-binding-disclosure");
     expect(proseOf(disclosure)).not.toMatch(CODES);
     expect(proseOf(disclosure)).toContain(
-      "Once an agent cap exists, the gateway refuses requests from every execution key without a binding.",
+      "Once an agent cap exists, the gateway refuses every execution key without a binding.",
     );
     expect(within(disclosure).queryByTestId("admission-code")).toBeNull();
   });

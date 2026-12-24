@@ -121,6 +121,10 @@ func safeInspectionError(err *models.APIError) *models.APIError {
 	if rejection := err.InspectedUpstreamRejection(); rejection != nil {
 		return rejection
 	}
+	// The gateway's own limit refused the call. Its text is the gateway's.
+	if refusal := err.InspectedLimitRefusal(); refusal != nil {
+		return refusal
+	}
 	status := err.Status
 	if status < 400 || status > 599 {
 		status = http.StatusInternalServerError

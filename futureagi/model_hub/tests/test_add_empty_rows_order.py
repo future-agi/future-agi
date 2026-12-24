@@ -140,3 +140,67 @@ def test_add_empty_rows_handles_empty_dataset_and_zero_order(
         .order_by("order")
         .values_list("order", flat=True)
     ) == [0, 1, 2]
+
+
+def test_duplicate_rows_uses_max_order_when_created_at_is_inverted(
+    auth_client, user, workspace, monkeypatch
+):
+    dataset = _create_dataset(user, workspace, monkeypatch, name="Duplicate rows order")
+    now = timezone.now()
+
+    high_order_row = Row.objects.create(dataset=dataset, order=10)
+    low_order_row = Row.objects.create(dataset=dataset, order=3)
+    Row.all_objects.filter(pk=high_order_row.pk).update(
+        created_at=now - timedelta(hours=2)
+    )
+    Row.all_objects.filter(pk=low_order_row.pk).update(
+        created_at=now - timedelta(hours=1)
+    )
+
+    url = f"/model-hub/datasets/{dataset.pk}/duplicate-rows/"
+    response = auth_client.post(
+        url,
+        {"row_ids": [str(low_order_row.pk)], "num_copies": 2},
+        format="json",
+    )
+    assert response.status_code == 200, response.data
+
+    orders = list(
+        Row.objects.filter(dataset=dataset, deleted=False)
+        .order_by("order")
+        .values_list("order", flat=True)
+    )
+    assert orders == [3, 10, 11, 12]
+
+
+def test_duplicate_rows_respects_soft_deleted_max_order(
+    auth_client, user, workspace, monkeypatch
+):
+    dataset = _create_dataset(
+        user, workspace, monkeypatch, name="Duplicate rows soft deleted max"
+    )
+    now = timezone.now()
+
+    deleted_high_row = Row.objects.create(dataset=dataset, order=10, deleted=True)
+    live_low_row = Row.objects.create(dataset=dataset, order=2, deleted=False)
+    Row.all_objects.filter(pk=deleted_high_row.pk).update(
+        created_at=now - timedelta(hours=2)
+    )
+    Row.all_objects.filter(pk=live_low_row.pk).update(
+        created_at=now - timedelta(hours=1)
+    )
+
+    url = f"/model-hub/datasets/{dataset.pk}/duplicate-rows/"
+    response = auth_client.post(
+        url,
+        {"row_ids": [str(live_low_row.pk)], "num_copies": 2},
+        format="json",
+    )
+    assert response.status_code == 200, response.data
+
+    live_orders = list(
+        Row.objects.filter(dataset=dataset, deleted=False)
+        .order_by("order")
+        .values_list("order", flat=True)
+    )
+    assert live_orders == [2, 11, 12]

@@ -10,10 +10,15 @@ semantics against a real ReplacingMergeTree.
 """
 
 import uuid
+from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 
 from tracer.services.clickhouse.v2.span_reader import (
+    _DATA_KEYS,
+    _LIST_BY_IDS_HEAVY_BATCH_SIZE,
+    _LIST_BY_IDS_LIGHT_BATCH_SIZE,
     _READ_COLUMNS,
     _SORTING_KEY,
     CHSpanReader,
@@ -144,18 +149,75 @@ def test_get_is_single_row_and_scoped():
     assert "'' AS attributes_extra" not in client.sql
 
 
-def test_get_project_ids_stays_non_final_and_orders_newest_first():
-    """get(span_id, project_ids=...) stays non-FINAL and picks newest live copy."""
+@pytest.mark.parametrize(
+    "scope,predicate",
+    [
+        ({"project_ids": ["p1", "p2"]}, "project_id IN %(pids)s"),
+        # One project can hold a span under two sort keys, so it is ordered too.
+        ({"project_id": "p1"}, "project_id = %(pid)s"),
+    ],
+    ids=["project_ids", "project_id"],
+)
+def test_get_stays_non_final_and_orders_newest_first(scope, predicate):
+    """get(span_id, ...) stays non-FINAL and picks the newest live copy."""
     client = _RecordingClient()
-    _reader_with(client).get("s1", project_ids=["p1", "p2"])
+    _reader_with(client).get("s1", **scope)
     assert "FINAL" not in client.sql
     assert "id = %(span_id)s" in client.sql
-    assert "project_id IN %(pids)s" in client.sql
+    assert predicate in client.sql
     assert "_version AS _dedup_version" in client.sql
     assert client.sql.rstrip().endswith(
         "ORDER BY _dedup_version DESC, project_id_str DESC,"
         " trace_id DESC, start_time DESC LIMIT 1"
     )
+
+
+@pytest.mark.parametrize(
+    "include_heavy,batch_size",
+    [
+        (True, _LIST_BY_IDS_HEAVY_BATCH_SIZE),
+        (False, _LIST_BY_IDS_LIGHT_BATCH_SIZE),
+    ],
+    ids=["heavy", "lean"],
+)
+def test_list_by_trace_reads_repeated_ids_again_in_batches(include_heavy, batch_size):
+    """The ids are inlined into the statement, so a trace whose every span is
+    stored twice is read again in batches, and each span comes back once."""
+    ids = [f"span-{index:05d}" for index in range(batch_size + 5)]
+    batches = []
+
+    def row(span_id, name):
+        values = {
+            **dict.fromkeys(_DATA_KEYS, ""),
+            "id": span_id,
+            "project_id": "p1",
+            "name": name,
+            "start_time": datetime(2026, 9, 22, tzinfo=UTC),
+            "attrs_string": {},
+            "attrs_number": {},
+            "attrs_bool": {},
+        }
+        return tuple(values[key] for key in _DATA_KEYS)
+
+    class _Client:
+        def query(self, sql, parameters=None, settings=None):
+            if "FROM spans FINAL" in sql:
+                rows = [row(span_id, name) for span_id in ids for name in ("a", "b")]
+            else:
+                assert "LIMIT 1 BY project_id_str, id" in sql
+                assert parameters["trace_id"] == "t1" and parameters["pid"] == "p1"
+                batches.append(parameters["repeated_ids"])
+                rows = [row(span_id, "newest") for span_id in batches[-1]]
+            return SimpleNamespace(result_rows=rows)
+
+    reader = _reader_with(_Client())
+    reader._hydrate_chspans = lambda spans, **_: spans
+
+    spans = reader.list_by_trace("t1", project_id="p1", include_heavy=include_heavy)
+
+    assert [span.id for span in spans] == ids
+    assert {span.name for span in spans} == {"newest"}
+    assert [len(batch) for batch in batches] == [batch_size, 5]
 
 
 # ── the constant vs the live table ─────────────────────────────────────────────

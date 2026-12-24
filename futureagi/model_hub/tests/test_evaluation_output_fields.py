@@ -85,3 +85,91 @@ def test_other_values_keep_their_output_columns(evaluation, value, expected):
         evaluation.output_str,
         evaluation.output_str_list,
     ) == expected
+
+
+@pytest.mark.django_db
+def test_single_choice_scores_dict_populates_typed_columns(
+    user, organization, workspace
+):
+    template = EvalTemplate.no_workspace_objects.create(
+        name="choice-scores-single",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config={"output": "choices", "eval_type_id": "AgentEvaluator"},
+        choices=["Good", "Bad"],
+        choice_scores={"Good": 0.75, "Bad": 0.0},
+        multi_choice=False,
+    )
+    ev = Evaluation.objects.create(
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        eval_template=template,
+    )
+    ev.value = format_eval_value({"output": "choices", "data": "Good"}, template)
+    ev.save()
+    ev.refresh_from_db()
+
+    assert ev.output_float == pytest.approx(0.75)
+    assert ev.output_str == "Good"
+    assert ev.output_bool is None
+    assert ev.output_str_list is None
+
+
+@pytest.mark.django_db
+def test_multi_choice_scores_dict_populates_float_and_list(
+    user, organization, workspace
+):
+    template = EvalTemplate.no_workspace_objects.create(
+        name="choice-scores-multi",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config={"output": "choices", "eval_type_id": "AgentEvaluator"},
+        choices=["joy", "sadness"],
+        choice_scores={"joy": 0.75, "sadness": 0.5},
+        multi_choice=True,
+    )
+    ev = Evaluation.objects.create(
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        eval_template=template,
+    )
+    ev.value = format_eval_value(
+        {"output": "choices", "data": ["joy", "sadness"]}, template
+    )
+    ev.save()
+    ev.refresh_from_db()
+
+    assert ev.output_float == pytest.approx(0.625)
+    assert ev.output_str_list == ["joy", "sadness"]
+    assert ev.output_str is None
+    assert ev.output_bool is None
+
+
+@pytest.mark.django_db
+def test_update_with_result_persists_typed_columns(evaluation):
+    evaluation.update_with_result(
+        {
+            "output": "choices",
+            "value": {"score": 0.8, "choice": "Passed"},
+            "reason": "matched",
+        }
+    )
+    evaluation.refresh_from_db()
+
+    assert evaluation.output_float == pytest.approx(0.8)
+    assert evaluation.output_str == "Passed"
+    assert evaluation.output_bool is True
+
+
+@pytest.mark.django_db
+def test_unrecognized_or_non_finite_dict_falls_back_safely(evaluation):
+    evaluation.value = {"score": float("nan"), "other": 1}
+    evaluation.save()
+    evaluation.refresh_from_db()
+
+    assert evaluation.output_float is None
+    assert evaluation.output_str is not None

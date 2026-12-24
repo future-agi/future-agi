@@ -189,3 +189,50 @@ class TestAsyncPagedDiscovery:
             "error": "MCP request failed",
         }
         assert saved == []
+
+
+class TestPagedDiscoveryBounds:
+    def test_paged_discovery_enforces_item_count_cap(self, paged_server, monkeypatch):
+        proxy, saved = _recording_proxy(monkeypatch)
+        monkeypatch.setattr(proxy, "MAX_PAGED_ITEMS", 1)
+
+        result = async_to_sync(proxy.discover_tools)(_unsaved_connector())
+
+        assert result["success"] is False
+        assert saved == []
+
+    def test_paged_discovery_enforces_overall_deadline(self, paged_server, monkeypatch):
+        import ee.falcon_ai.mcp_proxy as mcp_proxy_mod
+
+        proxy, saved = _recording_proxy(monkeypatch)
+        monkeypatch.setattr(proxy, "PAGED_DISCOVERY_DEADLINE", 5.0)
+        ticks = iter([100.0, 100.5, 106.0])
+        monkeypatch.setattr(
+            mcp_proxy_mod,
+            "time",
+            SimpleNamespace(monotonic=lambda: next(ticks, 106.0)),
+        )
+
+        result = async_to_sync(proxy.discover_tools)(_unsaved_connector())
+
+        assert result["success"] is False
+        assert saved == []
+        lists = [b for b in paged_server.bodies if b.get("method") == "tools/list"]
+        assert len(lists) == 1
+
+    def test_paged_discovery_enforces_aggregate_byte_cap(
+        self, paged_server, monkeypatch
+    ):
+        proxy, saved = _recording_proxy(monkeypatch)
+        oversized = {
+            "name": "huge_tool",
+            "description": "x" * 140_000,
+            "inputSchema": {"type": "object"},
+        }
+        paged_server.pages[None] = ([oversized], "p2")
+        paged_server.pages["p2"] = ([oversized], None)
+
+        result = async_to_sync(proxy.discover_tools)(_unsaved_connector())
+
+        assert result["success"] is False
+        assert saved == []

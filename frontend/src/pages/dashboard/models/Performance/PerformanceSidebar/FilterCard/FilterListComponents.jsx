@@ -34,7 +34,7 @@ export const FilterListItemButton = styled(ListItemButton)(() => ({
 export const FilterListItemText = styled(ListItemText)(() => ({
   ".MuiListItemText-primary": {
     fontWeight: 400,
-    fontSize: "12px",
+    fontSize: "11px",
     color: "text.primary",
   },
 }));

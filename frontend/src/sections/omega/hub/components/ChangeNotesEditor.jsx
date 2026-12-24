@@ -8,23 +8,26 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { CHANGE_NOTES_MAX, NOTES_MAX } from "../constants";
+import { NO_NOTE } from "../lib/reviewDraft";
 
 import HubIcon from "./HubIcon";
 
 // File-and-line notes for a change request (SPEC §5.4): at most 30, each on a
 // file from the submission's own tree. The submitter sees them beside the
-// file and cannot write back; they answer with a new upload.
-export default function ChangeNotesEditor({ notes, onChange, files }) {
+// file and cannot write back; they answer with a new upload. `open` is the note
+// that is typed but not added yet, for a form that keeps it with the rest.
+export default function ChangeNotesEditor({ notes, onChange, files, open, onOpen }) {
   const paths = (files || []).map((f) => f.path).sort();
-  const [file, setFile] = useState(paths[0] || "");
-  const [line, setLine] = useState("");
-  const [note, setNote] = useState("");
+  const [own, setOwn] = useState(NO_NOTE);
+  const typed = open || own;
+  const { line, note } = typed;
+  const file = paths.includes(typed.file) ? typed.file : paths[0] || "";
+  const type = (change) => (onOpen || setOwn)({ ...typed, file, ...change });
   const full = notes.length >= CHANGE_NOTES_MAX;
   const add = () => {
     const parsed = Number.parseInt(line, 10);
     onChange([...notes, { file, line: Number.isFinite(parsed) && parsed > 0 ? parsed : null, note: note.trim() }]);
-    setNote("");
-    setLine("");
+    type({ line: "", note: "" });
   };
   return (
     <Box data-testid="hub-change-notes-editor" sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -56,7 +59,7 @@ export default function ChangeNotesEditor({ notes, onChange, files }) {
             size="small"
             label="File"
             value={file}
-            onChange={(e) => setFile(e.target.value)}
+            onChange={(e) => type({ file: e.target.value })}
             inputProps={{ "data-testid": "hub-change-note-file" }}
           >
             {paths.map((path) => (
@@ -69,14 +72,14 @@ export default function ChangeNotesEditor({ notes, onChange, files }) {
             size="small"
             label="Line"
             value={line}
-            onChange={(e) => setLine(e.target.value.replace(/[^0-9]/g, ""))}
+            onChange={(e) => type({ line: e.target.value.replace(/[^0-9]/g, "") })}
             inputProps={{ inputMode: "numeric", "data-testid": "hub-change-note-line" }}
           />
           <TextField
             size="small"
             label="Note on this file"
             value={note}
-            onChange={(e) => setNote(e.target.value)}
+            onChange={(e) => type({ note: e.target.value })}
             multiline
             inputProps={{ maxLength: NOTES_MAX, "data-testid": "hub-change-note-text" }}
             sx={{ gridColumn: "1 / -1" }}
@@ -103,4 +106,6 @@ ChangeNotesEditor.propTypes = {
   notes: PropTypes.array.isRequired,
   onChange: PropTypes.func.isRequired,
   files: PropTypes.array,
+  open: PropTypes.object,
+  onOpen: PropTypes.func,
 };

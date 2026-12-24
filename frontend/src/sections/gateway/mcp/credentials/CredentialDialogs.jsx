@@ -182,7 +182,9 @@ export function AddCredentialDialog({
         </DialogContent>
       )}
       <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="text" color="inherit" onClick={onClose}>
+          Cancel
+        </Button>
         <Button
           variant="contained"
           color="primary"
@@ -279,7 +281,9 @@ export function RotateCredentialDialog({ credential, onClose }) {
         </DialogContent>
       )}
       <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="text" color="inherit" onClick={onClose}>
+          Cancel
+        </Button>
         <Button
           variant="contained"
           color="primary"

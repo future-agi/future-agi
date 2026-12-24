@@ -1147,7 +1147,7 @@ func TestA2ATasksGetAvailableUnderV1WithAuth(t *testing.T) {
 		t.Fatalf("parsing sent task: %v", err)
 	}
 
-	getBody := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tasks/get","params":{"task_id":"%s"}}`, sentTask.ID)
+	getBody := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tasks/get","params":{"taskId":"%s"}}`, sentTask.ID)
 	getReq := httptest.NewRequest("POST", "/v1/a2a", bytes.NewBufferString(getBody))
 	getReq.Header.Set("Authorization", "Bearer sk-test-key-001")
 	getReq.Header.Set("Content-Type", "application/json")
@@ -1211,7 +1211,7 @@ func TestA2AReturnImmediatelyAndCancelUnderV1WithAuth(t *testing.T) {
 		t.Fatalf("initial task.status.state = %q, want %q", sentTask.Status.State, agentcca2a.TaskStatusWorking)
 	}
 
-	cancelBody := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tasks/cancel","params":{"task_id":"%s"}}`, sentTask.ID)
+	cancelBody := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tasks/cancel","params":{"taskId":"%s"}}`, sentTask.ID)
 	cancelReq := httptest.NewRequest("POST", "/v1/a2a", bytes.NewBufferString(cancelBody))
 	cancelReq.Header.Set("Authorization", "Bearer sk-test-key-001")
 	cancelReq.Header.Set("Content-Type", "application/json")
@@ -1239,7 +1239,7 @@ func TestA2AReturnImmediatelyAndCancelUnderV1WithAuth(t *testing.T) {
 	}
 
 	time.Sleep(50 * time.Millisecond)
-	getBody := fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tasks/get","params":{"task_id":"%s"}}`, sentTask.ID)
+	getBody := fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tasks/get","params":{"taskId":"%s"}}`, sentTask.ID)
 	getReq := httptest.NewRequest("POST", "/v1/a2a", bytes.NewBufferString(getBody))
 	getReq.Header.Set("Authorization", "Bearer sk-test-key-001")
 	getReq.Header.Set("Content-Type", "application/json")

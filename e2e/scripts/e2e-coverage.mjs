@@ -233,6 +233,10 @@ function areaOf(p) {
 }
 
 // Ordered; first match wins. Specific behaviour rules sit before the broad exempt rules they would otherwise fall into.
+const STATEFUL_HARNESS_GLOB =
+  "futureagi/simulate/services/{hosted_harness,hosted_harness_conversation,hosted_harness_gateway,harness_releases,harness_build_retry,harness_build_questions,harness_cancel,harness_provider,harness_failure_attribution}.py";
+const STATEFUL_HARNESS_RE = globToRegExp(STATEFUL_HARNESS_GLOB);
+
 const RULES = [
   [
     "E0",
@@ -287,6 +291,7 @@ const RULES = [
     "B3",
     "{futureagi/**/urls.py,futureagi/**/views/**,futureagi/**/views.py,futureagi/**/serializers/**,futureagi/**/serializers.py,futureagi/**/contracts.py,futureagi/tfc/routers.py,futureagi/tfc/openapi_urls.py,futureagi/tfc/permissions/**,futureagi/tfc/middleware/**,futureagi/tfc/capabilities/**,futureagi/**/authentication.py,futureagi/**/permissions*.py}",
   ],
+  ["B3", STATEFUL_HARNESS_GLOB],
   ["E5", "futureagi/**"],
   ["B5", "fi-collector/**"],
 ].map(([cls, glob]) => [cls, globToRegExp(glob)]);
@@ -558,6 +563,7 @@ export function decide({
   newFlowIds,
   changedFlowFiles,
   catalogIds,
+  statefulHarness = false,
 }) {
   const out = (verdict, explanation) => ({
     classification,
@@ -577,13 +583,29 @@ export function decide({
     ),
   ];
   if (!marker)
-    return out("needs-marker", needsMarkerHint(classification, hitIds));
+    return out(
+      "needs-marker",
+      needsMarkerHint(classification, hitIds, statefulHarness),
+    );
   if (classification === "NEW-FLOW" && marker.kind !== "new")
     return out(
       "block",
       `diff introduces new user-visible surface but declares \`${marker.raw}\` — add a flow and declare \`E2E: new <ID>\`, or reviewer override required`,
     );
+  if (statefulHarness && marker.kind === "exempt")
+    return out(
+      "block",
+      `stateful harness services need a simulate flow (exemptions like \`${marker.raw}\` are not allowed): declare \`E2E: new|updated|covered-by SIM-E2E-<nnn>\``,
+    );
   if (marker.kind === "exempt") return out("pass", `declared ${marker.raw}`);
+  if (
+    statefulHarness &&
+    !marker.ids.some((id) => /^SIM-E2E-\d{3}$/.test(id))
+  )
+    return out(
+      "block",
+      `stateful harness services require a simulate flow (SIM-E2E-<nnn>), but \`${marker.raw}\` names only non-simulate flow(s): ${marker.ids.join(", ")}`,
+    );
   if (marker.kind === "new") {
     const missing = marker.ids.filter((id) => !newFlowIds.includes(id));
     return missing.length
@@ -616,9 +638,14 @@ export function decide({
   );
 }
 
-function needsMarkerHint(classification, hitIds) {
+function needsMarkerHint(classification, hitIds, statefulHarness = false) {
   if (classification === "UPDATE-EXISTING")
     return `add \`E2E: updated ${hitIds.join(", ")}\` (spec changed) or \`E2E: covered-by ${hitIds.join(", ")}\` (spec unchanged, CI proves it) to the PR body`;
+  if (statefulHarness) {
+    if (classification === "NEW-FLOW")
+      return "stateful harness services changed with new surface: add a simulate flow and declare `E2E: new SIM-E2E-<nnn>`";
+    return "stateful harness services changed: declare `E2E: updated SIM-E2E-<nnn>` or `E2E: covered-by SIM-E2E-<nnn>` (exemptions are not allowed)";
+  }
   if (classification === "NEW-FLOW")
     return "add a flow and declare `E2E: new <ID>`, or declare `E2E: exempt (<reason>)` for the reviewer to accept";
   return "behaviour files changed with no recognised signal: declare `E2E: updated|covered-by <ID>` or `E2E: exempt (<reason>)`";
@@ -675,6 +702,7 @@ export function classifyChange({
         .filter(([p]) => p.startsWith("e2e/flows/"))
         .map(([p, d]) => [p, d.added.join("\n")]),
     );
+  const statefulHarness = files.some((f) => STATEFUL_HARNESS_RE.test(f.path));
   const decision = decide({
     classification,
     autoReason,
@@ -683,6 +711,7 @@ export function classifyChange({
     newFlowIds,
     changedFlowFiles,
     catalogIds,
+    statefulHarness,
   });
   return {
     files,

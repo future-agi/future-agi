@@ -311,7 +311,7 @@ describe("Sessions page", () => {
     expect(mockPost).toHaveBeenCalledWith("/agentcc/sessions/row-11/close/");
   });
 
-  it("has no row menu on a session a user closed", async () => {
+  it("keeps the row menu on a session a user closed, with Close disabled", async () => {
     mockGet.mockImplementation((url) =>
       url === "/agentcc/sessions/"
         ? Promise.resolve({
@@ -328,10 +328,10 @@ describe("Sessions page", () => {
     renderPage();
     await screen.findByText("Chat 13");
     expect(
-      screen.queryByRole("button", {
+      screen.getByRole("button", {
         name: "Actions for session conv-013",
       }),
-    ).not.toBeInTheDocument();
+    ).toBeInTheDocument();
     // A session a user closed reads Closed for good, never plain Closed.
     const rows = within(screen.getByTestId("ag-grid"))
       .getAllByRole("row")
@@ -421,7 +421,7 @@ describe("Sessions shareable investigations", () => {
     await user.click(
       await within(await screen.findByTestId("ag-grid")).findByText("Chat 12"),
     );
-    await screen.findByRole("list", { name: "Session summary" });
+    await screen.findByRole("group", { name: "Session summary" });
     await user.click(screen.getByRole("button", { name: "Copy session link" }));
     await waitFor(() => expect(copy).toHaveBeenCalledTimes(1));
     const copied = new URL(copy.mock.calls[0][0]);
@@ -504,7 +504,7 @@ describe("Sessions shareable investigations", () => {
     expect(
       mockGet.mock.calls.every(([url]) => url === "/agentcc/sessions/"),
     ).toBe(true);
-    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("button", { name: "Next page" }));
     await waitFor(() => expect(listCalls().at(-1).page).toBe(2));
     await user.click(
       screen.getByRole("button", { name: "Closed", exact: true }),
@@ -516,9 +516,9 @@ describe("Sessions shareable investigations", () => {
       }),
     );
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Next" })).toBeEnabled(),
+      expect(screen.getByRole("button", { name: "Next page" })).toBeEnabled(),
     );
-    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("button", { name: "Next page" }));
     await waitFor(() => expect(listCalls().at(-1).page).toBe(2));
     await user.type(
       screen.getByRole("textbox", { name: /Search sessions/ }),
@@ -576,7 +576,7 @@ describe("Sessions shareable investigations", () => {
       );
       renderPage("/dashboard/gateway/sessions?session=row-12");
       const retry = await screen.findByRole("button", {
-        name: `Try ${part} again`,
+        name: `Try again loading ${part}`,
       });
       if (part === "details") {
         expect(
@@ -586,7 +586,7 @@ describe("Sessions shareable investigations", () => {
         ).toBeInTheDocument();
       } else {
         expect(
-          await screen.findByRole("list", { name: "Session summary" }),
+          await screen.findByRole("group", { name: "Session summary" }),
         ).toBeInTheDocument();
       }
       expect(
@@ -610,11 +610,11 @@ describe("Sessions shareable investigations", () => {
       await user.click(retry);
       await waitFor(() =>
         expect(
-          screen.getByRole("button", { name: `Try ${part} again` }),
+          screen.getByRole("button", { name: `Try again loading ${part}` }),
         ).toBeDisabled(),
       );
       expect(
-        screen.getByRole("button", { name: `Try ${part} again` }),
+        screen.getByRole("button", { name: `Try again loading ${part}` }),
       ).toHaveAttribute("aria-busy", "true");
       expect(
         mockGet.mock.calls.filter(([url]) => url === failedUrl),
@@ -625,11 +625,11 @@ describe("Sessions shareable investigations", () => {
       await act(async () => resolve(await answer(failedUrl)));
       await waitFor(() =>
         expect(
-          screen.queryByRole("button", { name: `Try ${part} again` }),
+          screen.queryByRole("button", { name: `Try again loading ${part}` }),
         ).not.toBeInTheDocument(),
       );
       expect(
-        screen.getByRole("list", { name: "Session summary" }),
+        screen.getByRole("group", { name: "Session summary" }),
       ).toBeInTheDocument();
       expect(
         screen.getByRole("list", { name: "Requests in this session" }),
@@ -640,7 +640,7 @@ describe("Sessions shareable investigations", () => {
   it("keeps successful detail and requests visible with separate stale warnings after refresh failure", async () => {
     const { client } = renderPage("/dashboard/gateway/sessions?session=row-12");
     await screen.findByRole("list", { name: "Requests in this session" });
-    await screen.findByRole("list", { name: "Session summary" });
+    await screen.findByRole("group", { name: "Session summary" });
     mockGet.mockImplementation(() => Promise.reject(new Error("Offline")));
     await act(async () => {
       await client.invalidateQueries({
@@ -657,7 +657,7 @@ describe("Sessions shareable investigations", () => {
       await screen.findByText(/Requests may be stale/),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("list", { name: "Session summary" }),
+      screen.getByRole("group", { name: "Session summary" }),
     ).toBeInTheDocument();
     expect(
       within(
@@ -665,10 +665,10 @@ describe("Sessions shareable investigations", () => {
       ).getAllByRole("listitem"),
     ).toHaveLength(2);
     expect(
-      screen.getByRole("button", { name: "Try details again" }),
+      screen.getByRole("button", { name: "Try again loading details" }),
     ).toBeEnabled();
     expect(
-      screen.getByRole("button", { name: "Try requests again" }),
+      screen.getByRole("button", { name: "Try again loading requests" }),
     ).toBeEnabled();
   });
 });
@@ -862,7 +862,7 @@ describe("Sessions status, Name and close", () => {
     const table = within(await screen.findByTestId("ag-grid"));
     await user.click(await table.findByText("Chat 12"));
     const summary = within(
-      await screen.findByRole("list", { name: "Session summary" }),
+      await screen.findByRole("group", { name: "Session summary" }),
     );
     expect(summary.getByText("Last request").parentElement).toHaveTextContent(
       formatLogTime(LIST.results[0].last_request_at),
@@ -972,7 +972,7 @@ describe("Sessions Started is the first request", () => {
     const table = within(await screen.findByTestId("ag-grid"));
     await user.click(await table.findByText("Chat 29"));
     const summary = within(
-      await screen.findByRole("list", { name: "Session summary" }),
+      await screen.findByRole("group", { name: "Session summary" }),
     );
     expect(summary.getByText("Started").parentElement).toHaveTextContent(
       formatLogTime("2026-10-23T01:00:41.120Z"),
@@ -1045,7 +1045,7 @@ describe("Sessions cost over requests with no price", () => {
     const table = within(await screen.findByTestId("ag-grid"));
     await user.click(await table.findByText("Chat 41"));
     const summary = within(
-      await screen.findByRole("list", { name: "Session summary" }),
+      await screen.findByRole("group", { name: "Session summary" }),
     );
     const cost = summary.getByText("Cost").parentElement;
     expect(cost).not.toHaveTextContent("$0.00");

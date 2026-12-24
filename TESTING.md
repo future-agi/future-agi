@@ -222,7 +222,8 @@ replace the digest in every file it lists in one pull request.
 images are built outside this repository, `FROM futureagi/future-agi:<version>`
 as published, followed by `uv pip install --system -r ee/requirements.txt`
 (every dependency group except `dev`). That install needs the default
-variant's `uv`, and those images rely at run time on its git, Debian ffmpeg,
+variant's `uv`, and those images rely at run time on its git, ffmpeg/ffprobe
+(minimal build),
 NLTK packages and Google API discovery documents. A `-slim` base has none of
 them: the install fails with `uv: not found`. The default variant's build
 checks all of these (`futureagi/docker/runtime_smoke.py`), the release checks
@@ -300,6 +301,12 @@ These suites read files and need no Docker daemon and no services:
 # first-run page and boot summary.
 python3 -m unittest discover -s deploy/tests -v
 
+# unittest passes over plain test functions without a word. This runs the files that
+# hold them, and every other file no workflow names (installer secrets, overlays, chart):
+# "self-hosted install tests" in standalone-ci.yml. Needs bash, helm and docker compose.
+python3 -m pip install -r deploy/tests/selfhost-requirements.txt
+python3 deploy/tests/run_selfhost_tests.py
+
 # Reference data that must match the code, from futureagi/ in its virtualenv (uv sync --frozen):
 #   deploy/env-reference.toml has a row for every ${VAR} of the compose files and every
 #   .env.example key, and renders as a sound docs page;
@@ -346,8 +353,10 @@ PyYAML and are skipped without it. To check a built backend image's contents,
 pass the expected build version as the first argument to
 `scripts/verify-image-contents.sh`. For digests, local tags, or intentional
 build-arg overrides set both `OSS_VARIANT=standard|slim` and
-`EXPECTED_FFMPEG_FLAVOR=debian|minimal` from the build inputs. For example,
-standalone from source uses `slim` and `minimal` by default. Only exact release
+`EXPECTED_FFMPEG_FLAVOR=debian|minimal` from the build inputs. Both variants
+default to `minimal`; `debian` applies only to a `--build-arg
+FFMPEG_FLAVOR=debian` build. For example, standalone from source uses `slim`
+and `minimal`. Only exact release
 tags with a recorded build contract can omit both variables. Automatic lookup
 prints `MEDIA_ONLY` when the tag resolves to a commit other than checkout HEAD:
 it checks the tagged FFmpeg recipe and active tools, not the full image boundary.
@@ -377,9 +386,10 @@ passwords in URLs) out, that `hack/support-bundle.sh` stops its port-forward
 when it finishes or is killed, and that `.prettierignore` keeps the
 pre-commit formatter off the templates and the files `values_docs.py` writes.
 `KUBE_VERSIONS` picks the Kubernetes versions kubeconform validates against
-(default, and CI: `1.27.0 1.37.0`), and `CRD_SCHEMAS` a mirror of the CRD
-schema catalog for the Gateway API, GKE, External Secrets, Argo CD and Flux
-kinds when CI has no network. `kind-smoke.sh` also checks that the first
+(default, and CI: `1.27.0 1.37.0`), while `KUBE_SCHEMAS` and `CRD_SCHEMAS`
+override the commit-pinned Kubernetes JSON schema and CRD schema catalog
+locations (Gateway API, GKE, External Secrets, Argo CD and Flux kinds) when
+CI has no network. `kind-smoke.sh` also checks that the first
 admin from `bootstrap.admin.existingSecret` signs in, that a resize of a
 bundled datastore's volume is refused and that `helm rollback` restores the
 chart's Secret.
@@ -549,7 +559,7 @@ CI covers frontend, sharded backend pytest, Go collector tests/builds, deploymen
 | `fi-collector-ci.yml`    | Collector/deployment PR changes, pushes to `dev`/`main`, merge queue, manual                                                                                              | Go race tests/builds, real observation integration, Compose/bootstrap contracts and installer syntax                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `images-ci.yml`          | PR changes and pushes on `dev`/`main` to Dockerfiles, image scripts, the build and release workflows, `deploy/images.toml` or `scripts/docs_site.py`; merge queue, manual | Image conventions (`test_image_standards.py`) and size budgets (`test_image_size_budget.py`), no image built                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `e2e-ci.yml`             | PRs into and pushes on `dev`/`main`, merge queue                                                                                                                          | Builds the changed images from PR code, boots the `futureagi-e2e` stack, runs the Playwright flows                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `standalone-ci.yml`      | PRs into and pushes on `dev`/`main` that touch the Standalone setup or the backend                                                                                        | Builds the five Standalone images, the backend as its slim variant (amd64; arm64 when dependencies or Dockerfiles change), checks their size budgets, runs `./bin/install` and smoke-tests the Standalone stack                                                                                                                                                                                                                                                                                                                                  |
+| `standalone-ci.yml`      | PRs into and pushes on `dev`/`main` that touch the Standalone setup or the backend                                                                                        | Builds the five Standalone images, the backend as its slim variant (amd64; arm64 when dependencies or Dockerfiles change), checks their size budgets, runs `./bin/install` and smoke-tests the Standalone stack. Runs the self-hosted install tests of `deploy/tests` that no other workflow runs                                                                                                                                                                                                                                                |
 | `helm-ci.yml`            | PRs into and pushes on `dev`/`main` that touch `deploy/helm/**`, the bootstrap or `create_user` command or the release-please files                                       | `hack/check.sh` (lint, template, kubeconform on Kubernetes 1.27 and 1.37, rendered invariants, values docs and schema) with Helm 3.22 and Helm 4.3, on the chart and on its package (`hack/package.sh`); fails on a subchart or a Bitnami image, and when the chart's `version` or `appVersion` drifts from the release manifest; then installs the chart on kind with bundled datastores and runs `hack/kind-smoke.sh`, including an in-place upgrade and a rollback                                                                            |
 | `release-images.yml`     | a `vX.Y.Z` tag, after one `production` review; manual, for single components (image builds: the newest release only)                                                      | Builds every image natively for amd64 and arm64 (the backend in both variants: the default tags and `-slim`), checks each against its size budget, then tags it; publishes the pinned code-executor base when it is new; then calls `helm-release.yml` for the chart                                                                                                                                                                                                                                                                             |
 | `helm-release.yml`       | called by `release-images.yml` at a `vX.Y.Z` tag once its images exist; manual retry from the tag                                                                         | Packages the chart with the images' digests, checks the package with Helm 3 and 4, installs it on kind with the published images, pushes it to GHCR (never over a published version), signs it with cosign, attests its provenance, attaches it to the GitHub Release with the images lock, the Hauler manifest and `support-bundle.sh`, and pushes the Artifact Hub metadata                                                                                                                                                                    |

@@ -66,7 +66,7 @@ export default function ListSelectionBar({
             <Button
               size="small"
               color="inherit"
-              startIcon={<Iconify icon="gg:duplicate" width={16} />}
+              startIcon={<Iconify icon="gg:duplicate" width={14} />}
               onClick={onDuplicate}
               disabled={!canCreate}
               sx={btn}
@@ -89,7 +89,7 @@ export default function ListSelectionBar({
             <Button
               size="small"
               color="inherit"
-              startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
+              startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={14} />}
               onClick={onCompare}
               disabled={count > 3}
               sx={btn}
@@ -111,7 +111,7 @@ export default function ListSelectionBar({
             size="small"
             color="error"
             startIcon={
-              <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+              <Iconify icon="solar:trash-bin-trash-linear" width={14} />
             }
             onClick={onDelete}
             disabled={!canDelete}

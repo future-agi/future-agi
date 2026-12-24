@@ -17,6 +17,7 @@ from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from agentcc.permissions import IsOrganizationAdminOrAbove
 from agentcc.services import managed_tool_usage as usage
+from agentcc.services.config_push import OrgConfigRejected
 from tfc.middleware.workspace_context import get_current_organization
 from tfc.utils.api_contracts import validated_request
 
@@ -202,12 +203,15 @@ class ManagedToolSettingsView(APIView):
         actor = (
             request.user if getattr(request.user, "is_authenticated", False) else None
         )
-        usage.apply_settings_change(
-            org,
-            workspace,
-            change,
-            actor,  # type: ignore[arg-type]
-        )
+        try:
+            usage.apply_settings_change(
+                org,
+                workspace,
+                change,
+                actor,  # type: ignore[arg-type]
+            )
+        except OrgConfigRejected as exc:
+            raise ValidationError({"config": [str(exc)]}) from exc
         return Response(
             usage.settings_for(org, workspace),
             status=status.HTTP_200_OK,

@@ -51,6 +51,13 @@ vi.mock("src/api/project/project-detail", () => ({
 vi.mock("src/api/project/saved-views", () => ({
   SAVED_VIEWS_KEY: "saved-views",
   useGetSavedViews: () => ({ data: undefined }),
+  useGetSavedView: () => ({
+    data: undefined,
+    isPending: false,
+    isError: false,
+  }),
+  useRefreshSavedViews: () => vi.fn(),
+  classifySavedViewError: () => ({ kind: "unavailable_record" }),
 }));
 
 vi.mock("../ReplayDrawer/ReplayDrawer", () => ({
@@ -126,21 +133,24 @@ describe("ObservePage not-found gate", () => {
   it.each([
     [404, "Project Not Found", "not_found"],
     [403, "Permission denied", "permission_denied"],
-  ])("replaces cached project content after a %i refusal", (status, message, code) => {
-    mockUseGetProjectDetails.mockReturnValue({
-      data: { id: "proj-1", source: "traces" },
-      error: refusal(status, message, code),
-    });
+  ])(
+    "replaces cached project content after a %i refusal",
+    (status, message, code) => {
+      mockUseGetProjectDetails.mockReturnValue({
+        data: { id: "proj-1", source: "traces" },
+        error: refusal(status, message, code),
+      });
 
-    renderObservePage();
+      renderObservePage();
 
-    expect(screen.getByRole("link", { name: /back to observe/i })).toHaveAttribute(
-      "href", "/dashboard/observe",
-    );
-    expect(screen.queryByText("observe header")).not.toBeInTheDocument();
-    expect(screen.queryByText("observe tab bar")).not.toBeInTheDocument();
-    expect(screen.queryByText("traces tab")).not.toBeInTheDocument();
-  });
+      expect(
+        screen.getByRole("link", { name: /back to observe/i }),
+      ).toHaveAttribute("href", "/dashboard/observe");
+      expect(screen.queryByText("observe header")).not.toBeInTheDocument();
+      expect(screen.queryByText("observe tab bar")).not.toBeInTheDocument();
+      expect(screen.queryByText("traces tab")).not.toBeInTheDocument();
+    },
+  );
 
   it("keeps a loaded project's page after an ambiguous 400", () => {
     mockUseGetProjectDetails.mockReturnValue({

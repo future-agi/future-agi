@@ -4,8 +4,9 @@ candidate's side; its tool calls, spans, errors, LLM calls and output tokens
 add up per side; another project's spans, spans outside the window and
 soft-deleted spans stay out; a span stored twice counts once, by its newest
 copy, and a span deleted after it was stored live stays out; each side's path
-is its root span's direct children in start order, cut past the step cap and
-marked truncated, each step with its median time; the result row cap holds
+is its root span's direct children and the tool calls under them in start
+order, cut past the step cap and marked truncated, each step with its median
+time; the result row cap holds
 the rows a statement returns, not its per-trace rows; runs pair only within
 one day and cell, by the hash of their trace ids; an eval flips a run on each
 target's newest score, however late it came; a copy moved across a
@@ -189,6 +190,15 @@ SPANS = [
     # tool span, and a run of the new version.
     span("t9", "i", "tool", "lookup", minute=80),
     llm("t10", "j", NEW, "gpt-5", 3, minute=85),
+]
+# A project whose spans name their sessions: one session still spanned, and
+# one whose only span is stored deleted.
+PRESENT = uuid.UUID("00000000-0000-4000-8000-00000000020a")
+SESSION_KEPT = uuid.UUID("00000000-0000-4000-8000-000000000301")
+SESSION_GONE = uuid.UUID("00000000-0000-4000-8000-000000000302")
+SESSION_SPANS = [
+    (*span("s1", "s1-0", "agent", "agent", project=PRESENT), SESSION_KEPT),
+    (*span("s2", "s2-0", "agent", "agent", project=PRESENT, deleted=1), SESSION_GONE),
 ]
 # Later copies of five spans, in their own insert, each with its start moved
 # within the same hour: t1's LLM span updated, t2's search with a corrected
@@ -427,6 +437,10 @@ def ch():
             # would fold the two: every stored copy stays a row of its own.
             client.execute("SYSTEM STOP MERGES spans")
             client.execute(f"INSERT INTO spans ({COLUMNS}) VALUES", SPANS)
+            client.execute(
+                f"INSERT INTO spans ({COLUMNS}, trace_session_id) VALUES",
+                SESSION_SPANS,
+            )
             client.execute(f"INSERT INTO spans ({COLUMNS}, _version) VALUES", COPIES)
             client.execute(f"INSERT INTO spans ({COLUMNS}, output) VALUES", WORDY)
             client.execute(f"INSERT INTO spans ({COLUMNS}) VALUES", SCORED_SPANS)
@@ -525,13 +539,15 @@ def test_each_path_step_carries_its_median_time(ch):
     }
 
 
-def test_each_sides_path_is_its_root_spans_children_in_start_order(ch):
+def test_each_sides_path_is_its_root_spans_children_and_tool_calls_in_order(ch):
     query = why_behaviour.path_query(PROJECT, *WINDOW, prompt([OLD]), [DAY])
     rows = {row["had"]: (row["path"], row["traces"]) for row in run(ch, query)}
     # t1 and t4 have one run each; the tie goes to the first path in order.
-    # t3's root has no child, so the old version's path is t2's.
+    # t1's fetch, a tool its LLM call ran, is a step of its path too, as the
+    # design's path shows each tool call. t3's root has no child, so the old
+    # version's path is t2's.
     assert rows == {
-        1: (["search", "think", "search", "reply"], 1),
+        1: (["search", "think", "fetch", "search", "reply"], 1),
         0: (["search", "think", "reminder", "reply"], 1),
     }
     other_day = why_behaviour.path_query(PROJECT, *WINDOW, prompt([OLD]), [DAY_BEFORE])
@@ -660,6 +676,19 @@ def test_a_transcript_reads_the_live_llm_and_tool_spans_in_order(ch):
     sql, params = query
     capped = run(ch, (sql, {**params, "spans": 2}))
     assert len([row for row in capped if row["trace_id"] == "t1"]) == 2
+
+
+def test_the_units_still_spanned_are_read_by_id_alone(ch):
+    # This project's traces in the window: not another project's, not one
+    # from days before, and an id that names nothing matches nothing.
+    asked = ["t1", "t2", "t6", "t7", "not-a-trace"]
+    query = why_behaviour.units_present_query(PROJECT, *WINDOW, asked, sessions=False)
+    assert {row["unit"] for row in run(ch, query)} == {"t1", "t2"}
+    # Sessions by the id their spans record; one whose only span is stored
+    # deleted is gone, and an id that is not a UUID fails nothing.
+    asked = [str(SESSION_KEPT), str(SESSION_GONE), "not-a-session"]
+    query = why_behaviour.units_present_query(PRESENT, *WINDOW, asked, sessions=True)
+    assert [row["unit"] for row in run(ch, query)] == [str(SESSION_KEPT)]
 
 
 def test_a_copy_moved_past_a_partial_hour_edge_still_replaces_the_one_before(ch):

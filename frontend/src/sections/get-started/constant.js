@@ -178,10 +178,10 @@ export const menuesConstant = {
   menusList: [
     {
       id: 0,
-      icon: "/assets/icons/navbar/ic_lock.svg",
-      title: "Add provider keys",
+      icon: "/assets/icons/navbar/ic_observe.svg",
+      title: "Connect your app",
       status: "incomplete",
-      label: "addKeys",
+      label: "SetupObsabilityInApplication",
     },
     {
       id: 1,
@@ -206,10 +206,10 @@ export const menuesConstant = {
     },
     {
       id: 4,
-      icon: "/assets/icons/navbar/ic_observe.svg",
-      title: "Send your first trace",
+      icon: "/assets/icons/navbar/ic_lock.svg",
+      title: "Add model provider keys",
       status: "incomplete",
-      label: "SetupObsabilityInApplication",
+      label: "addKeys",
     },
     {
       id: 5,
@@ -221,13 +221,22 @@ export const menuesConstant = {
   ],
 
   keySelector: {
-    addKeys: "keys",
+    SetupObsabilityInApplication: "observe",
     createFirstDataset: "dataset",
     createFirstEvaluation: "evaluation",
     RunFirstExperiment: "experiment",
-    SetupObsabilityInApplication: "observe",
+    addKeys: "keys",
     inviteTeamMembers: "invite",
   },
+};
+
+export const getNextStepLabel = (
+  currentLabel,
+  steps = menuesConstant.menusList,
+) => {
+  const index = steps.findIndex((item) => item.label === currentLabel);
+  if (index === -1 || index >= steps.length - 1) return "completed";
+  return steps[index + 1].label;
 };
 
 // The steps listed for every reader, in this order. The step list, the

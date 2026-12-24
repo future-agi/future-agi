@@ -67,7 +67,7 @@ export default function GatewayFilterBar({
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={clearSearch}
                 >
-                  <Iconify icon="solar:close-circle-linear" width={16} />
+                  <Iconify icon="solar:close-circle-linear" width={14} />
                 </IconButton>
               </InputAdornment>
             ) : null,

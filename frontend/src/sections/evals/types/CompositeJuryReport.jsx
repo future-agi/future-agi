@@ -97,7 +97,7 @@ export default function CompositeJuryReport({
           size="small"
           value={data.run_id ?? ""}
           onChange={(e) => setRunId(e.target.value)}
-          sx={{ fontSize: "12px", height: 30 }}
+          sx={{ fontSize: "11px", height: 30 }}
           inputProps={{ "aria-label": "Run" }}
         >
           {data.runs.map((r) => (

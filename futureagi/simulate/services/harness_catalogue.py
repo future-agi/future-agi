@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
 from urllib.parse import urlsplit
 
+import structlog
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Q
@@ -50,6 +51,7 @@ from simulate.services.harness_releases import (
 )
 from simulate.services.hosted_harness import HostedHarnessError
 
+logger = structlog.get_logger(__name__)
 
 class CatalogueSourceKind(StrEnum):
     FUTUREAGI = "futureagi"
@@ -852,16 +854,9 @@ def _hub_entry_key(hub_version: EnvHubVersion) -> str:
     return f"hub:{entry.publisher.handle}/{entry.name}"
 
 
-def _derive_splits_and_rl_access(
-    manifest: dict[str, Any], *, can_run: bool
-) -> tuple[list[str], dict[str, int], str]:
-    """Read explicitly recorded split counts from the sealed manifest; never fabricate splits."""
-    metadata = manifest.get("metadata") or {}
-    catalogue = metadata.get("catalogue") or {}
-    raw_split_counts = catalogue.get("split_counts") or metadata.get("split_counts")
-
+def _parse_split_counts(raw_split_counts: Any) -> dict[str, int]:
     split_counts: dict[str, int] = {}
-    if isinstance(raw_split_counts, dict):
+    if isinstance(raw_split_counts, Mapping):
         for split in SPLIT_LABELS:
             raw_value = raw_split_counts.get(split)
             if isinstance(raw_value, bool) or raw_value is None:
@@ -872,16 +867,34 @@ def _derive_splits_and_rl_access(
                 continue
             if parsed > 0:
                 split_counts[split] = parsed
+    return split_counts
 
-    if split_counts:
-        splits = list(split_counts.keys())
-        if can_run:
-            rl_access = "rl_ready" if "train" in split_counts else "eval_only"
-        else:
-            rl_access = "not_runnable"
-        return splits, split_counts, rl_access
 
-    return [], {}, ("eval_only" if can_run else "not_runnable")
+def _derive_splits_and_rl_access(
+    manifest: dict[str, Any],
+    *,
+    can_run: bool,
+    release_lock: Mapping[str, Any] | None = None,
+    trainer_splits: Mapping[str, Any] | None = None,
+) -> tuple[list[str], dict[str, int], str]:
+    """Read split counts from manifest, trainer-ready splits, or release lock, and derive RL access."""
+    metadata = manifest.get("metadata") or {}
+    catalogue = metadata.get("catalogue") or {}
+    raw_split_counts = catalogue.get("split_counts") or metadata.get("split_counts")
+
+    parsed_trainer_splits = _parse_split_counts(trainer_splits)
+    split_counts = _parse_split_counts(raw_split_counts)
+    if not split_counts and parsed_trainer_splits:
+        split_counts = parsed_trainer_splits
+    if not split_counts and isinstance(release_lock, Mapping):
+        split_counts = _parse_split_counts(release_lock)
+
+    splits = list(split_counts.keys())
+    if not can_run:
+        return splits, split_counts, "not_runnable"
+
+    rl_access = "rl_ready" if parsed_trainer_splits.get("train", 0) > 0 else "eval_only"
+    return splits, split_counts, rl_access
 
 
 def _safe_https_url(raw: Any) -> str | None:
@@ -946,6 +959,9 @@ def _serialize_release_entry(
     private_registry_enabled: bool = False,
     community_hub_enabled: bool = False,
     user_is_maintainer: bool = False,
+    catalog_by_name: dict[str, dict[str, Any]] | None = None,
+    catalog_by_suite_digest: dict[str, dict[str, Any]] | None = None,
+    trainable_splits_by_suite_id: Mapping[str, dict[str, int]] | None = None,
 ) -> dict[str, Any]:
     raw_name = str(release["name"])
     hub_metadata = _hub_metadata_for_version(hub_version)
@@ -1051,19 +1067,6 @@ def _serialize_release_entry(
     else:
         category = "general"
 
-    splits, split_counts, rl_access = _derive_splits_and_rl_access(
-        manifest, can_run=can_run
-    )
-    if (
-        private_registry_enabled
-        and not splits
-        and hub_version is not None
-        and hub_version.split_counts
-    ):
-        splits, split_counts, rl_access = _splits_from_hub_version(
-            hub_version, can_run=can_run
-        )
-
     version = metadata.get("version") or manifest.get("version")
     if version:
         release_version = str(version)
@@ -1124,6 +1127,57 @@ def _serialize_release_entry(
             summary = f"Locked public benchmark · scored by {grader_label}"
     description = str(catalogue.get("description") or summary)
 
+    from simulate.services import rl_catalog_seed
+
+    base_suite_digest = (
+        str(base_suite.get("digest") or "") if base_suite is not None else ""
+    )
+    catalog_meta = rl_catalog_seed.lookup_catalog_metadata(
+        name=raw_name,
+        suite_digest=base_suite_digest or None,
+        is_system=is_system,
+        by_name=catalog_by_name,
+        by_suite_digest=catalog_by_suite_digest,
+    )
+    if catalog_meta is None and benchmark_release:
+        bench_spdx = str(benchmark_release.get("license") or "").strip()
+        if bench_spdx:
+            # Never infer commercial_use=True from a bare SPDX string without the catalog legal gate.
+            catalog_meta = {
+                "license_spdx": bench_spdx,
+                "license_label": None,
+                "commercial_use": None,
+                "backed_task_count": tasks_count,
+                "upstream_total_tasks": benchmark_release.get("upstream_total_tasks"),
+                "evaluation_only": bool(benchmark_release.get("test_only", False)),
+                "domain": benchmark_release.get("domain") or None,
+                "module": None,
+                "attribution": None,
+            }
+
+    release_lock = base_suite.get("lock") if base_suite is not None else None
+    base_suite_id = str(base_suite.get("id") or "") if base_suite is not None else ""
+    trainer_splits = (
+        trainable_splits_by_suite_id.get(base_suite_id)
+        if base_suite_id and trainable_splits_by_suite_id is not None
+        else None
+    )
+    splits, split_counts, rl_access = _derive_splits_and_rl_access(
+        manifest,
+        can_run=can_run,
+        release_lock=release_lock,
+        trainer_splits=trainer_splits,
+    )
+    if (
+        private_registry_enabled
+        and not splits
+        and hub_version is not None
+        and hub_version.split_counts
+    ):
+        splits, split_counts, rl_access = _splits_from_hub_version(
+            hub_version, can_run=can_run
+        )
+
     return {
         "id": str(release["id"]),
         "entry_key": resolved_entry_key,
@@ -1140,7 +1194,6 @@ def _serialize_release_entry(
         "task_type_label": TASK_TYPE_LABELS[task_type] if task_type else None,
         "category": category,
         "category_label": CATEGORY_LABELS[category] if category else None,
-        "license_spdx": hub_metadata.license_spdx,
         "license_notice": hub_metadata.license_notice,
         "support_status": support_status,
         "support_label": SUPPORT_LABELS[support_status],
@@ -1161,6 +1214,21 @@ def _serialize_release_entry(
         "system": is_system,
         "created_at": created_at.isoformat() if created_at is not None else None,
         "release": release,
+        "license_spdx": (
+            catalog_meta["license_spdx"] if catalog_meta else hub_metadata.license_spdx
+        ),
+        "license_label": catalog_meta["license_label"] if catalog_meta else None,
+        "commercial_use": catalog_meta["commercial_use"] if catalog_meta else None,
+        "backed_task_count": (
+            catalog_meta["backed_task_count"] if catalog_meta else None
+        ),
+        "upstream_total_tasks": (
+            catalog_meta["upstream_total_tasks"] if catalog_meta else None
+        ),
+        "evaluation_only": catalog_meta["evaluation_only"] if catalog_meta else None,
+        "domain": catalog_meta["domain"] if catalog_meta else None,
+        "module": catalog_meta["module"] if catalog_meta else None,
+        "attribution": catalog_meta["attribution"] if catalog_meta else None,
         **_hub_drawer_fields(
             hub_version,
             organization,
@@ -1336,6 +1404,32 @@ def _record_seen_digests(
             seen_suite_digests.add(digest)
 
 
+def _safe_trainable_ready_splits(
+    organization,
+    workspace,
+    *,
+    suite_ids: Collection[str],
+) -> dict[str, dict[str, int]]:
+    """Resolve trainer-ready split counts fail-soft so RL errors never 500 the catalogue."""
+    if not suite_ids:
+        return {}
+    from simulate.selectors import rl_ready
+
+    try:
+        return rl_ready.trainable_ready_splits(
+            organization,
+            workspace,
+            suite_ids=suite_ids,
+        )
+    except Exception:
+        logger.exception(
+            "catalogue_ready_suites_failed",
+            organization_id=str(getattr(organization, "id", "") or ""),
+            suite_count=len(suite_ids),
+        )
+        return {}
+
+
 def _visible_entries(
     organization,
     workspace,
@@ -1365,6 +1459,20 @@ def _visible_entries(
     user_is_maintainer = is_maintainer(user) if community_hub_enabled else False
     usage_by_digest = _usage_counts_by_digest(organization)
     interest_by_key = _interest_summary_by_key(organization, user)
+    from simulate.services import rl_catalog_seed
+
+    catalog_by_name, catalog_by_suite_digest = rl_catalog_seed.catalog_metadata_index()
+    base_suite_ids = [
+        str(base["id"])
+        for release in releases
+        if (base := _base_suite_of(release.get("suites") or [])) is not None
+        and base.get("id")
+    ]
+    trainable_splits_by_suite_id = _safe_trainable_ready_splits(
+        organization,
+        workspace,
+        suite_ids=base_suite_ids,
+    )
 
     entries: list[dict[str, Any]] = []
     seen_env_digests: set[str] = set()
@@ -1425,6 +1533,9 @@ def _visible_entries(
                 private_registry_enabled=include_private_hub,
                 community_hub_enabled=community_hub_enabled,
                 user_is_maintainer=user_is_maintainer,
+                catalog_by_name=catalog_by_name,
+                catalog_by_suite_digest=catalog_by_suite_digest,
+                trainable_splits_by_suite_id=trainable_splits_by_suite_id,
             )
         )
         if include_private_hub:

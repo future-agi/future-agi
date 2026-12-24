@@ -8,14 +8,14 @@ const TranscriptTooltip = ({ transcript }) => {
   const lines = transcript.slice(0, 10);
   return (
     <Box sx={{ p: 0.5, maxWidth: 350, maxHeight: 300, overflow: "auto" }}>
-      <Typography sx={{ fontSize: 12, fontWeight: 600, mb: 0.5 }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 600, mb: 0.5 }}>
         Transcript
       </Typography>
       {lines.map((t, i) => (
         <Box key={i} sx={{ mb: 0.5 }}>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: t.role === "user" ? "info.main" : "secondary.main",
               textTransform: "none",
@@ -23,13 +23,13 @@ const TranscriptTooltip = ({ transcript }) => {
           >
             {t.role}
           </Typography>
-          <Typography sx={{ fontSize: 12, color: "inherit", lineHeight: 1.3 }}>
+          <Typography sx={{ fontSize: 11, color: "inherit", lineHeight: 1.3 }}>
             {t.content}
           </Typography>
         </Box>
       ))}
       {transcript.length > 10 && (
-        <Typography sx={{ fontSize: 12, color: "text.disabled", mt: 0.5 }}>
+        <Typography sx={{ fontSize: 11, color: "text.disabled", mt: 0.5 }}>
           +{transcript.length - 10} more messages
         </Typography>
       )}
@@ -48,7 +48,7 @@ const TranscriptPreviewCell = (params) => {
     return (
       <Typography
         variant="body2"
-        sx={{ fontSize: 12, color: "text.disabled", px: 2 }}
+        sx={{ fontSize: 11, color: "text.disabled", px: 2 }}
       >
         -
       </Typography>
@@ -83,13 +83,13 @@ const TranscriptPreviewCell = (params) => {
       >
         <Iconify
           icon="solar:chat-round-line-linear"
-          width={14}
+          width={13}
           color="text.disabled"
         />
         <Typography
           variant="body2"
           noWrap
-          sx={{ fontSize: 12, color: "text.secondary" }}
+          sx={{ fontSize: 11, color: "text.secondary" }}
         >
           {truncated}
         </Typography>

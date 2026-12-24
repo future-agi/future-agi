@@ -44,10 +44,29 @@ export function unitWords(config) {
 export const capitalised = (word) =>
   word ? word.charAt(0).toUpperCase() + word.slice(1) : "";
 
+// The statuses in which a project's Topics read live: running, sorting its
+// first 30 days, or paused for credits.
+const ACTIVE_STATUSES = new Set(["live", "paused_credits", "backfilling"]);
+
+/** Whether the settings read says Topics is live for `projectId`. */
+export function isTopicsActive(config, projectId) {
+  return Boolean(
+    config &&
+      config.project_id === projectId &&
+      ACTIVE_STATUSES.has(config.status),
+  );
+}
+
 /** Whether Topics is still sorting: the first sort, or a new lens. */
 export function isConfigSorting(config) {
   if (!config) return false;
   if (config.status === "backfilling") return true;
+  // A re-sort after an edit (a split, an add) shows its progress on the
+  // toolbar from coverage.sorting: it is read again while it runs, or the
+  // toolbar keeps its first "Sorting 0%" as the rows fill in. A re-sort
+  // only moves while Topics is live: turned off or paused, the open sort
+  // never finishes, so it is not read again.
+  if (config.status === "live" && config.coverage?.sorting != null) return true;
   return (config.lenses ?? []).some((lens) => lens?.sorting != null);
 }
 
@@ -170,6 +189,35 @@ export const setupPreviewKey = (previewId) => [
  * E04: a preview, read every 2 s while it runs. A done setup preview is read
  * once more for its units per day, which the server fills on that read.
  */
+// The span attribute an environment is read from (sweep.py's), and the
+// longest name the settings keep.
+const ENVIRONMENT_KEY = "deployment.environment";
+const ENVIRONMENT_MAX = 32;
+
+/**
+ * The environments the project's spans name lately, most common first
+ * (`[{value, count}]`), for Set up Topics' Environment menu. Empty when
+ * none are named or they can't be read: the menu then offers all only.
+ */
+export function useProjectEnvironments(projectId, enabled = true) {
+  return useQuery({
+    queryKey: [...topicsKeys.all, projectId, "environments"],
+    queryFn: async ({ signal }) => {
+      const url = apiPath("/api/traces/span-attribute-values/");
+      const params = { project_id: projectId, key: ENVIRONMENT_KEY, limit: 20 };
+      const response = await axios.get(url, { signal, params });
+      return (response?.data?.result ?? [])
+        .filter((row) => typeof row?.value === "string")
+        .map((row) => ({ value: row.value.trim(), count: row.count ?? 0 }))
+        .filter((row) => row.value && row.value.length <= ENVIRONMENT_MAX);
+    },
+    enabled: Boolean(enabled && projectId),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+    meta: { errorHandled: true },
+  });
+}
+
 export function useSetupPreview(previewId) {
   return useQuery({
     queryKey: setupPreviewKey(previewId),
@@ -202,13 +250,34 @@ export function useEnableTopics() {
   });
 }
 
-/** E06: `{project_id}` turns Topics off; what was sorted is kept. */
+/**
+ * E06: `{project_id}` turns Topics off; what was sorted is kept. The page
+ * learns it is off at once, so the live page leaves before any of its
+ * reads asks again (a project with Topics off answers them 409). Those
+ * reads are only marked stale; the settings are read back to confirm,
+ * without holding the caller (which closes its drawer first).
+ */
 export function useDisableTopics() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (body) =>
       result(await axios.post(apiPath("/tracer/topics/setup/disable/"), body)),
-    onSuccess: (_, body) => invalidateTopics(queryClient, body.project_id),
+    onSuccess: (_, body) => {
+      const configKey = topicsKeys.config(body.project_id);
+      queryClient.setQueryData(configKey, (before) =>
+        before ? { ...before, status: "off", enabled: false } : before,
+      );
+      queryClient.invalidateQueries({
+        queryKey: [...topicsKeys.all, body.project_id],
+        refetchType: "none",
+      });
+      // All projects counts this project too: its reads (any params) load
+      // fresh.
+      queryClient.invalidateQueries({
+        queryKey: topicsKeys.org().slice(0, 2),
+      });
+      queryClient.invalidateQueries({ queryKey: configKey });
+    },
     meta: { errorHandled: true },
   });
 }

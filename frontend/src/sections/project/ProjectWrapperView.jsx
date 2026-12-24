@@ -75,6 +75,12 @@ const ProjectWrapperView = () => {
   const [filterAnchorEl, setFilterAnchorEl] = useState(null);
   const [observeFilters, setObserveFilters] = useState(null);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState({
+    ids: [],
+    projects: [],
+    type: null,
+    wrapperQueryKey: [],
+  });
   const location = useLocation();
   const gridRef = useRef(null);
   const currentTab = location.pathname.split("/").pop();
@@ -150,10 +156,6 @@ const ProjectWrapperView = () => {
     setSelectedRowsData([]);
   };
 
-  const handleDelete = () => {
-    setDeleteModalOpen(true);
-  };
-
   const loadedProjects = (() => {
     const rows = [];
     if (Array.isArray(data?.rows)) rows.push(...data.rows);
@@ -172,18 +174,31 @@ const ProjectWrapperView = () => {
     loadedProjects,
   );
 
+  const handleDelete = () => {
+    const ids = selectedRowsData.map((row) =>
+      typeof row === "object" && row !== null ? row.id : row,
+    );
+    setDeleteTarget({
+      ids,
+      projects: selectedProjects.map((project) => ({ ...project })),
+      type: currentTab === "observe" ? "observe" : "experiment",
+      wrapperQueryKey: [`project-${currentTab}-list`],
+    });
+    setDeleteModalOpen(true);
+  };
+
   const { mutate: confirmDelete, isPending: isDeleting } = useMutation({
-    mutationFn: () =>
-      axiosInstance.delete(endpoints.project.deleteObservePrototype, {
+    mutationFn: () => {
+      if (!deleteTarget.ids.length) return Promise.resolve();
+      return axiosInstance.delete(endpoints.project.deleteObservePrototype, {
         data: {
-          project_ids: selectedRowsData.map((row) =>
-            typeof row === "object" && row !== null ? row.id : row,
-          ),
-          project_type: currentTab === "observe" ? "observe" : "experiment",
+          project_ids: deleteTarget.ids,
+          project_type: deleteTarget.type,
         },
-      }),
+      });
+    },
     onSuccess: () => {
-      const filesLength = selectedRowsData.length;
+      const filesLength = deleteTarget.ids.length;
       const message =
         filesLength === 1
           ? "Project has been deleted."
@@ -193,15 +208,23 @@ const ProjectWrapperView = () => {
         variant: "success",
       });
       queryClient.invalidateQueries({
-        queryKey: [`project-${currentTab}-list`],
+        queryKey: deleteTarget.wrapperQueryKey,
       });
       queryClient.invalidateQueries({
         queryKey: [
-          currentTab === "observe" ? "observe-projects" : "experiment-projects",
+          deleteTarget.type === "observe"
+            ? "observe-projects"
+            : "experiment-projects",
         ],
       });
       gridRef?.current?.clearSelection?.();
       setSelectedRowsData([]);
+      setDeleteTarget({
+        ids: [],
+        projects: [],
+        type: null,
+        wrapperQueryKey: [],
+      });
     },
     onError: (error) => {
       enqueueSnackbar(
@@ -394,33 +417,41 @@ const ProjectWrapperView = () => {
           )}
           <ConfirmDialog
             open={canDelete && deleteModalOpen}
-            onClose={() => setDeleteModalOpen(false)}
+            onClose={() => {
+              setDeleteModalOpen(false);
+              setDeleteTarget({
+                ids: [],
+                projects: [],
+                type: null,
+                wrapperQueryKey: [],
+              });
+            }}
             title="Delete Project"
             content={
               <Box>
                 <Typography color="text.secondary">
                   Are you sure you want to delete{" "}
-                  {selectedProjects.length === 1
-                    ? `project "${selectedProjects[0].name}"?`
-                    : `these ${selectedProjects.length} projects?`}
+                  {deleteTarget.projects.length === 1
+                    ? `project "${deleteTarget.projects[0].name}"?`
+                    : `these ${deleteTarget.projects.length} projects?`}
                 </Typography>
-                {selectedProjects.length > 1 && (
+                {deleteTarget.projects.length > 1 && (
                   <Box
                     component="ul"
                     data-testid="bulk-delete-project-names"
                     sx={{ mt: 1, mb: 1, pl: 2.5, color: "text.primary" }}
                   >
-                    {selectedProjects.slice(0, 10).map((project, idx) => (
+                    {deleteTarget.projects.slice(0, 10).map((project, idx) => (
                       <li key={project.id || idx}>
                         <Typography variant="body2" component="span">
                           {project.name}
                         </Typography>
                       </li>
                     ))}
-                    {selectedProjects.length > 10 && (
+                    {deleteTarget.projects.length > 10 && (
                       <li>
                         <Typography variant="body2" color="text.secondary" component="span">
-                          +{selectedProjects.length - 10} more
+                          +{deleteTarget.projects.length - 10} more
                         </Typography>
                       </li>
                     )}
@@ -428,7 +459,7 @@ const ProjectWrapperView = () => {
                 )}
                 <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
                   All traces, spans, evaluations, and scores in the selected{" "}
-                  {selectedProjects.length === 1 ? "project" : "projects"} will be permanently removed.
+                  {deleteTarget.projects.length === 1 ? "project" : "projects"} will be permanently removed.
                 </Typography>
               </Box>
             }

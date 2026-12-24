@@ -382,6 +382,32 @@ describe("The example's trace view", () => {
     expect(rowIn(spanRows(before)[4])).toHaveAttribute("data-error", "false");
   });
 
+  it("names each run and says a span its session ran elsewhere", async () => {
+    const { before, after } = STAGE_EXAMPLE_PAIR;
+    state.query = withPairs({
+      example_pair: {
+        before,
+        // The after session set the reminder in another exchange.
+        after: { ...after, tools: ["reminder.create", "slot_available"] },
+      },
+    });
+    renderPage();
+    fireEvent.click(within(pairOf()).getByRole("button", { name: "Trace" }));
+    const traces = await screen.findByTestId("why-pair-traces");
+    // Each column names its run as the transcript card does.
+    const label = (which) =>
+      within(within(traces).getByTestId(which)).getByTestId("why-trace-label");
+    expect(label("why-trace-after")).toHaveTextContent(after.label);
+    expect(label("why-trace-before")).toHaveTextContent(before.label);
+    const column = within(traces).getByTestId("why-trace-after");
+    const ghost = rowIn(spanRows(column)[3]);
+    expect(ghost).toHaveAttribute("data-ghost", "true");
+    expect(ghost).toHaveAttribute("data-elsewhere", "true");
+    expect(ghost).toHaveTextContent("reminder.create");
+    expect(ghost).toHaveTextContent("in another exchange");
+    expect(ghost).not.toHaveTextContent("not called");
+  });
+
   it("draws both columns' bars on one time scale", async () => {
     state.query = withPairs();
     renderPage();
@@ -491,6 +517,13 @@ describe("See all", () => {
         lane: "prompt",
         value: "3f1c9a52-0000-4000-8000-000000000024",
         label: "Prompt v2.4",
+      },
+      problem: "Yes",
+      // The run leads back to this explanation.
+      back: {
+        label: "Back to the explanation",
+        href: expect.any(String),
+        from: "From the explanation",
       },
       questions: [
         {

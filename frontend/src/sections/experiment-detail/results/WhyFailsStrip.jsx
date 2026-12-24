@@ -162,7 +162,7 @@ export default function WhyFailsStrip(props) {
     >
       <Iconify
         icon="solar:checklist-minimalistic-linear"
-        width={16}
+        width={14}
         sx={{ color: "amber.600", flexShrink: 0 }}
       />
       <Typography
@@ -204,7 +204,7 @@ export default function WhyFailsStrip(props) {
           size="small"
           variant="outlined"
           onClick={() => navigate(fixHref)}
-          startIcon={<Iconify icon="solar:git-branch-linear" width={14} />}
+          startIcon={<Iconify icon="solar:git-branch-linear" width={13} />}
           data-testid="results-why-fix"
           sx={{
             px: 1,

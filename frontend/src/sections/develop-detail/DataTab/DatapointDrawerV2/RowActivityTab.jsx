@@ -121,7 +121,7 @@ function HistoryNotice({ title, reason, actionLabel, onAction, testId }) {
     >
       <Iconify
         icon="solar:danger-circle-linear"
-        width={16}
+        width={14}
         sx={{ color: "error.main", flexShrink: 0 }}
       />
       <Typography
@@ -455,7 +455,7 @@ const RowActivityTab = ({ datasetId, rowId, onOpenVersion }) => {
             aria-disabled={loadingOlder || undefined}
             aria-busy={loadingOlder}
             data-testid="activity-load-more"
-            startIcon={<Iconify icon="solar:history-linear" width={16} />}
+            startIcon={<Iconify icon="solar:history-linear" width={14} />}
             sx={{ mt: 1 }}
           >
             {loadingOlder ? "Loading older activity…" : "Show older activity"}

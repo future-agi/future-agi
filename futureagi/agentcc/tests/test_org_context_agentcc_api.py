@@ -256,7 +256,10 @@ class TestAgentccRequestOrganizationContext:
                 "recipients": ["alerts@example.com"],
                 "events": ["budget.exceeded"],
                 "provider": "sendgrid",
-                "provider_config": {"api_key": "sg.test"},
+                "provider_config": {
+                    "api_key": "sg.test",
+                    "from_email": "alerts@example.com",
+                },
             },
             format="json",
         )

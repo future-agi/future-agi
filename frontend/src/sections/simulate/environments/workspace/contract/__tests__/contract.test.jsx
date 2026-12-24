@@ -1,13 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { enqueueSnackbar } from "notistack";
-import { render, screen, within } from "src/utils/test-utils";
+import axios from "src/utils/axios";
+import { render, screen, waitFor, within } from "src/utils/test-utils";
+import { harnessDetailToEnvironment } from "src/api/simulate-environments/harnessDetail";
+import { overlayDefined } from "src/api/simulate-environments/environment";
 import useSimulationAccess from "../../../hooks/useSimulationAccess";
 import RlContractPanel from "../RlContractPanel";
 import { WORKERS_COPY } from "../workers.constants";
 
 vi.mock("../../../hooks/useSimulationAccess", () => ({ default: vi.fn() }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("src/utils/axios", async (importOriginal) => ({
+  ...(await importOriginal()),
+  default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
+}));
 
 const env = {
   name: "Refund Copilot",
@@ -34,13 +41,45 @@ const liveChat = (extra = {}) => ({
 const renderPanel = (props = {}) =>
   render(<RlContractPanel env={env} backed {...props} />);
 
+// What GET drafts/ answers; a hand edit answers the same shape.
+let draftsBody;
+
 beforeEach(() => {
   vi.mocked(useSimulationAccess).mockReturnValue({
     canEdit: true,
     canRun: true,
   });
   vi.mocked(enqueueSnackbar).mockClear();
+  draftsBody = { environment: null, suite: null };
+  vi.mocked(axios.get).mockReset();
+  vi.mocked(axios.get).mockImplementation(async () => ({ data: draftsBody }));
+  vi.mocked(axios.post).mockReset();
+  vi.mocked(axios.post).mockImplementation(async () => ({ data: draftsBody }));
 });
+
+// A backed environment with versioning on and its contract read. R2 ends in a space, as the API may send it.
+const editableEnv = {
+  ...env,
+  id: "env-1",
+  versioning: { enabled: true },
+  contractReady: true,
+  objective: "Refund late orders within policy.",
+  rules: [
+    "Never disclose another caller's data.",
+    "Only refund verified callers. ",
+  ],
+};
+
+const HAND_EDITS_URL =
+  "/simulate/api/harness-environments/env-1/drafts/hand-edits/";
+
+// Renders an editable panel and waits for the drafts, which carry the revision.
+const renderEditable = async (props = {}) => {
+  const chat = props.chat || liveChat();
+  renderPanel({ env: editableEnv, ...props, chat });
+  await screen.findByRole("button", { name: /Add rule/ });
+  return chat;
+};
 
 describe("RlContractPanel", () => {
   it("lists the rules from the agent's prompt, numbered by position", () => {
@@ -124,8 +163,8 @@ describe("RlContractPanel", () => {
     expect(screen.queryByText(/^Rules/)).toBeNull();
   });
 
-  it("keeps an empty rules card when a rule can be added, with no zero count", () => {
-    renderPanel({ env: { ...env, rules: [] }, chat: liveChat() });
+  it("keeps an empty rules card when a rule can be added, with no zero count", async () => {
+    await renderEditable({ env: { ...editableEnv, rules: [] } });
     expect(screen.getByText("Rules")).toBeInTheDocument();
     expect(screen.queryByText("Rules (0)")).toBeNull();
     expect(
@@ -188,53 +227,66 @@ describe("RlContractPanel", () => {
     ).toBeInTheDocument();
   });
 
-  it("offers no actions without a builder chat to send them through", () => {
-    renderPanel();
+  it("offers no actions without a builder chat", () => {
+    renderPanel({ env: editableEnv });
     expect(screen.queryByRole("button", { name: /Add rule/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit rule R1" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove rule R1" })).toBeNull();
+    expect(axios.get).not.toHaveBeenCalled();
+  });
+
+  it("offers no actions with versioning off, since edits wait as unsaved changes", () => {
+    renderPanel({
+      env: { ...editableEnv, versioning: { enabled: false } },
+      chat: liveChat(),
+    });
+    expect(screen.queryByRole("button", { name: /Add rule/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit objective" })).toBeNull();
+    expect(axios.get).not.toHaveBeenCalled();
   });
 
   it("offers no actions on a locked template", () => {
-    renderPanel({ chat: liveChat(), locked: true });
+    renderPanel({ env: editableEnv, chat: liveChat(), locked: true });
     expect(screen.queryByRole("button", { name: /Add rule/ })).toBeNull();
   });
 
-  it("edits a rule through the builder chat with one precise instruction", async () => {
+  it("rewords a rule by hand, naming it by its text as the API sent it", async () => {
     const user = userEvent.setup();
-    const chat = liveChat();
-    renderPanel({ chat });
+    const chat = await renderEditable();
 
     await user.click(screen.getByRole("button", { name: "Edit rule R2" }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("Edit rule R2")).toBeInTheDocument();
-    expect(
-      within(dialog).getByText(
-        /lands as a draft that you save as a new environment version/,
-      ),
-    ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/builder/)).toBeNull();
 
     const field = within(dialog).getByRole("textbox", { name: "Rule" });
     await user.clear(field);
-    await user.type(field, "Only refund callers who passed verification.");
+    await user.type(field, "  Only refund callers who passed verification. ");
     await user.click(
-      within(dialog).getByRole("button", { name: "Ask the builder" }),
+      within(dialog).getByRole("button", { name: "Save change" }),
     );
 
-    expect(chat.send).toHaveBeenCalledWith(
-      'Change rule 2 of the contract from "Only refund verified callers." to "Only refund callers who passed verification.". Update the sub-goals and checks that depend on it, and keep everything else as it is.',
-    );
-    expect(enqueueSnackbar).toHaveBeenCalledWith(
-      "The builder is updating the contract. The change shows as a draft for you to save.",
-      { variant: "info" },
-    );
+    expect(axios.post).toHaveBeenCalledWith(HAND_EDITS_URL, {
+      expected_revision: 0,
+      kind: "rule",
+      op: "edit",
+      key: "Only refund verified callers. ",
+      text: "Only refund callers who passed verification.",
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Added to unsaved changes", {
+      variant: "success",
+    });
+    expect(chat.send).not.toHaveBeenCalled();
   });
 
-  it("adds a rule through the builder chat", async () => {
+  it("sends the open draft's revision", async () => {
+    draftsBody = {
+      environment: { id: "d1", label: "v3", status: "draft", revision: 7 },
+      suite: null,
+    };
     const user = userEvent.setup();
-    const chat = liveChat();
-    renderPanel({ chat });
-
+    await renderEditable();
     await user.click(screen.getByRole("button", { name: /Add rule/ }));
     const dialog = screen.getByRole("dialog");
     await user.type(
@@ -242,60 +294,206 @@ describe("RlContractPanel", () => {
       "Confirm the amount before refunding.",
     );
     await user.click(
-      within(dialog).getByRole("button", { name: "Ask the builder" }),
+      within(dialog).getByRole("button", { name: "Save change" }),
     );
-    expect(chat.send).toHaveBeenCalledWith(
-      'Add this rule to the contract: "Confirm the amount before refunding.". Add the sub-goals and checks it needs, and keep everything else as it is.',
-    );
+    expect(axios.post).toHaveBeenCalledWith(HAND_EDITS_URL, {
+      expected_revision: 7,
+      kind: "rule",
+      op: "add",
+      text: "Confirm the amount before refunding.",
+    });
   });
 
-  it("removes a use case after a confirm", async () => {
+  it("adds a use case with no key and removes one with no text", async () => {
     const user = userEvent.setup();
-    const chat = liveChat();
-    renderPanel({ chat });
+    await renderEditable();
+
+    await user.click(screen.getByRole("button", { name: /Add use case/ }));
+    let dialog = screen.getByRole("dialog");
+    await user.type(
+      within(dialog).getByRole("textbox", { name: "Use case" }),
+      "Change a delivery address",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Save change" }),
+    );
+    expect(axios.post).toHaveBeenLastCalledWith(HAND_EDITS_URL, {
+      expected_revision: 0,
+      kind: "use_case",
+      op: "add",
+      text: "Change a delivery address",
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     await user.click(
       screen.getByRole("button", { name: "Remove use case U1" }),
     );
-    const dialog = screen.getByRole("dialog");
+    dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("Remove use case U1")).toBeInTheDocument();
     await user.click(
       within(dialog).getByRole("button", { name: "Remove use case" }),
     );
-    expect(chat.send).toHaveBeenCalledWith(
-      'Remove use case 1 ("Refund a late order") from the contract. Remove or update the scenarios and checks that depend on it, and keep everything else as it is.',
+    expect(axios.post).toHaveBeenLastCalledWith(HAND_EDITS_URL, {
+      expected_revision: 0,
+      kind: "use_case",
+      op: "remove",
+      key: "Refund a late order",
+    });
+  });
+
+  it("shows the objective and rewords it with no key", async () => {
+    const user = userEvent.setup();
+    await renderEditable();
+    expect(screen.getByText("Objective")).toBeInTheDocument();
+    expect(
+      screen.getByText("Refund late orders within policy."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Add objective/ })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Remove objective" }),
+    ).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Edit objective" }));
+    const dialog = screen.getByRole("dialog");
+    const field = within(dialog).getByRole("textbox", { name: "Objective" });
+    await user.clear(field);
+    await user.type(field, "Refund late orders.");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Save change" }),
+    );
+    expect(axios.post).toHaveBeenCalledWith(HAND_EDITS_URL, {
+      expected_revision: 0,
+      kind: "objective",
+      op: "edit",
+      text: "Refund late orders.",
+    });
+  });
+
+  it("offers to set an objective the contract doesn't have", async () => {
+    const user = userEvent.setup();
+    await renderEditable({ env: { ...editableEnv, objective: null } });
+    expect(screen.getByText("No objective yet.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Set objective" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Set objective")).toBeInTheDocument();
+    await user.type(
+      within(dialog).getByRole("textbox", { name: "Objective" }),
+      "Refund late orders.",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Save change" }),
+    );
+    expect(axios.post).toHaveBeenCalledWith(HAND_EDITS_URL, {
+      expected_revision: 0,
+      kind: "objective",
+      op: "edit",
+      text: "Refund late orders.",
+    });
+  });
+
+  it("shows the objective the Overview describes, from one mapped detail", () => {
+    const { env: mapped } = harnessDetailToEnvironment({
+      id: "env-1",
+      overview: { id: "env-1", name: "Refunds", description: "Old words" },
+      contract: { one_liner: "Refund late orders.", hard_constraints: [] },
+    });
+    renderPanel({ env: mapped });
+    expect(mapped.description).toBe("Refund late orders.");
+    expect(screen.getByText(mapped.description)).toBeInTheDocument();
+  });
+
+  it("shows the empty rules card, with no build-time rule, once the read contract has none left", async () => {
+    const jobPoll = {
+      ...editableEnv,
+      rules: ["Only refund verified callers."],
+    };
+    const { env: detail } = harnessDetailToEnvironment({
+      id: "env-1",
+      overview: { id: "env-1", name: "Refunds" },
+      contract: { one_liner: "Refund late orders.", hard_constraints: [] },
+    });
+    await renderEditable({ env: overlayDefined(jobPoll, detail) });
+    expect(screen.getByText("Rules")).toBeInTheDocument();
+    expect(screen.queryByText("Rules (1)")).toBeNull();
+    expect(screen.queryByText("Only refund verified callers.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit rule R1" })).toBeNull();
+  });
+
+  it("keeps the dialog open with the server's words when the edit is refused", async () => {
+    vi.mocked(axios.post).mockRejectedValueOnce({
+      error: "design_keep_one_use_case",
+      statusCode: 422,
+      message: "Keep at least one use case: the design needs one to test.",
+    });
+    const user = userEvent.setup();
+    await renderEditable();
+    await user.click(
+      screen.getByRole("button", { name: "Remove use case U1" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Remove use case" }));
+    const dialog = screen.getByRole("dialog");
+    expect(
+      await within(dialog).findByText(
+        "Keep at least one use case: the design needs one to test.",
+      ),
+    ).toBeInTheDocument();
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("shows the server's words when the edited rule is gone", async () => {
+    vi.mocked(axios.post).mockRejectedValueOnce({
+      error: "hand_edit_target_not_found",
+      statusCode: 404,
+      message: "That rule is no longer in the contract.",
+    });
+    const user = userEvent.setup();
+    await renderEditable();
+    await user.click(screen.getByRole("button", { name: "Edit rule R1" }));
+    const dialog = screen.getByRole("dialog");
+    await user.type(
+      within(dialog).getByRole("textbox", { name: "Rule" }),
+      " Ever.",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Save change" }),
+    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "That rule is no longer in the contract.",
     );
   });
 
   it("sends nothing when the dialog is cancelled", async () => {
     const user = userEvent.setup();
-    const chat = liveChat();
-    renderPanel({ chat });
+    const chat = await renderEditable();
     await user.click(screen.getByRole("button", { name: /Add use case/ }));
     await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(axios.post).not.toHaveBeenCalled();
     expect(chat.send).not.toHaveBeenCalled();
   });
 
-  it("disables the actions for a viewer", () => {
+  it("disables the actions for a viewer", async () => {
     vi.mocked(useSimulationAccess).mockReturnValue({
       canEdit: false,
       canRun: false,
     });
-    renderPanel({ chat: liveChat() });
+    await renderEditable();
     expect(screen.getByRole("button", { name: /Add rule/ })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Edit rule R1" })).toBeDisabled();
     expect(
       screen.getByRole("button", { name: "Remove rule R1" }),
     ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Edit objective" }),
+    ).toBeDisabled();
   });
 
-  it("disables the actions while the builder is busy", () => {
-    renderPanel({ chat: liveChat({ busy: true }) });
+  it("disables the actions while the builder is busy", async () => {
+    await renderEditable({ chat: liveChat({ busy: true }) });
     expect(screen.getByRole("button", { name: /Add rule/ })).toBeDisabled();
   });
 
-  it("disables the actions until the environment is ready", () => {
-    renderPanel({ chat: liveChat({ live: false }) });
+  it("disables the actions until the environment is ready", async () => {
+    await renderEditable({ chat: liveChat({ live: false }) });
     expect(screen.getByRole("button", { name: /Add use case/ })).toBeDisabled();
   });
 });

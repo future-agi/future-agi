@@ -1829,7 +1829,7 @@ async def test_e2e_simulation_only_workflow_real_temporal_postgres_and_django_ac
         return run, execution
 
     run, execution = await asyncio.to_thread(_create_sim_run)
-    assert is_fast_simulation_poll_job(run) is True
+    assert await asyncio.to_thread(is_fast_simulation_poll_job, run) is True
     assert run.test_execution_id is not None
 
     provider = _RecordingProvider()

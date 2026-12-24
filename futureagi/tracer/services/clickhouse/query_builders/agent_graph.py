@@ -41,6 +41,8 @@ from tracer.services.clickhouse.query_builders.time_series import (
 AGENT_GRAPH_MAX_VISIBLE_NODES = 64
 AGENT_GRAPH_OTHER_NODE_ID = "aggregate:__other_nodes__"
 AGENT_GRAPH_OTHER_NODE_NAME = "__other_nodes__"
+# Display label for spans sent with an empty name; the node id keeps the raw name.
+AGENT_GRAPH_UNNAMED_NODE_LABEL = "(unnamed)"
 # Path edges come from observed sibling start order, not a recorded causal
 # relation; clients must be able to tell the two apart.
 AGENT_GRAPH_PATH_ORDERING_BASIS = "observed_start_order"
@@ -750,7 +752,11 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
                 nodes.append(
                     {
                         "id": source_id,
-                        "name": "Other nodes" if is_aggregate else source_name,
+                        "name": (
+                            "Other nodes"
+                            if is_aggregate
+                            else source_name or AGENT_GRAPH_UNNAMED_NODE_LABEL
+                        ),
                         "type": "aggregate" if is_aggregate else source_type,
                         "span_count": count,
                         "avg_latency_ms": round(avg_latency, 2),

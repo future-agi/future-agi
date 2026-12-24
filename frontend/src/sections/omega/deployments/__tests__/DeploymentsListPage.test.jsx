@@ -546,14 +546,17 @@ describe("Deployments list", () => {
     );
   });
 
-  it("supports ?state=empty and ?state=error preview query states", async () => {
-    const api = fakeApi();
-    renderDeployments(<DeploymentsListPage />, {
-      api,
-      route: "/dashboard/deployments?state=empty",
-    });
-    expect(await screen.findByTestId("deployments-empty")).toBeInTheDocument();
-  });
+  it.each(["loading", "error", "empty"])(
+    "shows the real list whatever ?state=%s in the address says",
+    async (state) => {
+      renderDeployments(<DeploymentsListPage />, {
+        api: fakeApi(),
+        route: `/dashboard/deployments?state=${state}`,
+      });
+      expect(await screen.findByTestId("deployment-row")).toBeInTheDocument();
+      expect(screen.queryByTestId("deployments-empty")).toBeNull();
+    },
+  );
 });
 
 // Each answer goes through the real client (fetch, the shared Omega client,

@@ -5,7 +5,6 @@ import Button from "@mui/material/Button";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Divider from "@mui/material/Divider";
-import Link from "@mui/material/Link";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 
@@ -22,7 +21,6 @@ import CopyReferenceButton from "../components/CopyReferenceButton";
 import SectionTitle from "../components/SectionTitle";
 import { deniedByLabel, denialReason } from "../../logs/enforcement";
 import { refusalSettingsLink } from "../../settings/settingsLinks";
-import { RouterLink } from "src/routes/components";
 import CallOutcomes from "./CallOutcomes";
 import ReviewApprovalLink from "./ReviewApprovalLink";
 import ToolCallResult from "./ToolCallResult";
@@ -37,6 +35,7 @@ import {
   toolLabel,
 } from "./toolCalls";
 import { GATEWAY_MONO } from "../../utils/fonts";
+import { PageLink } from "../../components/frame";
 
 const TraceDetailDrawer = lazy(
   () => import("src/components/traceDetail/TraceDetailDrawerV2"),
@@ -126,6 +125,7 @@ function DeveloperDetails({ children }) {
         aria-controls={panelId}
         aria-expanded={expanded}
         size="small"
+        variant="outlined"
         onClick={() => setExpanded((open) => !open)}
         endIcon={
           <GatewayIcon
@@ -200,14 +200,12 @@ function Content({
               {
                 label: "Setting",
                 value: settingsLink ? (
-                  <Link
-                    component={RouterLink}
-                    href={settingsLink.href}
-                    typography="s2"
+                  <PageLink
+                    to={settingsLink.href}
                     data-testid="refusal-settings-link"
                   >
                     {settingsLink.label}
-                  </Link>
+                  </PageLink>
                 ) : undefined,
               },
             ]
@@ -511,7 +509,11 @@ function EnabledToolCallDrawer({
       </GatewayDetailDrawer>
       {traceId && (
         <Suspense
-          fallback={<Typography role="status">Loading trace…</Typography>}
+          fallback={
+            <Box role="status" aria-label="Loading trace">
+              <Skeleton variant="rectangular" height={120} />
+            </Box>
+          }
         >
           <TraceDetailDrawer
             open

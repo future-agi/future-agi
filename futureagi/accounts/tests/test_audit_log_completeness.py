@@ -241,6 +241,7 @@ def test_passkey_register_and_delete_emit_audit_logs():
     with (
         patch.object(PasskeyRegisterVerifyView, "permission_classes", []),
         patch("accounts.views.webauthn_views.cache.get", return_value="Y2hhbGxlbmdl"),
+        patch("accounts.views.webauthn_views.cache.delete", return_value=True),
         patch("accounts.views.webauthn_views.verify_registration", return_value=cred),
         patch("accounts.services.recovery_service.get_remaining_count", return_value=5),
         patch("tfc.utils.audit.log_audit") as mock_reg_log,
@@ -497,9 +498,11 @@ def test_two_factor_views_emit_audit_logs():
 def test_gateway_api_key_lifecycle_emits_audit_logs_without_secrets():
     """Gateway API key create, update, and revoke emit AuditLog entries without raw secret values."""
     from agentcc.views.api_key import AgentccAPIKeyViewSet
+    from tfc.constants.levels import Level
 
     factory = APIRequestFactory()
     owner = _fake_user()
+    owner.get_membership_level = MagicMock(return_value=Level.OWNER)
     key_id = uuid.uuid4()
     fake_key = SimpleNamespace(
         id=key_id,
@@ -544,7 +547,12 @@ def test_gateway_api_key_lifecycle_emits_audit_logs_without_secrets():
     with (
         patch.object(AgentccAPIKeyViewSet, "get_permissions", return_value=[]),
         patch.object(AgentccAPIKeyViewSet, "get_object", return_value=fake_key),
-        patch("agentcc.views.api_key.auth_bridge.update_key", return_value=fake_key),
+        patch(
+            "agentcc.views.api_key.auth_bridge.update_key",
+            side_effect=lambda key, **fields: SimpleNamespace(
+                **{**vars(key), **fields}
+            ),
+        ),
         patch("agentcc.views.api_key.AgentccAPIKeySerializer") as mock_ser,
         patch("tfc.utils.audit.log_audit") as mock_log,
     ):

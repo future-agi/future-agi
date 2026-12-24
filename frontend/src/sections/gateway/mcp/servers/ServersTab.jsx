@@ -209,6 +209,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
   if (isError) {
     body = (
       <GatewayEmptyState
+        variant="error"
         icon="monitoring"
         title="Servers could not be loaded"
         description="The organization's gateway config did not load. Try again."
@@ -319,7 +320,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
         <Typography typography="s2" color="text.secondary">
           {runtimeOff
             ? MCP_SAVED_SERVER_NOTICE
-            : `${shown.length} of ${rows.length} ${rows.length === 1 ? "server" : "servers"}. Each server's tools reach agents as <server>__<tool> at the organization's MCP endpoint; virtual servers narrow them per agent.`}
+            : `${shown.length} of ${rows.length} ${rows.length === 1 ? "server" : "servers"}`}
         </Typography>
       )}
 
@@ -343,6 +344,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
         tools={mcpTools || []}
         toolsLoading={toolsLoading}
         toolsError={toolsError}
+        onRetryTools={refetchTools ? () => refetchTools() : undefined}
         gatewayId={gatewayId}
         onClose={() => setOpenId(null)}
         onEdit={openEdit}
@@ -367,6 +369,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
         showClose
         message={`This removes "${removeId}" from the saved configuration and revokes its stored credentials.`}
         confirmLabel="Remove server"
+        confirmColor="error"
         isLoading={removeMutation.isPending}
       />
     </Box>

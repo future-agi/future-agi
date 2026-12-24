@@ -207,7 +207,7 @@ function ChangeRunsButton({
         size="small"
         color="inherit"
         onClick={() => setOpen(true)}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         data-testid="leaderboard-change-runs"
         sx={{ typography: "s2", px: 1, whiteSpace: "nowrap" }}
       >
@@ -1244,7 +1244,7 @@ function LatestChip({ latest }) {
             data-testid="latest-vs-baseline-menu"
             sx={{ minWidth: 0, px: 0.25 }}
           >
-            <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+            <Iconify icon="solar:alt-arrow-down-linear" width={14} />
           </Button>
           <Menu
             open={open}

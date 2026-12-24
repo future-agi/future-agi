@@ -104,7 +104,14 @@ export function pipelineStates(status) {
   });
 }
 
-export const WITHDRAWABLE = ["received", "checking", "in_review"];
+// The server's table (omega_hub/services/states.py): one whose checks could
+// not run would otherwise stay open until a maintainer runs them again.
+export const WITHDRAWABLE = [
+  "received",
+  "checking",
+  "check_error",
+  "in_review",
+];
 
 export const TIMELINE_LABEL = {
   "submission.received": "Received",

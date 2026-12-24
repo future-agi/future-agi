@@ -227,7 +227,13 @@ func readLine(br *bufio.Reader, limit int) ([]byte, error) {
 // handle replays one batch: classify, skip spans ClickHouse has, insert the
 // rest (in apply mode), and send every line not inserted to the remainder.
 func (r *replayer) handle(ctx context.Context, batch []line) error {
-	cutoff := r.now().Add(-r.opts.maxAge)
+	now := r.now()
+	cutoff := now.Add(-r.opts.maxAge)
+	// Continuous evaluation and live sampling find new spans by _version, the
+	// arrival clock, and have passed the time of the failed insert: a replayed
+	// span arrives now. Read before the existence check, so a version the
+	// collector makes after that check is newer and still wins.
+	arrival := uint64(now.UnixNano())
 	var items []item
 	for _, l := range batch {
 		it, reason := r.classify(l, cutoff)
@@ -257,6 +263,7 @@ func (r *replayer) handle(ctx context.Context, batch []line) error {
 			if it.pointer {
 				name = "spans_pointer"
 			}
+			it.row["_version"] = arrival
 			groups[name] = append(groups[name], it)
 		}
 	}
@@ -277,7 +284,7 @@ func (r *replayer) handle(ctx context.Context, batch []line) error {
 func (r *replayer) classify(l line, cutoff time.Time) (item, string) {
 	it := item{line: l, table: "spans"}
 	dec := json.NewDecoder(bytes.NewReader(l.raw))
-	dec.UseNumber() // keeps _version and other UInt64 values exact
+	dec.UseNumber() // keeps UInt64 values exact
 	if err := dec.Decode(&it.row); err != nil || it.row == nil || dec.More() {
 		return it, reasonMalformed
 	}

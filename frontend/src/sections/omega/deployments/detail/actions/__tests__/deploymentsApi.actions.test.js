@@ -301,8 +301,13 @@ describe("keyed rollback and scaling API contracts", () => {
     expect(() => deploymentRoutes.observe("../x")).toThrow(TypeError);
 
     const { api, omegaJson } = make();
-    const payload = { enabled: true, projectId: "proj-1", sampleRate: 0.1 };
-    await api.updateTracing(ID, payload);
+    const payload = {
+      enabled: true,
+      captureContent: false,
+      expectedRevision: 3,
+    };
+    // The server refuses any other field, so none is passed on.
+    await api.updateTracing(ID, { ...payload, sampleRate: 0.1 });
     const [route, init] = lastCall(omegaJson);
     expect(route).toBe(`/workspace/deployments/${ID}/observe`);
     expect(init.method).toBe("PUT");

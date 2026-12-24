@@ -303,8 +303,8 @@ func TestConfigureVideoRegistersVideoCredentials(t *testing.T) {
 
 // Organization provider credentials recorded on rc are replaced in every
 // caller-facing SSE error event on translated Anthropic and Gemini streams
-// (mid-stream provider errors and translator error events alike), while
-// diagnostic text and caller key-shaped tokens remain intact.
+// (mid-stream provider errors and translator error events alike), along with
+// key-shaped values, while diagnostic text remains intact.
 func TestTranslatedStreamErrorEventsOmitRequestCredentials(t *testing.T) {
 	orgKey := "org-translated-stream-key-" + strings.Repeat("4", 16)
 	callerKey := "sk-proj-" + strings.Repeat("Mn8", 10)
@@ -352,11 +352,11 @@ func TestTranslatedStreamErrorEventsOmitRequestCredentials(t *testing.T) {
 		if strings.Contains(body, orgKey) {
 			t.Errorf("anthropic stream error event kept the organization credential")
 		}
-		if !strings.Contains(body, "event: error") || !strings.Contains(body, "invalid x-api-key REDACTED") {
+		if !strings.Contains(body, "event: error") || !strings.Contains(body, "invalid x-api-key REDACTED; caller REDACTED") {
 			t.Errorf("anthropic stream error event missing redacted message: %s", body)
 		}
-		if !strings.Contains(body, callerKey) {
-			t.Errorf("anthropic stream error event rewrote caller key-shaped token: %s", body)
+		if strings.Contains(body, callerKey) {
+			t.Errorf("anthropic stream error event kept key-shaped value: %s", body)
 		}
 	})
 
@@ -447,11 +447,11 @@ func TestTranslatedStreamErrorEventsOmitRequestCredentials(t *testing.T) {
 		if strings.Contains(body, orgKey) {
 			t.Error("genai stream error event kept the organization credential")
 		}
-		if !strings.Contains(body, "API key not valid REDACTED") {
+		if !strings.Contains(body, "API key not valid REDACTED; caller REDACTED") {
 			t.Errorf("genai stream error event missing redacted message: %s", body)
 		}
-		if !strings.Contains(body, callerKey) {
-			t.Errorf("genai stream error event rewrote caller key-shaped token: %s", body)
+		if strings.Contains(body, callerKey) {
+			t.Errorf("genai stream error event kept key-shaped value: %s", body)
 		}
 	})
 

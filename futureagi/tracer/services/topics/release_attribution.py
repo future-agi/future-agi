@@ -46,7 +46,7 @@ from datetime import UTC, date, datetime, time, timedelta
 import structlog
 from django.core.cache import cache
 from django.core.exceptions import FieldError
-from django.db.models import Q
+from django.db.models import Case, Count, IntegerField, Q, Value, When
 
 from tracer.models.topics import TopicConfig
 from tracer.models.why import MARKER_NAME_MAX, RELEASE, ChangeMarker
@@ -253,10 +253,80 @@ def attribute(
     cached: list[dict] | None = cache.get(key)
     if cached is not None:
         return cached
-    population = _Population(project, lens, (start, end))
-    items = _evaluate(population, str(topic_id), found, measure_id)
+    if _eval_changed(project, measure_id, start, end):
+        items = _unattributed(found)
+    else:
+        population = _Population(project, lens, (start, end))
+        items = _evaluate(population, str(topic_id), found, measure_id)
     cache.set(key, items, ATTRIBUTION_TTL_S)
     return items
+
+
+EVAL_PREFIX = "eval:"
+
+
+def _eval_changed(project, measure_id: str, start: datetime, end: datetime) -> bool:
+    """Whether an eval measure's own eval changed its definition inside the
+    window (the why eval lane). Its units on either side of a release are
+    then scored by two rulers, so the rule would blame the release for the
+    eval's own step (Tone v4 marked on Prompt v2.4's sessions): such a
+    window names no release. Any other measure, or a read that fails, says
+    no."""
+    text = str(measure_id or "")
+    if not text.startswith(EVAL_PREFIX):
+        return False
+    eval_id = text[len(EVAL_PREFIX) :].lower()
+    try:
+        found = why_events.collect(project, start, end, kinds={"eval"})
+    except Exception:  # noqa: BLE001 - attribution then reads as before
+        logger.info("topics_release_eval_change_unread", project_id=str(project.id))
+        return False
+    return any(
+        isinstance(event, dict)
+        and str((event.get("diff") or {}).get("config_id") or "").lower() == eval_id
+        for event in (found or {}).get("events") or []
+    )
+
+
+def _unattributed(found: list[dict]) -> list[dict]:
+    """The releases, none attributed."""
+    return [{**marker, "attributed": False, "rule": None} for marker in found]
+
+
+def warm_bases(project, lens: str, *, window) -> None:
+    """Which units carry each release ``attribute`` evaluates over
+    ``window`` (the newest ATTRIBUTE_NEWEST), worked out and kept ahead of
+    the topics' attribution, which then reads them from their copies."""
+    found = markers_in(project, window)
+    if not found:
+        return
+    population = _Population(project, lens, _bounds(window))
+    _at_once(
+        {
+            index: (lambda marker=marker: population.sides(marker))
+            for index, marker in enumerate(found[-ATTRIBUTE_NEWEST:])
+        }
+    )
+
+
+def _at_once(calls: dict) -> dict:
+    """``{name: fn()}`` for independent reads, at once (``analytics.prefetch``:
+    each in its own thread and connection, one after another inside a
+    transaction). A read whose thread failed is read again here, so its
+    error is raised as before."""
+    from tracer.services.topics import analytics
+
+    out: dict = {}
+    if len(calls) > 1:
+
+        def keep(name, fn):
+            return lambda: out.__setitem__(name, fn())
+
+        analytics.prefetch([keep(name, fn) for name, fn in calls.items()])
+    for name, fn in calls.items():
+        if name not in out:
+            out[name] = fn()
+    return out
 
 
 def attribute_many(
@@ -276,12 +346,20 @@ def attribute_many(
         return {topic_id: [] for topic_id in ids}
     start, end = _bounds(window)
     population: _Population | None = None
+    eval_changed: bool | None = None
     out: dict[str, list[dict]] = {}
     for topic_id in ids:
         key = _attribution_key(project, lens, topic_id, measure_id, start, end, found)
         cached = cache.get(key)
         if cached is not None:
             out[topic_id] = cached
+            continue
+        if eval_changed is None:
+            eval_changed = _eval_changed(project, measure_id, start, end)
+        if eval_changed:
+            items = _unattributed(found)
+            cache.set(key, items, ATTRIBUTION_TTL_S)
+            out[topic_id] = items
             continue
         if population is None:
             population = _Population(project, lens, (start, end))
@@ -379,6 +457,37 @@ class _Population:
         return Q(started_at__gte=marker["at"]), Q(started_at__lt=marker["at"])
 
     def _basis(self, marker: dict) -> tuple[str, str] | None:
+        """Which units carry the release, kept as long as the release list
+        (MARKERS_TTL_S): every topic a page or its cards attribute reads the
+        same, and finding no unit with the version reads every fact in the
+        window."""
+        start, end = self.window
+        parts = "|".join(
+            [
+                str(marker["id"]),
+                str(marker["name"]),
+                str(marker.get("version") or ""),
+                _aware(start).isoformat(),
+                _aware(end).isoformat(),
+            ]
+        )
+        digest = hashlib.blake2s(parts.encode()).hexdigest()[:32]
+        key = f"topics:relbasis:v1:{self.project.pk}:{digest}"
+        try:
+            kept = cache.get(key)
+        except Exception:  # noqa: BLE001 - a cache outage only costs a read
+            kept = None
+        if isinstance(kept, dict) and "basis" in kept:
+            basis = kept["basis"]
+            return (basis[0], basis[1]) if basis else None
+        found = self._read_basis(marker)
+        try:
+            cache.set(key, {"basis": list(found) if found else None}, MARKERS_TTL_S)
+        except Exception:  # noqa: BLE001 - a cache outage only costs a read
+            logger.warning("topics_release_basis_unwritable", exc_info=True)
+        return found
+
+    def _read_basis(self, marker: dict) -> tuple[str, str] | None:
         name = marker["name"]
         if self.facts.filter(**{f"attrs__{VERSION_KEY}": name}).exists():
             return VERSION_KEY, name
@@ -395,18 +504,26 @@ def _evaluate(
     newest = {item["id"] for item in found[-ATTRIBUTE_NEWEST:]}
     topic = population.topic_facts(topic_id)
     falls_short = population.lens == FALLS_SHORT_LENS
-    growth: dict[str, bool] = {}
+    # Whether the topic grew is its own, whatever the release: read once.
+    grew = _grew(population, topic, topic_id) if falls_short and newest else False
+
+    def rule_of(marker: dict) -> str | None:
+        on, off = population.sides(marker)
+        if falls_short:
+            return _over_index(population.facts, topic, on, off, grew)
+        return _rate_gap(topic, on, off, measure_id)
+
+    # Each release's units and sides are read on their own: at once.
+    rules = _at_once(
+        {
+            index: (lambda marker=marker: rule_of(marker))
+            for index, marker in enumerate(found)
+            if marker["id"] in newest
+        }
+    )
     items = []
-    for marker in found:
-        rule = None
-        if marker["id"] in newest:
-            on, off = population.sides(marker)
-            if falls_short:
-                if "grew" not in growth:
-                    growth["grew"] = _grew(population, topic, topic_id)
-                rule = _over_index(population.facts, topic, on, off, growth["grew"])
-            else:
-                rule = _rate_gap(topic, on, off, measure_id)
+    for index, marker in enumerate(found):
+        rule = rules.get(index)
         items.append({**marker, "attributed": rule is not None, "rule": rule})
     return items
 
@@ -419,13 +536,48 @@ def _rate_measure(measure_id: str) -> str:
     return measure_id if is_rate else DEFAULT_RATE_MEASURE
 
 
+def _sides(topic, on: Q, off: Q, measure: str) -> dict[int, tuple[int, float | None]]:
+    """``{1: (units, measure) on the release, 0: (units, measure) off it}``
+    in one grouped read of the topic's facts: the counts and
+    ``measures.value`` of each side (a side without units is left out)."""
+    side = Case(
+        When(on, then=Value(1)),
+        When(off, then=Value(0)),
+        default=None,
+        output_field=IntegerField(),
+    )
+    rows = (
+        topic.annotate(release_side=side)
+        .filter(release_side__isnull=False)
+        .order_by()
+        .values("release_side")
+        .annotate(units=Count("id"), **measures.aggregates(measure, ""))
+    )
+    return {
+        int(row["release_side"]): (
+            int(row["units"]),
+            measures.from_aggregates(measure, row),
+        )
+        for row in rows
+    }
+
+
 def _rate_gap(topic, on: Q, off: Q, measure_id: str) -> str | None:
     measure = _rate_measure(measure_id)
-    on_facts, off_facts = topic.filter(on), topic.filter(off)
-    if on_facts.count() < MIN_UNITS or off_facts.count() < MIN_UNITS:
-        return None
-    value_on = measures.value(measure, on_facts)
-    value_off = measures.value(measure, off_facts)
+    parsed = measures.parse_id(measure)
+    if parsed == "thumbs_down_rate":
+        # Its attribute is found on each side's own facts.
+        on_facts, off_facts = topic.filter(on), topic.filter(off)
+        if on_facts.count() < MIN_UNITS or off_facts.count() < MIN_UNITS:
+            return None
+        value_on = measures.value(measure, on_facts)
+        value_off = measures.value(measure, off_facts)
+    else:
+        sides = _sides(topic, on, off, parsed)
+        n_on, value_on = sides.get(1, (0, None))
+        n_off, value_off = sides.get(0, (0, None))
+        if n_on < MIN_UNITS or n_off < MIN_UNITS:
+            return None
     if value_on is None or value_off is None:
         return None
     if measures.higher_is_better(measure):

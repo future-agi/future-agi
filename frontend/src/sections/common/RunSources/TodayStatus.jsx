@@ -159,7 +159,7 @@ function Check({ done, children }) {
     <Stack direction="row" alignItems="center" gap={0.75}>
       <Iconify
         icon={done ? "solar:check-circle-bold" : "solar:circle-linear"}
-        width={16}
+        width={14}
         sx={{ color: done ? "success.main" : "text.disabled", flexShrink: 0 }}
       />
       <Typography
@@ -322,7 +322,7 @@ export default function TodayStatus({
         {first ? (
           <Iconify
             icon={passed ? "solar:check-circle-bold" : "solar:close-circle-bold"}
-            width={16}
+            width={14}
             sx={{ color: passed ? "success.main" : "error.main" }}
           />
         ) : (
@@ -467,7 +467,7 @@ export default function TodayStatus({
                 color="primary"
                 onClick={onOpenResults}
                 data-testid="open-results"
-                endIcon={<Iconify icon="solar:arrow-right-linear" width={16} />}
+                endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
               >
                 {openResultsLabel}
               </Button>
@@ -537,7 +537,7 @@ export default function TodayStatus({
         >
           <Iconify
             icon="solar:question-circle-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.secondary", mt: "2px" }}
           />
           <Typography typography="s2" color="text.secondary">

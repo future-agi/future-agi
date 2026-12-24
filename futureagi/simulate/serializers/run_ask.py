@@ -226,6 +226,14 @@ class AskKindCountsSerializer(serializers.Serializer):
     not_applicable = serializers.IntegerField()
     # Missing calls by cause (call_evidence.Cause): never uploaded, too large...
     not_captured = serializers.DictField(child=serializers.IntegerField())
+    trials_by_cause = serializers.DictField(
+        child=serializers.ListField(child=serializers.CharField()),
+        required=False,
+    )
+    not_applicable_trials = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+    )
 
 
 class AskCheckedQuestionSerializer(serializers.Serializer):

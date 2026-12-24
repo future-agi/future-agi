@@ -111,7 +111,7 @@ export default function Header() {
           }}
         >
           <Typography
-            sx={{ fontSize: 11, lineHeight: "16px", fontWeight: 500 }}
+            sx={{ fontSize: 10, lineHeight: "14px", fontWeight: 500 }}
             color="text.secondary"
           >
             Agent

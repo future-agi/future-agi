@@ -19,7 +19,7 @@ import { validateGraphForSave } from "../utils/workflowValidation";
 import { enqueueSnackbar } from "src/components/snackbar";
 
 // Main BuilderActions Component
-export default function BuilderActions({ width, hasNodes = true }) {
+export default function BuilderActions({ hasNodes = true }) {
   const { runWorkflow, stopWorkflow, isRunning, isInitiating } =
     useWorkflowExecution();
   const { canEditAgent } = useCanEditAgent();
@@ -121,7 +121,8 @@ export default function BuilderActions({ width, hasNodes = true }) {
           position: "absolute",
           bottom:
             showOutput && !isLoadingTemplate ? outputPanelHeight + 20 : 20,
-          left: `calc(${width} + 40%)`,
+          // Centred on the canvas, which shrinks when the node drawer opens.
+          left: "50%",
           transform: "translateX(-50%)",
           transition: "bottom 0.2s ease-out",
           display: "flex",
@@ -137,7 +138,7 @@ export default function BuilderActions({ width, hasNodes = true }) {
             onClick={() => setShowStopConfirmDialog(true)}
             startIcon={
               <SvgColor
-                width={20}
+                width={18}
                 sx={{ bgcolor: "status.danger.solid" }}
                 src="/assets/icons/ic_stop.svg"
               />
@@ -160,7 +161,7 @@ export default function BuilderActions({ width, hasNodes = true }) {
             }}
             size="small"
             onClick={handleStopWorkflow}
-            startIcon={<Iconify icon="solar:exit-linear" width={20} />}
+            startIcon={<Iconify icon="solar:exit-linear" width={18} />}
           >
             Exit Workflow
           </Button>
@@ -190,10 +191,10 @@ export default function BuilderActions({ width, hasNodes = true }) {
                 }}
                 startIcon={
                   hasRun ? (
-                    <Iconify icon="solar:refresh-linear" width={20} />
+                    <Iconify icon="solar:refresh-linear" width={18} />
                   ) : (
                     <SvgColor
-                      width={20}
+                      width={18}
                       src="/assets/icons/navbar/ic_get_started.svg"
                     />
                   )
@@ -213,7 +214,7 @@ export default function BuilderActions({ width, hasNodes = true }) {
             size="small"
             onClick={handleToggleOutput}
             startIcon={
-              <SvgColor width={16} src={"/assets/icons/ic_outcome.svg"} />
+              <SvgColor width={14} src={"/assets/icons/ic_outcome.svg"} />
             }
             sx={{
               backgroundColor: "background.paper",
@@ -260,6 +261,5 @@ export default function BuilderActions({ width, hasNodes = true }) {
 }
 
 BuilderActions.propTypes = {
-  width: PropTypes.string.isRequired,
   hasNodes: PropTypes.bool,
 };

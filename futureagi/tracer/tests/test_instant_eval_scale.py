@@ -555,6 +555,66 @@ def test_summary_counts_match_the_answers(
     assert s["cross"][str(yes_no.id)][str(category.id)]
 
 
+def _summary_is_its_rows(auth_client, project, task, s, config):
+    """Each number of summary ``s`` is what the run's rows give: the totals,
+    the answers and every hour of the heatmap, each read back as the rows a
+    click on it selects."""
+    base = {
+        "project_id": str(project.id),
+        "eval_task_id": str(task.id),
+        "tz": "UTC",
+        "page_size": 1,
+    }
+
+    def rows(**selection) -> int:
+        response = auth_client.get(ROWS, {**base, **selection})
+        assert response.status_code == 200, response.content
+        return response.json()["result"]["total"]
+
+    assert s["total"] == rows() == InstantEvalRow.objects.filter(task=task).count()
+    for label, n in s["counts"][str(config.id)].items():
+        assert rows(config_id=str(config.id), answer=label) == n
+    for cell in s["groups"]["day_hour"]:
+        assert rows(group=f"day_hour:{cell['key']}") == cell["n"]
+    assert sum(b["n"] for b in s["timeline"]["bins"]) == s["total"]
+
+
+@pytest.mark.django_db
+def test_a_run_asked_again_under_the_same_task_is_counted_from_its_own_rows(
+    auth_client, observe_project, yes_no, category, answered_run
+):
+    """A run deleted and created again under the same task, as a reseeded
+    demo writes its runs, never reads what was counted for the run before:
+    its summary is what its own rows give."""
+    task, _ = answered_run
+    first = _summary(auth_client, observe_project, task)
+    assert first["total"] == 12
+    _summary_is_its_rows(auth_client, observe_project, task, first, yes_no)
+
+    old = InstantEvalRun.objects.get(eval_task=task)
+    kept = {
+        field.attname: getattr(old, field.attname)
+        for field in InstantEvalRun._meta.concrete_fields
+        if field.name not in ("created_at", "updated_at")
+    }
+    EvalLogger.objects.filter(eval_task_id=str(task.id)).delete()
+    InstantEvalAnswer.objects.filter(task_id=task.id).delete()
+    InstantEvalRow.objects.filter(task_id=task.id).delete()
+    old.delete()
+    # The same ids and answers version, half the rows, other answers.
+    run = InstantEvalRun.objects.create(
+        **{**kept, "rows_requested": 6, "hash_cursor": ""}
+    )
+    assert rows_service.extend_run(run) == 6
+    _read_everything(task)
+
+    again = _summary(auth_client, observe_project, task)
+    assert again["total"] == 6
+    given = {label: n for label, n in again["counts"][str(yes_no.id)].items() if n}
+    assert given == {"Yes": 6}
+    _summary_is_its_rows(auth_client, observe_project, task, again, yes_no)
+
+
 @pytest.mark.django_db
 def test_days_split_at_the_viewers_midnight(
     auth_client, observe_project, yes_no, answered_run
@@ -1861,6 +1921,8 @@ def test_instant_sizing_applies_at_any_size(observe_project, yes_no):
         "batch_size": 200,
         "max_concurrent": 32,
         "heartbeat_s": 60,
+        # Its last rows end within minutes, not after half-hour attempts.
+        "run_entry_timeout_s": 300,
     }
 
 
@@ -2077,6 +2139,61 @@ def test_entries_the_reaper_gives_up_on_show_as_failed_while_the_run_runs(
         1,
     )
     assert summary["counts"][str(yes_no.id)]["__error__"] == 2
+
+
+@pytest.mark.django_db
+def test_a_run_whose_last_rows_fail_for_good_finishes_and_counts_them(
+    auth_client,
+    observe_project,
+    yes_no,
+    fake_view,
+    started,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+):
+    """The rows a run can never answer (every attempt failed, or outlived the
+    run's ceiling) are errored by the drain's fail step. The run then
+    finishes, counts them as answers Jev couldn't give, and still offers
+    Retry failed for them."""
+    import tfc.temporal.eval_tasks.activities as act
+
+    monkeypatch.setattr(act, "close_old_connections", lambda: None)
+    task = _running_with_unanswered(auth_client, observe_project, yes_no)
+    last = EvalLogger.objects.filter(
+        eval_task_id=str(task.id), status=EvalEntryStatus.PENDING
+    )
+    ids = [str(i) for i in last.values_list("id", flat=True)]
+    assert len(ids) == 3
+    # The batch tail, claimed by the drain when its attempts ran out.
+    EvalLogger.objects.filter(id__in=ids).update(status=EvalEntryStatus.RUNNING)
+    with django_capture_on_commit_callbacks(execute=True):
+        failed = [act._fail_entry_sync(i)["status"] for i in ids]
+    assert failed == [EvalEntryStatus.ERRORED] * 3
+    assert act._finalize_task_sync(str(task.id))["finalized"] is True
+
+    summary = _summary(auth_client, observe_project, task)
+    assert (
+        summary["status"],
+        summary["answered"],
+        summary["failed"],
+        summary["pending"],
+    ) == ("completed", 1, 3, 0)
+    assert summary["counts"][str(yes_no.id)]["__error__"] == 3
+
+    response = auth_client.post(
+        CONTROL,
+        {
+            "project_id": str(observe_project.id),
+            "eval_task_id": str(task.id),
+            "action": "retry_failed",
+        },
+        format="json",
+    )
+    assert response.status_code == 200, response.json()
+    assert response.json()["result"]["retried"] == 3
+    assert not EvalLogger.objects.filter(
+        id__in=ids, status=EvalEntryStatus.ERRORED
+    ).exists()
 
 
 @pytest.mark.django_db
@@ -3124,6 +3241,33 @@ def test_a_run_reports_the_time_it_ran_apart_from_the_time_it_sat(
     assert summary["idle_s"] == 200 * 60 + 5 - 180
 
 
+@pytest.mark.django_db
+def test_an_answered_run_still_closing_counts_its_time_to_its_last_answer(
+    auth_client, observe_project, answered_run
+):
+    task, _ids = answered_run
+    start = datetime.now(UTC) - timedelta(hours=4)
+    InstantEvalRun.objects.filter(eval_task_id=task.id).update(created_at=start)
+    answers = list(InstantEvalAnswer.objects.filter(task_id=task.id).order_by("id"))
+    # Answers land over the run's first three minutes, the last at 2:05.
+    for n, answer in enumerate(answers):
+        InstantEvalAnswer.objects.filter(id=answer.id).update(
+            answered_at=start + timedelta(minutes=n % 3, seconds=5)
+        )
+    # Every row answered, the task not closed yet: its time is already the
+    # time it took, not the four hours since it started (up to the three
+    # minutes in which answers landed).
+    EvalTask.objects.filter(id=task.id).update(status=EvalTaskStatus.RUNNING)
+    closing = _summary(auth_client, observe_project, task, tz="Asia/Seoul")
+    assert closing["status"] == "running" and closing["pending"] == 0
+    assert (closing["active_s"], closing["idle_s"]) == (125, 0)
+    # The same once the server closes it.
+    EvalTask.objects.filter(id=task.id).update(status=EvalTaskStatus.COMPLETED)
+    closed = _summary(auth_client, observe_project, task, tz="Asia/Tokyo")
+    assert closed["status"] == "completed"
+    assert (closed["active_s"], closed["idle_s"]) == (125, 0)
+
+
 class _KeptCache:
     """A cache that remembers each key's value and how long it was kept."""
 
@@ -3202,7 +3346,9 @@ def test_users_by_answer_are_kept_as_long_as_the_summary(monkeypatch, live, time
     kept = _KeptCache()
     monkeypatch.setattr(summary_service, "cache", kept)
     monkeypatch.setattr(summary_service, "users_by_answer", lambda view: {"c1": {}})
-    view = SimpleNamespace(task_id="t1", rows_version=2, config_ids=["c1"], live=live)
+    view = SimpleNamespace(
+        task_id="t1", rows_version=2, run_created="", config_ids=["c1"], live=live
+    )
     assert summary_service.kept_users_by_answer(view) == {"c1": {}}
     assert list(kept.timeouts.values()) == [timeout]
     # Kept as long as the summaries it is part of.

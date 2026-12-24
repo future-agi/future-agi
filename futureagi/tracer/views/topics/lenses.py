@@ -21,6 +21,7 @@ from datetime import timedelta
 from typing import cast
 
 import structlog
+from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import status
@@ -62,14 +63,30 @@ LENS_PREVIEW_BOUND = "lens_preview"
 LENS_ID_CHARS = 56
 UNREAD = "The sessions couldn't be read right now. Try again shortly."
 NOT_STARTED = "The grouping couldn't be started. Try again shortly."
+# What the grouping's preview said too (setup_preview's NO_VALUES_CODE).
+NO_VALUES = setup_preview.FAILURES[setup_preview.NO_VALUES_CODE]
+# Examples read with the model, on a project that can't reach one.
+EXAMPLES_NEED_MODEL = (
+    "Examples need a model, and this deployment can't reach one. "
+    "Preview the grouping to see its groups."
+)
+PREVIEW_GONE = "This preview has ended. Preview again to see examples."
+# Which units a preview's examples page through, kept as long as a preview.
+EXAMPLES_KEY = "topics:lens-examples:"
+EXAMPLES_KEEP_S = 60 * 60
 ESTIMATE_DAYS = 30
 
 
-def _start_lens_backfill(project_id: str, organization_id: str, lens_id: str) -> str:
+def _start_lens_backfill(
+    project_id: str, organization_id: str, lens_id: str, restart: bool = False
+) -> str:
+    """Starts a grouping's sort; ``restart`` ends one still running."""
     from tfc.temporal.topics.starters import start_lens_backfill
     from tracer.views.topics.enable import settled
 
-    started = settled(start_lens_backfill(project_id, organization_id, lens_id))
+    started = settled(
+        start_lens_backfill(project_id, organization_id, lens_id, restart=restart)
+    )
     # settled() hands back the starter's own result, a str.
     return cast(str, started)
 
@@ -121,6 +138,20 @@ def _forget_lens(project, lens_id: str) -> None:
         config.save(update_fields=["lenses", "backfill_progress", "updated_at"])
 
 
+def _attribute_values(project, key: str) -> list[str]:
+    """The groups of a new grouping split by ``key``: its most held values
+    among the newest units Topics read in the last 30 days."""
+    from tracer.services.topics import lens_attribute
+
+    now = timezone.now()
+    return lens_attribute.values(
+        project,
+        unit=setup_preview.unit_for(project),
+        key=key,
+        window=(now - timedelta(days=ESTIMATE_DAYS), now),
+    )
+
+
 def _new_lens_id(name: str, taken: set[str]) -> str:
     """An id for a new lens from its name: lowercase letters, digits and -,
     unlike any lens's id."""
@@ -157,9 +188,25 @@ class TopicLensCreateView(TopicsLicenseRequired, APIView):
         project = scoped_project(request, data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
-        denied = model_gate(self._gm, organization)
+        attribute = data.get("attribute") or ""
+        # A grouping split by an attribute sorts by stored values, with no
+        # model; any other is read with one.
+        denied = None if attribute else model_gate(self._gm, organization)
         if denied:
             return denied
+        mode, labels = data["mode"], data["labels"]
+        if attribute:
+            try:
+                mode, labels = "list", _attribute_values(project, attribute)
+            except Exception:
+                logger.exception(
+                    "topics_lens_attribute_values_unread", project_id=str(project.id)
+                )
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE, NOT_STARTED
+                )
+            if not labels:
+                return self._gm.bad_request(NO_VALUES)
         with transaction.atomic():
             configs = TopicConfig.objects.select_for_update(of=("self",))
             config = configs.filter(project=project).first()
@@ -178,10 +225,12 @@ class TopicLensCreateView(TopicsLicenseRequired, APIView):
                 "id": lens_id,
                 "name": data["name"],
                 "question": data["question"],
-                "mode": data["mode"],
-                "labels": data["labels"],
+                "mode": mode,
+                "labels": labels,
                 "enabled": True,
             }
+            if attribute:
+                lens["attribute"] = attribute
             if data.get("from"):
                 lens["from"] = data["from"]
             config.lenses = [*lenses, lens]
@@ -227,6 +276,7 @@ class TopicLensPreviewView(TopicsLicenseRequired, APIView):
         request_serializer=TopicLensPreviewRequestSerializer,
         responses={
             200: TopicLensPreviewResponseSerializer,
+            409: ApiErrorResponseSerializer,
             422: ApiErrorResponseSerializer,
             429: ApiErrorResponseSerializer,
             503: ApiErrorResponseSerializer,
@@ -236,7 +286,10 @@ class TopicLensPreviewView(TopicsLicenseRequired, APIView):
     def post(self, request):
         """Read a few of the project's sessions through a lens before adding
         it: each session's opening words and the label the lens gives it.
-        Nothing is stored."""
+        Nothing is stored. With ``preview_id`` they are units that grouping
+        preview put in its groups, read with no model (``page`` moves on to
+        the next ones); without one they are read with the model, and a
+        project that can't reach one is answered 409 ``no_model``."""
         from tracer.services.filter_principal_context import (
             bind_request_my_annotations_principal,
         )
@@ -247,9 +300,14 @@ class TopicLensPreviewView(TopicsLicenseRequired, APIView):
         project = scoped_project(request, data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
+        if data.get("preview_id"):
+            return self._from_preview(project, data)
         denied = model_gate(self._gm, organization)
         if denied:
             return denied
+        config = TopicConfig.objects.filter(project=project).first()
+        if setup_preview.models_refused(config):
+            return self._needs_model(project)
         if not within_hourly_bound(
             LENS_PREVIEW_BOUND, organization.id, LENS_PREVIEWS_PER_HOUR
         ):
@@ -260,15 +318,14 @@ class TopicLensPreviewView(TopicsLicenseRequired, APIView):
         if refused:
             return refused
         try:
-            from ee.agenthub.insights.llm import InsightModelError, Spend
+            from ee.agenthub.insights.llm import (
+                InsightModelError,
+                InsightModelSetupError,
+                Spend,
+            )
             from ee.agenthub.topics import lens_preview
         except ImportError:
-            return self._gm.custom_error_response(
-                status.HTTP_403_FORBIDDEN,
-                "Topics is not available in this edition.",
-                code="feature_unavailable",
-            )
-        config = TopicConfig.objects.filter(project=project).first()
+            return self._unavailable()
         scope = list(config.scope_filters or []) if config else []
         spend = Spend()
         try:
@@ -283,6 +340,9 @@ class TopicLensPreviewView(TopicsLicenseRequired, APIView):
                 spend=spend,
                 unit=setup_preview.unit_for(project),
             )
+        except InsightModelSetupError:
+            # The models refuse this install: trying again can't help.
+            return self._needs_model(project)
         except InsightModelError:
             logger.warning("topics_lens_preview_unread", project_id=str(project.id))
             return self._gm.custom_error_response(
@@ -300,4 +360,77 @@ class TopicLensPreviewView(TopicsLicenseRequired, APIView):
                 status.HTTP_503_SERVICE_UNAVAILABLE, UNREAD, code="topics_unavailable"
             )
         charge(organization, spend, "topics_lens_preview", project.id)
+        return self._gm.success_response({"rows": rows})
+
+    def _unavailable(self):
+        return self._gm.custom_error_response(
+            status.HTTP_403_FORBIDDEN,
+            "Topics is not available in this edition.",
+            code="feature_unavailable",
+        )
+
+    def _needs_model(self, project):
+        logger.info("topics_lens_preview_no_model", project_id=str(project.id))
+        return self._gm.custom_error_response(
+            status.HTTP_409_CONFLICT, EXAMPLES_NEED_MODEL, code="no_model"
+        )
+
+    def _from_preview(self, project, data):
+        """Examples from a finished grouping preview: units it put in its
+        groups, each with its group, read with no model. Nothing is
+        charged and no hourly bound is spent."""
+        from tracer.services.topics import lens_attribute
+
+        entry = setup_preview.get(data["preview_id"])
+        if (
+            entry is None
+            or entry.get("project_id") != str(project.id)
+            or entry.get("kind") != setup_preview.LENS
+            or entry.get("status") != setup_preview.DONE
+        ):
+            return self._gm.custom_error_response(
+                status.HTTP_409_CONFLICT, PREVIEW_GONE, code="preview_gone"
+            )
+        try:
+            from ee.agenthub.topics import lens_preview
+        except ImportError:
+            return self._unavailable()
+        config = TopicConfig.objects.filter(project=project).first()
+        redact = bool(config and config.redact_pii)
+        size, page = data["sample_size"], data.get("page") or 0
+
+        def read(picked: list) -> list[dict]:
+            return lens_attribute.distinct(
+                lens_preview.examples(
+                    str(project.id), picked, unit=entry.get("unit"), redact_pii=redact
+                )
+            )
+
+        # The first read takes the pool of units the examples come from and
+        # leaves out those opening with words already listed; the order of
+        # what is left (unit ids and groups, no text) is kept for More
+        # examples, which then reads only the units it shows.
+        key = f"{EXAMPLES_KEY}{data['preview_id']}:{int(redact)}"
+        pool = cache.get(key)
+        try:
+            if pool is None:
+                rows = read(
+                    lens_attribute.examples(
+                        entry, size=lens_attribute.EXAMPLE_POOL, page=0
+                    )
+                )
+                cache.set(
+                    key,
+                    [[row["session_id"], row["label"]] for row in rows],
+                    timeout=EXAMPLES_KEEP_S,
+                )
+                rows = lens_attribute.page_of(rows, size=size, page=page)
+            else:
+                order = [(str(unit_id), str(label)) for unit_id, label in pool]
+                rows = read(lens_attribute.page_of(order, size=size, page=page))
+        except Exception:
+            logger.exception("topics_lens_examples_unread", project_id=str(project.id))
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE, UNREAD, code="topics_unavailable"
+            )
         return self._gm.success_response({"rows": rows})

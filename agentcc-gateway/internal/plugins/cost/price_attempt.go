@@ -2,7 +2,9 @@ package cost
 
 import (
 	"strings"
+	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -52,7 +54,10 @@ func reportedCost(u *models.Usage) (float64, bool) {
 // Anthropic's exclusive input_tokens (tokenCost).
 type tokens struct {
 	prompt, completion, cached, cacheWrite, reasoning, webSearches int
-	inclusivePrompt                                                bool
+	// Parts of the counts above that a card can price apart.
+	cacheWrite1h, audio, audioOutput, imageOutput int
+	inclusivePrompt                               bool
+	at                                            time.Time
 }
 
 // isInclusivePromptProvider reports whether provider follows OpenAI's inclusive
@@ -82,7 +87,11 @@ func tokensOf(a *models.Attempt, u *models.Usage) tokens {
 			pd, cd = parsed.PromptDetails, parsed.CompletionDetails
 		}
 		t = tokens{prompt: u.PromptTokens, completion: u.CompletionTokens,
-			cached: firstNonZero(pd.CachedTokens, u.CachedTokens()), cacheWrite: pd.CacheWriteTokens, reasoning: cd.ReasoningTokens}
+			cached: firstNonZero(pd.CachedTokens, u.CachedTokens()), cacheWrite: pd.CacheWriteTokens, reasoning: cd.ReasoningTokens,
+			audio: pd.AudioTokens, audioOutput: cd.AudioTokens, imageOutput: cd.ImageTokens}
+		if u.CacheCreation != nil {
+			t.cacheWrite1h = u.CacheCreation.OneHourTokens
+		}
 		if u.ServerToolUse != nil {
 			t.webSearches = u.ServerToolUse.WebSearchRequests
 		}
@@ -94,6 +103,10 @@ func tokensOf(a *models.Attempt, u *models.Usage) tokens {
 		t.cacheWrite = firstNonZero(t.cacheWrite, a.CacheWriteTokens)
 		t.reasoning = firstNonZero(t.reasoning, a.ReasoningTokens)
 		t.inclusivePrompt = isInclusivePromptProvider(a.Provider)
+		t.at = a.StartedAt
+	}
+	if t.at.IsZero() {
+		t.at = modeldb.Now()
 	}
 	return t
 }
@@ -115,16 +128,16 @@ type tokenCharge struct {
 }
 
 // The same token classes feed legacy float estimates and exact owned pricing.
-func tokenCharges(t tokens, p models.PriceCard) ([7]tokenCharge, bool) {
+func tokenCharges(t tokens, p models.PriceCard) ([12]tokenCharge, bool) {
 	if p.ExplicitFree && p.Billable() {
-		return [7]tokenCharge{}, true
+		return [12]tokenCharge{}, true
 	}
 	// Token evidence cannot price an image dimension. Keep the refusal here
 	// as well as admission so BYOK estimates/legacy callers cannot silently
 	// drop a positive, negative, NaN or infinite image quote. An inclusive
 	// provider total was handled before this fallback.
 	if p.Inclusive != nil || p.Image != 0 || !(p.Prompt > 0 || p.Completion > 0 || p.Request > 0) {
-		return [7]tokenCharge{}, false
+		return [12]tokenCharge{}, false
 	}
 	prompt := max(0, t.prompt)
 	completion := max(0, t.completion)
@@ -151,15 +164,30 @@ func tokenCharges(t tokens, p models.PriceCard) ([7]tokenCharge, bool) {
 			uncached = prompt
 		}
 	}
-	reasoning, output := 0, completion
-	if p.Reasoning > 0 {
-		reasoning = clamp(t.reasoning, completion)
-		output -= reasoning
+	p = p.At(uncached+cached+cacheWrite, t.at)
+	// split takes the part of *from that the card prices apart.
+	split := func(count int, rate float64, from *int) tokenCharge {
+		if !(rate > 0) {
+			return tokenCharge{}
+		}
+		count = clamp(count, *from)
+		*from -= count
+		return tokenCharge{count, rate}
 	}
-	return [7]tokenCharge{
+	output := completion
+	reasoning := split(t.reasoning, p.Reasoning, &output)
+	audioOutput := split(t.audioOutput, p.AudioOutput, &output)
+	imageOutput := split(t.imageOutput, p.ImageOutput, &output)
+	// No answer says how much of the cached part was audio: what does not fit in
+	// the uncached part must have been.
+	cachedAudio := split(t.audio-uncached, p.AudioCache, &cached)
+	audio := split(t.audio, p.Audio, &uncached)
+	hourWrite := split(t.cacheWrite1h, p.CacheWrite1h, &cacheWrite)
+	return [12]tokenCharge{
 		{uncached, p.Prompt}, {cached, orRate(p.CacheRead, p.Prompt)},
 		{cacheWrite, orRate(p.CacheWrite, p.Prompt)}, {output, p.Completion},
-		{reasoning, p.Reasoning}, {webSearches, p.WebSearch}, {1, p.Request},
+		reasoning, {webSearches, p.WebSearch}, {1, p.Request},
+		audioOutput, imageOutput, audio, cachedAudio, hourWrite,
 	}, true
 }
 

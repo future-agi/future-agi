@@ -7,7 +7,6 @@ import {
   Chip,
   MenuItem,
   TextField,
-  Typography,
 } from "@mui/material";
 import {
   BILLING_MODES,
@@ -24,29 +23,16 @@ import { isGatewayPageHidden } from "../shell/page-status";
 
 const ERROR_CLASS_KEYS = Object.keys(ERROR_CLASSES);
 
-const Field = ({ label, children }) => (
-  <Box>
-    <Typography variant="subtitle2" gutterBottom>
-      {label}
-    </Typography>
-    {children}
-  </Box>
-);
-
-Field.propTypes = {
-  label: PropTypes.string.isRequired,
-  children: PropTypes.node.isRequired,
-};
-
 // A value from a shared URL that is not a known option is still listed, so
 // each field shows what is applied and Apply keeps it.
 function ChoiceField({ label, options, value, onChange }) {
   const entries = Object.entries(options);
   if (value && !isKnownValue(options, value)) entries.push([value, value]);
   return (
-    <Field label={label}>
+    <Box>
       <TextField
         select
+        label={label}
         size="small"
         fullWidth
         value={value}
@@ -60,7 +46,7 @@ function ChoiceField({ label, options, value, onChange }) {
           </MenuItem>
         ))}
       </TextField>
-    </Field>
+    </Box>
   );
 }
 
@@ -82,7 +68,7 @@ function ManyField({
 }) {
   const listed = [...options, ...value.filter((v) => !options.includes(v))];
   return (
-    <Field label={label}>
+    <Box>
       <Autocomplete
         multiple
         disableCloseOnSelect
@@ -111,12 +97,13 @@ function ManyField({
         renderInput={(params) => (
           <TextField
             {...params}
+            label={label}
             placeholder={value.length ? "" : placeholder}
             helperText={helperText}
           />
         )}
       />
-    </Field>
+    </Box>
   );
 }
 
@@ -160,24 +147,26 @@ const AgentBillingFilters = ({ value, onChange, managedBilling = true }) => (
         onChange={(policyVariant) => onChange({ policyVariant })}
       />
     )}
-    <Field label="Run ID">
+    <Box>
       <TextField
+        label="Run ID"
         size="small"
         fullWidth
         placeholder="e.g., run_42"
         value={value.runId}
         onChange={(event) => onChange({ runId: event.target.value })}
       />
-    </Field>
-    <Field label="Agent ID">
+    </Box>
+    <Box>
       <TextField
+        label="Agent ID"
         size="small"
         fullWidth
         placeholder="e.g., planner"
         value={value.agentId}
         onChange={(event) => onChange({ agentId: event.target.value })}
       />
-    </Field>
+    </Box>
     <ManyField
       label="Step"
       options={STEPS}

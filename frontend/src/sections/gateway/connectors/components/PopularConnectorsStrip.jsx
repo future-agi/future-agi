@@ -41,7 +41,8 @@ export function MarketplaceMetricsStrip({
   isComplete = true,
 }) {
   if (!totalApps) return null;
-  const appTotal = typeof uniqueApps === "number" && uniqueApps > 0 ? uniqueApps : totalApps;
+  const appTotal =
+    typeof uniqueApps === "number" && uniqueApps > 0 ? uniqueApps : totalApps;
   const appNoun = appTotal === 1 ? "unique app" : "unique apps";
   const suffix = isComplete ? "" : "+";
   const partialTag = isComplete ? "" : " (loading catalog…)";
@@ -206,7 +207,8 @@ export default function PopularConnectorsStrip({
     for (const app of apps || []) {
       if (!app) continue;
       if (app.id && !byId.has(app.id)) byId.set(app.id, app);
-      if (app.canonicalId && !byId.has(app.canonicalId)) byId.set(app.canonicalId, app);
+      if (app.canonicalId && !byId.has(app.canonicalId))
+        byId.set(app.canonicalId, app);
       for (const vid of app.variantIds || []) {
         if (vid && !byId.has(vid)) byId.set(vid, app);
       }
@@ -246,7 +248,7 @@ export default function PopularConnectorsStrip({
         <Typography
           component="h2"
           typography="s2"
-          fontWeight={600}
+          fontWeight="fontWeightMedium"
           color="text.primary"
         >
           Popular enterprise apps

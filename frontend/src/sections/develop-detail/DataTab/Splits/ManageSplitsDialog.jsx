@@ -346,7 +346,7 @@ const ManageSplitsDialog = ({ datasetId }) => {
                         >
                           <Iconify
                             icon="solar:trash-bin-trash-linear"
-                            width={16}
+                            width={14}
                           />
                         </IconButton>
                       </CustomTooltip>
@@ -388,7 +388,7 @@ const ManageSplitsDialog = ({ datasetId }) => {
               loading={creating}
               disabled={catalogUnavailable || !newName || Boolean(newError)}
               onClick={addSplit}
-              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
             >
               Create split
             </LoadingButton>

@@ -170,7 +170,7 @@ describe("AutoRoutingSection", () => {
     const model = // The label, not the ranking table's Model header.
       screen.getByText("Model", { selector: "p" }).parentElement;
     expect(model).toHaveTextContent(
-      "auto anthropic/claude-sonnet-5.5 via openrouter",
+      "auto routed to anthropic/claude-sonnet-5.5 via openrouter",
     );
     expect(screen.getByText("Task").parentElement).toHaveTextContent(
       "complex (complexity 34)",

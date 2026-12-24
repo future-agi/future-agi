@@ -230,6 +230,9 @@ class ScenarioDetailResponseSerializer(serializers.Serializer):
     deleted = serializers.BooleanField(read_only=True)
     deleted_at = serializers.DateTimeField(read_only=True, allow_null=True)
     status = serializers.ChoiceField(choices=StatusType.get_choices(), read_only=True)
+    failure_reason = serializers.CharField(
+        read_only=True, allow_null=True, required=False
+    )
     agent_type = serializers.CharField(read_only=True, allow_null=True)
     graph = serializers.DictField(read_only=True)
     prompts = serializers.ListField(

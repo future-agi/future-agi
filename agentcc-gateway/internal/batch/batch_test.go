@@ -354,7 +354,7 @@ func TestCancelActiveRepeated(t *testing.T) {
 	if b.GetCompletedAt() == nil {
 		t.Fatal("CompletedAt should be set after processing drains")
 	}
-	if result := b.GetResults()[0]; result.Status != "error" || result.Error != context.Canceled.Error() {
+	if result := b.GetResults()[0]; result.Status != "error" || result.Error != "cancelled: the batch was cancelled while this item was running; its outcome and charge are unknown" {
 		t.Fatalf("unexpected cancelled handler result: %+v", result)
 	}
 	if s := b.Summary(); s.Completed != 0 || s.Failed != 1 || s.Cancelled != 0 {

@@ -423,10 +423,10 @@ compose_state_render() { # [SETTING]
   fi
   if [[ -n "${1:-}" ]]; then
     COMPOSE_RENDER=$(COMPOSE_FILE="$1" $DC config --format json 2>/dev/null \
-      | LC_ALL=C awk "$_COMPOSE_AWK_COMMON$_COMPOSE_AWK_RENDER") || status=$?
+      | LC_ALL=C awk "$_COMPOSE_AWK_COMMON$_COMPOSE_AWK_RENDER" 2>/dev/null) || status=$?
   else
     COMPOSE_RENDER=$($DC config --format json 2>/dev/null \
-      | LC_ALL=C awk "$_COMPOSE_AWK_COMMON$_COMPOSE_AWK_RENDER") || status=$?
+      | LC_ALL=C awk "$_COMPOSE_AWK_COMMON$_COMPOSE_AWK_RENDER" 2>/dev/null) || status=$?
   fi
   if (( status != 0 )); then
     COMPOSE_RENDER=""
@@ -454,12 +454,18 @@ compose_state_inventory() { # PROJECT
     COMPOSE_INVENTORY_CAUSE="docker ps failed"
     return 1
   fi
+  local cid_re='^[0-9a-f]{12,64}$'
   while read -r id; do
-    if [[ -n "$id" ]]; then containers+=("$id"); fi
+    if [[ -z "$id" ]]; then continue; fi
+    if [[ ! "$id" =~ $cid_re ]]; then
+      COMPOSE_INVENTORY_CAUSE="docker ps printed an unexpected container id"
+      return 1
+    fi
+    containers+=("$id")
   done <<<"$ids"
   if (( ${#containers[@]} == 0 )); then return 0; fi
   COMPOSE_INVENTORY=$(docker inspect --format "$COMPOSE_INSPECT_FORMAT" "${containers[@]}" 2>/dev/null \
-    | LC_ALL=C awk "$_COMPOSE_AWK_COMMON$_COMPOSE_AWK_INSPECT") || status=$?
+    | LC_ALL=C awk "$_COMPOSE_AWK_COMMON$_COMPOSE_AWK_INSPECT" 2>/dev/null) || status=$?
   while read -r kind rest; do
     if [[ "$kind" == S ]]; then records=$((records + 1)); fi
   done <<<"$COMPOSE_INVENTORY"
@@ -477,9 +483,11 @@ compose_state_inventory() { # PROJECT
 # has no image, keyed (judged by its keys) on another image with a telemetry
 # key, else unchecked.
 _compose_role() { # SERVICE IMAGE BUILD KEYED
-  if compose_service_is_sender "$1" || compose_image_is_sender "$2"; then
+  if [[ "$3" != 1 ]] && compose_image_is_non_sender "$2"; then
+    _COMPOSE_ROLE=excluded
+  elif compose_service_is_sender "$1" || compose_image_is_sender "$2"; then
     _COMPOSE_ROLE=sender
-  elif compose_service_is_non_sender "$1" || compose_image_is_non_sender "$2"; then
+  elif compose_service_is_non_sender "$1"; then
     _COMPOSE_ROLE=excluded
   elif [[ "$3" == 1 || "$2" == - ]]; then
     _COMPOSE_ROLE=unresolved

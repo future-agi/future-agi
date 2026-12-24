@@ -300,3 +300,85 @@ func TestUnrecordedRequestPricedAsOneAttempt(t *testing.T) {
 		t.Fatalf("billing = %+v; want 7000 upstream, 7350 billed, catalog", b)
 	}
 }
+
+func TestChargeEvidenceKnownAfterDefinitiveProviderRejectionFallback(t *testing.T) {
+	p := billingPlugin(nil)
+
+	// Primary rejected cleanly with HTTP 404 (no billing evidence), fallback
+	// succeeded with provider-reported $0.000010 -> charge is known and exact.
+	rc := managedRC(&models.Usage{PromptTokens: 10, CompletionTokens: 5, Cost: usd(0.000010)})
+	rc.Metadata["billing_mode"] = models.BillingModeBYOK
+	addAttempt(rc, models.Attempt{
+		Provider:         "cohere",
+		Model:            "command-a",
+		Kind:             models.AttemptPrimary,
+		Outcome:          models.OutcomeError,
+		StatusCode:       404,
+		ProviderRejected: true,
+		CredentialType:   models.CredentialBYOK,
+	})
+	addAttempt(rc, models.Attempt{
+		Provider:       "openrouter",
+		Model:          "openai/gpt-oss-20b",
+		Kind:           models.AttemptAutoFallback,
+		Outcome:        models.OutcomeSuccess,
+		StatusCode:     200,
+		CredentialType: models.CredentialBYOK,
+	})
+	p.ProcessResponse(context.Background(), rc)
+
+	if !rc.Billing.Charge.Finalized || !rc.Billing.Charge.Known || !rc.Billing.Charge.Billable || rc.Billing.Charge.Micros != 10 {
+		t.Fatalf("Charge = %+v; want finalized known billable 10 micros", rc.Billing.Charge)
+	}
+
+	// Non-rejected failed attempt (e.g. truncated 200 / transport drop) must
+	// still keep Charge.Known == false.
+	rc = managedRC(&models.Usage{PromptTokens: 10, CompletionTokens: 5, Cost: usd(0.000010)})
+	rc.Metadata["billing_mode"] = models.BillingModeBYOK
+	addAttempt(rc, models.Attempt{
+		Provider:       "cohere",
+		Model:          "command-a",
+		Kind:           models.AttemptPrimary,
+		Outcome:        models.OutcomeError,
+		CredentialType: models.CredentialBYOK,
+	})
+	addAttempt(rc, models.Attempt{
+		Provider:       "openrouter",
+		Model:          "openai/gpt-oss-20b",
+		Kind:           models.AttemptAutoFallback,
+		Outcome:        models.OutcomeSuccess,
+		CredentialType: models.CredentialBYOK,
+	})
+	p.ProcessResponse(context.Background(), rc)
+
+	if rc.Billing.Charge.Known {
+		t.Fatalf("Charge = %+v; non-rejected failure without usage must stay unknown", rc.Billing.Charge)
+	}
+
+	// Provider-rejected error that still carried unpriced usage must NOT be
+	// treated as a known zero.
+	rc = managedRC(&models.Usage{PromptTokens: 10, CompletionTokens: 5, Cost: usd(0.000010)})
+	rc.Metadata["billing_mode"] = models.BillingModeBYOK
+	addAttempt(rc, models.Attempt{
+		Provider:         "cohere",
+		Model:            "unknown-unpriced-model",
+		Kind:             models.AttemptPrimary,
+		Outcome:          models.OutcomeError,
+		StatusCode:       400,
+		ProviderRejected: true,
+		PromptTokens:     12,
+		CredentialType:   models.CredentialBYOK,
+	})
+	addAttempt(rc, models.Attempt{
+		Provider:       "openrouter",
+		Model:          "openai/gpt-oss-20b",
+		Kind:           models.AttemptAutoFallback,
+		Outcome:        models.OutcomeSuccess,
+		CredentialType: models.CredentialBYOK,
+	})
+	p.ProcessResponse(context.Background(), rc)
+
+	if rc.Billing.Charge.Known {
+		t.Fatalf("Charge = %+v; rejected failure with unpriced usage must stay unknown", rc.Billing.Charge)
+	}
+}

@@ -170,3 +170,14 @@ export function admissionError(error) {
 export function admissionStatus(error) {
   return error?.statusCode ?? error?.response?.status;
 }
+
+// The server's own sentence when any setting of the save changed since it was
+// read. The other 409, a changed cap policy, sends its revision and no sentence.
+export function configChangedMessage(error) {
+  const body = error?.response?.data || error;
+  return admissionStatus(error) === 409 &&
+    !Number.isSafeInteger(body?.policy_revision) &&
+    typeof body?.result === "string"
+    ? body.result
+    : undefined;
+}

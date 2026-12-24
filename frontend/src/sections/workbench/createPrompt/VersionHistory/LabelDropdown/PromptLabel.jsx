@@ -116,8 +116,8 @@ const PromptLabel = ({ name, id, version, viewOnly, showRemove, disabled }) => {
             <SvgColor
               src="/assets/icons/ic_delete.svg"
               sx={{
-                width: "12px",
-                height: "12px",
+                width: "11px",
+                height: "11px",
                 color: "text.primary",
                 cursor: "pointer",
               }}
@@ -138,8 +138,8 @@ const PromptLabel = ({ name, id, version, viewOnly, showRemove, disabled }) => {
             <SvgColor
               src="/assets/icons/ic_copy.svg"
               sx={{
-                width: "12px",
-                height: "12px",
+                width: "11px",
+                height: "11px",
                 color: "text.primary",
                 cursor: "pointer",
               }}
@@ -170,8 +170,8 @@ const PromptLabel = ({ name, id, version, viewOnly, showRemove, disabled }) => {
           <SvgColor
             src="/assets/icons/ic_close.svg"
             sx={{
-              width: "12px",
-              height: "12px",
+              width: "11px",
+              height: "11px",
               color: "text.primary",
               cursor: "pointer",
             }}

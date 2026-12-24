@@ -221,6 +221,14 @@ class ChartConfinementTest(unittest.TestCase):
         confinement = schema["properties"]["codeExecutor"]["properties"]["confinement"]
         self.assertEqual(confinement.get("enum"), ["profiles", "relaxed"])
 
+    def test_upgrading_guide_names_the_node_profiles_and_the_opt_out(self) -> None:
+        # An upgrade from the privileged executor needs the node files or the opt-out first.
+        text = (CHART / "UPGRADING.md").read_text(encoding="utf-8")
+        section = text.split("### Code executor confinement", 1)[1].split("\n### ", 1)[0]
+        self.assertIn("/var/lib/kubelet/seccomp/futureagi/fa-code-executor.json", section)
+        self.assertIn("deploy/apparmor/fa-code-executor", section)
+        self.assertIn("codeExecutor.confinement=relaxed", section)
+
 
 class SeccompProfileTest(unittest.TestCase):
     """(b): the seccomp profile allows the nsjail set and denies the rest."""

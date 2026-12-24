@@ -17,6 +17,23 @@ import { flowAnnotation } from '../../lib/flow-meta';
 // README's browser first-paint ceiling, not the default 10-second expect budget.
 const UI_READY = 60_000;
 const ui = expect.configure({ timeout: UI_READY });
+// tracer/views/eval_task.py: pause_eval_task stops a running task's workflow
+// (it refuses any other status); mark_eval_tasks_deleted removes a task that
+// is not running.
+const PAUSE_TASK = '/tracer/eval-task/pause_eval_task/';
+const DELETE_TASKS = '/tracer/eval-task/mark_eval_tasks_deleted/';
+
+// The live task this flow saves keeps answering every new session until it
+// is stopped; left behind, each run of the flow adds one more to the stack. A
+// running task is paused first; one still pending is deleted at once.
+let liveTask: string | undefined;
+test.afterEach(async ({ actor }) => {
+  if (!liveTask) return;
+  const id = liveTask;
+  liveTask = undefined;
+  await actor.api.post(`${PAUSE_TASK}?eval_task_id=${encodeURIComponent(id)}`).catch(() => undefined);
+  await actor.api.post(DELETE_TASKS, { eval_task_ids: [id] });
+});
 
 // useInstantEval.js startAskRun and page/useAskRun.js (tracer/views/instant_eval_scale.py).
 const START = '/tracer/instant-eval/start/';
@@ -34,11 +51,16 @@ const API_KEYS = '/model-hub/api-keys/';
 const TYPESAFE_KEY_BODY = { provider: 'typesafe', key: 'e2e-decision-typesafe-key', has_key: false };
 // InstantEval/EvaluateMenu.jsx action title.
 const ASK_A_QUESTION = /Ask a question/;
-// results/KeepAnswering.jsx: the button, its confirm and its outcomes.
+// results/KeepAnswering.jsx: Observe's button. In the hub Keep answering is in
+// the run's ⋯ (page/AskOriginParts.jsx HubRunMenu, as the design has it): its
+// item, its confirm dialog, the toast it saves with, and the item once live.
 const KEEP_ANSWERING = 'Keep answering new sessions';
+const MORE_ACTIONS = 'More actions';
+const KEEP_ITEM = 'Keep answering';
+const KEEP_DIALOG = 'Keep answering new sessions?';
+const STOP_ITEM = 'Stop answering new sessions';
 const ANSWERED_ONCE = /Each session is answered once; later turns don't change its answer\./;
-const SAVED = 'Task saved. Check its status on the task page.';
-const ALREADY_SAVED = 'A matching task is already saved. Check its status on the task page.';
+const SAVED = /^Keeps answering every new session\. Saved as the eval /;
 // page/AskRunView.jsx: sits in the same action row as Keep answering once a run is done.
 const RUN_AGAIN = 'Run again';
 // layouts/dashboard/config-navigation.jsx: the OBSERVE section's "Tracing" item (path
@@ -55,16 +77,16 @@ const HUB = '/dashboard/insights';
 // layouts/dashboard/config-navigation.jsx: the sidebar's hub item ("Insights", path
 // insightsHub.root). Locator as flows/insights-hub/hub.spec.ts openHubFromNav.
 const NAV_ITEM = /^Insights/;
-// insights-hub/PickProject.jsx: the pick page's h2. Asserted instead of the landing URL, which is
-// the Reports pick page here and the Topics one where that tab is on.
-const PICK_TITLE = 'Pick a project';
-// insights-hub/HubFrame.jsx ProjectPicker: a select named "Project", one option per project,
-// labelled by its name.
+// insights-hub/HubFrame.jsx ProjectPicker: a select named "Project", showing the open project's
+// name as its value.
 const PICKER = 'Project';
 // insights-hub/HubFrame.jsx: the tab row (role="navigation", aria-label "Insights tabs") and the
 // Ask tab's label; FixedTab.jsx names an allowed tab by its label alone.
 const TAB_ROW = 'Insights tabs';
 const ASK_TAB = 'Ask';
+// page/AskComposer.jsx: with the hub on, Ask a question opens the hub's composer, whose button
+// reads Ask; what it reads and costs is its tooltip.
+const ASK = 'Ask';
 
 // Two sessions: one of two traces, one of a single trace.
 const SEED = [
@@ -103,12 +125,12 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
       'send 3 traces in 2 sessions to a new Observe project',
       'save the org TypeSafe key through the endpoint AI Providers uses',
       'sign in through the sign-in page',
-      'open Tracing from the sidebar, click the project\'s row, open its Sessions tab and its Evaluate menu, and choose Ask a question',
-      'type a question and click Ask Jev about 2 sessions',
-      'watch the run finish on the Observe Ask page',
-      'open Insights from the sidebar, pick the project, and open its Ask tab, which opens the newest run: the one just asked',
-      'click Keep answering new sessions, read the confirm, and click Start',
-      'reload the run and click Keep answering new sessions again',
+      'open Tracing from the sidebar, click the project\'s row, open its Sessions tab and its Evaluate menu, and choose Ask a question, which opens Ask in the Insights hub',
+      'type a question and click Ask',
+      'watch the run finish on the hub\'s run page',
+      'open Insights from the sidebar, which reopens the project, and open its Ask tab, which opens the newest run: the one just asked',
+      'open the run\'s More actions, click Keep answering, read the confirm, and click Keep answering',
+      'reload the run and open its More actions again',
       'wait for the live task to run and finish its first pass',
       'send 1 trace in a third session to the project',
     ],
@@ -121,9 +143,9 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
       'PG tracer_eval_logger holds one completed, error-free answer with a value from the live task for the third session, by the run\'s evaluator',
     ],
     browserChecks: [
-      'the Observe Ask page shows the run done, with Run again and no Keep answering button',
-      'the hub shows Keep answering new sessions beside Run again, and its confirm says each session is answered once',
-      'Start says the task is saved; after the reload, Keep answering says a matching task is already saved, shows no confirm and posts nothing',
+      'Ask a question opens /dashboard/insights/:id/ask; the run opens there done, with Run again and no Keep answering button',
+      'the sidebar\'s Insights reopens the project, and its Ask tab opens the run with Run again and the run\'s More actions, whose Keep answering confirm says each session is answered once',
+      'Keep answering says where the eval is saved; after the reload, More actions offers Stop answering new sessions instead, and nothing more is posted',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
@@ -139,8 +161,8 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
   page.on('request', req => {
     if (new URL(req.url()).pathname === CREATE_TASK && req.method() === 'POST') creates.push(req.url());
   });
-  // Keep answering's confirm, so its Start is never another Start on the page.
-  const confirm = () => page.getByRole('alert').filter({ hasText: /Jev will answer/ });
+  // Keep answering's confirm in the hub: a dialog named for what it starts.
+  const confirm = () => page.getByRole('dialog', { name: KEEP_DIALOG, exact: true });
   const liveSessionTasks = async (projectId: string) => (await actor.api.get<TaskList>(LIST_TASKS,
     { project_id: projectId, name: LIVE_TASK_PREFIX, page_number: 0, page_size: 50 }))
     .result.table.filter(task => task.run_type === 'continuous' && task.row_type === 'sessions');
@@ -202,7 +224,7 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
   }, { timeout: UI_READY });
 
   await test.step('UI: the tab bar\'s Sessions opens the project\'s sessions', async () => {
-    await page.locator(FIXED_TABS).getByRole('button', { name: SESSIONS_TAB, exact: true }).click();
+    await page.locator(FIXED_TABS).getByRole('tab', { name: SESSIONS_TAB, exact: true }).click();
     // sections/projects/ObservePage.jsx handleTabChange: sessions?tab=sessions.
     await ui(page).toHaveURL(new RegExp(`/dashboard/observe/${projectId}/sessions\\?(.*&)?tab=sessions(&|$)`));
   }, { timeout: UI_READY });
@@ -210,11 +232,14 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
   const { taskId, configId } = await test.step('UI: ask the question about the 2 sessions', async () => {
     await page.getByRole('button', { name: 'Evaluate', exact: true }).click();
     await page.getByRole('menu').getByRole('menuitem').filter({ hasText: ASK_A_QUESTION }).click();
+    // With the hub on, the hub is the only home of Ask (observeHandoff.js askLink).
+    await ui(page).toHaveURL(url => url.pathname === `${HUB}/${projectId}/ask`);
     await page.getByRole('textbox', { name: 'Question 1' }).fill(question);
+    const ask = page.getByTestId('ask-actions').getByRole('button', { name: ASK, exact: true });
+    await ui(ask).toBeEnabled();
     const started = page.waitForResponse(r => new URL(r.url()).pathname === START
       && r.request().method() === 'POST', { timeout: UI_READY });
-    await page.getByTestId('ask-actions')
-      .getByRole('button', { name: `Ask Jev about ${SESSIONS} sessions`, exact: true }).click();
+    await ask.click();
     const response = await started;
     const sent = response.request().postDataJSON() as { config_ids: string[] };
     const body = await response.json() as { result: { task_id: string } };
@@ -238,25 +263,19 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
     expect(summary).toMatchObject({ total: SESSIONS, answered: SESSIONS, failed: 0 });
   });
 
-  await test.step('UI: the Observe Ask page offers no Keep answering for sessions', async () => {
-    await ui(page).toHaveURL(new RegExp(`/dashboard/observe/${projectId}/ask\\?(.*&)?run=${taskId}(&|$)`));
+  await test.step('UI: the hub\'s run page shows the run done, with no Keep answering button', async () => {
+    await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/ask\\?(.*&)?run=${taskId}(&|$)`));
     await ui(page.getByText(DONE_LINE)).toBeVisible();
     await ui(page.getByRole('button', { name: RUN_AGAIN, exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: KEEP_ANSWERING })).toHaveCount(0);
   });
 
-  await test.step('UI: the sidebar\'s Insights opens the hub\'s pick page', async () => {
+  await test.step('UI: the sidebar\'s Insights reopens the project in the hub', async () => {
     await page.getByRole('navigation').getByRole('link', { name: NAV_ITEM }).click();
-    // Only the hub remembers a project (insights-hub/InsightsHubPage.jsx, hubContext.js), and this is
-    // the test's first hub visit, so the hub opens a pick page.
-    await ui(page.getByRole('heading', { name: PICK_TITLE, exact: true })).toBeVisible();
-  }, { timeout: UI_READY });
-
-  await test.step('UI: the header\'s project picker opens the project in the hub', async () => {
-    await page.getByRole('combobox', { name: PICKER, exact: true }).click();
-    await page.getByRole('option', { name: projectName, exact: true }).click();
-    // Only the project: the tab it opens on is Reports here and Topics where that tab is on.
+    // The hub remembers the project it last opened (insights-hub/hubContext.js), this one, so the
+    // nav item reopens it on its default tab: Reports here, Topics where that tab is on.
     await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/`));
+    await ui(page.getByRole('combobox', { name: PICKER, exact: true })).toHaveValue(projectName);
   }, { timeout: UI_READY });
 
   await test.step('UI: the tab row\'s Ask opens the project\'s Ask tab', async () => {
@@ -271,11 +290,13 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
     await ui(page.getByText(DONE_LINE)).toBeVisible();
     await ui(page).toHaveURL(new RegExp(`/dashboard/insights/${projectId}/ask\\?(.*&)?run=${taskId}(&|$)`));
     await ui(page.getByRole('button', { name: RUN_AGAIN, exact: true })).toBeVisible();
-    await page.getByRole('button', { name: KEEP_ANSWERING, exact: true }).click();
+    await expect(page.getByRole('button', { name: KEEP_ANSWERING })).toHaveCount(0);
+    await page.getByRole('button', { name: MORE_ACTIONS, exact: true }).click();
+    await page.getByRole('menuitem', { name: KEEP_ITEM, exact: true }).click();
     await ui(confirm().getByText(ANSWERED_ONCE)).toBeVisible();
     const created = page.waitForResponse(r => new URL(r.url()).pathname === CREATE_TASK
       && r.request().method() === 'POST', { timeout: UI_READY });
-    await confirm().getByRole('button', { name: 'Start', exact: true }).click();
+    await confirm().getByRole('button', { name: KEEP_ITEM, exact: true }).click();
     const response = await created;
     const sent = response.request().postDataJSON() as Record<string, unknown>;
     await testInfo.attach('create', { contentType: 'application/json',
@@ -283,10 +304,11 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
     expect(response.status()).toBe(200);
     expect(sent).toMatchObject({ project: projectId, evals: [configId],
       run_type: 'continuous', row_type: 'sessions' });
-    await ui(page.getByText(SAVED, { exact: true })).toBeVisible();
+    await ui(page.getByText(SAVED)).toBeVisible();
     const tasks = await liveSessionTasks(projectId);
     await testInfo.attach('live-tasks', { contentType: 'application/json', body: JSON.stringify(tasks) });
     expect(tasks).toHaveLength(1);
+    liveTask = tasks[0].id;
     expect(tasks[0]).toMatchObject({ run_type: 'continuous', row_type: 'sessions' });
     expect(tasks[0].evals_applied).toHaveLength(1);
     return tasks[0].id;
@@ -297,10 +319,12 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
     await page.reload({ waitUntil: 'domcontentloaded' });
     await ui(page.getByRole('button', { name: RUN_AGAIN, exact: true })).toBeVisible();
     await ui(page).toHaveURL(new RegExp(`/dashboard/insights/${projectId}/ask\\?(.*&)?run=${taskId}(&|$)`));
-    await page.getByRole('button', { name: KEEP_ANSWERING, exact: true }).click();
-    // The saved task is already answering, so the page says so at once: there
-    // is nothing to save and so no confirm to accept (KeepAnswering.jsx start).
-    await ui(page.getByText(ALREADY_SAVED, { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: MORE_ACTIONS, exact: true }).click();
+    // The saved task is found answering, so the ⋯ offers to stop it: there is
+    // nothing to save and so no confirm to accept (AskRunView.jsx liveTask).
+    await ui(page.getByRole('menuitem', { name: STOP_ITEM, exact: true })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: KEEP_ITEM, exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
     await expect(confirm()).toHaveCount(0);
     expect(creates).toHaveLength(1);
     const tasks = await liveSessionTasks(projectId);

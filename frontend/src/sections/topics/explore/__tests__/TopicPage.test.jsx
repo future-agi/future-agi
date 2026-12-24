@@ -220,7 +220,7 @@ describe("TopicPage", () => {
   it("shows the topic in its lens, labelled as a sample", () => {
     renderAt();
     expect(
-      screen.getByRole("link", { name: "Where it falls short" }),
+      screen.getByRole("link", { name: "Where AI falls short" }),
     ).toHaveAttribute("href", "/dashboard/insights/p1/topics?lens=short");
     expect(screen.getByText(NAME)).toBeInTheDocument();
     expect(screen.getByText(`explorer ${TOPIC}`)).toBeInTheDocument();
@@ -230,7 +230,7 @@ describe("TopicPage", () => {
 
   it("roots the breadcrumb at Topics, on the topic's lens", () => {
     renderAt();
-    expect(crumbs()).toEqual(["Topics", "Where it falls short", NAME]);
+    expect(crumbs()).toEqual(["Topics", "Where AI falls short", NAME]);
     expect(screen.getByRole("link", { name: "Topics" })).toHaveAttribute(
       "href",
       LENS_PATH,
@@ -379,7 +379,7 @@ describe("TopicPage", () => {
     expect(seed.back).toEqual({
       label: "Back to topic",
       href: `/dashboard/insights/p1/topics/short/${TOPIC}`,
-      from: `From Topics: Where it falls short · ${NAME}`,
+      from: `From Topics: Where AI falls short · ${NAME}`,
     });
     expect(trackEvent).toHaveBeenCalledWith(Events.topicsBridgeClicked, {
       project_id: "p1",
@@ -508,7 +508,7 @@ describe("TopicPage", () => {
     expect(screen.getByText("loading")).toBeInTheDocument();
     expect(screen.queryByText(NAME)).toBeNull();
     expect(
-      screen.getByRole("link", { name: "Where it falls short" }),
+      screen.getByRole("link", { name: "Where AI falls short" }),
     ).toBeInTheDocument();
     expect(document.querySelector(".MuiSkeleton-root")).not.toBeNull();
     expect(screen.queryByText(NO_SAMPLE)).toBeNull();
@@ -566,7 +566,7 @@ describe("TopicPage", () => {
       () => {
         screen.getByText("loading");
         expect(screen.queryByText(NAME)).toBeNull();
-        screen.getByRole("link", { name: "Where it falls short" });
+        screen.getByRole("link", { name: "Where AI falls short" });
         expect(document.querySelector(".MuiSkeleton-root")).not.toBeNull();
       },
     ],
@@ -732,9 +732,9 @@ describe("TopicPage inside the Topics workspace", () => {
 
   it("previews the loading state on the topic page, under its breadcrumb", () => {
     renderInWorkspace("?state=loading");
-    expect(crumbs()).toEqual(["Topics", "Where it falls short"]);
+    expect(crumbs()).toEqual(["Topics", "Where AI falls short"]);
     expect(
-      screen.getByRole("link", { name: "Where it falls short" }),
+      screen.getByRole("link", { name: "Where AI falls short" }),
     ).toHaveAttribute("href", LENS_PATH);
     expect(screen.queryByText(NAME)).toBeNull();
     expect(document.querySelector(".MuiSkeleton-root")).not.toBeNull();
@@ -742,7 +742,7 @@ describe("TopicPage inside the Topics workspace", () => {
 
   it("previews the error state on the topic page, under its breadcrumb", () => {
     renderInWorkspace("?state=error");
-    expect(crumbs()).toEqual(["Topics", "Where it falls short"]);
+    expect(crumbs()).toEqual(["Topics", "Where AI falls short"]);
     expect(screen.getByText("Could not load topic")).toBeInTheDocument();
     expect(screen.getByText(UNAVAILABLE)).toBeInTheDocument();
     expect(screen.queryByText("Could not load this project")).toBeNull();

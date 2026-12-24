@@ -108,8 +108,8 @@ const UploadFile = ({ control, type }) => {
         uploadIcon={
           <Iconify
             icon="solar:download-minimalistic-bold"
-            height={24}
-            width={24}
+            height={22}
+            width={22}
             color="primary.main"
           />
         }

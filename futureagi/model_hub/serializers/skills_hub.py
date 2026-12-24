@@ -403,6 +403,10 @@ class SkillLibraryQuery(LibraryQuery):
         return attrs
 
 
+class SkillLibrarySearchRequest(SkillLibraryQuery):
+    """POST /model-hub/skills/search/ body: the library query with typed text."""
+
+
 class SelectorQuery(HubSerializer):
     label = s.CharField(required=False)  # type: ignore[assignment]  # DRF removes field declarations.
     version = s.IntegerField(min_value=1, required=False)
@@ -1444,6 +1448,12 @@ class ConflictDetail(HubSerializer):
     latest_digest = s.CharField(required=False, allow_null=True)
     candidate_digest = s.CharField(required=False)
     expected_head_digest = s.CharField(required=False, allow_null=True)
+    request_id = s.CharField(required=False)
+    status = s.CharField(required=False)
+    subject_id = s.CharField(required=False)
+    subject_kind = s.CharField(required=False)
+    name = s.CharField(required=False)
+    author_id = s.CharField(required=False)
 
 
 class SkillsErrorDetail(s.JSONField):

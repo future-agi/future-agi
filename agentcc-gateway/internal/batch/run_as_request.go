@@ -82,13 +82,16 @@ func RunAsChatRequest(handler func() http.Handler) BatchHandler {
 func itemError(w *itemWriter) error {
 	var e models.ErrorResponse
 	if err := json.Unmarshal(w.body.Bytes(), &e); err == nil && e.Error.Message != "" {
+		meta, _ := e.Error.Metadata.(map[string]any)
+		providerStatus, _ := meta["provider_status"].(float64) // 0 when no provider answered
 		return &models.APIError{
-			Status:   w.status(),
-			Type:     e.Error.Type,
-			Code:     e.Error.Code,
-			Message:  e.Error.Message,
-			Param:    e.Error.Param,
-			Metadata: e.Error.Metadata,
+			Status:         w.status(),
+			Type:           e.Error.Type,
+			Code:           e.Error.Code,
+			Message:        e.Error.Message,
+			Param:          e.Error.Param,
+			Metadata:       e.Error.Metadata,
+			ProviderStatus: int(providerStatus),
 		}
 	}
 	return fmt.Errorf("chat completion failed with status %d", w.status())

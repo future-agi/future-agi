@@ -95,7 +95,7 @@ export default function MetricHistory({ metric, scope, canWrite = false }) {
           color="inherit"
           variant="outlined"
           size="small"
-          startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+          startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
           disabled={query.readState === "loading"}
           onClick={() => query.refetch()}
         >
@@ -273,7 +273,7 @@ function EntryRow({ entry, metric, nested = false }) {
                   ? "solar:refresh-linear"
                   : "solar:camera-linear"
             }
-            width={16}
+            width={14}
             sx={{ color: "text.disabled", flexShrink: 0 }}
           />
           <Typography variant="body2" component="span">
@@ -341,7 +341,7 @@ function AttemptGroupRows({ entries, metric }) {
                     ? "solar:alt-arrow-down-linear"
                     : "solar:alt-arrow-right-linear"
                 }
-                width={16}
+                width={14}
               />
             </IconButton>
             <Typography variant="body2" component="span">
@@ -461,7 +461,7 @@ function SnapshotRow({ snapshot, scope, metricId, canWrite }) {
         >
           <Iconify
             icon="solar:camera-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.disabled", flexShrink: 0, mt: 0.25 }}
           />
           <Box sx={{ minWidth: 0 }}>
@@ -518,7 +518,7 @@ function SnapshotRow({ snapshot, scope, metricId, canWrite }) {
                 color="inherit"
                 size="small"
                 startIcon={
-                  <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+                  <Iconify icon="solar:trash-bin-trash-linear" width={14} />
                 }
                 aria-describedby={windowId}
                 disabled={!canWrite || remove.isPending}

@@ -278,6 +278,112 @@ def test_dispatch_reads_the_column_the_statement_projected(metric_id, column, va
     assert response["data"][0]["primary_traffic"] == 4
 
 
+DELETED_A = "22222222-2222-4222-8222-222222222222"
+DELETED_B = "33333333-3333-4333-8333-333333333333"
+
+
+@pytest.mark.parametrize("metric_id", sorted(EXPECTED_PROJECTION))
+def test_no_deleted_session_leaves_the_statement_unchanged(metric_id):
+    plain = SessionRollupTimeSeriesQueryBuilder(
+        project_id=PROJECT_ID, filters=WINDOW_FILTERS, metric_id=metric_id
+    )
+    empty = SessionRollupTimeSeriesQueryBuilder(
+        project_id=PROJECT_ID,
+        filters=WINDOW_FILTERS,
+        metric_id=metric_id,
+        excluded_session_ids=[],
+    )
+    plain_query, plain_params = plain.build()
+    empty_query, empty_params = empty.build()
+
+    assert empty_query == plain_query
+    assert empty_params == plain_params
+    assert "excluded_session_ids" not in plain_params
+    assert "NOT IN" not in plain_query
+
+
+@pytest.mark.parametrize("metric_id", sorted(EXPECTED_PROJECTION))
+def test_deleted_sessions_are_left_out_of_the_session_source(metric_id):
+    builder = SessionRollupTimeSeriesQueryBuilder(
+        project_id=PROJECT_ID,
+        filters=WINDOW_FILTERS,
+        metric_id=metric_id,
+        excluded_session_ids=[DELETED_A, DELETED_B, DELETED_A, ""],
+    )
+    query, params = builder.build()
+
+    predicate = "WHERE sps.trace_session_id NOT IN %(excluded_session_ids)s"
+    assert query.count(predicate) == 1
+    # Before the per-session GROUP BY, after the sort-key PREWHERE.
+    assert (
+        query.index("PREWHERE sps.project_id")
+        < query.index(predicate)
+        < query.index("GROUP BY session_id")
+    )
+    # Bound, de-duplicated, never inlined by the builder.
+    assert params["excluded_session_ids"] == (DELETED_A, DELETED_B)
+    assert DELETED_A not in query
+
+
+def test_dispatch_sends_the_projects_deleted_sessions_to_the_rollup(monkeypatch):
+    from tracer.services.attachments import session_deletion
+
+    asked = []
+
+    def deleted(project_id):
+        asked.append(project_id)
+        return [DELETED_A]
+
+    monkeypatch.setattr(session_deletion, "recent_deleted_overlay_session_ids", deleted)
+    analytics = _RecordingAnalytics(
+        [{"time_bucket": datetime(2026, 6, 15), "traffic_count": 2}],
+        ["time_bucket", "traffic_count"],
+    )
+
+    session_graph.fetch_session_graph_ch(
+        analytics=analytics,
+        project_id=PROJECT_ID,
+        filters=WINDOW_FILTERS,
+        interval="day",
+        req_data_config={"type": "SYSTEM_METRIC", "id": "traffic"},
+    )
+
+    assert asked == [PROJECT_ID]
+    (call,) = analytics.calls
+    assert "NOT IN %(excluded_session_ids)s" in call["query"]
+    assert call["params"]["excluded_session_ids"] == (DELETED_A,)
+
+
+def test_a_failed_deleted_session_lookup_excludes_nothing(monkeypatch):
+    from tracer.services.attachments import session_deletion
+
+    def refuse(project_id):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(session_deletion, "recent_deleted_overlay_session_ids", refuse)
+    monkeypatch.setattr(session_deletion, "recent_deleted_pg_session_ids", refuse)
+
+    assert session_graph._rollup_excluded_session_ids(PROJECT_ID) == []
+
+
+def test_sessions_deleted_in_postgres_are_left_out_too(monkeypatch):
+    from tracer.services.attachments import session_deletion
+
+    overlay, postgres = [DELETED_A], [DELETED_B, "newer-than-the-limit"]
+    monkeypatch.setattr(session_deletion, "EXCLUDED_SESSIONS_LIMIT", 2)
+    monkeypatch.setattr(
+        session_deletion, "recent_deleted_overlay_session_ids", lambda _id: overlay
+    )
+    monkeypatch.setattr(
+        session_deletion, "recent_deleted_pg_session_ids", lambda _id: postgres
+    )
+
+    # Together they stay within what one statement may bind.
+    excluded = session_graph._rollup_excluded_session_ids(PROJECT_ID)
+    assert excluded == [DELETED_A, DELETED_B]
+    assert overlay == [DELETED_A]
+
+
 def test_dispatch_still_rejects_a_statement_missing_its_metric_column():
     from tracer.services.clickhouse.bounded_graph_reads import BoundedGraphReadError
 

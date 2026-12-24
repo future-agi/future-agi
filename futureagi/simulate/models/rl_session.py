@@ -140,6 +140,10 @@ class RlSession(BaseModel):
     )
     round = models.IntegerField(null=True, blank=True)
     checkpoint = models.CharField(max_length=128, blank=True, default="", db_default="")
+    # The optional weighted reward the trainer asked for when it opened the session: its definition id, "" for none.
+    weighted_reward = models.CharField(
+        max_length=64, blank=True, default="", db_default=""
+    )
 
     @property
     def outcome(self) -> str:

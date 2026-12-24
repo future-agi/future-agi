@@ -74,3 +74,44 @@ describe("ChatRightPanel Scenario tab", () => {
     expect(screen.queryByRole("tab", { name: "Scenario" })).not.toBeInTheDocument();
   });
 });
+
+describe("ChatRightPanel Observe pre-scaled percentage evals", () => {
+  it("preserves <= 1% Observe eval_outputs without multiplying by 100 and counts them as failed", async () => {
+    renderPanel({
+      id: "observe-chat-1",
+      module: "observe",
+      status: "completed",
+      messages: [],
+      scenario_columns: {},
+      eval_outputs: {
+        "cfg-half": {
+          id: "cfg-half",
+          name: "Half percent eval",
+          output: 0.5,
+          output_type: "score",
+        },
+        "cfg-one": {
+          id: "cfg-one",
+          name: "One percent eval",
+          output: 1,
+          output_type: "score",
+        },
+        "cfg-pass": {
+          id: "cfg-pass",
+          name: "Passing eval",
+          output: 85,
+          output_type: "score",
+        },
+      },
+    });
+
+    await userEvent.click(screen.getByRole("tab", { name: /Evals/ }));
+
+    expect(screen.getByText("0.5%")).toBeInTheDocument();
+    expect(screen.getByText("1%")).toBeInTheDocument();
+    expect(screen.getByText("85%")).toBeInTheDocument();
+    expect(screen.queryByText("50%")).toBeNull();
+    expect(screen.queryByText("100%")).toBeNull();
+    expect(screen.getByText(/1\/3 passed/)).toBeInTheDocument();
+  });
+});

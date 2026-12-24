@@ -142,7 +142,12 @@ test('Inspect the refund regression across the Topics, Ask and Reports tabs in I
   });
 
   await test.step('Compare prompt versions, then inspect the full heatmap', async () => {
-    await choose('Split by', /^prompt version$/i);
+    // Split by opens the filter's property picker: None, the suggested
+    // properties, then the catalog by category.
+    await page.getByRole('button', { name: /^Split by: / }).click();
+    const picker = page.getByRole('listbox', { name: 'Split by property' });
+    await picker.getByRole('option', { name: /^prompt version/i }).first().click();
+    await expect(picker).toBeHidden();
     await expect(page.getByText('v2.3', { exact: true }).first()).toBeVisible();
     await expect(page.getByText('v2.4', { exact: true }).first()).toBeVisible();
     await capture('02-prompt-split');

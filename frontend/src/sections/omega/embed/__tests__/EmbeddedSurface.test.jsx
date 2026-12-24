@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import EmbeddedSurface from "../EmbeddedSurface";
 import { FRAME_ALLOW, FRAME_CLASS } from "../frame-attributes";
+import { LOAD_AGAIN } from "../diagnosis";
 import { EMBED_STATUS, NO_KEY_GATE_TIMEOUT_MS } from "../use-embed-session";
 
 const CHILD = "http://127.0.0.1:4191";
@@ -107,6 +108,21 @@ afterEach(() => {
 });
 
 describe("EmbeddedSurface", () => {
+  it("loads its frame once more only once, however often it is told to", async () => {
+    const explainNoHello = vi.fn(async () => LOAD_AGAIN);
+    renderSurface({ helloTimeoutMs: 20, explainNoHello });
+    const first = frameOf();
+    await waitFor(() => expect(gateState()).toBe(EMBED_STATUS.timeout));
+    const second = frameOf();
+    expect(second).not.toBe(first);
+    expect(explainNoHello).toHaveBeenCalledTimes(2);
+    expect(explainNoHello.mock.calls.map(([wait]) => wait.loadedAgain)).toEqual(
+      [false, true],
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(frameOf()).toBe(second);
+  });
+
   it("frames the child without a sandbox, with the fixed attributes and no token in src", () => {
     renderSurface();
     const frame = frameOf();

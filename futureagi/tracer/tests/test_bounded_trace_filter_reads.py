@@ -5161,6 +5161,137 @@ def test_observe_trace_list_uses_v2_builder_when_routing_is_disabled() -> None:
     analytics.execute_ch_query.assert_not_called()
 
 
+@override_settings(CLICKHOUSE_V2={"QUERY_TYPES_DISABLED": "TRACE_LIST"})
+def test_trace_list_strict_total_refused_before_enrichment() -> None:
+    """A numbered page with allow_sampled=false and only a lower-bound total
+    is refused the same way every time. The refusal needs only the bounded
+    page, so no enrichment statement runs, it is logged, and the message does
+    not ask for a retry. Status and code are unchanged."""
+    from structlog.testing import capture_logs
+
+    from tracer.views.trace import (
+        TRACE_LIST_EXACT_TOTAL_UNAVAILABLE_MESSAGE,
+        TraceView,
+    )
+
+    view = TraceView.__new__(TraceView)
+    view._gm = SimpleNamespace(
+        success_response=lambda payload: ("ok", payload),
+        custom_error_response=lambda *args, **kwargs: ("error", args, kwargs),
+    )
+    organization = SimpleNamespace(id="org-a")
+    strict_request = SimpleNamespace(
+        organization=organization,
+        user=SimpleNamespace(organization=organization),
+        query_params={"allow_sampled": "false"},
+    )
+    lenient_request = SimpleNamespace(
+        organization=organization,
+        user=SimpleNamespace(organization=organization),
+    )
+    filters = [
+        _short_time_filter(),
+        _attribute_filter("final_status", "Rejected"),
+    ]
+    one_more_page = BoundedFilterPage(
+        rows=[{"project_id": PROJECT_ID, "trace_id": "trace-a"}],
+        has_more=True,
+        complete=True,
+        status="complete",
+        error_code=None,
+        total_rows_lower_bound=2,
+        elapsed_ms=2.0,
+        query_count=1,
+        rows_returned=2,
+        result_payload_bytes=0,
+        attempts=(),
+    )
+    analytics = mock.MagicMock()
+    analytics.execute_ch_query.side_effect = AssertionError(
+        "a refused strict-total page must not run enrichment"
+    )
+
+    with (
+        mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
+        mock.patch(
+            "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
+        ),
+        mock.patch(
+            "tracer.views.trace._build_annotation_map_from_scores", return_value={}
+        ),
+        mock.patch(
+            "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
+            return_value=one_more_page,
+        ) as bounded_read,
+        capture_logs() as logs,
+    ):
+        eval_config.objects.filter.return_value.select_related.return_value = []
+        refused = view._list_traces_of_session_clickhouse(
+            strict_request,
+            project_id=PROJECT_ID,
+            validated_data={
+                "filters": filters,
+                "page_number": 0,
+                "page_size": 1,
+                "allow_sampled": False,
+            },
+            analytics=analytics,
+            org_project_ids=None,
+            org=organization,
+        )
+
+    assert bounded_read.call_count == 1
+    analytics.execute_ch_query.assert_not_called()
+    assert refused[0] == "error"
+    assert refused[1] == (503, TRACE_LIST_EXACT_TOTAL_UNAVAILABLE_MESSAGE)
+    assert refused[2] == {"code": "service_unavailable"}
+    assert "retry" not in TRACE_LIST_EXACT_TOTAL_UNAVAILABLE_MESSAGE.lower()
+    assert [
+        entry for entry in logs if entry["event"] == "trace_list_strict_total_refused"
+    ] == [
+        {
+            "event": "trace_list_strict_total_refused",
+            "log_level": "warning",
+            "project_id": PROJECT_ID,
+            "page_number": 0,
+        }
+    ]
+
+    # Without the explicit opt-out the same page is served with a lower-bound
+    # total, as before.
+    empty_more_page = replace(one_more_page, rows=[], rows_returned=0)
+    analytics.execute_ch_query.side_effect = None
+    with (
+        mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
+        mock.patch(
+            "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
+        ),
+        mock.patch(
+            "tracer.views.trace._build_annotation_map_from_scores", return_value={}
+        ),
+        mock.patch(
+            "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
+            return_value=empty_more_page,
+        ),
+    ):
+        eval_config.objects.filter.return_value.select_related.return_value = []
+        served_status, served = view._list_traces_of_session_clickhouse(
+            lenient_request,
+            project_id=PROJECT_ID,
+            validated_data={
+                "filters": filters,
+                "page_number": 0,
+                "page_size": 1,
+            },
+            analytics=analytics,
+            org_project_ids=None,
+            org=organization,
+        )
+
+    assert served_status == "ok"
+    assert served["metadata"]["total_rows_is_lower_bound"] is True
+
+
 @override_settings(
     CLICKHOUSE_V2={"QUERY_TYPES_V2_ONLY": "TRACE_LIST"},
 )
@@ -6316,7 +6447,9 @@ def test_eval_task_project_version_enrichments_share_deadline_and_caps() -> None
         )
 
     assert status_name == "ok"
-    assert len(analytics.calls) == 3
+    # 1 page-0 aggregate query + 3 page enrichment queries (content + 2 user lookups),
+    # all sharing the same request deadline and read settings.
+    assert len(analytics.calls) == 4
     assert all(
         0 < call["timeout_ms"] <= TRACE_LIST_ENRICHMENT_TIMEOUT_MS
         for call in analytics.calls
@@ -10809,6 +10942,18 @@ def test_trace_list_is_unavailable_where_a_recording_lookup_fails(
         raise OperationalError("recording lookup timed out")
 
     monkeypatch.setattr(f"simulate.utils.recording_visibility.{lookup}", unavailable)
+
+    content = _trace_list_content
+
+    def url_holding_content(query: str, params: Any = None, **kwargs: Any) -> Any:
+        result = content(query, params, **kwargs)
+        for row in result.data:
+            # A row strict mode leaves as it is needs no verdict and asks no
+            # lookup: this one holds a URL, so its trace is decided.
+            row["output"] = "heard https://recordings.example.test/a.wav"
+        return result
+
+    monkeypatch.setitem(globals(), "_trace_list_content", url_holding_content)
 
     response = _trace_list_page(surface)
 

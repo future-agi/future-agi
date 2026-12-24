@@ -40,13 +40,16 @@ COPY . .
 # sum.golang.org, as the release workflow's binaries job does, so this step
 # needs both. Move it with go.mod (cmd/agentcc
 # TestImageBuildsTheGatewayWithGoModToolchain fails until it matches).
+# Both container binaries read the single /app/catalog.json.gz copy in the image
+# (-tags external_connector_catalog) instead of embedding duplicate copies of
+# dist/catalog.json.gz into each binary.
 RUN CGO_ENABLED=0 GOTOOLCHAIN=go1.26.12 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags="-s -w" -o agentcc-gateway ./cmd/agentcc/
+    go build -tags external_connector_catalog -trimpath -ldflags="-s -w" -o agentcc-gateway ./cmd/agentcc/
 
 # The connectors runtime (hosted REST connectors, :8790 inside the cluster) ships in the same image, built by the same
 # toolchain; the chart runs it as /app/agentcc-connectors with its own --addr.
 RUN CGO_ENABLED=0 GOTOOLCHAIN=go1.26.12 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags="-s -w" -o agentcc-connectors ./cmd/agentcc-connectors/
+    go build -tags external_connector_catalog -trimpath -ldflags="-s -w" -o agentcc-connectors ./cmd/agentcc-connectors/
 
 # HEALTHCHECK probe: scratch has no shell, curl or wget. Standard library
 # only (~0.8 MB gzip); the same source is in fi-collector/Dockerfile.

@@ -75,7 +75,7 @@ export default function TestDetailBreadcrumb({ items, sx, ...other }) {
               <BreadcrumbSeparator component="span">
                 <SvgColor
                   src="/assets/icons/custom/lucide--chevron-right.svg"
-                  sx={{ width: "20px", height: "20px" }}
+                  sx={{ width: "18px", height: "18px" }}
                   color="text.primary"
                 />
               </BreadcrumbSeparator>

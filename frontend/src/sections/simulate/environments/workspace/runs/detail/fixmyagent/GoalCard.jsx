@@ -133,7 +133,7 @@ export default function GoalCard({ goal, onViewCalls }) {
           size="small"
           variant="outlined"
           onClick={() => onViewCalls?.(goal.brokenCallIds)}
-          startIcon={<Iconify icon="solar:eye-linear" width={14} />}
+          startIcon={<Iconify icon="solar:eye-linear" width={13} />}
           sx={{ flexShrink: 0 }}
         >
           View calls
@@ -259,7 +259,7 @@ export function OneOffGroup({ phrase, ways, callIds, onViewCalls }) {
             </Typography>
             <Iconify
               icon="solar:alt-arrow-down-linear"
-              width={14}
+              width={13}
               sx={{
                 color: "text.tertiary",
                 flexShrink: 0,

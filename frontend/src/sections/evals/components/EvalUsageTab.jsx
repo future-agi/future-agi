@@ -410,7 +410,7 @@ const EvalUsageTab = ({
             <Button
               size="small"
               variant="outlined"
-              startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+              startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
               disabled={isRefreshing}
               onClick={handleRefresh}
             >
@@ -560,7 +560,7 @@ const EvalUsageTab = ({
                 >
                   <SvgColor
                     src="/assets/icons/action_buttons/ic_column.svg"
-                    sx={{ width: 16, height: 16, color: "text.primary" }}
+                    sx={{ width: 14, height: 14, color: "text.primary" }}
                   />
                 </IconButton>
               </CustomTooltip>
@@ -676,7 +676,7 @@ const EvalUsageTab = ({
                       setDetailIndex((i) => Math.max(0, (i ?? 0) - 1))
                     }
                   >
-                    <Iconify icon="solar:arrow-up-linear" width={16} />
+                    <Iconify icon="solar:arrow-up-linear" width={14} />
                   </IconButton>
                 </span>
               </Tooltip>
@@ -691,7 +691,7 @@ const EvalUsageTab = ({
                       )
                     }
                   >
-                    <Iconify icon="solar:arrow-down-linear" width={16} />
+                    <Iconify icon="solar:arrow-down-linear" width={14} />
                   </IconButton>
                 </span>
               </Tooltip>
@@ -710,7 +710,7 @@ const EvalUsageTab = ({
                     px: 0.5,
                     py: 0.125,
                     borderRadius: "4px",
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontFamily: "monospace",
                     border: "1px solid",
                     borderColor: "divider",
@@ -725,7 +725,7 @@ const EvalUsageTab = ({
                     px: 0.5,
                     py: 0.125,
                     borderRadius: "4px",
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontFamily: "monospace",
                     border: "1px solid",
                     borderColor: "divider",
@@ -742,7 +742,7 @@ const EvalUsageTab = ({
                 <Typography
                   variant="caption"
                   color="text.disabled"
-                  sx={{ fontFamily: "monospace", fontSize: "12px" }}
+                  sx={{ fontFamily: "monospace", fontSize: "11px" }}
                 >
                   {detailRow.id?.slice(0, 12)}
                 </Typography>
@@ -752,7 +752,7 @@ const EvalUsageTab = ({
                 aria-label="Close log"
                 onClick={() => setDetailIndex(null)}
               >
-                <Iconify icon="solar:close-linear" width={16} />
+                <Iconify icon="solar:close-linear" width={14} />
               </IconButton>
             </Box>
           </Box>
@@ -832,7 +832,7 @@ const DetailPanelContent = ({
               px: 1.5,
               py: 0.375,
               borderRadius: "6px",
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: viewMode === m ? 600 : 400,
               color: viewMode === m ? "text.primary" : "text.secondary",
               backgroundColor:
@@ -879,7 +879,7 @@ const DetailPanelContent = ({
               options={{
                 readOnly: true,
                 minimap: { enabled: false },
-                fontSize: 12,
+                fontSize: 11,
                 fontFamily: "'Fira Code', Menlo, monospace",
                 lineNumbers: "on",
                 scrollBeyondLastLine: false,
@@ -1034,7 +1034,7 @@ const DetailPanelContent = ({
                   <Typography
                     variant="body2"
                     sx={{
-                      fontSize: "12px",
+                      fontSize: "11px",
                       color: "text.secondary",
                       lineHeight: 1.6,
                       whiteSpace: "pre-wrap",
@@ -1106,7 +1106,7 @@ const DetailPanelContent = ({
                               ? "solar:like-bold"
                               : "solar:dislike-bold"
                           }
-                          width={16}
+                          width={14}
                           sx={{
                             color:
                               row.feedback.value === "passed"
@@ -1142,7 +1142,7 @@ const DetailPanelContent = ({
                           <Typography
                             variant="caption"
                             color="text.disabled"
-                            sx={{ fontSize: "12px" }}
+                            sx={{ fontSize: "11px" }}
                           >
                             {row.feedback.user}
                           </Typography>
@@ -1154,7 +1154,7 @@ const DetailPanelContent = ({
                         >
                           <Iconify
                             icon="solar:pen-linear"
-                            width={14}
+                            width={13}
                             sx={{ color: "text.secondary" }}
                           />
                         </IconButton>
@@ -1164,7 +1164,7 @@ const DetailPanelContent = ({
                       <Typography
                         variant="body2"
                         sx={{
-                          fontSize: "12px",
+                          fontSize: "11px",
                           color: "text.secondary",
                           lineHeight: 1.5,
                         }}
@@ -1203,7 +1203,7 @@ const DetailPanelContent = ({
                         ? "solar:pen-linear"
                         : "solar:chat-round-line-linear"
                     }
-                    width={14}
+                    width={13}
                     sx={{ color: "primary.main" }}
                   />
                   {row.feedback ? "Edit Feedback" : "Add Feedback"}
@@ -1306,7 +1306,7 @@ const CompositeChildrenSection = ({ row }) => {
                   <Typography
                     variant="body2"
                     fontWeight={600}
-                    sx={{ fontSize: "12px" }}
+                    sx={{ fontSize: "11px" }}
                     noWrap
                   >
                     {child.child_name}
@@ -1328,7 +1328,7 @@ const CompositeChildrenSection = ({ row }) => {
                     variant="body2"
                     color="text.secondary"
                     sx={{
-                      fontSize: "12px",
+                      fontSize: "11px",
                       lineHeight: 1.4,
                       mb: 0.75,
                       display: "-webkit-box",
@@ -1351,7 +1351,7 @@ const CompositeChildrenSection = ({ row }) => {
                   <Typography
                     variant="caption"
                     color="text.disabled"
-                    sx={{ fontSize: "12px" }}
+                    sx={{ fontSize: "11px" }}
                   >
                     weight: {child.weight ?? 1}
                     {!isFailed && ` · score: ${scoreDisplay}`}
@@ -1368,7 +1368,7 @@ const CompositeChildrenSection = ({ row }) => {
                     >
                       <Iconify
                         icon="solar:arrow-right-up-linear"
-                        width={14}
+                        width={13}
                         sx={{ color: "primary.main" }}
                       />
                     </IconButton>
@@ -1432,7 +1432,7 @@ const DetailRow = ({ label, value, color, chip, chipColor, mono }) => (
         <Typography
           variant="body2"
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             color: color || "text.primary",
             fontFamily: mono ? "monospace" : "inherit",
             wordBreak: "break-word",

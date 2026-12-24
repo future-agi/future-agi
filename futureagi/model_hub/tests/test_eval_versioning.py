@@ -805,6 +805,17 @@ class TestVersionsCreateCapturesLiveState:
         v1 = EvalTemplateVersion.objects.get(eval_template_id=template_id)
         assert v1.config_snapshot.get("few_shot_examples") == examples
 
+    def test_agent_v1_persists_provided_few_shot_examples(self, auth_client):
+        examples = [{"input": "x", "output": "y", "score": "Passed"}]
+        response = auth_client.post(
+            _CREATE_V2_URL,
+            _published_payload("agent", few_shot_examples=examples),
+            format="json",
+        )
+        template_id = response.data["result"]["id"]
+        v1 = EvalTemplateVersion.objects.get(eval_template_id=template_id)
+        assert v1.config_snapshot.get("few_shot_examples") == examples
+
     def test_update_model_change_mirrors_to_config(self, auth_client):
         """When /update/ changes the model, both the template column AND
         config["model"] must be updated. Otherwise V1.config_snapshot.model

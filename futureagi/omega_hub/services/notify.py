@@ -134,12 +134,35 @@ def moderation(
     )
 
 
+def unsuspended(
+    publisher, *, restored: list[str], removed: list[str], gone: list[str], days: int
+) -> None:
+    """The suspension ended: which entries are back, which are still removed, and which stay so
+    because their files may be deleted, as they may be `days` days after a removal."""
+    _send(
+        "unsuspended",
+        publisher_emails(publisher),
+        {
+            "handle": publisher.handle,
+            "restored": restored,
+            "removed": removed,
+            "gone": gone,
+            "days": days,
+        },
+    )
+
+
 def report_resolved(report, action_taken: bool) -> None:
     _send(
         "report_resolved",
         [report.reporter.email],
         {"action_taken": action_taken, "ref": report.entry.ref},
     )
+
+
+def report_asked(report) -> None:
+    """The reporter learns that the publisher was asked; the outcome is a later email."""
+    _send("report_asked", [report.reporter.email], {"ref": report.entry.ref})
 
 
 def rules_changed(publisher, summary: str, version: int) -> None:
@@ -155,7 +178,18 @@ def ops_recipients() -> list[str]:
     return sorted({*maintainer_emails(), *conf.ops_alert_emails()})
 
 
+def waiting(lines: list[str]) -> bool:
+    """What waits for a maintainer (services/waiting.py). False when nobody can be told."""
+    recipients = ops_recipients()
+    _send("waiting", recipients, {"lines": lines})
+    return bool(recipients)
+
+
 UNROUTED_LOG_COOLDOWN_SECONDS = 3600
+
+
+def alert_subject(alert_id: str) -> str:
+    return f"Omega Hub alert: {alert_id}"
 
 
 def ops_alert(alert: dict) -> bool:
@@ -175,7 +209,7 @@ def ops_alert(alert: dict) -> bool:
                 reason="no active hub_maintainer and no OMEGA_HUB_OPS_ALERT_EMAILS",
             )
         return False
-    subject = f"Omega Hub alert: {alert.get('id', 'operations')}"
+    subject = alert_subject(alert.get("id", "operations"))
     body = f"{alert.get('message', 'Hub operations alert')}\n\n{alert}"
     return (
         outbox.enqueue(

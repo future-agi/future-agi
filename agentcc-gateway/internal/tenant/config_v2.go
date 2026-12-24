@@ -249,6 +249,18 @@ func (c *OrgConfig) DataPolicy() DataPolicyConfig {
 	return d
 }
 
+// RestrictsProviders reports whether the org sets a rule on the providers its
+// calls may use: a provider lock that is on, or a data policy that asks for
+// anything.
+func (c *OrgConfig) RestrictsProviders() bool {
+	r := c.routing()
+	if r.ProviderLock != nil && r.ProviderLock.Enabled {
+		return true
+	}
+	dp := r.DataPolicy
+	return dp != nil && (dp.ZDR || dp.DataCollection == "deny" || len(dp.AllowedRegions) > 0 || len(dp.BlockPreviewInEnvs) > 0)
+}
+
 // AffinitySettings is routing.auto.affinity with defaults applied.
 type AffinitySettings struct {
 	Enabled    bool

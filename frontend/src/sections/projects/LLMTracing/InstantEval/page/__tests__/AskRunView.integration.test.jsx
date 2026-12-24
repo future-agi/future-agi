@@ -31,6 +31,14 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   useFeatureDenied: () => false,
 }));
 vi.mock("../../results/KeepAnswering", () => ({ default: () => null }));
+// Jev's key, which Run again (and Retry) need: saved, unless a test says
+// otherwise.
+const jev = vi.hoisted(() => ({
+  state: { available: true, isLoading: false, reason: null },
+}));
+vi.mock("../../useJevAvailability", () => ({
+  useJevAvailability: () => jev.state,
+}));
 // The Topics flag and settings Track as topic reads: off unless a test
 // turns them on, as on a deployment without Topics.
 const topics = vi.hoisted(() => ({ tab: false, mode: "live", reads: [] }));
@@ -53,7 +61,7 @@ vi.mock(
             unit_label: { one: "session", many: "sessions" },
             lenses: [
               { id: "want", name: "What users want", enabled: true },
-              { id: "short", name: "Where it falls short", enabled: true },
+              { id: "short", name: "Where AI falls short", enabled: true },
             ],
           }
         : undefined,
@@ -384,6 +392,33 @@ describe("the run's recovery and confidence headline", () => {
     await waitFor(() => expect(http.get).toHaveBeenCalled());
   });
 
+  // As the composer's Ask: without Jev's key it can't start, so it says why
+  // instead of failing after the press.
+  it("disables Retry and says why without a Jev key", async () => {
+    jev.state = {
+      available: false,
+      isLoading: false,
+      reason: "Jev runs on your own TypeSafe key.",
+    };
+    try {
+      http.get.mockResolvedValue(response([], 0));
+      const retry = vi.fn();
+      const run = runOf({ status: "failed", answered: 0, failed: 53 });
+      run.summary.counts = { [CONFIG]: { __error__: 53 } };
+      renderRun(run, { onRunAgain: retry });
+      const button = screen.getByRole("button", { name: "Retry" });
+      expect(button).toBeDisabled();
+      fireEvent.click(button);
+      expect(retry).not.toHaveBeenCalled();
+      fireEvent.mouseOver(screen.getByLabelText("Why it can't run again"));
+      expect(
+        await screen.findByText("Jev runs on your own TypeSafe key."),
+      ).toBeInTheDocument();
+    } finally {
+      jev.state = { available: true, isLoading: false, reason: null };
+    }
+  });
+
   it("keeps answers saved to one question when another question failed", async () => {
     http.get.mockResolvedValue(response([], 0));
     const run = runOf({
@@ -500,6 +535,24 @@ describe("a run inside the Insights hub", () => {
     );
     expect(back).toHaveAttribute("title", "Back to a new question");
     expect(screen.queryByRole("link", { name: "Sessions" })).toBeNull();
+    await waitFor(() => expect(http.get).toHaveBeenCalled());
+  });
+
+  it("leads back to its topic when it was scoped to one and kept no origin", async () => {
+    http.get.mockResolvedValue(response([], 0));
+    const run = sampled();
+    run.summary = {
+      ...run.summary,
+      scope: { topic: { lens: "want", topic_id: "t1", name: "Refund status" } },
+    };
+    renderRun(run, {}, { hub: true });
+    const back = screen.getByTitle("Back to Refund status");
+    expect(back).toHaveAttribute(
+      "href",
+      "/dashboard/insights/project-1/topics/want/t1",
+    );
+    expect(back).toHaveTextContent("Refund status");
+    expect(screen.queryByTitle("Back to a new question")).toBeNull();
     await waitFor(() => expect(http.get).toHaveBeenCalled());
   });
 
@@ -1015,7 +1068,7 @@ describe("Track as topic on a run in the hub", () => {
     });
     await expectTip(
       item,
-      "Adds the “No” sessions (the problem answer) as “No: Was the issue resolved” in Where it falls short.",
+      "Adds the “No” sessions (the problem answer) as “No: Was the issue resolved” in Where AI falls short.",
     );
     expect(topics.reads).toContain("project-1");
     await waitFor(() => expect(http.get).toHaveBeenCalled());
@@ -1042,7 +1095,7 @@ describe("Track as topic on a run in the hub", () => {
     });
     await expectTip(
       item,
-      "Adds the “No” sessions (the problem answer) as “Refund status: answered No” in Where it falls short.",
+      "Adds the “No” sessions (the problem answer) as “Refund status: answered No” in Where AI falls short.",
     );
     await waitFor(() => expect(http.get).toHaveBeenCalled());
   });

@@ -131,12 +131,13 @@ export default function QueryResults({
     setPage(0);
   }, [result]);
   useEffect(() => {
+    if (!rows.length) return;
     onChartChange?.(
       mode === "bar" && xName && yName
         ? { type: "bar", x: xName, y: yName }
         : { type: "table" },
     );
-  }, [mode, xName, yName, onChartChange]);
+  }, [mode, xName, yName, rows.length, onChartChange]);
   if (!result?.columns && (presentation || !showEditorGuidance))
     return (
       <Box sx={{ px: 1, py: 2 }}>
@@ -196,7 +197,7 @@ export default function QueryResults({
           <Tab
             value="table"
             label="Table"
-            icon={<Iconify icon="solar:server-square-linear" width={16} />}
+            icon={<Iconify icon="solar:server-square-linear" width={14} />}
             iconPosition="start"
             sx={RESULT_TAB_SX}
           />
@@ -204,7 +205,7 @@ export default function QueryResults({
             value="bar"
             label="Chart"
             disabled={!numeric.length}
-            icon={<Iconify icon="solar:chart-2-linear" width={16} />}
+            icon={<Iconify icon="solar:chart-2-linear" width={14} />}
             iconPosition="start"
             sx={RESULT_TAB_SX}
           />
@@ -311,11 +312,11 @@ export default function QueryResults({
                 />
                 <XAxis
                   dataKey="category"
-                  tick={{ fill: ink, fontSize: 11 }}
+                  tick={{ fill: ink, fontSize: 10 }}
                   tickLine={false}
                 />
                 <YAxis
-                  tick={{ fill: ink, fontSize: 11 }}
+                  tick={{ fill: ink, fontSize: 10 }}
                   tickLine={false}
                   axisLine={false}
                 />

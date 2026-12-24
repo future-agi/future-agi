@@ -7,6 +7,7 @@ that use prompts as the agent source instead of SDK-based agent definitions.
 
 import structlog
 from django.db import transaction
+from django.db.models import Max
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from drf_yasg.utils import swagger_auto_schema
@@ -45,6 +46,7 @@ from simulate.services.test_executor import TestExecutor
 from simulate.utils.scenario_completeness import check_scenarios_incomplete
 from simulate.views.run_test import (
     _bounded_run_test_list_read,
+    _default_workspace_id,
     _run_test_read_queryset,
     _run_test_response_data,
 )
@@ -117,19 +119,26 @@ class PromptSimulationListCreateView(APIView):
             page = query_data["page"]
 
             # Filter run tests by prompt_template and source_type='prompt'
-            run_tests = _run_test_read_queryset(
-                limit_to_readable_workspace(
-                    RunTest.objects.filter(
-                        run_test_workspace_filter(request),
-                        prompt_template=prompt_template,
-                        source_type="prompt",
+            run_tests = (
+                _run_test_read_queryset(
+                    limit_to_readable_workspace(
+                        RunTest.objects.filter(
+                            run_test_workspace_filter(request),
+                            prompt_template=prompt_template,
+                            source_type="prompt",
+                            organization=user_organization,
+                            deleted=False,
+                        ),
+                        request,
                         organization=user_organization,
-                        deleted=False,
                     ),
-                    request,
-                    organization=user_organization,
+                    default_workspace_id=_default_workspace_id(
+                        request, user_organization
+                    ),
                 )
-            ).order_by("-created_at")
+                .annotate(last_run_at=Max("executions__created_at"))
+                .order_by("-created_at")
+            )
 
             # Filter by version if specified
             if version_id:
@@ -344,6 +353,7 @@ class PromptSimulationListCreateView(APIView):
                                     ),
                                     model=eval_config_data.get("model", None),
                                     eval_group=eval_group,
+                                    kb_id_id=eval_config_data.get("kb_id") or None,
                                 )
                             except EvalTemplate.DoesNotExist:
                                 continue
@@ -419,7 +429,10 @@ class PromptSimulationDetailView(APIView):
                         ),
                         request,
                         organization=user_organization,
-                    )
+                    ),
+                    default_workspace_id=_default_workspace_id(
+                        request, user_organization
+                    ),
                 ),
                 id=run_test_id,
             )
@@ -712,6 +725,9 @@ class ExecutePromptSimulationView(APIView):
                         "status": result["status"],
                         "total_scenarios": result["total_scenarios"],
                         "total_calls": result["total_calls"],
+                        "skipped_dataset_row_count": result.get(
+                            "skipped_dataset_row_count", 0
+                        ),
                         "scenario_ids": final_scenario_ids,
                     }
                 )

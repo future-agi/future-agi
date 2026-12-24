@@ -7,10 +7,16 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ShellTestProviders } from "./test-providers";
-import OmegaNotEnabledPage from "../OmegaNotEnabledPage";
+import { resetGatewayProbe, settleGatewayProbe } from "../gatewayProbe";
+import OmegaNotEnabledPage, {
+  OMEGA_NO_ANSWER_AFTER_MS,
+  OMEGA_NO_ANSWER_LINE,
+  OMEGA_NO_ANSWER_TITLE,
+} from "../OmegaNotEnabledPage";
 
 // The admin steps show to workspace owners and admins only (roles test).
 vi.mock("src/auth/hooks", () => ({
@@ -173,5 +179,58 @@ describe("console off page", () => {
     expect(admission).toHaveTextContent(
       'Then admit your organization to each product. In the API container, staff holding omega_rollout.operate_rollout runs python manage.py omega_rollout allow sandboxes --org <organization id> --cohort staff --actor <their email> --reason "...". Until then, Sandboxes says the organization isn\'t admitted.',
     );
+  });
+});
+
+describe("the same page while the gateway does not answer", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    resetGatewayProbe();
+    vi.unstubAllGlobals();
+  });
+
+  it("says so with Try again, and nothing about turning it on", async () => {
+    vi.useFakeTimers();
+    let settle;
+    const fetchMock = vi
+      .fn(
+        () =>
+          new Promise((_resolve, reject) => {
+            settle = () => reject(new TypeError("Failed to fetch"));
+          }),
+      )
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", fetchMock);
+    await settleGatewayProbe();
+    const { container } = render(
+      <ShellTestProviders>
+        <MemoryRouter>
+          <OmegaNotEnabledPage />
+        </MemoryRouter>
+      </ShellTestProviders>,
+    );
+    expect(screen.queryByText(OMEGA_NO_ANSWER_TITLE)).not.toBeInTheDocument();
+    // The question asked again after one second is lost as well.
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    settle();
+    await act(() =>
+      vi.advanceTimersByTimeAsync(OMEGA_NO_ANSWER_AFTER_MS - 2500),
+    );
+    expect(screen.queryByText(OMEGA_NO_ANSWER_TITLE)).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(1500));
+    expect(screen.getByText(OMEGA_NO_ANSWER_TITLE)).toBeInTheDocument();
+    expect(screen.getByText(OMEGA_NO_ANSWER_LINE)).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/turned on|administrator/i);
+
+    settle();
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    const asked = fetchMock.mock.calls.length;
+    const button = screen.getByRole("button", { name: "Try again" });
+    fireEvent.click(button);
+    expect(fetchMock).toHaveBeenCalledTimes(asked + 1);
+    expect(button).toBeDisabled();
+    settle();
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(button).toBeEnabled();
   });
 });

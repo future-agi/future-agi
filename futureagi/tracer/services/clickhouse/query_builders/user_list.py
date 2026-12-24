@@ -22,9 +22,11 @@ from tracer.services.clickhouse.query_builders.trace_usage import (
 )
 from tracer.services.clickhouse.v2.id_remap_sql import (
     bounded_survivor_map_subquery,
+    empty_survivor_map_subquery,
     literal_survivor_map_subquery,
     resolved_id_expr,
     seeded_survivor_map_subquery,
+    single_seed_survivor_map_subquery,
     survivor_map_subquery,
 )
 from tracer.services.users_walk_witness import canonical_picked_text_values
@@ -199,6 +201,25 @@ _SEEDED_PAGE_READ_SETTINGS = (
 # manager in ``_USER_LIST_READ_SETTINGS``, and instant eval (which reads this
 # statement wrapped in ``FROM (...)``) in ``instant_eval_users._READ_SETTINGS``.
 _SEEDED_REMAP_READ_SETTINGS = "SETTINGS optimize_move_to_prewhere_if_final = 0"
+# The seeded page's survivor map, resolved once before the page. ClickHouse
+# inlines a CTE at every reference: the page names ``eu_survivor_map`` three
+# times and the seeded map names its seed twice, so a page that carries the
+# seeded map scans the seed's spans arm six or more times. A caller that reads
+# ``build_seeded_remap_pairs_query`` first binds the map's non-identity pairs
+# and the page carries them as a literal map, never reading the seed or the
+# remap table. Above this many pairs the page keeps the seeded map: the pairs
+# are inlined into the statement text, twice 40 bytes each.
+SEEDED_REMAP_PAIR_CAP = 10_000
+# The page's replay window when nothing seeds it: every immutable hour the
+# exact window intersects.
+_WINDOW_HOUR_REPLAY_FILTER = """
+          AND toStartOfHour(start_time) >= toStartOfHour(
+              fromUnixTimestamp64Micro(%(user_window_start_us)s, 'UTC')
+          )
+          AND toStartOfHour(start_time) < fromUnixTimestamp64Micro(
+              %(user_window_end_us)s, 'UTC'
+          )
+        """
 
 
 def _touched_survivor_map_subquery(
@@ -494,6 +515,17 @@ class UserListQueryBuilder(BaseQueryBuilder):
         # decides it); every slice, instant and probe statement reads it and
         # none recomputes it.
         self.walk_witness: MatchingActivityWitness | None = None
+        # Survivor-map pairs a caller resolved with
+        # ``build_seeded_remap_pairs_query``, keyed by that exact statement and
+        # its parameters: a page uses them only for the very seed they were
+        # resolved for, and renders the seeded map otherwise.
+        self._seeded_remap_pairs: dict[
+            tuple[str, str], tuple[tuple[str, str], ...]
+        ] = {}
+        # The candidate page's window, read once per filter set: a missing
+        # bound defaults to the clock, and the survivor-map statement must
+        # seed exactly the window the page then replays.
+        self._candidate_window_cache: tuple[str, tuple[Any, Any]] | None = None
 
     def _finite_end_user_map(
         self,
@@ -612,9 +644,31 @@ class UserListQueryBuilder(BaseQueryBuilder):
             window_start, window_end = self.parse_time_range(self.filters)
         if window_start is None or window_end is None or window_start >= window_end:
             raise ValueError("dimension candidate window is invalid")
+        builder = self._dimension_candidate_builder(
+            limit=limit, window_start=window_start, window_end=window_end
+        )
+        builder._seeded_remap_pairs.update(self._seeded_remap_pairs)
+        witness, witness_params = self._positive_scalar_user_witness()
+        label_witness, label_params = self._positive_user_id_witness()
+        return builder.build_candidate_page_query(
+            cursor_mode=True,
+            cursor_before=(before_first_seen, str(before_end_user_id))
+            if before_end_user_id is not None
+            else None,
+            scalar_witness=witness,
+            scalar_witness_params=witness_params,
+            label_witness=label_witness,
+            label_witness_params=label_params,
+        )
+
+    def _dimension_candidate_builder(
+        self, *, limit: int, window_start: Any, window_end: Any
+    ) -> "UserListQueryBuilder":
+        """The builder of the page ``build_dimension_candidate_query`` reads."""
+
         # Keep filter semantics in the manager. Only a compiler-proven necessary
         # witness may narrow acquisition, never the public activity aggregation.
-        builder = UserListQueryBuilder(
+        return UserListQueryBuilder(
             organization_id=self.organization_id,
             project_id=self.project_id,
             project_ids=self.project_ids,
@@ -636,18 +690,46 @@ class UserListQueryBuilder(BaseQueryBuilder):
                 }
             ],
         )
-        witness, witness_params = self._positive_scalar_user_witness()
-        label_witness, label_params = self._positive_user_id_witness()
-        return builder.build_candidate_page_query(
-            cursor_mode=True,
-            cursor_before=(before_first_seen, str(before_end_user_id))
-            if before_end_user_id is not None
-            else None,
-            scalar_witness=witness,
-            scalar_witness_params=witness_params,
-            label_witness=label_witness,
-            label_witness_params=label_params,
+
+    def build_dimension_seeded_remap_pairs_query(
+        self, *, window_start: Any, window_end: Any
+    ) -> tuple[str, dict[str, Any]]:
+        """``build_seeded_remap_pairs_query`` of a dimension candidate page.
+
+        ``("", {})`` when that page does not seed its survivor map (a scalar
+        witness acquires it) or its window is refused; the page then renders
+        exactly as before. The limit and cursor of the page are not part of
+        its seed.
+        """
+
+        if window_start is None or window_end is None or window_start >= window_end:
+            return "", {}
+        if self._positive_scalar_user_witness()[0]:
+            return "", {}
+        return self._dimension_candidate_builder(
+            limit=1, window_start=window_start, window_end=window_end
+        ).build_seeded_remap_pairs_query()
+
+    def bind_dimension_seeded_remap_pairs(
+        self,
+        rows: Iterable[Mapping[str, Any]],
+        *,
+        window_start: Any,
+        window_end: Any,
+    ) -> bool:
+        """``bind_seeded_remap_pairs`` for a dimension candidate page's seed."""
+
+        if window_start is None or window_end is None or window_start >= window_end:
+            return False
+        if self._positive_scalar_user_witness()[0]:
+            return False
+        page = self._dimension_candidate_builder(
+            limit=1, window_start=window_start, window_end=window_end
         )
+        if not page.bind_seeded_remap_pairs(rows):
+            return False
+        self._seeded_remap_pairs.update(page._seeded_remap_pairs)
+        return True
 
     def _positive_user_id_witness(self) -> tuple[str, dict[str, Any]]:
         """Narrow canonical labels without changing the manager's final match."""
@@ -1343,6 +1425,134 @@ class UserListQueryBuilder(BaseQueryBuilder):
         )
         """.strip()
 
+    def _eu_remap_seed_cte(self, replay_identity_filter: str) -> str:
+        """The ``eu_remap_seed`` CTE of a page that seeds its survivor map.
+
+        The seed of the seeded survivor map: every id the map is probed with.
+        The end_users arm reads every version of the scoped curated rows (a
+        superset of what filtered_end_users_raw keeps after FINAL). The spans
+        arm repeats latest_candidate_spans' PREWHERE, the same
+        replay_identity_filter string, so it reads every user any replayed
+        span version carries. A larger seed stays exact. The output alias is
+        not end_user_id, so the null filter reads the column.
+        """
+
+        empty_scope_seed_filter = "AND 0 = 1" if self.empty_scope else ""
+        return f"""
+        eu_remap_seed AS (
+            SELECT eu.end_user_id AS seed_end_user_id
+            FROM end_users AS eu
+            WHERE eu.organization_id = toUUID(%(org_id)s)
+              AND {self._project_predicate("eu")}
+              {empty_scope_seed_filter}
+            UNION ALL
+            SELECT assumeNotNull(end_user_id) AS seed_end_user_id
+            FROM spans
+            PREWHERE {self._project_predicate("spans")}
+              AND toDate(start_time) BETWEEN toDate(%(start_date)s) AND toDate(%(end_date)s)
+              {replay_identity_filter}
+              AND isNotNull(end_user_id)
+              {empty_scope_seed_filter}
+        ),"""
+
+    def _seeded_remap_request(self) -> tuple[str, dict[str, Any]] | None:
+        """The statement resolving the seeded page's survivor map, or None.
+
+        It renders the page's own ``eu_remap_seed`` (same text, same
+        parameter values) and reads it once
+        (``single_seed_survivor_map_subquery``). It returns only the pairs
+        whose survivor is another id: a probe that misses the map keeps its
+        own id (``resolved_id_expr``), which is what an identity pair gives.
+        """
+
+        if self.candidate_end_user_ids:
+            return None
+        start_date, end_date = self._candidate_window()
+        params: dict[str, Any] = {
+            name: self.params[name]
+            for name in ("project_id", "project_ids")
+            if name in self.params
+        }
+        params.update(
+            {
+                "org_id": self.organization_id,
+                "start_date": start_date,
+                "end_date": end_date,
+                "user_window_start_us": _unix_microseconds(start_date),
+                "user_window_end_us": _unix_microseconds(end_date),
+            }
+        )
+        seed_cte = self._eu_remap_seed_cte(_WINDOW_HOUR_REPLAY_FILTER)
+        pair_map = single_seed_survivor_map_subquery(
+            "end_user_id_remap",
+            seed_cte="eu_remap_seed",
+            seed_column="seed_end_user_id",
+        )
+        sql = f"""
+        WITH{seed_cte.rstrip(",")}
+        SELECT any_id, survivor_id
+        FROM ({pair_map})
+        WHERE survivor_id != any_id
+        LIMIT {SEEDED_REMAP_PAIR_CAP + 1}
+        {_SEEDED_REMAP_READ_SETTINGS}
+        """
+        return sql, params
+
+    def _candidate_window(self) -> tuple[Any, Any]:
+        """``parse_time_range(self.filters)``, read once per filter set."""
+
+        key = repr(self.filters)
+        if self._candidate_window_cache is None or (
+            self._candidate_window_cache[0] != key
+        ):
+            self._candidate_window_cache = (key, self.parse_time_range(self.filters))
+        return self._candidate_window_cache[1]
+
+    @staticmethod
+    def _seeded_remap_key(sql: str, params: Mapping[str, Any]) -> tuple[str, str]:
+        return sql, repr(sorted(params.items()))
+
+    def build_seeded_remap_pairs_query(self) -> tuple[str, dict[str, Any]]:
+        """Resolve the survivor map of this builder's seeded candidate page.
+
+        Read it, then pass its rows to ``bind_seeded_remap_pairs`` before
+        ``build_candidate_page_query``: the page then carries those pairs as a
+        literal map instead of the seed and the seeded map, which ClickHouse
+        would evaluate at each of their references. ``("", {})`` when the page
+        is not seeded this way (a finite candidate page). A page that never
+        gets its pairs bound renders the seeded map exactly as before.
+        """
+
+        request = self._seeded_remap_request()
+        return request if request is not None else ("", {})
+
+    def bind_seeded_remap_pairs(self, rows: Iterable[Mapping[str, Any]]) -> bool:
+        """Bind the rows ``build_seeded_remap_pairs_query`` read; True if bound.
+
+        More than ``SEEDED_REMAP_PAIR_CAP`` pairs (the statement reads one
+        more), or an id with two survivors, binds nothing: the page keeps the
+        seeded map.
+        """
+
+        request = self._seeded_remap_request()
+        if request is None:
+            return False
+        survivors: dict[str, str] = {}
+        read = 0
+        for row in rows:
+            any_id, survivor_id = row.get("any_id"), row.get("survivor_id")
+            if not any_id or not survivor_id:
+                continue
+            read += 1
+            if survivors.setdefault(str(any_id), str(survivor_id)) != str(survivor_id):
+                return False
+        if read > SEEDED_REMAP_PAIR_CAP:
+            return False
+        self._seeded_remap_pairs[self._seeded_remap_key(*request)] = tuple(
+            survivors.items()
+        )
+        return True
+
     def _candidate_page_ctes(
         self,
         *,
@@ -1359,7 +1569,7 @@ class UserListQueryBuilder(BaseQueryBuilder):
         exact window, metrics and order are resolved before public pagination.
         """
 
-        start_date, end_date = self.parse_time_range(self.filters)
+        start_date, end_date = self._candidate_window()
         self.params.update(
             {
                 "org_id": self.organization_id,
@@ -1586,43 +1796,33 @@ class UserListQueryBuilder(BaseQueryBuilder):
           )
         """
             if candidate_span_filter
-            else """
-          AND toStartOfHour(start_time) >= toStartOfHour(
-              fromUnixTimestamp64Micro(%(user_window_start_us)s, 'UTC')
-          )
-          AND toStartOfHour(start_time) < fromUnixTimestamp64Micro(
-              %(user_window_end_us)s, 'UTC'
-          )
-        """
+            else _WINDOW_HOUR_REPLAY_FILTER
         )
-        # The seed of the seeded survivor map: every id the map is probed with.
-        # The end_users arm reads every version of the scoped curated rows (a
-        # superset of what filtered_end_users_raw keeps after FINAL). The spans
-        # arm repeats latest_candidate_spans' PREWHERE, the same
-        # replay_identity_filter string, so it reads every user any replayed
-        # span version carries. A larger seed stays exact. The output alias is
-        # not end_user_id, so the null filter reads the column.
-        empty_scope_seed_filter = "AND 0 = 1" if self.empty_scope else ""
         remap_seed_cte = (
-            f"""
-        eu_remap_seed AS (
-            SELECT eu.end_user_id AS seed_end_user_id
-            FROM end_users AS eu
-            WHERE eu.organization_id = toUUID(%(org_id)s)
-              AND {self._project_predicate("eu")}
-              {empty_scope_seed_filter}
-            UNION ALL
-            SELECT assumeNotNull(end_user_id) AS seed_end_user_id
-            FROM spans
-            PREWHERE {self._project_predicate("spans")}
-              AND toDate(start_time) BETWEEN toDate(%(start_date)s) AND toDate(%(end_date)s)
-              {replay_identity_filter}
-              AND isNotNull(end_user_id)
-              {empty_scope_seed_filter}
-        ),"""
-            if seed_remap
-            else ""
+            self._eu_remap_seed_cte(replay_identity_filter) if seed_remap else ""
         )
+        if seed_remap:
+            # A seeded page carries no other replay filter, so its seed is the
+            # one build_seeded_remap_pairs_query resolved when the caller bound
+            # pairs for it; the page then reads neither the seed nor the remap.
+            request = self._seeded_remap_request()
+            pairs = (
+                self._seeded_remap_pairs.get(self._seeded_remap_key(*request))
+                if request is not None
+                and replay_identity_filter == _WINDOW_HOUR_REPLAY_FILTER
+                else None
+            )
+            if pairs is not None:
+                remap_seed_cte = ""
+                eu_map = empty_survivor_map_subquery()
+                if pairs:
+                    any_ids, survivor_ids = zip(*pairs, strict=True)
+                    eu_map = literal_survivor_map_subquery(
+                        any_ids_param="seeded_remap_any_ids",
+                        survivor_ids_param="seeded_remap_survivor_ids",
+                    )
+                    self.params["seeded_remap_any_ids"] = list(any_ids)
+                    self.params["seeded_remap_survivor_ids"] = list(survivor_ids)
         usage_ctes = f"""
     {identity_acquisition_cte}
     latest_candidate_spans AS (
@@ -2649,10 +2849,12 @@ class UserListQueryBuilder(BaseQueryBuilder):
     def _build_candidate_first(self) -> tuple[str, dict[str, Any]]:
         """Select the user page from rollups, then enrich only page users.
 
-        The raw enrichment replays each candidate physical span identity with
+        The raw enrichment replays each candidate physical span identity (the
+        whole sorting key: a version may move within its hour) with
         ``argMax(_version)`` before accepting it, so a newer tombstone cannot
-        leak into the metrics.  End-user and session ids are resolved through
-        the many-to-one survivor maps before grouping.
+        leak into the metrics, and applies the window to that latest version.
+        End-user and session ids are resolved through the many-to-one survivor
+        maps before grouping.
         """
 
         start_date, end_date = self.parse_time_range(self.filters)
@@ -2909,9 +3111,11 @@ class UserListQueryBuilder(BaseQueryBuilder):
         candidate_span_identities AS (
             SELECT DISTINCT
                 project_id,
+                observation_type,
+                service_name,
+                toStartOfHour(start_time) AS identity_hour,
                 trace_id,
-                id,
-                start_time
+                id
             FROM spans
             PREWHERE {self._project_predicate("spans")}
               AND toDate(start_time) BETWEEN toDate(%(start_date)s) AND toDate(%(end_date)s)
@@ -2924,12 +3128,14 @@ class UserListQueryBuilder(BaseQueryBuilder):
         latest_candidate_spans AS (
             SELECT
                 project_id,
+                observation_type,
+                service_name,
+                toStartOfHour(start_time) AS identity_hour,
                 trace_id,
                 id,
-                start_time,
+                argMax(start_time, _version) AS latest_start_time,
                 argMax(tuple(end_user_id), _version).1 AS latest_end_user_id,
                 argMax(tuple(trace_session_id), _version).1 AS latest_trace_session_id,
-                argMax(observation_type, _version) AS latest_observation_type,
                 argMax(status, _version) AS latest_status,
                 argMax(tuple(end_time), _version).1 AS latest_end_time,
                 argMax(latency_ms, _version) AS latest_latency_ms,
@@ -2937,13 +3143,11 @@ class UserListQueryBuilder(BaseQueryBuilder):
             FROM spans
             PREWHERE {self._project_predicate("spans")}
               AND toDate(start_time) BETWEEN toDate(%(start_date)s) AND toDate(%(end_date)s)
-              AND start_time >= %(start_date)s
-              AND start_time < %(end_date)s
-              AND (project_id, trace_id, id, start_time) IN (
-                  SELECT project_id, trace_id, id, start_time
+              AND (project_id, observation_type, service_name, toStartOfHour(start_time), trace_id, id) IN (
+                  SELECT project_id, observation_type, service_name, identity_hour, trace_id, id
                   FROM candidate_span_identities
-            )
-            GROUP BY project_id, trace_id, id, start_time
+              )
+            GROUP BY project_id, observation_type, service_name, identity_hour, trace_id, id
         ),
         candidate_trace_session_ids AS (
             SELECT DISTINCT latest_trace_session_id AS trace_session_id
@@ -2958,10 +3162,10 @@ class UserListQueryBuilder(BaseQueryBuilder):
                 {resolved_latest_eu} AS end_user_id,
                 {resolved_latest_session} AS trace_session_id,
                 trace_id,
-                start_time,
+                latest_start_time AS start_time,
                 latest_end_time AS end_time,
                 latest_latency_ms AS latency_ms,
-                latest_observation_type AS observation_type,
+                observation_type,
                 latest_status AS status
             FROM latest_candidate_spans
             LEFT JOIN eu_survivor_map AS span_eu_remap
@@ -2969,6 +3173,8 @@ class UserListQueryBuilder(BaseQueryBuilder):
             LEFT JOIN ts_survivor_map AS span_ts_remap
                 ON latest_trace_session_id = span_ts_remap.any_id
             WHERE latest_is_deleted = 0
+              AND latest_start_time >= %(start_date)s
+              AND latest_start_time < %(end_date)s
               AND {resolved_latest_eu} IN (
                   SELECT end_user_id FROM candidate_users
               )

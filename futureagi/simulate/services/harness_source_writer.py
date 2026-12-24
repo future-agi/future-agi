@@ -19,7 +19,7 @@ from simulate.services.hosted_sandbox import (
 )
 from simulate.services.hosted_sandbox.guest_files import (
     SandboxFileTooLargeError,
-    read_archive_bytes,
+    read_archive_to_spool,
 )
 from simulate.services.reading_model_credentials import (
     revoke as revoke_model_token,
@@ -285,19 +285,19 @@ def author_additions(
                     )
                 # The guest writes this archive, so it is streamed and cut off at the limit.
                 try:
-                    body = read_archive_bytes(
+                    with read_archive_to_spool(
                         sandbox,
                         "/work/additions.tgz",
                         limit=ADDITIONS_MAX_BYTES,
                         timeout=300,
-                    )
+                    ) as body:
+                        return archives.read_archive(body)
                 except SandboxFileTooLargeError as error:
                     raise HostedHarnessError(
                         "source_writer_failed",
                         "The ALK scenario writer's additions are larger than the size limit.",
                         status_code=422,
                     ) from error
-                return archives.read_archive(body)
         finally:
             # A provider cleanup outage must preserve both a downloaded result and
             # any original writer exception. The sandbox also has a bounded TTL.

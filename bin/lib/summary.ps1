@@ -19,10 +19,10 @@ function Show-Summary {
   $apiUrl = "$apiUrl".Trim().TrimEnd('/')
   $gatewayPort = Get-EnvValue 'AGENTCC_GATEWAY_PORT'
   if (-not $gatewayPort) { $gatewayPort = 8090 }
-  $uiBind = Get-EnvValue 'FI_UI_BIND'
-  if (-not $uiBind) { $uiBind = '127.0.0.1' }
-  $gatewayBind = Get-EnvValue 'FI_GATEWAY_BIND'
-  if (-not $gatewayBind) { $gatewayBind = '127.0.0.1' }
+  $uiBindRaw = Get-EnvRawValue 'FI_UI_BIND'
+  $uiBind = if ($null -ne $uiBindRaw) { ConvertFrom-EnvRawValue $uiBindRaw } else { '127.0.0.1' }
+  $gatewayBindRaw = Get-EnvRawValue 'FI_GATEWAY_BIND'
+  $gatewayBind = if ($null -ne $gatewayBindRaw) { ConvertFrom-EnvRawValue $gatewayBindRaw } else { '127.0.0.1' }
   $uiUrl = "http://localhost:$FrontendPort"
   $upgradeCmd = 'git pull; .\bin\install.ps1'
   if ($FromSource -or (Get-EnvValue 'FUTURE_AGI_VERSION') -eq 'local') { $upgradeCmd += ' -FromSource' }

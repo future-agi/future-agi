@@ -16,12 +16,16 @@ from typing import Any
 
 import structlog
 
+from agentic_eval.core.llm.llm import LLM
+from agentic_eval.core.utils.model_config import ModelConfigs
 from ee.agenthub.traceerroragent.prompts_v2 import (
     build_judge_user_prompt,
     get_judge_system_prompt,
 )
-from agentic_eval.core.llm.llm import LLM
-from agentic_eval.core.utils.model_config import ModelConfigs
+from tracer.services.analysis_result_completion import (
+    IncompleteAnalysis,
+    RecordingLLM,
+)
 
 # Keep last N tool results in full, compact older ones
 COMPACT_KEEP_RECENT = 6
@@ -291,14 +295,18 @@ class JudgeAgent:
         span_map: dict[str, Any],
         parent_map: dict[str, list[str]],
         chauffeur: Any = None,
+        completion_witness=None,
     ):
         """
         Args:
             span_map: Dict mapping span_id -> span object (loaded in memory).
             parent_map: Dict mapping span_id -> list of child span_ids.
             chauffeur: ChauffeurAgent instance for on-demand content summarization.
+            completion_witness: Optional CompletionWitness enforcing positive
+                model-completion evidence for persisted/background analyses.
         """
         self.span_map = span_map
+        self.completion_witness = completion_witness
         self.parent_map = parent_map
         self.chauffeur = chauffeur
         self.content_threshold = AGENT_COMPASS_SPAN_CONTENT_THRESHOLD
@@ -310,11 +318,16 @@ class JudgeAgent:
         self._investigation_complete = False
 
         config = ModelConfigs.SONNET_4_5_BEDROCK_ARN
-        self.llm = LLM(
+        base_llm = LLM(
             provider=config.provider,
             model_name=config.model_name,
             temperature=0.2,
             max_tokens=16000,
+        )
+        self.llm = (
+            RecordingLLM(base_llm, completion_witness)
+            if completion_witness is not None
+            else base_llm
         )
         self.max_turns = AGENT_COMPASS_JUDGE_MAX_TURNS
 
@@ -371,12 +384,17 @@ class JudgeAgent:
             },
         ]
 
+        witness = getattr(self, "completion_witness", None)
+
         for turn in range(self.max_turns):
             try:
                 response = self.llm._get_completion_with_tools(
                     messages=messages,
                     tools=JUDGE_TOOLS,
                 )
+
+                if witness is not None and witness.failed:
+                    raise IncompleteAnalysis()
 
                 choice = response.choices[0]
 
@@ -394,7 +412,10 @@ class JudgeAgent:
                         tool_name = tool_call.function.name
                         try:
                             tool_args = json.loads(tool_call.function.arguments)
-                        except json.JSONDecodeError:
+                        except json.JSONDecodeError as exc:
+                            if witness is not None:
+                                witness.failed = True
+                                raise IncompleteAnalysis() from exc
                             tool_args = {}
 
                         result = self._execute_tool(tool_name, tool_args)
@@ -412,17 +433,39 @@ class JudgeAgent:
 
                     if self._investigation_complete:
                         logger.info(f"Judge submitted summary after {turn + 1} turns")
-                        break
+                        if witness is None:
+                            break
+                        # Persisted analysis requires a normal terminal response,
+                        # not only a tool_calls finish that submitted a summary.
+                        messages.append(
+                            {
+                                "role": "user",
+                                "content": "Investigation submitted. Finish with a brief final response without further tool calls.",
+                            }
+                        )
                 else:
-                    # No tool calls and didn't stop — shouldn't happen but break to be safe
+                    # No tool calls and didn't stop normally (e.g. length/max_tokens)
                     logger.warning(
                         f"Judge turn {turn + 1}: no tool calls and finish_reason={choice.finish_reason}"
                     )
+                    if witness is not None:
+                        witness.failed = True
+                        raise IncompleteAnalysis()
                     break
 
+            except IncompleteAnalysis:
+                raise
             except Exception as e:
+                if witness is not None:
+                    witness.failed = True
+                    raise IncompleteAnalysis() from e
                 logger.error(f"Judge turn {turn + 1} failed: {str(e)}")
                 break
+
+        # Explicitly reject every fallback before constructing or persisting it.
+        # Foreground/unwitnessed callers retain their historical fallback.
+        if witness is not None:
+            witness.require(fallback=not self.scores or not self.summary)
 
         # Build fallback scores/summary if Judge didn't submit them
         if not self.scores:
@@ -455,6 +498,8 @@ class JudgeAgent:
 
         try:
             return handler(**args)
+        except IncompleteAnalysis:
+            raise
         except Exception as e:
             logger.error(f"Tool {tool_name} failed: {str(e)}")
             return {"error": f"Tool {tool_name} failed: {str(e)}"}
@@ -648,6 +693,19 @@ class JudgeAgent:
 
     def _tool_submit_scores(self, **scores: Any) -> dict:
         """Submit quality scores."""
+        witness = getattr(self, "completion_witness", None)
+        if witness is not None and any(
+            not isinstance(scores.get(key), dict)
+            or scores[key].get("score") is None
+            or "reason" not in scores[key]
+            for key in (
+                "factual_grounding",
+                "privacy_and_safety",
+                "instruction_adherence",
+                "optimal_plan_execution",
+            )
+        ):
+            witness.fallback_used = True
         self.scores = {
             "factual_grounding": scores.get(
                 "factual_grounding", {"score": 3, "reason": ""}
@@ -666,6 +724,17 @@ class JudgeAgent:
 
     def _tool_submit_summary(self, **summary: Any) -> dict:
         """Submit final summary and end investigation."""
+        witness = getattr(self, "completion_witness", None)
+        if witness is not None and any(
+            summary.get(key) is None
+            for key in (
+                "overall_score",
+                "error_count",
+                "insights",
+                "recommended_priority",
+            )
+        ):
+            witness.fallback_used = True
         self.summary = {
             "overall_score": summary.get("overall_score", 3.0),
             "error_count": summary.get("error_count", len(self.errors)),

@@ -9,7 +9,7 @@ import (
 )
 
 // Authored, not run. This dev-compatible HTTP characterization is expected to
-// fail at 1a1f for lowercase/Token and query credentials on middleware-only routes.
+// fail at 1a1f for Token and query credentials on middleware-only routes.
 // It deliberately leaves pipeline, stored, speech and native handler auth alone.
 func TestRuntimeR5MiddlewareAuthHTTP(t *testing.T) {
 	t.Run("legacy", func(t *testing.T) {
@@ -36,14 +36,14 @@ func TestRuntimeR5MiddlewareAuthHTTP(t *testing.T) {
 				t.Run(route.method+route.path+"/"+scheme, func(t *testing.T) {
 					status, body, calls := f.send(t, route.method, route.path, route.body, map[string]string{"Authorization": scheme + " sk-agentcc-r5-a"})
 					want := route.status
-					if scheme != "Bearer" {
-						// Strict KeyAuth requires exact "Bearer " on /v1, /mcp, and /a2a.
+					if !strings.EqualFold(scheme, "Bearer") {
+						// Strict KeyAuth requires the Bearer scheme on /v1, /mcp, and /a2a.
 						want = 401
 					}
 					if status != want || len(calls) != 0 {
 						t.Fatalf("status=%d want=%d calls=%d body=%s", status, want, len(calls), body)
 					}
-					if scheme == "Bearer" {
+					if want == route.status {
 						runtimeR5AssertModelCatalogue(t, route.path, body, true)
 					}
 				})
@@ -62,7 +62,7 @@ func TestRuntimeR5MiddlewareAuthHTTP(t *testing.T) {
 			} {
 				t.Run(route.method+route.path+"/"+tc.name, func(t *testing.T) {
 					status, body, calls := f.send(t, route.method, route.path+tc.query, route.body, tc.headers)
-					// Strict KeyAuth admits only exact Bearer or x-api-key on these routes;
+					// Strict KeyAuth admits only Bearer or x-api-key on these routes;
 					// x-goog-api-key, query keys, and invalid Bearer headers are refused with 401.
 					want := 401
 					if tc.name == "api-header" {
@@ -126,7 +126,7 @@ func TestRuntimeR5SelectedMiddlewareAuthHTTP(t *testing.T) {
 	f := newRuntimeR5Fixture(t, gr, `unused`, nil)
 	for _, scheme := range []string{"Bearer", "bearer", "BEARER", "Token"} {
 		status, body, calls := f.send(t, "POST", "/v1/count_tokens", `{"model":"gpt-5.5","messages":[{"role":"user","content":"hello"}]}`, map[string]string{"Authorization": scheme + " sk-agentcc-r5-a"})
-		if scheme == "Bearer" {
+		if strings.EqualFold(scheme, "Bearer") {
 			if status != 403 || !strings.Contains(string(body), "input_guardrail_unsupported") || len(calls) != 0 {
 				t.Fatalf("valid selected identity not admitted consistently: status=%d body=%s", status, body)
 			}

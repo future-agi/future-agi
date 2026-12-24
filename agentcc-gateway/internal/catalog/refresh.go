@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -331,9 +332,57 @@ func liveSnapshot(src Source, prev *Snapshot, models map[string]*Model, zdr map[
 	for id, m := range models {
 		if pm, ok := prev.Models[id]; ok && len(m.Endpoints) == 0 {
 			m.Endpoints, m.EndpointsFetchedAt, m.EndpointsOrigin = pm.Endpoints, pm.EndpointsFetchedAt, pm.EndpointsOrigin
+			if m.EndpointsOrigin == OriginBundled {
+				m.Endpoints = withModelSteps(m)
+			}
 		}
 	}
 	return next
+}
+
+// withModelSteps is m's bundled endpoints with what the bundled file lacks and
+// m's live listing has: the unknown-price mark, the price steps and the lines
+// beyond text. Most models keep these endpoints for good. The listing's prices
+// are those of its own endpoint, so an endpoint with another base price takes
+// them for the hold only and is charged at its own price.
+func withModelSteps(m *Model) []Endpoint {
+	eps := slices.Clone(m.Endpoints)
+	bundled := map[string][]Endpoint{} // two endpoints can have one ID: they keep their order
+	if all, err := BundledEndpoints(); err == nil {
+		for _, e := range all.ByModel[m.ID] {
+			bundled[e.ID] = append(bundled[e.ID], e)
+		}
+	}
+	for i := range eps {
+		e := &eps[i]
+		if b := bundled[e.ID]; len(b) > 0 { // not what an earlier refresh made of it
+			e.Prices, e.PriceTiers = b[0].Prices, b[0].PriceTiers
+			bundled[e.ID] = b[1:]
+		}
+		e.Prices.UnknownPrice = e.Prices.UnknownPrice || m.Prices.UnknownPrice
+		same := e.Prices.Prompt == m.Prices.Prompt && e.Prices.Completion == m.Prices.Completion
+		if len(e.PriceTiers) == 0 {
+			e.PriceTiers = slices.Clone(m.PriceTiers)
+			for t := range e.PriceTiers {
+				e.PriceTiers[t].UnknownCondition = e.PriceTiers[t].UnknownCondition || !same
+			}
+		}
+		full := e.Prices
+		for line, from := range map[*float64]float64{
+			&full.CacheWrite1h: m.Prices.CacheWrite1h, &full.Audio: m.Prices.Audio, &full.AudioCache: m.Prices.AudioCache,
+			&full.ImageToken: m.Prices.ImageToken, &full.ImageOutput: m.Prices.ImageOutput, &full.AudioOutput: m.Prices.AudioOutput} {
+			if *line == 0 {
+				*line = from
+			}
+		}
+		if same {
+			e.Prices = full
+		} else if full.ImageOutput != e.Prices.ImageOutput || full.AudioOutput != e.Prices.AudioOutput {
+			// The only two of these lines that a hold reads.
+			e.PriceTiers = append(slices.Clone(e.PriceTiers), PriceTier{UnknownCondition: true, Prices: full})
+		}
+	}
+	return eps
 }
 
 // RequestRefresh starts a model-list refresh of providerIDs (every source

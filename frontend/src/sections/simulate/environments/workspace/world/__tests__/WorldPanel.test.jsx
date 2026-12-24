@@ -1,14 +1,20 @@
-import { afterEach, describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { enqueueSnackbar } from "notistack";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "src/utils/test-utils";
+import axios from "src/utils/axios";
+import { render, screen, waitFor, within } from "src/utils/test-utils";
 import { updateHarnessEnvironmentSurfaceSites } from "src/api/simulate-environments/harnessEnvironments";
+import { harnessDetailToEnvironment } from "src/api/simulate-environments/harnessDetail";
+import { overlayDefined } from "src/api/simulate-environments/environment";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import WorldPanel from "../WorldPanel";
 import { WORLD_STRIP_COPY } from "../world.constants";
-import { toolRemovalInstruction } from "../../contract/contractInstructions";
-import { CONTRACT_EDIT_COPY } from "../../contract/contract.constants";
+
+vi.mock("src/utils/axios", async (importOriginal) => ({
+  ...(await importOriginal()),
+  default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
+}));
 
 vi.mock("notistack", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -90,8 +96,32 @@ const renderPanel = (
 
 const tableRow = (name) => screen.getByText(name).closest('[role="button"]');
 
+const DRAFTS = { environment: null, suite: null };
+const HAND_EDITS_URL =
+  "/simulate/api/harness-environments/env-1/drafts/hand-edits/";
+const liveChat = () => ({ send: vi.fn(), live: true, busy: false });
+// Backed, with versioning on: hand edits show once the drafts are read.
+const editableEnv = (extra = {}) => ({
+  ...builtEnv,
+  id: "env-1",
+  versioning: { enabled: true },
+  ...extra,
+});
+const renderEditable = async (env = editableEnv(), chat = liveChat()) => {
+  renderPanel(env, undefined, chat);
+  await waitFor(() => expect(axios.get).toHaveBeenCalled());
+  return chat;
+};
+
 const LOOKUP_CHIP = "Finds an order. · reads this table";
 const REFUND_CHIP = "Refunds a charge. · changes this table";
+
+beforeEach(() => {
+  vi.mocked(axios.get).mockReset();
+  vi.mocked(axios.get).mockImplementation(async () => ({ data: DRAFTS }));
+  vi.mocked(axios.post).mockReset();
+  vi.mocked(axios.post).mockImplementation(async () => ({ data: DRAFTS }));
+});
 
 afterEach(() => {
   vi.mocked(useSimulationAccess).mockReturnValue({
@@ -304,62 +334,166 @@ describe("WorldPanel", () => {
 
   it("offers no Remove without a builder chat", async () => {
     const user = userEvent.setup();
-    renderPanel();
+    renderPanel(editableEnv());
     await user.click(screen.getByRole("button", { name: REFUND_CHIP }));
     expect(
       screen.queryByRole("button", { name: "Remove from the world" }),
     ).toBeNull();
   });
 
-  it("asks the builder to remove a tool once confirmed", async () => {
+  it("offers no Remove or Edit with versioning off", async () => {
     const user = userEvent.setup();
-    const chat = { send: vi.fn(), live: true, busy: false };
-    renderPanel(builtEnv, undefined, chat);
+    renderPanel(builtEnv, undefined, liveChat());
+    await user.click(screen.getByRole("button", { name: REFUND_CHIP }));
+    expect(
+      screen.queryByRole("button", { name: "Remove from the world" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Edit issue_refund" }),
+    ).toBeNull();
+  });
+
+  it("removes a tool by hand from its drawer once confirmed", async () => {
+    const user = userEvent.setup();
+    const chat = await renderEditable();
     await user.click(screen.getByRole("button", { name: REFUND_CHIP }));
     await user.click(
-      screen.getByRole("button", { name: "Remove from the world" }),
+      await screen.findByRole("button", { name: "Remove from the world" }),
     );
     expect(screen.getByText("Remove issue_refund?")).toBeInTheDocument();
-    expect(chat.send).not.toHaveBeenCalled();
+    expect(axios.post).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole("button", { name: "Remove tool" }));
-    expect(chat.send).toHaveBeenCalledTimes(1);
-    expect(chat.send).toHaveBeenCalledWith(
-      toolRemovalInstruction("issue_refund"),
+    expect(axios.post).toHaveBeenCalledWith(HAND_EDITS_URL, {
+      expected_revision: 0,
+      kind: "tool",
+      op: "remove",
+      key: "issue_refund",
+    });
+    await waitFor(() =>
+      expect(screen.queryByText("Remove issue_refund?")).toBeNull(),
     );
-    expect(enqueueSnackbar).toHaveBeenCalledWith(CONTRACT_EDIT_COPY.sent, {
-      variant: "info",
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Added to unsaved changes", {
+      variant: "success",
     });
     expect(screen.queryByText("Refunds a charge.")).toBeNull();
+    expect(chat.send).not.toHaveBeenCalled();
   });
 
   it("removes a hosted agent's tool from its row, with no drawer", async () => {
     const user = userEvent.setup();
-    const chat = { send: vi.fn(), live: true, busy: false };
-    renderPanel({ ...builtEnv, source: { kind: "provider" } }, undefined, chat);
+    await renderEditable(
+      editableEnv({ source: { kind: "provider" }, worldTables: [] }),
+    );
     expect(screen.queryByRole("button", { name: REFUND_CHIP })).toBeNull();
 
     await user.click(
-      screen.getByRole("button", {
+      await screen.findByRole("button", {
         name: "Remove issue_refund from the world",
       }),
     );
-    expect(screen.getByText("Remove issue_refund?")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Remove tool" }));
-    expect(chat.send).toHaveBeenCalledWith(
-      toolRemovalInstruction("issue_refund"),
+    expect(axios.post).toHaveBeenCalledWith(HAND_EDITS_URL, {
+      expected_revision: 0,
+      kind: "tool",
+      op: "remove",
+      key: "issue_refund",
+    });
+  });
+
+  it("keeps the confirm open with the server's words when the tool is in use", async () => {
+    vi.mocked(axios.post).mockRejectedValueOnce({
+      error: "tool_in_use",
+      statusCode: 422,
+      message: "issue_refund is called by the scenario Late refund.",
+      scenario_names: ["Late refund"],
+    });
+    const user = userEvent.setup();
+    await renderEditable(editableEnv({ source: { kind: "provider" } }));
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Remove issue_refund from the world",
+      }),
     );
+    await user.click(screen.getByRole("button", { name: "Remove tool" }));
+    expect(
+      await screen.findByText(
+        "issue_refund is called by the scenario Late refund.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Remove issue_refund?")).toBeInTheDocument();
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("edits a tool's text, prefilled from its status row, sending only what changed", async () => {
+    const env = editableEnv({
+      source: { kind: "provider" },
+      toolStatus: builtEnv.toolStatus.map((row) =>
+        row.tool === "issue_refund"
+          ? {
+              ...row,
+              effects: "adds a refund row",
+              refuses: "orders older than 30 days",
+            }
+          : row,
+      ),
+    });
+    const user = userEvent.setup();
+    await renderEditable(env);
+    await user.click(
+      await screen.findByRole("button", { name: "Edit issue_refund" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(
+      within(dialog).getByRole("textbox", { name: "Description" }),
+    ).toHaveValue("Refunds a charge.");
+    expect(
+      within(dialog).getByRole("textbox", { name: "Refuses" }),
+    ).toHaveValue("orders older than 30 days");
+    const effects = within(dialog).getByRole("textbox", { name: "Effects" });
+    expect(effects).toHaveValue("adds a refund row");
+    const save = within(dialog).getByRole("button", { name: "Save change" });
+    expect(save).toBeDisabled();
+
+    await user.type(effects, " and marks the order refunded");
+    expect(save).toBeEnabled();
+    await user.click(save);
+    expect(axios.post).toHaveBeenCalledWith(HAND_EDITS_URL, {
+      expected_revision: 0,
+      kind: "tool",
+      op: "edit",
+      key: "issue_refund",
+      tool_fields: {
+        effects: "adds a refund row and marks the order refunded",
+      },
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("shows no build-time tool once the read contract has none left", () => {
+    const { env: detail } = harnessDetailToEnvironment({
+      id: "env-1",
+      overview: { id: "env-1", name: "Refunds" },
+      contract: { tools: [], tool_status: [] },
+    });
+    renderPanel(overlayDefined({ ...builtEnv, worldTables: [] }, detail), {});
+    // The build-time tools would still count, and show the capability graph.
+    expect(
+      screen.queryByRole("button", { name: /Capability graph/ }),
+    ).toBeNull();
+    expect(screen.queryByText("lookup_order")).toBeNull();
+    expect(screen.queryByText("issue_refund")).toBeNull();
   });
 
   it("sends nothing when the removal is cancelled", async () => {
     const user = userEvent.setup();
-    const chat = { send: vi.fn(), live: true, busy: false };
-    renderPanel(builtEnv, undefined, chat);
+    const chat = await renderEditable();
     await user.click(screen.getByRole("button", { name: REFUND_CHIP }));
     await user.click(
-      screen.getByRole("button", { name: "Remove from the world" }),
+      await screen.findByRole("button", { name: "Remove from the world" }),
     );
     await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(axios.post).not.toHaveBeenCalled();
     expect(chat.send).not.toHaveBeenCalled();
     expect(screen.getByText("Refunds a charge.")).toBeInTheDocument();
   });
@@ -368,13 +502,16 @@ describe("WorldPanel", () => {
     ["the builder is not live", { live: false, busy: false }, true],
     ["the builder is busy", { live: true, busy: true }, true],
     ["the viewer cannot edit", { live: true, busy: false }, false],
-  ])("blocks Remove when %s", async (_, state, canEdit) => {
+  ])("blocks Remove and Edit when %s", async (_, state, canEdit) => {
     vi.mocked(useSimulationAccess).mockReturnValue({ canEdit, canRun: true });
     const user = userEvent.setup();
-    renderPanel(builtEnv, undefined, { send: vi.fn(), ...state });
+    await renderEditable(editableEnv(), { send: vi.fn(), ...state });
     await user.click(screen.getByRole("button", { name: REFUND_CHIP }));
     expect(
-      screen.getByRole("button", { name: "Remove from the world" }),
+      await screen.findByRole("button", { name: "Remove from the world" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Edit issue_refund" }),
     ).toBeDisabled();
   });
 

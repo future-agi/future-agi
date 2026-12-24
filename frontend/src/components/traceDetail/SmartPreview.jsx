@@ -334,13 +334,13 @@ const ErrorBanner = ({ title, message }) => (
     severity="error"
     sx={{ "& .MuiAlert-message": { overflow: "hidden" } }}
   >
-    <Typography sx={{ fontSize: 12, fontWeight: 600, mb: message ? 0.25 : 0 }}>
+    <Typography sx={{ fontSize: 11, fontWeight: 600, mb: message ? 0.25 : 0 }}>
       {title || "Error"}
     </Typography>
     {message && (
       <Typography
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           whiteSpace: "pre-wrap",
           wordBreak: "break-word",
           maxHeight: 140,
@@ -390,26 +390,26 @@ const ModelHeader = ({ model, provider, providerLogo, tokens, cost }) => (
       ) : (
         <Iconify
           icon="solar:brain-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.secondary" }}
         />
       )}
-      <Typography sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 600, color: "text.primary" }}>
         {model}
       </Typography>
       {provider && (
-        <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+        <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
           ({provider})
         </Typography>
       )}
     </Box>
     {tokens != null && tokens > 0 && (
-      <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+      <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
         {formatTokenCount(tokens)} tokens
       </Typography>
     )}
     {cost != null && cost > 0 && (
-      <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+      <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
         {formatCost(cost)}
       </Typography>
     )}
@@ -454,17 +454,17 @@ const ToolPreview = ({
       >
         <Iconify
           icon="solar:toolbox-linear"
-          width={14}
+          width={13}
           sx={{ color: "status.warning.fg" }}
         />
         <Typography
-          sx={{ fontSize: 13, fontWeight: 600, color: "status.warning.fg" }}
+          sx={{ fontSize: 12, fontWeight: 600, color: "status.warning.fg" }}
         >
           {name || "Tool"}
         </Typography>
       </Box>
       {latency != null && (
-        <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+        <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
           {formatLatency(latency)}
         </Typography>
       )}
@@ -529,68 +529,82 @@ const RetrieverPreview = ({
         <Box>
           <Typography
             data-search-skip="true"
-            sx={{ fontSize: 13, fontWeight: 500, mb: 0.75 }}
+            sx={{ fontSize: 12, fontWeight: 500, mb: 0.75 }}
           >
             Retrieved Documents ({docs.length})
           </Typography>
           <Stack spacing={0.75}>
-            {docs.slice(0, 10).map((doc, i) => (
-              <Box
-                key={i}
-                sx={{
-                  border: "1px solid",
-                  borderColor: "status.success.border",
-                  borderRadius: "4px",
-                  bgcolor: "status.success.bg",
-                  p: 1,
-                }}
-              >
+            {docs.slice(0, 10).map((doc, i) => {
+              const isObj = doc !== null && typeof doc === "object";
+              const score = isObj ? doc.score : null;
+              const showScore =
+                typeof score === "number" || typeof score === "string";
+              const body = isObj
+                ? doc.content || doc.text || doc.page_content
+                : null;
+              const bodyText = isObj
+                ? body
+                  ? typeof body === "string"
+                    ? body
+                    : JSON.stringify(body)
+                  : JSON.stringify(doc)
+                : typeof doc === "string"
+                  ? doc
+                  : JSON.stringify(doc);
+
+              return (
                 <Box
-                  data-search-skip="true"
+                  key={i}
                   sx={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    mb: 0.25,
+                    border: "1px solid",
+                    borderColor: "status.success.border",
+                    borderRadius: "4px",
+                    bgcolor: "status.success.bg",
+                    p: 1,
                   }}
                 >
-                  <Typography
+                  <Box
+                    data-search-skip="true"
                     sx={{
-                      fontSize: 12,
-                      fontWeight: 600,
-                      color: "status.success.fg",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      mb: 0.25,
                     }}
                   >
-                    Document {i + 1}
-                  </Typography>
-                  {doc.score != null && (
                     <Typography
-                      sx={{ fontSize: 12, color: "status.success.fg" }}
+                      sx={{
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: "status.success.fg",
+                      }}
                     >
-                      Score:{" "}
-                      {typeof doc.score === "number"
-                        ? doc.score.toFixed(3)
-                        : doc.score}
+                      Document {i + 1}
                     </Typography>
-                  )}
+                    {showScore && (
+                      <Typography
+                        sx={{ fontSize: 11, color: "status.success.fg" }}
+                      >
+                        Score:{" "}
+                        {typeof score === "number" ? score.toFixed(3) : score}
+                      </Typography>
+                    )}
+                  </Box>
+                  <Typography
+                    sx={{
+                      fontSize: 11,
+                      color: "text.primary",
+                      whiteSpace: "pre-wrap",
+                      maxHeight: 80,
+                      overflow: "auto",
+                    }}
+                  >
+                    {bodyText}
+                  </Typography>
                 </Box>
-                <Typography
-                  sx={{
-                    fontSize: 12,
-                    color: "text.primary",
-                    whiteSpace: "pre-wrap",
-                    maxHeight: 80,
-                    overflow: "auto",
-                  }}
-                >
-                  {doc.content ||
-                    doc.text ||
-                    doc.page_content ||
-                    JSON.stringify(doc)}
-                </Typography>
-              </Box>
-            ))}
+              );
+            })}
             {docs.length > 10 && (
-              <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+              <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
                 +{docs.length - 10} more documents
               </Typography>
             )}
@@ -659,12 +673,12 @@ const GuardrailPreview = ({
                 ? "solar:shield-check-linear"
                 : "solar:shield-warning-linear"
             }
-            width={14}
+            width={13}
             sx={{ color: passed ? "accent.pass" : "accent.fail" }}
           />
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: passed ? "accent.pass" : "accent.fail",
             }}
@@ -729,15 +743,18 @@ const AgentPreview = ({
         return { userMessage: input, agentConfig: null };
       }
     }
-    if (typeof parsed !== "object")
+    if (!parsed || typeof parsed !== "object")
       return { userMessage: String(parsed), agentConfig: null };
 
     // Gemini ADK: input has {model, config, contents}
     if (parsed.contents && Array.isArray(parsed.contents)) {
-      const userMsgs = parsed.contents.filter((c) => c.role === "user");
+      const userMsgs = parsed.contents.filter((c) => c?.role === "user");
       const lastUser = userMsgs[userMsgs.length - 1];
-      const userText =
-        lastUser?.parts?.map((p) => p.text || "").join("\n") || null;
+      const userText = Array.isArray(lastUser?.parts)
+        ? lastUser.parts
+            .map((p) => (typeof p?.text === "string" ? p.text : ""))
+            .join("\n") || null
+        : null;
       return {
         userMessage: userText,
         agentConfig: {
@@ -749,7 +766,7 @@ const AgentPreview = ({
 
     // OpenAI Agents: input might be a messages array
     if (Array.isArray(parsed) && parsed[0]?.role) {
-      const userMsgs = parsed.filter((m) => m.role === "user");
+      const userMsgs = parsed.filter((m) => m?.role === "user");
       const lastUser = userMsgs[userMsgs.length - 1];
       return { userMessage: lastUser?.content || null, agentConfig: null };
     }
@@ -778,12 +795,19 @@ const AgentPreview = ({
         return output;
       }
     }
-    if (typeof parsed !== "object") return String(parsed);
+    if (!parsed || typeof parsed !== "object") return String(parsed);
     // Gemini: {content: {role: "model", parts: [{text}]}}
-    if (parsed.content?.parts)
-      return parsed.content.parts.map((p) => p.text || "").join("\n");
+    if (Array.isArray(parsed.content?.parts))
+      return parsed.content.parts
+        .map((p) => (typeof p?.text === "string" ? p.text : ""))
+        .join("\n");
     if (parsed.content?.role)
-      return parsed.content.parts?.[0]?.text || JSON.stringify(parsed.content);
+      return (
+        (Array.isArray(parsed.content.parts) &&
+          typeof parsed.content.parts[0]?.text === "string" &&
+          parsed.content.parts[0].text) ||
+        JSON.stringify(parsed.content)
+      );
     // OpenAI: {role, content}
     if (parsed.content && typeof parsed.content === "string")
       return parsed.content;
@@ -835,11 +859,11 @@ const AgentPreview = ({
         >
           <Iconify
             icon="solar:bot-linear"
-            width={14}
+            width={13}
             sx={{ color: "accent.agent" }}
           />
           <Typography
-            sx={{ fontSize: 12, fontWeight: 600, color: "accent.agent" }}
+            sx={{ fontSize: 11, fontWeight: 600, color: "accent.agent" }}
           >
             {agentName}
           </Typography>
@@ -868,29 +892,29 @@ const AgentPreview = ({
             ) : (
               <Iconify
                 icon="solar:brain-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.secondary" }}
               />
             )}
             <Typography
-              sx={{ fontSize: 12, fontWeight: 500, color: "text.primary" }}
+              sx={{ fontSize: 11, fontWeight: 500, color: "text.primary" }}
             >
               {model}
             </Typography>
           </Box>
         )}
         {tokens > 0 && (
-          <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+          <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
             {formatTokenCount(tokens)} tokens
           </Typography>
         )}
         {cost > 0 && (
-          <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+          <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
             {formatCost(cost)}
           </Typography>
         )}
         {latency > 0 && (
-          <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+          <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
             {formatLatency(latency)}
           </Typography>
         )}
@@ -899,7 +923,7 @@ const AgentPreview = ({
       {/* Agent config summary (if detected) */}
       {agentConfig && (
         <Box sx={{ display: "flex", gap: 0.75, flexWrap: "wrap" }}>
-          {agentConfig.tools > 0 && (
+          {typeof agentConfig.tools === "number" && agentConfig.tools > 0 && (
             <Box
               sx={{
                 display: "flex",
@@ -915,16 +939,16 @@ const AgentPreview = ({
             >
               <Iconify
                 icon="solar:toolbox-linear"
-                width={12}
+                width={11}
                 sx={{ color: "status.warning.fg" }}
               />
-              <Typography sx={{ fontSize: 12, color: "status.warning.fg" }}>
+              <Typography sx={{ fontSize: 11, color: "status.warning.fg" }}>
                 {agentConfig.tools} tools
               </Typography>
             </Box>
           )}
-          {agentConfig.model && (
-            <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+          {typeof agentConfig.model === "string" && agentConfig.model && (
+            <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
               Model: {agentConfig.model}
             </Typography>
           )}

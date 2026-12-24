@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   GROUP,
+  GROUP_TIP,
   GROUP_TITLE,
   LIST_POLL_MS,
   familyWord,
   groupExplanations,
   listPollInterval,
+  readMove,
   rowChip,
   rowLine,
   runBadge,
@@ -97,12 +99,204 @@ describe("groupExplanations", () => {
     expect(ids(groups[GROUP.UNFINISHED])).toEqual(["old-run"]);
   });
 
+  it("shows one card a number: runs of the same move share it", () => {
+    const ran = (id, overrides = {}) =>
+      row({
+        id,
+        metric: {
+          type: "topic_measure",
+          id: "resolution_rate",
+          topic_id: "t1",
+          lens: "want",
+        },
+        window: {
+          start: "2026-12-04T00:00:00+00:00",
+          end: "2026-12-18T10:00:00+00:00",
+        },
+        ...overrides,
+      });
+    // Snapshots say where each number started to move.
+    const onset = (id, t) =>
+      explanation({
+        id,
+        request: {
+          ...explanation().request,
+          metric: ran(id).metric,
+          scope: {},
+        },
+        result: {
+          change: {
+            ...explanation().result.change,
+            onset: { ...explanation().result.change.onset, t },
+          },
+          // Each found the drop by itself, naming no cause.
+          cause_event_id: null,
+        },
+      });
+    // A run around the release shipped at 23:59 and runs that found the
+    // break at the next midnight, or just after, read the same drop.
+    const snapshots = new Map([
+      ["newest", onset("newest", "2026-12-11T23:59:00+00:00")],
+      ["saved", onset("saved", "2026-12-12T00:00:00+00:00")],
+      ["older", onset("older", "2026-12-12T02:00:00+00:00")],
+      // The same drop, found a day later by another run.
+      ["next-day", onset("next-day", "2026-12-13T00:00:00+00:00")],
+      ["other-day", onset("other-day", "2026-12-15T05:00:00+00:00")],
+    ]);
+    const groups = groupExplanations(
+      [
+        ran("newest"),
+        ran("saved", { saved_at: "2026-12-18T11:00:00+00:00" }),
+        ran("older"),
+        ran("next-day"),
+        ran("other-day"),
+        row({ id: "elsewhere" }),
+      ],
+      null,
+      snapshots,
+    );
+    // The four runs of the Dec 12 drop show once, as the saved one; a move
+    // two or more days later and another number keep their own cards.
+    expect(ids(groups[GROUP.MOVED])).toEqual([
+      "saved",
+      "other-day",
+      "elsewhere",
+    ]);
+  });
+
+  it("joins one number's runs whose moves are a day apart, newest first", () => {
+    const at = (id, t, cause = null) =>
+      explanation({
+        id,
+        result: {
+          change: {
+            ...explanation().result.change,
+            onset: { ...explanation().result.change.onset, t },
+          },
+          cause_event_id: cause,
+        },
+      });
+    const groups = groupExplanations(
+      [row({ id: "dec14" }), row({ id: "dec13" }), row({ id: "dec10" })],
+      null,
+      new Map([
+        ["dec14", at("dec14", "2026-12-14T00:00:00+00:00")],
+        ["dec13", at("dec13", "2026-12-13T00:00:00+00:00")],
+        ["dec10", at("dec10", "2026-12-10T00:00:00+00:00")],
+      ]),
+    );
+    expect(ids(groups[GROUP.MOVED])).toEqual(["dec14", "dec10"]);
+  });
+
+  it("joins runs that name the same cause, fronted by one that names it", () => {
+    const at = (id, t, cause = null) =>
+      explanation({
+        id,
+        result: {
+          change: {
+            ...explanation().result.change,
+            onset: { ...explanation().result.change.onset, t },
+          },
+          cause_event_id: cause,
+        },
+      });
+    const v24 = "prompt:v24:20261213T0000";
+    const groups = groupExplanations(
+      [
+        // The newest run found only timing, around the release at 23:59.
+        row({ id: "unsure", family: null, headline: "Not sure yet" }),
+        row({ id: "dec16" }),
+        row({ id: "dec13" }),
+      ],
+      null,
+      new Map([
+        ["unsure", at("unsure", "2026-12-12T23:59:00+00:00")],
+        // Compare's "Previous 7 days" split the same drop at Dec 16.
+        ["dec16", at("dec16", "2026-12-16T00:00:00+00:00", v24)],
+        ["dec13", at("dec13", "2026-12-13T00:00:00+00:00", v24)],
+      ]),
+    );
+    // One Refund status card, and it names Prompt v2.4.
+    expect(ids(groups[GROUP.MOVED])).toEqual(["dec16"]);
+  });
+
+  it("joins runs that name one change by ids read at different hours", () => {
+    // A change's id carries the hour it was read at: a Custom split at
+    // Dec 16 read Prompt v2.4 as ...T0000, the run from the onset as
+    // ...T2359. Both name Prompt v2.4, so they are one card.
+    const at = (id, t, cause) =>
+      explanation({
+        id,
+        result: {
+          change: {
+            ...explanation().result.change,
+            onset: { ...explanation().result.change.onset, t },
+          },
+          cause_event_id: cause,
+          events: [{ id: cause, kind: "prompt", label: "Prompt v2.4", at: t }],
+        },
+      });
+    const groups = groupExplanations(
+      [row({ id: "custom" }), row({ id: "onset" })],
+      null,
+      new Map([
+        ["custom", at("custom", "2026-12-16T00:00:00+00:00", "p:T0000")],
+        ["onset", at("onset", "2026-12-13T00:00:00+00:00", "p:T2359")],
+      ]),
+    );
+    expect(ids(groups[GROUP.MOVED])).toEqual(["custom"]);
+  });
+
+  it("shows one noise card for one number over days ending a day apart", () => {
+    const noise = (id, end, metric = { type: "topic_measure", id: "x" }) =>
+      row({
+        id,
+        family: "noise",
+        metric,
+        window: { start: "2026-12-06T00:00:00+00:00", end },
+      });
+    const groups = groupExplanations([
+      noise("newest", "2026-12-20T00:00:00+00:00"),
+      noise("same", "2026-12-20T00:00:00+00:00"),
+      noise("day-before", "2026-12-19T00:00:00+00:00"),
+      noise("week-before", "2026-12-13T00:00:00+00:00"),
+      noise("other", "2026-12-20T00:00:00+00:00", {
+        type: "system_metric",
+        id: "error_rate",
+      }),
+    ]);
+    expect(ids(groups[GROUP.NOISE])).toEqual([
+      "newest",
+      "week-before",
+      "other",
+    ]);
+  });
+
+  it("keeps the saved noise run over a newer unsaved one of the same number", () => {
+    const noise = (id, end, saved_at = null) =>
+      row({
+        id,
+        family: "noise",
+        saved_at,
+        metric: { type: "topic_measure", id: "x" },
+        window: { start: "2026-12-06T00:00:00+00:00", end },
+      });
+    const groups = groupExplanations([
+      noise("newer", "2026-12-20T00:00:00+00:00"),
+      noise("saved", "2026-12-19T12:00:00+00:00", "2026-12-19T13:00:00Z"),
+      noise("older", "2026-12-19T00:00:00+00:00"),
+    ]);
+    expect(ids(groups[GROUP.NOISE])).toEqual(["saved"]);
+  });
+
   it("names the group of working and failed runs for both", () => {
     expect(GROUP_TITLE[GROUP.UNFINISHED]).toBe("In progress or failed");
   });
 
-  it("names the noise group for what it holds", () => {
-    expect(GROUP_TITLE[GROUP.NOISE]).toBe("Normal ups and downs");
+  it("names the noise group as the design does, with what it holds in its tip", () => {
+    expect(GROUP_TITLE[GROUP.NOISE]).toBe("Not a real change");
+    expect(GROUP_TIP[GROUP.NOISE]).toBe("Moves inside the normal range");
+    expect(GROUP_TIP[GROUP.MOVED]).toBeUndefined();
   });
 
   it("keeps a completed explanation with no cause found with the moves", () => {
@@ -165,12 +359,15 @@ describe("rowLine", () => {
     expect(rowLine(row({ headline: `${words} · 31` }))).toBe(words);
   });
 
-  it("leaves out 'Not a real change' only under the noise group's title", () => {
+  it("says what a grey card found under the noise group's title", () => {
     const noise = row({ family: "noise", headline: "Not a real change" });
-    expect(rowLine(noise, GROUP.NOISE)).toBe("");
+    // The group says "Not a real change"; the grey card's line says why, as
+    // the design's feed card does.
+    expect(rowLine(noise, GROUP.NOISE)).toBe("Inside the normal range");
     // In saved history no title says it: the card does.
     expect(rowLine(noise, GROUP.HISTORY)).toBe("Not a real change");
     expect(rowLine(noise)).toBe("Not a real change");
+    // A last point outside its range is not "inside" it: its own words.
     expect(
       rowLine(
         row({ family: "noise", headline: "Not a lasting change" }),
@@ -187,13 +384,153 @@ describe("rowLine", () => {
 });
 
 describe("familyWord", () => {
-  it("names the family for the row's eyebrow, and nothing for noise", () => {
+  it("names the family for the row's eyebrow, noise as the design does", () => {
     expect(familyWord(row())).toBe("Your agent changed");
     expect(familyWord(row({ family: "measurement" }))).toBe(
       "How it's measured changed",
     );
-    expect(familyWord(row({ family: "noise" }))).toBe("");
+    expect(familyWord(row({ family: "noise" }))).toBe("Normal ups and downs");
+    expect(familyWord(row({ family: "other" }))).toBe("");
     expect(familyWord(null)).toBe("");
+  });
+
+  it("says Not sure yet for a run that found no cause, once its snapshot is read", () => {
+    const unsure = row({ family: null, headline: "Not sure yet" });
+    const read = (kind) => ({ result: { verdict: { kind } } });
+    expect(familyWord(unsure)).toBe("");
+    expect(familyWord(unsure, read("unknown"))).toBe("Not sure yet");
+    expect(familyWord(unsure, read("timing"))).toBe("Not sure yet");
+    expect(familyWord(unsure, read("cause"))).toBe("");
+    // A family the row has wins.
+    expect(familyWord(row(), read("unknown"))).toBe("Your agent changed");
+  });
+});
+
+describe("readMove and the moved group", () => {
+  const moving = {
+    result: {
+      change: {
+        onset: { t: "2026-12-01T00:00:00Z", delta: -31 },
+        segments: [{ mean: 92 }, { mean: 61 }],
+      },
+    },
+  };
+  // A topic explanation started under a filter that matched nothing.
+  const unread = {
+    result: {
+      family: null,
+      change: null,
+      series: { points: [] },
+      verdict: { kind: "unknown", headline: "No topic readings" },
+    },
+  };
+
+  it("reads a move only from a change with a size and a level before it", () => {
+    const noise = { ...moving.result.change, is_noise: true };
+    const noLevel = { onset: { delta: 2 } };
+    expect(readMove(moving)).toBe(true);
+    expect(readMove(unread)).toBe(false);
+    expect(readMove({ result: { change: noise } })).toBe(false);
+    expect(readMove({ result: { change: noLevel } })).toBe(false);
+    expect(readMove(null)).toBe(false);
+  });
+
+  it("keeps a completed run with no number read out of Moved your numbers", () => {
+    const groups = groupExplanations(
+      [
+        row({ id: "moved", family: "agent" }),
+        row({ id: "empty", family: null, headline: "No topic readings" }),
+        row({ id: "unread-yet", family: null }),
+      ],
+      null,
+      new Map([
+        ["moved", moving],
+        ["empty", unread],
+      ]),
+    );
+    // Not read yet: it stays with the moves until its snapshot says.
+    expect(ids(groups[GROUP.MOVED])).toEqual(["moved", "unread-yet"]);
+    expect(ids(groups[GROUP.UNFINISHED])).toEqual(["empty"]);
+  });
+
+  it("counts the moves as the server's changes summary does", () => {
+    // The runs test_the_moved_count_follows_the_lists_rules saves, as the
+    // list and their details read them; the server counts 5 for them.
+    const since = Date.parse("2026-12-07T00:00:00Z");
+    const at = (days, hours = 0) =>
+      new Date(since + (days * 24 + hours) * 3600 * 1000).toISOString();
+    const moved = (t) => ({
+      onset: { t, delta: -31 },
+      segments: [{ mean: 92 }, { mean: 61 }],
+    });
+    const runs = [
+      // Named a cause, read no move: placed at its onset, a day in.
+      ["named", "error_rate", at(6), { change: { onset: { t: at(1) } } }],
+      ["later", "error_rate", at(6), { change: moved(at(6)) }],
+      // Made before the window; its days end inside it.
+      [
+        "early",
+        "latency_p95",
+        at(0, 20),
+        {
+          change: { onset: { t: at(0, 2) } },
+          sources: [{ state: "cause" }],
+        },
+      ],
+      // No time at all: a card of its own.
+      ["no-time", "cost", null, { change: null, cause_event_id: "prompt:b" }],
+      // A topic's number under two filters of the same count.
+      ["filters-a", "resolution_rate", at(6), { change: moved(at(3)) }],
+      ["filters-b", "resolution_rate", at(6), { change: moved(at(3, 2)) }],
+      ["unread", "span_count", at(6), { family: null, change: null }],
+    ];
+    const metricOf = (id) => ({
+      type: "system_metric",
+      id,
+      ...(id === "resolution_rate" ? { topic_id: "t1" } : {}),
+    });
+    const snapshots = new Map(
+      runs.map(([id, measure, end, result]) => [
+        id,
+        {
+          request: {
+            metric: metricOf(measure),
+            ...(end ? { window: { end } } : {}),
+            ...(measure === "resolution_rate"
+              ? { scope: { filter_count: 2 } }
+              : {}),
+          },
+          result: {
+            family: "agent",
+            cause_event_id: id === "named" ? "prompt:a" : null,
+            ...result,
+          },
+        },
+      ]),
+    );
+    const groups = groupExplanations(
+      [
+        ...runs.map(([id, measure, , result]) =>
+          row({
+            id,
+            metric: metricOf(measure),
+            family: "family" in result ? result.family : "agent",
+          }),
+        ),
+        row({ id: "noise", family: "noise" }),
+      ],
+      new Date(since).toISOString(),
+      snapshots,
+    );
+    expect(ids(groups[GROUP.MOVED])).toEqual([
+      "named",
+      "later",
+      "early",
+      "no-time",
+      "filters-a",
+    ]);
+    expect(ids(groups[GROUP.UNFINISHED])).toEqual(["unread"]);
+    expect(ids(groups[GROUP.NOISE])).toEqual(["noise"]);
   });
 });
 
@@ -219,6 +556,36 @@ describe("rowChip", () => {
       ),
     ).toBeNull();
     expect(rowChip(null)).toBeNull();
+  });
+
+  it("says Likely, as the page does, once a finished re-score backs the eval change", () => {
+    // Saved "Only timing so far"; Tone v4 took all 12 points on the same
+    // traces, so the page reads "Likely" and the card now says so too.
+    const saved = row({
+      headline: "Eval changed: Tone v4",
+      confidence: "timing_only",
+    });
+    const snapshot = {
+      ...saved,
+      result: { family: "measurement", confidence: "timing_only", checks: [] },
+      rescore: {
+        id: "r1",
+        status: "completed",
+        old: { label: "Tone v3" },
+        new: { label: "Tone v4" },
+        scores: {
+          before: { old: 91, new: 79, n: 200 },
+          after: { old: 91, new: 79, n: 200 },
+        },
+        split: { eval: -12, rows: 0, reported: -12 },
+      },
+    };
+    expect(rowChip(saved)).toBe("Only timing so far");
+    expect(rowChip(saved, snapshot)).toBe("Likely");
+    // A snapshot with no re-score keeps the saved word.
+    expect(rowChip(saved, { ...snapshot, rescore: null })).toBe(
+      "Only timing so far",
+    );
   });
 });
 
@@ -424,22 +791,50 @@ describe("Share", () => {
   const LINK = "https://app.example/dashboard/insights/p1/reports/why/e1";
   const SESSION = "SESSION-TEXT refund for order 4411";
 
-  it("copies three lines: the question, the headline with how sure, the link", () => {
+  const SENTENCE =
+    "Prompt v2.4 caused almost all of the drop: it landed Nov 24, 22:10 UTC.";
+
+  it("copies three lines: the question, the verdict sentence with how sure, the link", () => {
     expect(shareLines(explanation(), LINK)).toEqual([
       "Why did Task completion drop from 92% to 61%?",
-      "Prompt v2.4 · 30.2 of 31 points · Likely",
+      `${SENTENCE} Likely.`,
       LINK,
     ]);
     expect(shareText(explanation(), LINK).split("\n")).toHaveLength(3);
   });
 
-  it("keeps session text out, wherever the snapshot holds it", () => {
+  it("says what restoring the version before the cause should bring it to", () => {
+    const plan = {
+      template_id: "9a0b1c2d-0000-4000-8000-000000000007",
+      cause: { id: "3f1c9a52-0000-4000-8000-000000000024", version: "v2.4" },
+      restore: { id: "r1", version: "v2.3", is_default: false },
+    };
+    expect(shareLines(explanation({ prompt_restore: plan }), LINK)[1]).toBe(
+      `${SENTENCE} Restoring v2.3 should bring it near 91%. Likely.`,
+    );
+    // Once restored, there is nothing left to bring back.
+    const done = { ...plan, restore: { ...plan.restore, is_default: true } };
+    expect(shareLines(explanation({ prompt_restore: done }), LINK)[1]).toBe(
+      `${SENTENCE} Likely.`,
+    );
+  });
+
+  it("keeps the headline with how sure when the snapshot has no sentence", () => {
     const base = explanation().result;
+    const lines = shareLines(
+      explanation({
+        result: { verdict: { ...base.verdict, sentence: "" } },
+      }),
+      LINK,
+    );
+    expect(lines[1]).toBe("Prompt v2.4 · 30.2 of 31 points · Likely");
+  });
+
+  it("keeps session text out, wherever the snapshot holds it", () => {
     const text = shareText(
       explanation({
         error: SESSION,
         result: {
-          verdict: { ...base.verdict, sentence: SESSION },
           checks: [{ id: "timing", state: "pass", text: SESSION }],
           behaviour: {
             summary: {
@@ -462,6 +857,8 @@ describe("Share", () => {
       LINK,
     );
     expect(text).not.toContain("SESSION-TEXT");
+    // The verdict is the server's templated sentence.
+    expect(text).toContain(SENTENCE);
     expect(text.split("\n")).toHaveLength(3);
   });
 
@@ -472,7 +869,7 @@ describe("Share", () => {
       }),
       LINK,
     );
-    expect(lines[1]).toBe("Prompt v2.4 · 30.2 of 31 points · Likely");
+    expect(lines[1]).toBe(`${SENTENCE} Likely.`);
   });
 
   it("does not repeat how sure when the headline says it", () => {

@@ -377,12 +377,18 @@ def _build_sync_client(
 
     api_key = payload.get("api_key")
     api_key_str = api_key if isinstance(api_key, str) and api_key.strip() else None
+    retry_kwargs: dict[str, Any] = (
+        {"max_retries": int(payload["num_retries"])}
+        if payload.get("num_retries") is not None
+        else {}
+    )
 
     if kind == "openai":
         return OpenAI(
             api_key=api_key_str or "",
             base_url=endpoint,
             http_client=pinned,
+            **retry_kwargs,
         )
 
     api_version = _azure_api_version(payload)
@@ -392,6 +398,7 @@ def _build_sync_client(
             api_key=api_key_str or "",
             base_url=v1_base,
             http_client=pinned,
+            **retry_kwargs,
         )
 
     azure_ad_token = payload.get("azure_ad_token")
@@ -409,12 +416,14 @@ def _build_sync_client(
                 api_version=api_version,
                 api_key=api_key_str,
                 http_client=pinned,
+                **retry_kwargs,
             )
         return AzureOpenAI(
             base_url=endpoint,
             api_version=api_version,
             azure_ad_token=ad_token_str,
             http_client=pinned,
+            **retry_kwargs,
         )
     if api_key_str is not None:
         return AzureOpenAI(
@@ -422,12 +431,14 @@ def _build_sync_client(
             api_version=api_version,
             api_key=api_key_str,
             http_client=pinned,
+            **retry_kwargs,
         )
     return AzureOpenAI(
         azure_endpoint=endpoint,
         api_version=api_version,
         azure_ad_token=ad_token_str,
         http_client=pinned,
+        **retry_kwargs,
     )
 
 
@@ -443,12 +454,18 @@ def _build_async_client(
 
     api_key = payload.get("api_key")
     api_key_str = api_key if isinstance(api_key, str) and api_key.strip() else None
+    retry_kwargs: dict[str, Any] = (
+        {"max_retries": int(payload["num_retries"])}
+        if payload.get("num_retries") is not None
+        else {}
+    )
 
     if kind == "openai":
         return AsyncOpenAI(
             api_key=api_key_str or "",
             base_url=endpoint,
             http_client=pinned,
+            **retry_kwargs,
         )
 
     api_version = _azure_api_version(payload)
@@ -458,6 +475,7 @@ def _build_async_client(
             api_key=api_key_str or "",
             base_url=v1_base,
             http_client=pinned,
+            **retry_kwargs,
         )
 
     azure_ad_token = payload.get("azure_ad_token")
@@ -475,12 +493,14 @@ def _build_async_client(
                 api_version=api_version,
                 api_key=api_key_str,
                 http_client=pinned,
+                **retry_kwargs,
             )
         return AsyncAzureOpenAI(
             base_url=endpoint,
             api_version=api_version,
             azure_ad_token=ad_token_str,
             http_client=pinned,
+            **retry_kwargs,
         )
     if api_key_str is not None:
         return AsyncAzureOpenAI(
@@ -488,12 +508,14 @@ def _build_async_client(
             api_version=api_version,
             api_key=api_key_str,
             http_client=pinned,
+            **retry_kwargs,
         )
     return AsyncAzureOpenAI(
         azure_endpoint=endpoint,
         api_version=api_version,
         azure_ad_token=ad_token_str,
         http_client=pinned,
+        **retry_kwargs,
     )
 
 

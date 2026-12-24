@@ -1,0 +1,26 @@
+case_key: google_adk_travel_concierge
+name: Google ADK travel concierge archive agent
+tiers:
+- full
+source:
+  kind: archive
+  fixture: google-adk-travel-concierge
+  source_fingerprint: 3c9ddb44d34f16fd1dfc8ad22bfba34385dc0a93ca7336718e817d124749c241
+  origin:
+    repository: future-agi/certification-agents
+    commit_sha: b1644fa9c1190b7f4f61c7871de3ad556f5ea69f
+    path: archive_agents/google-adk-travel-concierge
+agent:
+  connector: auto
+  credentials:
+  - gemini-agentcc
+  - google-adc
+  env_preset: agentcc-gemini
+  env:
+    GOOGLE_CLOUD_LOCATION: global
+authorization: futureagi
+expect:
+  outcome: completed
+known_issue:
+  url: https://github.com/future-agi/future-agi/issues/14911
+  reason: chat_ingress_500_adk_travel_concierge

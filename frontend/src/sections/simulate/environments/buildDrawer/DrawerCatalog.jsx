@@ -50,7 +50,7 @@ function BuildFromCode({ onOpen }) {
     >
       <Iconify
         icon="solar:code-linear"
-        width={16}
+        width={14}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
       <Box flex={1} minWidth={0}>
@@ -87,7 +87,7 @@ function FromContainerImage({ onOpen }) {
     >
       <Iconify
         icon="solar:box-minimalistic-linear"
-        width={16}
+        width={14}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
       <Box flex={1} minWidth={0}>
@@ -205,7 +205,7 @@ function AgentTile({ agent, onClick }) {
       >
         <Iconify
           icon={agentIconOf(agent)}
-          width={16}
+          width={14}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Box flex={1} minWidth={0}>
@@ -226,7 +226,7 @@ function AgentTile({ agent, onClick }) {
         <Iconify
           className="agent-go"
           icon="solar:arrow-right-linear"
-          width={14}
+          width={13}
           sx={{
             color: "text.secondary",
             flexShrink: 0,
@@ -301,7 +301,7 @@ function YourAgentsSection({ resumeAgentId, onAgentDialog }) {
                   onClick={() => pick(t.id)}
                   sx={chipSx(type === t.id)}
                 >
-                  {t.icon && <Iconify icon={t.icon} width={14} />}
+                  {t.icon && <Iconify icon={t.icon} width={13} />}
                   {t.label}{" "}
                   <Box
                     component="span"

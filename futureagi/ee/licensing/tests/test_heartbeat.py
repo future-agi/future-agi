@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -171,3 +172,64 @@ def test_heartbeat_fallback_derives_key_distinct_from_stored_hash():
     ).hexdigest()
     assert headers["X-FutureAGI-Heartbeat-Signature"] == expected_sig
     assert headers["X-FutureAGI-Heartbeat-Signature"] != legacy_hash_sig
+
+
+@pytest.mark.django_db
+def test_schedule_time_limit_covers_slow_usage_reads_and_the_check_in(monkeypatch):
+    """Every ClickHouse read may use its whole timeout and the check-in still goes."""
+    from tfc.deployment_telemetry import ch_counts
+    from tfc.temporal.drop_in.decorator import _ACTIVITY_REGISTRY
+    from tfc.temporal.schedules.enterprise_heartbeat import (
+        ENTERPRISE_HEARTBEAT_SCHEDULES,
+    )
+
+    read_seconds: list[float] = []
+    post_seconds: list[float] = []
+    bodies: list[bytes] = []
+
+    class _SlowClickHouse:
+        def execute_read(self, query, params, timeout_ms):
+            read_seconds.append(timeout_ms / 1000)
+            raise TimeoutError("the read used its whole timeout")
+
+    def _fake_post(url, *, content, timeout, headers):
+        post_seconds.append(timeout)
+        bodies.append(content)
+        return httpx.Response(200, json={"ok": True})
+
+    monkeypatch.setattr(ch_counts, "_ch25_client", _SlowClickHouse())
+    with (
+        patch.object(
+            activation_client,
+            "_get_configured_license_key",
+            return_value="fagi_live_license_key_for_slow_usage_test",
+        ),
+        patch.object(activation_client, "get_heartbeat_secret", return_value=b"secret"),
+        patch(
+            "ee.licensing.state.get_snapshot",
+            return_value=SimpleNamespace(license_id="lic-789"),
+        ),
+        patch(
+            "tfc.deployment_telemetry.state.get_or_create_telemetry_state",
+            return_value=SimpleNamespace(
+                instance_id="99999999-8888-7777-6666-555555555555"
+            ),
+        ),
+        patch("tfc.deployment_telemetry.config.get_version", return_value="2.0.0"),
+        patch(
+            "tfc.deployment_telemetry.config.detect_deployment_type",
+            return_value="self_hosted",
+        ),
+        patch("httpx.post", side_effect=_fake_post),
+    ):
+        assert heartbeat.send_heartbeat() is True
+
+    (body,) = bodies
+    usage = json.loads(body)["usage_data"]
+    # A count that timed out is unknown (null), never zero.
+    assert (usage["traces_count"], usage["spans_count"]) == (None, None)
+    # Traces, spans and the projects behind active users.
+    assert len(read_seconds) == 3
+    (schedule,) = ENTERPRISE_HEARTBEAT_SCHEDULES
+    time_limit = _ACTIVITY_REGISTRY[schedule.activity_name]["time_limit"]
+    assert time_limit > sum(read_seconds) + sum(post_seconds)

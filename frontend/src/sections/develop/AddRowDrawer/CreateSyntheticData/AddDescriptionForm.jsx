@@ -10,6 +10,7 @@ const AddDescriptionForm = ({
   handleNextTab,
   isPending,
   editMode,
+  onStop,
 }) => {
   const { fields } = useFieldArray({
     name: "columns",
@@ -82,17 +83,30 @@ const AddDescriptionForm = ({
           Back
         </Button>
 
-        <LoadingButton
-          size="small"
-          variant="contained"
-          color="primary"
-          type="submit"
-          sx={{ width: "200px" }}
-          disabled={columns.some((item) => !item.description)}
-          loading={isPending}
-        >
-          {editMode ? "Save" : "Create Dataset"}
-        </LoadingButton>
+        <Box sx={{ display: "flex", gap: 1.5, alignItems: "center" }}>
+          {isPending && onStop && (
+            <Button
+              size="small"
+              variant="outlined"
+              color="error"
+              type="button"
+              onClick={onStop}
+            >
+              Cancel request
+            </Button>
+          )}
+          <LoadingButton
+            size="small"
+            variant="contained"
+            color="primary"
+            type="submit"
+            sx={{ width: "200px" }}
+            disabled={columns.some((item) => !item.description)}
+            loading={isPending}
+          >
+            {editMode ? "Save" : "Create Dataset"}
+          </LoadingButton>
+        </Box>
       </Box>
     </Box>
   );
@@ -105,4 +119,5 @@ AddDescriptionForm.propTypes = {
   handleNextTab: PropTypes.func,
   isPending: PropTypes.bool,
   editMode: PropTypes.bool,
+  onStop: PropTypes.func,
 };

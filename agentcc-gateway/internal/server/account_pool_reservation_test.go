@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"math"
 	"net/http"
@@ -73,7 +74,7 @@ func TestAccountPoolQuota_PooledSuccessRecordsUsageAndSettlesReservation(t *test
 	}
 	rc := pooledRC(acct.ID, id)
 	rc.Response = &models.ChatCompletionResponse{Usage: &models.Usage{PromptTokens: 40, CompletionTokens: 60, TotalTokens: 100}}
-	h.recordAccountPoolOutcome(rc, nil)
+	h.recordAccountPoolOutcome(context.Background(), rc, nil)
 
 	if got := mgr.Quota().Snapshot(acct).DailyTokensUsed; got != 100 {
 		t.Fatalf("daily_tokens_used = %d, want 100", got)
@@ -97,7 +98,7 @@ func TestAccountPoolQuota_PooledUpstream429ReleasesReservationAndCoolsAccount(t 
 		t.Fatalf("reserve should be admitted")
 	}
 	rc := pooledRC(acct.ID, id)
-	h.recordAccountPoolOutcome(rc, &models.APIError{Status: http.StatusTooManyRequests, UpstreamStatus: http.StatusTooManyRequests, RetryAfterSec: 30})
+	h.recordAccountPoolOutcome(context.Background(), rc, &models.APIError{Status: http.StatusTooManyRequests, UpstreamStatus: http.StatusTooManyRequests, RetryAfterSec: 30})
 
 	if !mgr.Quota().IsCooling(acct.ID) {
 		t.Fatalf("an upstream 429 must put the account in cooldown")

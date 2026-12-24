@@ -59,16 +59,16 @@ function NotAnalyzedState({ onAnalyze, readOnly = false }) {
       >
         <Iconify
           icon="solar:stars-minimalistic-linear"
-          width={20}
+          width={18}
           sx={{ color: "status.discovery.fg" }}
         />
       </Box>
       <Stack flex={1} gap={0.4} minWidth={0}>
-        <Typography fontSize="12px" fontWeight={600} color="text.primary">
+        <Typography fontSize="11px" fontWeight={600} color="text.primary">
           {readOnly ? "No analysis saved" : "In-depth analysis not run yet"}
         </Typography>
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           color="text.secondary"
           sx={{ lineHeight: 1.55 }}
         >
@@ -82,7 +82,7 @@ function NotAnalyzedState({ onAnalyze, readOnly = false }) {
           size="small"
           variant="outlined"
           startIcon={
-            <Iconify icon="solar:stars-minimalistic-linear" width={14} />
+            <Iconify icon="solar:stars-minimalistic-linear" width={13} />
           }
           onClick={onAnalyze}
           sx={{ flexShrink: 0 }}
@@ -140,7 +140,7 @@ function StepChips({ activeStepIdx }) {
                     ? "solar:menu-dots-linear"
                     : "solar:circle-linear"
               }
-              width={12}
+              width={11}
               sx={{
                 color: isDone
                   ? "status.success.fg"
@@ -150,7 +150,7 @@ function StepChips({ activeStepIdx }) {
               }}
             />
             <Typography
-              fontSize="12px"
+              fontSize="11px"
               fontWeight={500}
               color={isActive ? "text.primary" : "text.secondary"}
             >
@@ -181,7 +181,7 @@ function AnalyzingState({ activeStepIdx }) {
             "@keyframes spin": { to: { transform: "rotate(360deg)" } },
           }}
         />
-        <Typography fontSize="12px" fontWeight={600} color="text.primary">
+        <Typography fontSize="11px" fontWeight={600} color="text.primary">
           Debugging this cluster…
         </Typography>
       </Stack>
@@ -202,7 +202,7 @@ function AnalyzedState({
   return (
     <Stack gap={1.25}>
       <Typography
-        fontSize="12px"
+        fontSize="11px"
         fontWeight={500}
         color="text.primary"
         sx={{ lineHeight: 1.6 }}
@@ -212,7 +212,7 @@ function AnalyzedState({
 
       <Stack direction="row" gap={1} alignItems="flex-start">
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           fontWeight={600}
           sx={{
             color: "status.success.fg",
@@ -229,7 +229,7 @@ function AnalyzedState({
           In-depth suggestion
         </Typography>
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           color="text.secondary"
           sx={{ lineHeight: 1.65, flex: 1 }}
         >
@@ -250,7 +250,7 @@ function AnalyzedState({
             startIcon={
               <Iconify
                 icon="simple-icons:linear"
-                width={12}
+                width={11}
                 // eslint-disable-next-line no-restricted-syntax -- ds: brand (Linear)
                 sx={{ color: "#5E6AD2" }}
               />
@@ -279,7 +279,7 @@ function AnalyzedState({
           <Button
             size="small"
             variant="outlined"
-            startIcon={<Iconify icon="solar:file-search-linear" width={14} />}
+            startIcon={<Iconify icon="solar:file-search-linear" width={13} />}
             onClick={onOpenAnalyze}
             sx={{
               borderColor: "divider",
@@ -416,11 +416,11 @@ export default function ClusterHeadlineCard({
         >
           <Iconify
             icon="solar:stars-minimalistic-linear"
-            width={12}
+            width={11}
             sx={{ color: "status.discovery.fg" }}
           />
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight={600}
             sx={{
               color: "status.discovery.fg",
@@ -460,7 +460,7 @@ export default function ClusterHeadlineCard({
               />
             )}
             <Typography
-              fontSize="12px"
+              fontSize="11px"
               color="text.secondary"
               noWrap
               sx={{ minWidth: 0 }}
@@ -480,7 +480,7 @@ export default function ClusterHeadlineCard({
             sx={{ flexShrink: 0 }}
           >
             <Typography
-              fontSize="12px"
+              fontSize="11px"
               color="text.disabled"
               sx={{ textTransform: "none", letterSpacing: 0 }}
             >
@@ -512,7 +512,7 @@ export default function ClusterHeadlineCard({
                     },
                   }}
                 >
-                  <Iconify icon="solar:refresh-linear" width={14} />
+                  <Iconify icon="solar:refresh-linear" width={13} />
                 </Box>
               </CustomTooltip>
             )}
@@ -537,7 +537,7 @@ export default function ClusterHeadlineCard({
           >
             <Iconify
               icon="solar:alt-arrow-down-linear"
-              width={16}
+              width={14}
               sx={{
                 transform: collapsed ? "rotate(-90deg)" : "rotate(0deg)",
                 transition: "transform 0.2s",

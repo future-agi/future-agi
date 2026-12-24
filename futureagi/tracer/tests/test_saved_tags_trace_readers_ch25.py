@@ -19,7 +19,12 @@ from uuid import uuid4
 import pytest
 
 from tracer.models.project import Project
-from tracer.services.clickhouse.v2 import saved_tags_writer
+from tracer.services import trace_tags
+from tracer.services.clickhouse.v2 import (
+    collector_tombstones,
+    saved_tags_writer,
+    trace_writer,
+)
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
 )
@@ -35,6 +40,8 @@ from tracer.services.clickhouse.v2.saved_tags_writer import (
     ENTITY_TRACE,
     write_saved_tags,
 )
+from tracer.services.public_query import service as public_service
+from tracer.services.public_query.builder import PublicObserveQueryBuilder
 from tracer.tests._ch_seed import _TRACES_COLUMNS, seed_ch_spans
 from tracer.tests.test_ch25_trace_detail_v2 import (
     _FakeAnalytics,
@@ -335,6 +342,66 @@ def test_filter_empty_project_scope_reads_no_saved_tags(saved_ch):
 
     assert "0 = 1" in sql
     assert rows == []
+
+
+# --------------------------------------------------------------------------- #
+# Public API
+# --------------------------------------------------------------------------- #
+class _NativeAnalytics:
+    """Runs the public API's statements on the private database."""
+
+    def __init__(self, client):
+        self.client = client
+
+    def execute_ch_query(self, query, params=None, timeout_ms=None, **_):
+        rows, columns = self.client.execute(query, params or {}, with_column_types=True)
+        names = [name for name, _type in columns]
+        return _FakeResult([dict(zip(names, row, strict=True)) for row in rows])
+
+
+@pytest.fixture
+def public_ch(saved_ch, monkeypatch):
+    analytics = _NativeAnalytics(saved_ch.native)
+
+    def execute(query, params, deadline=None):
+        return analytics.execute_ch_query(query, params).data
+
+    for module in (trace_tags, collector_tombstones):
+        monkeypatch.setattr(module, "V2AnalyticsQueryService", lambda: analytics)
+    monkeypatch.setattr(public_service, "_execute", execute)
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
+    monkeypatch.setattr(trace_writer, "_get_client", lambda: saved_ch.http)
+    return saved_ch
+
+
+def test_public_api_edits_and_shows_the_saved_tags(public_ch, observe_project):
+    project_id = str(observe_project.id)
+    edited = _seed_trace(public_ch, project_id, ingested=["old"])
+    fresh = _seed_trace(public_ch, project_id, ingested=["old"])
+    vip = {"name": "vip", "color": "#abc"}
+    _save(project_id, edited, [vip])
+
+    result = trace_tags.tag_traces(
+        observe_project, [edited, fresh], add=["billing"], remove=["old"]
+    )
+
+    assert result.updated == [edited, fresh]
+    # The app's trace list and the public filter show the edit.
+    assert _list_tags(public_ch, project_id, [edited, fresh]) == {
+        edited: [vip, "billing"],
+        fresh: ["billing"],
+    }
+    assert _filter_matches(public_ch, project_id, "contains", ["billing"]) == {
+        edited,
+        fresh,
+    }
+    # The public trace read shows the same tags, by name.
+    builder = PublicObserveQueryBuilder(project_id=project_id)
+    rows = [{"trace_id": edited}, {"trace_id": fresh}]
+    assert public_service._trace_tags(builder, rows, ("tags",)) == {
+        edited: ["vip", "billing"],
+        fresh: ["billing"],
+    }
 
 
 # --------------------------------------------------------------------------- #

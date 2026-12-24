@@ -45,7 +45,7 @@ export default function PrototypeLabel() {
           backgroundImage: `linear-gradient(${tint}, ${tint})`,
           borderBottom: `1px solid ${theme.palette.divider}`,
           color: "text.primary",
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: 500,
           lineHeight: 1,
           whiteSpace: "nowrap",

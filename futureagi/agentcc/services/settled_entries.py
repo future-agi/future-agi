@@ -98,7 +98,7 @@ from importlib import import_module as _import_module
 from typing import Any
 
 import structlog
-from django.db import DatabaseError, transaction
+from django.db import DatabaseError, OperationalError, ProgrammingError, transaction
 from django.db.models import Exists, F, OuterRef, Q, Subquery
 from django.utils import timezone
 
@@ -924,6 +924,17 @@ def publish_backlog(
             return True
 
 
+def _is_missing_relation(exc: Exception) -> bool:
+    """Whether a database error says a table does not exist yet (the code was
+    rolled out before its migration), as opposed to any other failure."""
+    cause = exc.__cause__ or exc
+    state = getattr(cause, "sqlstate", None) or getattr(cause, "pgcode", None)
+    if state is not None:
+        return bool(state == "42P01")
+    message = str(exc).lower()
+    return "relation" in message and "does not exist" in message
+
+
 def publish_backlogs() -> dict:
     """Publish provisioned consumers' backlogs: the periodic run.
 
@@ -947,21 +958,31 @@ def publish_backlogs() -> dict:
         "errors": 0,
         "deferred": 0,
     }
-    org_ids = list(
-        AgentccSettledEntriesConsumer.objects.values_list(
-            "organization_id", flat=True
-        ).distinct()
-    )
-    swept = Subquery(
-        AgentccSettledEntriesFeed.objects.filter(organization=OuterRef("pk")).values(
-            "last_swept_at"
-        )[:1]
-    )
-    organizations = list(
-        Organization.objects.filter(pk__in=org_ids)
-        .annotate(last_swept=swept)
-        .order_by(F("last_swept").asc(nulls_first=True), "pk")[:MAX_ORGS_PER_RUN]
-    )
+    try:
+        org_ids = list(
+            AgentccSettledEntriesConsumer.objects.values_list(
+                "organization_id", flat=True
+            ).distinct()
+        )
+        swept = Subquery(
+            AgentccSettledEntriesFeed.objects.filter(
+                organization=OuterRef("pk")
+            ).values("last_swept_at")[:1]
+        )
+        organizations = list(
+            Organization.objects.filter(pk__in=org_ids)
+            .annotate(last_swept=swept)
+            .order_by(F("last_swept").asc(nulls_first=True), "pk")[:MAX_ORGS_PER_RUN]
+        )
+    except (ProgrammingError, OperationalError) as exc:
+        if not _is_missing_relation(exc):
+            raise
+        logger.warning(
+            "settled_entries_publish_skipped",
+            reason="tables_missing",
+            error_type=type(exc).__name__,
+        )
+        return {"skipped": True, "reason": "tables_missing"}
     started = time.monotonic()
     visited = 0
     for organization in organizations:

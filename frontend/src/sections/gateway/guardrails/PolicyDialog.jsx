@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import {
   Autocomplete,
   Box,
@@ -32,6 +33,11 @@ import {
 } from "../settings/guardrailChecks";
 import GuardrailCheckDialog from "../settings/GuardrailCheckDialog";
 import {
+  FIELD_ROW_KEEP,
+  fieldRowSx,
+  smallFieldSx,
+} from "../components/frame/fieldRow";
+import {
   useCreateGuardrailPolicy,
   useUpdateGuardrailPolicy,
 } from "./hooks/useGuardrailPolicies";
@@ -53,7 +59,7 @@ const initial = {
 const REMEDIATION_MONITOR_NOTE =
   "Monitor mode only logs, so content is not redacted.";
 const REMEDIATION_ENFORCE_NOTE =
-  "On pass-through routes such as /v1/responses, the redaction is written into the forwarded request, or the request is refused if it cannot be. Native /v1/completions still forwards the prompt unchanged.";
+  "Pass-through routes such as /v1/responses get the redaction or are refused; native /v1/completions forwards the prompt unchanged.";
 const errorText = (value) => {
   if (Array.isArray(value)) return value.map(errorText).join(" ");
   if (value && typeof value === "object")
@@ -96,7 +102,9 @@ const effectiveKeyStatus = (key) => {
 const keyOptionLabel = (key) => {
   const status = effectiveKeyStatus(key);
   const created = key.createdAt || key.created_at;
-  const createdPart = created ? ` · created ${String(created).slice(0, 10)}` : "";
+  const createdPart = created
+    ? ` · created ${String(created).slice(0, 10)}`
+    : "";
   return `${key.name} (${keyPrefixLabel(key)}…) · ${status}${createdPart}`;
 };
 
@@ -282,7 +290,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
         isValid={!pending}
         isLoading={pending}
         modalWidth="640px"
-        paperSx={{ maxHeight: "90vh" }}
+        paperSx={{ maxHeight: "90vh", ...smallFieldSx }}
       >
         <Box
           data-testid="guardrail-policy-dialog"
@@ -290,9 +298,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
         >
           <Stack spacing={2}>
             {errors.form && (
-              <Typography variant="s1" color="error">
-                {errorText(errors.form)}
-              </Typography>
+              <Alert severity="error">{errorText(errors.form)}</Alert>
             )}
             <TextField
               label="Name"
@@ -318,7 +324,9 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                 options={keys}
                 value={keys.filter((key) => appliedKeys.includes(key.id))}
                 getOptionLabel={keyOptionLabel}
-                getOptionDisabled={(key) => effectiveKeyStatus(key) !== "active"}
+                getOptionDisabled={(key) =>
+                  effectiveKeyStatus(key) !== "active"
+                }
                 isOptionEqualToValue={(a, b) => a.id === b.id}
                 onChange={(_, selected) =>
                   change(
@@ -341,8 +349,8 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                 color="text.secondary"
                 sx={{ display: "block", mt: 0.5 }}
               >
-                This policy applies only to the keys you choose. Org-wide checks
-                are set on the Overview and Rules tabs and apply to every key.
+                Applies only to the keys you choose. Org-wide checks are set on
+                the Rules tab.
               </Typography>
             </Box>
             <FormControl error={Boolean(errors.mode)}>
@@ -369,12 +377,9 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                 data-testid="policy-mode-speech-note"
                 sx={{ display: "block", mt: 0.5 }}
               >
-                On speech-to-text and text-to-speech streams, Monitor policies
-                and Warn or Log checks don&apos;t run. Enforce Block checks run
-                only where there is text to read: text sent for speech, or
-                transcripts (not on Cartesia turn-based transcription). A check
-                that runs before the model is skipped on speech-to-text streams
-                instead of stopping them.
+                On speech streams, Monitor policies and Warn or Log checks
+                don&apos;t run, and checks before the model are skipped on
+                speech-to-text streams.
               </Typography>
               <Typography
                 variant="s3"
@@ -427,6 +432,9 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                       alignItems="center"
                       gap={1}
                       flexWrap="wrap"
+                      // With an action select, the switch, buttons and notes
+                      // line up with the select's box, not its label.
+                      sx={showAction ? fieldRowSx : undefined}
                     >
                       <FormControlLabel
                         sx={{ minWidth: 190 }}
@@ -503,7 +511,8 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                           )}
                           {(item.fields ||
                             hasBuiltinConfigEditor(item.name)) && (
-                            <Button variant="outlined"
+                            <Button
+                              variant="outlined"
                               size="small"
                               aria-label={
                                 hasBuiltinConfigEditor(item.name)
@@ -536,6 +545,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                           variant="s3"
                           color="text.secondary"
                           data-testid="pii-remediation-mode-note"
+                          className={FIELD_ROW_KEEP}
                           sx={{ flexBasis: "100%" }}
                         >
                           {form.mode === "monitor"

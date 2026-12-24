@@ -307,8 +307,9 @@ func TestShutdown_DeliversBufferedRequestLogs(t *testing.T) {
 	}
 }
 
-// A request that outlasts shutdown_timeout makes the gateway exit 1, but only
-// after it has sent the request logs it buffered.
+// A request that outlasts shutdown_timeout makes the gateway exit 1, after
+// canceling the active request so both the earlier buffered request log and
+// the shutdown-interrupted request log are delivered.
 func TestShutdown_DeliversRequestLogsWhenTheDrainTimesOut(t *testing.T) {
 	g := startGateway(t, 300*time.Millisecond, false)
 	if err := g.chat("hi"); err != nil {
@@ -324,8 +325,8 @@ func TestShutdown_DeliversRequestLogsWhenTheDrainTimesOut(t *testing.T) {
 	if code := g.cmd.ProcessState.ExitCode(); code != 1 {
 		t.Errorf("exit code %d, want 1", code)
 	}
-	if n := g.acceptedLogs(); n != 1 {
-		t.Errorf("backend got %d request logs, want 1", n)
+	if n := g.acceptedLogs(); n != 2 {
+		t.Errorf("backend got %d request logs, want 2", n)
 	}
 }
 

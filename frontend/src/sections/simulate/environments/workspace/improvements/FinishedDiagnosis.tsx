@@ -52,7 +52,7 @@ export default function FinishedDiagnosis({
               ? "solar:alt-arrow-down-linear"
               : "solar:alt-arrow-right-linear"
           }
-          width={12}
+          width={11}
           sx={{ color: "text.tertiary", flexShrink: 0 }}
         />
         <Typography sx={{ typography: "s1", fontWeight: 500, flexShrink: 0 }}>

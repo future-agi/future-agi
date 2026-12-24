@@ -61,6 +61,16 @@ describe("normalizeApiKey", () => {
     });
   });
 
+  it("keeps an unknown previous-secret count apart from zero", () => {
+    const count = (value) =>
+      normalizeApiKey({ previous_secret_request_count: value })
+        .previousSecretRequestCount;
+
+    expect(count(null)).toBeNull();
+    expect(count(undefined)).toBeNull();
+    expect(count(0)).toBe(0);
+  });
+
   it("preserves existing camelCase values when both shapes are present", () => {
     const normalized = normalizeApiKey({
       gatewayKeyId: "ui-gateway-key-id",

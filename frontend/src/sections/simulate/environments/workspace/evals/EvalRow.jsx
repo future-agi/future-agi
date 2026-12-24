@@ -21,7 +21,7 @@ export default function EvalRow({ item, action, dense }) {
           bgcolor: "background.neutral",
         }}
       >
-        <Iconify icon={item.icon || "solar:shield-check-linear"} width={16} />
+        <Iconify icon={item.icon || "solar:shield-check-linear"} width={14} />
       </Box>
       <Box flex={1} minWidth={0}>
         <Stack direction="row" alignItems="center" spacing={0.75}>

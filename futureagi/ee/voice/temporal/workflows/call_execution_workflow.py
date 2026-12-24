@@ -82,6 +82,7 @@ with workflow.unsafe.imports_passed_through():
 
 
 _REQUIRE_CALL_DATA_PATCH = "require-fetched-call-data"
+_LIVEKIT_MAX_DURATION_PATCH = "livekit-max-call-duration"
 # A Vapi call result counts only when the read returned the initiated call id.
 _CALL_RESULT_TRUST_PATCH = "call-result-trust-v1"
 # Extend the verified-result rule to non-Vapi providers (LiveKit, Bland, Retell).
@@ -90,6 +91,9 @@ _ALL_PROVIDER_RESULT_TRUST_PATCH = "call-result-trust-all-providers-v1"
 _MONITOR_UNREADABLE_BILL_PATCH = "monitor-unreadable-bill-v1"
 # A cancellation during a Vapi result read bills monitored usage and stops cleanly.
 _CANCEL_RESULT_READ_PATCH = "cancel-vapi-result-read-v1"
+# Slack on top of the configured call length so a call that runs to its limit
+# is not cut off by the workflow before the agent reports call_ended.
+_CALL_DURATION_MARGIN_SECONDS = 300
 
 # A Vapi result read makes one GET per attempt; Temporal retries it within a
 # window, so a burst of rate limiting is ridden out and a hung read ends.
@@ -100,6 +104,23 @@ _CLEANUP_READ_WINDOW = timedelta(seconds=240)
 
 _RESULT_UNAVAILABLE = "Could not fetch or store the call result."
 _RESULT_UNVERIFIED = "The call result could not be verified."
+
+
+def _max_call_seconds(voice_settings) -> int:
+    """Configured max call length in seconds (35 min default)."""
+    return int((voice_settings or {}).get("max_call_duration_in_minutes", 35) * 60)
+
+
+def _livekit_wait_seconds(monitor_cap: int, max_call_seconds: int) -> int:
+    """How long to wait for call_ended, bounded by the crash-safety cap."""
+    return min(monitor_cap, max(2100, max_call_seconds + _CALL_DURATION_MARGIN_SECONDS))
+
+
+def _bridge_timeout(max_call_seconds: int) -> timedelta:
+    """start_to_close for run_bridge: never below 40 min, above the call limit."""
+    return timedelta(
+        seconds=max(2400, max_call_seconds + _CALL_DURATION_MARGIN_SECONDS)
+    )
 
 
 def _is_unavailable_result_read(error: ActivityError) -> bool:
@@ -487,6 +508,14 @@ class CallExecutionWorkflow:
                 self._result_provider_config = {
                     "api_key": prepare_result.client_api_key
                 }
+            max_call_seconds = _max_call_seconds(prepare_result.voice_settings)
+            # Old histories used a fixed 40 min bridge timeout and 35 min wait.
+            use_call_duration = workflow.patched(_LIVEKIT_MAX_DURATION_PATCH)
+            bridge_timeout = (
+                _bridge_timeout(max_call_seconds)
+                if use_call_duration
+                else timedelta(minutes=40)
+            )
             if bridge_type:
                 # Web bridge (Vapi, Retell, LiveKit bridge): run bridge activity in parallel
                 bridge_task = workflow.start_activity(
@@ -497,12 +526,7 @@ class CallExecutionWorkflow:
                         connection_type=bridge_type,
                         customer_api_key=prepare_result.client_api_key or "",
                         customer_assistant_id=prepare_result.client_assistant_id or "",
-                        max_duration_seconds=int(
-                            (prepare_result.voice_settings or {}).get(
-                                "max_call_duration_in_minutes", 35
-                            )
-                            * 60
-                        ),
+                        max_duration_seconds=max_call_seconds,
                         customer_livekit_url=prepare_result.metadata.get(
                             "customer_livekit_url", ""
                         ),
@@ -513,7 +537,7 @@ class CallExecutionWorkflow:
                             "customer_livekit_api_secret", ""
                         ),
                     ),
-                    start_to_close_timeout=timedelta(minutes=40),
+                    start_to_close_timeout=bridge_timeout,
                     heartbeat_timeout=timedelta(minutes=1),
                     retry_policy=NO_RETRY_POLICY,
                     task_queue=QUEUE_L,
@@ -554,9 +578,14 @@ class CallExecutionWorkflow:
                 ).strip()
                 self._prepare_livekit_monitoring(active_room_sid)
                 # LiveKit: signal-based monitoring (webhook → Temporal signal)
-                # Cap at 35 min — if the agent worker crashes and never sends
-                # call_ended, we don't want to wait for the full VAPI timeout.
-                livekit_timeout = min(monitor_call_max_duration, 2100)
+                # Wait for the configured call length plus a margin; if the
+                # agent worker crashes and never sends call_ended, the cap
+                # bounds the wait.
+                livekit_timeout = (
+                    _livekit_wait_seconds(monitor_call_max_duration, max_call_seconds)
+                    if use_call_duration
+                    else min(monitor_call_max_duration, 2100)
+                )
                 try:
                     await workflow.wait_condition(
                         lambda: self._call_ended or self._cancelled,

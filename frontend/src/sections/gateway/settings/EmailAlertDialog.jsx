@@ -1,5 +1,5 @@
 import { getGatewayAuthenticationErrorMessage } from "src/utils/errorUtils";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -11,13 +11,21 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControl,
   FormControlLabel,
+  FormHelperText,
+  FormLabel,
+  IconButton,
   MenuItem,
   Stack,
+  Tooltip,
   TextField,
   Typography,
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
+import { Controller, useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import NotificationFilters from "../notification-filters/NotificationFilters";
@@ -27,15 +35,12 @@ import {
   useUpdateEmailAlert,
   useTestEmailAlert,
 } from "./hooks/useEmailAlerts";
+import { EVENT_OPTIONS } from "./emailAlertEvents";
+import { smallFieldSx } from "../components/frame/fieldRow";
 
-const EVENT_OPTIONS = [
-  { value: "budget.exceeded", label: "Budget exceeded" },
-  { value: "error.occurred", label: "Error occurred" },
-  { value: "error.rate_spike", label: "Error rate spike" },
-  { value: "guardrail.triggered", label: "Guardrail triggered" },
-  { value: "latency.spike", label: "Latency spike" },
-  { value: "cost.threshold", label: "Cost threshold" },
-];
+// Full timing detail behind the info tip under the event checkboxes.
+const EVENT_TIMING_DETAIL =
+  "Error occurred, Guardrail triggered and Budget exceeded are sent when the gateway logs the request; Budget exceeded is sent once per budget level per budget period, or, when the gateway does not name the level, once per error code per UTC day. Error rate spike, Latency spike and Cost threshold are checked every minute against your gateway's request logs, and sent again after each cooldown while the threshold is still crossed.";
 
 // Request events are sent when the gateway's request log arrives; threshold
 // events are evaluated every minute from the org's request logs (R7-ALERTS).
@@ -111,30 +116,222 @@ const PROVIDER_OPTIONS = [
   { value: "smtp", label: "SMTP" },
 ];
 
+const WHOLE_NUMBER = /^\d+$/;
+const isEmail = (value) => z.email().safeParse(value).success;
+const hasText = (value) => Boolean(value?.trim());
+
+const storedConfigOf = (alert) =>
+  alert?.providerConfig || alert?.provider_config || {};
+
+// The server sends a saved password only to the host and port it was saved for.
+const sameSmtpServer = (alert, host, port) => {
+  const cfg = storedConfigOf(alert);
+  return (
+    host.trim().toLowerCase() === (cfg.host || "").trim().toLowerCase() &&
+    Number(port) === Number(cfg.port || 587)
+  );
+};
+
+const formValuesFor = (alert) => {
+  const cfg = storedConfigOf(alert);
+  const smtp = alert?.provider === "smtp";
+  return {
+    name: alert?.name || "",
+    recipients: alert?.recipients || [],
+    events: alert?.events || [],
+    thresholds: thresholdState(alert?.thresholds),
+    provider: alert?.provider || "sendgrid",
+    apiKey: "",
+    fromEmail: cfg.from_email || "",
+    smtpHost: (smtp && cfg.host) || "",
+    smtpPort: String((smtp && cfg.port) || 587),
+    smtpUsername: (smtp && cfg.username) || "",
+    smtpPassword: "",
+    cooldownMinutes: String(
+      alert?.cooldownMinutes ?? alert?.cooldown_minutes ?? 5,
+    ),
+    isActive: alert?.is_active !== false,
+    filters: alert?.filters || {},
+  };
+};
+
+const shownThresholdFields = (events) =>
+  THRESHOLD_FIELDS.filter((field) =>
+    field.events.some((event) => events.includes(event)),
+  );
+
+const alertSchema = (alert) => {
+  const cfg = storedConfigOf(alert);
+  const keeps = (provider, secret) =>
+    Boolean(alert) && alert.provider === provider && Boolean(cfg[secret]);
+
+  return z
+    .object({
+      name: z.string(),
+      recipients: z.array(z.string()),
+      events: z.array(z.string()),
+      thresholds: z.record(z.string(), z.string()),
+      provider: z.string(),
+      apiKey: z.string(),
+      fromEmail: z.string(),
+      smtpHost: z.string(),
+      smtpPort: z.string(),
+      smtpUsername: z.string(),
+      smtpPassword: z.string(),
+      cooldownMinutes: z.string(),
+      isActive: z.boolean(),
+      filters: z.record(z.string(), z.any()),
+    })
+    .superRefine((values, ctx) => {
+      const fail = (path, message) =>
+        ctx.addIssue({ code: "custom", path, message });
+
+      if (!hasText(values.name)) fail(["name"], "Enter an alert name.");
+      const badRecipients = values.recipients.filter(
+        (email) => !isEmail(email),
+      );
+      if (values.recipients.length === 0) {
+        fail(["recipients"], "Add at least one recipient.");
+      } else if (badRecipients.length) {
+        fail(["recipients"], `Not a valid email: ${badRecipients.join(", ")}`);
+      }
+      if (values.events.length === 0) {
+        fail(["events"], "Select at least one event.");
+      }
+      shownThresholdFields(values.events).forEach((field) => {
+        const text = values.thresholds[field.key] ?? "";
+        if (text.trim() === "" || !field.check(Number(text))) {
+          fail(["thresholds", field.key], field.error);
+        }
+      });
+
+      if (values.provider === "smtp") {
+        if (!hasText(values.smtpHost))
+          fail(["smtpHost"], "Enter the SMTP host.");
+        const port = Number(values.smtpPort);
+        if (!WHOLE_NUMBER.test(values.smtpPort) || port < 1 || port > 65535) {
+          fail(["smtpPort"], "Enter a port from 1 to 65535.");
+        }
+        const hasUsername = hasText(values.smtpUsername);
+        const savedPassword = keeps("smtp", "password");
+        const hasPassword =
+          hasText(values.smtpPassword) ||
+          (savedPassword &&
+            sameSmtpServer(alert, values.smtpHost, values.smtpPort));
+        if (hasUsername && !hasPassword) {
+          fail(
+            ["smtpPassword"],
+            savedPassword
+              ? "Enter the password again: the saved one is only sent to the host and port it was saved for."
+              : "Enter the password too, or clear the username.",
+          );
+        }
+        if (!hasUsername && hasText(values.smtpPassword)) {
+          fail(
+            ["smtpUsername"],
+            "Enter the username too, or clear the password.",
+          );
+        }
+      } else if (
+        !hasText(values.apiKey) &&
+        !keeps(values.provider, "api_key")
+      ) {
+        fail(["apiKey"], "Enter the API key.");
+      }
+      if (!hasText(values.fromEmail)) {
+        fail(["fromEmail"], "Enter the from email.");
+      } else if (!isEmail(values.fromEmail.trim())) {
+        fail(["fromEmail"], "Enter a valid email address.");
+      }
+
+      if (!WHOLE_NUMBER.test(values.cooldownMinutes)) {
+        fail(
+          ["cooldownMinutes"],
+          "Enter a whole number of minutes, 0 or more.",
+        );
+      }
+    });
+};
+
+const buildProviderConfig = (values, alert) => {
+  const fromEmail = values.fromEmail.trim();
+  if (values.provider === "smtp") {
+    const config = {
+      host: values.smtpHost.trim(),
+      port: Number(values.smtpPort),
+      from_email: fromEmail,
+      use_tls: true,
+    };
+    if (values.smtpUsername) config.username = values.smtpUsername;
+    if (values.smtpPassword) config.password = values.smtpPassword;
+    // An older alert can hold a password with no username: it sends without a
+    // login, and the server saves both or neither.
+    const saved = storedConfigOf(alert);
+    const clearsSavedLogin =
+      alert?.provider === "smtp" &&
+      (hasText(saved.username) || hasText(saved.password)) &&
+      !hasText(values.smtpUsername);
+    if (clearsSavedLogin) {
+      config.username = "";
+      config.password = "";
+    }
+    return config;
+  }
+  const config = { from_email: fromEmail };
+  if (values.apiKey) config.api_key = values.apiKey;
+  return config;
+};
+
+const thresholdPayloadFor = (stored, values) => {
+  const payload = {};
+  for (const [key, value] of Object.entries(stored || {})) {
+    const field = THRESHOLD_FIELDS.find((f) => f.key === key);
+    if (!field || (typeof value === "number" && field.check(value))) {
+      payload[key] = value;
+    }
+  }
+  for (const field of shownThresholdFields(values.events)) {
+    payload[field.key] = Number(values.thresholds[field.key]);
+  }
+  return payload;
+};
+
+function FormField({ control, name, helperText, deps, ...props }) {
+  return (
+    <Controller
+      name={name}
+      control={control}
+      rules={deps ? { deps } : undefined}
+      render={({ field, fieldState: { error } }) => (
+        <TextField
+          {...field}
+          {...props}
+          size="small"
+          fullWidth
+          error={Boolean(error)}
+          helperText={error?.message ?? helperText}
+        />
+      )}
+    />
+  );
+}
+
+FormField.propTypes = {
+  control: PropTypes.object.isRequired,
+  name: PropTypes.string.isRequired,
+  helperText: PropTypes.node,
+  deps: PropTypes.arrayOf(PropTypes.string),
+};
+
 export default function EmailAlertDialog({ open, onClose, alert }) {
   const isEdit = Boolean(alert);
-
-  const [name, setName] = useState(alert?.name || "");
-  const [recipients, setRecipients] = useState(alert?.recipients || []);
-  const [events, setEvents] = useState(alert?.events || []);
-  const [provider, setProvider] = useState(alert?.provider || "sendgrid");
-  const [cooldownMinutes, setCooldownMinutes] = useState(
-    alert?.cooldownMinutes ?? alert?.cooldown_minutes ?? 5,
-  );
-  const [isActive, setIsActive] = useState(alert?.is_active !== false);
-  const [filters, setFilters] = useState(alert?.filters || {});
-  const [thresholds, setThresholds] = useState(() =>
-    thresholdState(alert?.thresholds),
-  );
-
-  // Provider config
-  const [apiKey, setApiKey] = useState("");
-  const [fromEmail, setFromEmail] = useState("");
-  const [smtpHost, setSmtpHost] = useState("");
-  const [smtpPort, setSmtpPort] = useState(587);
-  const [smtpUsername, setSmtpUsername] = useState("");
-  const [smtpPassword, setSmtpPassword] = useState("");
-
+  const schema = useMemo(() => alertSchema(alert), [alert]);
+  const { control, handleSubmit, reset, trigger, watch, formState } = useForm({
+    mode: "onTouched",
+    resolver: zodResolver(schema),
+    defaultValues: formValuesFor(alert),
+  });
+  const [filtersIncomplete, setFiltersIncomplete] = useState(false);
   const [error, setError] = useState(null);
   const [testResult, setTestResult] = useState(null);
 
@@ -142,114 +339,41 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
   const { mutate: updateAlert, isPending: isUpdating } = useUpdateEmailAlert();
   const { mutate: testAlert, isPending: isTesting } = useTestEmailAlert();
 
+  const [savedAlertToCheck, setSavedAlertToCheck] = useState(null);
+
   useEffect(() => {
-    if (alert) {
-      setName(alert.name || "");
-      setRecipients(alert.recipients || []);
-      setEvents(alert.events || []);
-      setProvider(alert.provider || "sendgrid");
-      setCooldownMinutes(alert.cooldownMinutes ?? alert.cooldown_minutes ?? 5);
-      setIsActive(alert.is_active !== false);
-      setFilters(alert.filters || {});
-      setThresholds(thresholdState(alert.thresholds));
-      // Provider config is masked, so we don't pre-fill sensitive fields
-      const cfg = alert.providerConfig || alert.provider_config || {};
-      setFromEmail(cfg.from_email || "");
-      if (alert.provider === "smtp") {
-        setSmtpHost(cfg.host || "");
-        setSmtpPort(cfg.port || 587);
-        setSmtpUsername(cfg.username || "");
-      }
-    } else {
-      setName("");
-      setRecipients([]);
-      setEvents([]);
-      setProvider("sendgrid");
-      setCooldownMinutes(5);
-      setIsActive(true);
-      setFilters({});
-      setThresholds(thresholdState());
-      setApiKey("");
-      setFromEmail("");
-      setSmtpHost("");
-      setSmtpPort(587);
-      setSmtpUsername("");
-      setSmtpPassword("");
-    }
+    reset(formValuesFor(alert));
+    setSavedAlertToCheck(open ? alert : null);
     setError(null);
     setTestResult(null);
-  }, [alert, open]);
+  }, [alert, open, reset]);
 
-  const shownThresholds = THRESHOLD_FIELDS.filter((field) =>
-    field.events.some((event) => events.includes(event)),
-  );
+  useEffect(() => {
+    if (savedAlertToCheck) trigger();
+  }, [savedAlertToCheck, trigger]);
 
-  const setThreshold = (key, value) =>
-    setThresholds((prev) => ({ ...prev, [key]: value }));
+  const events = watch("events");
+  const provider = watch("provider");
+  const cooldownMinutes = watch("cooldownMinutes");
+  const [smtpHost, smtpPort] = watch(["smtpHost", "smtpPort"]);
+  const shownThresholds = shownThresholdFields(events);
+  const keepsSecret = (secret) =>
+    isEdit &&
+    alert.provider === provider &&
+    Boolean(storedConfigOf(alert)[secret]);
 
-  const buildProviderConfig = () => {
-    if (provider === "sendgrid" || provider === "resend") {
-      const config = { from_email: fromEmail };
-      if (apiKey) config.api_key = apiKey;
-      return config;
-    }
-    if (provider === "smtp") {
-      const config = {
-        host: smtpHost,
-        port: smtpPort,
-        from_email: fromEmail,
-        use_tls: true,
-      };
-      if (smtpUsername) config.username = smtpUsername;
-      if (smtpPassword) config.password = smtpPassword;
-      return config;
-    }
-    return {};
-  };
-
-  const handleSave = () => {
+  const onSubmit = (values) => {
     setError(null);
-    if (!name.trim()) {
-      setError("Alert name is required.");
-      return;
-    }
-    if (recipients.length === 0) {
-      setError("At least one recipient is required.");
-      return;
-    }
-    if (events.length === 0) {
-      setError("Select at least one event type.");
-      return;
-    }
-
-    // Stored keys the dialog does not show are kept as they are, except a
-    // threshold value the backend would refuse (it is never evaluated).
-    const thresholdPayload = {};
-    for (const [key, value] of Object.entries(alert?.thresholds || {})) {
-      const field = THRESHOLD_FIELDS.find((f) => f.key === key);
-      if (!field || (typeof value === "number" && field.check(value))) {
-        thresholdPayload[key] = value;
-      }
-    }
-    for (const field of shownThresholds) {
-      const value = Number(thresholds[field.key]);
-      if (thresholds[field.key] === "" || !field.check(value)) {
-        setError(field.error);
-        return;
-      }
-      thresholdPayload[field.key] = value;
-    }
-
     const payload = {
-      name: name.trim(),
-      recipients,
-      events,
-      thresholds: thresholdPayload,
-      provider,
-      provider_config: buildProviderConfig(),
-      cooldown_minutes: cooldownMinutes,
-      is_active: isActive,
-      filters: cleanFilters(filters),
+      name: values.name.trim(),
+      recipients: values.recipients,
+      events: values.events,
+      thresholds: thresholdPayloadFor(alert?.thresholds, values),
+      provider: values.provider,
+      provider_config: buildProviderConfig(values, alert),
+      cooldown_minutes: Number(values.cooldownMinutes),
+      is_active: values.isActive,
+      filters: cleanFilters(values.filters),
     };
 
     const handler = {
@@ -297,20 +421,12 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
     );
   };
 
-  const toggleEvent = (eventValue) => {
-    setEvents((prev) =>
-      prev.includes(eventValue)
-        ? prev.filter((e) => e !== eventValue)
-        : [...prev, eventValue],
-    );
-  };
-
   return (
     <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
-      PaperProps={{ sx: { maxWidth: 720 } }}
+      PaperProps={{ sx: { maxWidth: 720, ...smallFieldSx } }}
       fullWidth
     >
       <DialogTitle>
@@ -321,95 +437,146 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
 
       <DialogContent dividers>
         <Stack spacing={2.5} sx={{ pt: 1 }}>
-          <TextField
+          <FormField
+            control={control}
+            name="name"
             label="Alert name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            size="small"
-            fullWidth
             required
-            placeholder="e.g. Production Error Alerts"
+            placeholder="e.g. Production error alerts"
           />
 
-          <Autocomplete
-            multiple
-            freeSolo
-            options={[]}
-            value={recipients}
-            onChange={(_, newValue) => setRecipients(newValue)}
-            renderTags={(value, getTagProps) =>
-              value.map((option, index) => (
-                <Chip
-                  variant="outlined"
-                  label={option}
-                  size="small"
-                  {...getTagProps({ index })}
-                  key={option}
-                />
-              ))
-            }
-            renderInput={(params) => (
-              <TextField
-                {...params}
-                label="Recipients"
-                size="small"
-                placeholder="Type email and press Enter"
-                helperText="Press Enter after each email address"
+          <Controller
+            name="recipients"
+            control={control}
+            render={({ field, fieldState: { error: fieldError } }) => (
+              <Autocomplete
+                multiple
+                freeSolo
+                autoSelect
+                options={[]}
+                value={field.value}
+                onChange={(_, newValue) =>
+                  field.onChange(newValue.map((email) => email.trim()))
+                }
+                onBlur={field.onBlur}
+                renderTags={(value, getTagProps) =>
+                  value.map((option, index) => (
+                    <Chip
+                      variant="outlined"
+                      label={option}
+                      size="small"
+                      color={isEmail(option) ? "default" : "error"}
+                      {...getTagProps({ index })}
+                      key={option}
+                    />
+                  ))
+                }
+                renderInput={(params) => (
+                  <TextField
+                    {...params}
+                    inputRef={field.ref}
+                    label="Recipients"
+                    required
+                    size="small"
+                    placeholder="Type email and press Enter"
+                    error={Boolean(fieldError)}
+                    helperText={
+                      fieldError?.message ??
+                      "Press Enter after each email address"
+                    }
+                  />
+                )}
               />
             )}
           />
 
-          <Box>
-            <Typography
-              sx={{
-                typography: "s2",
-                fontWeight: 500,
-                mb: 1,
-                color: "text.primary",
-              }}
-            >
-              Alert events
-            </Typography>
-            <Stack spacing={0.5}>
-              {EVENT_OPTIONS.map((opt) => (
-                <FormControlLabel
-                  key={opt.value}
-                  control={
-                    <Checkbox
-                      size="small"
-                      checked={events.includes(opt.value)}
-                      onChange={() => toggleEvent(opt.value)}
+          <Controller
+            name="events"
+            control={control}
+            render={({ field, fieldState: { error: fieldError } }) => (
+              <FormControl
+                component="fieldset"
+                required
+                error={Boolean(fieldError)}
+                onBlur={field.onBlur}
+              >
+                <FormLabel
+                  component="legend"
+                  sx={{
+                    typography: "s2",
+                    fontWeight: 500,
+                    mb: 1,
+                    color: "text.primary",
+                  }}
+                >
+                  Alert events
+                </FormLabel>
+                <Stack spacing={0.5}>
+                  {EVENT_OPTIONS.map((opt) => (
+                    <FormControlLabel
+                      key={opt.value}
+                      control={
+                        <Checkbox
+                          size="small"
+                          checked={field.value.includes(opt.value)}
+                          onChange={() =>
+                            field.onChange(
+                              field.value.includes(opt.value)
+                                ? field.value.filter((e) => e !== opt.value)
+                                : [...field.value, opt.value],
+                            )
+                          }
+                        />
+                      }
+                      label={
+                        <Typography sx={{ typography: "s2" }}>
+                          {opt.label}
+                        </Typography>
+                      }
                     />
-                  }
-                  label={
-                    <Typography sx={{ typography: "s2" }}>
-                      {opt.label}
-                    </Typography>
-                  }
-                />
-              ))}
-            </Stack>
-            <Typography
-              sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
-            >
-              Error occurred, Guardrail triggered and Budget exceeded are sent
-              when the gateway logs the request; Budget exceeded is sent once
-              per budget level per budget period, or, when the gateway does not
-              name the level, once per error code per UTC day.
-            </Typography>
-            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-              Error rate spike, Latency spike and Cost threshold are checked
-              every minute against your gateway&apos;s request logs, and sent
-              again after each cooldown while the threshold is still crossed.
-            </Typography>
-          </Box>
+                  ))}
+                </Stack>
+                {fieldError && (
+                  <FormHelperText sx={{ mx: 0 }}>
+                    {fieldError.message}
+                  </FormHelperText>
+                )}
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  gap={0.5}
+                  sx={{ mt: 0.5 }}
+                >
+                  <Typography typography="s3" color="text.secondary">
+                    Request events send when the request is logged; spikes and
+                    cost are checked every minute.
+                  </Typography>
+                  <Tooltip title={EVENT_TIMING_DETAIL}>
+                    <IconButton
+                      size="small"
+                      aria-label="When alert events send"
+                    >
+                      <Iconify icon="solar:info-circle-linear" width={14} />
+                    </IconButton>
+                  </Tooltip>
+                </Stack>
+              </FormControl>
+            )}
+          />
 
-          <NotificationFilters
-            key={`${alert?.id ?? "new"}-${open}`}
-            value={filters}
-            onChange={setFilters}
-            subject="this alert's emails"
-            statusNote="Narrows Error occurred only. Filters apply to the events sent when the gateway logs a request."
+          <Controller
+            name="filters"
+            control={control}
+            render={({ field }) => (
+              <NotificationFilters
+                key={`${alert?.id ?? "new"}-${open}`}
+                value={field.value}
+                onChange={field.onChange}
+                onIncompleteChange={setFiltersIncomplete}
+                subject="this alert's emails"
+                statusNote="Narrows Error occurred only. Filters apply to the events sent when the gateway logs a request."
+              />
+            )}
           />
 
           {shownThresholds.length > 0 && (
@@ -426,13 +593,12 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
               </Typography>
               <Stack spacing={2}>
                 {shownThresholds.map((field) => (
-                  <TextField
+                  <FormField
                     key={field.key}
+                    control={control}
+                    name={`thresholds.${field.key}`}
                     label={field.label}
-                    value={thresholds[field.key]}
-                    onChange={(e) => setThreshold(field.key, e.target.value)}
-                    size="small"
-                    fullWidth
+                    required
                     type="number"
                     helperText={field.helperText}
                   />
@@ -441,111 +607,113 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
             </Box>
           )}
 
-          <TextField
+          <FormField
+            control={control}
+            name="provider"
             select
             label="Email provider"
-            value={provider}
-            onChange={(e) => setProvider(e.target.value)}
-            size="small"
-            fullWidth
+            required
           >
             {PROVIDER_OPTIONS.map((p) => (
               <MenuItem key={p.value} value={p.value}>
                 {p.label}
               </MenuItem>
             ))}
-          </TextField>
+          </FormField>
 
-          {/* Provider-specific config */}
-          {(provider === "sendgrid" || provider === "resend") && (
+          {provider === "smtp" ? (
             <Stack spacing={2}>
-              <TextField
-                label="API Key"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                size="small"
-                fullWidth
-                type="password"
-                placeholder={isEdit ? "Leave empty to keep current" : ""}
-              />
-              <TextField
-                label="From email"
-                value={fromEmail}
-                onChange={(e) => setFromEmail(e.target.value)}
-                size="small"
-                fullWidth
-                placeholder="alerts@yourdomain.com"
-              />
-            </Stack>
-          )}
-
-          {provider === "smtp" && (
-            <Stack spacing={2}>
-              <TextField
-                label="SMTP Host"
-                value={smtpHost}
-                onChange={(e) => setSmtpHost(e.target.value)}
-                size="small"
-                fullWidth
+              <FormField
+                control={control}
+                name="smtpHost"
+                deps={["smtpPassword"]}
+                label="SMTP host"
                 required
                 placeholder="smtp.gmail.com"
               />
-              <TextField
-                label="SMTP Port"
-                value={smtpPort}
-                onChange={(e) => setSmtpPort(Number(e.target.value))}
-                size="small"
-                fullWidth
+              <FormField
+                control={control}
+                name="smtpPort"
+                deps={["smtpPassword"]}
+                label="SMTP port"
+                required
                 type="number"
               />
-              <TextField
+              <FormField
+                control={control}
+                name="smtpUsername"
+                deps={["smtpPassword"]}
                 label="Username"
-                value={smtpUsername}
-                onChange={(e) => setSmtpUsername(e.target.value)}
-                size="small"
-                fullWidth
+                helperText="Optional. Fill in both username and password, or neither."
               />
-              <TextField
+              <FormField
+                control={control}
+                name="smtpPassword"
+                deps={["smtpUsername"]}
                 label="Password"
-                value={smtpPassword}
-                onChange={(e) => setSmtpPassword(e.target.value)}
-                size="small"
-                fullWidth
                 type="password"
-                placeholder={isEdit ? "Leave empty to keep current" : ""}
-              />
-              <TextField
-                label="From email"
-                value={fromEmail}
-                onChange={(e) => setFromEmail(e.target.value)}
-                size="small"
-                fullWidth
-                placeholder="alerts@yourdomain.com"
+                placeholder={
+                  keepsSecret("password") &&
+                  sameSmtpServer(alert, smtpHost, smtpPort)
+                    ? "Leave empty to keep current"
+                    : ""
+                }
+                helperText="Optional. Fill in both username and password, or neither."
               />
             </Stack>
+          ) : (
+            <FormField
+              control={control}
+              name="apiKey"
+              label="API key"
+              type="password"
+              required={!keepsSecret("api_key")}
+              placeholder={
+                keepsSecret("api_key") ? "Leave empty to keep current" : ""
+              }
+            />
           )}
 
-          <TextField
-            label="Cooldown (minutes)"
-            value={cooldownMinutes}
-            onChange={(e) => setCooldownMinutes(Number(e.target.value))}
-            size="small"
-            fullWidth
-            type="number"
-            helperText="At most one email per alert every cooldown period; events in between are sent together in the next email."
+          <FormField
+            control={control}
+            name="fromEmail"
+            label="From email"
+            required
+            placeholder="alerts@yourdomain.com"
+            helperText="A sender your email provider has verified."
           />
 
-          <FormControlLabel
-            control={
-              <Checkbox
-                checked={isActive}
-                onChange={(e) => setIsActive(e.target.checked)}
-                size="small"
+          <FormField
+            control={control}
+            name="cooldownMinutes"
+            label="Cooldown (minutes)"
+            type="number"
+            helperText={
+              cooldownMinutes === "0"
+                ? "No cooldown, sends on every matching event."
+                : "At most one email per alert every cooldown period; events in between are sent together in the next email."
+            }
+          />
+
+          <Controller
+            name="isActive"
+            control={control}
+            render={({ field }) => (
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    checked={field.value}
+                    onChange={(e) => field.onChange(e.target.checked)}
+                    size="small"
+                  />
+                }
+                label={
+                  <Typography sx={{ typography: "s2" }}>
+                    Alert is active
+                  </Typography>
+                }
               />
-            }
-            label={
-              <Typography sx={{ typography: "s2" }}>Alert is active</Typography>
-            }
+            )}
           />
 
           {error && <Alert severity="error">{error}</Alert>}
@@ -576,7 +744,8 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
           color="primary"
           size="small"
           loading={isCreating || isUpdating}
-          onClick={handleSave}
+          disabled={!formState.isValid || filtersIncomplete}
+          onClick={handleSubmit(onSubmit)}
         >
           {isEdit ? "Update" : "Create"}
         </LoadingButton>

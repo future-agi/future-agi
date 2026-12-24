@@ -81,7 +81,7 @@ const ChooseProjectExperimentWinnerDrawerChild = ({
           padding: theme.spacing(2, 2.5, 0),
         }}
       >
-        <Typography fontWeight={600} fontSize="16px" color="text.primary">
+        <Typography fontWeight={600} fontSize="14px" color="text.primary">
           Winner Settings
         </Typography>
         <IconButton size="small" onClick={onClose}>
@@ -92,7 +92,7 @@ const ChooseProjectExperimentWinnerDrawerChild = ({
         variant="caption"
         sx={{ marginTop: 0, padding: theme.spacing(0, 2.5, 0) }}
         color="text.secondary"
-        fontSize="12px"
+        fontSize="11px"
         fontWeight={400}
       >
         Choose the overall importance value of the given variable below to
@@ -106,7 +106,7 @@ const ChooseProjectExperimentWinnerDrawerChild = ({
       >
         <Typography
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: 500,
             color: "text.primary",
             padding: theme.spacing(2, 2.5, 0),

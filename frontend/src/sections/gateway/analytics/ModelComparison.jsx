@@ -11,7 +11,8 @@ import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 import useCardLayout from "../components/useCardLayout";
 import { formatMs } from "../logs/logStatus";
 import { EMPTY, costTotal } from "../utils/formatters";
-import { providerLabel } from "../utils/providerLabel";
+import { isManagedMode, providerLabel } from "../utils/providerLabel";
+import { providerDisplayName } from "../providers/providerDisplayName";
 import { useAnalyticsModels } from "./hooks/useAnalyticsModels";
 import { AnalyticsQueryState } from "./ChartPanel";
 import { buildLogsDrilldown } from "./logsDrilldown";
@@ -38,6 +39,20 @@ export function compareModelMetric(a, b, _nodeA, _nodeB, descending) {
   return left - right;
 }
 
+// Bound repeating-decimal quotients (e.g. 28-digit Decimal divisions) for
+// per-request cost display while keeping tiny non-zero averages readable.
+export function boundPerRequestCost(value) {
+  if (value === null || value === undefined || value === "") return value;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return value;
+  if (n === 0) return 0;
+  const abs = Math.abs(n);
+  if (abs >= 1) return Number(n.toFixed(2));
+  if (abs >= 0.01) return Number(n.toFixed(4));
+  if (abs >= 1e-6) return Number(n.toFixed(6));
+  return Number(n.toPrecision(2));
+}
+
 // A row's cost over requests the gateway found no price for (stored at 0):
 // unknown when none had one, a floor when some had none.
 // An unknown sorts as missing, not as 0.
@@ -51,10 +66,14 @@ const rowCost = (value, row, of) =>
 const costOrUnknown = (value, row) =>
   rowCost(value, row).unknown ? null : numeric({ value });
 
-// The provider a row shows: "Future AGI managed" for a managed row, from
-// its billing mode, never from the provider's name; the org's own OpenRouter
-// key keeps "openrouter".
-const shownProvider = (row) => providerLabel(row?.provider, row?.billing_mode);
+// The provider a row shows: "Future AGI" for a managed row, from its billing
+// mode, never from the provider's name; non-managed rows show the brand name
+// for known provider IDs and the saved ID otherwise.
+const shownProvider = (row) => {
+  const raw = providerLabel(row?.provider, row?.billing_mode);
+  if (!raw || isManagedMode(row?.billing_mode)) return raw;
+  return providerDisplayName({ name: raw });
+};
 
 function Clipped({ value }) {
   return (
@@ -135,9 +154,11 @@ const columnsFor = (isPhone, cacheOff) =>
       flex: 0.8,
       valueGetter: ({ data }) => costOrUnknown(data.avg_cost_per_request, data),
       valueFormatter: ({ data }) =>
-        rowCost(data.avg_cost_per_request, data, "average").text,
+        rowCost(boundPerRequestCost(data.avg_cost_per_request), data, "average")
+          .text,
       tooltipValueGetter: ({ data }) =>
-        rowCost(data.avg_cost_per_request, data, "average").title,
+        rowCost(boundPerRequestCost(data.avg_cost_per_request), data, "average")
+          .title,
     },
     {
       field: "avg_latency_ms",
@@ -226,6 +247,7 @@ export default function ModelComparison({
       const label = link.scoped ? "View requests" : "View range";
       return (
         <Link
+          color="text.link"
           href={link.href}
           aria-label={`${label} for ${row?.model || "Unknown"}`}
           title={
@@ -290,13 +312,8 @@ export default function ModelComparison({
         Provider shows the most common provider for each row; metrics include
         all providers.
       </Typography>
-      {cacheOff && (
-        <Typography typography="s2" color="text.secondary">
-          {
-            "Response caching is off on this gateway. Cache hits reflect the selected period."
-          }
-        </Typography>
-      )}
+      {/* Cache off is said once, under the page's Cache hit rate figure,
+          and in the Cache hits column's tooltip. */}
       {/* Below 640 px the wide grid never mounts while a range loads: card
           skeletons stand in, and the grid stays only for the empty state. */}
       {stacked && (isLoading || isPlaceholderData) ? (
@@ -328,8 +345,6 @@ export default function ModelComparison({
             `${data.provider}/${data.model}/${data.billing_mode ?? ""}`
           }
           height={Math.min(560, 48 + Math.max(shown.length, 4) * 36)}
-          rowHeight={36}
-          headerHeight={36}
           emptyState={
             search && models.length
               ? {

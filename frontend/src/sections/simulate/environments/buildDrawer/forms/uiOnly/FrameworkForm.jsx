@@ -208,7 +208,7 @@ function AdapterSteps({ item, onBusyChange, onRepo }) {
                     ? "solar:check-circle-linear"
                     : "eos-icons:three-dots-loading"
                 }
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary", flexShrink: 0 }}
               />
               <Typography

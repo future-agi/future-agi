@@ -315,7 +315,11 @@ func TestReadyzPre733StillReportsLedgerStatus(t *testing.T) {
 	ks := auth.NewKeyStore(cfg.Auth, cfg.ControlPlane.SyncsKeys())
 	bp := capbudget.New(nil, nil, false, nil)
 	bp.SetRedisBudget(redisstate.NewBudgetStore(client, "test:readyz:pre733:"))
-	srv := New(cfg, "", registry, pipeline.NewEngine(bp), ks, nil, nil, nil, testModelDBPtr(), tenant.NewStore(), nil, client)
+	orgs := tenant.NewStore()
+	if err := loadOrgConfigs(t, orgs, noOrgConfigs); err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, "", registry, pipeline.NewEngine(bp), ks, nil, nil, nil, testModelDBPtr(), orgs, nil, client)
 	readyEpoch733(srv)
 	srv.ready.Store(true)
 	releaseTestServer(t, srv)

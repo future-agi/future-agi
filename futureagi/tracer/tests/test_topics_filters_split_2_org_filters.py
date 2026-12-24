@@ -4,7 +4,7 @@ The view reads the System fields the caller's Observe projects share, in
 the caller's organization and workspace only, over the past week by default
 and at most 30 days. It needs the topics entitlement, answers 404 while
 Topics is off, 503 when the read runs out of time, and keeps an answer for
-ten minutes.
+the hour; the sweep reads it ahead under the same key.
 """
 
 from __future__ import annotations
@@ -157,6 +157,48 @@ def test_a_second_request_is_served_from_the_cache(auth_client, observe_project,
     again = auth_client.get(URL, {"start": start, "end": end})
     assert first.json()["result"] == again.json()["result"] == {"fields": FIELDS}
     assert len(read) == 1
+
+
+# On the demo org every cold read of the fields under load ran past the
+# statement cap (503). The sweep reads them ahead for the project sets All
+# projects was read for, under the view's key, so the panel's first read of
+# the hour reads no spans.
+def test_the_fields_read_ahead_are_what_the_page_reads(
+    auth_client, observe_project, read
+):
+    from tracer.services.topics import org_overview
+
+    now = datetime(2026, 12, 8, 9, 20, tzinfo=UTC)
+    (window,) = org_overview.hour_windows(now)
+    organization_id = observe_project.organization_id
+    # Never read on All projects: nothing to read ahead.
+    assert org_overview.warm_filter_fields(organization_id, now) == 0
+    assert read == []
+
+    org_overview.note_read([observe_project], "prev7", [])
+    assert org_overview.warm_filter_fields(organization_id, now) == 1
+    assert read == [{"project_ids": [str(observe_project.id)], "window": window}]
+    # Kept already: the next turn reads nothing.
+    assert org_overview.warm_filter_fields(organization_id, now) == 0
+
+    response = auth_client.get(URL, {"start": iso(window[0]), "end": iso(window[1])})
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"] == {"fields": FIELDS}
+    assert len(read) == 1
+
+
+def test_a_read_ahead_that_fails_leaves_the_page_to_read(
+    auth_client, observe_project, monkeypatch
+):
+    from tracer.services.topics import org_overview
+
+    def slow(project_ids, window):
+        raise scope.ScopeUnavailable("Filter fields took too long to read.")
+
+    monkeypatch.setattr(scope, "org_filter_fields", slow)
+    now = datetime(2026, 12, 8, 9, 20, tzinfo=UTC)
+    org_overview.note_read([observe_project], "prev7", [])
+    assert org_overview.warm_filter_fields(observe_project.organization_id, now) == 0
 
 
 def test_is_not_found_while_topics_is_off(

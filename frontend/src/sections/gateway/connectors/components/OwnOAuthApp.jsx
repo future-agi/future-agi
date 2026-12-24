@@ -120,7 +120,7 @@ export default function OwnOAuthApp({ app, ownApp }) {
           <Button
             size="small"
             variant="outlined"
-            color="error"
+            color="inherit"
             onClick={() => setConfirming(true)}
           >
             Remove
@@ -188,6 +188,7 @@ export default function OwnOAuthApp({ app, ownApp }) {
         title={`Remove your OAuth app for ${app.name}?`}
         message={`The gateway stops using your OAuth app for new sign-ins to ${app.name}.`}
         confirmLabel="Remove"
+        confirmColor="error"
         isLoading={remove.isPending}
       />
     </Box>

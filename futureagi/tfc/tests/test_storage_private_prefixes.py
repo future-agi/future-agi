@@ -408,10 +408,15 @@ def test_the_retry_thread_is_given_the_gaps_in_force_when_it_was_started(monkeyp
     thread_class = MagicMock()
     monkeypatch.setattr(storage_client.threading, "Thread", thread_class)
 
-    storage_client.tighten_bundled_bucket_policy_on_startup("snapshot-bucket")
+    try:
+        storage_client.tighten_bundled_bucket_policy_on_startup("snapshot-bucket")
 
-    assert thread_class.call_args.kwargs["args"] == ("snapshot-bucket", (0.01, 0.01))
-    storage_client._startup_retry_buckets.discard("snapshot-bucket")
+        assert thread_class.call_args.kwargs["args"] == (
+            "snapshot-bucket",
+            (0.01, 0.01),
+        )
+    finally:
+        storage_client._startup_retry_buckets.discard("snapshot-bucket")
 
 
 def _paused_retry(monkeypatch, bucket):
@@ -541,6 +546,10 @@ def test_app_config_skips_storage_policy_tighten_for_inline_python(monkeypatch):
         called = True
         raise AssertionError("should not contact MinIO during python -c startup")
 
+    # Under pytest the guard returns early on the loaded pytest module and on the
+    # running-test variable; take both away so the argv check is what is tested.
+    monkeypatch.delitem(sys.modules, "pytest", raising=False)
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     monkeypatch.setattr(sys, "argv", ["-c"])
     monkeypatch.setattr(
         storage_client, "tighten_bundled_bucket_policy_on_startup", fail_if_called

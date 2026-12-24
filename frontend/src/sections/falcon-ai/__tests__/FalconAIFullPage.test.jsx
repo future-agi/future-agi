@@ -19,11 +19,13 @@ import useFalconStore from "../store/useFalconStore";
 
 const h = vi.hoisted(() => ({
   api: {
+    checkStreamStatus: vi.fn(),
     createConversation: vi.fn(),
     getConversation: vi.fn(),
     uploadFile: vi.fn(),
   },
   sendChat: vi.fn(),
+  sendReconnect: vi.fn(),
   notify: vi.fn(),
 }));
 
@@ -39,7 +41,7 @@ vi.mock("../hooks/useFalconSocket", () => ({
     sendChat: h.sendChat,
     sendStop: vi.fn(),
     sendFeedback: vi.fn(),
-    sendReconnect: vi.fn(),
+    sendReconnect: h.sendReconnect,
   }),
 }));
 vi.mock("../hooks/useFalconCatalog", () => ({ default: () => vi.fn() }));
@@ -84,7 +86,11 @@ function send(text) {
 beforeEach(() => {
   useFalconStore.getState().resetAll();
   Object.values(h.api).forEach((fn) => fn.mockReset());
+  h.api.checkStreamStatus.mockResolvedValue({
+    result: { stream_status: "none" },
+  });
   h.sendChat.mockReset();
+  h.sendReconnect.mockReset();
   h.notify.mockReset();
 });
 
@@ -226,5 +232,147 @@ describe("FalconAIFullPage message box across a workspace reset", () => {
       ),
     );
     expect(useFalconStore.getState().pendingPrompt).toBeNull();
+  });
+});
+
+describe("FalconAIFullPage deep-link stream status", () => {
+  it("locks the composer when reloading a chat whose reply is still running", async () => {
+    h.api.checkStreamStatus.mockResolvedValueOnce({
+      result: { stream_status: "running" },
+    });
+    h.api.getConversation.mockResolvedValueOnce({
+      result: {
+        id: "running-chat",
+        messages: [{ id: "m1", role: "user", content: "Analyze this run" }],
+      },
+    });
+
+    renderPage("/dashboard/falcon-ai/running-chat");
+
+    await waitFor(() =>
+      expect(h.api.checkStreamStatus).toHaveBeenCalledWith("running-chat"),
+    );
+    await waitFor(() =>
+      expect(useFalconStore.getState().isStreaming).toBe(true),
+    );
+    expect(h.sendReconnect).toHaveBeenCalledWith("running-chat");
+    expect(screen.getByPlaceholderText("Ask a follow-up...")).toBeDisabled();
+  });
+
+  it("keeps an active user-started reply intact when a late idle status arrives", async () => {
+    let resolveStatus;
+    h.api.checkStreamStatus.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveStatus = resolve;
+      }),
+    );
+    h.api.getConversation.mockResolvedValueOnce({
+      result: {
+        id: "race-idle-chat",
+        messages: [{ id: "m1", role: "assistant", content: "Earlier reply" }],
+      },
+    });
+
+    renderPage("/dashboard/falcon-ai/race-idle-chat");
+
+    await waitFor(() =>
+      expect(h.api.checkStreamStatus).toHaveBeenCalledWith("race-idle-chat"),
+    );
+
+    // User sends a new message before checkStreamStatus resolves.
+    act(() => {
+      useFalconStore.getState().setStreaming(true, "pending-assistant-msg");
+    });
+
+    await act(async () => {
+      resolveStatus({ result: { stream_status: "none" } });
+    });
+
+    expect(useFalconStore.getState().isStreaming).toBe(true);
+    expect(useFalconStore.getState().streamingMessageId).toBe(
+      "pending-assistant-msg",
+    );
+    expect(h.sendReconnect).not.toHaveBeenCalled();
+  });
+
+  it("does not clear streamingMessageId when a late running status arrives during an active reply", async () => {
+    let resolveStatus;
+    h.api.checkStreamStatus.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveStatus = resolve;
+      }),
+    );
+    h.api.getConversation.mockResolvedValueOnce({
+      result: {
+        id: "race-running-chat",
+        messages: [{ id: "m1", role: "assistant", content: "Earlier reply" }],
+      },
+    });
+
+    renderPage("/dashboard/falcon-ai/race-running-chat");
+
+    await waitFor(() =>
+      expect(h.api.checkStreamStatus).toHaveBeenCalledWith("race-running-chat"),
+    );
+
+    act(() => {
+      useFalconStore.getState().setStreaming(true, "pending-assistant-msg");
+    });
+
+    await act(async () => {
+      resolveStatus({ result: { stream_status: "running" } });
+    });
+
+    expect(useFalconStore.getState().isStreaming).toBe(true);
+    expect(useFalconStore.getState().streamingMessageId).toBe(
+      "pending-assistant-msg",
+    );
+    expect(h.sendReconnect).not.toHaveBeenCalled();
+  });
+
+  it("keeps the composer enabled when stream status is idle or check fails", async () => {
+    h.api.checkStreamStatus.mockRejectedValueOnce(new Error("network"));
+    h.api.getConversation.mockResolvedValueOnce({
+      result: {
+        id: "idle-chat",
+        messages: [{ id: "m1", role: "assistant", content: "All done." }],
+      },
+    });
+
+    renderPage("/dashboard/falcon-ai/idle-chat");
+
+    await waitFor(() =>
+      expect(h.api.checkStreamStatus).toHaveBeenCalledWith("idle-chat"),
+    );
+    await waitFor(() =>
+      expect(useFalconStore.getState().messages).toHaveLength(1),
+    );
+    expect(useFalconStore.getState().isStreaming).toBe(false);
+    expect(screen.getByPlaceholderText("Ask a follow-up...")).toBeEnabled();
+  });
+
+  it("ignores a late running stream status after a workspace reset", async () => {
+    let resolveStatus;
+    h.api.checkStreamStatus.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveStatus = resolve;
+      }),
+    );
+    h.api.getConversation.mockResolvedValueOnce({
+      result: { id: "stale-chat", messages: [] },
+    });
+
+    renderPage("/dashboard/falcon-ai/stale-chat");
+
+    await waitFor(() =>
+      expect(h.api.checkStreamStatus).toHaveBeenCalledWith("stale-chat"),
+    );
+    act(() => useFalconStore.getState().resetAll());
+    await act(async () => {
+      resolveStatus({ result: { stream_status: "running" } });
+    });
+
+    expect(useFalconStore.getState().isStreaming).toBe(false);
+    expect(screen.getByPlaceholderText("Ask anything...")).toBeEnabled();
   });
 });

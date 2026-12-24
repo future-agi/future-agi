@@ -19,7 +19,6 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RowType, RunType
-from tracer.models.project import Project
 from tracer.selectors.eval_tasks.scope import eval_tasks_in_scope
 from tracer.services.eval_tasks.dataset_source import (
     SOURCE_TYPE_DATASET,
@@ -27,10 +26,15 @@ from tracer.services.eval_tasks.dataset_source import (
     DatasetSourceError,
     attach_dataset_source_to_filters,
     dataset_task_progress,
+    ensure_dataset_task,
     is_dataset_sourced_task,
     resolve_tenant_scoped_dataset,
     score_dataset_for_task,
     validate_dataset_source_config,
+)
+from tracer.utils.workspace_scope import (
+    request_project_queryset,
+    request_project_scope_q,
 )
 
 logger = structlog.get_logger(__name__)
@@ -146,37 +150,74 @@ class EvalTaskDatasetSourceCreateView(APIView):
             task = _resolve_task_in_scope(request, task_id)
             if task is None:
                 return self._gm.not_found("Eval task not found")
+            try:
+                ensure_dataset_task(task)
+            except DatasetSourceError:
+                return self._gm.bad_request(
+                    "Only a dataset eval task can be attached to a dataset. "
+                    "Create a new dataset eval task instead."
+                )
             task.filters = attach_dataset_source_to_filters(task.filters, config)
             task.save(update_fields=["filters"])
         else:
-            project_qs = Project.no_workspace_objects.filter(
-                organization_id=org_id, deleted=False
+            missing_project_msg = (
+                "A project in your workspace is required to create an eval task."
             )
-            if ws_id is not None and not ws_is_default:
-                project_qs = project_qs.filter(workspace_id=ws_id)
-            project = (
-                project_qs.filter(id=data["project"]).first()
-                if data.get("project")
-                else project_qs.order_by("created_at").first()
-            )
-            if project is None:
-                return self._gm.bad_request(
-                    "A project in your workspace is required to create an eval task."
-                )
-
+            project_qs = request_project_queryset(request, organization=organization)
             eval_ids = [str(eid) for eid in (data.get("evals") or [])]
-            eval_configs = list(
-                CustomEvalConfig.no_workspace_objects.filter(
-                    id__in=eval_ids,
-                    deleted=False,
-                    project__organization_id=org_id,
-                    project__deleted=False,
-                )
+            unique_eval_ids = set(eval_ids)
+            eval_scope_q = request_project_scope_q(
+                request, project_prefix="project__", organization=organization
             )
-            if eval_ids and len(eval_configs) != len(set(eval_ids)):
-                return self._gm.bad_request(
-                    "One or more eval configs were not found in your workspace."
+            explicit_project_id = data.get("project")
+
+            if explicit_project_id:
+                project = project_qs.filter(id=explicit_project_id).first()
+                if project is None:
+                    return self._gm.bad_request(missing_project_msg)
+                eval_configs = (
+                    list(
+                        CustomEvalConfig.no_workspace_objects.filter(
+                            eval_scope_q,
+                            id__in=unique_eval_ids,
+                            deleted=False,
+                            project_id=project.id,
+                            project__deleted=False,
+                        )
+                    )
+                    if unique_eval_ids
+                    else []
                 )
+                if unique_eval_ids and len(eval_configs) != len(unique_eval_ids):
+                    return self._gm.bad_request(
+                        "One or more eval configs were not found for project."
+                    )
+            elif unique_eval_ids:
+                eval_configs = list(
+                    CustomEvalConfig.no_workspace_objects.select_related(
+                        "project"
+                    ).filter(
+                        eval_scope_q,
+                        id__in=unique_eval_ids,
+                        deleted=False,
+                        project__deleted=False,
+                    )
+                )
+                if len(eval_configs) != len(unique_eval_ids):
+                    return self._gm.bad_request(
+                        "One or more eval configs were not found in your workspace."
+                    )
+                eval_project_ids = {ec.project_id for ec in eval_configs}
+                if len(eval_project_ids) != 1:
+                    return self._gm.bad_request(
+                        "All eval configs must belong to the same project."
+                    )
+                project = eval_configs[0].project
+            else:
+                project = project_qs.order_by("created_at").first()
+                if project is None:
+                    return self._gm.bad_request(missing_project_msg)
+                eval_configs = []
 
             task_name = (data.get("name") or f"Dataset eval: {dataset.name}")[:255]
             task = EvalTask.objects.create(

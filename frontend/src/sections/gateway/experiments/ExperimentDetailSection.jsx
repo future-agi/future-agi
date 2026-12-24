@@ -137,6 +137,7 @@ const ExperimentDetailSection = ({ experimentId, onBack }) => {
     <Box p={3}>
       {/* Back button */}
       <Button
+        variant="outlined"
         startIcon={<Iconify icon="solar:arrow-left-linear" />}
         onClick={onBack}
         sx={{ mb: 2 }}
@@ -231,12 +232,7 @@ const ExperimentDetailSection = ({ experimentId, onBack }) => {
       <CustomTabs
         value={activeTab}
         onChange={(_, val) => setActiveTab(val)}
-        sx={{
-          boxShadow: "none",
-          mb: 3,
-          borderBottom: 1,
-          borderColor: "divider",
-        }}
+        sx={{ mb: 3 }}
       >
         {TAB_LABELS.map((label) => (
           <Tab key={label} label={label} />
@@ -478,13 +474,13 @@ const ResultsTab = ({ experimentId, experiment }) => {
                             ? "solar:alt-arrow-down-linear"
                             : "solar:alt-arrow-right-linear"
                         }
-                        width={20}
+                        width={18}
                       />
                     </TableCell>
                     <TableCell>
                       <Typography
                         variant="body2"
-                        sx={{ fontFamily: GATEWAY_MONO, fontSize: "12px" }}
+                        sx={{ fontFamily: GATEWAY_MONO, fontSize: "11px" }}
                       >
                         <EventTime value={r.created_at} />
                       </Typography>
@@ -544,6 +540,7 @@ const ResultsTab = ({ experimentId, experiment }) => {
         >
           <Button
             size="small"
+            variant="outlined"
             disabled={page <= 1}
             onClick={() => setPage((p) => p - 1)}
           >
@@ -554,6 +551,7 @@ const ResultsTab = ({ experimentId, experiment }) => {
           </Typography>
           <Button
             size="small"
+            variant="outlined"
             disabled={page >= totalPages}
             onClick={() => setPage((p) => p + 1)}
           >

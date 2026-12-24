@@ -378,6 +378,7 @@ async def grade_semantic(*, scope: SkillScope, attempt_id: UUID) -> list[dict]:
             messages=messages,
             tools=[],
             timeout_ms=remaining_ms,
+            priced_at=run.snapshot.get("priced_at"),
         )
     except SkillsHubError:
         return invalid

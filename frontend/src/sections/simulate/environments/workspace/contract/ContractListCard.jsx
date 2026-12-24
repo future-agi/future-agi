@@ -50,7 +50,7 @@ Coverage.propTypes = {
   onGo: PropTypes.func,
 };
 
-function RowActions({ label, blockedReason, onEdit, onRemove }) {
+function RowActions({ label, editTitle, blockedReason, onEdit, onRemove }) {
   const blocked = Boolean(blockedReason);
   const action = (icon, title, onClick) => (
     <ViewerLock locked={blocked} title={blockedReason || title}>
@@ -62,7 +62,7 @@ function RowActions({ label, blockedReason, onEdit, onRemove }) {
             disabled={blocked}
             onClick={onClick}
           >
-            <Iconify icon={icon} width={16} />
+            <Iconify icon={icon} width={14} />
           </IconButton>
         </span>
       </Tooltip>
@@ -75,17 +75,19 @@ function RowActions({ label, blockedReason, onEdit, onRemove }) {
       className="row-edit"
       sx={{ opacity: 0.6, transition: "opacity 120ms", alignSelf: "center" }}
     >
-      {action("solar:pen-linear", L.edit, onEdit)}
-      {action("solar:trash-bin-minimalistic-linear", L.remove, onRemove)}
+      {action("solar:pen-linear", editTitle, onEdit)}
+      {onRemove &&
+        action("solar:trash-bin-minimalistic-linear", L.remove, onRemove)}
     </Stack>
   );
 }
 
 RowActions.propTypes = {
   label: PropTypes.string.isRequired,
+  editTitle: PropTypes.string.isRequired,
   blockedReason: PropTypes.string,
   onEdit: PropTypes.func.isRequired,
-  onRemove: PropTypes.func.isRequired,
+  onRemove: PropTypes.func,
 };
 
 export default function ContractListCard({
@@ -101,6 +103,8 @@ export default function ContractListCard({
   sx,
 }) {
   const blocked = Boolean(blockedReason);
+  const rowLabel = (index) =>
+    [list.noun, list.id(index + 1)].filter(Boolean).join(" ");
   const columns = [
     list.idWidth,
     "minmax(0, 1fr)",
@@ -116,14 +120,14 @@ export default function ContractListCard({
       subtitle={list.subtitle}
       sx={sx}
       action={
-        showActions ? (
+        showActions && onAdd ? (
           <ViewerLock locked={blocked} title={blockedReason || list.add}>
             <Button
               variant="outlined"
               size="small"
               disabled={blocked}
               onClick={onAdd}
-              startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
               sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
             >
               {list.add}
@@ -150,32 +154,36 @@ export default function ContractListCard({
               "&:hover .row-edit": { opacity: 1 },
             }}
           >
-            <Typography
-              sx={{
-                typography: "s3",
-                fontFamily: MONO_FONT,
-                fontWeight: list.idWeight,
-                color: "text.tertiary",
-              }}
-            >
-              {list.id(index + 1)}
-            </Typography>
+            {list.idWidth && (
+              <Typography
+                sx={{
+                  typography: "s3",
+                  fontFamily: MONO_FONT,
+                  fontWeight: list.idWeight,
+                  color: "text.tertiary",
+                }}
+              >
+                {list.id(index + 1)}
+              </Typography>
+            )}
             <Typography
               sx={{
                 typography: "s2",
-                fontWeight: list.textWeight,
+                fontWeight: text ? list.textWeight : 400,
+                color: text ? undefined : "text.tertiary",
                 minWidth: 0,
               }}
             >
-              {text}
+              {text || list.empty}
             </Typography>
             {coverageOf && <Coverage coverage={coverageOf(text)} onGo={onGo} />}
             {showActions && (
               <RowActions
-                label={`${list.noun} ${list.id(index + 1)}`}
+                label={rowLabel(index)}
+                editTitle={text ? L.edit : L.set}
                 blockedReason={blockedReason}
                 onEdit={() => onEdit(index, text)}
-                onRemove={() => onRemove(index, text)}
+                onRemove={onRemove ? () => onRemove(index, text) : undefined}
               />
             )}
           </Box>
@@ -191,10 +199,12 @@ ContractListCard.propTypes = {
     subtitle: PropTypes.string,
     add: PropTypes.string,
     id: PropTypes.func.isRequired,
-    idWidth: PropTypes.string.isRequired,
+    // Null for a one-row card, which shows no numbers.
+    idWidth: PropTypes.string,
     idWeight: PropTypes.number.isRequired,
     textWeight: PropTypes.number.isRequired,
     noun: PropTypes.string,
+    empty: PropTypes.string,
   }).isRequired,
   items: PropTypes.arrayOf(PropTypes.string).isRequired,
   coverageOf: PropTypes.func,

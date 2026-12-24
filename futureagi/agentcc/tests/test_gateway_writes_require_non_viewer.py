@@ -13,7 +13,7 @@ organization-wide settings.
 
 The gateway's own configuration is stricter: the gateway settings writes
 (config, providers, guardrails, budgets, reload and the MCP server and MCP
-guardrail writes), every org-config version change and every provider
+guardrail writes), an MCP tool run, every org-config version change and every provider
 credential change also need an organization Owner or Admin (IsOrgGatewayAdmin
 in agentcc/permissions.py). A Viewer is refused by the role check first, with
 its message; a Member is refused by the Owner/Admin check, with its own.
@@ -284,8 +284,8 @@ WRITES = [
 ]
 
 # The writes that also need an organization Owner or Admin (IsOrgGatewayAdmin):
-# the gateway's own configuration, every org-config version change and every
-# provider credential change. The ids are WRITES ids.
+# the gateway's own configuration, every org-config version change, API key
+# bulk sync, and every provider credential change. The ids are WRITES ids.
 ADMIN_ONLY_WRITE_IDS = frozenset(
     {
         *(
@@ -304,6 +304,7 @@ ADMIN_ONLY_WRITE_IDS = frozenset(
                 "update-mcp-server",
                 "remove-mcp-server",
                 "update-mcp-guardrails",
+                "test-mcp-tool",
                 "reload",
             )
         ),
@@ -312,6 +313,7 @@ ADMIN_ONLY_WRITE_IDS = frozenset(
         "org-config-activate",
         "org-config-update",
         "org-config-partial-update",
+        "api-key-sync",
         "provider-credential-create",
         "provider-credential-update",
         "provider-credential-partial-update",

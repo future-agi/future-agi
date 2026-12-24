@@ -118,6 +118,26 @@ export interface UseEnvironmentStatusSocketOptions {
   onInvalidate?: (event: EnvironmentStatusEvent) => void;
   debounceMs?: number;
   refreshOnVisible?: boolean;
+  dedupeKey?: readonly unknown[];
+}
+
+const invalidationHolders = new Map<string, object[]>();
+
+function holdInvalidation(key: string, holder: object): () => void {
+  const holders = invalidationHolders.get(key) ?? [];
+  invalidationHolders.set(key, [...holders, holder]);
+  return () => {
+    const rest = (invalidationHolders.get(key) ?? []).filter(
+      (held) => held !== holder,
+    );
+    if (rest.length) invalidationHolders.set(key, rest);
+    else invalidationHolders.delete(key);
+  };
+}
+
+function leadsInvalidation(key: string | null, holder: object): boolean {
+  if (key === null) return true;
+  return invalidationHolders.get(key)?.[0] === holder;
 }
 
 export interface UseEnvironmentStatusSocketResult {
@@ -142,12 +162,25 @@ export function useEnvironmentStatusSocket({
   onInvalidate,
   debounceMs = DEFAULT_ENVIRONMENT_EVENT_DEBOUNCE_MS,
   refreshOnVisible = true,
+  dedupeKey,
 }: UseEnvironmentStatusSocketOptions = {}): UseEnvironmentStatusSocketResult {
   const pageVisible = usePageVisible();
   const matchesRef = useRef(matches);
   matchesRef.current = matches;
   const onInvalidateRef = useRef(onInvalidate);
   onInvalidateRef.current = onInvalidate;
+  const holderRef = useRef<object>({});
+  const heldKey = dedupeKey ? JSON.stringify(dedupeKey) : null;
+  const heldKeyRef = useRef(heldKey);
+  heldKeyRef.current = heldKey;
+  useEffect(() => {
+    if (!enabled || heldKey === null) return undefined;
+    return holdInvalidation(heldKey, holderRef.current);
+  }, [enabled, heldKey]);
+  const invalidate = useCallback((event: EnvironmentStatusEvent) => {
+    if (!leadsInvalidation(heldKeyRef.current, holderRef.current)) return;
+    onInvalidateRef.current?.(event);
+  }, []);
   const debounceMsRef = useRef(debounceMs);
   debounceMsRef.current = debounceMs;
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -169,7 +202,7 @@ export function useEnvironmentStatusSocket({
       if (event.type === "reconnected") {
         clearDebounce();
         backoffRef.current.reset();
-        onInvalidateRef.current?.({ type: "reconnected" });
+        invalidate({ type: "reconnected" });
         return;
       }
       if (event.type !== "environment_update") return;
@@ -178,13 +211,13 @@ export function useEnvironmentStatusSocket({
       const delay = debounceMsRef.current;
       if (delay <= 0) {
         clearDebounce();
-        onInvalidateRef.current?.(event);
+        invalidate(event);
         return;
       }
       clearDebounce();
       debounceTimerRef.current = setTimeout(() => {
         debounceTimerRef.current = null;
-        onInvalidateRef.current?.(event);
+        invalidate(event);
       }, delay);
     },
   });
@@ -195,9 +228,9 @@ export function useEnvironmentStatusSocket({
     wasHiddenRef.current = !pageVisible;
     if (returnedToVisible && enabled && refreshOnVisible) {
       backoffRef.current.reset();
-      onInvalidateRef.current?.({ type: "visible" });
+      invalidate({ type: "visible" });
     }
-  }, [pageVisible, enabled, refreshOnVisible]);
+  }, [pageVisible, enabled, refreshOnVisible, invalidate]);
 
   const fallbackRefetchInterval = useCallback(
     (

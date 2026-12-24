@@ -1,0 +1,330 @@
+{
+  "_comment": "Grafana alert rules for ClickHouse capacity, memory/CPU headroom, disk saturation, and scheduled backup freshness/failure. Apply each rule with POST /api/v1/provisioning/alert-rules (folderUID and Prometheus datasourceUid filled in at apply time). Routed by alert_group=clickhouse-health to #critical (see notification_policy_route).",
+  "rules": [
+    {
+      "uid": "clickhouse-memory-saturation",
+      "title": "ClickHouse memory usage above 85% of container limit",
+      "ruleGroup": "clickhouse-health",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "OK",
+      "execErrState": "Error",
+      "for": "5m",
+      "labels": {
+        "alert_group": "clickhouse-health",
+        "severity": "critical",
+        "kind": "memory_saturation"
+      },
+      "annotations": {
+        "summary": "ClickHouse pod {{ $labels.pod }} memory at {{ $values.B.Value | printf \"%.1f\" }}% of limit",
+        "description": "ClickHouse working-set memory exceeded 85% of its Kubernetes memory limit for 5m. Sustained pressure above 85-90% risks OOMKill or MEMORY_LIMIT_EXCEEDED query failures. Check heavy analytical queries, merge backlog, mark cache sizing, and raise memory limit or add a shard."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 600,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "100 * (sum by (namespace, pod) (container_memory_working_set_bytes{container=~\"clickhouse.*\"}) / sum by (namespace, pod) (kube_pod_container_resource_limits{container=~\"clickhouse.*\",resource=\"memory\"}))",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "gt",
+                  "params": [85]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "uid": "clickhouse-cpu-throttling",
+      "title": "ClickHouse CPU usage above 90% of container limit",
+      "ruleGroup": "clickhouse-health",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "OK",
+      "execErrState": "Error",
+      "for": "10m",
+      "labels": {
+        "alert_group": "clickhouse-health",
+        "severity": "warning",
+        "kind": "cpu_saturation"
+      },
+      "annotations": {
+        "summary": "ClickHouse pod {{ $labels.pod }} CPU at {{ $values.B.Value | printf \"%.1f\" }}% of limit",
+        "description": "ClickHouse CPU utilization exceeded 90% of its Kubernetes CPU limit for 10m. Check background merge concurrency, ingest volume, and query latency; add CPU headroom or scale out shards."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 900,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "100 * (sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container=~\"clickhouse.*\"}[5m])) / sum by (namespace, pod) (kube_pod_container_resource_limits{container=~\"clickhouse.*\",resource=\"cpu\"}))",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "gt",
+                  "params": [90]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "uid": "clickhouse-disk-saturation",
+      "title": "ClickHouse volume usage above 80%",
+      "ruleGroup": "clickhouse-health",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "OK",
+      "execErrState": "Error",
+      "for": "10m",
+      "labels": {
+        "alert_group": "clickhouse-health",
+        "severity": "critical",
+        "kind": "disk_saturation"
+      },
+      "annotations": {
+        "summary": "ClickHouse PVC {{ $labels.persistentvolumeclaim }} is {{ $values.B.Value | printf \"%.1f\" }}% full",
+        "description": "ClickHouse persistent volume usage exceeded 80%. Expand the PVC before merges stall or inserts fail, and verify tiered cold-storage TTL moves are progressing."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 900,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "100 * (1 - (kubelet_volume_stats_available_bytes{persistentvolumeclaim=~\".*clickhouse.*\"} / kubelet_volume_stats_capacity_bytes{persistentvolumeclaim=~\".*clickhouse.*\"}))",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "gt",
+                  "params": [80]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "uid": "clickhouse-backup-failed",
+      "title": "ClickHouse scheduled backup job failed",
+      "ruleGroup": "clickhouse-health",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "OK",
+      "execErrState": "Error",
+      "for": "1m",
+      "labels": {
+        "alert_group": "clickhouse-health",
+        "severity": "critical",
+        "kind": "backup_failed"
+      },
+      "annotations": {
+        "summary": "ClickHouse backup job {{ $labels.job_name }} failed in namespace {{ $labels.namespace }}",
+        "description": "A Kubernetes Job matching *clickhouse*backup* recorded a failure. Inspect job pod logs, object-storage permissions/quota, and ClickHouse disk headroom, then re-run and verify the backup before the next maintenance window."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 3600,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "sum by (namespace, job_name) (kube_job_status_failed{job_name=~\".*clickhouse.*backup.*\"})",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "gt",
+                  "params": [0]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "uid": "clickhouse-backup-stale",
+      "title": "ClickHouse backup older than 26 hours",
+      "ruleGroup": "clickhouse-health",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "Alerting",
+      "execErrState": "Error",
+      "for": "15m",
+      "labels": {
+        "alert_group": "clickhouse-health",
+        "severity": "critical",
+        "kind": "backup_stale"
+      },
+      "annotations": {
+        "summary": "ClickHouse backup CronJob {{ $labels.cronjob }} has not succeeded in {{ $values.B.Value | printf \"%.1f\" }}h",
+        "description": "The ClickHouse backup CronJob has not recorded a successful completion within 26 hours (or emitted no schedule metric). Verify the CronJob is not suspended, check recent Job pods, and confirm a fresh backup exists in remote object storage."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 900,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "(time() - max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{cronjob=~\".*clickhouse.*backup.*\"})) / 3600",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "gt",
+                  "params": [26]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "rule_group_interval_seconds": 60,
+  "notification_policy_route": {
+    "_comment": "Child route added under the root of GET/PUT /api/v1/provisioning/policies. receiver is the existing #critical / pager contact point's name, filled in at apply time.",
+    "receiver": "__CRITICAL_CONTACT_POINT__",
+    "object_matchers": [["alert_group", "=", "clickhouse-health"]],
+    "group_by": ["alertname", "namespace", "pod", "cronjob"],
+    "group_wait": "30s",
+    "group_interval": "5m",
+    "repeat_interval": "4h"
+  }
+}

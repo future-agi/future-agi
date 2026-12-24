@@ -561,7 +561,7 @@ export default function OverviewPanel({
               variant="outlined"
               color="inherit"
               onClick={() => onReinspectImage(containerImage, env)}
-              startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+              startIcon={<Iconify icon="solar:refresh-linear" width={13} />}
               sx={{
                 color: "text.secondary",
                 minWidth: 0,
@@ -709,7 +709,7 @@ export default function OverviewPanel({
         >
           <Iconify
             icon="solar:lock-keyhole-minimalistic-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.tertiary", flexShrink: 0 }}
           />
           <Typography
@@ -730,7 +730,7 @@ export default function OverviewPanel({
             >
               <Iconify
                 icon="solar:info-circle-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.disabled" }}
               />
             </Box>
@@ -844,7 +844,7 @@ export default function OverviewPanel({
                 onClick={closeUseAgent}
                 sx={{ color: "text.secondary", flexShrink: 0 }}
               >
-                <Iconify icon="solar:close-linear" width={18} />
+                <Iconify icon="solar:close-linear" width={16} />
               </IconButton>
             </Stack>
             <Box
@@ -885,7 +885,7 @@ export default function OverviewPanel({
             >
               <Iconify
                 icon="solar:cpu-bolt-linear"
-                width={18}
+                width={16}
                 sx={{ color: "text.secondary" }}
               />
               <Box flex={1} minWidth={0}>

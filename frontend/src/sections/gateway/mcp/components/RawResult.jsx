@@ -43,7 +43,7 @@ export default function RawResult({ value, label = "Raw result", maxHeight }) {
     <Box>
       <Button
         size="small"
-        variant="text"
+        variant="outlined"
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen((current) => !current)}

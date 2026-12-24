@@ -20,6 +20,7 @@ import { useRef } from "react";
 import { Events, trackEvent, PropertyName } from "src/utils/Mixpanel";
 import axiosInstance, { endpoints } from "src/utils/axios";
 import { LOGIN_ERROR_CODES } from "src/utils/constants";
+import { loginFailure } from "src/utils/authOutcomeEvents";
 import { useSnackbar } from "src/components/snackbar";
 import { useMutation } from "@tanstack/react-query";
 import { useParams } from "src/routes/hooks";
@@ -348,6 +349,10 @@ export default function JwtLoginView() {
     try {
       token = await getRecaptchaToken("login");
     } catch (err) {
+      trackEvent(Events.loginFailed, {
+        reason_code: "recaptcha_not_ready",
+        status_code: 0,
+      });
       setRecaptchaFailed(true);
       return;
     }
@@ -366,8 +371,12 @@ export default function JwtLoginView() {
       // trackEvent(Events.loginCompleted);
 
       if (response.status === 200) {
+        const isExistingInviteReturn = returnTo?.startsWith(
+          "/auth/jwt/invitation/accept-existing/",
+        );
         // User was removed from their org — redirect to org-removed page
-        if (response.data.requires_org_setup) {
+        // unless they signed in to accept an existing-user organization invite.
+        if (response.data.requires_org_setup && !isExistingInviteReturn) {
           setSession(response.data.access, null);
           // The API keeps the refresh token in its HttpOnly cookie.
           if (!response.data.refresh) adoptRefreshCookie();
@@ -389,7 +398,7 @@ export default function JwtLoginView() {
         }
         await login(response);
         clearTwoFactorChallenge();
-        if (response.data.new_org) {
+        if (response.data.new_org && !isExistingInviteReturn) {
           localStorage.setItem("signupProvider", "email");
           navigateAfterSignIn(paths.auth.jwt.setup_org);
         } else {
@@ -398,6 +407,7 @@ export default function JwtLoginView() {
       }
     } catch (error) {
       clearPendingAuthMethod();
+      trackEvent(Events.loginFailed, loginFailure(error));
       const errorCode = error?.result?.error_code || error?.error_code;
       if (errorCode) {
         switch (errorCode) {

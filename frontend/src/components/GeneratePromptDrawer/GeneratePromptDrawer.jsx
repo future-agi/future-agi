@@ -23,7 +23,7 @@ import { GENERATE_PROMPT_BUTTONS } from "src/utils/constants";
 import { usePromptStreamUrl } from "src/sections/workbench/createPrompt/hooks/usePromptStreamUrl";
 import {
   handleAuthFailClose,
-  handleWsErrorFrame,
+  handleDirectPromptTerminal,
   runPromptOverSocket,
 } from "src/sections/workbench/createPrompt/common";
 import { useBeforeUnload } from "src/hooks/useBeforeUnload";
@@ -109,6 +109,7 @@ export default function GeneratePromptDrawer({
           settled = true;
         };
         const resetGenerationState = () => {
+          setStreamedText("");
           setIsGeneratingPrompt(false);
           setLoadingStage("");
           setGeneratedPrompt("");
@@ -133,8 +134,9 @@ export default function GeneratePromptDrawer({
             const wsData = data;
             // Surface top-level BE error frames (permission, workspace, etc.)
             // before the type filter so the spinner doesn't hang on 4003/4004.
-            const handled = handleWsErrorFrame({
+            const handled = handleDirectPromptTerminal({
               wsData,
+              expectedType: "generate_prompt",
               isSettled,
               markSettled,
               cleanup: resetGenerationState,
@@ -149,18 +151,6 @@ export default function GeneratePromptDrawer({
               setLoadingStage(current_activity);
             }
             const status = generatePromptData?.status;
-            if (status === "error") {
-              enqueueSnackbar(
-                generatePromptData?.error || "Failed to generate prompt",
-                {
-                  variant: "error",
-                },
-              );
-              setIsGeneratingPrompt(false);
-              setLoadingStage("");
-              setGeneratedPrompt("");
-              return;
-            }
             if (
               status === "running" &&
               current_activity === "generate_initial_prompt"
@@ -168,15 +158,35 @@ export default function GeneratePromptDrawer({
               setStreamedText((prev) => prev + generatePromptData?.chunk);
             } else if (status === "completed") {
               // Complete only on canonical final prompt, or final-stage chunk completion
-              const promptText =
+              const rawPromptText =
                 generatePromptData?.prompt ||
                 (current_activity === "generate_initial_prompt"
                   ? generatePromptData?.chunk
                   : "");
+              const promptText =
+                typeof rawPromptText === "string" ? rawPromptText.trim() : "";
+              const isFinalCompletion =
+                generatePromptData?.prompt !== undefined ||
+                current_activity === "generate_initial_prompt";
+              if (!promptText && isFinalCompletion) {
+                if (!settled) {
+                  settled = true;
+                  resetGenerationState();
+                  enqueueSnackbar(
+                    "No prompt text was generated. Please try again.",
+                    { variant: "error" },
+                  );
+                  reject(new Error("No prompt text was generated"));
+                }
+                return;
+              }
               completeGeneration(data, promptText);
             }
           },
           onError: (err) => {
+            if (settled) return;
+            markSettled();
+            resetGenerationState();
             enqueueSnackbar(
               typeof err === "string"
                 ? err
@@ -192,13 +202,13 @@ export default function GeneratePromptDrawer({
               event,
               isSettled,
               markSettled,
-              cleanup: () => setIsGeneratingPrompt(false),
+              cleanup: resetGenerationState,
               reject,
             });
             if (handled) return;
             if (settled) return;
             settled = true;
-            setIsGeneratingPrompt(false);
+            resetGenerationState();
             reject(
               new Error("WebSocket closed before prompt generation completed"),
             );
@@ -213,7 +223,8 @@ export default function GeneratePromptDrawer({
     },
   });
 
-  const promptGeneratingMode = isGeneratingPrompt || generatedPrompt;
+  const hasGeneratedPrompt = Boolean(generatedPrompt && generatedPrompt.trim());
+  const promptGeneratingMode = isGeneratingPrompt || hasGeneratedPrompt;
 
   const handleGeneratePrompt = (data) => {
     setLoadingStage("UNDERSTANDING");
@@ -238,7 +249,12 @@ export default function GeneratePromptDrawer({
   };
 
   const handleApplyPrompt = () => {
-    if (typeof promptFor !== "number" && !generatedPrompt) return;
+    if (!hasGeneratedPrompt) {
+      enqueueSnackbar("No prompt text was generated. Please try again.", {
+        variant: "error",
+      });
+      return;
+    }
     onApplyPrompt(promptFor, generatedPrompt);
     handleClose(true);
   };
@@ -414,12 +430,12 @@ export default function GeneratePromptDrawer({
           <LoadingButton
             type="button"
             onClick={
-              generatedPrompt
+              hasGeneratedPrompt
                 ? handleApplyPrompt
                 : handleSubmit(handleGeneratePrompt)
             }
             fullWidth
-            disabled={isGeneratingPrompt || (!isValid && !generatedPrompt)}
+            disabled={isGeneratingPrompt || (!isValid && !hasGeneratedPrompt)}
             loading={isGeneratingPrompt}
             variant="contained"
             color="primary"
@@ -428,7 +444,7 @@ export default function GeneratePromptDrawer({
             }}
           >
             <Typography fontWeight={"fontWeightSemiBold"} variant="s1">
-              {generatedPrompt ? "Continue" : "Generate"}
+              {hasGeneratedPrompt ? "Continue" : "Generate"}
             </Typography>
           </LoadingButton>
         </Stack>

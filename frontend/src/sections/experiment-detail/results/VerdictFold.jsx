@@ -106,7 +106,7 @@ function SentenceWithLink({ item, wrap }) {
     >
       <Iconify
         icon={tone.icon}
-        width={16}
+        width={14}
         sx={{ color: tone.color, flexShrink: 0 }}
       />
       <Typography
@@ -252,7 +252,7 @@ function OneLineFold({ sorted, testId, sx, after, moreActions }) {
                   size="small"
                   variant="text"
                   startIcon={
-                    a.icon ? <Iconify icon={a.icon} width={16} /> : undefined
+                    a.icon ? <Iconify icon={a.icon} width={14} /> : undefined
                   }
                   onClick={(e) => {
                     a.onClick?.(e);

@@ -26,11 +26,16 @@ vi.mock("../../api/topicSessionsApi", () => ({
   useTopicSessions: h.sessions,
   useTranscript: vi.fn(),
 }));
-vi.mock("../../topic/TopicFixPlan", () => ({
+vi.mock("../../topic/loop/LiveCloseLoop", () => ({
   default: (props) => {
     h.plan(props);
     return null;
   },
+}));
+// The steps the plan shows, which the page's Fix plan button counts.
+vi.mock("../../topic/loop/useLoopSteps", () => ({
+  useSimulateReady: () => true,
+  useLoopSteps: () => ({ steps: ["eval", "dataset", "watch"] }),
 }));
 vi.mock("../../topic/CloseLoop", () => ({ CLOSE_LOOP_ID: "fix-plan" }));
 vi.mock("../../../why/TopicWhyButton", () => ({

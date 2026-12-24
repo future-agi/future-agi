@@ -330,7 +330,7 @@ const SaveVersionDialog = ({ open, datasetId, onClose, onSaved }) => {
             color: "text.secondary",
           }}
         >
-          <Iconify icon="solar:close-linear" width={18} />
+          <Iconify icon="solar:close-linear" width={16} />
         </IconButton>
       )}
       <DialogTitle sx={{ p: 2, pb: 1 }}>

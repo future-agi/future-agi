@@ -68,7 +68,7 @@ export default class TextCellEditor {
     caption.textContent = title;
     css(caption, {
       padding: "0 4px 4px",
-      fontSize: "12px",
+      fontSize: "11px",
       fontWeight: "500",
       color: "var(--text-secondary, #666)",
       whiteSpace: "nowrap",
@@ -100,7 +100,7 @@ export default class TextCellEditor {
       flexWrap: "wrap",
       gap: "12px",
       padding: "4px 4px 0",
-      fontSize: "12px",
+      fontSize: "11px",
       color: "var(--text-secondary, #666)",
     });
     const hasNext = hasEditableNeighbour(params);

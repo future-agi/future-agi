@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
 )
 
@@ -38,6 +39,11 @@ func TestStartupPIIScrubOption(t *testing.T) {
 				if err := os.Unsetenv("FI_PII_SCRUB"); err != nil {
 					t.Fatal(err)
 				}
+			}
+			// The expected option has the default (superset) phone matcher.
+			t.Setenv("FI_PII_PHONE_MATCHER", "")
+			if err := os.Unsetenv("FI_PII_PHONE_MATCHER"); err != nil {
+				t.Fatal(err)
 			}
 			var buf bytes.Buffer
 			log := slog.New(slog.NewTextHandler(&buf, nil))
@@ -73,15 +79,16 @@ func TestPIIScrubConfigFromEnv(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opt, err := server.StartupPIIScrubOption(slog.Default(), true, func(key string) string {
-				if key == "ID_TOKEN_SECRET" || key == "FI_REQUIRE_ID_TOKEN_SECRET" {
+				switch key {
+				case "FI_PII_SCRUB":
+					return tc.mode
+				case "FI_PII_PHONE_MATCHER", "ID_TOKEN_SECRET", "FI_REQUIRE_ID_TOKEN_SECRET":
 					return ""
 				}
-				if key != "FI_PII_SCRUB" {
-					t.Fatal("the scrub configuration consulted another variable")
-				}
-				return tc.mode
+				t.Fatal("the scrub configuration consulted another variable")
+				return ""
 			})
-			if (err != nil) != tc.wantErr || (!tc.wantErr && !reflect.DeepEqual(opt, server.WithPIIScrub(server.PIIScrubConfig{Mode: tc.want}))) {
+			if (err != nil) != tc.wantErr || (!tc.wantErr && !reflect.DeepEqual(opt, server.WithPIIScrub(server.PIIScrubConfig{Mode: tc.want, PhoneMatcher: piiscrub.PhoneSuperset}))) {
 				t.Fatal("unexpected mode or error")
 			}
 		})
@@ -187,5 +194,101 @@ func TestCollectorDoesNotUseApplicationKey(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// FI_PII_PHONE_MATCHER picks the phone recognizer for the whole process. The
+// superset is the default; parity must be named, and anything else refuses
+// to start rather than fall back to either.
+func TestPIIPhoneMatcherConfigFromEnv(t *testing.T) {
+	for _, tc := range []struct {
+		name, value string
+		want        piiscrub.PhoneMatcher
+		wantErr     bool
+	}{
+		{name: "unset is superset", want: piiscrub.PhoneSuperset},
+		{name: "superset", value: "superset", want: piiscrub.PhoneSuperset},
+		{name: "superset any case", value: " Superset ", want: piiscrub.PhoneSuperset},
+		{name: "parity", value: "parity", want: piiscrub.PhoneParity},
+		{name: "parity any case", value: "PARITY", want: piiscrub.PhoneParity},
+		{name: "typo is an error", value: "parit", wantErr: true},
+		{name: "on is not a matcher", value: "on", wantErr: true},
+		{name: "off is not a matcher", value: "off", wantErr: true},
+		{name: "python is not a matcher", value: "python", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opt, err := server.StartupPIIScrubOption(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), true, func(key string) string {
+				switch key {
+				case "FI_PII_SCRUB", "ID_TOKEN_SECRET", "FI_REQUIRE_ID_TOKEN_SECRET":
+					return ""
+				case "FI_PII_PHONE_MATCHER":
+					return tc.value
+				}
+				t.Fatal("the scrub configuration consulted another variable")
+				return ""
+			})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, wantErr = %v", err, tc.wantErr)
+			}
+			if tc.wantErr {
+				if err.Error() != "FI_PII_PHONE_MATCHER must be superset or parity" {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			want := server.WithPIIScrub(server.PIIScrubConfig{Mode: server.PIIScrubEnforce, PhoneMatcher: tc.want})
+			if !reflect.DeepEqual(opt, want) {
+				t.Fatalf("server option did not select %s", tc.want)
+			}
+		})
+	}
+}
+
+// The startup option carries the chosen matcher to the server, and parity is
+// logged as a warning because it masks less than the default.
+func TestStartupPIIPhoneMatcherOption(t *testing.T) {
+	for _, tc := range []struct {
+		name, env string
+		want      piiscrub.PhoneMatcher
+		warn      bool
+	}{
+		{"unset", "", piiscrub.PhoneSuperset, false},
+		{"superset", "superset", piiscrub.PhoneSuperset, false},
+		{"parity", "parity", piiscrub.PhoneParity, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("FI_PII_SCRUB", "")
+			if err := os.Unsetenv("FI_PII_SCRUB"); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("ID_TOKEN_SECRET", "synthetic-test-secret")
+			t.Setenv("FI_REQUIRE_ID_TOKEN_SECRET", "")
+			t.Setenv("FI_PII_PHONE_MATCHER", tc.env)
+			var buf bytes.Buffer
+			log := slog.New(slog.NewTextHandler(&buf, nil))
+			opt, err := server.StartupPIIScrubOption(log, true, os.Getenv)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Check the matcher and warning without assuming IDKeys equality.
+			line := buf.String()
+			if !strings.Contains(line, "pii_phone_matcher="+tc.want.String()) || strings.Contains(line, "level=WARN") != tc.warn {
+				t.Errorf("unexpected startup log: %s", line)
+			}
+			// With empty ID_TOKEN_SECRET, option equals WithPIIScrub directly.
+			t.Setenv("ID_TOKEN_SECRET", "")
+			optPlain, err := server.StartupPIIScrubOption(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), true, os.Getenv)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := server.WithPIIScrub(server.PIIScrubConfig{Mode: server.PIIScrubEnforce, PhoneMatcher: tc.want})
+			if !reflect.DeepEqual(optPlain, want) {
+				t.Fatalf("server option did not select %s (opt=%v)", tc.want, opt)
+			}
+		})
+	}
+	t.Setenv("FI_PII_PHONE_MATCHER", "parityy")
+	if _, err := server.StartupPIIScrubOption(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), true, os.Getenv); err == nil {
+		t.Fatal("an unknown phone matcher must refuse to start")
 	}
 }

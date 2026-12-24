@@ -31,10 +31,36 @@ export function isRuntimeRead(resourceId: string) {
   };
 }
 
+/** The production-move and context-release cards' read: GET /model-hub/skills/comparison/ for one
+ *  move. The Runtime tab names the move, so a card sends this only after the tab's own read came
+ *  back: its first paint is two reads, one after the other. The header chip reads the latest move
+ *  without an event id, so it is not this read. */
+export function isMoveRead(resourceId: string) {
+  return (response: Response): boolean => {
+    if (response.request().method() !== 'GET') return false;
+    const url = new URL(response.url());
+    return url.pathname.endsWith('/model-hub/skills/comparison/')
+      && url.searchParams.get('resource_id') === resourceId
+      && Boolean(url.searchParams.get('event_id')) && !url.searchParams.get('cursor');
+  };
+}
+
 /** The Activity tab's read: GET /model-hub/skills/{id}/usage/ (frontend/src/api/skills/endpoints.js usage). */
 export function isActivityRead(resourceId: string) {
   return (response: Response): boolean => response.request().method() === 'GET'
     && new URL(response.url()).pathname.endsWith(`/${resourceId}/usage/`);
+}
+
+/** The library's list: SkillsLibraryView sends POST /model-hub/skills/search/ (frontend/src/api/skills/endpoints.js). */
+export function isLibraryRead(response: Response): boolean {
+  return response.request().method() === 'POST'
+    && new URL(response.url()).pathname.endsWith('/model-hub/skills/search/');
+}
+
+/** The Archived skills page's list: GET /model-hub/skills/archived/. */
+export function isArchivedRead(response: Response): boolean {
+  return response.request().method() === 'GET'
+    && new URL(response.url()).pathname.endsWith('/model-hub/skills/archived/');
 }
 
 async function errorCode(response: Response): Promise<string> {
@@ -49,17 +75,18 @@ async function errorCode(response: Response): Promise<string> {
 
 /**
  * Runs `action` (a navigation, a reload or a click) and waits, within UI_READY, for the page's own
- * read that `match` names. Throws with the read's status and error code when it was not a success.
+ * read that `match` names. Throws with the read's status and error code when it was not a success, or
+ * not the one refusal `refusal` that the flow is about (403 on a page the actor may not see).
  * `step` names the observation line (lower case, digits, dot, dash) printed in the CI summary.
  */
 export async function awaitPageRead(page: Page, match: (response: Response) => boolean, step: string,
-  action: () => Promise<unknown>): Promise<void> {
+  action: () => Promise<unknown>, refusal?: number): Promise<void> {
   const started = Date.now();
   const read = page.waitForResponse(match, { timeout: UI_READY });
   await action();
   const response = await read;
   observe(`${step}-${response.status()}`, Date.now() - started);
-  if (!response.ok()) {
+  if (refusal === undefined ? !response.ok() : response.status() !== refusal) {
     throw new Error(`${step}: the page's read ${new URL(response.url()).pathname} returned `
       + `${response.status()} (${await errorCode(response)})`);
   }

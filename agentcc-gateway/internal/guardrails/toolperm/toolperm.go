@@ -119,7 +119,15 @@ func (g *ToolPermGuardrail) Check(ctx context.Context, input *guardrails.CheckIn
 
 	// Collect tools from the request (pre-stage).
 	if (g.applyTo == "request" || g.applyTo == "both") && input.Request != nil {
-		for _, tool := range input.Request.Tools {
+		offered, readable := input.Request.OfferedTools()
+		if !readable && g.mode != "audit" {
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: "tool permission cannot read the functions this request offers: each needs a name",
+			}
+		}
+		for _, tool := range offered {
 			// The capability the provider will forward, not the function name
 			// beside it. An entry naming one capability in its type and another
 			// in its function passed a denylist for the first and was sent
@@ -219,9 +227,9 @@ func extractResponseToolNames(resp *models.ChatCompletionResponse) []string {
 	}
 	var names []string
 	for _, choice := range resp.Choices {
-		for _, tc := range choice.Message.ToolCalls {
-			if tc.Function.Name != "" {
-				names = append(names, tc.Function.Name)
+		for _, call := range choice.Message.FunctionCalls() {
+			if call.Name != "" {
+				names = append(names, call.Name)
 			}
 		}
 	}

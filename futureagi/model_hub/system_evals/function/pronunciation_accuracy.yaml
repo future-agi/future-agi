@@ -1,0 +1,181 @@
+eval_id: 254
+name: pronunciation_accuracy
+display_name: "Pronunciation Accuracy"
+description: Computes phoneme-level pronunciation accuracy in [0, 1] between spoken/observed and reference text or phoneme sequences.
+criteria: Measures normalized phoneme edit accuracy against expected pronunciation; exact phoneme match scores 1.0.
+eval_tags:
+- Voice
+- Audio
+- Hybrid
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.7
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Spoken/observed transcript, JSON dict with phonemes/observed_text/audio_path, or precomputed pronunciation_accuracy.
+    expected: Reference text or phoneme sequence to compare against.
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+        import re
+
+        def _finite(val):
+            if isinstance(val, bool) or val is None:
+                return None
+            try:
+                num = float(val)
+            except (TypeError, ValueError):
+                return None
+            return num if math.isfinite(num) else None
+
+        def _clamp01(val):
+            num = _finite(val)
+            if num is None:
+                return None
+            return max(0.0, min(1.0, num))
+
+        def _load_json(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if text.startswith("{") or text.startswith("["):
+                    try:
+                        return json.loads(text)
+                    except (json.JSONDecodeError, ValueError):
+                        return val
+            return val
+
+        def _to_units(val):
+            if isinstance(val, list):
+                return [str(x).strip().lower() for x in val if str(x).strip()]
+            if isinstance(val, str):
+                cleaned = re.sub(r"[^a-z0-9\s]", "", val.lower()).strip()
+                if not cleaned:
+                    return []
+                # Character-level phonetic approximation when explicit phonemes are absent.
+                return [ch for ch in cleaned if not ch.isspace()]
+            return []
+
+        def _levenshtein(seq_a, seq_b):
+            if not seq_a:
+                return len(seq_b)
+            if not seq_b:
+                return len(seq_a)
+            prev = list(range(len(seq_b) + 1))
+            for i, a in enumerate(seq_a, 1):
+                curr = [i]
+                for j, b in enumerate(seq_b, 1):
+                    cost = 0 if a == b else 1
+                    curr.append(min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost))
+                prev = curr
+            return prev[-1]
+
+        payload = _load_json(output)
+        direct = _clamp01(kwargs.get("pronunciation_accuracy"))
+        if direct is None and isinstance(payload, dict):
+            direct = _clamp01(payload.get("pronunciation_accuracy"))
+        if direct is not None:
+            score = round(direct, 4)
+            return {
+                "score": score,
+                "reason": f"Pronunciation accuracy: {score:.4f}",
+            }
+
+        ref_phonemes = kwargs.get("reference_phonemes")
+        obs_phonemes = kwargs.get("observed_phonemes")
+        if isinstance(payload, dict):
+            if ref_phonemes is None:
+                ref_phonemes = payload.get("reference_phonemes")
+            if obs_phonemes is None:
+                obs_phonemes = payload.get("observed_phonemes")
+
+        if isinstance(ref_phonemes, list) and isinstance(obs_phonemes, list):
+            ref_u = _to_units(ref_phonemes)
+            obs_u = _to_units(obs_phonemes)
+            if not ref_u and not obs_u:
+                return {
+                    "score": None,
+                    "status": "skipped",
+                    "reason": "Skipped (N/A): empty phoneme sequences",
+                }
+            dist = _levenshtein(obs_u, ref_u)
+            denom = max(len(ref_u), len(obs_u), 1)
+            score = round(_clamp01(1.0 - dist / denom) or 0.0, 4)
+            return {
+                "score": score,
+                "reason": (
+                    f"Pronunciation accuracy: {score:.4f} "
+                    f"(edit distance {dist} over {denom} phonemes)"
+                ),
+            }
+
+        reference_text = kwargs.get("reference_text") or expected
+        if not reference_text and isinstance(payload, dict):
+            reference_text = payload.get("reference_text") or payload.get("expected")
+        audio_path = kwargs.get("audio_path")
+        if not audio_path and isinstance(payload, dict):
+            audio_path = payload.get("audio_path")
+
+        if audio_path and reference_text:
+            try:
+                from fi.evals.local.voice.pronunciation import (
+                    compute_pronunciation_accuracy,
+                )
+            except ImportError:
+                pass
+            else:
+                res = compute_pronunciation_accuracy(
+                    reference_text=str(reference_text),
+                    audio_path=str(audio_path),
+                )
+                raw_score = res.score if hasattr(res, "score") else res
+                clamped = _clamp01(raw_score)
+                if clamped is None:
+                    return {
+                        "score": None,
+                        "status": "skipped",
+                        "reason": (
+                            "Skipped (N/A): pronunciation model returned a non-finite score"
+                        ),
+                    }
+                score = round(clamped, 4)
+                return {
+                    "score": score,
+                    "reason": f"Pronunciation accuracy: {score:.4f}",
+                }
+
+        observed_text = (
+            payload.get("observed_text") or payload.get("transcript")
+            if isinstance(payload, dict)
+            else (output if isinstance(output, str) and not audio_path else None)
+        )
+        ref_u = _to_units(reference_text)
+        obs_u = _to_units(observed_text)
+        if ref_u and obs_u:
+            dist = _levenshtein(obs_u, ref_u)
+            denom = max(len(ref_u), len(obs_u), 1)
+            score = round(_clamp01(1.0 - dist / denom) or 0.0, 4)
+            return {
+                "score": score,
+                "reason": (
+                    f"Pronunciation accuracy: {score:.4f} "
+                    f"(edit distance {dist} over {denom} units)"
+                ),
+            }
+
+        return {
+            "score": None,
+            "status": "skipped",
+            "reason": (
+                "Skipped (N/A): reference text/phonemes and observed pronunciation "
+                "or audio_path with local voice models are required"
+            ),
+        }

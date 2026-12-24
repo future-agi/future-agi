@@ -94,3 +94,19 @@ func TestBatchSubmitWithTheSameIdempotencyKeyReturnsTheSameBatch(t *testing.T) {
 		t.Fatalf("the refused submits sent %d more items upstream", len(calls)-2)
 	}
 }
+
+// A key follows the rule that its refusal states: printable ASCII of at most
+// batch.IdempotencyKeyMaxLen characters.
+func TestBatchSubmitTakesAnyPrintableIdempotencyKey(t *testing.T) {
+	s := asyncNetworkTestServer(t, config.IPACLConfig{Enabled: true, Allow: []string{"192.0.2.10"}}, nil, nil, false)
+	proc := batch.NewProcessor(func(_ context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+		return &models.ChatCompletionResponse{Model: req.Model}, nil, nil
+	}, batch.WithKeyStore(s.keyStore, true))
+	t.Cleanup(proc.Stop)
+	s.batchProcessor = proc
+	for _, key := range []string{"nightly/2026-12-22 run", strings.Repeat("k", batch.IdempotencyKeyMaxLen)} {
+		if code, out := postBatch(t, s, key, `{"requests":[{"model":"m0"}]}`); code != http.StatusAccepted {
+			t.Errorf("key %q = %d %v; want 202", key, code, out)
+		}
+	}
+}

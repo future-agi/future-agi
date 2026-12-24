@@ -25,7 +25,7 @@ def test_empty_ranking_judge_produces_no_scored_result(empty_stage, blank):
         patch.object(LLM, "_init_client"),
         patch.object(LLM, "_requires_managed_transport", return_value=True),
         patch.object(LLM, "_try_gateway_completion", side_effect=responses) as judge,
-        patch.object(LLM, "_update_token_usage") as usage,
+        patch.object(LLM, "_record_call") as usage,
         patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
         patch(
             f"{RankingEvaluator.__module__}.get_summary_judgement_ragrank_v2",

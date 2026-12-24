@@ -16,6 +16,7 @@ from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerialize
 from agentcc.serializers.webhook import AgentccWebhookSerializer
 from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
 from agentcc.services.secret_mask import MASKED_SECRET
+from agentcc.services.webhook_credential_access import read_delivery_material
 
 
 @pytest.mark.django_db
@@ -73,7 +74,11 @@ class TestWebhookHeaderAndUrlMasking:
         updated = serializer.save()
 
         assert updated.url == "https://hook.example.com/in?token=secret-url-token-2"
-        assert updated.headers == {"Authorization": "Bearer secret-header-token-2"}
+        assert read_delivery_material(updated).headers == {
+            "Authorization": "Bearer secret-header-token-2"
+        }
+        updated.refresh_from_db()
+        assert updated.headers == {}
 
     def test_webhook_update_refuses_masked_headers_when_url_changes(
         self, organization, monkeypatch

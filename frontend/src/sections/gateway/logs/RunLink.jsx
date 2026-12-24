@@ -31,6 +31,8 @@ export default function RunLink({ runId, label, sx, ...other }) {
   }
   return (
     <Link
+      color="text.link"
+      underline="hover"
       component={RouterLink}
       to={paths.dashboard.gateway.runDetail(runId)}
       // Inside a clickable table row, open the run, not the row's drawer.

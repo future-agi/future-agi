@@ -62,7 +62,7 @@ const CorrectedOutputChip = ({ result, compact = false }) => {
           flexShrink: 0,
         }}
       >
-        <Iconify icon="solar:document-text-linear" width={12} />
+        <Iconify icon="solar:document-text-linear" width={11} />
         {compact ? null : "Corrected"}
       </Box>
     </CustomTooltip>

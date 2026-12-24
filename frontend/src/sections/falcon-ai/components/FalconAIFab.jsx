@@ -117,7 +117,7 @@ export default function FalconAIFab() {
           "@media (prefers-reduced-motion: reduce)": { transition: "none" },
         }}
       >
-        <FalconIcon sx={{ fontSize: 20 }} />
+        <FalconIcon sx={{ fontSize: 18 }} />
       </Fab>
     </CustomTooltip>
   );

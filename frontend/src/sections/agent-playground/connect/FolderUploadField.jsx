@@ -65,11 +65,14 @@ export default function FolderUploadField({
     setProgress(0);
     try {
       const uploaded = await uploadSourceFolder(prepared, setProgress);
+      const uploadedName =
+        typeof uploaded?.name === "string" ? uploaded.name.trim() : "";
       const stored = {
         ...summary,
         files: uploaded.file_count ?? summary.files,
         bytes: uploaded.total_bytes ?? summary.bytes,
         sourceId: uploaded.source_id,
+        ...(uploadedName ? { uploadedName } : {}),
       };
       setPicked(stored);
       onUploaded(stored);
@@ -130,7 +133,7 @@ export default function FolderUploadField({
         <Stack direction="row" alignItems="center" spacing={1.25}>
           <Iconify
             icon={uploadIconOf(shown)}
-            width={20}
+            width={18}
             sx={{ color: "text.secondary" }}
           />
           <Box flex={1} minWidth={0}>

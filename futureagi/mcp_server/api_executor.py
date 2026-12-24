@@ -673,21 +673,43 @@ class DjangoAPIExecutor:
             ) from exc
         force_authenticate(request, user=context.user)
 
-        with workspace_context(
-            workspace=request.workspace,
-            organization=request.organization,
-            user=context.user,
+        mark = None
+        if (
+            context.oauth_scopes is not None
+            or getattr(context.api_key, "type", None) == "mcp"
         ):
-            response = match.func(request, *match.args, **match.kwargs)
-            if inspect.isawaitable(response):
+            from mcp_server.held_back import agent_read_marker
 
-                async def await_response():
-                    return await response
+            try:
+                mark = agent_read_marker(context, tool.name, arguments)
+            except APIException as exc:
+                raise APIExecutionError(
+                    str(exc.detail), status_code=exc.status_code, data=exc.detail
+                ) from exc
+            if mark is not None:
+                mark()
 
-                response = async_to_sync(await_response)()
-            _refuse_streaming_response(response)
+        try:
+            with workspace_context(
+                workspace=request.workspace,
+                organization=request.organization,
+                user=context.user,
+            ):
+                response = match.func(request, *match.args, **match.kwargs)
+                if inspect.isawaitable(response):
 
-        result = self._normalize_response(tool, response, arguments)
+                    async def await_response():
+                        return await response
+
+                    response = async_to_sync(await_response)()
+                _refuse_streaming_response(response)
+
+            result = self._normalize_response(tool, response, arguments)
+        finally:
+            # Include scenarios created while the handler could read. If this
+            # commit fails, propagate the error rather than return the result.
+            if mark is not None:
+                mark()
         try:
             return bounded_response(result)
         except ResponseTooLargeError as exc:

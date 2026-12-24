@@ -33,7 +33,7 @@ const PromptPanelHeader = ({ title, prompt }) => {
       >
         <SvgColor
           src="/assets/icons/ic_copy.svg"
-          sx={{ width: 12, height: 12 }}
+          sx={{ width: 11, height: 11 }}
           color="text.primary"
         />
       </IconButton>

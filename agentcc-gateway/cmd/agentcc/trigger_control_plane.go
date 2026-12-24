@@ -75,6 +75,9 @@ func configureConnectorTriggerControlPlane(d *wiringDeps) error {
 			if d.cfg == nil {
 				return nil
 			}
+			if d.cfg.Admin.Token == "" {
+				return []string{d.cfg.ControlPlane.AdminToken}
+			}
 			return []string{d.cfg.Admin.Token, d.cfg.Admin.PreviousToken, d.cfg.ControlPlane.AdminToken}
 		},
 		TriggerAdminTokenDigests: func() []string {

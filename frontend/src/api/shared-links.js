@@ -16,21 +16,24 @@ const SHARED_LINKS_KEY = "shared-links";
  * Get shared links for a specific resource.
  * @param {string} resourceType - "trace" | "dashboard" | "eval_run" | etc.
  * @param {string} resourceId - UUID of the resource
- * @param {{ mine?: boolean }} [options] - mine: only the caller's own links
+ * @param {{ mine?: boolean, projectId?: string }} [options] - mine: only the caller's own links
  */
 export const useGetSharedLinks = (
   resourceType,
   resourceId,
-  { mine = false } = {},
+  { mine = false, projectId } = {},
 ) => {
   return useQuery({
-    queryKey: [SHARED_LINKS_KEY, resourceType, resourceId, mine],
+    queryKey: projectId
+      ? [SHARED_LINKS_KEY, resourceType, resourceId, mine, projectId]
+      : [SHARED_LINKS_KEY, resourceType, resourceId, mine],
     queryFn: () =>
       axios.get(endpoints.sharedLinks.list, {
         params: {
           resource_type: resourceType,
           resource_id: resourceId,
           ...(mine && { mine: true }),
+          ...(projectId && { project_id: projectId }),
         },
       }),
     select: (d) => {
@@ -147,14 +150,22 @@ export const useCreateSharedLink = () => {
     // a later read (or the sending dialog) settles it.
     onMutate: (variables) => {
       markCreatePending(
-        createGuardKey(variables.resource_type, variables.resource_id),
+        createGuardKey(
+          variables.resource_type,
+          variables.resource_id,
+          variables.project_id,
+        ),
       );
     },
     // A failed or lost response may still have committed a link: reread the
     // resource's links whatever the outcome.
     onSettled: (_data, _error, variables) => {
       markCreateSettled(
-        createGuardKey(variables.resource_type, variables.resource_id),
+        createGuardKey(
+          variables.resource_type,
+          variables.resource_id,
+          variables.project_id,
+        ),
         false,
       );
       queryClient.invalidateQueries({

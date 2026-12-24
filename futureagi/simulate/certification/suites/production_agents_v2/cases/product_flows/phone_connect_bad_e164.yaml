@@ -1,0 +1,19 @@
+case_key: phone_connect_bad_e164
+name: Phone connect-only preflight rejects invalid E.164
+tiers:
+- quick
+- full
+source:
+  kind: provider
+agent:
+  connector: phone
+  mode: connect_only
+  credentials: []
+  config:
+    phone_number: '+1234'
+    target_system_prompt: You are a clinic appointment scheduling voice assistant.
+verify: preflight
+authorization: futureagi
+expect:
+  outcome: refused
+  code: case_payload_invalid

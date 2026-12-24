@@ -272,7 +272,7 @@ function SimulatorAgent() {
                     }}
                     startIcon={
                       <Iconify
-                        width={20}
+                        width={18}
                         icon="solar:add-linear"
                         color="background.paper"
                       />
@@ -331,7 +331,7 @@ function SimulatorAgent() {
                     }}
                     startIcon={
                       <Iconify
-                        width={20}
+                        width={18}
                         icon="solar:add-linear"
                         color="background.paper"
                       />

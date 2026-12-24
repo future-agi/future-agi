@@ -3,7 +3,6 @@ package twelvelabs
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"strings"
 	"unicode/utf8"
 
@@ -63,8 +62,10 @@ func translateAnalyzeRequest(req *models.ChatCompletionRequest) (*analyzeRequest
 	}
 
 	model := resolveModelName(req.Model)
-	if model == "" || !strings.HasPrefix(model, "pegasus") {
+	if model == "" {
 		model = defaultPegasusModel
+	} else if !strings.HasPrefix(model, "pegasus") {
+		return nil, models.ErrBadRequest("invalid_request_error", "twelvelabs: unsupported chat model; expected a pegasus model")
 	}
 
 	video, prompt, err := extractVideoAndPrompt(req.Messages)
@@ -258,6 +259,14 @@ type embedResponse struct {
 	TextEmbedding *struct {
 		Segments []embedSegment `json:"segments"`
 	} `json:"text_embedding,omitempty"`
+	Usage *embedUsage `json:"usage,omitempty"`
+}
+
+type embedUsage struct {
+	Tokens       int `json:"tokens,omitempty"`
+	PromptTokens int `json:"prompt_tokens,omitempty"`
+	InputTokens  int `json:"input_tokens,omitempty"`
+	TotalTokens  int `json:"total_tokens,omitempty"`
 }
 
 type embedSegment struct {
@@ -272,6 +281,30 @@ func (e *embedResponse) firstFloatVector() []float64 {
 		return nil
 	}
 	return e.TextEmbedding.Segments[0].Float
+}
+
+// reportedTokenCount returns the upstream-reported token count and true when
+// present and positive, or (0, false) when the upstream response omits usage.
+func (e *embedResponse) reportedTokenCount() (int, bool) {
+	if e.Usage != nil {
+		for _, count := range []int{
+			e.Usage.PromptTokens,
+			e.Usage.InputTokens,
+			e.Usage.Tokens,
+			e.Usage.TotalTokens,
+		} {
+			if count > 0 {
+				return count, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// estimateEmbeddingTokens is the larger of ~4 characters a token and ~1.3 tokens
+// a word, matching the gateway's embedding estimation heuristic.
+func estimateEmbeddingTokens(text string) int {
+	return max((utf8.RuneCountInString(text)+3)/4, len(strings.Fields(text))*13/10)
 }
 
 // parseEmbeddingInput parses an OpenAI embedding input (string or []string).
@@ -344,46 +377,20 @@ func truncateMessage(s string) string {
 	return s[:cut] + "..."
 }
 
-// parseError maps a TwelveLabs error envelope to an APIError. The envelope is
-// {"code": "...", "message": "..."}.
-// maxErrorCodeLen bounds upstream error codes forwarded to callers.
-const maxErrorCodeLen = 64
-
-// sanitizeErrorCode keeps a bounded identifier-like upstream code or falls back
-// to "invalid_request_error".
-func sanitizeErrorCode(code string) string {
-	if len(code) == 0 || len(code) > maxErrorCodeLen {
-		return "invalid_request_error"
-	}
-	for i := 0; i < len(code); i++ {
-		c := code[i]
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-') {
-			return "invalid_request_error"
-		}
-	}
-	return code
-}
-
+// parseError maps a TwelveLabs error envelope to an upstream-provider APIError.
+// The envelope is {"code": "...", "message": "..."}.
 func parseError(status int, body []byte) *models.APIError {
 	var errResp struct {
-		Code    string `json:"code"`
 		Message string `json:"message"`
 	}
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Message != "" {
-		errResp.Message = truncateMessage(errResp.Message)
-		switch {
-		case status == http.StatusUnauthorized:
-			return models.ErrUnauthorized("twelvelabs: " + errResp.Message)
-		case status == http.StatusTooManyRequests:
-			return models.ErrTooManyRequests("twelvelabs: " + errResp.Message)
-		case status >= 400 && status < 500:
-			code := sanitizeErrorCode(errResp.Code)
-			return models.ErrBadRequest(code, "twelvelabs: "+errResp.Message)
-		default:
-			return models.ErrUpstreamProvider(status, "twelvelabs: "+errResp.Message)
-		}
+		e := models.ErrUpstreamProvider(status, "twelvelabs: "+truncateMessage(errResp.Message))
+		e.ProviderStatus = status
+		return e
 	}
 
 	msg := truncateMessage(string(body))
-	return models.ErrUpstreamProvider(status, fmt.Sprintf("twelvelabs error (HTTP %d): %s", status, msg))
+	e := models.ErrUpstreamProvider(status, fmt.Sprintf("twelvelabs error (HTTP %d): %s", status, msg))
+	e.ProviderStatus = status
+	return e
 }

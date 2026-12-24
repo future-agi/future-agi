@@ -28,23 +28,11 @@ import GatewayDateTimeField from "../components/GatewayDateTimeField";
 import { isoToLocalInput, timeZoneLabel } from "../logs/explorerFilters";
 import { GATEWAY_MONO } from "../utils/fonts";
 import { keyDisplayName, keyPrefixLabel } from "./key-format";
+import { smallFieldSx } from "../components/frame/fieldRow";
 
-// Every field in the dialog stands 32 px high (A4), the same as the expiry's
-// date and time field: single-line inputs at 32, the access lists at least 32
+// Every field in the dialog stands 28 px high, the same as the expiry's date
+// and time field: single-line inputs at 28, the access lists at least 28
 // (their chips wrap onto more lines).
-const FIELDS_SX = {
-  "& .MuiInputBase-root": { minHeight: 32, fontSize: 13 },
-  "& .MuiInputBase-root:not(.MuiAutocomplete-inputRoot)": { height: 32 },
-  "& .MuiInputBase-root:not(.MuiAutocomplete-inputRoot) .MuiInputBase-input": {
-    py: 0,
-    height: 32,
-  },
-  "& .MuiAutocomplete-root .MuiOutlinedInput-root.MuiInputBase-sizeSmall": {
-    pt: "4px",
-    pb: "4px",
-  },
-};
-
 const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
   const [name, setName] = useState("");
   const [owner, setOwner] = useState("");
@@ -188,7 +176,7 @@ const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
       open={open}
       onClose={handleClose}
       maxWidth={false}
-      PaperProps={{ sx: { maxWidth: 720 } }}
+      PaperProps={{ sx: { maxWidth: 720, ...smallFieldSx } }}
       fullWidth
     >
       <DialogTitle>
@@ -208,12 +196,7 @@ const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
         )}
       </DialogTitle>
       <DialogContent>
-        <Stack
-          spacing={2}
-          mt={1}
-          sx={FIELDS_SX}
-          onInputCapture={markDraftEdited}
-        >
+        <Stack spacing={2} mt={1} onInputCapture={markDraftEdited}>
           <TextField
             label="Name"
             fullWidth
@@ -245,7 +228,7 @@ const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
             value={allowedModels}
             onChange={(next) => changeDraft(setAllowedModels, next)}
             options={modelOptions}
-            emptyMeaning="Leave empty to allow every model. Console examples use provider/model IDs. Bare model IDs are separate exact grants; neither grants the other."
+            emptyMeaning="Leave empty to allow every model. A provider/model ID and a bare model ID are separate grants."
           />
           <AllowedProvidersField
             gatewayId={gatewayId}
@@ -285,6 +268,7 @@ const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
               </Typography>
               <Button
                 size="small"
+                variant="outlined"
                 onClick={clearExpiry}
                 disabled={!expiry && (!expiryChanged || expiryCleared)}
                 sx={{ flexShrink: 0 }}

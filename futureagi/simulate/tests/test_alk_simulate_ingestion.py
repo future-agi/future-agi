@@ -538,6 +538,81 @@ class TestProvisionRunTest:
         )
         assert CallExecution.objects.get(id=call_id).row_id == rows[0].id
 
+    def test_grouped_binding_survives_deleting_the_first_execution(self, auth_client):
+        resp = self._provision(
+            auth_client,
+            name="refund-suite",
+            personas=[
+                {"name": "Sam", "scenario_name": "Shared"},
+                {"name": "Sam", "scenario_name": "Shared"},
+            ],
+        )
+        assert resp.status_code == 200, resp.content
+        result = resp.json()["result"]
+        run_test = RunTest.objects.get(id=result["run_test_id"])
+        rows = list(run_test.scenarios.get().dataset.row_set.order_by("order"))
+        selectors = [
+            {"scenario_key": "folder-alpha", "persona_name": "Sam"},
+            {"scenario_key": "folder-beta", "persona_name": "Sam"},
+        ]
+
+        first_id, _ = _start_and_batch(
+            auth_client,
+            run_test,
+            scenario_ids=result["scenario_ids"],
+            scenario_selectors=selectors,
+        )
+        first = SimTestExecution.objects.get(id=first_id)
+        assert first.execution_metadata.get("alk_grouped_binding") is True
+        first.deleted = True
+        first.save(update_fields=["deleted"])
+
+        _, (call_id,) = _start_and_batch(
+            auth_client, run_test, scenario_selectors=[selectors[1]]
+        )
+        assert CallExecution.objects.get(id=call_id).row_id == rows[1].id
+
+    def test_grouped_opaque_folder_keys_sharing_persona_distinguished_after_reorder(
+        self, auth_client
+    ):
+        resp = self._provision(
+            auth_client,
+            name="refund-suite",
+            personas=[
+                {
+                    "name": "Sam",
+                    "scenario_key": "folder-alpha",
+                    "scenario_name": "Refund flow",
+                },
+                {
+                    "name": "Sam",
+                    "scenario_key": "folder-beta",
+                    "scenario_name": "Refund flow",
+                },
+            ],
+        )
+        assert resp.status_code == 200, resp.content
+        result = resp.json()["result"]
+        run_test = RunTest.objects.get(id=result["run_test_id"])
+        rows = list(run_test.scenarios.get().dataset.row_set.order_by("order"))
+        selectors = [
+            {"scenario_key": "folder-alpha", "persona_name": "Sam"},
+            {"scenario_key": "folder-beta", "persona_name": "Sam"},
+        ]
+
+        first_id, first_calls = _start_and_batch(
+            auth_client,
+            run_test,
+            scenario_ids=result["scenario_ids"],
+            scenario_selectors=selectors[::-1],
+        )
+        assert [CallExecution.objects.get(id=cid).row_id for cid in first_calls] == [
+            rows[1].id,
+            rows[0].id,
+        ]
+        first = run_test.executions.get(id=first_id)
+        assert "alk_grouped_binding" not in first.execution_metadata
+
     def test_grouped_start_after_a_row_deletion_binds_no_shifted_row(self, auth_client):
         resp = self._provision(
             auth_client,
@@ -3200,6 +3275,364 @@ class TestTextModeIngestion:
             ("assistant", started + timedelta(seconds=6)),
             ("user", started + timedelta(seconds=12)),
         ]
+
+    @pytest.mark.parametrize("ambient", ["other_workspace", "no_workspace"])
+    def test_chat_times_are_written_back_whatever_the_workspace_context(
+        self, auth_client, text_run_test, organization, user, ambient
+    ):
+        from datetime import UTC, datetime, timedelta
+
+        from accounts.models.workspace import Workspace
+        from simulate.models.chat_message import ChatMessageModel
+        from simulate.services.alk_simulate_ingestion import (
+            _store_alk_chat_messages,
+        )
+        from tfc.middleware.workspace_context import (
+            clear_workspace_context,
+            workspace_context,
+        )
+
+        started = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+        _, call_ids = _start_and_batch(auth_client, text_run_test)
+        CallExecution.objects.filter(id=call_ids[0]).update(
+            started_at=started, ended_at=started + timedelta(seconds=15)
+        )
+        call = CallExecution.objects.get(id=call_ids[0])
+        other = Workspace.objects.create(
+            name="Another Workspace",
+            organization=organization,
+            is_active=True,
+            created_by=user,
+        )
+
+        # Even a pre-existing row on this same call is outside the write-back.
+        existing = ChatMessageModel.objects.create(
+            role="user",
+            session_id="existing",
+            call_execution=call,
+            workspace=text_run_test.workspace,
+            organization=organization,
+        )
+
+        # A worker ingesting under another workspace's context, or none, must
+        # still write the transcript's times onto the rows it just created.
+        if ambient == "other_workspace":
+            with workspace_context(other, organization=organization):
+                _store_alk_chat_messages(call, _transcript_payload())
+        else:
+            clear_workspace_context()
+            _store_alk_chat_messages(call, _transcript_payload())
+
+        rows = ChatMessageModel.no_workspace_objects.filter(
+            call_execution_id=call.id
+        ).order_by("created_at")
+        assert rows.get(pk=existing.pk).created_at == existing.created_at
+        assert [
+            (r.role, r.workspace_id, r.created_at) for r in rows.exclude(pk=existing.pk)
+        ] == [
+            ("user", text_run_test.workspace_id, started),
+            ("assistant", text_run_test.workspace_id, started + timedelta(seconds=6)),
+            ("user", text_run_test.workspace_id, started + timedelta(seconds=12)),
+        ]
+
+    def test_text_result_ingest_keeps_chat_messages_inside_the_call(
+        self, auth_client, text_run_test
+    ):
+        from datetime import UTC, datetime, timedelta
+
+        from simulate.models.chat_message import ChatMessageModel
+
+        started = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+        _, call_ids = _start_and_batch(auth_client, text_run_test)
+        resp = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+            {
+                "status": "completed",
+                "started_at": started.isoformat(),
+                "ended_at": (started + timedelta(seconds=6)).isoformat(),
+                "duration_seconds": 6,
+                "transcript": _transcript_payload(),
+            },
+            format="json",
+        )
+        assert resp.status_code == 200, resp.content
+
+        call = CallExecution.objects.get(id=call_ids[0])
+        assert (call.started_at, call.ended_at, call.duration_seconds) == (
+            started,
+            started + timedelta(seconds=6),
+            6,
+        )
+        rows = ChatMessageModel.objects.filter(call_execution=call).order_by(
+            "created_at"
+        )
+        # The final turn exceeds the end. Reserve the preceding microsecond
+        # for its neighbor, so readers ordering by created_at see both in order.
+        assert [(r.role, r.created_at) for r in rows] == [
+            ("user", started),
+            ("assistant", started + timedelta(seconds=6) - timedelta.resolution),
+            ("user", started + timedelta(seconds=6)),
+        ]
+
+    @pytest.mark.parametrize(
+        ("offsets", "stored_us", "display_ms"),
+        [
+            ([10**17, 10**17], [9_999_999, 10_000_000], [10000, 10000]),
+            ([1000, None, 8000], [1_000_000, 1_000_000, 8_000_000], [1000, None, 8000]),
+        ],
+    )
+    def test_result_preserves_bounded_anchors(
+        self, auth_client, text_run_test, offsets, stored_us, display_ms
+    ):
+        from datetime import UTC, datetime, timedelta
+
+        from simulate.serializers.chat_message import ChatMessageSerializer
+
+        started = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+        ended = started + timedelta(seconds=10)
+        _, call_ids = _start_and_batch(auth_client, text_run_test)
+        response = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+            {
+                "status": "completed",
+                "started_at": started.isoformat(),
+                "ended_at": ended.isoformat(),
+                "duration_seconds": 7,
+                "transcript": [
+                    {
+                        "speaker_role": "assistant" if i % 2 else "user",
+                        "content": f"turn {i}",
+                        **({"start_time_ms": ms} if ms is not None else {}),
+                    }
+                    for i, ms in enumerate(offsets)
+                ],
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.content
+        call = CallExecution.objects.get(pk=call_ids[0])
+        assert call.duration_seconds == 7
+        rows = call.chat_messages.order_by("receipt_ordinal")
+        assert [r.created_at - started for r in rows] == [
+            timedelta(microseconds=us) for us in stored_us
+        ]
+        detail = ChatMessageSerializer(rows, many=True).data
+        assert [row["start_time_ms"] for row in detail] == display_ms
+
+    @pytest.fixture
+    def result_detail(self, auth_client, text_run_test):
+        def submit(payload):
+            _, (call_id,) = _start_and_batch(auth_client, text_run_test)
+            csat = "simulate.utils.chat_simulation._calculate_csat_score"
+            with patch(csat, return_value=8):
+                response = auth_client.patch(
+                    f"{ALK_BASE}/call-executions/{call_id}/result/",
+                    {"status": "completed", **payload},
+                    format="json",
+                )
+            assert response.status_code == 200, response.content
+            response = auth_client.get(f"/simulate/v3/call-executions/{call_id}/")
+            assert response.status_code == 200, response.content
+            data = response.json()
+            return call_id, data.get("result", data)
+
+        return submit
+
+    def test_direct_result_detail_timeline(self, result_detail):
+        from pathlib import Path
+
+        from simulate.selectors.agent_fix import _reply_latencies
+
+        provider = {
+            "tool_calls": [
+                {"id": "after", "actor_id": "worker", "start_time_ms": 12000},
+                {
+                    "id": "lookup",
+                    "started_at_seconds": "10.5",
+                    "completed_at_seconds": 10.9,
+                },
+            ]
+        }
+        transcript = [
+            {"speaker_role": "assistant", "content": "start", "start_time_ms": 0},
+            {"speaker_role": "user", "content": "question", "start_time_ms": 9000},
+            {
+                "speaker_role": "tool_calls",
+                "content": "planning",
+                "start_time_ms": 10200,
+            },
+            {"speaker_role": "assistant", "content": "reply", "start_time_ms": 11000},
+        ]
+        call_id, detail = result_detail(
+            {
+                "started_at": "2026-01-02T03:04:05Z",
+                "ended_at": "2026-01-02T03:04:15Z",
+                "duration_seconds": 11,
+                "call_metadata": {"harness_outcome_status": "passed"},
+                "transcript": transcript,
+                "provider_call_data": provider,
+            }
+        )
+        # Normalize only generated IDs and unrelated fields. The drawer test reads
+        # this same view of the response, including any competing timing aliases.
+        fixture_path = Path(__file__).with_name("text_receipt_timeline.json")
+        fixture = json.loads(fixture_path.read_text())["directAlk"]
+        timing = {
+            "start_time_ms",
+            "end_time_ms",
+            "start_time_seconds",
+            "end_time_seconds",
+            "started_at_seconds",
+            "completed_at_seconds",
+            "observed_start_time_ms",
+        }
+        nested = {"transcript", "function_calls"}
+        projected = {k: detail[k] for k in fixture if k not in nested}
+        projected["transcript"] = [
+            {
+                "id": row["messages"][0],
+                **{k: row[k] for k in timing & row.keys()},
+                **({"content": row["content"]} if len(row["content"]) > 1 else {}),
+            }
+            for row in detail["transcript"]
+        ]
+        projected["function_calls"] = [
+            {k: row[k] for k in (timing | {"id", "kind"}) & row.keys()}
+            for row in detail["function_calls"]
+        ]
+        assert projected == fixture
+        stored = CallExecution.objects.get(pk=call_id)
+        assert stored.provider_call_data["livekit"] == provider
+        assert _reply_latencies([stored])[stored.pk] == 2000
+
+    @pytest.mark.parametrize("duration", [None, 0])
+    def test_direct_elapsed_span_is_not_reported_duration(
+        self, result_detail, duration
+    ):
+        transcript = [
+            {"speaker_role": "user", "content": "question", "start_time_ms": 0},
+            {"speaker_role": "assistant", "content": "reply", "start_time_ms": 200},
+        ]
+        _, detail = result_detail(
+            {
+                "started_at": "2026-01-02T03:04:05Z",
+                "ended_at": "2026-01-02T03:04:05.400Z",
+                "call_metadata": {"harness_outcome_status": "passed"},
+                "transcript": transcript,
+                **({"duration_seconds": duration} if duration is not None else {}),
+            }
+        )
+        assert detail["duration_seconds"] == 0
+        # The call's window (0.4 s) when no duration was reported; an explicit
+        # zero is a reported duration, so the message span (0.2 s) is kept.
+        assert detail["duration"] == (0.4 if duration is None else 0.2)
+        assert detail["reported_duration_ms"] == duration
+        assert detail["text_timeline_source"] == "alk_result"
+
+    def test_pending_rerun_is_not_read_as_a_direct_result(
+        self, result_detail, auth_client
+    ):
+        from datetime import UTC, datetime
+
+        from simulate.models.chat_message import ChatMessageModel
+        from simulate.services.alk_simulate_ingestion import (
+            PREALLOCATED_CALL_METADATA_KEYS,
+        )
+        from simulate.services.call_rerun import clear_call_for_rerun
+        from simulate.utils.chat_timeline import text_timeline_source
+
+        transcript = [
+            {"speaker_role": "user", "content": "question", "start_time_ms": 0},
+            {"speaker_role": "assistant", "content": "reply", "start_time_ms": 12000},
+        ]
+        call_id, detail = result_detail(
+            {
+                "started_at": "2026-01-02T03:04:05Z",
+                "ended_at": "2026-01-02T03:04:15Z",
+                "call_metadata": {"harness_outcome_status": "passed"},
+                "transcript": transcript,
+            }
+        )
+        assert detail["text_timeline_source"] == "alk_result"
+        assert [turn["start_time_ms"] for turn in detail["transcript"]] == [0, 10000]
+        call = CallExecution.objects.get(pk=call_id)
+        prior_messages = [
+            {
+                "role": row.role,
+                "messages": row.messages,
+                "content": row.content,
+                "session_id": row.session_id,
+                "organization_id": row.organization_id,
+                "workspace_id": row.workspace_id,
+                "receipt_ordinal": row.receipt_ordinal,
+                "created_at": row.created_at,
+            }
+            for row in call.chat_messages.order_by("receipt_ordinal", "pk")
+        ]
+        assert len(prior_messages) == 2
+        clear_call_for_rerun(call, keep_metadata_keys=PREALLOCATED_CALL_METADATA_KEYS)
+        call.refresh_from_db()
+        # The call keeps its runner marker and clears earlier chat rows, with no
+        # result, receipt or times until the new attempt reports.
+        assert call.call_metadata.get("external_runner") == "alk"
+        assert call.ended_at is None
+        assert call.chat_messages.count() == 0
+        response = auth_client.get(f"/simulate/v3/call-executions/{call_id}/")
+        assert response.status_code == 200, response.content
+        data = response.json()
+        detail = data.get("result", data)
+        assert detail["text_timeline_source"] is None
+        assert detail["transcript"] == []
+        # Even if stored chat rows are present while ended_at is None, the open
+        # call is read as stored and not projected again over an open-ended window.
+        for saved in prior_messages:
+            created_at = saved.pop("created_at")
+            row = ChatMessageModel.no_workspace_objects.create(
+                call_execution=call, **saved
+            )
+            ChatMessageModel.no_workspace_objects.filter(pk=row.pk).update(
+                created_at=created_at
+            )
+        response = auth_client.get(f"/simulate/v3/call-executions/{call_id}/")
+        assert response.status_code == 200, response.content
+        data = response.json()
+        detail = data.get("result", data)
+        assert detail["text_timeline_source"] is None
+        assert [turn["start_time_ms"] for turn in detail["transcript"]] == [0, 10000]
+        # An older finished result with only the runner marker is still direct.
+        finished = SimpleNamespace(
+            simulation_call_type="text",
+            call_metadata={"external_runner": "alk"},
+            ended_at=datetime(2026, 1, 2, 3, 4, 15, tzinfo=UTC),
+        )
+        assert text_timeline_source(finished) == "alk_result"
+
+    def test_unavailable_receipt_duration_keeps_detail_readable(
+        self, result_detail, auth_client
+    ):
+        metadata = {
+            "harness_outcome_status": "passed",
+            "hosted_harness_receipt": {"call": {"duration_ms": "unavailable"}},
+        }
+        call_id, detail = result_detail(
+            {
+                "duration_seconds": 11,
+                "transcript": [{"speaker_role": "user", "content": "Still readable"}],
+                "call_metadata": metadata,
+            }
+        )
+        # A direct result uses the explicit PATCH duration, not receipt metadata.
+        assert detail["reported_duration_ms"] == 11000
+        # A stored hosted receipt with an invalid duration has no exact measurement.
+        CallExecution.objects.filter(pk=call_id).update(call_metadata=metadata)
+        response = auth_client.get(f"/simulate/v3/call-executions/{call_id}/")
+        assert response.status_code == 200, response.content
+        data = response.json()
+        detail = data.get("result", data)
+        assert detail["text_timeline_source"] == "hosted_receipt"
+        assert detail["reported_duration_ms"] is None
+        assert detail["duration_seconds"] == 11
+        assert detail["transcript"][0]["messages"] == ["Still readable"]
 
     def test_text_result_ingest_folds_tool_calls_into_agent_turn(
         self, auth_client, text_run_test
@@ -8432,24 +8865,38 @@ class TestHostedRunnerActivityHelpers:
         )
 
     def test_child_environment_maps_internal_sink_secret(self, monkeypatch):
+        from simulate.authentication import (
+            EXECUTION_SUBMIT_TOKEN_PREFIX,
+            verify_execution_submit_token,
+        )
         from simulate.temporal.activities.hosted_runner import _child_environment
 
+        exec_id = uuid.uuid4()
+        org_id = uuid.uuid4()
         monkeypatch.setenv("INTERNAL_API_SECRET", "shared-service-secret")
         job = {
+            "organization_id": str(org_id),
             "sink": {
+                "test_execution_id": str(exec_id),
                 "secret_refs": {
                     "internal_api_secret": {
                         "manager": "env",
                         "key": "INTERNAL_API_SECRET",
                         "purpose": "internal_api_secret",
                     }
-                }
-            }
+                },
+            },
         }
 
         child_env = _child_environment(job)
 
-        assert child_env["FI_INTERNAL_SUBMIT_SECRET"] == "shared-service-secret"
+        submit_token = child_env["FI_INTERNAL_SUBMIT_SECRET"]
+        assert submit_token.startswith(EXECUTION_SUBMIT_TOKEN_PREFIX)
+        assert submit_token != "shared-service-secret"
+        verified = verify_execution_submit_token(
+            submit_token, secret="shared-service-secret"
+        )
+        assert verified == (exec_id, org_id)
 
     def test_child_environment_denies_customer_provider_api_keys(self, monkeypatch):
         # A chat job declares no secret_env ref at all, so the ref-scoped
@@ -8810,7 +9257,9 @@ class TestHostedRunnerActivityHelpers:
         monkeypatch.setenv("ALK_RUNNER_PYTHON", "/venv/bin/python")
         monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-current")
         monkeypatch.setenv("AGENTCC_ADMIN_TOKEN_PREVIOUS", "admin-previous")
+        monkeypatch.setenv("LIVEKIT_URL", "wss://livekit.example")
         monkeypatch.setenv("LIVEKIT_API_KEY", "lk-key")
+        monkeypatch.setenv("LIVEKIT_API_SECRET", "lk-secret")
         monkeypatch.setenv("SIM_SLOT_LEASE_STORE", "/infra/leases")
         monkeypatch.setattr(hr.asyncio, "create_subprocess_exec", fake_exec)
 
@@ -8823,7 +9272,9 @@ class TestHostedRunnerActivityHelpers:
             assert "AGENTCC_ADMIN_TOKEN" not in env
             assert "AGENTCC_ADMIN_TOKEN_PREVIOUS" not in env
             assert "ALK_SIM_SLOT_LEASE_SCRIPT" not in env
-            assert env["LIVEKIT_API_KEY"] == "lk-key"
+            assert "LIVEKIT_URL" not in env
+            assert "LIVEKIT_API_KEY" not in env
+            assert "LIVEKIT_API_SECRET" not in env
             assert env["SIM_SLOT_LEASE_STORE"] == "/infra/leases"
 
     def test_lease_helper_allowlist_pins_the_helper_specific_names(self):
@@ -8831,13 +9282,14 @@ class TestHostedRunnerActivityHelpers:
 
         # The names beyond interpreter and runtime basics are the ones the
         # lease helper (lease_sim_slot.py, in the livekit-infra repo, run via
-        # ALK_SIM_SLOT_LEASE_SCRIPT) reads from its environment. That repo is
-        # not in this tree, so the list is pinned here: a new read in the
-        # helper needs an entry in both places, and this assert fails until
+        # ALK_SIM_SLOT_LEASE_SCRIPT) actually reads from its environment. That
+        # repo is not in this tree, so the list is pinned here: a new read in
+        # the helper needs an entry in both places, and this assert fails until
         # the two agree.
-        helper_names = {"LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"}
-        helper_names.add("SIM_SLOT_LEASE_STORE")
-        helper_names.add("SIM_SLOT_LEASE_STORE_TELNYX")
+        helper_names = {
+            "SIM_SLOT_LEASE_STORE",
+            "SIM_SLOT_LEASE_STORE_TELNYX",
+        }
         extra = {
             name
             for name in hr._DID_LEASE_ENV_ALLOW_EXACT
@@ -10861,7 +11313,9 @@ def _build_http_target(monkeypatch, creds):
     """Build the chat target as if a chat-endpoint source returned ``creds``."""
     from simulate.services import hosted_runner
 
-    monkeypatch.setattr(hosted_runner, "_chat_target_credentials", lambda _a: creds)
+    monkeypatch.setattr(
+        hosted_runner, "_chat_target_credentials", lambda _a, **_kw: creds
+    )
     return hosted_runner._build_target(SimpleNamespace())
 
 
@@ -10954,11 +11408,19 @@ class TestHostedChatTargetKey:
         assert "FI_INTERNAL_SUBMIT_SECRET" not in child_env
 
     def test_sink_submit_secret_still_set_from_sink_ref(self, monkeypatch):
+        from simulate.authentication import (
+            EXECUTION_SUBMIT_TOKEN_PREFIX,
+            verify_execution_submit_token,
+        )
         from simulate.temporal.activities.hosted_runner import _child_environment
 
+        exec_id = uuid.uuid4()
+        org_id = uuid.uuid4()
         monkeypatch.setenv("INTERNAL_API_SECRET", "sink-ref-value")
         monkeypatch.setenv("FI_INTERNAL_SUBMIT_SECRET", "worker-submit-value")
         job = _chat_job({})
+        job["organization_id"] = str(org_id)
+        job["sink"]["test_execution_id"] = str(exec_id)
         job["sink"]["secret_refs"] = {
             "internal_api_secret": {
                 "manager": "env",
@@ -10969,7 +11431,11 @@ class TestHostedChatTargetKey:
 
         child_env = _child_environment(job)
 
-        assert child_env["FI_INTERNAL_SUBMIT_SECRET"] == "sink-ref-value"
+        submit_token = child_env["FI_INTERNAL_SUBMIT_SECRET"]
+        assert submit_token.startswith(EXECUTION_SUBMIT_TOKEN_PREFIX)
+        assert submit_token not in ("sink-ref-value", "worker-submit-value")
+        verified = verify_execution_submit_token(submit_token, secret="sink-ref-value")
+        assert verified == (exec_id, org_id)
         assert "INTERNAL_API_SECRET" not in child_env
 
     @pytest.mark.parametrize(
@@ -11090,11 +11556,19 @@ class TestHostedChatTargetKey:
         ]
 
     def test_runner_set_values_are_added_after_filtering(self, monkeypatch):
+        from simulate.authentication import (
+            EXECUTION_SUBMIT_TOKEN_PREFIX,
+            verify_execution_submit_token,
+        )
         from simulate.temporal.activities.hosted_runner import _child_environment
 
+        exec_id = uuid.uuid4()
+        org_id = uuid.uuid4()
         monkeypatch.setenv("INTERNAL_API_SECRET", "test-sink-value")
         monkeypatch.setenv("FI_BASE_URL", "http://worker.example.test")
         job = _chat_job({})
+        job["organization_id"] = str(org_id)
+        job["sink"]["test_execution_id"] = str(exec_id)
         job["sink"]["secret_refs"] = {
             "internal_api_secret": {
                 "manager": "env",
@@ -11105,7 +11579,11 @@ class TestHostedChatTargetKey:
 
         child_env = _child_environment(job)
 
-        assert child_env["FI_INTERNAL_SUBMIT_SECRET"] == "test-sink-value"
+        submit_token = child_env["FI_INTERNAL_SUBMIT_SECRET"]
+        assert submit_token.startswith(EXECUTION_SUBMIT_TOKEN_PREFIX)
+        assert submit_token != "test-sink-value"
+        verified = verify_execution_submit_token(submit_token, secret="test-sink-value")
+        assert verified == (exec_id, org_id)
         assert child_env["FI_BASE_URL"] == "http://localhost:8000"
         assert "INTERNAL_API_SECRET" not in child_env
 
@@ -11155,6 +11633,13 @@ class TestHostedChatTargetKey:
     def test_hosted_chat_job_starts_with_the_env_the_child_needs(
         self, monkeypatch, tmp_path
     ):
+        from simulate.authentication import (
+            EXECUTION_SUBMIT_TOKEN_PREFIX,
+            verify_execution_submit_token,
+        )
+
+        exec_id = uuid.uuid4()
+        org_id = uuid.uuid4()
         monkeypatch.setenv("AGENTCC_API_KEY", "synthetic-gateway-key")
         monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example.test")
         monkeypatch.setenv("ALK_UNSAFE_INPROCESS_CODE_ACTORS", "1")
@@ -11164,6 +11649,7 @@ class TestHostedChatTargetKey:
         monkeypatch.setenv("PG_PASSWORD", "synthetic-db-value")
         monkeypatch.setenv("CH_PASSWORD", "synthetic-ch-value")
         job = _chat_job({})
+        job["organization_id"] = str(org_id)
         # The backend emits a callable target for hosted chat today.
         job["spec"]["target"] = {
             "adapter": "callable",
@@ -11173,7 +11659,7 @@ class TestHostedChatTargetKey:
             "required_capabilities": ["text"],
         }
         job["sink"]["run_test_id"] = "run-test-x"
-        job["sink"]["test_execution_id"] = "test-execution-x"
+        job["sink"]["test_execution_id"] = str(exec_id)
         job["sink"]["secret_refs"] = {
             "internal_api_secret": {
                 "manager": "env",
@@ -11189,10 +11675,16 @@ class TestHostedChatTargetKey:
         assert seen_env["AGENTCC_API_KEY"] == "synthetic-gateway-key"
         assert seen_env["AGENTCC_BASE_URL"] == "https://gateway.example.test"
         assert seen_env["ALK_UNSAFE_INPROCESS_CODE_ACTORS"] == "1"
-        assert seen_env["FI_INTERNAL_SUBMIT_SECRET"] == "synthetic-sink-value"
+        submit_token = seen_env["FI_INTERNAL_SUBMIT_SECRET"]
+        assert submit_token.startswith(EXECUTION_SUBMIT_TOKEN_PREFIX)
+        assert submit_token != "synthetic-sink-value"
+        verified = verify_execution_submit_token(
+            submit_token, secret="synthetic-sink-value"
+        )
+        assert verified == (exec_id, org_id)
         assert seen_env["FI_BASE_URL"] == "http://localhost:8000"
         assert seen_env["FI_RUN_TEST_ID"] == "run-test-x"
-        assert seen_env["FI_TEST_EXECUTION_ID"] == "test-execution-x"
+        assert seen_env["FI_TEST_EXECUTION_ID"] == str(exec_id)
         assert seen_env["FI_RUN_ROOT"] == str(tmp_path / "job-x")
         for name in (
             "INTERNAL_API_SECRET",
@@ -11969,6 +12461,8 @@ class TestHostedChatTargetKeyResolution:
             description="d",
             organization=organization,
             workspace=workspace,
+            # The endpoint the target is built for; the key is only sent there.
+            websocket_url=_CHAT_TARGET_URL,
         )
         return ProviderCredentials.objects.create(
             agent_definition=agent,
@@ -13969,6 +14463,11 @@ def test_alk_ingested_voice_result_ignores_caller_cost_cents_and_spoofed_marker(
 
     from simulate.services import harness_usage, voice_billing
 
+    # The start of a run checks the usage with the installed billing modules,
+    # so it comes before the fakes, which hold only the prices.
+    _, call_ids = _start_and_batch(auth_client, run_test)
+    call_id = call_ids[0]
+
     retired_cat = SimpleNamespace(
         usage_rates={
             "rl_environment_model_usd": SimpleNamespace(
@@ -13995,9 +14494,6 @@ def test_alk_ingested_voice_result_ignores_caller_cost_cents_and_spoofed_marker(
 
     emitted = []
     monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
-
-    _, call_ids = _start_and_batch(auth_client, run_test)
-    call_id = call_ids[0]
 
     resp = auth_client.patch(
         f"{ALK_BASE}/call-executions/{call_id}/result/",
@@ -14039,3 +14535,16 @@ def test_alk_ingested_voice_result_ignores_caller_cost_cents_and_spoofed_marker(
     ]
     assert len(model_events) == 1
     assert model_events[0].amount == 15_000
+
+
+@pytest.mark.parametrize("field", ["start_time_ms", "end_time_ms"])
+def test_a_transcript_time_past_the_column_limit_is_a_400(field):
+    from simulate.serializers.alk_simulate_ingestion import (
+        ALKSimulateTranscriptSegmentSerializer as Segment,
+    )
+
+    segment = {"speaker_role": CallTranscript.SpeakerRole.values[0], "content": "hi"}
+    assert Segment(data={**segment, field: 10**17}).is_valid()
+    oversized = Segment(data={**segment, field: 2**63})
+    assert not oversized.is_valid()
+    assert field in oversized.errors

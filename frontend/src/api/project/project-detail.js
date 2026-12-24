@@ -18,10 +18,21 @@ export const useGetProjectDetails = (
   projectId,
   enabled = true,
   keepPrevious = false,
+  // `errorHandled`: the caller shows its own page for a failed read (the
+  // Insights hub's "unavailable" page), so no app-wide toast repeats it.
+  { errorHandled = false, includeHasVoiceCalls = false } = {},
 ) => {
   return useQuery({
-    queryKey: projectDetailQueryKey(projectId),
-    queryFn: () => fetchProjectDetail(projectId),
+    queryKey: includeHasVoiceCalls
+      ? [...projectDetailQueryKey(projectId), "voice"]
+      : projectDetailQueryKey(projectId),
+    queryFn: () =>
+      fetchProjectDetail(
+        projectId,
+        includeHasVoiceCalls
+          ? { params: { include_has_traces: true } }
+          : undefined,
+      ),
     select: (d) => d?.data?.result,
     enabled: enabled,
     staleTime: 1 * 60 * 1000, // 1 min stale time
@@ -29,6 +40,7 @@ export const useGetProjectDetails = (
     // undefined. Off by default — callers whose projectId is user-switchable
     // rely on undefined-while-fetching to gate project-kind resolution.
     ...(keepPrevious ? { placeholderData: keepPreviousData } : {}),
+    ...(errorHandled ? { meta: { errorHandled: true } } : {}),
   });
 };
 

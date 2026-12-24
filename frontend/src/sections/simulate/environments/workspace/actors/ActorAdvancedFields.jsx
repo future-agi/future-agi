@@ -30,7 +30,7 @@ export default function ActorAdvancedFields({
         endIcon={
           <Iconify
             icon="solar:alt-arrow-down-linear"
-            width={12}
+            width={11}
             sx={{
               transform: open ? "rotate(180deg)" : "none",
               transition: (theme) => theme.transitions.create("transform"),

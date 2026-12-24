@@ -1,6 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { Alert, Box, Button, Link, Tab, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  IconButton,
+  Link,
+  Tab,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import {
   useLocation,
   useNavigate,
@@ -13,11 +22,15 @@ import { enqueueSnackbar } from "notistack";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import { CustomTabs } from "src/components/tabs/tabs";
+import Iconify from "src/components/iconify";
 
 import { useGatewayContext } from "../context/useGatewayContext";
 import { GatewayEmptyState, GatewayPageFrame } from "../components/frame";
 import AnalyticsKpis from "./AnalyticsKpis";
-import { AnalyticsPageErrorContext } from "./analyticsPageError";
+import {
+  AnalyticsPageErrorContext,
+  READ_TIMEOUT_CODE,
+} from "./analyticsPageError";
 import UsageCharts from "./UsageCharts";
 import RangeToggle from "./RangeToggle";
 import CustomAnalyticsRangeDialog from "./CustomAnalyticsRangeDialog";
@@ -60,6 +73,7 @@ const MCP_TOOL_CALLS_HREF = `${paths.dashboard.gateway.mcp}?tab=calls`;
 
 // Why the page could not be read, in words: never axios' "Network Error".
 function loadErrorReason(error) {
+  if (error?.code === READ_TIMEOUT_CODE) return error.message;
   const status = error?.response?.status;
   if (!status) {
     return "The gateway did not answer. Check your connection, then try again.";
@@ -178,6 +192,7 @@ export default function AnalyticsDashboardSection({
               {" "}
               Every tool call is in{" "}
               <Link
+                color="text.link"
                 component={RouterLink}
                 href={MCP_TOOL_CALLS_HREF}
                 underline="hover"
@@ -215,9 +230,11 @@ export default function AnalyticsDashboardSection({
           >
             Refresh
           </Button>
-          <Button variant="outlined" onClick={copy}>
-            Copy view link
-          </Button>
+          <Tooltip title="Copy view link">
+            <IconButton size="small" aria-label="Copy view link" onClick={copy}>
+              <Iconify icon="solar:link-linear" width={16} />
+            </IconButton>
+          </Tooltip>
         </>
       }
     >
@@ -246,30 +263,19 @@ export default function AnalyticsDashboardSection({
       >
         <EventRangeTimes start={start} end={end} />
         {state.preset
-          ? " · Rolling preset; Refresh advances this window."
-          : " · Fixed snapshot; Refresh keeps these bounds."}
+          ? " · Rolling preset; Refresh advances this window. · "
+          : " · Fixed snapshot; Refresh keeps these bounds. · "}
+        <span aria-label="Overview freshness">
+          <AnalyticsReadLabel
+            query={overview}
+            lastSuccessfulAt={
+              lastOverview.current.gatewayId === gatewayId
+                ? lastOverview.current.at
+                : 0
+            }
+          />
+        </span>
       </Typography>
-      <Typography
-        typography="s2"
-        color="text.secondary"
-        aria-label="Overview freshness"
-      >
-        <AnalyticsReadLabel
-          query={overview}
-          lastSuccessfulAt={
-            lastOverview.current.gatewayId === gatewayId
-              ? lastOverview.current.at
-              : 0
-          }
-          prefix="Overview · "
-          suffix=". Panels load independently."
-        />
-      </Typography>
-      {(overview.isFetching || overview.isPlaceholderData) && (
-        <Typography role="status" typography="s2">
-          Updating overview…
-        </Typography>
-      )}
       {overview.error &&
         (retainedOverview ? (
           <Alert
@@ -289,6 +295,7 @@ export default function AnalyticsDashboardSection({
           </Alert>
         ) : (
           <GatewayEmptyState
+            variant="error"
             icon="alertCircle"
             title="Analytics could not be loaded"
             description={loadErrorReason(overview.error)}
@@ -308,7 +315,7 @@ export default function AnalyticsDashboardSection({
           }
         />
       )}
-      <Box sx={{ borderBottom: 1, borderColor: "divider" }}>
+      <Box>
         <CustomTabs
           value={active}
           onChange={(_event, slug) => {
@@ -326,13 +333,8 @@ export default function AnalyticsDashboardSection({
           ))}
         </CustomTabs>
       </Box>
-      {panelFetching && !["usage", "cost", "errors"].includes(active) && (
-        <Typography role="status" typography="s2">
-          Updating {TABS.find((t) => t.slug === active)?.label}…
-        </Typography>
-      )}
       <AnalyticsPageErrorContext.Provider value={pageError}>
-        <Box sx={{ minWidth: 0 }}>
+        <Box sx={{ minWidth: 0 }} aria-busy={panelFetching ? "true" : "false"}>
           <Panel
             start={start}
             end={end}

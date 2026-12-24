@@ -20,6 +20,11 @@ from tracer.selectors import trace_filter_reads
 from tracer.selectors.trace_filter_reads import BoundedFilterPage, FilterReadAttempt
 from tracer.services.clickhouse import list_request_deadline
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.clickhouse.skill_replay_errors import (
+    SKILL_LIST_TOO_LARGE_MESSAGE,
+    SKILL_REPLAY_OVERFLOW_MESSAGE,
+    SkillReplayBudgetExceeded,
+)
 from tracer.services.simulation_recordings import (
     RecordingLookupUnavailable,
     TraceEvidenceUnavailable,
@@ -220,7 +225,15 @@ def test_strict_total(request_list, route):
             code=spans.EXACT_TOTAL_UNAVAILABLE_CODE,
         )
     else:
-        assert_unavailable(outcome, route, "strict_total_refused", "response")
+        assert_unavailable(
+            outcome,
+            route,
+            "strict_total_refused",
+            "response",
+            message=spans.EXACT_TOTAL_REFUSED_NO_CURSOR_MESSAGE,
+        )
+    # A retry cannot change the outcome, so the answer must not ask for one.
+    assert "retry" not in outcome[0].data["result"].lower()
     response, logs = request_list(route)
     assert response.status_code == 200
     assert not any(e["event"] == "span_list_unavailable" for e in logs)
@@ -267,6 +280,43 @@ def test_prototype_shape_error_keeps_existing_status(request_list, page_read):
     page_read.side_effect = ServerException(PRIVATE, code=386)
     response, logs = request_list("prototype")
     assert response.status_code == 400
+    assert not any(e["event"] == "span_list_unavailable" for e in logs)
+    assert PRIVATE not in repr(response.data)
+
+
+@pytest.mark.parametrize("route", ["observe", "prototype"])
+@pytest.mark.parametrize(
+    ("error", "ch_code"),
+    [
+        (ServerException(SKILL_REPLAY_OVERFLOW_MESSAGE, code=395), 395),
+        (SkillReplayBudgetExceeded(SKILL_REPLAY_OVERFLOW_MESSAGE), None),
+    ],
+    ids=["throw-if", "paged"],
+)
+def test_skill_replay_overflow_asks_to_narrow(
+    request_list, page_read, route, error, ch_code
+):
+    # A fixed size refusal: the answer names the way out, not a retry.
+    page_read.side_effect = error
+    assert_unavailable(
+        request_list(route),
+        route,
+        "skill_replay_too_large",
+        "page",
+        type(error).__name__,
+        ch_code,
+        message=SKILL_LIST_TOO_LARGE_MESSAGE,
+        code="runtime_read_too_large",
+    )
+
+
+@pytest.mark.parametrize(("route", "expected"), [("observe", 500), ("prototype", 400)])
+def test_unrelated_throw_if_keeps_existing_status(
+    request_list, page_read, route, expected
+):
+    page_read.side_effect = ServerException(PRIVATE, code=395)
+    response, logs = request_list(route)
+    assert response.status_code == expected
     assert not any(e["event"] == "span_list_unavailable" for e in logs)
     assert PRIVATE not in repr(response.data)
 
@@ -405,12 +455,20 @@ def test_a_timeout_has_one_reason_on_both_query_paths(
 
 
 @pytest.mark.parametrize("route", ["observe", "prototype"])
-def test_incomplete_filtered_page(request_list, page_read, route):
+@pytest.mark.parametrize("error_code", ["scan_budget_exceeded", "deadline_exceeded"])
+def test_incomplete_filtered_page(request_list, page_read, route, error_code):
     page_read.return_value = replace(
-        page_read.return_value, complete=False, error_code="scan_budget_exceeded"
+        page_read.return_value, complete=False, error_code=error_code
+    )
+    # Only the Observe numbered page names the deterministic scan limit; a
+    # deadline may clear on retry, and the prototype list is unchanged.
+    message = (
+        spans.SCAN_BUDGET_EXCEEDED_MESSAGE
+        if route == "observe" and error_code == "scan_budget_exceeded"
+        else FILTERED
     )
     assert_unavailable(
-        request_list(route), route, "bounded_read_incomplete", "page", message=FILTERED
+        request_list(route), route, "bounded_read_incomplete", "page", message=message
     )
 
 

@@ -2179,6 +2179,33 @@ class SettingsDefaultsTests(unittest.TestCase):
         installer = next(s for s in steps if str(s.get("uses", "")).startswith("sigstore/cosign-installer@"))
         self.assertEqual(installer["with"]["cosign-release"], "${{ inputs.cosign-version }}")
 
+    def test_composite_action_retries_cosign_installer_with_fail_closed_final_attempt(
+        self,
+    ):
+        steps = load(HELM_TOOLS)["runs"]["steps"]
+        installers = [
+            s
+            for s in steps
+            if str(s.get("uses", "")).startswith("sigstore/cosign-installer@")
+        ]
+        self.assertGreaterEqual(len(installers), 2)
+        uses_refs = {s["uses"] for s in installers}
+        self.assertEqual(len(uses_refs), 1)
+        for step in installers:
+            self.assertEqual(
+                step["with"]["cosign-release"], "${{ inputs.cosign-version }}"
+            )
+        for prior in installers[:-1]:
+            self.assertEqual(str(prior.get("continue-on-error", "")).lower(), "true")
+            self.assertTrue(prior.get("id"))
+        final_step = installers[-1]
+        self.assertNotEqual(
+            str(final_step.get("continue-on-error", "")).lower(), "true"
+        )
+        final_if = str(final_step.get("if", ""))
+        for prior in installers[:-1]:
+            self.assertIn(f"steps.{prior['id']}.outcome != 'success'", final_if)
+
     def test_defaults_load_without_any_configuration(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings = load_settings(Path(temporary), environ={})

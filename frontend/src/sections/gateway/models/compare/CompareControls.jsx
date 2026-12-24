@@ -102,15 +102,15 @@ export function CompareToolbar({ rows }) {
         />
       ))}
       {ids.length > 0 && (
-        <Button size="small" onClick={clear}>
+        <Button size="small" variant="outlined" onClick={clear}>
           Clear comparison
         </Button>
       )}
-      <Typography typography="s2" color="text.secondary">
-        {ids.length === MAX_COMPARE_MODELS
-          ? "3 selected. Remove one to replace it."
-          : "Select 2–3 models using the row checkboxes."}
-      </Typography>
+      {ids.length === 0 && (
+        <Typography typography="s2" color="text.secondary">
+          Select 2–3 models using the row checkboxes.
+        </Typography>
+      )}
     </Box>
   );
 }

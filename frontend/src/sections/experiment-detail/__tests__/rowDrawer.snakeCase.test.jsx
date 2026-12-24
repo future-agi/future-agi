@@ -81,7 +81,7 @@ describe("Row drawer reads the grid row's snake_case `row_id`", () => {
     copyMock.mockReset();
   });
 
-  it("D11: shows the 'Row ID' chip for a grid row and copies its row_id", () => {
+  it("D11: copies a grid row's row_id from the header's Copy row ID button", () => {
     render(
       withClient(
         <ExperimentDetailDrawerContent
@@ -100,8 +100,7 @@ describe("Row drawer reads the grid row's snake_case `row_id`", () => {
       ),
     );
 
-    expect(screen.getByText(`Row ID: ${ROW_1_ID}`)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy row ID" }));
     expect(copyMock).toHaveBeenCalledWith(ROW_1_ID);
   });
 

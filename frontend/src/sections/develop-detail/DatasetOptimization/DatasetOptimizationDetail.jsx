@@ -92,7 +92,7 @@ const DatasetOptimizationDetail = ({
         separator={
           <SvgColor
             src="/assets/icons/custom/lucide--chevron-right.svg"
-            sx={{ width: 20, height: 20, bgcolor: "text.primary" }}
+            sx={{ width: 18, height: 18, bgcolor: "text.primary" }}
           />
         }
       >

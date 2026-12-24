@@ -1,6 +1,11 @@
 export const rlTrainingKeys = {
   all: ["rl-training"],
   access: (envId) => ["simulate", "rl-access", envId],
+  readyAccess: (suiteReleaseId) => [
+    "simulate",
+    "rl-access-ready",
+    suiteReleaseId,
+  ],
   support: (envId) => ["rl-training", "support", envId],
   // Without a page: the prefix every page of one environment's runs shares.
   runs: (envId, page, lock, pageSize) =>

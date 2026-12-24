@@ -583,18 +583,37 @@ class WorkspaceManagementView(APIView):
             other_org_users: list[dict[str, str]] = []
             pending_emails: list[tuple[str, str, dict, list[str], str]] = []
             seen_emails: set[str] = set()
-            for email in emails:
-                # Addresses are stored lower-case, as the other invite paths do.
-                email = email.strip().lower()
+            from accounts.services.invite_identity import (
+                InviteAddressRefused,
+                resolve_invite_account,
+            )
+
+            for raw_email in emails:
+                # Keep the submitted spelling for exact-first resolution; new
+                # addresses are stored lower-case, as the other invite paths do.
+                submitted_email = raw_email.strip()
+                email = submitted_email.lower()
                 if email in seen_emails:
                     continue
                 seen_emails.add(email)
                 try:
-                    # Find user by email in the organization. Two accounts
-                    # that differ only by case are never resolved by picking
-                    # one: the address is reported as not added.
-                    matches = list(User.objects.filter(email__iexact=email)[:2])
-                    if len(matches) > 1:
+                    member = resolve_invite_account(submitted_email, allow_new=True)
+                except InviteAddressRefused:
+                    failed_users.append(
+                        {
+                            "email": email,
+                            "error": get_error_message("CANNOT_INVITE_ADDRESS"),
+                        }
+                    )
+                    continue
+
+                if member is not None:
+                    has_active_org_membership = (
+                        OrganizationMembership.no_workspace_objects.filter(
+                            user=member, organization=organization, is_active=True
+                        ).exists()
+                    )
+                    if not has_active_org_membership:
                         failed_users.append(
                             {
                                 "email": email,
@@ -602,14 +621,6 @@ class WorkspaceManagementView(APIView):
                             }
                         )
                         continue
-                    member = matches[0] if matches else None
-                    if member is None:
-                        raise User.DoesNotExist
-                    if not OrganizationMembership.no_workspace_objects.filter(
-                        user=member, organization=organization, is_active=True
-                    ).exists():
-                        raise User.DoesNotExist
-
                     # Don't create duplicate membership for creator
                     if member != user:
                         member_org_mem = (
@@ -626,26 +637,9 @@ class WorkspaceManagementView(APIView):
                             invited_by=user,
                         )
                         added_users.append(email)
-
-                except User.DoesNotExist:
-                    # Check if user exists in another organization
-                    user_in_other_org = (
-                        User.objects.filter(email__iexact=email)
-                        .exclude(
-                            id__in=OrganizationMembership.no_workspace_objects.filter(
-                                organization=organization, is_active=True
-                            ).values_list("user_id", flat=True)
-                        )
-                        .first()
-                    )
-
-                    if user_in_other_org:
-                        failed_users.append(
-                            {
-                                "email": email,
-                                "error": get_error_message("CANNOT_INVITE_ADDRESS"),
-                            }
-                        )
+                else:
+                    if False:
+                        pass
                         # return self._gm.bad_request(
                         #     f"User with email {email} already exists in another organization. Workspace has been created."
                         # )

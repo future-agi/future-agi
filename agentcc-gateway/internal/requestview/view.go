@@ -30,6 +30,7 @@ import (
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/tokenizer"
 )
 
 // View is a body the gateway sends to a provider as the client sent it, as
@@ -87,11 +88,33 @@ func (v *View) ChatRequest(ctx context.Context) (*models.ChatCompletionRequest, 
 	return v.chat.req, v.reason
 }
 
+// UnreadTokens estimates the prompt tokens the provider counts and
+// ChatRequest leaves out: each document, audio or video, and, when the body
+// is read only in part, its text at four bytes to a token. It is 0 for a body
+// ChatRequest has not read, or cannot read at all.
+func (v *View) UnreadTokens() int {
+	if v.chat == nil {
+		return 0
+	}
+	tokens, text := 0, len(v.body)-v.chat.imageBytes
+	for _, size := range v.chat.media {
+		tokens += tokenizer.MediaTokens(size)
+		text -= size
+	}
+	if v.reason != "" {
+		tokens += max(text/4-tokenizer.EstimateTokens(v.chat.req.Messages), 0)
+	}
+	return tokens
+}
+
 // readBody reads body under ctx: the chat request it holds, nil when it
 // cannot be read, and why not all of it can be read ("" when it can).
 func (v *View) readBody(ctx context.Context, body []byte) (*chat, string) {
 	d := newDoc(ctx, body)
 	c, err := v.read(d)
+	if c != nil {
+		c.media = d.media
+	}
 	switch {
 	case d.err != nil:
 		return nil, "the request ended before the gateway read it"
@@ -122,6 +145,10 @@ type chat struct {
 	// body, and the arguments as read, to tell a call a check rewrote
 	// (ApplyChecks).
 	calls [][]call
+	// The size of each part the checks do not read (doc.media), and of the
+	// images' URLs, which hold inline image data (UnreadTokens).
+	media      []int
+	imageBytes int
 }
 
 // call is where a tool call's arguments are in the body: a JSON value (an
@@ -242,6 +269,7 @@ func (b *builder) add(m *message) {
 			texts = append(texts, *p.text)
 		} else {
 			hasImage = true
+			b.c.imageBytes += len(p.image)
 		}
 	}
 	sep := "\n"

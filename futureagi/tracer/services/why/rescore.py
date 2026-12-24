@@ -84,7 +84,12 @@ MESSAGES = {
     EMPTY_SAMPLE: "There are no eligible scored rows in this window.",
     SAMPLE_LIMIT: "Choose a shorter window to sample these rows.",
     JEV_KEY_MISSING: "Add the provider key before starting this run.",
-    UNPRICED: "Choose two versions that can be priced per answer.",
+    # The versions are the change's own, so there is nothing to choose: say
+    # why it cannot run.
+    UNPRICED: (
+        "This eval's judge model has no fixed price per answer, so a re-score "
+        "can't be estimated or charged here."
+    ),
     TOO_LARGE: "This sample exceeds the row limit for one run.",
     NOT_COMPLETED: "This explanation hasn't finished yet.",
     NOT_AN_EVAL: "Only a change in an eval can be re-scored.",
@@ -214,6 +219,47 @@ def _unit(config, explanation, run) -> str:
     if len(targets) != 1 or unit not in RESCORE_ROW_COLUMNS:
         raise Refused(UNIT_NOT_SUPPORTED)
     return unit
+
+
+def versions_for(explanation: WhyExplanation) -> tuple[str, str]:
+    """``(old, new)``: the ids of the versions an explanation's own eval
+    change moved between. The new one is the change's; the old one is the
+    version it names before, else the version made just before the new one
+    in its template, which is what the change altered. ``Refused`` when the
+    explanation names no eval change of its own, or no earlier version."""
+    result = explanation.result or {}
+    events_by_id = {
+        event.get("id"): event
+        for event in result.get("events") or []
+        if isinstance(event, dict)
+    }
+    cause = events_by_id.get(result.get("cause_event_id")) or {}
+    raw_diff = cause.get("diff")
+    diff = raw_diff if isinstance(raw_diff, dict) else {}
+    new = diff.get("new_version_id")
+    if cause.get("kind") != "eval" or not new:
+        raise Refused(NO_CHANGE)
+    old = diff.get("old_version_id")
+    if old:
+        return str(old), str(new)
+    try:
+        found = EvalTemplateVersion.objects.filter(id=new).first()
+    except (ValidationError, ValueError):
+        found = None
+    if found is None:
+        raise Refused(VERSION_NOT_FOUND)
+    earlier = (
+        EvalTemplateVersion.objects.filter(
+            eval_template_id=found.eval_template_id,
+            version_number__lt=found.version_number,
+        )
+        .order_by("-version_number")
+        .values_list("id", flat=True)
+        .first()
+    )
+    if earlier is None:
+        raise Refused(VERSION_NOT_FOUND)
+    return str(earlier), str(new)
 
 
 def plan(explanation: WhyExplanation, old: Any, new: Any, *, run=None) -> Plan:
@@ -346,7 +392,11 @@ def _quote(found, taken, *, starting=False):
 
 def estimate(explanation: WhyExplanation, old: Any, new: Any, *, run=None) -> dict:
     """Read and price the eligible sample without writing or spending credits."""
-    found = plan(explanation, old, new, run=run)
+    return quote_for(plan(explanation, old, new, run=run), run=run)
+
+
+def quote_for(found: Plan, *, run=None) -> dict:
+    """``estimate`` for a plan already read."""
     quote: dict[str, Any]
     quote, _ = _quote(found, sample(found, run))
     return quote

@@ -74,9 +74,15 @@ func TestGuardrailOutcome_NotPIIOnlyAndHonestOnPassThrough(t *testing.T) {
 	defer rc.Release()
 	rc.Request = &models.ChatCompletionRequest{}
 
-	msg, outcome := guardrailOutcome(rc, &CheckResult{Message: "Secrets detected: openai_key (1 found)", InputRewritten: true}, ActionRedact)
+	msg, outcome := guardrailOutcome(rc, &CheckResult{Message: "Secrets detected: openai_key (1 found)", InputRewritten: true, WireRewritten: true}, ActionRedact)
 	if outcome != "redacted" || msg != "Secrets detected: openai_key (1 found)" {
 		t.Fatalf("wire-backed redact got (%q, %q), want (message, \"redacted\")", msg, outcome)
+	}
+
+	// Rewrite on an inspection projection without wire write-back must report logged + passThroughNote.
+	projMsg, projOutcome := guardrailOutcome(rc, &CheckResult{Message: "Secrets detected: openai_key (1 found)", InputRewritten: true, WireRewritten: false}, ActionRedact)
+	if projOutcome != "logged" || !strings.Contains(projMsg, passThroughNote) {
+		t.Fatalf("projection-only redact got (%q, %q), want logged + passThroughNote", projMsg, projOutcome)
 	}
 
 	// Non-remediator or error with ActionRedact must not claim "redacted".

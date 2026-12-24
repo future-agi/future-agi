@@ -133,6 +133,65 @@ def test_scoped_reads_pick_the_newest_live_copy_in_scope(copies):
 
 
 @pytest.mark.django_db
+def test_one_project_reads_a_span_under_two_sort_keys_once(copies):
+    """A span stored under two sort keys is two live rows to the engine. Every
+    read returns it once, as its newest version, whichever key sorts first."""
+    reader, insert = copies
+    # "agent" sorts before "llm": "first" is newest under the key that sorts
+    # first, "last" under the one that sorts last.
+    for span_id, versions in {"first": (20, 10), "last": (10, 20)}.items():
+        for observation_type, version in zip(("agent", "llm"), versions, strict=True):
+            insert(
+                OLDER,
+                version=version,
+                span_id=span_id,
+                observation_type=observation_type,
+            )
+    insert(OLDER, version=5, span_id="single")
+    # The same id in another project is another span, not a copy of this one.
+    insert(NEWER, version=30, span_id="first")
+
+    assert reader.get("first", project_id=OLDER).observation_type == "agent"
+    assert reader.get("last", project_id=OLDER).observation_type == "llm"
+
+    for include_heavy in (True, False):
+        spans = reader.list_by_trace(
+            TRACE, project_id=OLDER, include_heavy=include_heavy
+        )
+        assert [(s.id, s.observation_type) for s in spans] == [
+            ("first", "agent"),
+            ("last", "llm"),
+            ("single", "conversation"),
+        ]
+    both = reader.list_by_trace(TRACE, project_ids=[OLDER, NEWER])
+    assert sorted((s.project_id, s.id) for s in both) == [
+        (OLDER, "first"),
+        (OLDER, "last"),
+        (OLDER, "single"),
+        (NEWER, "first"),
+    ]
+
+    assert reader.ids_by_project(OLDER) == ["first", "last", "single"]
+    # The cap counts spans, not stored copies.
+    assert reader.ids_by_project(OLDER, limit=3) == ["first", "last", "single"]
+
+
+@pytest.mark.django_db
+def test_a_trace_without_repeated_spans_is_read_once(copies):
+    reader, insert = copies
+    insert(OLDER, version=10, span_id="a")
+    insert(OLDER, version=10, span_id="b")
+
+    client = reader._client
+    with patch.object(client, "query", wraps=client.query) as query:
+        spans = reader.list_by_trace(TRACE, project_id=OLDER)
+
+    assert [s.id for s in spans] == ["a", "b"]
+    reads = [c for c in query.call_args_list if "FROM spans " in c.args[0]]
+    assert len(reads) == 1
+
+
+@pytest.mark.django_db
 def test_scope_by_ids_reads_only_the_given_projects(copies):
     reader, insert = copies
     insert(OLDER, version=10)

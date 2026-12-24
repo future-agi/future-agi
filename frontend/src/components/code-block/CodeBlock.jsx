@@ -240,7 +240,7 @@ export default function CodeBlock({
         startIcon={
           <Iconify
             icon={copied ? "solar:check-read-linear" : "solar:copy-linear"}
-            width={16}
+            width={14}
           />
         }
         sx={{ bgcolor: "background.paper" }}
@@ -262,7 +262,7 @@ export default function CodeBlock({
         >
           <Iconify
             icon={copied ? "solar:check-read-linear" : "solar:copy-linear"}
-            width={16}
+            width={14}
           />
         </IconButton>
       </Tooltip>
@@ -363,7 +363,7 @@ export default function CodeBlock({
           p: 1.5,
           ...codeSx,
           fontFamily: "monospace",
-          fontSize: 12,
+          fontSize: 11,
           lineHeight: `${LINE}px`,
           color: "text.primary",
           overflowX: "auto",

@@ -353,6 +353,8 @@ describe("One metadata line, a quiet Like and a More menu", () => {
     ).toEqual([
       "Download .tar.gz",
       "Report a problem",
+      // This maintainer also owns the publisher, future-agi.
+      "Unlist this entry",
       "Unrank",
       "Yank version 1.0.0",
       "Remove",

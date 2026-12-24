@@ -54,7 +54,7 @@ function MappingChip({ variable, label }) {
       </Typography>
       <Iconify
         icon="solar:arrow-right-linear"
-        width={12}
+        width={11}
         sx={{ color: "text.disabled", flexShrink: 0 }}
       />
       <Typography noWrap sx={{ typography: "s3", color: "text.primary" }}>
@@ -120,7 +120,7 @@ export default function SelectedEvalRow({ item, threshold, action }) {
           mt: 0.125,
         }}
       >
-        <Iconify icon="solar:shield-check-linear" width={16} />
+        <Iconify icon="solar:shield-check-linear" width={14} />
       </Box>
       <Box flex={1} minWidth={0}>
         <Stack direction="row" alignItems="center" spacing={0.75} minWidth={0}>
@@ -167,7 +167,7 @@ export default function SelectedEvalRow({ item, threshold, action }) {
           >
             <Iconify
               icon="solar:danger-triangle-linear"
-              width={14}
+              width={13}
               sx={{ color: "status.warning.fg", flexShrink: 0, mt: "2px" }}
             />
             <Typography sx={{ typography: "s3", color: "status.warning.fg" }}>

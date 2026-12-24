@@ -9,6 +9,7 @@ import {
   waitFor,
   within,
 } from "src/utils/test-utils";
+import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
 import ObserveToolbar from "../ObserveToolbar";
 
 // On a phone the Observe toolbar is one row with search, Filter and a
@@ -182,6 +183,27 @@ describe("Observe toolbar on a phone (390 px)", () => {
         await screen.findByRole("dialog", { name: "Trace list options" }),
       ).getByRole("checkbox", { name: "Bookmarked" }),
     ).toHaveAttribute("aria-checked", "true");
+  });
+
+  // As the desktop Evaluate menu, with Topics on: Sort into topics opens
+  // the project's Topics.
+  it("offers Sort into topics in the More sheet, leading to the project's Topics", async () => {
+    setTopicsTabOverride(true);
+    try {
+      const user = userEvent.setup();
+      renderToolbar();
+      await user.click(
+        screen.getByRole("button", { name: "More view actions" }),
+      );
+      const evaluate = within(
+        await screen.findByRole("dialog", { name: "Trace list options" }),
+      ).getByRole("group", { name: "Evaluate" });
+      expect(
+        within(evaluate).getByRole("link", { name: /^Sort into topics\b/ }),
+      ).toHaveAttribute("href", "/dashboard/insights/project-1/topics");
+    } finally {
+      setTopicsTabOverride(null);
+    }
   });
 
   it("opens the Display panel from the More sheet", async () => {

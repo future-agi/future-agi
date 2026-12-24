@@ -1237,6 +1237,9 @@ qualification.
   Establish that old writers tolerate the target schema; otherwise use a planned
   maintenance outage. The chart cannot infer expand/contract safety for arbitrary
   Django or ClickHouse migrations.
+- **Gateway stop time.** The gateway's default stop time is now 85 s, not 45 s.
+  Your own value stays: keep it at least the preStop wait, if there is one, plus
+  `shutdown_timeout` plus 45 s.
 - **Renamed values** keep working for two minors with a `DEPRECATED` line in
   the install notes; a removed one fails the render and names its
   replacement. A change that alters a StatefulSet or a PersistentVolumeClaim
@@ -1643,6 +1646,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `global.airgap` | `false` | Air-gapped install: turns off the platform's own calls to the internet. Turns telemetry off [FUTURE_AGI_TELEMETRY_DISABLED=true] (nothing is sent, not even a registration), the license heartbeat off unless `license.heartbeat` is `true` [FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true], sets [LITELLM_LOCAL_MODEL_COST_MAP=True] on the Python pods and serving, and [HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1] on serving, whose models must then be pre-seeded on `serving.persistence` (examples/airgap.yaml). Mirror the images first (`hack/list-images.sh`) and set `global.imageRegistry` and `global.imagePullSecrets`. |
 | `global.proxy.httpProxy` | `""` | [HTTP_PROXY, http_proxy] e.g. `http://proxy.example.com:3128`. Empty: no proxy. |
 | `global.proxy.httpsProxy` | `""` | [HTTPS_PROXY, https_proxy] e.g. `http://proxy.example.com:3128`. Empty: no proxy. |
+| `global.proxy.existingSecret` | `""` | Secret holding proxy URLs (`httpProxy` and/or `httpsProxy` keys), referenced via `secretKeyRef` on outbound workloads instead of plaintext pod env values. |
 | `global.proxy.noProxy` | `""` | [NO_PROXY, no_proxy] extra hosts, domains or CIDRs that bypass the proxy, comma-separated. The chart always adds localhost, 127.0.0.1, the release's Services, `.<namespace>`, `.svc`, `.cluster.local` and the PostgreSQL, ClickHouse, Redis and Temporal hosts; add an external object-storage endpoint here when it is reachable without the proxy (MinIO in your network, an S3 VPC endpoint). Object storage requests match against the host they go to: with `objectStorage.external.endpoint` empty (AWS S3), that is `<bucket>.s3.<region>.amazonaws.com`, so list `.s3.<region>.amazonaws.com`, not `s3.amazonaws.com`. Set only with `httpProxy` or `httpsProxy`. |
 | `global.caBundle.configMap` | `""` | ConfigMap holding the PEM bundle. Use `configMap` or `secret`, not both. |
 | `global.caBundle.secret` | `""` | Secret holding the PEM bundle. |
@@ -1696,6 +1700,8 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `secrets.apiSecretPepper` | `""` | [FI_API_SECRET_PEPPER] server-side HMAC-SHA256 pepper (at least 32 characters) shared by Django and `fi-collector` to hash and verify `OrgApiKey` secrets; once API keys exist it must never change. Empty: read from `existingSecret` (optional on upgrade) when that is set, else generated once and read back with `lookup` on every upgrade. A render without cluster access (`helm template`, Argo CD, `--dry-run=client`) cannot read it back, so it refuses to render with neither this nor `existingSecret` set instead of generating a new pepper every time. |
 | `secrets.apiSecretPeppersRetired` | `""` | [FI_API_SECRET_PEPPERS_RETIRED] comma-separated retired `FI_API_SECRET_PEPPER` values still accepted while rotating peppers. Empty: read from `existingSecret` (optional) when that is set, else empty. |
 | `secrets.omegaEeInternalToken` | `""` | [OMEGA_EE_INTERNAL_TOKEN] shared service token authenticating internal ownership verification requests with Omega EE. Empty leaves service authentication unconfigured. |
+| `secrets.omegaOsApiKey` | `""` | [OMEGA_OS_API_KEY] operator API key authenticating connector-trigger dispatch requests to Omega EE (takes precedence over OMEGA_EE_INTERNAL_TOKEN when set). Empty leaves it unset. |
+| `secrets.omegaTriggerAssertionSecret` | `""` | [OMEGA_TRIGGER_ASSERTION_SECRET] dedicated HMAC-SHA256 signing secret for X-Omega-Tenant-Assertion headers on operator-authenticated connector-trigger dispatch requests to Omega EE. Empty falls back to the configured operator token. |
 | `secrets.extra` | `{}` | Any other secret environment variables for the backend, workers and bootstrap job, as `NAME: value` (e.g. SENTRY_DSN, DAYTONA_API_KEY). Stored in <fullname>-secrets. |
 | `edition` | `"oss"` | `oss` or `ee`. `ee` requires a license (`license.key` or `license.existingSecret`) and shows the license and SSO settings in the install notes. It never changes the image. |
 | `license.key` | `""` | [EE_LICENSE_KEY] Enterprise license key, stored in <fullname>-secrets. Prefer `existingSecret`. Setting a license also turns on the Enterprise apps, whose migrations the bootstrap job runs. |
@@ -1748,7 +1754,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `postgres.bundled.image.repository` | `"library/postgres"` | Repository of the bundled PostgreSQL image. Debian-based, like the compose setups, so data directories are interchangeable. |
 | `postgres.bundled.image.tag` | `"16.15-trixie"` | Tag of the bundled PostgreSQL image: an exact 16.x release on Debian (the compose setups run `postgres:16`, also Debian). |
 | `postgres.bundled.image.digest` | `""` | Digest pinned after the tag; wins over the chart's own pin. Empty: the default tag above runs pinned to the digest the chart was tested with (while `image.pinDigests` is on), and any other tag or repository runs by tag. |
-| `postgres.bundled.parameters` | `{"max_connections": "300", "shared_buffers": "256MB"}` | Server settings passed as `-c name=value`. |
+| `postgres.bundled.parameters` | see values.yaml | Server settings passed as `-c name=value`. |
 | `postgres.bundled.persistence.size` | `"20Gi"` | Size of the data volume. Install-time only (see "Install-time settings" in README.md). |
 | `postgres.bundled.persistence.storageClass` | `""` | StorageClass of the data volume. Empty: `global.storageClass`, else the cluster default. Install-time only. |
 | `postgres.bundled.resources` | see values.yaml | Resources of the bundled PostgreSQL. |
@@ -1883,6 +1889,34 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `backend.tolerations` | `[]` | Tolerations of the API pods, the bootstrap job and the `helm test` pod. Empty: the top-level `tolerations`. |
 | `backend.affinity` | `{}` | Affinity of the API pods, the bootstrap job and the `helm test` pod. Empty: the top-level `affinity`. |
 | `backend.topologySpreadConstraints` | `[]` | Topology spread constraints. Empty: the top-level `topologySpreadConstraints`. |
+| `backend.logsWebhook.enabled` | `false` | Run a dedicated backend Deployment and Service for gateway request-log ingestion (`/agentcc/webhook/logs/`), isolating log bursts from the main API pods and setting `AGENTCC_LOGS_WEBHOOK_URL` on `agentcc-gateway`. |
+| `backend.logsWebhook.replicas` | `2` | Replicas of the dedicated logs-webhook pods when autoscaling is off. |
+| `backend.logsWebhook.preStopSleepSeconds` | `10` | Seconds each logs-webhook pod sleeps before stopping (preStop). 0: none. |
+| `backend.logsWebhook.terminationGracePeriodSeconds` | `60` | Seconds a stopping logs-webhook pod gets to drain in-flight webhook batches. |
+| `backend.logsWebhook.granian.workers` | `1` | Granian worker processes per logs-webhook pod. |
+| `backend.logsWebhook.granian.threads` | `2` | Runtime threads per Granian worker. |
+| `backend.logsWebhook.granian.accessLog` | `false` | Log every request. |
+| `backend.logsWebhook.service.type` | `"ClusterIP"` | Service type of the dedicated logs-webhook pods. |
+| `backend.logsWebhook.service.port` | `8000` | Service port of the dedicated logs-webhook pods. |
+| `backend.logsWebhook.service.annotations` | `{}` | Service annotations. |
+| `backend.logsWebhook.resources` | see values.yaml | Resources of each logs-webhook pod. |
+| `backend.logsWebhook.autoscaling.enabled` | `false` | HorizontalPodAutoscaler for the logs-webhook pods. |
+| `backend.logsWebhook.autoscaling.minReplicas` | `2` | Minimum replicas. |
+| `backend.logsWebhook.autoscaling.maxReplicas` | `6` | Maximum replicas. |
+| `backend.logsWebhook.autoscaling.targetCPUUtilizationPercentage` | `70` | Target average CPU utilization (percent of requests). |
+| `backend.logsWebhook.autoscaling.targetMemoryUtilizationPercentage` | `""` | Target average memory utilization (percent of requests). Empty: not used. |
+| `backend.logsWebhook.autoscaling.behavior` | `{}` | HorizontalPodAutoscaler `behavior` (autoscaling/v2). Empty: the Kubernetes defaults. |
+| `backend.logsWebhook.pdb.enabled` | `true` | PodDisruptionBudget for the logs-webhook pods. |
+| `backend.logsWebhook.pdb.maxUnavailable` | `1` | At most this many logs-webhook pods down during voluntary disruptions. |
+| `backend.logsWebhook.extraEnv` | `{}` | Extra environment variables for the logs-webhook pods only, as `NAME: value`. |
+| `backend.logsWebhook.podAnnotations` | `{}` | Pod annotations. |
+| `backend.logsWebhook.podLabels` | `{}` | Extra pod labels. |
+| `backend.logsWebhook.podSecurityContext` | `{}` | Merged over the chart's pod security context (non-root uid 1000, fsGroup 1000, RuntimeDefault seccomp). |
+| `backend.logsWebhook.containerSecurityContext` | `{}` | Merged over the chart's container security context (read-only root filesystem, no privilege escalation, all capabilities dropped). |
+| `backend.logsWebhook.nodeSelector` | `{}` | Node selector of the logs-webhook pods. Empty: the top-level `nodeSelector`. |
+| `backend.logsWebhook.tolerations` | `[]` | Tolerations of the logs-webhook pods. Empty: the top-level `tolerations`. |
+| `backend.logsWebhook.affinity` | `{}` | Affinity of the logs-webhook pods. Empty: the top-level `affinity`. |
+| `backend.logsWebhook.topologySpreadConstraints` | `[]` | Topology spread constraints of the logs-webhook pods. Empty: the top-level `topologySpreadConstraints`. |
 | `worker.image.registry` | `""` | Registry. Empty: `backend.image.registry`, else `image.registry`. |
 | `worker.image.repository` | `""` | Repository. Empty: `backend.image.repository` (workers run the backend image). |
 | `worker.image.tag` | `""` | Tag. Empty: `backend.image.tag`, else `image.tag`, else the chart's appVersion. |
@@ -1968,6 +2002,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `fiCollector.service.type` | `"ClusterIP"` | Service type. `LoadBalancer` exposes OTLP/gRPC (4317) outside the cluster; OTLP/HTTP can go through the ingress instead. |
 | `fiCollector.service.grpcPort` | `4317` | OTLP/gRPC port. |
 | `fiCollector.service.httpPort` | `4318` | OTLP/HTTP port (POST /v1/traces). |
+| `fiCollector.service.separateAdminService` | `false` | Publish port 9464 (admin/metrics) only on a separate internal ClusterIP Service (`<collector>-admin`), keeping the main Service OTLP-only. Useful when `service.type` is `LoadBalancer` or `NodePort`. |
 | `fiCollector.service.annotations` | `{}` | Service annotations (e.g. for a cloud load balancer). |
 | `fiCollector.goMemLimit` | `"900MiB"` | [GOMEMLIMIT] soft memory limit; keep it below the memory limit. The ingest budget is derived from it. |
 | `fiCollector.ingestBudgetMiB` | `0` | [FI_INGEST_BUDGET_MIB] memory, in MiB, that all OTLP requests may hold at once, from reading a body to storing its spans; past it, requests wait their turn (up to 2 s), then get 503 / UNAVAILABLE, which exporters retry. A request that could never fit gets 413 / INVALID_ARGUMENT. 0: derived from `goMemLimit` (about half of it, less a fixed allowance: 391 with the default). |
@@ -1979,6 +2014,10 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `fiCollector.trajectory.billDedupedBytes` | `""` | [FI_BILL_DEDUPED_BYTES] storage billing of deduplicated requests: empty (unset; bills the bytes stored after dedup whenever dedup runs), `true`, or `false` (the billing kill switch: bill raw bytes while dedup keeps storing). |
 | `fiCollector.trajectory.maxReuseAge` | `""` | [FI_TRAJECTORY_MAX_REUSE_AGE] longest a stored item may be pointed at again, a Go duration from `1h` to `48h`. Empty: 24h. |
 | `fiCollector.trajectory.acceptCollectorRedisMetering` | `false` | With `redis.external.tls` the collector has no Redis today, so it neither enforces quotas nor meters usage. Dedup gives it one, which turns both on; the chart refuses dedup with `redis.external.tls` unless this is true. |
+| `fiCollector.trajectory.seenRedis.address` | `""` | [FI_TRAJECTORY_SEEN_REDIS_ADDR] the seen store's own Redis, `host:port` or a `redis://` or `rediss://` URL whose path picks the database. Empty: the store shares the collector's Redis. Rendered only with dedup on, which this release refuses. Point the backend's FI_TRAJECTORY_SEEN_REDIS_URL at the same Redis through `config.extraEnvFrom`. An address with a user or password is refused. |
+| `fiCollector.trajectory.seenRedis.tls` | `false` | [FI_TRAJECTORY_SEEN_REDIS_TLS] connect to `address` over TLS (a `rediss://` address always does). |
+| `fiCollector.trajectory.seenRedis.existingSecret` | `""` | Secret holding the password of `address` [FI_TRAJECTORY_SEEN_REDIS_PASSWORD], read with `passwordKey`; the chart takes no plain password for it. Empty: no password. Keep the password out of `address`. |
+| `fiCollector.trajectory.seenRedis.passwordKey` | `"password"` | Key of the password in `existingSecret`. |
 | `fiCollector.resources` | see values.yaml | Resources of each collector pod. |
 | `fiCollector.autoscaling.enabled` | `false` | HorizontalPodAutoscaler for the collector. |
 | `fiCollector.autoscaling.minReplicas` | `2` | Minimum replicas. |
@@ -2011,7 +2050,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `agentccGateway.image.pullPolicy` | `""` | Pull policy. Empty: `image.pullPolicy`. |
 | `agentccGateway.replicas` | `1` | Replicas when autoscaling is off. |
 | `agentccGateway.preStopSleepSeconds` | `10` | Seconds each gateway pod waits before it stops (preStop, the kubelet's sleep action: Kubernetes 1.30 or newer, skipped on older clusters), so Services stop sending it requests first. 0: none. |
-| `agentccGateway.terminationGracePeriodSeconds` | `45` | Seconds a stopping gateway gets. Keep it at least the preStop sleep + `config.server.shutdown_timeout` (30 s, for in-flight streams) + 5 s (the gateway then sends its buffered request logs): 10 + 30 + 5 = 45. With `config.otel.exporter: otlp`, add up to 15 s for the exporter's last flush. |
+| `agentccGateway.terminationGracePeriodSeconds` | `85` | Seconds a stopping gateway gets, at most: the pod ends as soon as the gateway is done. Keep it at least the preStop sleep + `config.server.shutdown_timeout` (30 s, for open requests) + 45 s: 10 + 30 + 45 = 85. The 45 s are up to 7 s to end the requests that are still open, up to 28 s to settle credits and send logs and traces, and 10 s of room. |
 | `agentccGateway.existingConfigMap` | `""` | Existing ConfigMap with the gateway configuration under the key `config.yaml`. Empty: rendered from `config`. |
 | `agentccGateway.tls.enabled` | `false` | Serve native HTTPS on the gateway [AGENTCC_TLS_ENABLED]. Requires existingSecret. |
 | `agentccGateway.tls.existingSecret` | `""` | Existing kubernetes.io/tls Secret with the full certificate chain and private key; updated in place for hot reload. |
@@ -2174,6 +2213,10 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `omega.hostEvents.ca.key` | `"ca.crt"` | Key of the PEM CA. |
 | `omega.internalToken.existingSecret` | `""` | [OMEGA_EE_INTERNAL_TOKEN] Existing Secret with the shared service token authenticating internal ownership verification requests with Omega EE when `omega.enabled` is true. Empty: falls back to `secrets.omegaEeInternalToken` when set. |
 | `omega.internalToken.secretKey` | `"token"` | Key of the shared service token in `existingSecret`. |
+| `omega.osApiKey.existingSecret` | `""` | [OMEGA_OS_API_KEY] Existing Secret with the operator API key authenticating connector-trigger dispatch requests to Omega EE when `omega.enabled` is true. Empty: falls back to `secrets.omegaOsApiKey` when set. |
+| `omega.osApiKey.secretKey` | `"key"` | Key of the operator API key in `existingSecret`. |
+| `omega.triggerAssertion.existingSecret` | `""` | [OMEGA_TRIGGER_ASSERTION_SECRET] Existing Secret with the dedicated HMAC-SHA256 signing secret for X-Omega-Tenant-Assertion headers on connector-trigger dispatch requests to Omega EE when `omega.enabled` is true. Empty: falls back to `secrets.omegaTriggerAssertionSecret` when set. |
+| `omega.triggerAssertion.secretKey` | `"secret"` | Key of the tenant assertion signing secret in `existingSecret`. |
 | `omega.internalTls.enabled` | `true` | A TLS listener on the API pods for the gateway and Omega EE (the session exchange and the observe-target lookup): a ghostunnel sidecar in front of the API's own port, added to the API Service as `https-internal`. Off: set `omega.gateway.sessionExchangeUrl` to another HTTPS URL of the API. |
 | `omega.internalTls.port` | `8443` | Container and Service port of the internal TLS listener. |
 | `omega.internalTls.existingSecret` | `""` | Existing `kubernetes.io/tls` Secret with the listener's certificate and key. Its SANs must cover the API Service's names: `<backend>`, `<backend>.<namespace>`, `<backend>.<namespace>.svc` and `<backend>.<namespace>.svc.cluster.local`. Empty: a cert-manager Certificate from `certManager.issuerRef`. |

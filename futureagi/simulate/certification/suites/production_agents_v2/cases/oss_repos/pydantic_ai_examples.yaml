@@ -1,0 +1,19 @@
+case_key: pydantic_ai_examples
+name: PydanticAI examples (parks on GEMINI_API_KEY)
+tiers:
+- full
+source:
+  kind: github
+  repository: pydantic/pydantic-ai
+  commit_sha: cf3159ce4aec736bfa221e19906d423f40a94b50
+  subfolder: examples
+agent:
+  connector: auto
+  credentials:
+  - openai-agentcc
+  env_preset: agentcc-openai
+authorization: futureagi
+expect:
+  outcome: parked
+  fields:
+  - GEMINI_API_KEY

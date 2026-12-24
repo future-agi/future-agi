@@ -167,7 +167,7 @@ const PromtLeftSidebar = ({
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifier-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled" }}
                 />
               </InputAdornment>
@@ -229,7 +229,7 @@ const PromtLeftSidebar = ({
                   }}
                 >
                   <Iconify
-                    width={16}
+                    width={14}
                     sx={{
                       cursor: "pointer",
                       "&:hover": {
@@ -244,14 +244,14 @@ const PromtLeftSidebar = ({
             >
               <ListItemIcon sx={{ minWidth: 24 }}>
                 <Iconify
-                  width={16}
+                  width={14}
                   icon="solar:calendar-linear"
                   color={`${index === currentIndex ? "primary.main" : "text.disabled"}`}
                 />
               </ListItemIcon>
               <ListItemText
                 primaryTypographyProps={{
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: index === currentIndex ? 500 : 400,
                   width: "83%",
                 }}
@@ -263,7 +263,7 @@ const PromtLeftSidebar = ({
             <ListItem>
               <ListItemText
                 primaryTypographyProps={{
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: "fontWeightRegular",
                   width: "83%",
                   color: "text.disabled",

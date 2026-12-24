@@ -266,7 +266,11 @@ def _readiness(
     if microsoft.blocked(server.entry, server_id=server_id, issuer=issuer):
         return UNAVAILABLE, microsoft.CODE
     if server.from_catalogue:
-        return UNAVAILABLE, SIGN_IN_NOT_SERVED
+        # Lazy to avoid the connect/catalogue import cycle.
+        from agentcc.services.connector_k2 import held_back
+
+        if held_back(server.entry):
+            return UNAVAILABLE, SIGN_IN_NOT_SERVED
     if not server.per_user or server.entry is None:
         return UNAVAILABLE, SERVER_CHANGED
     if not mcp_on:

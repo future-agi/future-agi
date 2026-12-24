@@ -35,6 +35,7 @@ from ee.agenthub.insights.summary import (
     _NUMBER,
     allowed_numbers,
     model_list,
+    short_title,
     verified,
     write_summary,
 )
@@ -481,6 +482,7 @@ def from_agent(
                 "category_id": category_id,
                 "category_name": categories.get(category_id, {}).get("name", ""),
                 "title": _clean(raw.get("title"), 120) or _clean(unit["summary"], 90),
+                "short_title": short_title(raw.get("short_title")),
                 "summary": unit["summary"],
                 "reason": _clean(raw.get("reason"), 240),
                 "quote": quotes[0]["quote"] if quotes else "",

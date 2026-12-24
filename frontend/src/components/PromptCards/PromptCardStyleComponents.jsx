@@ -24,8 +24,8 @@ export const GeneratePromptButton = styled(Button, {
   return {
     position: "relative",
     background: "transparent",
-    fontSize: "12px",
-    lineHeight: "16px",
+    fontSize: "11px",
+    lineHeight: "14px",
     fontWeight: "600",
     padding,
     color: "transparent", // default for gradient text

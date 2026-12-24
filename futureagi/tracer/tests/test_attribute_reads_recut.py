@@ -10992,6 +10992,104 @@ def test_span_attribute_key_cursor_recuts_dense_checkpoint_at_same_keyset_fronti
     assert [row.key for row in page.rows] == ["reachable_after_candidate_recut"]
 
 
+def test_application_key_cursor_probe_carries_its_cap_and_recuts_on_timeout(
+    monkeypatch,
+):
+    checkpoint = (
+        PROJECT_A,
+        "trace-capped-probe",
+        "span-z-capped-probe",
+        NOW - timedelta(hours=1),
+    )
+    older = (PROJECT_A, checkpoint[1], "span-a-after-capped-probe", checkpoint[3])
+    columns = [
+        ("project_id", "String"),
+        ("trace_id", "String"),
+        ("id", "String"),
+        ("start_time", "DateTime64(6, 'UTC')"),
+    ]
+
+    class CapRecordingClient:
+        """Sees only the executor's settings; it derives none of its own."""
+
+        def __init__(self):
+            self.calls: list[tuple[dict[str, Any], float, str]] = []
+            self.served = False
+
+        def execute_read_with_progress(self, query, params, *, timeout_ms, settings):
+            assert timeout_ms is None
+            cap = settings["max_execution_time"]
+            self.calls.append((dict(params), cap, settings["timeout_overflow_mode"]))
+            if "candidate_limit" not in params:
+                return [], columns, 1.0, 0, 0
+            if cap:
+                raise ServerException("probe exceeded max_execution_time", 159)
+            if self.served:
+                return [], columns, 1.0, 0, 0
+            self.served = True
+            return [older], columns, 1.0, 1, 1
+
+    client = CapRecordingClient()
+    selector = AttributeReadSelector(
+        V2AttributeQueryExecutor(client, application_read=True),
+        now=NOW,
+        wall_timeout_ms=ATTRIBUTE_PROPERTY_PICKER_WALL_TIMEOUT_MS,
+        typed_only=True,
+        json_attribute_mode="structured",
+    )
+    monkeypatch.setattr(
+        selector,
+        "_verify_latest",
+        lambda *_args, **kwargs: [
+            {
+                "project_id": PROJECT_A,
+                "trace_id": older[1],
+                "id": older[2],
+                "start_time": older[3],
+                "is_deleted": 0,
+                "string_keys": ["reachable_after_capped_probe_recut"],
+                "number_keys": [],
+                "boolean_keys": [],
+                "attributes_extra": "{}",
+            }
+            for _identity in kwargs.get("candidate_ids", ())
+        ],
+    )
+
+    page = selector.read_key_cursor_page(
+        [PROJECT_A],
+        page_size=1,
+        window_start=NOW - timedelta(days=1),
+        window_end=NOW,
+        segment_end=NOW,
+        segment_start=NOW - ATTRIBUTE_READ_EXPLICIT_SEGMENT,
+        before_identity=checkpoint,
+    )
+
+    candidate_calls = [
+        (
+            timedelta(
+                microseconds=params["segment_end_us"] - params["segment_start_us"]
+            ),
+            cap,
+        )
+        for params, cap, _mode in client.calls
+        if "candidate_limit" in params
+    ]
+    speculative_cap = ATTRIBUTE_KEY_CURSOR_SPECULATIVE_TIMEOUT_MS / 1000
+    # The wide continuation probe and its five-minute recut both carry the
+    # short cap to ClickHouse; each TIMEOUT_EXCEEDED recuts, and the dense
+    # floor is an ordinary application read again, with no cap.
+    assert candidate_calls[:3] == [
+        (ATTRIBUTE_READ_EXPLICIT_SEGMENT, pytest.approx(speculative_cap)),
+        (ATTRIBUTE_KEY_CURSOR_MIN_SEGMENT, pytest.approx(speculative_cap)),
+        (ATTRIBUTE_KEY_CURSOR_DENSE_RETRY_MIN_SEGMENT, 0),
+    ]
+    assert all(mode == "throw" for _params, _cap, mode in client.calls)
+    assert [row.key for row in page.rows] == ["reachable_after_capped_probe_recut"]
+    assert page.metadata.query_complete is True
+
+
 @pytest.mark.parametrize(
     ("segment_start", "expected_widths"),
     [

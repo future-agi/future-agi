@@ -4,10 +4,12 @@
 # the resolved values and fails the build on an unknown one.
 #
 #   standard (default)  feature-complete: the dependency set, uv, git,
-#            ffmpeg, NLTK data and untrimmed site-packages of every release
-#            before the variants. Published as futureagi/future-agi:<version>
-#            for Distributed, Helm, the simulation runner and the EE and cloud
-#            images, which `uv pip install` on top of it.
+#            NLTK data and untrimmed site-packages of every release before the
+#            variants, with the minimal ffmpeg build (FFMPEG_FLAVOR=debian
+#            selects Debian's ffmpeg package instead). Published as
+#            futureagi/future-agi:<version> for Distributed, Helm, the
+#            simulation runner and the EE and cloud images, which
+#            `uv pip install` on top of it.
 #   slim     the lean build, published as futureagi/future-agi:<version>-slim:
 #            the base of futureagi/standalone (Standalone).
 #
@@ -21,7 +23,7 @@ case "${IMAGE_VARIANT:=standard}" in
         # (pyproject.toml [project.optional-dependencies]), and pii: Presidio
         # and spaCy's en_core_web_sm, which a project's PII redaction needs.
         : "${EXTRAS:=sandbox,billing,ops,gcp,langchain,rabbitmq,localizer,pii}"
-        : "${FFMPEG_FLAVOR:=debian}"
+        : "${FFMPEG_FLAVOR:=minimal}"
         : "${WITH_GIT:=true}"
         : "${WITH_UV:=true}"
         : "${SLIM_SITE_PACKAGES:=0}"

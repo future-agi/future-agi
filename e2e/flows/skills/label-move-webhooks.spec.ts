@@ -243,7 +243,7 @@ test(
             page.getByRole("heading", { name: "Webhooks", exact: true }),
           ).toBeVisible({ timeout: UI_READY });
           const empty = page.getByText(
-            "No webhooks yet. Add one to be notified when a label moves.",
+            "No webhooks yet. Add one to receive skill events.",
             { exact: true },
           );
           const unavailable = page.getByRole("heading", { name: UNAVAILABLE });
@@ -272,6 +272,10 @@ test(
           await dialog
             .getByRole("textbox", { name: "Description", exact: true })
             .fill(name);
+          await expect(dialog.getByRole("checkbox", { name: "Label moved" })).toBeChecked();
+          const versions = dialog.getByRole("checkbox", { name: "Version created" });
+          await expect(versions).not.toBeChecked();
+          await versions.check();
           await expect(submit).toBeEnabled();
         },
         { timeout: UI_READY },
@@ -297,6 +301,7 @@ test(
           expect(response.request().postDataJSON()).toEqual({
             url: `${ORIGIN}${receiverPath}`,
             description: name,
+            event_types: [LABEL_MOVED, "skill.version.created"],
           });
           const body = ((await response.json()) as Envelope<Created>).result;
           expect(body.secret_available).toBe(true);
@@ -307,7 +312,7 @@ test(
             url_display: ORIGIN,
             url_redacted: true,
             description: name,
-            event_types: [LABEL_MOVED],
+            event_types: [LABEL_MOVED, "skill.version.created"],
             enabled: true,
             disabled_at: null,
             revision: 1,

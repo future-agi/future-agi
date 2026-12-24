@@ -38,7 +38,7 @@ const BottomAttributesTab = ({ observationSpan, isLoading, sx = {} }) => {
     <Accordion defaultExpanded>
       <AccordionSummary
         sx={{
-          fontSize: "16px",
+          fontSize: "14px",
           fontWeight: "600",
           color: "grey",
         }}
@@ -58,7 +58,7 @@ const BottomAttributesTab = ({ observationSpan, isLoading, sx = {} }) => {
             zIndex: 1,
           }}
         >
-          <Iconify icon="solar:copy-linear" color="grey" width={20} />
+          <Iconify icon="solar:copy-linear" color="grey" width={18} />
         </IconButton>
         All Attributes
       </AccordionSummary>
@@ -67,7 +67,7 @@ const BottomAttributesTab = ({ observationSpan, isLoading, sx = {} }) => {
         <Box
           sx={{
             backgroundColor: "background.paper",
-            fontSize: "12px",
+            fontSize: "11px",
             whiteSpace: "pre-wrap",
             maxHeight: "72vh",
             overflow: "auto",

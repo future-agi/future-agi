@@ -224,7 +224,7 @@ export default function SentenceBuilder({
           <Stack direction="row" gap={0.75} alignItems="flex-start">
             <Iconify
               icon="solar:info-circle-linear"
-              width={14}
+              width={13}
               sx={{ color: "text.disabled", mt: "1px", flexShrink: 0 }}
             />
             <Typography variant="caption" color="text.secondary">
@@ -358,7 +358,7 @@ export default function SentenceBuilder({
                           >
                             <Iconify
                               icon="solar:trash-bin-minimalistic-linear"
-                              width={16}
+                              width={14}
                             />
                           </IconButton>
                         </span>
@@ -529,7 +529,7 @@ export default function SentenceBuilder({
               color="inherit"
               variant="outlined"
               size="small"
-              startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
               sx={{ alignSelf: "flex-start" }}
               disabled={disabled || form.inputs.length >= 16}
               onClick={() => setAdding(true)}
@@ -540,7 +540,7 @@ export default function SentenceBuilder({
           <Stack direction="row" gap={0.75} alignItems="flex-start">
             <Iconify
               icon="solar:info-circle-linear"
-              width={14}
+              width={13}
               sx={{ color: "text.disabled", mt: "1px", flexShrink: 0 }}
             />
             <Typography variant="caption" color="text.secondary">

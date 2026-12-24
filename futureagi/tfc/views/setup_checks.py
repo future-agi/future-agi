@@ -290,7 +290,7 @@ def _collector_up() -> bool:
 
 def _code_executor_up() -> bool:
     """Standalone and Distributed installs both run the dedicated unprivileged
-    ``code-executor`` container. Its ``/health`` answers ``node: null`` only if
+    ``code-executor`` container. Its ``/health`` answers ``node: false`` only if
     the image lacks Node.js, in which case JavaScript evals cannot run: LIMITED."""
     base = os.environ.get("CODE_EXECUTOR_URL", "http://code-executor:8060")
     if not base.strip():

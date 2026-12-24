@@ -66,6 +66,17 @@ const recipientLabel = (count) => `${count} recipient${count === 1 ? "" : "s"}`;
 const emailKinds = ["to", "cc", "bcc"];
 const emailLabels = ["To", "Cc", "Bcc"];
 const mailbox = /^[^\s<>,@"]+@[^\s<>,@"]+$/;
+const plainDisplayName = /^[^<>,@"\\]+$/;
+const quotedDisplayName = /^"(?:[^"\\<>@]|\\[^<>@])*"$/;
+
+function validMailbox(part) {
+  if (mailbox.test(part)) return true;
+  const match = part.match(/^(.*?)<([^<>]+)>$/);
+  if (!match || !mailbox.test(match[2])) return false;
+  const display = match[1].trim();
+  if (!display) return true;
+  return plainDisplayName.test(display) || quotedDisplayName.test(display);
+}
 
 // A form value can hold a comma-separated list, with commas also legal in a
 // quoted display name. If an address isn't recognisable, don't guess a count.
@@ -83,11 +94,7 @@ function mailboxes(text) {
   }
   if (quoted) return undefined;
   parts.push(text.slice(start).trim());
-  return parts.every((part) =>
-    mailbox.test(part.match(/<([^<>]+)>$/)?.[1] || part),
-  )
-    ? parts
-    : undefined;
+  return parts.every(validMailbox) ? parts : undefined;
 }
 
 const attachmentField =

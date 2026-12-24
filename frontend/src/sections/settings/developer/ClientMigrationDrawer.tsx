@@ -97,7 +97,7 @@ export default function ClientMigrationDrawer({
             </Typography>
           </Box>
           <IconButton size="small" onClick={onClose} aria-label="Close">
-            <Iconify icon="solar:close-linear" width={20} />
+            <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </Stack>
 
@@ -268,7 +268,7 @@ export default function ClientMigrationDrawer({
               target="_blank"
               rel="noopener noreferrer"
               endIcon={
-                <Iconify icon="solar:arrow-right-up-linear" width={14} />
+                <Iconify icon="solar:arrow-right-up-linear" width={13} />
               }
             >
               Full guide

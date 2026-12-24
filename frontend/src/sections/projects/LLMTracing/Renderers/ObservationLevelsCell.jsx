@@ -87,10 +87,10 @@ const ObservationLevelsCell = ({ data }) => {
 
 const LevelBadge = ({ icon, color, count }) => (
   <Box sx={{ display: "inline-flex", alignItems: "center", gap: "3px" }}>
-    <Iconify icon={icon} width={14} sx={{ color }} />
+    <Iconify icon={icon} width={13} sx={{ color }} />
     <Typography
       sx={{
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: 500,
         color: "text.primary",
         fontVariantNumeric: "tabular-nums",

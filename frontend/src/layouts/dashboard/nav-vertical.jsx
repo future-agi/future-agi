@@ -137,7 +137,7 @@ export default function NavVertical({
           )}
         </Stack>
         <WorkspaceSwitcher />
-        <Box sx={{ flexShrink: 0, pt: "12px" }}>
+        <Box sx={{ flexShrink: 0, pt: "4px" }}>
           <SearchCommandsButton />
         </Box>
         {!onGateway && (

@@ -258,7 +258,7 @@ const DatasetOptimizationRunList = ({
               color="primary"
               startIcon={
                 <SvgColor
-                  width={16}
+                  width={14}
                   sx={{ bgcolor: "primary.contrastText" }}
                   src="/assets/icons/navbar/ic_optimize.svg"
                 />
@@ -300,7 +300,7 @@ const DatasetOptimizationRunList = ({
             color="primary"
             variant="contained"
             startIcon={
-              <SvgColor src="/assets/icons/navbar/ic_optimize.svg" width={16} />
+              <SvgColor src="/assets/icons/navbar/ic_optimize.svg" width={14} />
             }
             onClick={onCreateClick}
             disabled={!RolePermission.DATASETS[PERMISSIONS.UPDATE][role]}

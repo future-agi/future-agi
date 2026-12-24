@@ -196,14 +196,12 @@ export const PLATFORMS = [
   },
 ];
 
-// Destinations withheld from the Add Integration flow. All native observability,
-// archival, queue, and alerting integrations above are active and configurable.
-export const UNLISTED_DESTINATIONS = [
-  "pagerduty",
-  "message_queue",
-  "cloud_storage/azure_blob",
-  "cloud_storage/gcs",
-];
+// Destinations withheld from the Add Integration flow, because the server can't
+// deliver to them yet. PagerDuty: no export or alert path sends to a PagerDuty
+// connection (the request-log export skips the platform). Azure Blob: the server
+// does not install azure-storage-blob, so connecting one always fails. Add an ID
+// back to the flow once the backend supports it.
+export const UNLISTED_DESTINATIONS = ["pagerduty", "cloud_storage/azure_blob"];
 
 export const LANGFUSE_IMPORT_CAPABILITY = "langfuse_import";
 

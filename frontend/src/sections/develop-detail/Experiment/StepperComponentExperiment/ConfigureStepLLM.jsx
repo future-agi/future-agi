@@ -431,7 +431,7 @@ const EnhancedConfigureStepLLM = ({
               variant="outlined"
               color="primary"
               disabled={full}
-              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
               onClick={() => {
                 setEditIndex(null);
                 setPickerOpen((v) => !v);
@@ -592,7 +592,7 @@ const EnhancedConfigureStepLLM = ({
             onClick={() =>
               compareHint?.card ? append(compareHint.card) : setPickerOpen(true)
             }
-            startIcon={<Iconify icon="solar:add-linear" width={14} />}
+            startIcon={<Iconify icon="solar:add-linear" width={13} />}
             sx={{ typography: "s2" }}
           >
             {compareHint?.card ? `Add ${compareHint.text}` : "Add run"}

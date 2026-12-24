@@ -255,7 +255,7 @@ export default function RunAskPanel({
           <Stack direction="row" alignItems="center" spacing={1}>
             <Iconify
               icon="solar:magic-stick-3-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.tertiary", flexShrink: 0 }}
             />
             <InputBase
@@ -279,7 +279,7 @@ export default function RunAskPanel({
               disabled={blocked || !draft.trim()}
               onClick={() => ask(draft)}
             >
-              <Iconify icon="solar:arrow-up-linear" width={16} />
+              <Iconify icon="solar:arrow-up-linear" width={14} />
             </IconButton>
           </Stack>
         </Box>

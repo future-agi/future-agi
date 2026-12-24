@@ -13,6 +13,7 @@ import { useSystemThemeMode } from "src/hooks/use-system-theme-mode";
 import { palette } from "./palette";
 import { shadows } from "./shadows";
 import { typography } from "./typography";
+import { spacing } from "./spacing";
 import { dsShape } from "./ds-tokens";
 // options
 import RTL from "./options/right-to-left";
@@ -52,6 +53,7 @@ export default function ThemeProvider({ children }) {
       ),
       shadows: shadows(effectiveMode),
       shape: dsShape,
+      spacing,
       typography,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps

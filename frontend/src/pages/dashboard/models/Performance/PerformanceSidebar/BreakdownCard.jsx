@@ -46,16 +46,16 @@ const BreakdownCard = ({
           <IconButton size="small" onClick={() => cloneBreakdown(index)}>
             <Iconify
               icon="solar:copy-linear"
-              width={16}
-              height={16}
+              width={14}
+              height={14}
               sx={{ color: "text.secondary" }}
             />
           </IconButton>
           <IconButton size="small" onClick={() => removeBreakdown(index)}>
             <Iconify
               icon="solar:trash-bin-trash-bold"
-              width={16}
-              height={16}
+              width={14}
+              height={14}
               sx={{ color: "text.secondary" }}
             />
           </IconButton>

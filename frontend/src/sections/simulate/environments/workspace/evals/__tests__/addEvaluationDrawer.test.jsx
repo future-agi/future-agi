@@ -188,11 +188,21 @@ describe("AddEvaluationDrawer — Evaluations tab", () => {
     expect(picker.props.defaultContextOptions).toEqual(["call_context"]);
   });
 
-  it("offers the chat fields to a chat environment", async () => {
+  it("excludes audio-unsupported Turing models on a voice environment", async () => {
+    render(<AddEvaluationDrawer open env={ENV} onClose={vi.fn()} />);
+    await screen.findByTestId("eval-picker");
+    expect(picker.props.excludeModels).toEqual([
+      "turing_small",
+      "turing_flash",
+    ]);
+  });
+
+  it("offers the chat fields and keeps all Turing models on a chat environment", async () => {
     getHarnessEnvironment.mockResolvedValue(detail({ agentType: "chat" }));
     render(<AddEvaluationDrawer open env={ENV} onClose={vi.fn()} />);
     await screen.findByTestId("eval-picker");
     expect(picker.props.sourceColumns).toBe(chatEvalColumns);
+    expect(picker.props.excludeModels).toBeUndefined();
   });
 
   it("adds through the run test's own endpoint with the picker's payload", async () => {
@@ -510,7 +520,9 @@ describe("AddEvaluationDrawer — load states", () => {
 
   it("one Retry reloads both reads when both failed", async () => {
     const c = client();
-    c.setQueryData(["harness-environment", "env-1"], detail());
+    c.setQueryData(["harness-environment", "env-1"], detail(), {
+      updatedAt: 0,
+    });
     getHarnessEnvironment.mockRejectedValue({
       statusCode: 500,
       detail: "boom",

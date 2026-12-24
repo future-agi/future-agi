@@ -37,10 +37,10 @@ scopeTest('OBS-E2E-048: the workspace Users list opens a preset date fresh from 
   const actor = scopeActors.owners[0];
   const context = await scopeActors.openContext(browser, scopeActors.ownerA);
   const page = await context.newPage();
-  // At 900px high AG Grid's overscan mounts the entire 25-row page. Keep a
-  // desktop width but a shorter viewport so the final virtualization guard
-  // proves that scrolling really reveals a previously unmounted target.
-  await page.setViewportSize({ width: 1440, height: 640 });
+  // At taller viewports AG Grid's overscan mounts the entire 25-row page
+  // (especially with denser table rows). Keep a desktop width and a 480px
+  // height so the virtualization guard proves scrolling reveals an unmounted row.
+  await page.setViewportSize({ width: 1440, height: 480 });
   const req = await request.newContext();
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const stored = staleRange(400);

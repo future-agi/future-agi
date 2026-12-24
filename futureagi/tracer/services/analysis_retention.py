@@ -350,30 +350,42 @@ def _retire_instant_task(task_id, *, organization_id) -> int:
             .filter(eval_task_id=task_id, organization_id=organization_id)
             .first()
         )
-        task = EvalTask._base_manager.filter(
-            pk=task_id, project__organization_id=organization_id
+        already_deleted = (
+            EvalTask._base_manager.filter(
+                pk=task_id, project__organization_id=organization_id
+            )
+            .values_list("deleted", flat=True)
+            .first()
         )
-        if not task.exists():
+        if already_deleted is None:
             return 0
         now = timezone.now()
+        # Read before updating: a run already ended by task deletion has its
+        # cancel time, and its workflow was told to pause then.
+        run_live = run is not None and run.cancelled_at is None
         if run is not None:
             ended = InstantEvalRun.objects.filter(pk=run.pk)
             ended.filter(cancelled_at__isnull=True).update(cancelled_at=now)
             ended.update(answers_version=F("answers_version") + 1)
         # Reads resolve the task before consulting a cache. Keeping a tombstone
         # also prevents a retry/resume from materializing the removed data again.
-        EvalTask._base_manager.filter(pk=task_id).update(
-            deleted=True,
-            deleted_at=now,
-            updated_at=now,
-            status=EvalTaskStatus.DELETED,
-            failure_reason=None,
-        )
+        # A task already deleted by a user keeps its original tombstone.
+        if not already_deleted:
+            EvalTask._base_manager.filter(pk=task_id, deleted=False).update(
+                deleted=True,
+                deleted_at=now,
+                updated_at=now,
+                status=EvalTaskStatus.DELETED,
+                failure_reason=None,
+            )
         # Soft delete only: rows and answers stay; every read resolves the
         # task (deleted=False) first.
-        from tracer.services.project_deletion import _pause_eval_task_workflows
+        # A task deleted while its run stayed live may still have a workflow
+        # writing rows, so pause it here as a live task is paused.
+        if not already_deleted or run_live:
+            from tracer.services.project_deletion import _pause_eval_task_workflows
 
-        transaction.on_commit(partial(_pause_eval_task_workflows, [str(task_id)]))
+            transaction.on_commit(partial(_pause_eval_task_workflows, [str(task_id)]))
     return 1
 
 

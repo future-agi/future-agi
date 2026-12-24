@@ -1058,7 +1058,7 @@ def test_eval_graph_distinguishes_scored_siblings_in_one_microsecond(
                     EVAL_CONFIG_ID,
                     0.25,
                     int(name == "hit"),
-                    '["accepted"]' if name == "hit" else "[]",
+                    '["accepted"]' if name == "hit" else '["rejected"]',
                     E,
                     E,
                 )

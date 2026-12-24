@@ -76,15 +76,15 @@ const guardrailWarningsMetadata = "guardrail_warnings"
 // ProcessResponse builds a trace record from the request context and emits it asynchronously.
 func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	if isAuthoring(rc) {
-		if p.authoring != nil && rc.Response != nil && rc.Response.Usage != nil && !rc.Flags.CacheHit {
+		if usage := rc.UsageForAccounting(); p.authoring != nil && usage != nil && !rc.Flags.CacheHit {
 			// Construct only accounting fields: never serialize guest content or metadata.
 			rec := TraceRecord{RequestID: rc.RequestID, Timestamp: rc.StartTime,
 				AuthKeyID: rc.Metadata["auth_key_id"], Model: rc.Model,
 				ResolvedModel: rc.ResolvedModel, Provider: rc.Provider,
-				PromptTokens:       rc.Response.Usage.PromptTokens,
-				CompletionTokens:   rc.Response.Usage.CompletionTokens,
-				CachedPromptTokens: rc.Response.Usage.CachedTokens(),
-				TotalTokens:        rc.Response.Usage.TotalTokens}
+				PromptTokens:       usage.PromptTokens,
+				CompletionTokens:   usage.CompletionTokens,
+				CachedPromptTokens: usage.CachedTokens(),
+				TotalTokens:        usage.TotalTokens}
 			if err := p.authoring.Put(rec); err != nil {
 				return pipeline.ResultError(models.ErrServiceUnavailable("Authoring usage could not be persisted"))
 			}

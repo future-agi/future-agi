@@ -1,6 +1,5 @@
 """Request-event formatting for OAuth callbacks and emailed links."""
 
-import structlog
 from django_structlog.middlewares import RequestMiddleware
 
 from tfc.telemetry.middleware import (
@@ -9,7 +8,6 @@ from tfc.telemetry.middleware import (
     is_skill_library_query,
     recorded_path,
 )
-from tfc.utils.client_ip import get_client_ip
 from tfc.utils.path_redaction import redact_token_path
 from tfc.utils.private_paths import INSIGHTS_PATH_PREFIXES, sensitive_path_pattern
 
@@ -62,4 +60,5 @@ class CallbackRequestMiddleware(RequestMiddleware):
 
     @classmethod
     def bind_ip(cls, request):
-        structlog.contextvars.bind_contextvars(ip=get_client_ip(request)[0])
+        # Request logs do not carry the client address.
+        return

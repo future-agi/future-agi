@@ -1185,7 +1185,17 @@ describe("History", () => {
       pending: 0,
       // When it last moved, for telling a live run that has stopped moving.
       lastActivityAt: "2026-10-15T10:01:00Z",
+      // A random sample says so on its card: "Random 1,000 · just now".
+      isSample: false,
+      population: null,
+      // The days it read, which the explainer asks its answers over.
+      window: null,
     });
+    expect(
+      historyRun(run("k3", { is_sample: true, population: 184230 }), {}),
+    ).toMatchObject({ isSample: true, population: 184230 });
+    const days = { from: "2026-12-05T00:00:00Z", to: "2026-12-19T00:00:00Z" };
+    expect(historyRun(run("k4", { window: days }), {}).window).toEqual(days);
     // An evaluator that is gone still reads from what the run counted.
     expect(
       historyRun(

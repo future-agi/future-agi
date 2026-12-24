@@ -88,6 +88,59 @@ def _workflow_cache_kwargs(queue_name: str) -> dict[str, int]:
     return {}
 
 
+_TRANSIENT_CONNECT_ERROR_TOKENS = (
+    "failed client connect",
+    "transport error",
+    "connection refused",
+    "connection reset",
+    "timed out",
+    "timeout",
+    "unavailable",
+    "dns",
+)
+
+
+def _is_transient_connect_error(exc: RuntimeError) -> bool:
+    message = str(exc).lower()
+    return any(token in message for token in _TRANSIENT_CONNECT_ERROR_TOKENS)
+
+
+async def _connect_temporal_client(
+    temporal_host,
+    *,
+    namespace,
+    interceptors,
+    runtime,
+    shutdown_event,
+    log,
+    retry_seconds=5,
+):
+    """Connect to Temporal, retrying transient startup errors until ready or stopped."""
+    from temporalio.client import Client
+
+    while not shutdown_event.is_set():
+        try:
+            return await Client.connect(
+                temporal_host,
+                namespace=namespace,
+                interceptors=interceptors,
+                runtime=runtime,
+            )
+        except RuntimeError as exc:
+            if not _is_transient_connect_error(exc):
+                raise
+            log.warning(
+                "temporal_connect_unavailable",
+                host=temporal_host,
+                error=str(exc),
+            )
+        try:
+            await asyncio.wait_for(shutdown_event.wait(), timeout=retry_seconds)
+        except TimeoutError:
+            pass
+    return None
+
+
 async def _wait_for_namespace(client, shutdown_event, log, *, retry_seconds=5):
     """Wait for persistence readiness before starting SDK worker validation.
 
@@ -300,7 +353,6 @@ class Command(BaseCommand):
 
         # Lazy imports to avoid loading temporalio at Django startup
         from django.db import close_old_connections
-        from temporalio.client import Client
         from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
         from tfc.logging.temporal import configure_temporal_logging, get_logger
@@ -422,7 +474,12 @@ class Command(BaseCommand):
 
         def signal_handler(signum, frame):
             log.info("signal_received", signal=signum, action="graceful_shutdown")
-            runner.get_loop().call_soon_threadsafe(shutdown_event.set)
+            try:
+                loop = runner.get_loop()
+                if not loop.is_closed():
+                    loop.call_soon_threadsafe(shutdown_event.set)
+            except RuntimeError:
+                pass
 
         signal.signal(signal.SIGTERM, signal_handler)
         signal.signal(signal.SIGINT, signal_handler)
@@ -440,12 +497,16 @@ class Command(BaseCommand):
             interceptors = get_interceptors_for_client()
             runtime = build_temporal_runtime(metrics_bind_address)
 
-            client = await Client.connect(
+            client = await _connect_temporal_client(
                 temporal_host,
                 namespace=namespace,
                 interceptors=interceptors,
                 runtime=runtime,
+                shutdown_event=shutdown_event,
+                log=log,
             )
+            if client is None:
+                return
 
             if not await _wait_for_namespace(client, shutdown_event, log):
                 return
@@ -480,14 +541,13 @@ class Command(BaseCommand):
                         client.get_workflow_handle(PHONE_NUMBER_DISPATCHER_WORKFLOW_ID)
                     )
 
-                    (
-                        call_dispatcher_result,
-                        phone_number_dispatcher_result,
-                    ) = await asyncio.gather(
+                    reload_results = await asyncio.gather(
                         call_dispatcher_workflow_handle.signal("reload"),
                         phone_number_dispatcher_workflow_handle.signal("reload"),
                         return_exceptions=True,
                     )
+                    call_dispatcher_result: object = reload_results[0]
+                    phone_number_dispatcher_result: object = reload_results[1]
 
                     if isinstance(call_dispatcher_result, Exception):
                         log.warning(

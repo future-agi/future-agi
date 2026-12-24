@@ -75,7 +75,10 @@ describe("KeyDetailDrawer r5g2", () => {
       },
     };
     const { container } = show();
-    expect(container.ownerDocument.querySelector("pre")).toBeNull();
+    // The only code block is the self-check command, never the metadata.
+    for (const pre of container.ownerDocument.querySelectorAll("pre")) {
+      expect(pre.textContent).not.toMatch(/org_id|log_content|rate_limit/);
+    }
     expect(screen.queryByText(/team-secret-id/)).toBeNull();
     expect(screen.queryByText(/rate_limit_rpm/)).toBeNull();
     expect(screen.getByText("Rate limit (requests per minute)")).toBeVisible();

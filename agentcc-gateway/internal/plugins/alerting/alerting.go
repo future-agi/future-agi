@@ -33,6 +33,9 @@ type Plugin struct {
 	// org's manager, and a rule rebuilt with a fresh state would fire again
 	// inside its cooldown.
 	orgCooldowns sync.Map // orgID -> *orgCooldowns
+	// sender sends every alert in the background: the engine waits for this
+	// plugin before the request ends, so a slow channel would hold it up.
+	sender *alertpkg.Sender
 }
 
 // orgCooldowns is one org's rule cooldown states, keyed by rule name (and
@@ -51,7 +54,20 @@ func New(manager *alertpkg.Manager, enabled bool, tenantStore *tenant.Store, dia
 		enabled:     enabled,
 		tenantStore: tenantStore,
 		dialer:      dialer,
+		sender:      alertpkg.NewSender(),
 	}
+}
+
+// Close takes no more alerts and waits, until ctx ends, for the sends that are
+// running. It returns how many had not ended by then.
+func (p *Plugin) Close(ctx context.Context) (unsent int) { return p.sender.Close(ctx) }
+
+// Dropped returns how many times an alert was dropped.
+func (p *Plugin) Dropped() int64 {
+	if p == nil {
+		return 0
+	}
+	return p.sender.Dropped()
 }
 
 // Dialer is the guarded egress dialer the plugin sends an organization's
@@ -82,7 +98,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		for metric, value := range metrics {
 			p.manager.Record(metric, value)
 		}
-		p.manager.Evaluate()
+		p.sender.Evaluate("", p.manager)
 	}
 
 	// Per-org alerting.
@@ -94,7 +110,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 				orgMgr := p.getOrgManager(orgID, orgCfg.Alerting)
 				if orgMgr != nil {
 					orgMgr.RecordRequest(requestFacts(rc), metrics)
-					orgMgr.Evaluate()
+					p.sender.Evaluate(orgID, orgMgr)
 				}
 			}
 		}
@@ -121,8 +137,8 @@ func (p *Plugin) collectMetrics(rc *models.RequestContext) map[string]float64 {
 		metrics["error_count"] = 1
 	}
 
-	if rc.Response != nil && rc.Response.Usage != nil {
-		total := rc.Response.Usage.PromptTokens + rc.Response.Usage.CompletionTokens
+	if usage := rc.UsageForAccounting(); usage != nil {
+		total := usage.PromptTokens + usage.CompletionTokens
 		if total > 0 {
 			metrics["tokens_total"] = float64(total)
 		}
@@ -235,7 +251,14 @@ func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *a
 		if rc == nil {
 			continue
 		}
-		window := parseDuration(rc.Window, time.Minute)
+		state := states[i]
+		i++
+		window, ok := ruleWindow(rc.Window)
+		if !ok {
+			slog.Warn("org alert rule window cannot be used; the rule does not run",
+				"org_id", orgID, "rule", rc.Name, "window", rc.Window, "minimum", alertpkg.MinWindow.String())
+			continue
+		}
 		severity, known := rc.AlertSeverity()
 		if !known {
 			slog.Warn("org alert rule severity not recognised; sent as the default",
@@ -249,8 +272,7 @@ func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *a
 		rules = append(rules, alertpkg.NewRule(
 			rc.Name, rc.Metric, rc.Condition, rc.Threshold,
 			window, cooldown, rc.Channels,
-		).WithSeverity(severity).WithCooldownState(states[i]).WithFilter(ruleFilter(rc.Filters)))
-		i++
+		).WithSeverity(severity).WithCooldownState(state).WithFilter(ruleFilter(rc.Filters)))
 	}
 
 	mgr := alertpkg.NewManagerWithChannels(rules, channels)
@@ -284,14 +306,13 @@ func (p *Plugin) cooldownStates(orgID string, names []string) []*alertpkg.Cooldo
 	return out
 }
 
-// parseDuration parses a duration string, returning fallback on error.
-func parseDuration(s string, fallback time.Duration) time.Duration {
+// ruleWindow is the window an org rule counts over: one minute when it sets
+// none. ok is false when the rule sets a window that is not a duration or is
+// shorter than alertpkg.MinWindow.
+func ruleWindow(s string) (window time.Duration, ok bool) {
 	if s == "" {
-		return fallback
+		return time.Minute, true
 	}
 	d, err := time.ParseDuration(s)
-	if err != nil {
-		return fallback
-	}
-	return d
+	return d, err == nil && d >= alertpkg.MinWindow
 }

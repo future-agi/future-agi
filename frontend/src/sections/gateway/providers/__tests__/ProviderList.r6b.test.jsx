@@ -42,7 +42,9 @@ describe("Remove provider confirm while it closes", () => {
 
     // Still fading out: the copy and the guard stay as they were.
     expect(dialog).toBeInTheDocument();
-    expect(dialog.textContent).toMatch(/cannot be undone/i);
+    expect(dialog.textContent).toMatch(
+      /disables and hides the provider so its models stop routing once the gateway reloads/i,
+    );
     expect(
       screen.getByLabelText('Type "OpenAI" to confirm'),
     ).toBeInTheDocument();

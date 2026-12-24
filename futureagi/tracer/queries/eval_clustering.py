@@ -454,14 +454,24 @@ def find_nearest_centroid(
         ensure_centroid_table(db)
         vector_str = "[" + ",".join(map(str, embedding)) + "]"
         family = _eval_family(eval_name, target_type)
+        # Every assignment inserts a new row for its cluster, and the older rows
+        # stay until a background merge. Keep each cluster's current centroid
+        # before sorting by distance, or a stale one can be the nearest.
+        # last_updated has one-second precision; member_count only grows, so it
+        # orders the updates inside one second.
         rows = db.execute_read(
             f"""
             SELECT
                 cluster_id,
                 cosineDistance(centroid, {vector_str}) AS distance
-            FROM {CENTROIDS_TABLE}
-            WHERE project_id = %(project_id)s
-            AND family = %(family)s
+            FROM (
+                SELECT cluster_id, centroid
+                FROM {CENTROIDS_TABLE}
+                WHERE project_id = %(project_id)s
+                AND family = %(family)s
+                ORDER BY last_updated DESC, member_count DESC
+                LIMIT 1 BY cluster_id
+            )
             ORDER BY distance ASC
             LIMIT 1
             """,
@@ -939,14 +949,20 @@ def assign_to_cluster(
     family = _eval_family(result.eval_name, result.target_type)
     db = ClickHouseVectorDB()
     try:
+        # The current row, by the order find_nearest_centroid uses: member_count
+        # is the weight of the running mean, so a stale one skews every later
+        # update. GROUP BY keeps "no stored centroid" at zero rows; without it an
+        # aggregate returns one row of defaults.
         rows = db.execute_read(
             f"""
-            SELECT centroid, member_count
+            SELECT
+                argMax(centroid, (last_updated, member_count)),
+                argMax(member_count, (last_updated, member_count))
             FROM {CENTROIDS_TABLE}
-            WHERE cluster_id = %(cluster_id)s
-            LIMIT 1
+            WHERE project_id = %(project_id)s AND cluster_id = %(cluster_id)s
+            GROUP BY cluster_id
             """,
-            {"cluster_id": cluster_id},
+            {"project_id": project_id, "cluster_id": cluster_id},
             max_result_rows=1,
         )
 

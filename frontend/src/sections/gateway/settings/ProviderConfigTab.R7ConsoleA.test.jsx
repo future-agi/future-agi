@@ -57,9 +57,10 @@ describe("Org Config > Providers (NG-31)", () => {
     mockQuery = null;
     rerender(<ProviderConfigTab />);
     expect(screen.getByText("No providers yet")).toBeInTheDocument();
-    expect(
-      screen.getByRole("link", { name: "Add provider" }),
-    ).toHaveAttribute("href", "/dashboard/gateway/providers");
+    expect(screen.getByRole("link", { name: "Add provider" })).toHaveAttribute(
+      "href",
+      "/dashboard/gateway/providers",
+    );
   });
 
   it("keeps retained providers visible as stale and updates them after Retry", async () => {
@@ -106,10 +107,9 @@ describe("Org Config > Providers (NG-31)", () => {
     expect(screen.queryByText(/per-org overrides/)).toBeNull();
     // The Providers page has no Provider Config tab: each provider's Edit
     // button is on its row in the list.
-    const link = screen.getByRole("link", { name: "Providers" });
+    const link = screen.getByRole("link", { name: "Manage providers" });
     expect(link).toHaveAttribute("href", "/dashboard/gateway/providers");
     expect(screen.queryByText(/Provider Config/)).toBeNull();
-    expect(screen.getByText(/Edit button/)).toBeInTheDocument();
   });
 
   it("shows each provider's status and why", () => {
@@ -137,7 +137,7 @@ describe("Org Config > Providers (NG-31)", () => {
     render(<ProviderConfigTab />);
 
     const openai = within(
-      screen.getByText("openai").closest(".MuiCard-root"),
+      screen.getByText("openai").closest('[data-testid="provider-row"]'),
     );
     expect(openai.getByText("Degraded")).toBeInTheDocument();
     expect(
@@ -145,7 +145,9 @@ describe("Org Config > Providers (NG-31)", () => {
         "20.0% of 10 requests failed in 24 h (degraded at 10% or more)",
       ),
     ).toBeInTheDocument();
-    const groq = within(screen.getByText("groq").closest(".MuiCard-root"));
+    const groq = within(
+      screen.getByText("groq").closest('[data-testid="provider-row"]'),
+    );
     expect(groq.getByText("Not pushed")).toBeInTheDocument();
     expect(
       groq.getByText("not pushed: unsupported credential key organization"),
@@ -168,7 +170,9 @@ describe("Org Config > Providers (NG-31)", () => {
       },
     ];
     render(<ProviderConfigTab />);
-    const flaky = within(screen.getByText("flaky").closest(".MuiCard-root"));
+    const flaky = within(
+      screen.getByText("flaky").closest('[data-testid="provider-row"]'),
+    );
     expect(flaky.getByText("Too few requests")).toBeInTheDocument();
     expect(flaky.queryByText(/healthy/i)).toBeNull();
   });

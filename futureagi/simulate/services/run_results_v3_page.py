@@ -903,6 +903,26 @@ def _has_subset(query: dict[str, Any]) -> bool:
     )
 
 
+def _filter_rows_by_status(
+    rows: list[dict[str, Any]],
+    filters: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Filter scanned call rows by status/status_not matching apply_run_call_query."""
+    include = filters.get("status")
+    exclude = filters.get("status_not")
+    include_set = {str(value).lower() for value in include} if include else None
+    exclude_set = {str(value).lower() for value in exclude} if exclude else None
+    filtered = []
+    for row in rows:
+        outcome = row.get("result_outcome")
+        if include_set is not None and outcome not in include_set:
+            continue
+        if exclude_set is not None and outcome is not None and outcome in exclude_set:
+            continue
+        filtered.append(row)
+    return filtered
+
+
 def _paginate_grouped_rows(
     rows: list[dict[str, Any]],
     group_by: str,
@@ -958,22 +978,31 @@ def run_calls_page(
     ordering = _scan_ordering(query)
     # One aggregate, shared by every cache key and the facets key of this page.
     watermark = run_call_watermark(execution) if _keys_on_watermark(execution) else None
-    rows, rows_fresh = _cached_call_values(
-        execution,
-        _subset(query),
-        columns,
-        lambda: (
-            scan_call_values(execution, columns, ordering, live_evals=live_evals)
-            if ordering
-            else _call_values(
-                apply_run_call_query(base_queryset(), query), columns, scores()
-            )
-        ),
-        watermark=watermark,
+    filters = query.get("filters") or {}
+    has_status_filter = any(filters.get(key) for key in STATUS_FILTERS)
+    status_query = (
+        {
+            **query,
+            "filters": {
+                key: value
+                for key, value in filters.items()
+                if key not in STATUS_FILTERS
+            },
+        }
+        if has_status_filter
+        else query
     )
-    has_subset = _has_subset(query)
-    execution_rows, execution_rows_fresh = (
-        _cached_call_values(
+    status_only_scan_ordering = (
+        _scan_ordering(status_query) if has_status_filter else None
+    )
+
+    if status_only_scan_ordering == "-started_at":
+        # When the only filter is status/status_not on the newest-first scan
+        # (started_at DESC, id ASC), derive the filtered rows in Python from the
+        # single whole-run scan instead of scanning the run twice on the same
+        # request. Ascending started_at stays on the SQL/started_at scan path so
+        # tie-break ordering (started_at ASC, id ASC) matches apply_run_call_query.
+        execution_rows, execution_rows_fresh = _cached_call_values(
             execution,
             {},
             columns,
@@ -982,37 +1011,55 @@ def run_calls_page(
             ),
             watermark=watermark,
         )
-        if has_subset
-        else (rows, rows_fresh)
-    )
-    filters = query.get("filters") or {}
-    if not any(filters.get(key) for key in STATUS_FILTERS):
-        status_rows = rows
+        rows = _filter_rows_by_status(execution_rows, filters)
+        status_rows = execution_rows
     else:
-        # The status chips count every outcome under the other filters.
-        status_query = {
-            **query,
-            "filters": {
-                key: value
-                for key, value in filters.items()
-                if key not in STATUS_FILTERS
-            },
-        }
-        status_rows = (
+        rows, rows_fresh = _cached_call_values(
+            execution,
+            _subset(query),
+            columns,
+            lambda: (
+                scan_call_values(execution, columns, ordering, live_evals=live_evals)
+                if ordering
+                else _call_values(
+                    apply_run_call_query(base_queryset(), query), columns, scores()
+                )
+            ),
+            watermark=watermark,
+        )
+        has_subset = _has_subset(query)
+        execution_rows, execution_rows_fresh = (
             _cached_call_values(
                 execution,
-                _subset(status_query),
+                {},
                 columns,
-                lambda: _call_values(
-                    apply_run_call_query(base_queryset(), status_query),
-                    columns,
-                    scores(),
+                lambda: scan_call_values(
+                    execution, columns, "-started_at", live_evals=live_evals
                 ),
                 watermark=watermark,
-            )[0]
-            if _has_subset(status_query)
-            else execution_rows
+            )
+            if has_subset
+            else (rows, rows_fresh)
         )
+        if not has_status_filter:
+            status_rows = rows
+        else:
+            # The status chips count every outcome under the other filters.
+            status_rows = (
+                _cached_call_values(
+                    execution,
+                    _subset(status_query),
+                    columns,
+                    lambda: _call_values(
+                        apply_run_call_query(base_queryset(), status_query),
+                        columns,
+                        scores(),
+                    ),
+                    watermark=watermark,
+                )[0]
+                if _has_subset(status_query)
+                else execution_rows
+            )
     group_by = query.get("group_by")
     if (
         group_by in GROUP_FIELDS

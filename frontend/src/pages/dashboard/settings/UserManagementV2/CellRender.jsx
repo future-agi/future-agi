@@ -2,7 +2,7 @@ import React, { useRef, useState, useMemo } from "react";
 import PropTypes from "prop-types";
 import { Box, Chip, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import ShowActionMenus from "./ShowActionMenus";
+import ShowActionMenus, { getVisibleActionMenus } from "./ShowActionMenus";
 import AllActionForm from "./AllActionForm";
 import {
   cellStyles,
@@ -365,7 +365,17 @@ export const ActionRender = (props) => {
       }
     : undefined;
 
-  const hasAnyPermission = canEdit || canRemove || canResend || canCancel;
+  const menusByStatus = workspaceScope ? wsActionMenusByStatus : undefined;
+  const visibleMenus = getVisibleActionMenus({
+    status,
+    menusByStatus,
+    canEdit,
+    canRemove,
+    canResend,
+    canCancel,
+    disabledReasons,
+  });
+  const hasAnyPermission = visibleMenus.length > 0;
   const isDisabled = !hasAnyPermission;
   const tooltipReason = isDisabled ? editReason || resendReason : "";
 
@@ -429,7 +439,7 @@ export const ActionRender = (props) => {
         canResend={canResend}
         canCancel={canCancel}
         disabledReasons={disabledReasons}
-        menusByStatus={workspaceScope ? wsActionMenusByStatus : undefined}
+        menusByStatus={menusByStatus}
       />
 
       {!onOpenActionForm && openActionForm && (

@@ -42,8 +42,8 @@ export default function PageHeader({
               {...titleProps}
               sx={{
                 ...dsTypography.title_md,
-                fontSize: 15,
-                lineHeight: "22px",
+                fontSize: 14,
+                lineHeight: "20px",
                 fontWeight: 600,
                 color: "text.primary",
                 overflowWrap: "anywhere",
@@ -62,7 +62,7 @@ export default function PageHeader({
                 >
                   <Iconify
                     icon="solar:info-circle-linear"
-                    width={14}
+                    width={13}
                     sx={{ color: "text.secondary" }}
                   />
                 </Box>
@@ -74,7 +74,7 @@ export default function PageHeader({
             <Typography
               sx={{
                 ...dsTypography.body_sm,
-                lineHeight: "20px",
+                lineHeight: "18px",
                 color: "text.tertiary",
               }}
             >

@@ -107,7 +107,7 @@ export function ChipsInput({
                 icon={
                   <Iconify
                     icon="solar:lock-keyhole-minimalistic-linear"
-                    width={14}
+                    width={13}
                   />
                 }
                 data-testid={`locked-chip-${p}`}

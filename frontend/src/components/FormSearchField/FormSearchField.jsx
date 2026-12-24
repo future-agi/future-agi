@@ -25,7 +25,7 @@ const FormSearchField = ({
       <InputAdornment position="start">
         <Iconify
           icon="solar:magnifer-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary" }}
         />
       </InputAdornment>

@@ -130,8 +130,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	}
 
 	// Token usage.
-	if rc.Response != nil && rc.Response.Usage != nil {
-		usage := rc.Response.Usage
+	if usage := rc.UsageForAccounting(); usage != nil {
 		if usage.PromptTokens > 0 {
 			p.registry.CounterAdd("agentcc_tokens_input_total", "Total input tokens", modelProviderLabels, int64(usage.PromptTokens))
 		}

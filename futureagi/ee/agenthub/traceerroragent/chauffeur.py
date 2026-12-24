@@ -13,12 +13,16 @@ import re
 
 import structlog
 
+from agentic_eval.core.llm.llm import LLM
+from agentic_eval.core.utils.model_config import ModelConfigs
 from ee.agenthub.traceerroragent.prompts_v2 import (
     CHAUFFEUR_READER_PROMPT,
     CHAUFFEUR_SYSTEM_PROMPT,
 )
-from agentic_eval.core.llm.llm import LLM
-from agentic_eval.core.utils.model_config import ModelConfigs
+from tracer.services.analysis_result_completion import (
+    IncompleteAnalysis,
+    RecordingLLM,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -26,19 +30,27 @@ logger = structlog.get_logger(__name__)
 class ChauffeurAgent:
     """Explores traces and acts as an on-demand reader for the Judge."""
 
-    def __init__(self, trace_execution_summary: str):
+    def __init__(self, trace_execution_summary: str, completion_witness=None):
         """
         Args:
             trace_execution_summary: Full trace execution text (outline + details)
                 built by TraceErrorAnalysisAgent.create_trace_execution_summary().
+            completion_witness: Optional CompletionWitness enforcing positive
+                model-completion evidence for persisted/background analyses.
         """
         self.trace_execution_summary = trace_execution_summary
+        self.completion_witness = completion_witness
         config = ModelConfigs.HAIKU_4_5_BEDROCK_ARN
-        self.llm = LLM(
+        base_llm = LLM(
             provider=config.provider,
             model_name=config.model_name,
             temperature=config.temperature,
             max_tokens=config.max_tokens,
+        )
+        self.llm = (
+            RecordingLLM(base_llm, completion_witness)
+            if completion_witness is not None
+            else base_llm
         )
 
     def run(self) -> dict:
@@ -54,13 +66,25 @@ class ChauffeurAgent:
             {"role": "user", "content": self.trace_execution_summary},
         ]
 
+        witness = getattr(self, "completion_witness", None)
         try:
             response = self.llm._get_completion_content(
                 messages=messages,
                 model=self.llm.model_name,
             )
-            return self._parse_response(response)
+            if witness is not None and witness.failed:
+                raise IncompleteAnalysis()
+            parsed = self._parse_response(response)
+            if witness is not None and not parsed.get("sub_flows"):
+                witness.failed = True
+                raise IncompleteAnalysis()
+            return parsed
+        except IncompleteAnalysis:
+            raise
         except Exception as e:
+            if witness is not None:
+                witness.failed = True
+                raise IncompleteAnalysis() from e
             logger.error(f"Chauffeur agent failed: {str(e)}")
             return {"sub_flows": [], "trace_overview": ""}
 
@@ -83,13 +107,24 @@ class ChauffeurAgent:
             {"role": "user", "content": f"Span ID: {span_id}\n\n{content}"},
         ]
 
+        witness = getattr(self, "completion_witness", None)
         try:
             summary = self.llm._get_completion_content(
                 messages=messages,
                 model=self.llm.model_name,
             )
+            if witness is not None and (
+                witness.failed or not isinstance(summary, str) or not summary.strip()
+            ):
+                witness.failed = True
+                raise IncompleteAnalysis()
             return summary
+        except IncompleteAnalysis:
+            raise
         except Exception as e:
+            if witness is not None:
+                witness.failed = True
+                raise IncompleteAnalysis() from e
             logger.error(f"Chauffeur reader failed for span {span_id}: {str(e)}")
             # Fallback: return truncated content
             return (

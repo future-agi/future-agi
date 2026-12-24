@@ -11,7 +11,6 @@ import CorrectionsBlock from "../Review/CorrectionsBlock";
 import { correctionsEnabled } from "../Review/correctionsGate";
 import GenerateRowsDialog from "src/sections/common/AddData/GenerateRowsDialog";
 import DocumentPreviewProvider from "src/sections/common/Media/DocumentPreviewProvider";
-import DatasetEvalTaskBridge from "./DatasetEvalTaskBridge";
 
 /**
  * Data tab frame (PRODUCT-SPEC §2.2, §7.2). The grid stays live in the
@@ -50,24 +49,6 @@ const DataTabLayout = ({ children }) => {
         }}
       >
         <AsOfBanner />
-        {datasetId && (
-          <Box
-            data-testid="dataset-eval-task-bridge-bar"
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "flex-end",
-              px: 1.5,
-              py: 0.5,
-              borderBottom: "1px solid",
-              borderColor: "divider",
-              bgcolor: "background.paper",
-              flexShrink: 0,
-            }}
-          >
-            <DatasetEvalTaskBridge datasetId={datasetId} />
-          </Box>
-        )}
         <Box sx={{ flex: "1 0 50%", minHeight: 0, display: "flex" }}>
           <VersionHistoryPanel
             open={historyOpen}

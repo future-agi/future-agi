@@ -1,8 +1,8 @@
 """Raw JSON tag input must be validated before reaching PostgreSQL jsonb.
 
 Every write path that stores ``Project.tags`` is covered: the tags action
-(PATCH /tracer/project/<id>/tags/) and the generic detail update
-(PATCH and PUT /tracer/project/<id>/).
+(PATCH /tracer/project/<id>/tags/) and project creation
+(POST /tracer/project/).
 
 The tests run inside one rolled-back transaction each. Nothing here needs a
 real commit, and flushing every table after each test dominated the runtime.
@@ -37,11 +37,9 @@ INVALID_STRING = "tags must not contain null characters or unpaired Unicode surr
 NON_FINITE = "tags must only contain finite numbers"
 
 TAGS_ACTION = pytest.param("tags", id="tags-action")
-DETAIL_PATCH = pytest.param("patch", id="detail-patch")
-DETAIL_PUT = pytest.param("put", id="detail-put")
-ALL_ROUTES = [TAGS_ACTION, DETAIL_PATCH, DETAIL_PUT]
-# PUT shares PATCH's serializer, so deep cases need only one detail method.
-DEEP_ROUTES = [TAGS_ACTION, DETAIL_PATCH]
+CREATE_POST = pytest.param("create", id="create-post")
+ALL_ROUTES = [TAGS_ACTION, CREATE_POST]
+DEEP_ROUTES = [TAGS_ACTION, CREATE_POST]
 
 
 @pytest.fixture
@@ -83,24 +81,28 @@ def tag_endpoint(organization, workspace, user, settings):
 
 def send_tags(tag_endpoint, route, raw_body):
     """Send a raw ``{"tags": ...}`` JSON body through one tag write path."""
-    client, project, tags_url = tag_endpoint
+    client, _, tags_url = tag_endpoint
     if route == "tags":
         return client.patch(tags_url, data=raw_body, content_type="application/json")
-    detail_url = f"/tracer/project/{project.id}/"
-    if route == "patch":
-        return client.patch(detail_url, data=raw_body, content_type="application/json")
-    # A full update also carries the other writable required fields.
     assert raw_body.startswith(b'{"tags":')
+    name = f"Synthetic tags create {uuid.uuid4().hex[:8]}".encode()
     full_body = (
-        b'{"name":"Synthetic tags project","model_type":"GenerativeLLM",'
-        b'"trace_type":"observe",' + raw_body[1:]
+        b'{"name":"'
+        + name
+        + b'","model_type":"GenerativeLLM","trace_type":"observe",'
+        + raw_body[1:]
     )
-    return client.put(detail_url, data=full_body, content_type="application/json")
+    return client.post(
+        "/tracer/project/", data=full_body, content_type="application/json"
+    )
 
 
 def returned_tags(route, response):
     body = response.json()
-    return body["result"]["tags"] if route == "tags" else body["tags"]
+    if route == "tags":
+        return body["result"]["tags"]
+    created = Project.no_workspace_objects.get(pk=body["result"]["project_id"])
+    return created.tags
 
 
 def expected_message(route, reason):
@@ -187,9 +189,10 @@ def test_valid_tag_round_trip(tag_endpoint, route, raw_body, expected):
 
     assert response.status_code == 200, response.content[:300]
     assert returned_tags(route, response) == expected
-    tags, updated_at = persisted_state(project)
-    assert tags == expected
-    assert updated_at > before[1]
+    if route == "tags":
+        tags, updated_at = persisted_state(project)
+        assert tags == expected
+        assert updated_at > before[1]
     assert response.exc_info is None
 
 
@@ -207,9 +210,10 @@ def test_tags_at_nesting_limit_round_trip(tag_endpoint, route, container):
 
     assert response.status_code == 200, response.content[:300]
     assert json.dumps(returned_tags(route, response)) == expected_json
-    tags, updated_at = persisted_state(project)
-    assert json.dumps(tags) == expected_json
-    assert updated_at > before[1]
+    if route == "tags":
+        tags, updated_at = persisted_state(project)
+        assert json.dumps(tags) == expected_json
+        assert updated_at > before[1]
     assert response.exc_info is None
 
 
@@ -473,28 +477,42 @@ def test_multipart_tags_keep_existing_400(tag_endpoint):
         pytest.param("[" * 100_000 + "]" * 100_000, TOO_DEEP, id="past-parser"),
     ],
 )
-def test_detail_multipart_tags_text_is_validated(tag_endpoint, tags_text, reason):
+def test_create_multipart_tags_text_is_validated(tag_endpoint, tags_text, reason):
     # Form input carries tags as JSON text, which the serializer decodes.
     client, project, _ = tag_endpoint
     before = persisted_state(project)
 
-    response = client.patch(
-        f"/tracer/project/{project.id}/", data={"tags": tags_text}, format="multipart"
+    response = client.post(
+        "/tracer/project/",
+        data={
+            "name": f"Synthetic multipart {uuid.uuid4().hex[:8]}",
+            "model_type": "GenerativeLLM",
+            "trace_type": "observe",
+            "tags": tags_text,
+        },
+        format="multipart",
     )
 
     body = assert_validation_400(response, before, project)
-    assert body["message"] == expected_message("patch", reason)
+    assert body["message"] == expected_message("create", reason)
 
 
-def test_detail_multipart_valid_tags_text_round_trips(tag_endpoint):
-    client, project, _ = tag_endpoint
+def test_create_multipart_valid_tags_text_round_trips(tag_endpoint):
+    client, _, _ = tag_endpoint
 
-    response = client.patch(
-        f"/tracer/project/{project.id}/",
-        data={"tags": '["release","caf\\u00e9"]'},
+    response = client.post(
+        "/tracer/project/",
+        data={
+            "name": f"Synthetic multipart {uuid.uuid4().hex[:8]}",
+            "model_type": "GenerativeLLM",
+            "trace_type": "observe",
+            "tags": '["release","caf\\u00e9"]',
+        },
         format="multipart",
     )
 
     assert response.status_code == 200, response.content[:300]
-    assert response.json()["tags"] == ["release", "café"]
-    assert persisted_state(project)[0] == ["release", "café"]
+    created = Project.no_workspace_objects.get(
+        pk=response.json()["result"]["project_id"]
+    )
+    assert created.tags == ["release", "café"]

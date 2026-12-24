@@ -6,211 +6,246 @@ import {
   ListItemIcon,
   ListItemText,
   Divider,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogContentText,
-  DialogActions,
-  Button,
+  Chip,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "notistack";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
 import {
   useUpdateSavedView,
-  useDeleteSavedView,
   useDuplicateSavedView,
 } from "src/api/project/saved-views";
+import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
+import DeleteViewDialog from "./DeleteViewDialog";
+import ShareViewDialog from "./ShareViewDialog";
 
 const TabContextMenu = ({
   anchorPosition,
   view,
   projectId,
+  projectName = "this project",
+  isDirty = false,
+  activeTab,
   onClose,
   onEdit,
   onRename,
   onTabChange,
 }) => {
-  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
-
-  const { mutate: updateView } = useUpdateSavedView(projectId);
-  const { mutate: deleteView } = useDeleteSavedView(projectId);
+  const [dialog, setDialog] = useState(null);
+  const [error, setError] = useState(null);
+  const { mutate: updateView, isPending } = useUpdateSavedView(projectId);
   const { mutate: duplicateView } = useDuplicateSavedView(projectId);
-
+  const { getViewConfig, getViewRevision } = useObserveHeader();
   if (!view || !anchorPosition) return null;
-
-  const isShared = view.visibility === "project";
-
-  const handleRename = () => {
+  const finish = () => {
+    setDialog(null);
     onClose();
-    onRename(view.id);
+    const refocus = () =>
+      document.querySelector(`[data-view-id="${view.id}"]`)?.focus();
+    if (typeof requestAnimationFrame === "function")
+      requestAnimationFrame(refocus);
+    else setTimeout(refocus, 0);
   };
-
-  const handleDuplicate = () => {
+  const duplicate = () => {
     duplicateView(
       { id: view.id },
       {
         onSuccess: (res) => {
-          const newView = res.data?.result;
-          if (newView?.id) {
-            onTabChange(`view-${newView.id}`);
-          }
+          if (res.data?.result?.id) onTabChange(`view-${res.data.result.id}`);
         },
         onError: (err) =>
-          enqueueSnackbar(getRequestErrorMessage(err, "Failed to duplicate view"), {
-            variant: "error",
-          }),
+          enqueueSnackbar(
+            getRequestErrorMessage(err, "Failed to duplicate view"),
+            { variant: "error" },
+          ),
       },
     );
-    onClose();
+    finish();
   };
-
-  const handleToggleVisibility = () => {
-    updateView({
-      id: view.id,
-      visibility: isShared ? "personal" : "project",
-    });
-    onClose();
-  };
-
-  const handleDeleteConfirm = () => {
-    deleteView(view.id, {
-      onSuccess: () => {
-        onTabChange("traces");
+  const saveThenShare = () => {
+    if (!view.can_edit || isPending) return;
+    const config = getViewConfig?.();
+    const revision = getViewRevision?.() ?? view.revision;
+    if (!config || revision == null) {
+      setError("Could not save the current changes. Please retry.");
+      return;
+    }
+    updateView(
+      { id: view.id, expected_revision: revision, config },
+      {
+        onSuccess: (response) => {
+          const revision = response?.data?.result?.revision;
+          if (revision == null) {
+            setError(
+              "The view was saved, but its revision was unavailable. Refresh and retry.",
+            );
+            return;
+          }
+          updateView(
+            { id: view.id, expected_revision: revision, visibility: "project" },
+            {
+              onSuccess: finish,
+              onError: (err) =>
+                setError(
+                  getRequestErrorMessage(
+                    err,
+                    "Could not share the saved view. Please retry.",
+                  ),
+                ),
+            },
+          );
+        },
+        onError: (err) =>
+          setError(
+            getRequestErrorMessage(
+              err,
+              "Could not save the current changes. Please retry.",
+            ),
+          ),
       },
-    });
-    setDeleteConfirmOpen(false);
-    onClose();
+    );
   };
 
+  const share = () => {
+    if (!view.can_edit || isPending) return;
+    updateView(
+      {
+        id: view.id,
+        expected_revision: view.revision,
+        visibility: view.visibility === "project" ? "personal" : "project",
+      },
+      {
+        onSuccess: finish,
+        onError: (err) =>
+          setError(
+            getRequestErrorMessage(
+              err,
+              "Could not change sharing. Please retry.",
+            ),
+          ),
+      },
+    );
+  };
+  const copyLink = async () => {
+    const url = new URL(
+      `/dashboard/observe/${projectId}/llm-tracing`,
+      window.location.origin,
+    );
+    url.searchParams.set("tab", `view-${view.id}`);
+    try {
+      await navigator.clipboard.writeText(url.toString());
+      enqueueSnackbar("Link copied", { variant: "success" });
+    } catch {
+      enqueueSnackbar("Could not copy link", { variant: "error" });
+    }
+    finish();
+  };
+  const item = (label, icon, action) => (
+    <MenuItem onClick={action} dense>
+      <ListItemIcon>
+        <Iconify icon={icon} width={18} />
+      </ListItemIcon>
+      <ListItemText>{label}</ListItemText>
+    </MenuItem>
+  );
+  const dirtyForView = isDirty && activeTab === `view-${view?.id}`;
   return (
     <>
       <Menu
-        open
-        onClose={onClose}
+        open={!dialog}
+        onClose={finish}
         anchorReference="anchorPosition"
         anchorPosition={{ top: anchorPosition.y, left: anchorPosition.x }}
-        slotProps={{
-          paper: { sx: { minWidth: 200 } },
-        }}
+        PaperProps={{ sx: { minWidth: 210 } }}
       >
-        {onEdit && (
-          <MenuItem
-            onClick={() => {
-              onClose();
-              onEdit(view);
-            }}
-            dense
-          >
-            <ListItemIcon>
-              <Iconify icon="solar:tuning-2-linear" width={16} />
+        {onEdit &&
+          view.can_edit &&
+          item("Edit view & template", "solar:tuning-2-linear", () => {
+            onClose();
+            onEdit(view);
+          })}
+        {view.can_edit &&
+          item("Rename", "solar:pen-linear", () => {
+            onClose();
+            onRename(view.id);
+          })}
+        {item(
+          view.is_owner ? "Duplicate" : "Save a copy",
+          "solar:copy-linear",
+          duplicate,
+        )}
+        {view.can_edit && <Divider />}
+        {view.can_edit &&
+          item(
+            view.visibility === "project"
+              ? "Make personal"
+              : "Share with project",
+            view.visibility === "project"
+              ? "solar:lock-linear"
+              : "solar:users-group-rounded-linear",
+            () => {
+              setError(null);
+              setDialog("share");
+            },
+          )}
+        {item("Copy link", "solar:link-linear", copyLink)}
+        {view.can_delete && <Divider />}
+        {view.can_delete && (
+          <MenuItem onClick={() => setDialog("delete")} dense>
+            <ListItemIcon sx={{ color: "error.main" }}>
+              <Iconify icon="solar:trash-bin-trash-linear" width={16} />
             </ListItemIcon>
-            <ListItemText primaryTypographyProps={{ variant: "body2" }}>
-              Edit view & template
-            </ListItemText>
+            <ListItemText
+              primary="Delete"
+              primaryTypographyProps={{ color: "error.main" }}
+            />
+            {!view.is_owner && (
+              <Chip
+                label="Admin"
+                size="small"
+                color="primary"
+                variant="outlined"
+              />
+            )}
           </MenuItem>
         )}
-
-        <MenuItem onClick={handleRename} dense>
-          <ListItemIcon>
-            <Iconify icon="solar:pen-linear" width={16} />
-          </ListItemIcon>
-          <ListItemText primaryTypographyProps={{ variant: "body2" }}>
-            Rename
-          </ListItemText>
-        </MenuItem>
-
-        <MenuItem onClick={handleDuplicate} dense>
-          <ListItemIcon>
-            <Iconify icon="solar:copy-linear" width={16} />
-          </ListItemIcon>
-          <ListItemText primaryTypographyProps={{ variant: "body2" }}>
-            Duplicate
-          </ListItemText>
-        </MenuItem>
-
-        <Divider />
-
-        <MenuItem onClick={handleToggleVisibility} dense>
-          <ListItemIcon>
-            <Iconify
-              icon={
-                isShared
-                  ? "solar:lock-linear"
-                  : "solar:users-group-rounded-linear"
-              }
-              width={16}
-            />
-          </ListItemIcon>
-          <ListItemText primaryTypographyProps={{ variant: "body2" }}>
-            {isShared ? "Make personal" : "Share with team"}
-          </ListItemText>
-        </MenuItem>
-
-        <Divider />
-
-        <MenuItem
-          onClick={() => setDeleteConfirmOpen(true)}
-          dense
-        >
-          <ListItemIcon sx={{ color: "inherit" }}>
-            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
-          </ListItemIcon>
-          <ListItemText primaryTypographyProps={{ variant: "body2" }}>
-            Delete
-          </ListItemText>
-        </MenuItem>
       </Menu>
-
-      {/* Delete confirmation dialog */}
-      <Dialog
-        open={deleteConfirmOpen}
-        onClose={() => setDeleteConfirmOpen(false)}
-        maxWidth={false}
-        PaperProps={{ sx: { maxWidth: 560 } }}
-      >
-        <DialogTitle>Delete &ldquo;{view.name}&rdquo;?</DialogTitle>
-        <DialogContent>
-          <DialogContentText>
-            This view will be permanently removed.
-            {isShared &&
-              " This will remove the view for all team members."}{" "}
-            This action cannot be undone.
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDeleteConfirmOpen(false)} size="small">
-            Cancel
-          </Button>
-          <Button
-            onClick={handleDeleteConfirm}
-            color="error"
-            variant="contained"
-            size="small"
-          >
-            Delete
-          </Button>
-        </DialogActions>
-      </Dialog>
+      {dialog === "share" && (
+        <ShareViewDialog
+          view={view}
+          projectName={projectName}
+          dirty={dirtyForView}
+          pending={isPending}
+          error={error}
+          onClose={finish}
+          onSaveFirst={saveThenShare}
+          onConfirm={share}
+        />
+      )}
+      {dialog === "delete" && (
+        <DeleteViewDialog
+          view={view}
+          projectId={projectId}
+          projectName={projectName}
+          onClose={finish}
+          onDeleted={(id) => {
+            if (activeTab === `view-${id}`) onTabChange("traces");
+          }}
+        />
+      )}
     </>
   );
 };
-
 TabContextMenu.propTypes = {
-  anchorPosition: PropTypes.shape({
-    x: PropTypes.number.isRequired,
-    y: PropTypes.number.isRequired,
-  }),
-  view: PropTypes.shape({
-    id: PropTypes.string.isRequired,
-    name: PropTypes.string.isRequired,
-    visibility: PropTypes.string,
-  }),
-  projectId: PropTypes.string.isRequired,
+  anchorPosition: PropTypes.object,
+  view: PropTypes.object,
+  projectId: PropTypes.string,
+  projectName: PropTypes.string,
+  isDirty: PropTypes.bool,
+  activeTab: PropTypes.string,
   onClose: PropTypes.func.isRequired,
   onEdit: PropTypes.func,
   onRename: PropTypes.func.isRequired,
   onTabChange: PropTypes.func.isRequired,
 };
-
-export default React.memo(TabContextMenu);
+export default TabContextMenu;

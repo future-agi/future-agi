@@ -48,7 +48,7 @@ const RowIssuesGlyph = ({ rowMeta }) => {
           cursor: "help",
         }}
       >
-        <Iconify icon="solar:danger-triangle-linear" width={14} />
+        <Iconify icon="solar:danger-triangle-linear" width={13} />
       </Box>
     </CustomTooltip>
   );

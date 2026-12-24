@@ -70,8 +70,8 @@ test('SKILLS-E2E-006: a developer narrows the Agent contexts library by tag and 
     ],
   }),
 }, async ({ page, scopeActors }, testInfo) => {
-  // (3 seed + 2 sign-in + 7 UI + 1 API) stages × 60 s, plus 120 s for the scope actors' provisioning and cleanup.
-  test.setTimeout(13 * UI_READY + 120_000);
+  // (3 seed + 2 sign-in + 8 UI + 1 API) stages × 60 s, plus 120 s for the scope actors' provisioning and cleanup.
+  test.setTimeout(14 * UI_READY + 120_000);
   // A label on an agent context moves only through a release request that an assigned reviewer other than its
   // author approves (services/skills_hub/r3/release_requests.py submit_release_request, decide_release_request).
   // The leaf label route serves skills only (selectors/skills_hub.py:skills_for_request_scope) and a context publish
@@ -213,15 +213,21 @@ test('SKILLS-E2E-006: a developer narrows the Agent contexts library by tag and 
     await signInThroughPage(page, ownerAccount);
   }, { timeout: 2 * UI_READY });
 
-  await test.step('Open Skills from the sidebar, then Agent contexts, and see all three contexts', async () => {
+  // Two page loads, so two steps: each has its own first-paint budget (README "UI_READY").
+  const contextsTab = page.getByRole('navigation', { name: 'Skills navigation', exact: true })
+    .getByRole('tab', { name: 'Agent contexts', exact: true });
+  await test.step('Open Skills from the sidebar', async () => {
     // layouts/dashboard/config-navigation.jsx "Skills", in the sidebar's "Main" nav (nav-section-vertical.jsx).
     await page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: 'Skills', exact: true }).click();
+    // SkillsWorkspaceLayout.jsx: the "Agent contexts" tab in the "Skills navigation" nav.
+    await expect(contextsTab).toBeVisible({ timeout: UI_READY });
+  }, { timeout: UI_READY });
+
+  await test.step('Open Agent contexts and see all three contexts', async () => {
     // ContextAuthoringController.jsx Library: the first read is page 1, newest first, with no search, tag or label.
     const responsePromise = listResponse(query => query.get('sort') === 'updated' && query.get('order') === 'desc'
       && !query.get('search') && !query.get('tag') && !query.get('label'));
-    // SkillsWorkspaceLayout.jsx: the "Agent contexts" tab in the "Skills navigation" nav.
-    await page.getByRole('navigation', { name: 'Skills navigation', exact: true })
-      .getByRole('tab', { name: 'Agent contexts', exact: true }).click();
+    await contextsTab.click();
     const response = await responsePromise;
     // api/skills/testing.js:useSkillV11Scope names the workspace on every read: owner A's, where the contexts are.
     expect(response.request().headers()['x-workspace-id']).toBe(owner.workspaceId);

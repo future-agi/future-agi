@@ -83,8 +83,8 @@ const DraggableDropdownItem = (props) => {
           >
             <SvgColor
               sx={{
-                width: "16px",
-                height: "16px",
+                width: "14px",
+                height: "14px",
                 fontColor: "text.secondary",
               }}
               src="/assets/icons/custom/grip.svg"
@@ -262,7 +262,7 @@ function ColumnMenu({
                           <Iconify
                             icon="solar:alt-arrow-right-linear"
                             sx={{ color: "text.secondary" }}
-                            width={16}
+                            width={14}
                           />
                         }
                       >

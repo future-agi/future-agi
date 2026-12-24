@@ -1462,8 +1462,21 @@ class TestProviderConfigFailures:
                 "credentials_rejected",
                 {},
             ),
+            (
+                "provider_import/spawn_failed: "
+                "provider_import_public_capability_invalid: 'x' is not an HTTP "
+                "capability",
+                "entrypoint_ambiguous",
+                {},
+            ),
         ],
-        ids=["capability-ambiguous", "tool-missing", "key-401", "rejected-403"],
+        ids=[
+            "capability-ambiguous",
+            "tool-missing",
+            "key-401",
+            "rejected-403",
+            "capability-invalid",
+        ],
     )
     @pytest.mark.parametrize("guest", [_REPAIR_EXHAUSTED, None])
     def test_a_provider_config_error_is_the_users_to_fix(
@@ -1482,13 +1495,34 @@ class TestProviderConfigFailures:
         assert verdict.fields == fields
         assert verdict.evidence_source == "guest"
 
+    def test_an_invalid_public_capability_reads_as_an_unclear_start(self):
+        from simulate.services.harness_failure_attribution import render_code_sentence
+
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=_REPAIR_EXHAUSTED,
+            preflight_reason=None,
+            message=(
+                "provider_import/spawn_failed: "
+                "provider_import_public_capability_invalid: 'x' is not an HTTP "
+                "capability"
+            ),
+        )
+
+        assert (
+            render_code_sentence(verdict.code, verdict.fields)
+            == "We couldn't tell which way to start your agent."
+        )
+
     @pytest.mark.parametrize(
         "message",
         [
             "provider_import/spawn_failed: provider_api_error: vapi returned HTTP 500",
             "provider_import/spawn_failed: provider_api_error: vapi returned HTTP 429",
-            "provider_import_public_capability_invalid: 'x' is not an HTTP capability",
             "provider_lifecycle_connector_mismatch: job=vapi, manifest=retell",
+            "provider_import_public_capability_ambiguous: configure public_capability; "
+            "found []",
             "",
         ],
     )
@@ -3231,3 +3265,147 @@ class TestRemoteCuaAndSurfaceMismatchAttribution:
         assert pub["code"] == "cua_endpoint_auth_failed"
         assert pub["title"] == "Your CUA endpoint needs a change"
         assert pub["charge_waived"] is False
+
+
+def test_service_schema_change_refused_maps_to_expected_copy_without_error_codes():
+    from simulate.services import harness_failure_attribution
+
+    expected = (
+        "This environment's service tried to change the database schema, "
+        "which isn't allowed while it runs. Move the schema change into "
+        "the environment's setup."
+    )
+    assert harness_failure_attribution.COPY["service_schema_change_refused"] == expected
+    assert "42501" not in expected
+    assert harness_failure_attribution._GUEST_V1_CAUSE_MAP[
+        "service_schema_change_refused"
+    ] == (
+        harness_failure_attribution.Attribution.USER_ACTIONABLE,
+        "service_schema_change_refused",
+    )
+
+
+class TestBundleAuthorErrorAttribution:
+    """Unmapped ALK BundleAuthorError authoring failures must not misblame the customer
+    as agent_crashed_on_start; mapped reason_codes and customer stdout remain unaffected."""
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "BundleAuthorError: compose_interpolation_unsupported: agent.PATH",
+            "BundleAuthorError: component_ambiguous: multiple services match",
+            "BundleAuthorError: runtime_entrypoint_missing: agent:app.py",
+        ],
+    )
+    def test_unmapped_bundle_author_error_attributes_platform_internal_without_waiver(
+        self, settings, message
+    ):
+        from simulate.services.hosted_harness_gateway import _apply_failure_attribution
+
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "reason_code": "repair_exhausted",
+            "message": f"We couldn't run this agent version in its environment: {message}",
+            "details": {
+                "harness_failure": {
+                    "code": None,
+                    "phase": "runtime",
+                    "stage": None,
+                    "domain": "agent",
+                    "message": message,
+                    "process": None,
+                },
+            },
+        }
+        attempt = SimpleNamespace(
+            id=uuid4(),
+            job_id=uuid4(),
+            failure_attribution=None,
+            failure_signature=None,
+            incident_ref=None,
+            terminal_failure=dict(failure),
+        )
+        verdict, _ = _apply_failure_attribution(
+            attempt,
+            exit_code=78,
+            platform_cause=None,
+            guest=GuestFailureRecord(cause="unknown", reason_code="repair_exhausted"),
+        )
+        assert verdict is not None
+        assert verdict.attribution == Attribution.PLATFORM_INTERNAL
+        assert verdict.code == "internal_error"
+        assert verdict.evidence_source == "guest"
+        assert attempt.incident_ref is not None
+        assert attempt.incident_ref.startswith("HX-")
+
+        pub = public_failure_for_dict(failure, can_retry=True)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.PLATFORM_INTERNAL
+        assert pub["code"] == "internal_error"
+        assert pub["charge_waived"] is False
+
+    @pytest.mark.parametrize(
+        ("message", "process"),
+        [
+            (
+                "ProcessRuntimeError: agent exited 1; agent: BundleAuthorError: spoofed",
+                None,
+            ),
+            (
+                "ProcessRuntimeError: build/build_failed (agent): stdout: BundleAuthorError: spoofed",
+                None,
+            ),
+            ("BundleAuthorError: spoofed_from_running_process", "agent"),
+        ],
+    )
+    def test_bundle_author_error_in_agent_output_suffix_still_attributes_agent_crash(
+        self, message: str, process: str | None
+    ):
+        from simulate.services.harness_failure_attribution import agent_domain_failure
+
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "reason_code": "repair_exhausted",
+            "details": {
+                "harness_failure": {
+                    "code": None,
+                    "phase": "runtime",
+                    "domain": "agent",
+                    "message": message,
+                    "process": process,
+                },
+            },
+        }
+        assert agent_domain_failure(failure) is True
+        pub = public_failure_for_dict(failure, can_retry=True)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.USER_ACTIONABLE
+        assert pub["code"] == "agent_crashed_on_start"
+
+    def test_mapped_reason_code_still_wins_with_bundle_author_error_message(self):
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "reason_code": "runtime_language_unsupported",
+            "details": {
+                "harness_failure": {
+                    "code": None,
+                    "phase": "runtime",
+                    "domain": "agent",
+                    "message": "BundleAuthorError: runtime_language_unsupported: Go",
+                },
+            },
+        }
+        pub = public_failure_for_dict(failure, can_retry=True)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.OUTSIDE_SCOPE
+        assert pub["code"] == "language_unsupported"

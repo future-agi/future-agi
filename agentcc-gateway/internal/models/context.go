@@ -143,12 +143,17 @@ type RequestContext struct {
 	FallbackModel           string
 	FallbackCandidates      []string
 	FallbackRefusal         error
+	BudgetHopRefusal        *APIError // why the org budget had no room for a hop
 	FallbackUnbound         bool
 	RefusedFallbackProvider string
 
 	// logSecrets are the provider credentials this request may be served
 	// with, removed from any error text the gateway records for it.
 	logSecrets []string
+	// removedSecretFingerprints holds per-process HMAC-SHA256 digests of the
+	// adapter's own keys removed from a native non-streaming error body,
+	// guarded by mu.
+	removedSecretFingerprints [][32]byte
 
 	// TranslationDrops holds only the translator's own notes, separate from
 	// caller metadata and provider-attempt notes. Retries rebuild the combined
@@ -222,6 +227,12 @@ type RequestContext struct {
 	// tokens, so the request log reads them here. Nil otherwise.
 	WithheldUsage *Usage
 
+	// ProviderUsage holds a typed snapshot of incurred provider usage counters
+	// captured before post-stage plugins run, so billing, rate limits, logs,
+	// metrics, and traces retain incurred counters even if a policy removes the
+	// response payload. Never set on cache hits.
+	ProviderUsage *Usage
+
 	// PassThrough is the request as the guardrail checks read it where
 	// Request is not (see PassThroughRequest): the body of a request the
 	// handler sends to the provider's own API as the client sent it, or a
@@ -236,6 +247,11 @@ type RequestContext struct {
 	// sees the same revision, even if a config reload publishes a newer one
 	// meanwhile.
 	GuardrailSnapshot any `json:"-"`
+
+	// RateLimitState holds the active rate-limit reservations and concurrency
+	// lease handles for this request so ProcessResponse and RunFinalizers can
+	// settle TPM and release leases cleanly on every exit path.
+	RateLimitState any `json:"-"`
 
 	// Multimodal request/response pairs — only one pair is set per request.
 	EmbeddingRequest  *EmbeddingRequest
@@ -360,9 +376,13 @@ type RequestFlags struct {
 	// AdmissionDryRun is server-owned and never serialized as request data.
 	AdmissionDryRun *AdmissionDryRun `json:"-"`
 
-	CacheHit           bool
-	GuardrailTriggered bool
-	GuardrailMonitored bool // monitor-only matches appear in logs, never in response headers
+	// ResponsePayloadObserved marks that a response payload was present before
+	// post-stage policy hooks ran (including cache hits). It is not evidence of
+	// newly executed or billable provider work.
+	ResponsePayloadObserved bool
+	CacheHit                bool
+	GuardrailTriggered      bool
+	GuardrailMonitored      bool // monitor-only matches appear in logs, never in response headers
 	// GuardrailRefused marks a request a guardrail refused: a block, an
 	// unsupported route or stream, or a policy header it could not apply.
 	// Warn and log actions never set it. Tracing drops caller attributes from
@@ -379,7 +399,8 @@ type RequestFlags struct {
 	NoSpend bool
 	// CacheBypass is set by a handler whose wire response cannot be rebuilt
 	// from a cached entry: the cache key does not cover the option that
-	// shapes it (native /v1/completions echo and best_of). The response cache
+	// shapes it (native /v1/completions echo, best_of and a list of prompts).
+	// The response cache
 	// neither looks up nor stores such a request, so it never gets edge cache
 	// headers either.
 	CacheBypass bool
@@ -571,10 +592,13 @@ func (rc *RequestContext) Release() {
 	rc.FallbackModel = ""
 	rc.FallbackCandidates = nil
 	rc.FallbackRefusal = nil
+	rc.BudgetHopRefusal = nil
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
 	clear(rc.logSecrets)
 	rc.logSecrets = rc.logSecrets[:0]
+	clear(rc.removedSecretFingerprints)
+	rc.removedSecretFingerprints = rc.removedSecretFingerprints[:0]
 	rc.TranslationDrops = nil
 	rc.GuardrailRequest = nil
 	rc.GuardrailResponse = nil
@@ -620,11 +644,14 @@ func (rc *RequestContext) Release() {
 	rc.FallbackModel = ""
 	rc.FallbackCandidates = nil
 	rc.FallbackRefusal = nil
+	rc.BudgetHopRefusal = nil
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
 	rc.GuardrailResults = rc.GuardrailResults[:0]
 	rc.WithheldUsage = nil
+	rc.ProviderUsage = nil
 	rc.GuardrailSnapshot = nil
+	rc.RateLimitState = nil
 	rc.RequestHeaders = nil
 	rc.InternalService = nil
 	rc.CustomMetadataKeys = rc.CustomMetadataKeys[:0]

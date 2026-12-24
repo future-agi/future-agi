@@ -305,7 +305,7 @@ export default function RunReportView({
             variant="outlined"
             color="inherit"
             disabled={Boolean(disabledReason)}
-            startIcon={<Iconify icon="solar:restart-linear" width={14} />}
+            startIcon={<Iconify icon="solar:restart-linear" width={13} />}
             onClick={runAgain}
           >
             Run again

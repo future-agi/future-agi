@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -18,12 +20,14 @@ from agentcc.services.key_metadata import (
     platform_key_metadata,
 )
 from agentcc.services.platform_key import (
+    _ORG_RULE_REFUSAL_REASONS,
     PROVIDER_HINT_HEADER,
     PROVIDER_KEY_HEADER,
     build_platform_gateway_headers,
     extract_plain_provider_key,
     get_or_provision_org_platform_key,
     is_gateway_policy_refusal,
+    is_org_rule_refusal,
 )
 from agentcc.views.api_key import AgentccAPIKeyViewSet
 
@@ -261,6 +265,93 @@ def test_is_gateway_policy_refusal_never_maps_org_mismatch_to_guardrail():
         is_gateway_policy_refusal(_err(402, "billing_error", "payment_required"))
         is False
     )
+
+
+def _model_not_permitted(status_code=403, code="model_not_permitted", **error):
+    exc = RuntimeError("gateway error")
+    exc.status_code = status_code
+    # As the OpenAI SDK sets it: the ``error`` object itself.
+    exc.body = {"type": "permission_error", "code": code, **error}
+    return exc
+
+
+_ELIGIBILITY = (
+    Path(__file__).resolve().parents[3] / "agentcc-gateway/internal/routing/eligibility"
+)
+# The gateway's reasons that are not an organization's provider lock or data
+# policy. A call refused for one of these keeps its fallback.
+_OTHER_REASONS = {
+    "billing_mode_restricted",
+    "computer_use_unavailable",
+    "key_model_denied",
+    "key_provider_denied",
+    "managed_model_not_allowed",
+    "managed_not_enabled",
+    "missing_parameter",
+    "model_blocked",
+    "model_degraded",
+    "model_deprecated",
+    "model_expired",
+    "no_provider_matches",
+    "price_cap",
+    "provider_preference_unavailable",
+    "quantization",
+    "server_tool_unsupported",
+    "tool_history_incompatible",
+}
+
+
+def test_every_reason_of_the_gateway_is_an_org_rule_or_known_not_to_be():
+    """Fails, and does not skip, when the gateway's source is not there."""
+    reasons = {
+        reason
+        for source in _ELIGIBILITY.glob("*.go")
+        if not source.name.endswith("_test.go")
+        for reason in re.findall(
+            r'^\s*(?:const\s+)?Code\w+\s*=\s*"([^"]+)"',
+            source.read_text(),
+            re.MULTILINE,
+        )
+    }
+    assert reasons == _ORG_RULE_REFUSAL_REASONS | _OTHER_REASONS, (
+        "Add a new reason to _ORG_RULE_REFUSAL_REASONS if it is an organization's "
+        "provider lock or data policy, or else to _OTHER_REASONS."
+    )
+
+
+@pytest.mark.parametrize("reason", sorted(_ORG_RULE_REFUSAL_REASONS))
+def test_an_org_rule_is_a_policy_refusal(reason):
+    refused = _model_not_permitted(metadata={"reason": reason})
+    assert is_org_rule_refusal(refused) is True
+    assert is_gateway_policy_refusal(refused) is True
+
+    refused.body = {"error": refused.body}
+    assert is_org_rule_refusal(refused) is True
+
+
+@pytest.mark.parametrize(
+    "err",
+    [
+        _model_not_permitted(metadata={"reason": "key_model_denied"}),
+        _model_not_permitted(metadata={"reason": "key_provider_denied"}),
+        _model_not_permitted(metadata={"reason": ["org_provider_denied"]}),
+        _model_not_permitted(metadata="org_provider_denied"),
+        _model_not_permitted(),
+        _model_not_permitted(code="provider_lock_not_allowed"),
+        _model_not_permitted(code="org_mismatch"),
+        _model_not_permitted(code="key_scope_denied"),
+        _model_not_permitted(
+            code="permission_denied", metadata={"reason": "org_provider_denied"}
+        ),
+        _model_not_permitted(
+            status_code=502, metadata={"reason": "org_provider_denied"}
+        ),
+        RuntimeError("connection reset"),
+    ],
+)
+def test_another_failure_is_not_an_org_rule(err):
+    assert is_org_rule_refusal(err) is False
+    assert is_gateway_policy_refusal(err) is False
 
 
 def test_build_headers_and_extract_plain_key():

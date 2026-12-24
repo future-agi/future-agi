@@ -185,7 +185,7 @@ export default function ShipButton({ fix }) {
         href={shipped.pull_request_url}
         target="_blank"
         rel="noopener noreferrer"
-        endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
+        endIcon={<Iconify icon="solar:arrow-right-up-linear" width={13} />}
       >
         View pull request
       </Button>
@@ -204,7 +204,7 @@ export default function ShipButton({ fix }) {
       <Button
         size="small"
         variant="outlined"
-        startIcon={<Iconify icon="solar:download-linear" width={16} />}
+        startIcon={<Iconify icon="solar:download-linear" width={14} />}
         onClick={async () =>
           downloadText(
             patchFileName(fix.id, candidate.attempt),
@@ -272,7 +272,7 @@ export default function ShipButton({ fix }) {
               variant="contained"
               color="primary"
               disabled={shipDisabled}
-              startIcon={<Iconify icon="solar:upload-linear" width={16} />}
+              startIcon={<Iconify icon="solar:upload-linear" width={14} />}
               onClick={() => setConfirming(true)}
             >
               {winner ? shipLabel(fix) : "Ship anyway"}

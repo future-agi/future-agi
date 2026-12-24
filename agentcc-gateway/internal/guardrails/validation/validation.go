@@ -237,8 +237,8 @@ func patternText(ctx context.Context, input *guardrails.CheckInput, texts []stri
 	lines := texts
 	if input.Request != nil {
 		for i := range input.Request.Messages {
-			for _, tc := range input.Request.Messages[i].ToolCalls {
-				if args := guardrails.ArgumentsText(ctx, tc.Function.Arguments); args != "" {
+			for _, call := range input.Request.Messages[i].FunctionCalls() {
+				if args := guardrails.ArgumentsText(ctx, call.Arguments); args != "" {
 					if len(lines) == len(texts) {
 						lines = append([]string(nil), texts...)
 					}

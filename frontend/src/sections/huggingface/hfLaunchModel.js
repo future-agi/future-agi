@@ -9,7 +9,8 @@ export const hfPreviewAvailable = (prototype = isPrototypeMode()) =>
 
 /**
  * The revisions the Revision control may offer: the config answer's list in
- * a prototype build; none on the real backend (no route takes a revision).
+ * a prototype build; none on the real backend, which answers with the one
+ * commit it resolved rather than a list to choose from.
  */
 export function hfRevisionChoices(config, prototype = isPrototypeMode()) {
   if (!prototype) return [];

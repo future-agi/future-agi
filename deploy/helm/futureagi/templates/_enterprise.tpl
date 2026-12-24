@@ -188,7 +188,11 @@ frontend. A component's extraEnv wins over all of it. */}}
 {{- $kind := .kind -}}
 {{- $out := dict -}}
 {{- $proxy := $v.global.proxy | default dict -}}
-{{- if or $proxy.httpProxy $proxy.httpsProxy -}}
+{{- if and $proxy.existingSecret (ne $kind "frontend") -}}
+{{- $noProxy := include "futureagi.noProxy" $root -}}
+{{- $_ := set $out "NO_PROXY" $noProxy -}}
+{{- $_ := set $out "no_proxy" $noProxy -}}
+{{- else if and (not $proxy.existingSecret) (or $proxy.httpProxy $proxy.httpsProxy) -}}
 {{- $noProxy := include "futureagi.noProxy" $root -}}
 {{- with $proxy.httpProxy }}{{ $_ := set $out "HTTP_PROXY" . }}{{ $_ := set $out "http_proxy" . }}{{ end -}}
 {{- with $proxy.httpsProxy }}{{ $_ := set $out "HTTPS_PROXY" . }}{{ $_ := set $out "https_proxy" . }}{{ end -}}
@@ -217,6 +221,28 @@ frontend. A component's extraEnv wins over all of it. */}}
 {{- end -}}
 {{- end -}}
 {{- toYaml $out -}}
+{{- end -}}
+
+{{/* Secret-backed platform environment entries (currently authenticated proxy
+URLs from global.proxy.existingSecret). Rendered on outbound workloads only. */}}
+{{- define "futureagi.env.platformSecrets" -}}
+{{- $root := .root -}}
+{{- $kind := .kind -}}
+{{- $proxy := $root.Values.global.proxy | default dict -}}
+{{- if and $proxy.existingSecret (ne $kind "frontend") -}}
+{{- range $pair := list
+      (list "HTTP_PROXY" "httpProxy")
+      (list "http_proxy" "httpProxy")
+      (list "HTTPS_PROXY" "httpsProxy")
+      (list "https_proxy" "httpsProxy") }}
+- name: {{ index $pair 0 }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ $proxy.existingSecret | quote }}
+      key: {{ index $pair 1 }}
+      optional: true
+{{- end }}
+{{- end -}}
 {{- end -}}
 
 {{/* ---------------------------------------------------------------------

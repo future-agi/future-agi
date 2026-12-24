@@ -34,8 +34,12 @@ from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.clickhouse.v2.query_builders.dashboard import (
     DashboardQueryBuilderV2,
 )
+from tracer.services.clickhouse.value_recording_gate import decide_url_values
 from tracer.services.exact_aggregation_cache import exact_payload_is_complete
-from tracer.services.simulation_recordings import TraceEvidenceUnavailable
+from tracer.services.simulation_recordings import (
+    TraceEvidenceLaneDeclined,
+    TraceEvidenceUnavailable,
+)
 
 PROJECT_ID = "00000000-0000-4000-8000-000000000001"
 ORG_ID = "00000000-0000-4000-8000-000000000010"
@@ -402,7 +406,12 @@ def test_exact_attribute_detail_withholds_resource_only_marked_trace(monkeypatch
 
 
 @pytest.mark.unit
-def test_exact_attribute_detail_fails_closed_on_evidence_read_error(monkeypatch):
+def test_exact_attribute_detail_evidence_read_error_drops_urls_and_degrades(
+    monkeypatch,
+):
+    # An evidence read that fails (timeout, byte cap, ClickHouse error) drops
+    # the URL values and marks the detail degraded, so the worker does not
+    # publish it as a complete snapshot and the refresh is retried.
     _stub_recording_visibility(monkeypatch)
     store = _standard_store(fail_evidence=True)
     rows = [
@@ -435,10 +444,159 @@ def test_exact_attribute_detail_fails_closed_on_evidence_read_error(monkeypatch)
 
     assert [item["value"] for item in payload["top_values"]] == ["safe-plain"]
     assert "://" not in json.dumps(payload["top_values"])
+    assert payload["count"] == 4
+    assert payload["unique_values"] == 2
     assert payload["query_complete"] is False
     assert payload["query_status"] == "degraded"
     assert payload["query_error_code"] == "query_failed"
     assert exact_payload_is_complete(payload) is False
+
+
+@pytest.mark.unit
+def test_exact_attribute_detail_read_only_lane_drops_urls_and_stays_complete(
+    monkeypatch,
+):
+    # A server-enforced read-only lane refuses every evidence read. That is a
+    # standing setting, not a transient error: the URL value is dropped and
+    # the detail stays publishable.
+    from tracer.services.clickhouse.v2 import query_service
+
+    def never_read(*_args, **_kwargs):
+        raise AssertionError("a read-only lane must not send evidence reads")
+
+    monkeypatch.setattr(
+        query_service,
+        "get_v2_query_client",
+        lambda: SimpleNamespace(server_enforced_readonly=True, execute_read=never_read),
+    )
+    _stub_recording_visibility(monkeypatch)
+    rows = [
+        _detail_row(
+            attribute_type="string",
+            value_json=json.dumps(RECORDING_URL_KEPT),
+            value_count=2,
+            type_count=4,
+            unique_values=2,
+            span_count=4,
+        ),
+        _detail_row(
+            attribute_type="string",
+            value_json=json.dumps("safe-plain"),
+            value_count=2,
+            type_count=4,
+            unique_values=2,
+            span_count=4,
+        ),
+    ]
+    executor = SimpleNamespace(execute=lambda *_a, **_kw: SimpleNamespace(data=rows))
+
+    payload = read_exact_attribute_detail(
+        project_id=PROJECT_ID,
+        attribute_key="recording_url",
+        executor=executor,
+        organization=SimpleNamespace(id=ORG_ID),
+    )
+
+    assert [item["value"] for item in payload["top_values"]] == ["safe-plain"]
+    assert payload["query_complete"] is True
+    assert payload["query_status"] == "complete"
+    assert "query_error_code" not in payload
+    assert exact_payload_is_complete(payload) is True
+
+
+@pytest.mark.unit
+def test_decide_url_values_flags_errored_only_for_failed_lookups():
+    def failing_execute(*_args, **_kwargs):
+        raise RuntimeError("clickhouse timeout")
+
+    failed = decide_url_values(
+        [RECORDING_URL_KEPT],
+        project_ids=[PROJECT_ID],
+        value_sql="attrs_string[%(sv_key)s]",
+        held_sql="mapContains(attrs_string, %(sv_key)s)",
+        attribute_key="recording_url",
+        trace_execute=failing_execute,
+    )
+    assert failed.served == frozenset()
+    assert failed.omitted == frozenset({RECORDING_URL_KEPT})
+    assert failed.errored is True
+
+    def declined_execute(*_args, **_kwargs):
+        raise TraceEvidenceLaneDeclined("read-only lane")
+
+    declined = decide_url_values(
+        [RECORDING_URL_KEPT],
+        project_ids=[PROJECT_ID],
+        value_sql="attrs_string[%(sv_key)s]",
+        held_sql="mapContains(attrs_string, %(sv_key)s)",
+        attribute_key="recording_url",
+        trace_execute=declined_execute,
+    )
+    assert declined.omitted == frozenset({RECORDING_URL_KEPT})
+    assert declined.errored is False
+
+    no_source = decide_url_values(
+        ["https://docs.example.test/no-source"],
+        project_ids=[PROJECT_ID],
+        value_sql="attrs_string[%(sv_key)s]",
+        held_sql="mapContains(attrs_string, %(sv_key)s)",
+        attribute_key="recording_url",
+        trace_execute=_standard_store(),
+    )
+    assert no_source.omitted == frozenset({"https://docs.example.test/no-source"})
+    assert no_source.errored is False
+
+
+@pytest.mark.unit
+def test_exact_attribute_detail_drops_url_without_source_trace(monkeypatch):
+    # A URL value whose source trace is not found (outside the lookup) is
+    # dropped; the snapshot stays publishable.
+    _stub_recording_visibility(monkeypatch)
+    store = _standard_store()
+    orphan_url = "https://docs.example.test/no-source"
+    rows = [
+        _detail_row(
+            attribute_type="string",
+            value_json=json.dumps(orphan_url),
+            value_count=3,
+            type_count=5,
+            unique_values=3,
+            span_count=5,
+        ),
+        _detail_row(
+            attribute_type="string",
+            value_json=json.dumps(RECORDING_URL_KEPT),
+            value_count=1,
+            type_count=5,
+            unique_values=3,
+            span_count=5,
+        ),
+        _detail_row(
+            attribute_type="string",
+            value_json=json.dumps("safe-plain"),
+            value_count=1,
+            type_count=5,
+            unique_values=3,
+            span_count=5,
+        ),
+    ]
+    executor = SimpleNamespace(execute=lambda *_a, **_kw: SimpleNamespace(data=rows))
+
+    payload = read_exact_attribute_detail(
+        project_id=PROJECT_ID,
+        attribute_key="recording_url",
+        executor=executor,
+        organization=SimpleNamespace(id=ORG_ID),
+        trace_execute=store,
+    )
+
+    assert [item["value"] for item in payload["top_values"]] == [
+        RECORDING_URL_KEPT,
+        "safe-plain",
+    ]
+    assert orphan_url not in json.dumps(payload)
+    assert payload["query_complete"] is True
+    assert exact_payload_is_complete(payload) is True
 
 
 @pytest.mark.unit
@@ -462,7 +620,7 @@ def test_attribute_detail_worker_passes_organization_to_reader(monkeypatch):
 
     monkeypatch.setattr(Workspace.objects, "select_related", lambda *_a, **_kw: ws_qs)
     monkeypatch.setattr(
-        workspace_scope, "project_queryset_for_request", lambda _req: proj_qs
+        workspace_scope, "project_queryset_for_stored_workspace", lambda _ws: proj_qs
     )
     monkeypatch.setattr(
         "tracer.services.clickhouse.exact_attribute_detail.read_exact_attribute_detail",
@@ -525,7 +683,7 @@ def test_system_filter_values_gate_urls_across_metrics(monkeypatch, metric_name)
 
 
 @pytest.mark.unit
-def test_system_filter_values_fail_closed_on_evidence_error(monkeypatch):
+def test_system_filter_values_drop_unverified_urls_on_evidence_error(monkeypatch):
     _stub_recording_visibility(monkeypatch)
     store = _standard_store(fail_evidence=True)
     analytics = SimpleNamespace(
@@ -545,10 +703,96 @@ def test_system_filter_values_fail_closed_on_evidence_error(monkeypatch):
         trace_execute=store,
     )
 
-    assert read.query_complete is False
-    assert read.query_error_code == "recording_gate_unavailable"
+    assert read.query_complete is True
+    assert read.query_error_code is None
     assert read.values == ("plain-value",)
     assert all("://" not in value for value in read.values)
+
+
+SAVED_ONLY_TAG_URL = "https://github.com/acme/app/issues/42"
+
+
+@pytest.mark.unit
+def test_tag_filter_values_drop_saved_only_url_tag_and_keep_page(monkeypatch):
+    # FI_SAVED_TAGS_ENABLED on: the picker lists a URL tag saved in the UI that
+    # no span carries. It has no span source, so it is dropped, and every other
+    # tag (including a verified URL tag) is still served.
+    from tracer.services.clickhouse import filter_value_reads
+
+    monkeypatch.setattr(filter_value_reads, "saved_tags_joinable", lambda: True)
+    _stub_recording_visibility(monkeypatch)
+    store = _standard_store()
+    analytics = SimpleNamespace(
+        execute_ch_query=lambda *_a, **_kw: SimpleNamespace(
+            data=[
+                {"val": "prod"},
+                {"val": SAVED_ONLY_TAG_URL},
+                {"val": RECORDING_URL_KEPT},
+            ]
+        )
+    )
+
+    read = read_span_system_filter_values(
+        analytics,
+        project_ids=[PROJECT_ID],
+        metric_name="tag",
+        organization=SimpleNamespace(id=ORG_ID),
+        trace_execute=store,
+    )
+
+    assert read.query_complete is True
+    assert read.query_error_code is None
+    assert read.values == ("prod", RECORDING_URL_KEPT)
+
+    now = datetime(2026, 4, 2, tzinfo=UTC)
+    page = read_span_system_filter_value_cursor_page(
+        analytics,
+        project_ids=[PROJECT_ID],
+        metric_name="tag",
+        page_size=2,
+        window_start=now - timedelta(days=7),
+        window_end=now,
+        organization=SimpleNamespace(id=ORG_ID),
+        trace_execute=store,
+    )
+
+    assert page.complete is True
+    assert page.values == ("prod", RECORDING_URL_KEPT)
+    assert page.metadata()["query_complete"] is True
+
+
+@pytest.mark.unit
+def test_system_filter_values_read_only_lane_keeps_picker(monkeypatch):
+    # A server-enforced read-only ClickHouse lane refuses every evidence read
+    # (``TraceEvidenceUnavailable`` from ``evidence_execute``). URL values are
+    # dropped; the picker still answers instead of a 503.
+    from tracer.services.clickhouse.v2 import query_service
+
+    def never_read(*_args, **_kwargs):
+        raise AssertionError("a read-only lane must not send evidence reads")
+
+    monkeypatch.setattr(
+        query_service,
+        "get_v2_query_client",
+        lambda: SimpleNamespace(server_enforced_readonly=True, execute_read=never_read),
+    )
+    _stub_recording_visibility(monkeypatch)
+    analytics = SimpleNamespace(
+        execute_ch_query=lambda *_a, **_kw: SimpleNamespace(
+            data=[{"val": "plain-value"}, {"val": RECORDING_URL_KEPT}]
+        )
+    )
+
+    read = read_span_system_filter_values(
+        analytics,
+        project_ids=[PROJECT_ID],
+        metric_name="name",
+        organization=SimpleNamespace(id=ORG_ID),
+    )
+
+    assert read.query_complete is True
+    assert read.query_error_code is None
+    assert read.values == ("plain-value",)
 
 
 @pytest.mark.unit
@@ -597,13 +841,16 @@ def test_system_filter_value_cursor_page_gates_urls_and_keeps_cursor_clean(
         organization=SimpleNamespace(id=ORG_ID),
         trace_execute=failing_store,
     )
-    assert failed_page.complete is False
-    assert failed_page.values == ()
-    assert failed_page.metadata()["query_complete"] is False
+    assert failed_page.complete is True
+    assert "alpha" in failed_page.values
+    assert all("://" not in value for value in failed_page.values)
+    assert failed_page.metadata()["query_complete"] is True
 
 
 @pytest.mark.unit
-def test_end_user_filter_value_cursor_page_gates_urls_and_fails_closed(monkeypatch):
+def test_end_user_filter_value_cursor_page_gates_urls_and_drops_unverified(
+    monkeypatch,
+):
     _stub_recording_visibility(monkeypatch)
     store = _standard_store(
         extra_sources={
@@ -675,12 +922,12 @@ def test_end_user_filter_value_cursor_page_gates_urls_and_fails_closed(monkeypat
             extra_sources=store.value_sources, fail_evidence=True
         ),
     )
-    assert failed_page.complete is False
-    assert failed_page.values == ()
+    assert failed_page.complete is True
+    assert failed_page.values == ("alice", "zoe")
 
 
 @pytest.mark.unit
-def test_session_message_filter_values_gate_urls_and_fail_closed(monkeypatch):
+def test_session_message_filter_values_gate_urls_and_drop_unverified(monkeypatch):
     _stub_recording_visibility(monkeypatch)
     store = _standard_store()
     analytics = SimpleNamespace(
@@ -714,8 +961,8 @@ def test_session_message_filter_values_gate_urls_and_fail_closed(monkeypatch):
         organization=SimpleNamespace(id=ORG_ID),
         trace_execute=_standard_store(fail_evidence=True),
     )
-    assert failed.query_complete is False
-    assert failed.query_error_code == "recording_gate_unavailable"
+    assert failed.query_complete is True
+    assert failed.query_error_code is None
     assert failed.values == ("hello",)
 
 
@@ -1014,7 +1261,7 @@ def test_dashboard_eval_metric_breakdown_gates_custom_attr_urls_with_widening(
 
 
 @pytest.mark.unit
-def test_dashboard_multi_breakdown_gates_custom_attribute_segments_and_fails_closed(
+def test_dashboard_multi_breakdown_gates_custom_attribute_segments_and_drops_ambiguous(
     monkeypatch,
 ):
     _stub_recording_visibility(monkeypatch)
@@ -1068,13 +1315,19 @@ def test_dashboard_multi_breakdown_gates_custom_attribute_segments_and_fails_clo
     ]
     assert formatted["metrics"][0]["query_complete"] is True
 
-    # Ambiguous " / " separator alongside a URL fails closed.
+    # An ambiguous " / " separator alongside a URL drops only that row; the
+    # other rows still render and the metric stays complete.
     ambiguous_rows = [
         {
             "time_bucket": bucket,
             "breakdown_value": f"gpt-4o / extra / {RECORDING_URL_KEPT}",
             "value": 1,
-        }
+        },
+        {
+            "time_bucket": bucket,
+            "breakdown_value": "gpt-4o / plain-bucket",
+            "value": 2,
+        },
     ]
     ambiguous = builder.format_results(
         [(metric_info, ambiguous_rows)],
@@ -1082,8 +1335,121 @@ def test_dashboard_multi_breakdown_gates_custom_attribute_segments_and_fails_clo
         trace_execute=store,
     )
     assert "://" not in json.dumps(ambiguous["metrics"][0]["series"])
-    assert ambiguous["metrics"][0]["query_complete"] is False
-    assert ambiguous["metrics"][0]["query_status"] == "degraded"
+    assert [s["name"] for s in ambiguous["metrics"][0]["series"]] == [
+        "gpt-4o / plain-bucket"
+    ]
+    assert ambiguous["metrics"][0]["query_complete"] is True
+    assert ambiguous["metrics"][0]["query_status"] == "complete"
+
+
+@pytest.mark.unit
+def test_dashboard_annotation_label_breakdown_with_url_text_still_renders(
+    monkeypatch,
+):
+    # A text-annotation metric grouped by its own label: one annotation text
+    # holds a link. Annotation slots have no span source, so that row is
+    # dropped; the metric keeps its completeness instead of a 400.
+    _stub_recording_visibility(monkeypatch)
+    store = _standard_store()
+    metric = {
+        "id": "m_ann",
+        "name": "trace_count",
+        "type": "system_metric",
+        "aggregation": "count",
+    }
+    builder = DashboardQueryBuilderV2(
+        _dashboard_config(
+            metric=metric,
+            breakdowns=[{"type": "annotation", "name": "reviewer_note"}],
+        )
+    )
+    bucket = datetime(2026, 4, 1, tzinfo=UTC)
+    metric_info = {
+        "id": "m_ann",
+        "name": "reviewer_note",
+        "type": "annotation_metric",
+        "aggregation": "count",
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+    }
+    url_text = "hallucinated source https://docs.example.test/x"
+    plain_row = {"time_bucket": bucket, "breakdown_value": "looks right", "value": 4}
+    rows = [
+        {"time_bucket": bucket, "breakdown_value": url_text, "value": 1},
+        plain_row,
+    ]
+
+    [(gated_info, gated_rows)] = builder.gate_breakdown_results(
+        [(metric_info, rows)],
+        organization=SimpleNamespace(id=ORG_ID),
+        trace_execute=store,
+    )
+
+    assert gated_rows == [plain_row]
+    assert gated_info["query_complete"] is True
+    assert gated_info["query_status"] == "complete"
+    assert "query_error_code" not in gated_info
+    assert not [params for _sql, params in store.calls if "sv_values" in params]
+
+
+@pytest.mark.unit
+def test_dashboard_breakdown_read_only_lane_drops_url_rows_only(monkeypatch):
+    # A server-enforced read-only ClickHouse lane refuses every evidence read.
+    # The URL-labelled row is dropped; the metric stays complete (no 400),
+    # even in the snapshot worker: the refusal is a standing lane setting.
+    from tracer.services.clickhouse.v2 import query_service
+
+    def never_read(*_args, **_kwargs):
+        raise AssertionError("a read-only lane must not send evidence reads")
+
+    monkeypatch.setattr(
+        query_service,
+        "get_v2_query_client",
+        lambda: SimpleNamespace(server_enforced_readonly=True, execute_read=never_read),
+    )
+    _stub_recording_visibility(monkeypatch)
+    metric = {
+        "id": "m_spans",
+        "name": "trace_count",
+        "type": "system_metric",
+        "aggregation": "count",
+    }
+    builder = DashboardQueryBuilderV2(
+        _dashboard_config(
+            metric=metric,
+            breakdowns=[
+                {
+                    "type": "custom_attribute",
+                    "name": "recording_url",
+                    "attribute_type": "string",
+                }
+            ],
+        )
+    )
+    bucket = datetime(2026, 4, 1, tzinfo=UTC)
+    metric_info = {
+        **builder.metric_info(metric),
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+    }
+    plain_row = {"time_bucket": bucket, "breakdown_value": "plain-bucket", "value": 2}
+    rows = [
+        {"time_bucket": bucket, "breakdown_value": RECORDING_URL_KEPT, "value": 3},
+        plain_row,
+    ]
+
+    [(gated_info, gated_rows)] = builder.gate_breakdown_results(
+        [(metric_info, rows)],
+        organization=SimpleNamespace(id=ORG_ID),
+        degrade_on_lookup_error=True,
+    )
+
+    assert gated_rows == [plain_row]
+    assert gated_info["query_complete"] is True
+    assert gated_info["query_status"] == "complete"
+    assert "query_error_code" not in gated_info
 
 
 @pytest.mark.unit
@@ -1104,7 +1470,7 @@ def test_dashboard_multi_breakdown_gates_custom_attribute_segments_and_fails_clo
         },
     ],
 )
-def test_dashboard_breakdown_evidence_failure_marks_incomplete(monkeypatch, metric):
+def test_dashboard_breakdown_evidence_failure_drops_url_rows_only(monkeypatch, metric):
     _stub_recording_visibility(monkeypatch)
     store = _standard_store(fail_evidence=True)
     builder = DashboardQueryBuilderV2(
@@ -1133,10 +1499,71 @@ def test_dashboard_breakdown_evidence_failure_marks_incomplete(monkeypatch, metr
     result_metric = formatted["metrics"][0]
     assert [s["name"] for s in result_metric["series"]] == ["plain-bucket"]
     assert "://" not in json.dumps(result_metric["series"])
-    assert result_metric["query_complete"] is False
-    assert result_metric["query_status"] == "degraded"
-    assert result_metric["query_error_code"] == "query_failed"
-    assert exact_payload_is_complete(result_metric) is False
+    assert result_metric["query_complete"] is True
+    assert result_metric["query_status"] == "complete"
+    assert result_metric.get("query_error_code") is None
+
+    # The snapshot worker marks the metric degraded on the same failure, so
+    # the exact snapshot is not published and the refresh is retried.
+    [(worker_info, worker_rows)] = builder.gate_breakdown_results(
+        [(metric_info, rows)],
+        organization=SimpleNamespace(id=ORG_ID),
+        trace_execute=_standard_store(fail_evidence=True),
+        degrade_on_lookup_error=True,
+    )
+    assert [row["breakdown_value"] for row in worker_rows] == ["plain-bucket"]
+    assert worker_info["query_complete"] is False
+    assert worker_info["query_status"] == "degraded"
+    assert worker_info["query_error_code"] == "query_failed"
+    assert metric_info["query_complete"] is True
+
+
+@pytest.mark.unit
+def test_dashboard_breakdown_no_source_trace_stays_complete_in_worker(monkeypatch):
+    # A URL label with no source trace is dropped, and the metric stays
+    # complete even when the snapshot worker degrades on lookup errors.
+    _stub_recording_visibility(monkeypatch)
+    store = _standard_store()
+    metric = {
+        "id": "m_spans",
+        "name": "trace_count",
+        "type": "system_metric",
+        "aggregation": "count",
+    }
+    builder = DashboardQueryBuilderV2(
+        _dashboard_config(
+            metric=metric,
+            breakdowns=[{"type": "custom_attribute", "name": "recording_url"}],
+        )
+    )
+    bucket = datetime(2026, 4, 1, tzinfo=UTC)
+    metric_info = {
+        **builder.metric_info(metric),
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+    }
+    plain_row = {"time_bucket": bucket, "breakdown_value": "plain-bucket", "value": 1}
+    rows = [
+        {
+            "time_bucket": bucket,
+            "breakdown_value": "https://docs.example.test/no-source",
+            "value": 3,
+        },
+        plain_row,
+    ]
+
+    [(gated_info, gated_rows)] = builder.gate_breakdown_results(
+        [(metric_info, rows)],
+        organization=SimpleNamespace(id=ORG_ID),
+        trace_execute=store,
+        degrade_on_lookup_error=True,
+    )
+
+    assert gated_rows == [plain_row]
+    assert gated_info["query_complete"] is True
+    assert gated_info["query_status"] == "complete"
+    assert "query_error_code" not in gated_info
 
 
 @pytest.mark.unit
@@ -1241,13 +1668,15 @@ def test_dashboard_widget_execute_gates_breakdowns_before_completeness(monkeypat
         source_calls = [p for _sql, p in store.calls if "sv_values" in p]
         assert len(source_calls) == 1
 
-        # Evidence failure raises DashboardExactReadError (never published).
+        # In the snapshot worker an evidence failure fails the refresh instead
+        # of publishing a snapshot with the unverified URL rows missing, so
+        # the failed-state retry applies.
         monkeypatch.setattr(
             simulation_recordings,
             "evidence_execute",
             _standard_store(fail_evidence=True),
         )
-        with pytest.raises(DashboardExactReadError) as exc_info:
+        with pytest.raises(DashboardExactReadError) as failed:
             DashboardWidgetViewSet()._execute_ch_query_config(
                 query_config,
                 workspace,
@@ -1257,4 +1686,4 @@ def test_dashboard_widget_execute_gates_breakdowns_before_completeness(monkeypat
                     "query_config": query_config,
                 },
             )
-        assert exc_info.value.error_code == "query_failed"
+        assert failed.value.error_code == "query_failed"

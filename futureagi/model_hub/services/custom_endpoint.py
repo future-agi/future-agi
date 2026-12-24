@@ -27,7 +27,7 @@ class CustomEndpointError(ValueError):
 
 
 def post_custom_endpoint(
-    *, url: str, headers: dict, payload: dict
+    *, url: str, headers: dict, payload: dict, timeout: float | None = None
 ) -> requests.Response:
     """POST once, to a validated IP, with bounded response size and deadlines.
 
@@ -95,13 +95,20 @@ def post_custom_endpoint(
         path = parsed.path or "/"
         if parsed.query:
             path += "?" + parsed.query
-        timeout = urllib3.Timeout(
-            connect=5, read=REQUEST_TIMEOUT_SECONDS, total=REQUEST_TIMEOUT_SECONDS
+        effective_timeout = (
+            float(REQUEST_TIMEOUT_SECONDS)
+            if timeout is None
+            else max(0.1, min(float(timeout), float(REQUEST_TIMEOUT_SECONDS)))
+        )
+        req_timeout = urllib3.Timeout(
+            connect=min(5.0, effective_timeout),
+            read=effective_timeout,
+            total=effective_timeout,
         )
         pool = _open_pinned_pool(
-            parsed.scheme, pinned_ip, parsed.hostname, port, timeout
+            parsed.scheme, pinned_ip, parsed.hostname, port, req_timeout
         )
-        deadline = time.monotonic() + REQUEST_TIMEOUT_SECONDS
+        deadline = time.monotonic() + effective_timeout
         response = pool.request(
             "POST",
             path,

@@ -243,8 +243,14 @@ def test_worker_ignores_the_version_key(monkeypatch, namespace, reader, module):
     # The worker writes the statistic into the payload it caches: the marker
     # that tells readers this snapshot holds the latency mean.
     # (``_load_exact_payload`` is what refresh_exact_aggregation_snapshot
-    # publishes.)
-    assert payload == {"ok": True, "metric_statistic": "mean"}
+    # publishes.) The exact system graph also says its window bounds were read
+    # at microsecond precision.
+    expected = {"ok": True, "metric_statistic": "mean"}
+    if namespace == "observe-system-graph":
+        expected[graph_dispatch.EXACT_WINDOW_BOUNDS_FIELD] = (
+            graph_dispatch.EXACT_WINDOW_BOUNDS_MICROSECOND
+        )
+    assert payload == expected
     (call,) = received
     assert "payload_version" not in call
     assert call["metric_id"] == "latency"
@@ -277,7 +283,12 @@ _STALE_MARKERS = [
 
 
 def _cached_payload(metric_id, **extra):
+    # A current worker also marks microsecond window bounds; the statistic
+    # guard is what these tests exercise.
     return {
+        graph_dispatch.EXACT_WINDOW_BOUNDS_FIELD: (
+            graph_dispatch.EXACT_WINDOW_BOUNDS_MICROSECOND
+        ),
         "metric_name": metric_id,
         "data": [
             {
@@ -498,7 +509,16 @@ def test_eval_chart_series_list_snapshot_is_served_without_a_refresh(
     # The eval chart worker caches a list of series. It must pass the read
     # guards and be served from the cache, not counted as a miss.
     series = [
-        _cached_payload("quality", name=choice, id="quality")
+        _cached_payload(
+            "quality",
+            name=choice,
+            id="quality",
+            **{
+                graph_dispatch.EVAL_CHOICE_DENOMINATOR_FIELD: (
+                    graph_dispatch.EVAL_CHOICE_DENOMINATOR_COMPLETED
+                )
+            },
+        )
         for choice in ("good", "bad")
     ]
     seeded = _seed_before_first_read(monkeypatch, graph_dispatch, series)

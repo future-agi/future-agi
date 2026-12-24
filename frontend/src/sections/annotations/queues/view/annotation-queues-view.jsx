@@ -111,6 +111,7 @@ export default function AnnotationQueuesView() {
       name: `Copy of ${queue.name}`,
       status: "draft",
       _isDuplicate: true,
+      _sourceQueueId: queue.id,
     });
     setDrawerOpen(true);
   }, []);
@@ -209,7 +210,7 @@ export default function AnnotationQueuesView() {
           variant="outlined"
           size="small"
           sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
-          startIcon={<SvgColor width={16} src="/assets/icons/agent/docs.svg" />}
+          startIcon={<SvgColor width={14} src="/assets/icons/agent/docs.svg" />}
           onClick={() => {
             window.open(
               "https://docs.futureagi.com/docs/sdk/annotation-queues/",

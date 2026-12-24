@@ -45,8 +45,7 @@ def _no_client_kwargs(*_args, **_kwargs):
 def _quiet_accounting(evaluator):
     with (
         patch.object(evaluator, "_validate_judge_choice"),
-        patch.object(evaluator, "_update_token_usage"),
-        patch.object(evaluator, "_update_cost"),
+        patch.object(evaluator, "_record_call"),
         patch.object(evaluator, "_requires_managed_transport", return_value=False),
     ):
         yield

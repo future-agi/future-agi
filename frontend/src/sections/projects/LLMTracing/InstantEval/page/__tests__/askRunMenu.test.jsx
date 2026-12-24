@@ -149,12 +149,18 @@ describe("the run's menu outside the Insights hub", () => {
 });
 
 describe("Edit as a new question", () => {
-  it("hands the run's questions and unit to the composer", async () => {
+  it("hands the run's questions, unit and scope to the composer", async () => {
     const onEditAsNew = vi.fn();
     renderRun(runOf(), { onEditAsNew });
     openMenu();
     fireEvent.click(item("Edit as a new question"));
-    expect(onEditAsNew).toHaveBeenCalledExactlyOnceWith([QUESTION], "sessions");
+    // The third is the run's scope as a hand-off, so the composer keeps its
+    // date and filters.
+    expect(onEditAsNew).toHaveBeenCalledExactlyOnceWith(
+      [QUESTION],
+      "sessions",
+      expect.objectContaining({ unit: "sessions", window: runOf().window }),
+    );
     await waitFor(() => expect(http.get).toHaveBeenCalled());
   });
 });
@@ -248,7 +254,10 @@ describe("Delete", () => {
       onDeleted: vi.fn(),
     });
     openMenu();
-    expect(item("Delete")).toHaveAttribute("aria-disabled", "true");
+    // The item says why, under its name.
+    const off = item(/^Delete/);
+    expect(off).toHaveAttribute("aria-disabled", "true");
+    expect(off).toHaveTextContent("Pause or stop the run first");
     await waitFor(() => expect(http.get).toHaveBeenCalled());
   });
 

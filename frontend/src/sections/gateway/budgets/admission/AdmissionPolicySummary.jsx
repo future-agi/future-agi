@@ -12,6 +12,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
+import { InfoHint } from "../../components/frame";
 import EmptyState from "src/components/empty-state";
 import EventTime from "../../components/EventTime";
 import StackedRowCards from "../../components/StackedRowCards";
@@ -336,22 +337,22 @@ export default function AdmissionPolicySummary({
       {caps.length > 0 && (
         <Typography variant="body2" color="text.secondary">
           Daily agent and key caps count synchronous model spend, including
-          BYOK, from when they were first turned on. Days start at 00:00 UTC,
-          and earlier spend is not imported. Once a cap is used up, requests in
-          its scope are refused until the next day. Agent caps use the
-          key-to-agent links saved on the server, not an agent name the caller
-          sends. Key references are identifiers, never API key secrets.
+          BYOK; once a cap is used up, its requests are refused until 00:00 UTC.
+          <InfoHint
+            label="About daily caps"
+            title="Counting starts when caps were first turned on; earlier spend is not imported. Agent caps use the key-to-agent links saved on the server, not an agent name the caller sends. Key references are identifiers, never API key secrets."
+          />
         </Typography>
       )}
       {view.runCeiling !== null && (
         <Typography variant="body2" color="text.secondary">
-          Daily run cap: not enforced in this release. The per-run ceiling is a
-          different control: once a run reaches it, the run&apos;s further
-          requests are refused, and it does not reset each day. Existing runs
-          keep their stored limit; lowering a ceiling can limit them further.
-          Removing or raising a ceiling does not refund spend or release
-          existing run limits. Other limits, including routing rollout ceilings,
-          still apply.
+          Daily run cap: not enforced in this release. The per-run ceiling never
+          resets: once a run reaches it, the run&apos;s further requests are
+          refused.
+          <InfoHint
+            label="About the per-run ceiling"
+            title="Existing runs keep their stored limit; lowering a ceiling can limit them further. Removing or raising a ceiling doesn't refund spend or release existing run limits. Other limits, including routing rollout ceilings, still apply."
+          />
         </Typography>
       )}
       {/* One notice for the whole policy: the binding problem when there is

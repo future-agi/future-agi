@@ -1,0 +1,17 @@
+case_key: mindgenius_node
+name: MindGeniusAI Node agent (missing provider keys refusal)
+tiers:
+- full
+source:
+  kind: github
+  repository: xianjianlf2/MindGeniusAI
+  commit_sha: 3ab36f84fe2c86cae27a78d6d79091ebdd5ffa98
+agent:
+  connector: auto
+  credentials:
+  - openai-agentcc
+  env_preset: agentcc-openai
+authorization: futureagi
+expect:
+  outcome: refused
+  code: agent_preflight_failed

@@ -18,6 +18,7 @@ export function useFallbackRemoval(applyLabel = "Save & apply") {
       title={`Remove ${thing}?`}
       message={`"${pending?.name}" is removed when you click ${applyLabel}.`}
       confirmLabel={`Remove ${thing}`}
+      confirmColor="error"
       showClose
       onClose={() => setOpen(false)}
       onExited={() => setPending(null)}

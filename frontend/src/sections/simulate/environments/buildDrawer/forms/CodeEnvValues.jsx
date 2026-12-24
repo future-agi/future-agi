@@ -213,7 +213,7 @@ export default function CodeEnvValues({
           variant="outlined"
           size="small"
           onClick={() => setPasting((open) => !open)}
-          startIcon={<Iconify icon="solar:clipboard-text-linear" width={12} />}
+          startIcon={<Iconify icon="solar:clipboard-text-linear" width={11} />}
           sx={shortcutSx}
         >
           {ENV_ACTION_LABELS.paste}
@@ -222,7 +222,7 @@ export default function CodeEnvValues({
           variant="outlined"
           size="small"
           onClick={() => envFileRef.current?.click()}
-          startIcon={<Iconify icon="solar:upload-linear" width={12} />}
+          startIcon={<Iconify icon="solar:upload-linear" width={11} />}
           sx={shortcutSx}
         >
           {ENV_ACTION_LABELS.upload}
@@ -463,7 +463,7 @@ export default function CodeEnvValues({
                     {rowError && (
                       <Iconify
                         icon="solar:danger-circle-linear"
-                        width={16}
+                        width={14}
                         aria-label={rowRejected ? "Rejected" : "Missing"}
                         sx={{
                           color: "status.danger.fg",
@@ -479,7 +479,7 @@ export default function CodeEnvValues({
                       >
                         <Iconify
                           icon="solar:trash-bin-trash-linear"
-                          width={16}
+                          width={14}
                           sx={{ color: "text.secondary" }}
                         />
                       </IconButton>
@@ -602,7 +602,7 @@ export default function CodeEnvValues({
           variant="outlined"
           color="inherit"
           onClick={addName}
-          startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
+          startIcon={<Iconify icon="solar:add-circle-linear" width={13} />}
         >
           {ENV_ACTION_LABELS.add}
         </Button>

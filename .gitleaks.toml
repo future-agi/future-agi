@@ -65,6 +65,36 @@ paths = [
     '''^e2e/stack/docker-compose\.e2e\.yml$''',
 ]
 
+[[rules.allowlists]]
+description = "Synthetic scenario/idempotency keys in live-view fixtures, mocks, and tests"
+paths = [
+    '''^api_contracts/harness/live-view\.examples\.json$''',
+    '''^api_contracts/harness/live-view\.md$''',
+    '''^e2e/flows/live-view/e2e-01-voice-happy\.spec\.ts$''',
+    '''^e2e/flows/live-view/e2e-04-provider-pause\.spec\.ts$''',
+    '''^frontend/src/api/simulate-environments/__mocks__/liveView\.js$''',
+    '''^frontend/src/api/simulate-environments/__tests__/liveRun\.test\.js$''',
+    '''^frontend/src/sections/simulate/environments/workspace/__tests__/EnvironmentWorkspace\.liveViewSubmitAndNoAgent\.test\.jsx$''',
+    '''^frontend/src/sections/simulate/environments/workspace/runs/detail/__tests__/RunDetail\.test\.jsx$''',
+    '''^frontend/src/sections/simulate/environments/workspace/runs/detail/live/__tests__/LiveScenarioList\.test\.jsx$''',
+    '''^frontend/src/sections/simulate/environments/workspace/runs/detail/live/__tests__/SharedRunReportPage\.test\.jsx$''',
+    '''^frontend/src/sections/simulate/environments/workspace/runs/detail/live/stages/__tests__/CallPlayer\.test\.jsx$''',
+]
+
+[[rules.allowlists]]
+description = "Public OAuth2 PKCE and RFC 8628 Device Flow client IDs (non-secret)"
+condition = "AND"
+paths = [
+    '''^agentcc-gateway/internal/accountpool/oauth\.go$''',
+]
+regexes = [
+    '''9d1c250a-e61b-44d9-88ed-5944d1962f5e''',
+    '''Iv1\.b507a08c87ecfe98''',
+    '''b1a00492-073a-47ea-816f-4c329264a828''',
+    '''17e5f671-d194-4dfb-9706-5516cb48c098''',
+    '''f0304373b74a44d2b584a3fb70ca9e56''',
+]
+
 # Secret-detection and redaction tests whose fixtures are key-shaped on purpose.
 [[rules]]
 id = "private-key"
@@ -86,6 +116,7 @@ id = "aws-access-token"
 [[rules.allowlists]]
 description = "Synthetic AWS key fixtures in secret-redaction tests"
 paths = [
+    '''^agentcc-gateway/internal/guardrails/legacy_function_call_test\.go$''',
     '''^agentcc-gateway/internal/guardrails/request_tool_calls_test\.go$''',
     '''^agentcc-gateway/internal/privacy/credentials_test\.go$''',
 ]
@@ -100,6 +131,16 @@ paths = [
     '''^futureagi/simulate/tests/test_harness_build_checkpoint_lifecycle\.py$''',
 ]
 
+[[rules.allowlists]]
+description = "Key-shaped provider error type in the connected account test"
+condition = "AND"
+paths = [
+    '''^agentcc-gateway/internal/server/routes_account_pools_testrun_reason_test\.go$''',
+]
+regexes = [
+    '''^sk_live_abcdefghijklmnop$''',
+]
+
 [[rules]]
 id = "jwt"
 [[rules.allowlists]]
@@ -108,6 +149,7 @@ paths = [
     '''^agentcc-gateway/internal/providers/openai/base_url_origin_test\.go$''',
     '''^futureagi/ee/falcon_ai/tests/test_unknown_slash_command_logging\.py$''',
     '''^futureagi/simulate/tests/test_rl_ui_call_log_redaction\.py$''',
+    '''^e2e/flows/live-view/monitor-invariants\.test\.mjs$''',
 ]
 
 [[rules]]

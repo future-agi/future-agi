@@ -33,7 +33,7 @@ vi.mock("src/sections/topics/explore/api/configApi", () => ({
       unit_label: { one: "session", many: "sessions" },
       lenses: [
         { id: "want", name: "What users want", enabled: true },
-        { id: "short", name: "Where it falls short", enabled: true },
+        { id: "short", name: "Where AI falls short", enabled: true },
       ],
     },
   }),
@@ -49,6 +49,7 @@ vi.mock("src/sections/topics/explore/api/trackApi", () => ({
   },
   trackKeys: {
     tracked: (pid, cid) => ["topics", "track", "tracked", pid, cid],
+    matched: (pid, cid) => ["topics", "track", "matched", pid, cid],
   },
 }));
 
@@ -139,10 +140,10 @@ describe("a report's category rows in the hub, with Topics live", () => {
     const item = await screen.findByRole("menuitem", {
       name: "Track as a topic",
     });
-    // Failures reports go to Where it falls short.
+    // Failures reports go to Where AI falls short.
     expect(item).toHaveAttribute(
       "title",
-      "Adds it to Topics · Where it falls short, counted on every new session",
+      "Adds it to Topics · Where AI falls short, counted on every new session",
     );
     expect(state.trackedReads.at(-1)).toEqual({
       pid: "p1",
@@ -194,6 +195,21 @@ describe("a report's category rows in the hub, with Topics live", () => {
     expect(
       screen.getByRole("row", { name: /^Order status:/ }),
     ).toContainElement(chips[0]);
+  });
+});
+
+describe("the categories hint", () => {
+  const HINT = "Click a category to explore its sessions";
+
+  it("sits in an ⓘ beside the title in the hub, not in a caption", () => {
+    renderTable();
+    expect(screen.getByText("Refunds")).toBeInTheDocument();
+    expect(screen.queryByText(HINT)).toBeNull();
+  });
+
+  it("stays a caption on Observe", () => {
+    renderTable({ hub: false });
+    expect(screen.getByText(HINT)).toBeInTheDocument();
   });
 });
 

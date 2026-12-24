@@ -60,6 +60,26 @@ def test_the_14_days_end_at_the_window_end_whatever_its_length():
     assert series_days((END, END + timedelta(hours=5)))[-1] == date(2026, 12, 9)
 
 
+def test_the_buckets_are_24_hours_back_from_the_window_end():
+    # An end at midnight keeps the calendar days.
+    shift, keys, labels = trends.window_buckets((END - timedelta(days=7), END))
+    assert shift == timedelta(0)
+    assert keys == labels == series_days((END - timedelta(days=7), END))
+    # An end an hour after midnight: no empty last day; the last bucket is
+    # the 24 hours before the end, named for the day that holds most of it.
+    late = END + timedelta(hours=1)
+    shift, keys, labels = trends.window_buckets((late - timedelta(days=7), late))
+    assert shift == timedelta(hours=1)
+    assert len(keys) == len(labels) == 14
+    assert keys[-1] == labels[-1] == date(2026, 12, 8)
+    assert labels[0] == date(2026, 11, 25)
+    # An end late in the day names each bucket for the day it mostly covers.
+    evening = END + timedelta(hours=23)
+    _, keys, labels = trends.window_buckets((evening - timedelta(days=7), evening))
+    assert keys[-1] == date(2026, 12, 8)
+    assert labels[-1] == date(2026, 12, 9)
+
+
 def test_trend_kind_uses_five_percent_and_the_poisson_floor():
     assert trend_kind(10, 0) == "new"
     # +40% and +400 ≥ max(20, 2·√1000 ≈ 63): growing.
@@ -157,7 +177,7 @@ def test_a_single_week_of_volume_moves_nothing():
         _topics("Cancel", "Promo"),
         DAYS,
         "short",
-        "Where it falls short",
+        "Where AI falls short",
     )
     assert out["state"] == "weak"
     assert [i["kind"] for i in out["items"]] == ["steady", "steady"]
@@ -168,7 +188,7 @@ def test_a_single_week_of_volume_moves_nothing():
 def test_rising_bad_only_on_falls_short():
     daily = {"t0": _daily(0, 100), "t1": _daily(1000, 1400)}
     short = shape_trends(
-        daily, _topics("A", "B"), DAYS, "short", "Where it falls short"
+        daily, _topics("A", "B"), DAYS, "short", "Where AI falls short"
     )
     assert [i["rising_bad"] for i in short["items"]] == [True, True]
     assert short["answer"]["tone"] == "bad"
@@ -441,3 +461,43 @@ def test_live_counts_active_topics_folds_merges_and_narrows(observe_project):
     # Only this week's units are left, so there is no week to compare with.
     assert narrowed["items"][0]["kind"] == "steady"
     assert narrowed["state"] == "weak"
+
+
+@pytest.mark.django_db
+def test_this_week_is_the_windows_week_when_it_ends_after_midnight(observe_project):
+    """A window ending at 01:00 counts its own 7 days as this week, as the
+    topic table does: the first hour of the window is this week, not last,
+    and nothing of the empty day after the last full hour is drawn."""
+    from tracer.models.topics import Topic, TopicConfig
+
+    project = observe_project
+    TopicConfig.objects.create(project=project, enabled=True, status="live")
+    refund = Topic.objects.create(project=project, lens="want", name="Refund status")
+    end = END + timedelta(hours=1)
+    stamps = [
+        end - timedelta(minutes=30),  # this week, its last hour
+        end - timedelta(days=7) + timedelta(minutes=30),  # this week, its first hour
+        end - timedelta(days=7) - timedelta(minutes=30),  # last week
+        end - timedelta(days=13, hours=23),  # last week, its first hour
+        end - timedelta(days=14, minutes=30),  # before the 14 days
+    ]
+    for at in stamps:
+        _assign(project, "want", _fact(project, uuid.uuid4(), at), refund)
+
+    out = compute(
+        project,
+        lens="want",
+        window=(end - timedelta(days=7), end),
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=None,
+        topic_id=None,
+        params={},
+        source="live",
+    )
+    item = out["items"][0]
+    assert (item["this_week"], item["last_week"]) == (2, 2)
+    assert item["daily"][-1] == 1 and item["daily"][7] == 1
+    assert item["daily"][6] == 1 and item["daily"][0] == 1
+    assert out["extra"]["days"][-1] == "2026-12-08"
+    assert len(out["extra"]["days"]) == 14

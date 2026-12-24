@@ -1257,6 +1257,20 @@ class TestProviderApiKeys:
         member = _tts_member(organization, workspace)
         return _tts_jwt_client(member, organization, workspace)
 
+    def test_create_probes_provider_key_only_once(self, auth_client):
+        with patch(
+            "model_hub.utils.provider_key_probe.validate_provider_api_key",
+            return_value="verified",
+        ) as mock_probe:
+            response = auth_client.post(
+                API_KEYS_URL,
+                {"provider": "openai", "key": "sk-test-single-probe-key"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        mock_probe.assert_called_once_with("openai", "sk-test-single-probe-key")
+
     def test_text_provider_key_responses_are_masked_only(self, auth_client):
         raw_key = "secret-provider-key-value"
         updated_raw_key = "secret-provider-key-value-updated"
@@ -2048,9 +2062,13 @@ class TestRetrieveRunPromptOptionsView:
         set_workspace_context(
             workspace=other_workspace, organization=other_organization
         )
-        second_response = other_client.get(
-            "/model-hub/develops/retrieve_run_prompt_options/"
-        )
+        with patch(
+            "model_hub.views.run_prompt.request_organization",
+            return_value=other_organization,
+        ):
+            second_response = other_client.get(
+                "/model-hub/develops/retrieve_run_prompt_options/"
+            )
 
         assert first_response.status_code == status.HTTP_200_OK
         assert second_response.status_code == status.HTTP_200_OK

@@ -6,17 +6,18 @@ import {
   dumbbellOf,
   hotColor,
   moreText,
-  pairText,
   rowTitle,
   rowValues,
   shortText,
+  valueText,
 } from "./whyBehaviour";
 
 // What the runs with the change do differently from the runs without it on
 // the same days, one measure per row: a short label, a dumbbell on the row's
 // own scale (hollow dot without the change, filled dot with it) and the two
-// values. Three rows show at rest and the rest sit behind "+n more". Only the
-// row with the largest standardised change carries colour.
+// values, a per-run count with its unit ("/run"). Three rows show at rest and
+// the rest sit behind "+n more". Only the row with the largest standardised
+// change carries colour, and only when that change is more than trivial.
 
 const DOT = 10;
 const dot = {
@@ -86,7 +87,7 @@ function Row({ row, sides, worse, groups }) {
         data-hot={row.hot ? "true" : "false"}
         sx={{
           display: "grid",
-          gridTemplateColumns: "160px minmax(0, 1fr) 120px",
+          gridTemplateColumns: "160px minmax(0, 1fr) 136px",
           columnGap: 1.5,
           alignItems: "center",
           minHeight: 24,
@@ -107,7 +108,7 @@ function Row({ row, sides, worse, groups }) {
             fontWeight: row.hot ? 500 : 400,
           }}
         >
-          {pairText(row, groups)}
+          {valueText(row, groups)}
         </Typography>
       </Box>
     </Tooltip>

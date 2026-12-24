@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "./useOrgConfig";
+import { merge as applied } from "../../budgets/admission/testing/serverFake";
 import { admissionDraft } from "../../budgets/admission/admissionPolicy";
 
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
@@ -7,6 +8,7 @@ vi.mock("src/utils/axios", () => ({
   default: { get, post },
   endpoints: {
     gateway: {
+      updateConfig: (id) => `/agentcc/gateways/${id}/update-config/`,
       orgConfig: {
         active: "/agentcc/org-configs/active/",
         create: "/agentcc/org-configs/",
@@ -50,7 +52,8 @@ const draft = () => ({
 // These assertion guards deliberately make the base RED without an import failure.
 function client(name) {
   expect(api[name], `${name} activation API must exist`).toBeTypeOf("function");
-  return api[name];
+  if (name !== "writeAdmissionPolicy") return api[name];
+  return (...args) => api[name](...args, "gw-1");
 }
 beforeEach(() => {
   get.mockReset();
@@ -98,26 +101,25 @@ describe("admission policy client", () => {
     });
     await client("writeAdmissionPolicy")("org-a", before, draft(), true);
     expect(post).toHaveBeenCalledWith(
-      "/agentcc/org-configs/",
+      "/agentcc/gateways/gw-1/update-config/",
       {
+        // Only what changed, so every other saved setting stays as it is.
         budgets: {
-          ...before.budgets,
+          admission_caps_enabled: true,
+          policy_revision: 7,
           agents: {
-            worker: { limit: 6, period: "daily", hard: true, action: "block" },
+            worker: {
+              limit: 6,
+              hard: true,
+              action: "block",
+              activated_at: null,
+            },
           },
-          key_ids: {
-            stable: { limit: 2, period: "daily", hard: true, action: "block" },
-          },
+          key_ids: { stable: { hard: true, action: "block" } },
         },
-        routing: {
-          strategy: "cost",
-          agents: {
-            key_bindings: { stable: "worker" },
-            max_run_usd: 4,
-            unpriced_under_cap: "reject",
-          },
-        },
+        routing: { agents: { max_run_usd: 4, unpriced_under_cap: "reject" } },
         change_description: "Activate admission caps",
+        expected_version: 4,
       },
       { headers: { "X-Organization-Id": "org-a" } },
     );
@@ -137,8 +139,9 @@ describe("admission policy client", () => {
       true,
     );
     const body = post.mock.calls[0][1];
+    expect(body).not.toHaveProperty("expected_version");
+    expect(body.budgets.policy_revision).toBeUndefined();
     expect(body.budgets).toMatchObject({
-      policy_revision: 0,
       enabled: true,
       admission_caps_enabled: true,
       agents: { worker: { limit: 0 } },
@@ -164,15 +167,12 @@ describe("admission policy client", () => {
     post.mockResolvedValue({ data: { status: true, result: active() } });
     await client("writeAdmissionPolicy")("org-a", active(), null, false);
     const payload = post.mock.calls[0][1];
-    expect(payload.budgets).toEqual({
-      ...active().budgets,
-      admission_caps_enabled: false,
+    expect(payload).toEqual({
+      budgets: { admission_caps_enabled: false, policy_revision: 7 },
+      routing: { agents: { max_run_usd: null } },
+      change_description: "Deactivate admission caps",
+      expected_version: 4,
     });
-    expect(payload.routing).toEqual({
-      strategy: "cost",
-      agents: { key_bindings: { stable: "worker" } },
-    });
-    expect(payload.budgets.enabled).toBe(true);
   });
   it("rejects malformed numbers, duplicate identities, and unsafe revisions before POST", async () => {
     const write = client("writeAdmissionPolicy");
@@ -259,11 +259,8 @@ describe("admission policy client: key-to-agent bindings", () => {
     );
     const body = post.mock.calls[0][1];
     expect(body.budgets.policy_revision).toBe(7);
-    expect(body.routing.agents.key_bindings).toEqual({
-      stable: "worker",
-      key_b2: "worker",
-    });
-    expect(body.routing.strategy).toBe("cost");
+    expect(body.routing.agents.key_bindings).toEqual({ key_b2: "worker" });
+    expect(body.routing).not.toHaveProperty("strategy");
   });
   it("refuses agent caps with no bindings before any POST", async () => {
     await expect(
@@ -359,9 +356,10 @@ describe("admission policy client: stored aliases and amount precision", () => {
         true,
       );
       const body = post.mock.calls[0][1];
-      for (const spelling of SPELLINGS)
-        expect(body.routing.agents).not.toHaveProperty(spelling);
-      expect(body.routing.agents.key_bindings).toEqual({ stable: "worker" });
+      const { agents: left } = applied(stored.routing, body.routing);
+      // A stored null is no ceiling, so it may stay.
+      for (const spelling of SPELLINGS) expect(left[spelling]).toBeFalsy();
+      expect(left.key_bindings).toEqual({ stable: "worker" });
       expect(body.budgets.policy_revision).toBe(7);
     },
   );
@@ -370,10 +368,11 @@ describe("admission policy client: stored aliases and amount precision", () => {
     async (_name, agents) => {
       await write("org-a", aliased(agents), null, false);
       const body = post.mock.calls[0][1];
-      expect(body.routing).toEqual({
-        strategy: "cost",
-        agents: { key_bindings: { stable: "worker" } },
-      });
+      const left = applied(aliased(agents).routing, body.routing);
+      expect(left.strategy).toBe("cost");
+      expect(left.agents.key_bindings).toEqual({ stable: "worker" });
+      for (const spelling of SPELLINGS)
+        expect(left.agents[spelling]).toBeFalsy();
       expect(body.budgets).toMatchObject({
         policy_revision: 7,
         admission_caps_enabled: false,

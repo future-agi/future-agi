@@ -50,9 +50,10 @@ func (g guardScanner) ScanArgs(cc *CallContext) *Denial {
 	// by the per-tool rate limit in CheckPre; then today's pre-check.
 	var errMsg string
 	if b, ok := g.s.guard.(upstreamToolBlocker); ok && b.BlocksUpstreamTool(cc.Upstream.ServerID, cc.Tool.UpstreamName) {
-		errMsg = fmt.Sprintf("tool %q is blocked", cc.Tool.ExposedName)
+		errMsg = cc.Guardrail.add(GuardVerdict{Checked: []string{CheckBlockedTools}, Blocked: CheckBlockedTools,
+			Reason: fmt.Sprintf("tool %q is blocked", cc.Tool.ExposedName)})
 	} else {
-		errMsg = g.s.guard.CheckPre(cc.Tool.ExposedName, cc.Upstream.ServerID, cc.legacy.arguments)
+		errMsg = cc.guardPre(g.s.guard)
 	}
 	if errMsg != "" {
 		slog.Warn("mcp tool call blocked (pre)",
@@ -81,7 +82,7 @@ func (g guardScanner) ScanResult(cc *CallContext) *Denial {
 	if g.s.guard == nil {
 		return nil
 	}
-	if errMsg := g.s.guard.CheckPost(cc.Tool.ExposedName, cc.Upstream.ServerID, cc.legacy.toolResult); errMsg != "" {
+	if errMsg := cc.guardPost(g.s.guard, cc.legacy.toolResult); errMsg != "" {
 		slog.Warn("mcp tool call blocked (post)",
 			"tool", cc.Tool.ExposedName,
 			"server", cc.Upstream.ServerID,

@@ -9,24 +9,33 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
+import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
+import { ALL_CHANGES_DAYS, changeDetails } from "./whatChanged";
 import {
   LANES,
   LANE_ICON,
+  LANE_LABEL,
   LANE_WORD,
   STATE,
   STATE_ORDER,
   STATE_WORD,
   formatWhen,
+  landedAt,
   leadEventId,
+  originText,
+  resultGroups,
   timeOf,
+  windowText,
 } from "./whyApi";
 
 // The marker row under the explainer chart: up to three changes near where
 // the number started to move, each a dot with its label. The cause, when the
 // run names one, is the filled dot; it sits on the break, under the chart's
-// dashed onset line, with a dashed line up to the plot. With only part
-// causes no dot is filled: the largest part comes first, where it landed.
+// dashed onset line, with a dashed line up to the plot. Changes that moved
+// it together with no single cause ("A + B · +23% together") are filled and
+// sit there the same way. With only part causes no dot is filled: the
+// largest part comes first, where it landed.
 // Changes that landed less than an hour apart, or too close to tell apart on
 // the plot, share one dot, "A + B", each label once. Hovering a dot shows
 // each change's time, what the run found about it and where it came from; a
@@ -36,8 +45,10 @@ import {
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
+// eslint-disable-next-line react-refresh/only-export-components
 export const MAX_MARKERS = 3;
 // Changes less than this apart landed together, as the explainer groups them.
+// eslint-disable-next-line react-refresh/only-export-components
 export const TOGETHER_MS = HOUR_MS;
 // A change other than a cause or part cause counts as near the onset only
 // inside these: the explainer's own timing window before it, a day after it.
@@ -112,6 +123,29 @@ function rolesByEvent(result) {
     });
   });
   return roles;
+}
+
+// When a change reached the agent, in ms, as every title on the page dates
+// it (landedAt): a version folded with the release of the same name that
+// shipped it just before landed with that release ("Dec 12, 23:59", not the
+// minute the spans first showed it). `also` is the same change as another
+// copy saved it, whose release counts the same way.
+function shippedAt(event, also = null) {
+  const own = timeOf(landedAt(event));
+  if (own === null || !also?.release) return own;
+  const other = timeOf(landedAt({ ...event, release: also.release }));
+  return other === null ? own : Math.min(own, other);
+}
+
+// The changes a run with no single cause says moved the number together
+// (its waterfall's joint step, "A + B · +23% together"): the verdict names
+// them, so their shared dot is the main one, as a cause's is.
+function jointIds(result) {
+  const steps = Array.isArray(result?.waterfall) ? result.waterfall : [];
+  const step = steps.find(
+    (s) => s?.kind === "joint" && Array.isArray(s.event_ids),
+  );
+  return new Set(step ? step.event_ids.filter(isText) : []);
 }
 
 // The explanation's changes, each once. A snapshot saved before the
@@ -200,28 +234,35 @@ function mergeClose(groups, width) {
  * The change that leads (the cause, or else the largest part) comes first,
  * then causes and part causes, then the other changes near the onset, those
  * the strip names but has not ruled out first; ties go to the nearest one.
+ *
+ * A group comparison (resultGroups) has no onset: nothing changed at a
+ * time, so every change in the plot is a dot where it landed, none near an
+ * onset or moved onto one.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function changeMarkers(result, { from, to, width = null } = {}) {
-  const onset = timeOf(result?.change?.onset?.t);
+  const sameDays = Boolean(resultGroups(result));
+  const onset = sameDays ? null : timeOf(result?.change?.onset?.t);
   if (
-    onset === null ||
+    (!sameDays && onset === null) ||
     typeof from !== "number" ||
     typeof to !== "number" ||
     !(to > from) ||
-    onset < from ||
-    onset > to
+    (!sameDays && (onset < from || onset > to))
   ) {
     return [];
   }
   const causeId = isText(result?.cause_event_id) ? result.cause_event_id : null;
   const leadId = leadEventId(result);
   const roles = rolesByEvent(result);
+  const joint = causeId ? new Set() : jointIds(result);
+  // Each change where its chip, its row and the list date it (shippedAt).
   const events = changesOf(result, roles)
-    .map((event) => ({ event, at: timeOf(event?.at) }))
+    .map((event) => ({ event, at: shippedAt(event) }))
     .filter(({ event, at }) => at !== null && isText(event?.id))
     .map(({ event, at }) => {
       const role = roles.get(event.id) ?? null;
-      const lead = event.id === leadId;
+      const lead = event.id === leadId || joint.has(event.id);
       const cause = event.id === causeId;
       const rank = lead
         ? 0
@@ -235,26 +276,37 @@ export function changeMarkers(result, { from, to, width = null } = {}) {
         kind: event.kind,
         at,
         cause,
+        // The cause, or the changes that landed together and moved it
+        // between them, are the main dot.
+        main: cause || joint.has(event.id),
         rank,
         label: isText(event.label)
           ? event.label
           : LANE_WORD[event.kind] ?? "Change",
         state: cause ? STATE_WORD.cause : role ? STATE_WORD[role.state] : "",
-        origin: isText(event.origin) ? event.origin : role?.origin ?? "",
+        origin: originText(event) || (role?.origin ?? ""),
       };
     })
     .filter((event) => {
       // The cause is drawn on the onset, so it shows wherever it landed.
       if (event.cause) return true;
       if (event.at < from || event.at > to) return false;
-      if (event.rank <= 1) return true;
+      if (event.rank <= 1 || sameDays) return true;
       return (
         event.at >= onset - NEAR_BEFORE_MS && event.at <= onset + NEAR_AFTER_MS
       );
     });
-  const groups = together(events).map((run) => {
+  const runs = together(events);
+  // One main dot: the cause's, or else the one holding most of the changes
+  // that moved it together.
+  const mainCount = (run) => run.filter((event) => event.main).length;
+  const mainRun = runs.reduce(
+    (best, run) => (mainCount(run) > (best ? mainCount(best) : 0) ? run : best),
+    null,
+  );
+  const groups = runs.map((run) => {
     // Once grouped by when they landed, the cause's dot moves to the onset.
-    const main = run.some((event) => event.cause);
+    const main = !sameDays && run === mainRun;
     const t = main ? onset : run[0].at;
     return {
       key: run.map((event) => event.id).join("|"),
@@ -263,7 +315,9 @@ export function changeMarkers(result, { from, to, width = null } = {}) {
       label: joinLabels(run),
       main,
       rank: Math.min(...run.map((event) => event.rank)),
-      distance: Math.min(...run.map((event) => Math.abs(event.at - onset))),
+      distance: sameDays
+        ? 0
+        : Math.min(...run.map((event) => Math.abs(event.at - onset))),
       events: run.map(({ id, label, at, state, origin }) => ({
         id,
         label,
@@ -290,11 +344,12 @@ export function changeMarkers(result, { from, to, width = null } = {}) {
  * found nothing. A change with no time or no id is left out, and so is a
  * release saved beside the prompt version or model it names.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function allChanges(result) {
   const causeId = isText(result?.cause_event_id) ? result.cause_event_id : null;
   const roles = rolesByEvent(result);
   return changesOf(result, roles)
-    .map((event) => ({ event, at: timeOf(event?.at) }))
+    .map((event) => ({ event, at: shippedAt(event) }))
     .filter(({ event, at }) => at !== null && isText(event?.id))
     .sort(
       (a, b) =>
@@ -306,6 +361,7 @@ export function allChanges(result) {
       return {
         id: event.id,
         kind: event.kind,
+        origin: originText(event),
         label: isText(event.label)
           ? event.label
           : LANE_WORD[event.kind] ?? "Change",
@@ -321,6 +377,81 @@ export function allChanges(result) {
     });
 }
 
+// A label moved onto a prompt version names that version as its ref, but it
+// is a change of its own.
+const LABEL_MOVE = /^prompt:label-/;
+
+/**
+ * The project's changes of the last two weeks (`events`, the events read
+ * What changed this week lists), as "All changes (N)" lists them on every
+ * explainer, in the order they landed: `{ id, key, kind, label, when, day,
+ * state, origin }`. `state` is what this run found about the change, read
+ * under the id it saved the change at: the change's own, the same change
+ * seen at another minute, or the change that names the same version or
+ * model; "" when this run says nothing about it. `id` is that saved id, so
+ * the change's row on the page opens; `key` is the change's own. Null
+ * without a list: the page then lists the run's own changes (allChanges).
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function projectChanges(result, events) {
+  if (!Array.isArray(events)) return null;
+  const own = new Map(allChanges(result).map((change) => [change.id, change]));
+  const saved = Array.isArray(result?.events) ? result.events : [];
+  const occurrence = (id) =>
+    isText(id) ? id.replace(/:\d{8}T\d{4}$/, "") : "";
+  const savedId = (event) => {
+    if (own.has(event.id)) return event.id;
+    const same = saved.find(
+      (item) =>
+        isText(item?.id) &&
+        own.has(item.id) &&
+        (occurrence(item.id) === occurrence(event.id) ||
+          (!LABEL_MOVE.test(event.id) &&
+            isText(event.ref) &&
+            item.kind === event.kind &&
+            item.ref === event.ref)),
+    );
+    return same ? same.id : event.id;
+  };
+  const listed = events
+    .filter((event) => timeOf(event?.at) !== null && isText(event?.id))
+    .map((event) => {
+      const id = savedId(event);
+      const at = shippedAt(
+        event,
+        saved.find((item) => item?.id === id),
+      );
+      const when = formatWhen(new Date(at).toISOString());
+      return {
+        id,
+        key: event.id,
+        kind: event.kind,
+        origin: originText(event),
+        label: isText(event.label)
+          ? event.label
+          : LANE_WORD[event.kind] ?? "Change",
+        when,
+        day: when.split(",")[0],
+        state: own.get(id)?.state ?? "",
+        at,
+      };
+    });
+  // "All changes" is the project's two weeks on every run, as the design's
+  // one definition of a change. Of the run's own changes the two weeks do
+  // not hold (an older or longer window than theirs), only its cause or
+  // part causes stay listed, so what it found is never missing; the rest
+  // (an older run's other changes) do not count.
+  const held = new Set(listed.map((row) => row.id));
+  const atOf = (id) => shippedAt(saved.find((item) => item?.id === id));
+  const found = new Set([STATE_WORD[STATE.CAUSE], STATE_WORD[STATE.PARTLY]]);
+  const kept = [...own.values()]
+    .filter((change) => !held.has(change.id) && found.has(change.state))
+    .map((change) => ({ ...change, key: change.id, at: atOf(change.id) }));
+  return [...listed, ...kept]
+    .sort((a, b) => a.at - b.at || laneIndex(a.kind) - laneIndex(b.kind))
+    .map(({ at, ...row }) => row);
+}
+
 const labelWidth = (label) => label.length * CHAR_PX;
 
 /**
@@ -329,11 +460,23 @@ const labelWidth = (label) => label.length * CHAR_PX;
  * label or past the plot. With `limit` (px from the row's left), no label
  * runs past it either, so it stays clear of what sits at the row's right
  * end. The main dot is placed first and always kept, its label cut if it
- * must be; any other dot with no room for its whole label is left out. Each
+ * must be; any other dot with no room for its whole label is left out. The
+ * main label goes right of its dot, or left of it when only that leaves
+ * room for more of the other labels (a change a day after the start). Each
  * kept marker gains `x` (its centre, px), `onLeft` and `maxWidth` (px),
  * left to right.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function placeLabels(markers, plot) {
+  const rightFirst = arrangeLabels(markers, plot, false);
+  if (rightFirst.length === markers.length) return rightFirst;
+  const leftFirst = arrangeLabels(markers, plot, true);
+  return leftFirst.length > rightFirst.length ? leftFirst : rightFirst;
+}
+
+// placeLabels with the main label put left of its dot first, when
+// `mainLeft` and it fits there whole.
+function arrangeLabels(markers, plot, mainLeft) {
   const lo = plot.left - 2;
   const hi = isFiniteNumber(plot.limit)
     ? Math.min(plot.left + plot.width, plot.limit)
@@ -356,7 +499,7 @@ export function placeLabels(markers, plot) {
       const right = [Math.max(lo, x - R - 1), x + R + 6 + width];
       const left = [x - R - 6 - width, Math.min(hi, x + R + 1)];
       if (free(right) || free(left)) {
-        const onLeft = !free(right);
+        const onLeft = marker.main && mainLeft ? free(left) : !free(right);
         taken.push(onLeft ? left : right);
         placed.set(marker.key, {
           ...marker,
@@ -405,9 +548,16 @@ function unplaced(markers) {
   });
 }
 
-/** The cause row a change has on the page, if the page shows one. */
+/**
+ * The row a change has on the page, if the page shows one: its cause row
+ * under the waterfall, or its row among the changes checked and ruled out.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
 export function causeRowOf(eventId, root = globalThis.document) {
-  const rows = root?.querySelectorAll?.('[data-testid="why-cause-row"]') ?? [];
+  const rows =
+    root?.querySelectorAll?.(
+      '[data-testid="why-cause-row"], [data-testid="why-ruled-out-row"]',
+    ) ?? [];
   return [...rows].find((row) => row.getAttribute("data-event") === eventId);
 }
 
@@ -439,9 +589,16 @@ const scrollToRow = (row) =>
   row?.scrollIntoView?.({ behavior: "smooth", block: "center" });
 
 // One change in the "All changes" list: its lane, label and day, and what
-// the run found about it. A change with a cause row on the page goes there.
+// the run found about it. A change with a cause row on the page goes there;
+// any other says what it is in a toast.
 function ChangeRow({ change, onOpen = null }) {
-  const lane = LANE_WORD[change.kind];
+  // The lane by its full name, as What changed this week's list names it.
+  const lane = LANE_LABEL[change.kind];
+  const toast = () =>
+    enqueueSnackbar(
+      changeDetails({ ...change, laneLabel: LANE_LABEL[change.kind] }),
+      { variant: "info" },
+    );
   const found = change.state === STATE_WORD.cause;
   // Spans throughout, so the row can sit inside a button.
   const body = (
@@ -463,7 +620,7 @@ function ChangeRow({ change, onOpen = null }) {
         }}
       >
         {LANE_ICON[change.kind] && (
-          <Iconify icon={LANE_ICON[change.kind]} width={16} />
+          <Iconify icon={LANE_ICON[change.kind]} width={14} />
         )}
       </Box>
       <Box component="span" sx={{ display: "block", flex: 1, minWidth: 0 }}>
@@ -505,12 +662,22 @@ function ChangeRow({ change, onOpen = null }) {
       </Typography>
     </Stack>
   );
+  // What the change is, in full, on hover: the design's row tip.
+  const details = changeDetails({
+    ...change,
+    laneLabel: LANE_LABEL[change.kind],
+  });
   return (
     <Box component="li" sx={{ listStyle: "none" }}>
-      {onOpen ? (
+      <Tooltip
+        title={details ? <span>{details}</span> : ""}
+        placement="left"
+        describeChild
+      >
         <ButtonBase
-          onClick={onOpen}
+          onClick={onOpen ?? toast}
           data-testid="why-all-changes-row"
+          data-goes={onOpen ? "row" : "toast"}
           sx={{
             width: 1,
             borderRadius: "4px",
@@ -522,9 +689,7 @@ function ChangeRow({ change, onOpen = null }) {
         >
           {body}
         </ButtonBase>
-      ) : (
-        <Box data-testid="why-all-changes-row">{body}</Box>
-      )}
+      </Tooltip>
     </Box>
   );
 }
@@ -535,14 +700,15 @@ ChangeRow.propTypes = {
 };
 
 // "All changes (N)" at the marker row's right end, under the plot's: every
-// change the explanation collected, in a popover, the ones with a dot and
-// the rest.
+// change of the project's last two weeks (the list What changed this week
+// counts), or, until that is read, every change the explanation collected,
+// in a popover. A change with a row on the page opens it (`onOpenRow`).
 const AllChangesButton = React.forwardRef(function AllChangesButton(
-  { changes, right = 0 },
+  { changes, right = 0, days = "", counted = true, onOpenRow },
   ref,
 ) {
   const [anchor, setAnchor] = useState(null);
-  // The changes that have a cause row on the page, read as the list opens.
+  // The changes that have a row on the page, read as the list opens.
   const [linked, setLinked] = useState(() => new Set());
   const titleId = useId();
   const open = Boolean(anchor);
@@ -556,7 +722,7 @@ const AllChangesButton = React.forwardRef(function AllChangesButton(
         aria-haspopup="dialog"
         aria-expanded={open}
         data-testid="why-all-changes"
-        startIcon={<Iconify icon="solar:menu-dots-bold" width={14} />}
+        startIcon={<Iconify icon="solar:menu-dots-bold" width={13} />}
         onClick={(event) => {
           setLinked(
             new Set(
@@ -582,7 +748,7 @@ const AllChangesButton = React.forwardRef(function AllChangesButton(
           "& .MuiButton-startIcon": { mr: 0.5 },
         }}
       >
-        {`All changes (${changes.length})`}
+        {counted ? `All changes (${changes.length})` : "All changes"}
       </Button>
       <Popover
         open={open}
@@ -598,14 +764,31 @@ const AllChangesButton = React.forwardRef(function AllChangesButton(
           },
         }}
       >
-        <Typography
-          id={titleId}
-          variant="m3"
-          component="div"
-          sx={{ px: 1, pt: 0.5, pb: 0.5, fontWeight: 600 }}
-        >
-          All changes
-        </Typography>
+        <Box sx={{ px: 1, pt: 0.5, pb: 0.5 }}>
+          <Typography
+            id={titleId}
+            variant="m3"
+            component="div"
+            sx={{ fontWeight: 600 }}
+          >
+            {days
+              ? `All changes · Last ${ALL_CHANGES_DAYS} days`
+              : "All changes"}
+          </Typography>
+          {days && (
+            <Typography
+              variant="s3"
+              component="div"
+              data-testid="why-all-changes-days"
+              sx={{
+                color: "text.tertiary",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {days}
+            </Typography>
+          )}
+        </Box>
         <Box
           component="ul"
           aria-label="All changes"
@@ -613,13 +796,13 @@ const AllChangesButton = React.forwardRef(function AllChangesButton(
         >
           {changes.map((change) => (
             <ChangeRow
-              key={change.id}
+              key={change.key ?? change.id}
               change={change}
               onOpen={
                 linked.has(change.id)
                   ? () => {
                       setAnchor(null);
-                      scrollToRow(causeRowOf(change.id));
+                      onOpenRow(change.id);
                     }
                   : null
               }
@@ -632,10 +815,16 @@ const AllChangesButton = React.forwardRef(function AllChangesButton(
 });
 
 AllChangesButton.propTypes = {
-  /** allChanges(result). */
+  /** projectChanges(result, events), or allChanges(result). */
   changes: PropTypes.array.isRequired,
   /** How far in from the row's right end it ends (px). */
   right: PropTypes.number,
+  /** The two weeks' days ("Nov 18 – Dec 1") when it lists them. */
+  days: PropTypes.string,
+  /** False while the two weeks are read: the button gives no count yet. */
+  counted: PropTypes.bool,
+  /** (eventId) opens the change's row on the page. */
+  onOpenRow: PropTypes.func.isRequired,
 };
 
 /**
@@ -643,13 +832,21 @@ AllChangesButton.propTypes = {
  * reports the plot and its whole box (`outer`); 0 until then. The row spans
  * the chart's whole box, which runs wider than the plot.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function plotRightGap(plot) {
   const sizes = [plot?.outer, plot?.left, plot?.width];
   if (!sizes.every(isFiniteNumber)) return 0;
   return Math.max(0, plot.outer - plot.left - plot.width);
 }
 
-export default function ChangeMarkers({ result, from, to, plot = null }) {
+export default function ChangeMarkers({
+  result,
+  from,
+  to,
+  plot = null,
+  recent = null,
+  onOpenRow = null,
+}) {
   const rowRef = useRef(null);
   const buttonRef = useRef(null);
   // "All changes (N)" ends where the plot ends, not past it.
@@ -657,6 +854,9 @@ export default function ChangeMarkers({ result, from, to, plot = null }) {
   // How far from the row's left a label may run, so it stays clear of "All
   // changes (N)"; null until the row and the button have a width.
   const [limit, setLimit] = useState(null);
+  // Measured after every render, as any of them can change the row's or
+  // the button's width; the limit is set only when it moved.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     const row = rowRef.current?.offsetWidth ?? 0;
     const button = buttonRef.current?.offsetWidth ?? 0;
@@ -666,7 +866,20 @@ export default function ChangeMarkers({ result, from, to, plot = null }) {
   });
   const markers = changeMarkers(result, { from, to, width: plot?.width });
   if (!markers.length) return null;
-  const changes = allChanges(result);
+  // The project's two weeks once read, the same list on every page; until
+  // then, or when it cannot be read, the run's own changes.
+  const listed = projectChanges(result, recent?.events);
+  const changes = listed ?? allChanges(result);
+  const days = listed ? windowText(recent?.range) : "";
+  // While the two weeks are read the run's own count would change under
+  // the reader's eyes (6, then 7), so the button gives no count yet.
+  const counted = Boolean(listed) || !recent?.loading;
+  // A change's row opens, scrolls into view and takes the focus when the
+  // page can (`onOpenRow`); else it scrolls into view.
+  const openRow = (eventId) => {
+    if (onOpenRow) onOpenRow(eventId);
+    else scrollToRow(causeRowOf(eventId));
+  };
   // Each dot's place (`x`) and its label's widest as CSS lengths from the
   // row's left edge.
   const shown = plot
@@ -678,9 +891,8 @@ export default function ChangeMarkers({ result, from, to, plot = null }) {
     : unplaced(markers);
   const main = shown.find((marker) => marker.main);
   const open = (marker) => {
-    scrollToRow(
-      marker.events.map((event) => causeRowOf(event.id)).find(Boolean),
-    );
+    const shownRow = marker.events.find((event) => causeRowOf(event.id));
+    if (shownRow) openRow(shownRow.id);
   };
   return (
     <>
@@ -713,7 +925,11 @@ export default function ChangeMarkers({ result, from, to, plot = null }) {
         {shown.map((marker) => {
           const { onLeft } = marker;
           const ink = marker.main ? "text.primary" : "text.tertiary";
-          const first = marker.events[0];
+          // A shared dot is named for the change it is filled for: the
+          // cause's time and state, not the first change's.
+          const first =
+            marker.events.find((event) => event.state === STATE_WORD.cause) ??
+            marker.events[0];
           const name = [marker.label, first.when, first.state]
             .filter(Boolean)
             .join(", ");
@@ -760,7 +976,7 @@ export default function ChangeMarkers({ result, from, to, plot = null }) {
                 sx={{
                   position: "absolute",
                   top: CY - 9,
-                  lineHeight: "18px",
+                  lineHeight: "16px",
                   maxWidth: marker.maxWidth,
                   color: marker.main ? "text.primary" : "text.secondary",
                   fontWeight: marker.main ? 500 : 400,
@@ -776,7 +992,14 @@ export default function ChangeMarkers({ result, from, to, plot = null }) {
           );
         })}
         {changes.length > 0 && (
-          <AllChangesButton ref={buttonRef} changes={changes} right={right} />
+          <AllChangesButton
+            ref={buttonRef}
+            changes={changes}
+            right={right}
+            days={days}
+            counted={counted}
+            onOpenRow={openRow}
+          />
         )}
       </Box>
     </>
@@ -801,4 +1024,15 @@ ChangeMarkers.propTypes = {
     bottom: PropTypes.number,
     outer: PropTypes.number,
   }),
+  /**
+   * The project's changes of the last two weeks, `{ events, range }`
+   * (useRecentChanges), which "All changes (N)" lists; null until read.
+   */
+  recent: PropTypes.shape({
+    events: PropTypes.array,
+    range: PropTypes.object,
+    loading: PropTypes.bool,
+  }),
+  /** (eventId) opens a change's row on the page, as the strip does. */
+  onOpenRow: PropTypes.func,
 };

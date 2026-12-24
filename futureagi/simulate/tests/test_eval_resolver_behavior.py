@@ -1747,9 +1747,9 @@ class TestComputedSerializerFieldsInContext:
 @patch("simulate.services.test_executor.close_old_connections", lambda: None)
 class TestRecordingSlotAvailability:
     """An eval variable mapped to a recording the call has no audio for (e.g.
-    stereo / per-channel on a combined-only provider like Bland) fails with an
-    actionable message naming the available recordings, instead of the eval
-    engine's opaque 'No input received for <var>'."""
+    stereo / per-channel on a call that only has a combined recording) fails
+    with an actionable message naming the available recordings, instead of the
+    eval engine's opaque 'No input received for <var>'."""
 
     # Combined-only shape: only the mono combined recording exists.
     _COMBINED_ONLY = {
@@ -1768,7 +1768,7 @@ class TestRecordingSlotAvailability:
     ):
         ec = _make_eval({"output": "call.stereo_recording"}, run_test, eval_template)
 
-        with pytest.raises(ValueError, match="combined-only"):
+        with pytest.raises(ValueError, match="only has a combined recording"):
             _run(ec, call_execution, dict(self._COMBINED_ONLY))
 
         mock_run.assert_not_called()  # never reaches the eval engine
@@ -1801,7 +1801,7 @@ class TestRecordingSlotAvailability:
 
         ec = _make_eval({"output": "call.stereo_recording"}, run_test, eval_template)
         with patch.object(evals_mod, "run_eval_func") as mock_run:
-            with pytest.raises(ValueError, match="combined-only"):
+            with pytest.raises(ValueError, match="only has a combined recording"):
                 _run_xl(ec, call_execution, dict(self._COMBINED_ONLY))
             mock_run.assert_not_called()
 

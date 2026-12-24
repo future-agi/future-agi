@@ -1,8 +1,17 @@
 import hashlib
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import structlog
-from django.db.models import DecimalField, OuterRef, Subquery, Sum, TextField, Value
+from django.db.models import (
+    DecimalField,
+    Exists,
+    OuterRef,
+    Subquery,
+    Sum,
+    TextField,
+    Value,
+)
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce
 from rest_framework.exceptions import AuthenticationFailed
@@ -11,7 +20,13 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 
 from accounts.authentication import APIKeyAuthentication
-from agentcc.models import AgentccAPIKey, AgentccRequestLog
+from accounts.models.organization import Organization
+from agentcc.models import (
+    AgentccAPIKey,
+    AgentccRequestLog,
+    AgentccRequestMetricBucket,
+    AgentccSpendLedger,
+)
 from agentcc.permissions import IsAdminToken
 from agentcc.serializers.contracts import (
     AgentccErrorResponseSerializer,
@@ -43,6 +58,24 @@ def _matching_request_log_key_ids(org_id, org_api_key) -> set[str]:
             if gw_id:
                 key_ids.add(str(gw_id))
     return key_ids
+
+
+def _page_of_organizations(logs, buckets, ledger, cursor, page_size):
+    """The ids of the next organizations with logs, buckets, or spend ledger rows.
+
+    The cursor is "" on the last page.
+    """
+    own = {"organization_id": OuterRef("pk")}
+    organizations = Organization.objects.filter(
+        Exists(logs.filter(**own))
+        | Exists(buckets.filter(**own))
+        | Exists(ledger.filter(**own))
+    ).order_by("pk")
+    if cursor is not None:
+        organizations = organizations.filter(pk__gt=cursor)
+    ids = list(organizations.values_list("pk", flat=True)[: page_size + 1])
+    page = ids[:page_size]
+    return page, str(page[-1]) if len(ids) > page_size else ""
 
 
 class _IsAdminTokenOrConsoleOrg(BasePermission):
@@ -126,6 +159,10 @@ class SpendSummaryView(APIView):
 
     GET /agentcc/spend-summary/?period=monthly
 
+    With page_size=N an answer has at most N organizations, and next_cursor:
+    send it as cursor to get the next page, until it is empty. Every
+    organization is on one page. With org_id=ID it has that organization only.
+
     Response:
     {
       "status": true,
@@ -167,12 +204,25 @@ class SpendSummaryView(APIView):
                 deleted=False,
                 cache_hit=False,
             )
+            buckets = AgentccRequestMetricBucket.no_workspace_objects.filter(
+                bucket_start__gte=start,
+                deleted=False,
+            )
+            ledger = AgentccSpendLedger.no_workspace_objects.filter(deleted=False)
+            if period != "total":
+                ledger = ledger.filter(spend_date__gte=start.date())
+            if only_org := request.validated_query_data.get("org_id"):
+                logs = logs.filter(organization_id=only_org)
+                buckets = buckets.filter(organization_id=only_org)
+                ledger = ledger.filter(organization_id=only_org)
             scope_kind = None
             if not getattr(request, "_spend_summary_admin", False):
                 org_id = getattr(request, "_spend_summary_org_id", None)
                 if org_id is None:
                     return self._gm.forbidden_response("Organization required")
                 logs = logs.filter(organization_id=org_id)
+                buckets = buckets.filter(organization_id=org_id)
+                ledger = ledger.filter(organization_id=org_id)
                 scope_kind = getattr(request, "_spend_summary_scope", None)
                 if scope_kind == "api_key":
                     org_api_key = getattr(request, "_spend_summary_org_api_key", None)
@@ -182,35 +232,66 @@ class SpendSummaryView(APIView):
                     logs = (
                         logs.filter(api_key_id__in=key_ids) if key_ids else logs.none()
                     )
+                    buckets = (
+                        buckets.filter(api_key_id__in=key_ids)
+                        if key_ids
+                        else buckets.none()
+                    )
+                    ledger = (
+                        ledger.filter(api_key_id__in=key_ids)
+                        if key_ids
+                        else ledger.none()
+                    )
                 elif scope_kind == "member":
                     caller_user_id = getattr(request, "_spend_summary_user_id", None)
                     if not caller_user_id:
                         return self._gm.forbidden_response("User required")
                     logs = logs.filter(user_id=caller_user_id)
+                    # Unstored metric buckets carry no user_id, so member-scoped
+                    # callers only read stored logs and rolled-up spend ledger rows.
+                    buckets = buckets.none()
+                    ledger = ledger.filter(user_id=caller_user_id)
                 elif scope_kind != "org_admin":
                     return self._gm.forbidden_response("Insufficient permissions")
 
+            paging = {}
+            page_size = request.validated_query_data.get("page_size")
+            if page_size is not None:
+                paging["next_cursor"] = ""
+                # Every other caller reads one organization.
+                if scope_kind is None:
+                    page, paging["next_cursor"] = _page_of_organizations(
+                        logs,
+                        buckets,
+                        ledger,
+                        request.validated_query_data.get("cursor"),
+                        page_size,
+                    )
+                    logs = logs.filter(organization_id__in=page)
+                    buckets = buckets.filter(organization_id__in=page)
+                    ledger = ledger.filter(organization_id__in=page)
+
             cost_sum = Coalesce(Sum("cost"), Value(0), output_field=DecimalField())
 
-            # Per-org total spend
-            org_rows = (
-                logs.values("organization_id")
-                .annotate(total=cost_sum)
-                .filter(total__gt=0)
-            )
+            org_totals: dict[str, Decimal] = {}
+            per_key_totals: dict[str, dict[str, Decimal]] = {}
+            per_user_totals: dict[str, dict[str, Decimal]] = {}
+            per_model_totals: dict[str, dict[str, Decimal]] = {}
 
-            result = {}
-            for row in org_rows:
-                org_str = str(row["organization_id"])
-                result[org_str] = {
-                    "total_spend": float(row["total"]),
-                    "per_key": {},
-                    "per_user": {},
-                    "per_model": {},
-                }
+            for qs in (logs, buckets, ledger):
+                for row in (
+                    qs.values("organization_id")
+                    .annotate(total=cost_sum)
+                    .filter(total__gt=0)
+                ):
+                    org_str = str(row["organization_id"])
+                    org_totals[org_str] = org_totals.get(
+                        org_str, Decimal("0")
+                    ) + Decimal(row["total"])
 
             # The gateway charges the name at request time, even if the key is
-            # later renamed. For ID-only logs, resolve the name within the org.
+            # later renamed. For ID-only logs, unstored buckets, and ID-only
+            # ledger rows, resolve the name within the org.
             stored_name = (
                 AgentccAPIKey.no_workspace_objects.filter(
                     organization_id=OuterRef("organization_id"),
@@ -233,42 +314,125 @@ class SpendSummaryView(APIView):
                 .filter(total__gt=0)
             ):
                 org_str = str(row["organization_id"])
-                if org_str in result and row["key_name"]:
-                    result[org_str]["per_key"][row["key_name"]] = float(row["total"])
+                if org_str in org_totals and row["key_name"]:
+                    org_keys = per_key_totals.setdefault(org_str, {})
+                    org_keys[row["key_name"]] = org_keys.get(
+                        row["key_name"], Decimal("0")
+                    ) + Decimal(row["total"])
 
-            # Per-org, per-user spend (omitted for API-key-pair callers, which
-            # are scoped strictly to their own key's spend).
-            if scope_kind != "api_key":
-                for row in (
-                    logs.exclude(user_id__isnull=True)
-                    .exclude(user_id="")
-                    .values("organization_id", "user_id")
-                    .annotate(total=cost_sum)
-                    .filter(total__gt=0)
-                ):
-                    org_str = str(row["organization_id"])
-                    if org_str in result:
-                        result[org_str]["per_user"][row["user_id"]] = float(
-                            row["total"]
-                        )
-
-            # Per-org, per-model spend
             for row in (
-                logs.exclude(model__isnull=True)
-                .exclude(model="")
-                .values("organization_id", "model")
+                buckets.exclude(api_key_id="")
+                .annotate(
+                    key_name=Coalesce(
+                        Subquery(stored_name),
+                        Value(""),
+                        output_field=TextField(),
+                    ),
+                )
+                .values("organization_id", "key_name")
+                .exclude(key_name="")
                 .annotate(total=cost_sum)
                 .filter(total__gt=0)
             ):
                 org_str = str(row["organization_id"])
-                if org_str in result:
-                    result[org_str]["per_model"][row["model"]] = float(row["total"])
+                if org_str in org_totals and row["key_name"]:
+                    org_keys = per_key_totals.setdefault(org_str, {})
+                    org_keys[row["key_name"]] = org_keys.get(
+                        row["key_name"], Decimal("0")
+                    ) + Decimal(row["total"])
+
+            for row in (
+                ledger.exclude(key_name="")
+                .values("organization_id", "key_name")
+                .annotate(total=cost_sum)
+                .filter(total__gt=0)
+            ):
+                org_str = str(row["organization_id"])
+                if org_str in org_totals and row["key_name"]:
+                    org_keys = per_key_totals.setdefault(org_str, {})
+                    org_keys[row["key_name"]] = org_keys.get(
+                        row["key_name"], Decimal("0")
+                    ) + Decimal(row["total"])
+
+            for row in (
+                ledger.filter(key_name="")
+                .exclude(api_key_id="")
+                .annotate(
+                    resolved_key_name=Coalesce(
+                        Subquery(stored_name),
+                        Value(""),
+                        output_field=TextField(),
+                    ),
+                )
+                .values("organization_id", "resolved_key_name")
+                .exclude(resolved_key_name="")
+                .annotate(total=cost_sum)
+                .filter(total__gt=0)
+            ):
+                org_str = str(row["organization_id"])
+                if org_str in org_totals and row["resolved_key_name"]:
+                    org_keys = per_key_totals.setdefault(org_str, {})
+                    org_keys[row["resolved_key_name"]] = org_keys.get(
+                        row["resolved_key_name"], Decimal("0")
+                    ) + Decimal(row["total"])
+
+            # Per-org, per-user spend (omitted for API-key-pair callers, which
+            # are scoped strictly to their own key's spend).
+            if scope_kind != "api_key":
+                for qs in (logs, ledger):
+                    for row in (
+                        qs.exclude(user_id__isnull=True)
+                        .exclude(user_id="")
+                        .values("organization_id", "user_id")
+                        .annotate(total=cost_sum)
+                        .filter(total__gt=0)
+                    ):
+                        org_str = str(row["organization_id"])
+                        if org_str in org_totals:
+                            org_users = per_user_totals.setdefault(org_str, {})
+                            org_users[row["user_id"]] = org_users.get(
+                                row["user_id"], Decimal("0")
+                            ) + Decimal(row["total"])
+
+            # Per-org, per-model spend
+            for qs in (logs, buckets, ledger):
+                for row in (
+                    qs.exclude(model__isnull=True)
+                    .exclude(model="")
+                    .values("organization_id", "model")
+                    .annotate(total=cost_sum)
+                    .filter(total__gt=0)
+                ):
+                    org_str = str(row["organization_id"])
+                    if org_str in org_totals:
+                        org_models = per_model_totals.setdefault(org_str, {})
+                        org_models[row["model"]] = org_models.get(
+                            row["model"], Decimal("0")
+                        ) + Decimal(row["total"])
+
+            result = {
+                org_str: {
+                    "total_spend": float(total),
+                    "per_key": {
+                        k: float(v) for k, v in per_key_totals.get(org_str, {}).items()
+                    },
+                    "per_user": {
+                        u: float(v) for u, v in per_user_totals.get(org_str, {}).items()
+                    },
+                    "per_model": {
+                        m: float(v)
+                        for m, v in per_model_totals.get(org_str, {}).items()
+                    },
+                }
+                for org_str, total in org_totals.items()
+            }
 
             return self._gm.success_response(
                 {
                     "period": period,
                     "period_start": start.isoformat(),
                     "orgs": result,
+                    **paging,
                 }
             )
         except Exception as e:

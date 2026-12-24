@@ -36,8 +36,8 @@ export default function WidgetRenderer({
           gap: 1,
         }}
       >
-        <Iconify icon="solar:danger-circle-linear" width={24} />
-        <Typography fontSize={12}>
+        <Iconify icon="solar:danger-circle-linear" width={22} />
+        <Typography fontSize={11}>
           Unknown widget type: {widget.type}
         </Typography>
       </Box>
@@ -69,7 +69,7 @@ export default function WidgetRenderer({
         >
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.primary",
               overflow: "hidden",
@@ -105,7 +105,7 @@ export default function WidgetRenderer({
                   }}
                 />
                 <Typography
-                  sx={{ fontSize: 12, color: "primary.main", fontWeight: 500 }}
+                  sx={{ fontSize: 11, color: "primary.main", fontWeight: 500 }}
                 >
                   Running...
                 </Typography>
@@ -121,14 +121,14 @@ export default function WidgetRenderer({
                   px: 0.75,
                   py: 0.25,
                   borderRadius: "4px",
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 500,
                   color: "text.secondary",
                   flexShrink: 0,
                   "&:hover": { bgcolor: "action.hover", color: "primary.main" },
                 }}
               >
-                <Iconify icon="solar:refresh-linear" width={14} />
+                <Iconify icon="solar:refresh-linear" width={13} />
                 Rerun
               </ButtonBase>
             ) : null)}
@@ -161,7 +161,7 @@ export default function WidgetRenderer({
             ))}
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.disabled",
                 mt: 0.5,
                 fontStyle: "italic",

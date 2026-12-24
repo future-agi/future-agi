@@ -61,6 +61,13 @@ OUTCOME_BUCKETS = {
     "abandoned": "unresolved",
     "unclear": "unclear",
 }
+# The models refuse this install (Future AGI's managed models with no
+# license, a gateway that rejects the key): no retry can help, so the
+# preview fails at once and says what to change.
+NO_MODEL_CODE = "no_model"
+# A grouping split by an attribute none of the units read holds: it would
+# make no group but Other, so it can't be created; trying again won't help.
+NO_VALUES_CODE = "no_values"
 # Why a preview failed, as the setup page shows it. The worker records one of
 # these codes, never an error's own text.
 FAILURES: dict[str | None, str] = {
@@ -69,8 +76,35 @@ FAILURES: dict[str | None, str] = {
     "embeddings_unavailable": "Topics can't be found right now. Try again shortly.",
     "model_unavailable": "The sessions couldn't be read right now. Try again shortly.",
     "scope_unavailable": "These sessions can't be counted right now. Try again.",
+    NO_MODEL_CODE: (
+        "The preview needs a model, and this deployment can't reach one. Add "
+        "a license in Settings → License, or point Insights at your own models."
+    ),
+    NO_VALUES_CODE: "No values of this attribute were read in the last 30 days.",
     FAILED_CODE: "The preview couldn't finish. Try again.",
 }
+
+
+def models_refused(config) -> bool:
+    """Whether a preview read with a model can never run on this install
+    (its managed models with no license key), known without asking Future
+    AGI's managed service; False for Basic reading (no config yet, or a
+    Basic one), for the deployment's own models and without ee."""
+    if config is None or getattr(config, "basic_only", False):
+        return False
+    if getattr(config, "reading_mode", "") != "model":
+        return False
+    try:
+        from ee.agenthub.insights.llm import setup_refusal
+    except ImportError:
+        return False
+    try:
+        return setup_refusal() is not None
+    except Exception:  # noqa: BLE001 - the worker finds out instead
+        logger.warning("topics_preview_model_check_failed", exc_info=True)
+        return False
+
+
 SHOWN_KEYS = ("lens", "name", "sessions", "outcomes")
 
 
@@ -96,11 +130,14 @@ def start(
     kind: str = SETUP,
     recent_key: str | None = None,
     sessions_per_month: int | None = None,
+    question: str = "",
 ) -> str:
     """Records a new running preview of the project; returns its id. A
     setup preview fills its units per day on its first read (``daily``); a
-    grouping preview never does. With ``recent_key`` the preview is found
-    again by ``recent`` for RECENT_TTL_S."""
+    grouping preview never does, and keeps its ``question`` so what it finds
+    is noted for New grouping's picks (``found_groupings``). With
+    ``recent_key`` the preview is found again by ``recent`` for
+    RECENT_TTL_S."""
     preview_id = str(uuid.uuid4())
     entry = {
         "status": RUNNING,
@@ -116,11 +153,117 @@ def start(
         "daily": [],
         "daily_state": "pending" if kind == SETUP else "skip",
         "error_code": "",
+        "question": str(question or "")[:QUESTION_CHARS],
     }
     cache.set(_key(preview_id), entry, TTL_S)
     if recent_key:
         cache.set(_recent_key(project_id, recent_key), preview_id, RECENT_TTL_S)
     return preview_id
+
+
+# ─── Picks for a new grouping ────────────────────────────────────────────────
+# A grouping preview's question is kept at most this long.
+QUESTION_CHARS = 500
+# What the groupings previewed lately found, per project, is kept this long.
+FOUND_TTL_S = 7 * 24 * 3600
+# A language read in at least this share of the units (and this many) is a
+# group of its own.
+LANGUAGE_MIN_SHARE = 0.01
+LANGUAGE_MIN_UNITS = 3
+LANGUAGES_TTL_S = 600
+# Where a pick's groups were found: the units' own readings, or a preview.
+READINGS = "readings"
+PREVIEWED = "preview"
+
+
+def _found_key(project_id) -> str:
+    return f"topics-setup-preview:found:{project_id}"
+
+
+def question_key(question) -> str:
+    """A grouping's question as picks are matched by it: single spaces, no
+    closing question mark, any case."""
+    return " ".join(str(question or "").split()).rstrip("?").strip().casefold()
+
+
+def _note_found(entry: dict) -> None:
+    """Keeps how many groups a finished grouping preview found (Other left
+    out), under its question, for New grouping's picks."""
+    question = question_key(entry.get("question"))
+    if entry.get("kind") != LENS or not question:
+        return
+    groups = sum(
+        1
+        for topic in entry.get("topics") or []
+        if str(topic.get("name") or "").strip().casefold() != OTHER.casefold()
+    )
+    key = _found_key(entry.get("project_id"))
+    try:
+        found = cache.get(key) or {}
+        found[question] = {"groups": groups, "at": _now().isoformat()}
+        cache.set(key, found, FOUND_TTL_S)
+    except Exception:  # noqa: BLE001 - only the pick's count is lost
+        logger.warning("topics_grouping_found_unkept", exc_info=True)
+
+
+def _languages(project, unit: str, window) -> int:
+    """How many languages the units in ``window`` were read in, each with at
+    least LANGUAGE_MIN_SHARE of the units that have one (and
+    LANGUAGE_MIN_UNITS); one grouped read, kept LANGUAGES_TTL_S per project,
+    unit and day."""
+    from django.db.models import Count
+
+    from tracer.services.topics import store
+
+    key = f"topics-setup-preview:languages:{project.id}:{unit}:{window[1]:%Y-%m-%d}"
+    kept = cache.get(key)
+    if isinstance(kept, int):
+        return kept
+    rows = (
+        store.facts(project, unit=unit, window=window)
+        .exclude(language="")
+        .order_by()
+        .values("language")
+        .annotate(n=Count("id"))
+    )
+    counts = [int(row["n"]) for row in rows]
+    least = max(LANGUAGE_MIN_UNITS, LANGUAGE_MIN_SHARE * sum(counts))
+    languages = sum(1 for n in counts if n >= least)
+    cache.set(key, languages, LANGUAGES_TTL_S)
+    return languages
+
+
+def found_groupings(project, unit: str, window) -> list[dict]:
+    """New grouping's picks found in the project's own data, each with how
+    many groups it makes, ``[{key, question, groups, source}]``:
+
+    - ``language``: the languages users wrote in, from the readings of the
+      units in ``window`` (one with at least 1% of the units that have a
+      language, and 3 of them, is a group); none when no unit has one;
+    - each grouping previewed in the last week, by its question, with the
+      groups its sample found."""
+    picks: list[dict] = []
+    languages = _languages(project, unit, window)
+    if languages:
+        picks.append(
+            {
+                "key": "language",
+                "question": "",
+                "groups": languages,
+                "source": READINGS,
+            }
+        )
+    found = cache.get(_found_key(project.id)) or {}
+    for question, item in sorted(found.items()):
+        picks.append(
+            {
+                "key": "",
+                "question": question,
+                "groups": int((item or {}).get("groups") or 0),
+                "source": PREVIEWED,
+            }
+        )
+    return picks
 
 
 def recent(project_id, key: str) -> str | None:
@@ -272,6 +415,7 @@ def finish(preview_id, found: dict, *, sessions_per_month: int | None) -> None:
         topics=topics,
     )
     cache.set(_key(preview_id), entry, TTL_S)
+    _note_found(entry)
 
 
 def fail(preview_id, code: str) -> None:
@@ -290,8 +434,12 @@ def fail(preview_id, code: str) -> None:
 def shown(entry: dict) -> dict:
     """An entry as the API returns it."""
     error = ""
+    failed: dict[str, str] = {}
     if entry["status"] == FAILED:
         error = FAILURES.get(entry.get("error_code"), FAILURES[FAILED_CODE])
+        # Why, as a code ("no_model": trying again won't help).
+        code = entry.get("error_code")
+        failed["error_code"] = str(code) if code in FAILURES else FAILED_CODE
     return {
         "status": entry["status"],
         "population": entry.get("population"),
@@ -305,6 +453,7 @@ def shown(entry: dict) -> dict:
             "credits_per_month": None,
         },
         "error": error,
+        **failed,
     }
 
 

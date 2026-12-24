@@ -36,7 +36,9 @@ vi.mock("../../hooks/useGatewayAdmin", async (importOriginal) => ({
 }));
 
 const renderPage = (initialEntry = "/dashboard/gateway/accounts") => {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   return render(
     <HelmetProvider>
       <MemoryRouter initialEntries={[initialEntry]}>
@@ -129,7 +131,10 @@ describe("ConnectedAccountsPage", () => {
                 status: "active",
               },
             ],
-            policy: { strategy: "cache_sticky_balanced", fallback_to_byok: true },
+            policy: {
+              strategy: "cache_sticky_balanced",
+              fallback_to_byok: true,
+            },
             health: { total_accounts: 1, active_accounts: 1 },
           },
         });
@@ -143,8 +148,12 @@ describe("ConnectedAccountsPage", () => {
 
     expect(await screen.findByText("Team Codex")).toBeTruthy();
     fireEvent.click(screen.getByTestId("pool-usage-btn-acc_codex_1"));
-    expect(await screen.findByTestId("account-pools-analytics-tab")).toBeTruthy();
-    expect(screen.getByTestId("account-analytics-open-logs-link")).toHaveAttribute(
+    expect(
+      await screen.findByTestId("account-pools-analytics-tab"),
+    ).toBeTruthy();
+    expect(
+      screen.getByTestId("account-analytics-open-logs-link"),
+    ).toHaveAttribute(
       "href",
       "/dashboard/gateway/logs?account_pool_id=acc_codex_1",
     );
@@ -160,14 +169,18 @@ describe("ConnectedAccountsPage", () => {
     });
     // All Accounts: a user's and a key's logs span every account in the
     // window, not only their top account.
-    expect(screen.getByTestId("account-analytics-view-logs-user-u1")).toHaveAttribute(
+    expect(
+      screen.getByTestId("account-analytics-view-logs-user-u1"),
+    ).toHaveAttribute(
       "href",
       "/dashboard/gateway/logs?account_pool_id=acc_codex_1&user_id=u1",
     );
 
     fireEvent.click(screen.getByTestId("account-analytics-subtab-api_key"));
     expect(screen.getByText("Prod Key")).toBeTruthy();
-    expect(screen.getByTestId("account-analytics-view-logs-api_key-gw_key_1")).toHaveAttribute(
+    expect(
+      screen.getByTestId("account-analytics-view-logs-api_key-gw_key_1"),
+    ).toHaveAttribute(
       "href",
       "/dashboard/gateway/logs?account_pool_id=acc_codex_1&api_key_id=gw_key_1",
     );
@@ -182,8 +195,14 @@ describe("ConnectedAccountsPage", () => {
           return Promise.resolve({
             data: {
               accounts,
-              policy: { strategy: "cache_sticky_balanced", fallback_to_byok: true },
-              health: { total_accounts: accounts.length, active_accounts: accounts.length },
+              policy: {
+                strategy: "cache_sticky_balanced",
+                fallback_to_byok: true,
+              },
+              health: {
+                total_accounts: accounts.length,
+                active_accounts: accounts.length,
+              },
             },
           });
         }
@@ -261,9 +280,9 @@ describe("ConnectedAccountsPage", () => {
       ]);
       renderPage();
       expect(await screen.findByText("Re-auth needed")).toBeTruthy();
-      expect(screen.getByTestId("pool-refresh-oauth-btn-acc_lost")).toHaveTextContent(
-        "Reconnect",
-      );
+      expect(
+        screen.getByTestId("pool-refresh-oauth-btn-acc_lost"),
+      ).toHaveTextContent("Reconnect");
       expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
     });
 
@@ -284,7 +303,8 @@ describe("ConnectedAccountsPage", () => {
         data: {
           provider: "openai-codex",
           state: "reconnect-state",
-          authorization_url: "https://auth.openai.com/oauth/authorize?state=reconnect-state",
+          authorization_url:
+            "https://auth.openai.com/oauth/authorize?state=reconnect-state",
           needs_manual_callback: true,
         },
       });
@@ -327,7 +347,9 @@ describe("ConnectedAccountsPage", () => {
       renderPage();
       fireEvent.click(await screen.findByTestId("featured-oauth-btn-openai"));
       fireEvent.click(await screen.findByTestId("pool-start-oauth-btn"));
-      expect(await screen.findByTestId("pool-oauth-client-id-input")).toBeTruthy();
+      expect(
+        await screen.findByTestId("pool-oauth-client-id-input"),
+      ).toBeTruthy();
     });
 
     it("disables balancing select and BYOK & Credits fallback while PUT policy is unavailable on dev", async () => {
@@ -355,7 +377,9 @@ describe("ConnectedAccountsPage", () => {
       ]);
       axios.patch.mockResolvedValue({ data: {} });
       renderPage();
-      expect(await screen.findByText("5,000 tokens/day · $20/month")).toBeTruthy();
+      expect(
+        await screen.findByText("5,000 tokens/day · $20/month"),
+      ).toBeTruthy();
       fireEvent.click(screen.getByTestId("pool-limits-btn-acc_1"));
       fireEvent.change(await screen.findByLabelText("Daily token limit"), {
         target: { value: "1000" },
@@ -383,7 +407,7 @@ describe("ConnectedAccountsPage", () => {
         accountsResponse([]);
         renderPage();
         fireEvent.click(await screen.findByTestId("featured-oauth-btn-google"));
-        expect(await screen.findByText(/served over HTTPS/)).toBeTruthy();
+        expect(await screen.findByText(/Browser sign-in needs HTTPS/)).toBeTruthy();
         expect(screen.getByTestId("pool-start-oauth-btn").disabled).toBe(true);
       } finally {
         Object.defineProperty(window, "location", {
@@ -407,7 +431,7 @@ describe("ConnectedAccountsPage", () => {
       );
     });
 
-    it("displays explicit 'Models unverified' state and dismissible OAuth-only owner notice", async () => {
+    it("displays explicit 'Models unverified' state and no repeated OAuth-only notice", async () => {
       window.localStorage.removeItem("agentcc_oauth_only_notice_dismissed");
       accountsResponse([
         {
@@ -430,11 +454,7 @@ describe("ConnectedAccountsPage", () => {
       expect(screen.getByTestId("models-unverified-chip")).toBeTruthy();
       expect(screen.getByText("Models unverified")).toBeTruthy();
 
-      const notice = screen.getByTestId("oauth-only-owner-notice");
-      expect(notice).toBeTruthy();
-      expect(notice.textContent).toMatch(/OAuth-only/i);
-      const closeBtn = notice.querySelector("button");
-      fireEvent.click(closeBtn);
+      // The page description already says OAuth only; no repeat notice.
       expect(screen.queryByTestId("oauth-only-owner-notice")).toBeNull();
     });
 
@@ -474,7 +494,9 @@ describe("ConnectedAccountsPage", () => {
       expect(wsScopePill).toHaveAttribute("aria-disabled", "true");
       fireEvent.click(wsScopePill);
       expect(axios.patch).not.toHaveBeenCalled();
-      expect(screen.getByTestId("pool-pause-toggle-acc_ws").disabled).toBe(true);
+      expect(screen.getByTestId("pool-pause-toggle-acc_ws").disabled).toBe(
+        true,
+      );
       expect(screen.getByTestId("pool-limits-btn-acc_ws").disabled).toBe(true);
       expect(screen.getByTestId("pool-remove-btn-acc_ws").disabled).toBe(true);
       expect(screen.getByTestId("pool-refresh-oauth-btn-acc_ws").disabled).toBe(
@@ -517,9 +539,10 @@ describe("ConnectedAccountsPage", () => {
       const teamOption = screen.getByTestId("pool-scope-option-workspace_pool");
       expect(teamOption).toHaveAttribute("aria-disabled", "true");
       fireEvent.click(teamOption);
-      expect(
-        screen.getByTestId("pool-scope-option-personal"),
-      ).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByTestId("pool-scope-option-personal")).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
     });
   });
 });

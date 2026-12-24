@@ -128,3 +128,39 @@ def preview(
     if sessions and not out:
         raise InsightModelError(discover.NOTHING_READ, unavailable=True)
     return out
+
+
+def examples(
+    project_id: str,
+    picked,
+    *,
+    unit: str | None = None,
+    redact_pii: bool = False,
+) -> list[dict]:
+    """``[{session_id, excerpt, label}]`` for units a grouping preview
+    already put in its groups (``picked``: ``[(unit id, group)]``), in that
+    order: their opening words, read with no model. A unit with no text to
+    show is left out."""
+    from tracer.services.topics.store import canonical_unit_id
+
+    picked = list(picked or [])
+    if not picked:
+        return []
+    unit = discover.resolve_unit(project_id, unit)
+    ids = [unit_id for unit_id, _ in picked]
+    loaded = discover.load_units(str(project_id), unit, ids, redact_pii=redact_pii)
+    by_id = {canonical_unit_id(key): text for key, text in (loaded or {}).items()}
+    out = []
+    for unit_id, label in picked:
+        unit_text = by_id.get(canonical_unit_id(unit_id))
+        if unit_text is None or getattr(unit_text, "content_unavailable", False):
+            continue
+        excerpt = (
+            summarise._redacted(unit_text.excerpt) if redact_pii else unit_text.excerpt
+        )
+        if not str(excerpt or "").strip():
+            continue
+        out.append(
+            {"session_id": unit_text.unit_id, "excerpt": excerpt, "label": label}
+        )
+    return out

@@ -13,6 +13,8 @@ import {
 import Section from "src/components/section";
 import {
   SIMULATION_CREDIT_RATE_LABEL,
+  SIMULATION_CREDIT_USD,
+  formatRunCreditsUsd,
   creditLimitInputValue,
   formatCreditLimit,
   parseCreditLimitInput,
@@ -114,7 +116,7 @@ export default function SimulationRunLimitCard() {
         </Typography>
       </Stack>
 
-      <Section variant="panel" sx={{ p: 2.5 }}>
+      <Section variant="panel">
         <Stack
           direction={{ xs: "column", sm: "row" }}
           alignItems={{ xs: "flex-start", sm: "center" }}
@@ -173,6 +175,19 @@ export default function SimulationRunLimitCard() {
                   },
                 }}
               />
+              <Typography
+                data-testid="run-policy-usd-equivalent"
+                sx={{
+                  typography: "s3",
+                  color: "text.secondary",
+                  whiteSpace: "nowrap",
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                {parsedValue != null
+                  ? `≈ ${formatRunCreditsUsd(parsedValue)} (1 credit = $${SIMULATION_CREDIT_USD})`
+                  : `1 credit = $${SIMULATION_CREDIT_USD}`}
+              </Typography>
               <Button
                 variant="contained"
                 size="small"

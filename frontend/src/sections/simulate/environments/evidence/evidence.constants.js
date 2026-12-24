@@ -51,7 +51,7 @@ export const EVIDENCE_COPY = {
   // The action and the button that confirms it share one name.
   create: "Create environment test",
   creating: "Creating…",
-  transcriptPrivacy: `Emails, phone and card numbers, SSNs and API keys become placeholders. Up to ${MAX_IMPORT_KEPT_CHARS.toLocaleString("en-US")} characters per import.`,
+  transcriptPrivacy: `Emails, phone numbers, card and ID numbers, IP addresses and keys become placeholders. Up to ${MAX_IMPORT_KEPT_CHARS.toLocaleString("en-US")} characters per import.`,
   dropHeading: "Choose files or drag & drop them here",
   dropFormats:
     "JSON messages (.json), User: / Agent: lines (.txt) or CSV with role and text (.csv)",

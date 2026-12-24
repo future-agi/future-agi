@@ -25,7 +25,10 @@ vi.mock("src/sections/evals/components/TracingTestMode", () => {
 });
 
 vi.mock("src/sections/evals/components/DatasetTestMode", () => {
-  const M = React.forwardRef(() => <div />);
+  const M = React.forwardRef((props, _ref) => {
+    capturedProps.dataset = props;
+    return <div />;
+  });
   M.displayName = "DatasetTestModeMock";
   return { default: M, JsonValueTree: () => <div /> };
 });
@@ -77,7 +80,7 @@ vi.mock("src/sections/evals/components/LLMPromptEditor", () => ({
 }));
 
 vi.mock("src/sections/evals/components/CodeEvalEditor", () => ({
-  default: () => <div />,
+  default: () => <div data-testid="custom-code-editor" />,
 }));
 
 vi.mock("src/sections/evals/components/OutputTypeConfig", () => ({
@@ -118,7 +121,7 @@ const {
   stableVersions,
   stableCreateVersion,
   stableCompositeDetail,
-  stableUnionKeys,
+  stableChildInputs,
 } = vi.hoisted(() => ({
   stableEvalDetail: {
     data: {
@@ -137,7 +140,15 @@ const {
   stableVersions: { data: { versions: [] } },
   stableCreateVersion: { mutateAsync: async () => ({}) },
   stableCompositeDetail: { data: null },
-  stableUnionKeys: [],
+  stableChildInputs: {
+    keys: [],
+    required: [],
+    unknown: false,
+    hasData: true,
+    isLoading: false,
+    isError: false,
+    retry: () => {},
+  },
 }));
 
 vi.mock("src/sections/evals/hooks/useEvalDetail", () => ({
@@ -155,7 +166,7 @@ vi.mock("src/sections/evals/hooks/useCompositeEval", () => ({
 }));
 
 vi.mock("src/sections/evals/hooks/useCompositeChildrenKeys", () => ({
-  useCompositeChildrenInputs: () => ({ keys: stableUnionKeys }),
+  useCompositeChildrenInputs: () => stableChildInputs,
 }));
 
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => {
@@ -243,6 +254,61 @@ it("supplies the simulation's configured fields to the variable mapper", async (
   await waitFor(() =>
     expect(capturedProps.simulation?.sourceColumns).toEqual(sourceColumns),
   );
+});
+
+it("maps an agent step's eval to the upstream values it is given", async () => {
+  const sourceColumns = [
+    { field: "Answer.response", headerName: "Answer.response" },
+  ];
+  renderConfigFull({ source: "agent-playground", sourceColumns });
+  await waitFor(() =>
+    expect(capturedProps.dataset?.sourceColumns).toEqual(sourceColumns),
+  );
+});
+
+it("attaches a registered function without requiring or editing sandbox code", async () => {
+  const previous = stableEvalDetail.data;
+  stableEvalDetail.data = {
+    id: "tpl-1",
+    templateId: "tpl-1",
+    name: "tool_call_loop_repetition",
+    owner: "system",
+    eval_type: "code",
+    output_type: "pass_fail",
+    required_keys: [],
+    config: {
+      eval_type_id: "ToolCallLoopRepetition",
+      required_keys: [],
+      function_params_schema: { window_size: { type: "integer", default: 100 } },
+    },
+  };
+  try {
+    const onSave = vi.fn();
+    renderConfigFull({ onSave });
+    await act(async () => capturedProps.tracing.onReadyChange(true, {}));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Add Evaluation" }),
+      ).toBeEnabled(),
+    );
+    expect(screen.queryByTestId("custom-code-editor")).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/Built-in function evaluator/),
+    ).toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText("window_size"));
+    await userEvent.type(screen.getByLabelText("window_size"), "8");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Add Evaluation" }),
+    );
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateId: "tpl-1",
+        params: { window_size: 8 },
+      }),
+    );
+  } finally {
+    stableEvalDetail.data = previous;
+  }
 });
 
 it("authors a decision rubric in the attach drawer and forwards the exact route and mapping to preview and binding", async () => {
@@ -1236,5 +1302,87 @@ describe("EvalPickerConfigFull — judge model params", () => {
 
     await clickAdd();
     expect(onSave.mock.calls[0][0].model_params).toEqual({ temperature: 0 });
+  });
+});
+
+
+describe("EvalPickerConfigFull — composite child weight visibility", () => {
+  afterEach(() => {
+    stableCompositeDetail.data = null;
+    stableEvalDetail.data.template_type = "single";
+    stableEvalDetail.data.eval_type = "llm";
+  });
+
+  const renderComposite = (compositeDetailData) => {
+    Object.assign(stableEvalDetail.data, {
+      template_type: "composite",
+      eval_type: "composite",
+    });
+    stableCompositeDetail.data = compositeDetailData;
+    return render(
+      <EvalPickerProvider
+        source="task"
+        sourceId="task-1"
+        existingEvals={[]}
+        onEvalAdded={() => {}}
+        onClose={() => {}}
+      >
+        <EvalPickerConfigFull
+          evalData={{
+            id: "tpl-comp-1",
+            templateId: "tpl-comp-1",
+            name: "safety_gate_composite",
+            template_type: "composite",
+            eval_type: "composite",
+          }}
+          onBack={() => {}}
+          onSave={() => {}}
+          isSaving={false}
+        />
+      </EvalPickerProvider>,
+    );
+  };
+
+  it("hides child weight inputs for min (safety gate) aggregation", async () => {
+    renderComposite({
+      aggregation_enabled: true,
+      aggregation_function: "min",
+      children: [
+        { child_id: "c1", child_name: "Toxicity", eval_type: "llm", weight: 1 },
+        { child_id: "c2", child_name: "PII Check", eval_type: "llm", weight: 1 },
+      ],
+    });
+
+    expect(await screen.findByText("#1 Toxicity")).toBeInTheDocument();
+    expect(screen.getByText("#2 PII Check")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Weight for Toxicity")).toBeNull();
+    expect(screen.queryByLabelText("Weight for PII Check")).toBeNull();
+  });
+
+  it("hides child weight inputs when aggregation is disabled", async () => {
+    renderComposite({
+      aggregation_enabled: false,
+      aggregation_function: "weighted_avg",
+      children: [
+        { child_id: "c1", child_name: "Toxicity", eval_type: "llm", weight: 1 },
+      ],
+    });
+
+    expect(await screen.findByText("#1 Toxicity")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Weight for Toxicity")).toBeNull();
+  });
+
+  it("shows child weight inputs for weighted_avg aggregation", async () => {
+    renderComposite({
+      aggregation_enabled: true,
+      aggregation_function: "weighted_avg",
+      children: [
+        { child_id: "c1", child_name: "Toxicity", eval_type: "llm", weight: 2 },
+        { child_id: "c2", child_name: "PII Check", eval_type: "llm", weight: 1 },
+      ],
+    });
+
+    expect(await screen.findByLabelText("Weight for Toxicity")).toHaveValue(2);
+    expect(screen.getByLabelText("Weight for PII Check")).toHaveValue(1);
   });
 });

@@ -127,7 +127,7 @@ export default function ArchiveScenarioButton({
         color="inherit"
         disabled={mutation.isPending}
         onClick={() => run(true)}
-        startIcon={<Iconify icon="solar:restart-linear" width={14} />}
+        startIcon={<Iconify icon="solar:restart-linear" width={13} />}
         sx={{ flexShrink: 0 }}
       >
         {COPY.restore}
@@ -142,7 +142,7 @@ export default function ArchiveScenarioButton({
         variant="outlined"
         color="inherit"
         onClick={(event) => setAnchor(event.currentTarget)}
-        startIcon={<Iconify icon="solar:archive-linear" width={14} />}
+        startIcon={<Iconify icon="solar:archive-linear" width={13} />}
         sx={{ flexShrink: 0 }}
       >
         {COPY.action}

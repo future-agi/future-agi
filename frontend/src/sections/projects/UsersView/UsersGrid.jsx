@@ -11,6 +11,7 @@ import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
 import useUsersStore from "./Store/usersStore";
+import { isUnsupportedUsersAttributeKey } from "./userAttributeFilter";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import {
   getUsersColumnConfig,
@@ -66,7 +67,7 @@ const getUsersGridThemeParams = (theme) => ({
   wrapperBorder: { width: 0 },
   wrapperBorderRadius: 0,
   rowBorder: { width: 1, color: theme.palette.border.subtle },
-  headerFontSize: "13px",
+  headerFontSize: "12px",
   headerFontWeight: theme.typography.fontWeightMedium,
   headerBackgroundColor: "transparent",
   headerTextColor: theme.palette.text.primary,
@@ -352,7 +353,7 @@ const UsersGrid = React.forwardRef(
         attributeKeys: visible
           .filter((column) => column?.groupBy === "Custom Columns")
           .map((column) => column.id)
-          .filter(Boolean),
+          .filter((key) => Boolean(key) && !isUnsupportedUsersAttributeKey(key)),
       };
     }, [columns, includeProject]);
 
@@ -789,7 +790,7 @@ const UsersGrid = React.forwardRef(
         suppressHeaderContextMenu: true,
         cellStyle: {
           padding: "0px 20px",
-          fontSize: "12px",
+          fontSize: "11px",
           height: "100%",
           display: "flex",
           alignItems: "center",

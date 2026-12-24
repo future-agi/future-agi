@@ -139,9 +139,16 @@ def _callback_redirect(*, state: str, connection_id: str = "") -> HttpResponseRe
     query = {"slack": state}
     if connection_id:
         query["connection_id"] = connection_id
-    return HttpResponseRedirect(
+    response = HttpResponseRedirect(
         f"{app_url.rstrip('/')}/dashboard/settings/integrations?{urlencode(query)}"
     )
+    # The install runs in a popup the Integrations page opened. Django's default
+    # Cross-Origin-Opener-Policy: same-origin on this cross-origin hop moves the
+    # popup into a new browsing context group, so the opener reads it as closed
+    # and the popup can no longer settle the attempt. SecurityMiddleware only
+    # sets the header when the view has not.
+    response["Cross-Origin-Opener-Policy"] = "unsafe-none"
+    return response
 
 
 def slack_oauth_callback(request):

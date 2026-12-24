@@ -83,7 +83,7 @@ export default function SeeWhyButton({
         aria-expanded={open}
         onClick={() => setOpen(true)}
         data-testid="results-see-why"
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         sx={{
           ...BTN_SX,
           px: 1,
@@ -110,7 +110,7 @@ export default function SeeWhyButton({
           >
             <Iconify
               icon="solar:checklist-minimalistic-linear"
-              width={16}
+              width={14}
               sx={{ color: "amber.600", flexShrink: 0, mt: 0.25 }}
             />
             <span>
@@ -137,7 +137,7 @@ export default function SeeWhyButton({
             onClick={() => run(it.key)}
           >
             <ListItemIcon sx={{ minWidth: 28 }}>
-              <Iconify icon={it.icon} width={16} />
+              <Iconify icon={it.icon} width={14} />
             </ListItemIcon>
             <ListItemText
               primary={it.label}
@@ -158,7 +158,7 @@ export default function SeeWhyButton({
             }}
           >
             <ListItemIcon sx={{ minWidth: 28 }}>
-              <Iconify icon="solar:git-branch-linear" width={16} />
+              <Iconify icon="solar:git-branch-linear" width={14} />
             </ListItemIcon>
             <ListItemText
               primary={why.fixLabel}

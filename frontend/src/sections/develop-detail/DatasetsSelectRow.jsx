@@ -220,7 +220,7 @@ const DatasetsSelectRow = ({
   // const buttonStyles = {
   //   color: theme.palette.text.primary,
   //   border: "1px solid",
-  //   fontSize: "12px",
+  //   fontSize: "11px",
   //   fontWeight: 400,
   //   borderColor: theme.palette.divider,
   //   paddingY: theme.spacing(2),
@@ -289,12 +289,12 @@ const DatasetsSelectRow = ({
               borderColor: "primary.light",
             }}
           >
-            <Iconify icon="solar:box-minimalistic-linear" width={20} />
+            <Iconify icon="solar:box-minimalistic-linear" width={18} />
             <Box>
-              <Box sx={{ fontSize: "12px", color: "text.secondary" }}>
+              <Box sx={{ fontSize: "11px", color: "text.secondary" }}>
                 Scenario
               </Box>
-              <Box sx={{ fontSize: "12px", fontWeight: 500 }}>
+              <Box sx={{ fontSize: "11px", fontWeight: 500 }}>
                 {scenarioName}
               </Box>
             </Box>
@@ -348,7 +348,7 @@ const DatasetsSelectRow = ({
                   }}
                 >
                   <CircularProgress size={16} />
-                  <Box sx={{ color: "text.secondary", fontSize: "12px" }}>
+                  <Box sx={{ color: "text.secondary", fontSize: "11px" }}>
                     {fromScenario
                       ? "Loading scenarios..."
                       : "Loading datasets..."}
@@ -478,7 +478,7 @@ const DatasetsSelectRow = ({
                     startIcon={
                       <SvgColor
                         src="/assets/icons/custom/compare.svg"
-                        // sx={{ width: "16px", height: "16px", color: theme.palette.text.primary }}
+                        // sx={{ width: "14px", height: "14px", color: theme.palette.text.primary }}
                       />
                     }
                     // sx={buttonStyles}
@@ -550,7 +550,7 @@ const DatasetsSelectRow = ({
                       startIcon={
                         <SvgColor
                           src={`/assets/icons/action_buttons/${button.icon}.svg`}
-                          // sx={{ width: "16px", height: "16px", color: theme.palette.text.primary }}
+                          // sx={{ width: "14px", height: "14px", color: theme.palette.text.primary }}
                         />
                       }
                       disabled={

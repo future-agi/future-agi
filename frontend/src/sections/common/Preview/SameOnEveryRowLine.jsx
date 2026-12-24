@@ -101,7 +101,7 @@ export default function SameOnEveryRowLine({ datasetId, columns }) {
         onClick={(e) => setAnchor(e.currentTarget)}
         sx={{ p: 0.25 }}
       >
-        <Iconify icon="solar:menu-dots-bold" width={16} />
+        <Iconify icon="solar:menu-dots-bold" width={14} />
       </IconButton>
       <Popover
         open={Boolean(anchor)}

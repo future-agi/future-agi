@@ -38,6 +38,9 @@ func (s brokenBatchStore) Unleased(context.Context) ([]string, error)          {
 func (s brokenBatchStore) Discard(context.Context, string, time.Time, time.Duration) error {
 	return nil
 }
+func (s brokenBatchStore) List(context.Context, string) ([]batch.ListRow, error) {
+	return nil, s.err
+}
 
 // When the shared batch store cannot be reached, the batch routes answer 503, not
 // 404: the batch may well exist. A batch the store does not have is still 404.

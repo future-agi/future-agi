@@ -28,6 +28,7 @@ CONTEXTS = ('.', 'futureagi', 'frontend', 'agentcc-gateway', 'fi-collector',
             'services/omega-gateway', 'services/omega-hub-checker',
             'services/omega-hub-checker/runner',
             'futureagi/model_serving', 'futureagi/code-executor', 'deploy/standalone',
+            'deploy/hub-runner',
             'deploy/tests/update_e2e/fakeapp', 'futureagi/ee/cloud',
             # Skills E2E images: the J6 guest fixture and the native and TypeScript
             # runtimes, each built from its own directory by the Skills harness.

@@ -216,7 +216,9 @@ def test_hosted_runner_build_target_attaches_simulation_headers(monkeypatch):
     monkeypatch.delenv(SIMULATION_HEADER_SECRET_ENV, raising=False)
     # No stored chat-endpoint source exists yet, so stand one in.
     creds = SimpleNamespace(server_url="https://agent.example/chat", api_key="")
-    monkeypatch.setattr(hosted_runner, "_chat_target_credentials", lambda _a: creds)
+    monkeypatch.setattr(
+        hosted_runner, "_chat_target_credentials", lambda _a, **_kw: creds
+    )
     target = hosted_runner._build_target(SimpleNamespace(), run_id="run-http-77")
     assert target["adapter"] == "http"
     assert target["config"]["url"] == "https://agent.example/chat"

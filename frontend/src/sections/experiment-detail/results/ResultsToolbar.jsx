@@ -368,7 +368,7 @@ const ShowMenu = ({
           aria-haspopup="menu"
           aria-label={`Show: ${label(value)}`}
           onClick={(e) => setAnchor(e.currentTarget)}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           data-testid="results-show-menu"
           sx={{
             px: 1.25,

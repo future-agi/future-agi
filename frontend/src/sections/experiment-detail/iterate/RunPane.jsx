@@ -233,7 +233,7 @@ const RunPane = ({ dock, pending, onRun }) => {
             size="medium"
             loading={pending}
             onClick={() => onRun({ asIs: true })}
-            startIcon={<Iconify icon="solar:restart-linear" width={18} />}
+            startIcon={<Iconify icon="solar:restart-linear" width={16} />}
             data-testid="iterate-rerun-as-is"
           >
             Rerun as is
@@ -253,7 +253,7 @@ const RunPane = ({ dock, pending, onRun }) => {
                 loading={pending}
                 disabled={Boolean(reason)}
                 onClick={() => onRun({ asIs: false })}
-                startIcon={<Iconify icon="solar:play-linear" width={18} />}
+                startIcon={<Iconify icon="solar:play-linear" width={16} />}
               >
                 {lands.newExperiment && !quickTest
                   ? "Test a fix in a new experiment"

@@ -15,6 +15,9 @@ Skip Rules:
     A node should be skipped when:
     - A connected upstream node failed, was skipped, or finished without valid data
     - AND the affected input port has no default value
+    A node with a dead input from an untaken conditional branch is skipped with
+    reason "Branch not taken" unless every conditional it depends on took a branch
+    feeding the node.
 """
 
 from dataclasses import dataclass
@@ -23,8 +26,14 @@ from uuid import UUID
 
 from agent_playground.models import ExecutionData, NodeExecution
 from agent_playground.models.choices import NodeExecutionStatus, PortDirection
+from agent_playground.services.engine.branching import (
+    BRANCH_NOT_TAKEN_REASON,
+    is_dead_input,
+    on_taken_branches,
+)
 
 if TYPE_CHECKING:
+    from agent_playground.models import Port
     from agent_playground.services.engine.analyzer import GraphTopology
 
 
@@ -50,6 +59,23 @@ class NodeReadinessResult:
     should_skip: bool
     skip_reason: str | None
     unsatisfied_ports: list[PortSatisfactionInfo]
+
+
+def _dead_port(
+    port: "Port",
+    has_default: bool,
+    upstream_status: str,
+) -> PortSatisfactionInfo:
+    return PortSatisfactionInfo(
+        port_id=port.id,
+        port_key=port.routing_key,
+        is_satisfied=False,
+        has_data=False,
+        is_valid=False,
+        has_default=has_default,
+        upstream_status=NodeExecutionStatus(upstream_status),
+        reason=BRANCH_NOT_TAKEN_REASON,
+    )
 
 
 def _get_port_data(
@@ -113,6 +139,7 @@ def check_node_readiness(
         )
 
     unsatisfied_ports: list[PortSatisfactionInfo] = []
+    dead_ports: list[PortSatisfactionInfo] = []
     should_skip = False
     skip_reason = None
 
@@ -210,6 +237,12 @@ def check_node_readiness(
             # Check if upstream produced valid data for this port
             has_data, is_valid = _get_port_data(edge.source_port_id, graph_execution_id)
 
+            if is_dead_input(
+                upstream_execution, topology.nodes.get(source_node_id), has_data
+            ):
+                dead_ports.append(_dead_port(port, has_default, upstream_status))
+                continue
+
             if (has_data and is_valid) or has_default:
                 continue
 
@@ -238,6 +271,11 @@ def check_node_readiness(
             NodeExecutionStatus.SKIPPED,
         ):
             # Upstream failed or was skipped
+            if is_dead_input(
+                upstream_execution, topology.nodes.get(source_node_id), has_data=False
+            ):
+                dead_ports.append(_dead_port(port, has_default, upstream_status))
+                continue
             if has_default:
                 continue  # Satisfied with default
             else:
@@ -277,6 +315,18 @@ def check_node_readiness(
                     reason=f"Upstream still {upstream_status}",
                 )
             )
+
+    if dead_ports and not should_skip and not unsatisfied_ports:
+        if on_taken_branches(node_id, topology, graph_execution_id):
+            return NodeReadinessResult(
+                is_ready=True, should_skip=False, skip_reason=None, unsatisfied_ports=[]
+            )
+        return NodeReadinessResult(
+            is_ready=False,
+            should_skip=True,
+            skip_reason=BRANCH_NOT_TAKEN_REASON,
+            unsatisfied_ports=dead_ports,
+        )
 
     is_ready = len(unsatisfied_ports) == 0 and not should_skip
 

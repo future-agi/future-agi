@@ -236,7 +236,7 @@ export default function ModelParametersPopover({
                   title="Reasoning visibility depends on model support. Some models may not display it."
                 >
                   <SvgColor
-                    sx={{ height: "16px", width: "16px" }}
+                    sx={{ height: "14px", width: "14px" }}
                     src="/assets/icons/ic_info.svg"
                   />
                 </CustomTooltip>

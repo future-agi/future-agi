@@ -1,7 +1,7 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
 import { HelmetProvider } from "react-helmet-async";
-import { MemoryRouter, Outlet } from "react-router-dom";
+import { MemoryRouter, Outlet, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -107,5 +107,34 @@ describe("Router auth fast path", () => {
       setupOrgPreload,
       bareSetupOrgPreload,
     ]);
+  });
+
+  it("redirects /auth/signup to /auth/jwt/register while preserving query parameters", async () => {
+    mocks.deploymentMode = {
+      isOSS: false,
+      isCloud: true,
+      isSuccess: true,
+      isLoading: false,
+    };
+    let observedLocation = null;
+    function LocationProbe() {
+      observedLocation = useLocation();
+      return null;
+    }
+
+    render(
+      <HelmetProvider>
+        <MemoryRouter initialEntries={["/auth/signup?utm_source=email#start"]}>
+          <LocationProbe />
+          <Router />
+        </MemoryRouter>
+      </HelmetProvider>,
+    );
+
+    expect(await screen.findByTestId("register-page-rendered")).toBeTruthy();
+    expect(observedLocation?.pathname).toBe("/auth/jwt/register");
+    expect(observedLocation?.search).toBe("?utm_source=email");
+    expect(observedLocation?.hash).toBe("#start");
+    expect(preloadAuthRouteForPath("/auth/signup")).toBeInstanceOf(Promise);
   });
 });

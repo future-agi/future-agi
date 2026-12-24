@@ -38,9 +38,9 @@ const EvaluationTest = () => {
           <Iconify
             icon="solar:info-circle-bold"
             color="text.disabled"
-            width={20}
+            width={18}
           />
-          <Typography fontSize="12px" color="text.secondary">
+          <Typography fontSize="11px" color="text.secondary">
             Run a sample evals to see how it works
           </Typography>
         </Box>
@@ -84,7 +84,7 @@ const EvaluationTest = () => {
             outline: "none",
             backgroundColor: theme.palette.background.default,
             verticalAlign: "top",
-            fontSize: "12px",
+            fontSize: "11px",
           }}
         />
       </Box>
@@ -126,7 +126,7 @@ const EvaluationTest = () => {
             outline: "none",
             backgroundColor: theme.palette.background.default,
             verticalAlign: "top",
-            fontSize: "12px",
+            fontSize: "11px",
             color: theme.palette.text.primary,
           }}
         />
@@ -231,7 +231,7 @@ const EvaluationTest = () => {
         >
           <Iconify
             icon="solar:clock-circle-linear"
-            width={20}
+            width={18}
             color="text.primary"
           />{" "}
           <Typography variant="body2" color="text.primary">

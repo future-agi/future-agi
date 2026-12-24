@@ -48,7 +48,7 @@ const ProviderLogo = ({ data }) => {
         justifyContent: "center",
         bgcolor: "action.hover",
         color: "text.secondary",
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: 600,
       }}
     >
@@ -361,7 +361,7 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
       height: theme.spacing(4.75), // 38/8
       borderRadius: "8px",
       whiteSpace: "nowrap",
-      fontSize: "12px",
+      fontSize: "11px",
       fontWeight: 500,
     }),
     [theme],
@@ -405,8 +405,8 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
               ) : (
                 <Icon
                   icon="gg-check-o"
-                  width={16}
-                  height={16}
+                  width={14}
+                  height={14}
                   data-testid="key-verified-check"
                   style={{
                     color: theme.palette.status.success.fg,
@@ -476,8 +476,8 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
                 ) : (
                   <Icon
                     icon="gg-check-o"
-                    width={16}
-                    height={16}
+                    width={14}
+                    height={14}
                     data-testid="key-verified-check"
                     style={{
                       color: theme.palette.status.success.fg,

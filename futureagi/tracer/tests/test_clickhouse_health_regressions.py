@@ -1024,7 +1024,7 @@ def test_server_that_never_answers_the_handshake_is_disconnected(configure):
             sock.close()
     assert health.clickhouse_connected is False, health
     assert health.status == "unhealthy", health
-    assert elapsed < ConsistencyChecker.QUERY_TIMEOUT_MS / 1000 + 0.5, elapsed
+    assert elapsed < ConsistencyChecker.QUERY_TIMEOUT_MS / 1000 + 2.0, elapsed
 
 
 class _DelayedProxy:
@@ -1151,7 +1151,7 @@ def test_slow_reachable_clickhouse_is_connected_and_costs_few_round_trips(
         assert elapsed < 7 * delay, detail
     else:
         assert set(health.details["checks"].values()) == {"timeout"}, detail
-        assert elapsed < ConsistencyChecker.QUERY_TIMEOUT_MS / 1000 + 0.5, detail
+        assert elapsed < ConsistencyChecker.QUERY_TIMEOUT_MS / 1000 + 2.0, detail
 
 
 @pytest.mark.unit

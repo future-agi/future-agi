@@ -7,7 +7,8 @@ import IconButton from "@mui/material/IconButton";
 import Iconify from "src/components/iconify";
 import useFalconStore from "../store/useFalconStore";
 import TextBlock from "./TextBlock";
-import ToolCallCard from "./ToolCallCard";
+import { groupBlocks } from "../helpers/toolTrail";
+import ThinkingTrail from "./ThinkingTrail";
 import CompletionCard from "./CompletionCard";
 
 // The question a reply answers: the nearest user message before it.
@@ -102,12 +103,18 @@ export default function AssistantMessage({ message, onFeedback }) {
 
         {/* Content blocks — sequential rendering */}
         {hasBlocks ? (
-          blocks.map((block) => {
+          groupBlocks(blocks).map((block) => {
             if (block.type === "text" && block.content) {
               return <TextBlock key={block.id} content={block.content} />;
             }
-            if (block.type === "tool_call") {
-              return <ToolCallCard key={block.id} toolCall={block.toolCall} />;
+            if (block.type === "trail") {
+              return (
+                <ThinkingTrail
+                  key={block.id}
+                  toolCalls={block.toolCalls}
+                  isStreaming={isThisStreaming}
+                />
+              );
             }
             if (block.type === "completion_card" && block.card) {
               return <CompletionCard key={block.id} card={block.card} />;
@@ -116,9 +123,12 @@ export default function AssistantMessage({ message, onFeedback }) {
           })
         ) : (
           <>
-            {toolCalls.map((tc) => (
-              <ToolCallCard key={tc.call_id} toolCall={tc} />
-            ))}
+            {toolCalls.length > 0 && (
+              <ThinkingTrail
+                toolCalls={toolCalls}
+                isStreaming={isThisStreaming}
+              />
+            )}
             <TextBlock content={message.content} />
           </>
         )}
@@ -129,7 +139,7 @@ export default function AssistantMessage({ message, onFeedback }) {
             sx={{
               mt: 0.5,
               color: "error.main",
-              fontSize: 12,
+              fontSize: 11,
             }}
           >
             {message.error}
@@ -139,7 +149,7 @@ export default function AssistantMessage({ message, onFeedback }) {
         {noAnswer && (
           <Typography
             variant="body2"
-            sx={{ mt: 0.5, color: "text.secondary", fontSize: 13 }}
+            sx={{ mt: 0.5, color: "text.secondary", fontSize: 12 }}
           >
             Falcon didn&apos;t answer this message.
           </Typography>
@@ -151,7 +161,7 @@ export default function AssistantMessage({ message, onFeedback }) {
             color="inherit"
             onClick={askAgain}
             title="Put the question back in the message box"
-            startIcon={<Iconify icon="solar:restart-linear" width={14} />}
+            startIcon={<Iconify icon="solar:restart-linear" width={13} />}
             sx={{
               mt: 0.5,
               px: 1,
@@ -230,7 +240,7 @@ export default function AssistantMessage({ message, onFeedback }) {
               }}
               title="Copy"
             >
-              <Iconify icon="solar:copy-linear" width={14} />
+              <Iconify icon="solar:copy-linear" width={13} />
             </IconButton>
 
             <IconButton
@@ -252,7 +262,7 @@ export default function AssistantMessage({ message, onFeedback }) {
                 icon={
                   feedback === "up" ? "solar:like-bold" : "solar:like-linear"
                 }
-                width={14}
+                width={13}
               />
             </IconButton>
 
@@ -277,7 +287,7 @@ export default function AssistantMessage({ message, onFeedback }) {
                     ? "solar:dislike-bold"
                     : "solar:dislike-linear"
                 }
-                width={14}
+                width={13}
               />
             </IconButton>
           </Box>

@@ -659,6 +659,7 @@ def test_r4_1_rerun_right_after_create_saves_the_result(
     model call, the cost log and the ClickHouse span listing are stubbed."""
     import tracer.services.clickhouse.v2 as ch_v2
     import tracer.utils.eval as eval_module
+    import tracer.views.custom_eval_config as custom_eval_config_view
 
     settings.EVAL_SPAN_READ_SOURCE = "postgres"
     version = ProjectVersion.objects.create(project=project, name="A", version="A")
@@ -692,11 +693,13 @@ def test_r4_1_rerun_right_after_create_saves_the_result(
 
     reader = _Spans([SimpleNamespace(id=span.id)])
     monkeypatch.setattr(ch_v2, "get_reader", reader)
-    # The worker runs the dispatched evaluation in place.
+    # The worker runs the dispatched evaluation in place. run_evaluation
+    # dispatches through ``apply_async`` (it sets a start deadline).
+    run_in_place = eval_module.evaluate_observation_span._original_func
     monkeypatch.setattr(
         eval_module.evaluate_observation_span,
-        "delay",
-        eval_module.evaluate_observation_span._original_func,
+        "apply_async",
+        lambda args=(), kwargs=None, **_options: run_in_place(*args, **(kwargs or {})),
     )
 
     response = auth_client.post(
@@ -708,7 +711,12 @@ def test_r4_1_rerun_right_after_create_saves_the_result(
     assert reader.asked == [
         (
             str(project.pk),
-            {"project_version_id": str(version.pk), "observation_type": "llm"},
+            {
+                "project_version_id": str(version.pk),
+                "observation_type": "llm",
+                # One past the cap: the view refuses an oversized version.
+                "limit": custom_eval_config_view._run_evaluation_limits()[0] + 1,
+            },
         )
     ]
     assert len(stub_run_eval.requests) == 1

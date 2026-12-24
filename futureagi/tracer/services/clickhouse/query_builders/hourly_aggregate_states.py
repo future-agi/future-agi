@@ -71,16 +71,44 @@ of the projections on ``spans``; all of them are maintained inside the same
 table and see the same merged parts.  Write the shape, not the target.
 
 One semantic the projections cannot express: ``is_deleted``.  It is not a
-projection column, so a predicate on it would stop the query matching.  Soft
-deletes are therefore counted here, where the retired view body excluded them
-(``WHERE is_deleted = 0``).  Merging does not clear them: the tombstone is
-the row a merge keeps.  Production measurement put live tombstones at zero
-across the whole diverging band, which bounds today's error but is not a
-contract.
+projection column, so a predicate on it would stop the query matching, and
+merging does not clear a tombstone: it is the row a merge keeps.  The states
+alone therefore count a deleted span, and count a span that moved to another
+hour, service or type under its old key as well as its new one.
+
+A caller that must leave those out reads the hours holding a tombstone from
+the spans themselves.  ``deleted_hours_query`` finds them (nothing but index
+analysis where there is none), ``hours_to_replay`` keeps as many as one read
+can afford, and ``hourly_aggregate_state_source`` leaves those hours out of
+both halves above and adds them back from each span's latest live version.
+The arithmetic holds per hour, because every version of a sort key shares its
+hour:
+
+* a deleted span leaves its tombstone in its hour, which is replayed, and the
+  replay drops it;
+* a span moved to another hour leaves a tombstone in the hour it left, which
+  is replayed and drops it, and one live row in its new hour, counted once;
+* a span written again after its deletion is the newest version of its key: the
+  replay counts it once, and once merged it has replaced the tombstone, so its
+  hour is read from the states again.
+
+A span that was only updated leaves no tombstone and is counted per version
+until a merge, as above.
 """
+
+from collections.abc import Iterable, Mapping
+from datetime import datetime
+from typing import Any
 
 SPANS_TABLE = "spans"
 TRACE_COUNT_ROLLUP_TABLE = "trace_count_rollup"
+
+# The most hours one read replays from the spans, and the most stored rows those
+# hours may hold together. The hours are written into the statement three times,
+# about 130 KB of ClickHouse's 256 KiB limit, and the replay reads narrow columns
+# only. Hours past either limit keep their hourly states, deleted spans included.
+EXACT_HOURS_LIMIT = 2_000
+EXACT_HOURS_MAX_SPANS = 10_000_000
 
 # The aggregate-state aliases below intentionally reuse the retired rollup's
 # column names so every ``*Merge()`` expression at the call sites is unchanged.
@@ -106,6 +134,7 @@ def hourly_aggregate_state_source(
     table: str = SPANS_TABLE,
     start_param: str = "start_date",
     end_param: str = "end_date",
+    exact_hours_param: str = "",
 ) -> str:
     """Return the parenthesised hourly aggregate-state subquery over *table*.
 
@@ -119,6 +148,10 @@ def hourly_aggregate_state_source(
         table: Physical span table. Only the default carries the projections.
         start_param: Name of the inclusive window-start query parameter.
         end_param: Name of the exclusive window-end query parameter.
+        exact_hours_param: Name of the parameter holding the hours to read from
+            each span's latest live version instead (``hours_to_replay``), or
+            empty for none. The replay applies *project_predicate* before it
+            picks a version, so with hours it must be a project scope alone.
 
     Returns:
         A subquery emitting rows per ``(project_id, hour, status)`` whose
@@ -135,6 +168,22 @@ def hourly_aggregate_state_source(
         "toStartOfHour(start_time)", start_param, end_param
     )
     edge_rows = _edge_rows_predicate(start_param, end_param)
+    replayed_hours = ""
+    if exact_hours_param:
+        # On the projection's own key, so the whole hours still match it.
+        other_hours = (
+            "\n              AND toStartOfHour(start_time)"
+            f" NOT IN %({exact_hours_param})s"
+        )
+        whole_hours += other_hours
+        edge_rows += other_hours
+        replayed_hours = _latest_live_hours(
+            project_predicate,
+            table=table,
+            hours_param=exact_hours_param,
+            start_param=start_param,
+            end_param=end_param,
+        )
     columns = """
                 project_id,
                 toStartOfHour(start_time) AS hour,
@@ -157,8 +206,113 @@ def hourly_aggregate_state_source(
             FROM {table}
             WHERE {project_predicate}
               AND {edge_rows}
-            GROUP BY project_id, hour, status
+            GROUP BY project_id, hour, status{replayed_hours}
         )"""
+
+
+def _latest_live_hours(
+    project_predicate: str,
+    *,
+    table: str,
+    hours_param: str,
+    start_param: str,
+    end_param: str,
+) -> str:
+    """Return the ``UNION ALL`` branch replaying the hours in *hours_param*.
+
+    Each span is read at its latest version (``FINAL``) over whole hours, so
+    every version of its sort key is in the read; the window and the deletion
+    mark apply to the version chosen. The singleton ``ARRAY JOIN`` keeps that
+    version's columns together, so no filter reaches the rows before one is
+    chosen and an older live version never counts. The columns are those of the
+    other two branches, over the raw types.
+    """
+
+    window_start, window_end, _, _ = _window_bounds(start_param, end_param)
+    return f"""
+            UNION ALL
+            SELECT
+                winner.1 AS project_id,
+                toStartOfHour(winner.2) AS hour,
+                winner.4 AS status,
+                countState() AS n,
+                sumState(winner.5) AS cost_sum,
+                sumState(winner.6) AS total_tokens_sum,
+                sumState(winner.7) AS prompt_tokens_sum,
+                sumState(winner.8) AS completion_tokens_sum,
+                quantilesTDigestState(0.5, 0.95, 0.99)(winner.9) AS latency_q
+            FROM (
+                SELECT tuple(project_id, start_time, is_deleted, status, cost,
+                             total_tokens, prompt_tokens, completion_tokens,
+                             latency_ms) AS span_state
+                FROM {table} FINAL
+                PREWHERE {project_predicate}
+                  AND toStartOfHour(start_time) IN %({hours_param})s
+            )
+            ARRAY JOIN [span_state] AS winner
+            WHERE winner.2 >= {window_start}
+              AND winner.2 < {window_end}
+              AND winner.3 = 0
+            GROUP BY project_id, hour, status"""
+
+
+def deleted_hours_query(
+    project_predicate: str,
+    *,
+    table: str = SPANS_TABLE,
+    start_param: str = "start_date",
+    end_param: str = "end_date",
+) -> str:
+    """Return the statement listing the window's hours that hold a tombstone.
+
+    One row per hour, the most recent first and at most ``EXACT_HOURS_LIMIT``:
+    ``deleted_hour``, the hour as UTC text, and ``stored_spans``, the rows
+    *table* stores for it, for ``hours_to_replay``. The inner lookup is bounded
+    by the project, the window's hours and ``is_deleted``, whose minmax index
+    leaves only the granules holding a tombstone; the counts come from the
+    hourly projection of the hours it finds.
+    """
+
+    window_start, window_end, _, _ = _window_bounds(start_param, end_param)
+    return f"""
+        SELECT toString(hour) AS deleted_hour, countMerge(n) AS stored_spans
+        FROM (
+            SELECT project_id, toStartOfHour(start_time) AS hour, countState() AS n
+            FROM {table}
+            WHERE {project_predicate}
+              AND toStartOfHour(start_time) IN (
+                  SELECT toStartOfHour(start_time)
+                  FROM {table}
+                  WHERE {project_predicate}
+                    AND toStartOfHour(start_time) >= toStartOfHour({window_start})
+                    AND toStartOfHour(start_time) < {window_end}
+                    AND is_deleted = 1
+              )
+            GROUP BY project_id, hour
+        )
+        GROUP BY hour
+        ORDER BY hour DESC
+        LIMIT {EXACT_HOURS_LIMIT}
+    """
+
+
+def hours_to_replay(rows: Iterable[Mapping[str, Any]]) -> tuple[datetime, ...]:
+    """Return the hours of a ``deleted_hours_query`` answer one read replays.
+
+    The most recent first, each taken where the rows it stores still fit what is
+    left of ``EXACT_HOURS_MAX_SPANS``. They are naive UTC datetimes: a long list
+    of strings would leave the statement for a table of text
+    (``externalize_id_sets``), and the hour key would be compared as text.
+    """
+
+    hours: list[datetime] = []
+    left = EXACT_HOURS_MAX_SPANS
+    for row in rows:
+        stored = int(row["stored_spans"])
+        if stored <= left:
+            left -= stored
+            hours.append(datetime.fromisoformat(str(row["deleted_hour"])))
+    return tuple(hours)
 
 
 def trace_count_state_source(

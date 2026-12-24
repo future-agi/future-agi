@@ -17,6 +17,29 @@ commit boundary an operator's file can move to private retention while the
 updater candidate becomes live: both entries survive and the run stops on an
 observed conflict (see recovery below). This is preservation, not compare-and-swap.
 
+One exception keeps an upgraded install reachable: releases up to v1.68.0
+published the UI and LLM gateway on every interface, and the compose files now
+default `FI_UI_BIND` and `FI_GATEWAY_BIND` to `127.0.0.1`. When a container
+publishes one of those ports on every interface today, the variable is unset
+in the env file and the shell, and the release's compose files would narrow
+it, a manual `apply` or `apply --stage` (not the run that finishes a staged
+update, not an automatic update) appends `FI_UI_BIND=` and/or
+`FI_GATEWAY_BIND=` in its own env commit after the backup, says so, and
+keeps them on rollback (older releases ignore them). The empty value means
+every IPv4 and IPv6 interface; a port that was published on IPv4 only or IPv6
+only gets `0.0.0.0` or `::`. See `host_binds.py`.
+
+Another keeps the LLM gateway starting: from v1.68.0 it refuses an
+`AGENTCC_ADMIN_TOKEN` or `AGENTCC_INTERNAL_API_KEY` that is a `CHANGEME-`
+placeholder or contains a default published in this repository, and a
+Distributed install made before `./bin/install` generated them leaves both
+empty, so Compose hands the published defaults to the app and the gateway. A
+manual, non-production `apply` (not `--stage`, not an automatic update, which
+refuses with `required_env_missing`) writes a new 64-hex value for each such
+key, and for an empty one on Distributed, in its own env commit after the
+backup, as `./bin/install` does. Nothing but the env file keeps either value.
+See `gateway_tokens.py`.
+
 ## What an update does
 
 1. **Verify the release.** Each release publishes `future-agi-update-manifest.json`
@@ -26,14 +49,19 @@ observed conflict (see recovery below). This is preservation, not compare-and-sw
    release's own tag (keyless Sigstore, GitHub Actions issuer). The manifest
    cannot name its own signer.
 2. **Plan.** It finds the installed version of every Future AGI image (the tag
-   in the env file, or, for images that follow `:latest`, the version label of
-   the running image) and refuses the update when:
+   in the env file, or—when the env key is unset/empty or follows `:latest`—the
+   version label of the running image) and refuses the update when:
    - the release is older than or equal to what runs (it never downgrades),
    - the install is older than the release's `minimum_version`
      (`deploy/update/upgrade-floor`),
    - the jump is larger than the policy allows (default `minor`),
    - the checkout's compose files and bind-mounted bootstrap files differ from
      the release's (`deploy/update/deployment-files.txt`),
+   - the release adds a new default service (such as `code-executor` in
+     Standalone) that the installed compose file does not run: a newly added
+     default service is a layout change that needs a manual update—keeping an
+     older compose file and changing only the image version is not a supported
+     upgrade to such a release,
    - `.env` lacks a setting the release's `.env.example` adds,
    - the install runs images built from source (`local`), or another stack
      than the env file selects, or a compose file pins an image by digest,
@@ -44,7 +72,14 @@ observed conflict (see recovery below). This is preservation, not compare-and-sw
      edited without restarting the stack: put the key back, or restart first),
      or the containers of one image run different versions,
    - containers of a service whose Compose profile is not active are running
-     (they would stay on the old release: enable the profile or remove them).
+     (they would stay on the old release: enable the profile or remove them),
+   - `code-executor` runs under an AppArmor profile (`security_opt`, default
+     `fa-code-executor`) that this Linux host has visibly not loaded: Docker
+     would not start it after the restart, so code evals would stop. Load it
+     first with `sudo bash bin/lib/sandbox-profile.sh --no-recreate` (only
+     `./bin/install` loads it on its own), or set
+     `CODE_EXECUTOR_APPARMOR_PROFILE` to `fa-code-executor-relaxed` (once
+     loaded) or `unconfined` in the env file.
 3. **Back up.** It runs your backup hook and stops if the hook fails.
 4. **Update.** It writes the new version tags, checks the resolved Compose
    configuration, pulls the images (and any third-party image the release
@@ -56,7 +91,15 @@ observed conflict (see recovery below). This is preservation, not compare-and-sw
    `apply --stage` stops here: the env file selects the release and its
    verified images are on the host, but nothing restarted (see production
    below).
-5. **Restart and verify.** Standalone restarts with `docker compose up -d` and
+5. **Restart and verify.** First, on a Standalone install on the bundled
+   object store, a manual `apply` asks the release's verified image, on the
+   `app-data` volume mounted read-only, whether the volume still holds the
+   files of the MinIO store earlier releases bundled, which this release's
+   object store does not serve. While it does, `apply` stops here, puts the
+   version keys back, keeps the previous release running and names
+   `deploy/standalone/migrate-object-store`
+   ([INSTALLATION.md › Upgrading](../../INSTALLATION.md#upgrading)); it never
+   runs the migration itself. Standalone restarts with `docker compose up -d` and
    waits the way `./bin/install` does: migrations extend the wait up to
    `INSTALL_READY_MAX_SECONDS`. Distributed and production use
    `up -d --wait` like `./bin/install` and `deploy/setup.sh`. `up` never
@@ -71,6 +114,8 @@ observed conflict (see recovery below). This is preservation, not compare-and-sw
    ([deploy/README.md](../README.md#upgrading-a-production-install)).
 
 Each run leaves a receipt in `.futureagi-updates/`.
+
+When an `apply` you run by hand succeeds (not `--stage`; scheduled and automatic updates do not run it), `bin/update` runs the harness versions backfill once and reports its state; a failure only warns. If the product's harness versioning progress still shows `not_started`, run it once by hand with the same one-shot `./bin/install` uses, in `app` (Standalone) or `backend` (Distributed): `docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator app python manage.py harness_versions_backfill --auto`.
 
 Before a mutating run, including recovery by `rollback` without `--yes`, the
 updater proves ownership under the checkout's update lock. Every container of
@@ -627,7 +672,9 @@ Setup runs the same read-only state probes in every mode, so these apply to
   section, and no extra service, named volume or mount: every one must match
   `deploy/update/automatic-layout.json`. The optional host-status overlay adds a
   mount that layout does not cover, so an install that uses it is refused with
-  `unsupported_installation`.
+  `unsupported_installation`. A release that adds a new default service (such as
+  `code-executor`) is a layout change that cannot be applied by keeping an older
+  compose file and changing only the image version; it requires a manual update.
 - **Restart policies `unless-stopped` or `no`.** The shipped file uses
   `unless-stopped`; `always` and `on-failure` are refused, never rewritten. Apply
   also inspects each running container's actual policy.
@@ -933,7 +980,7 @@ verified but not qualified for this particular installation.
 | `platform_not_rehearsed` | The exact transition was not rehearsed on this host's platform (for example arm64). |
 | `deployment_files_mismatch` | The checkout's Compose or bootstrap files differ from the authenticated retained deployment or the enrolled baseline. |
 | `unsupported_installation`, `ownership_unconfirmed` | The topology, profiles, restart policy, mount/volume layout or Docker-project ownership is outside the supported contract or cannot be proved. |
-| `required_env_missing` | The install's env file lacks a setting required by the candidate release, or `FI_API_SECRET_PEPPER` / `FI_API_SECRET_PEPPERS_RETIRED` is exported in the process environment or has unsafe `.env` syntax that cannot be safely decoded for rotation (an unset, empty, published-default or `CHANGEME-` pepper in a valid `.env` is rotated automatically during the update, retiring the previous value in `FI_API_SECRET_PEPPERS_RETIRED`). |
+| `required_env_missing` | The install's env file lacks a setting required by the candidate release, or `FI_API_SECRET_PEPPER` / `FI_API_SECRET_PEPPERS_RETIRED` is exported in the process environment or has unsafe `.env` syntax that cannot be safely decoded for rotation (an unset, empty, published-default or `CHANGEME-` pepper in a valid `.env` is rotated automatically during the update, retiring the previous value in `FI_API_SECRET_PEPPERS_RETIRED`), or `AGENTCC_ADMIN_TOKEN` / `AGENTCC_INTERNAL_API_KEY` holds a value the LLM gateway refuses (a `CHANGEME-` placeholder or one containing a default published in this repository). Automatic updates never replace those two: run `./bin/update apply` by hand once, which gives the install new ones before the rollout, as `./bin/install` does. |
 | `configuration_changed` | `.env`, the Compose configuration, the running images or the recorded setup changed since setup or the last automatic update. |
 | `image_digest_mismatch` | A running or prefetched image does not match the digest authenticated by the signed manifest. |
 | `running_versions_unknown`, `mixed_running_versions` | The updater cannot establish one coherent version for the running app images. |

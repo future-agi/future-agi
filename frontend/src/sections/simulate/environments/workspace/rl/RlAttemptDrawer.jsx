@@ -94,7 +94,7 @@ function AttemptResult({ attempt }) {
                     ? "solar:close-circle-linear"
                     : "solar:check-circle-linear"
                 }
-                width={16}
+                width={14}
                 sx={{
                   flexShrink: 0,
                   color:
@@ -231,7 +231,7 @@ function LogSkeleton({ compact }) {
             aria-label="First error"
             sx={LOG_ICON_BTN_SX}
           >
-            <Iconify icon="solar:danger-circle-linear" width={16} />
+            <Iconify icon="solar:danger-circle-linear" width={14} />
           </IconButton>
           <IconButton
             size="small"
@@ -239,7 +239,7 @@ function LogSkeleton({ compact }) {
             aria-label="Download"
             sx={LOG_ICON_BTN_SX}
           >
-            <Iconify icon="solar:download-minimalistic-linear" width={16} />
+            <Iconify icon="solar:download-minimalistic-linear" width={14} />
           </IconButton>
         </Stack>
       ) : (
@@ -259,7 +259,7 @@ function LogSkeleton({ compact }) {
             variant="outlined"
             color="inherit"
             disabled
-            startIcon={<Iconify icon="solar:danger-circle-linear" width={14} />}
+            startIcon={<Iconify icon="solar:danger-circle-linear" width={13} />}
           >
             First error
           </Button>
@@ -269,7 +269,7 @@ function LogSkeleton({ compact }) {
             color="inherit"
             disabled
             startIcon={
-              <Iconify icon="solar:download-minimalistic-linear" width={14} />
+              <Iconify icon="solar:download-minimalistic-linear" width={13} />
             }
           >
             Download
@@ -504,7 +504,7 @@ export default function RlAttemptDrawer({ envId, attempt, open, onClose }) {
             </OverflowTooltip>
           </Box>
           <IconButton size="small" onClick={onClose} aria-label={COPY.close}>
-            <Iconify icon="solar:close-linear" width={16} />
+            <Iconify icon="solar:close-linear" width={14} />
           </IconButton>
         </Stack>
         {/* The inset lives here so the tab rail still spans the drawer's full width. */}

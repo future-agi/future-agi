@@ -66,8 +66,7 @@ function localApi(apiUrl: string): string {
   return url.origin;
 }
 
-// frontend/src/sections/skills/utils/install.js:buildInstallCommand; deliberately
-// reproduce the frozen project/production recipe, never execute arbitrary clipboard text.
+// Independent ZIP endpoint contract. Never execute CLI text from the clipboard.
 export function expectedSkillCommand(apiUrl: string, name: string): string {
   assert.match(name, /^[a-z0-9]+(-[a-z0-9]+)*$/);
   assert.ok(name.length <= 64);

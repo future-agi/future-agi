@@ -31,6 +31,10 @@ type SelectRequest struct {
 	Tools           []string
 	OpeningMessages []string
 	ExcludeIDs      map[string]bool
+	// Allowed, when set, limits selection to the accounts it reports true for.
+	// It gets the account with its stored credentials, before any refresh. An
+	// account whose credentials cannot be read is left out too.
+	Allowed func(*SelectedAccount) bool
 	// AccountID, when set, pins selection to that one account. It is applied
 	// after CanAccess, so a caller can never reach an account it cannot see.
 	AccountID string
@@ -440,7 +444,9 @@ type RehydrateAccountPayload struct {
 	Scope         Scope              `json:"scope"`
 	Models        []string           `json:"models,omitempty"`
 	Paused        bool               `json:"paused"`
+	BaseURL       string             `json:"base_url,omitempty"`
 	OAuthProvider string             `json:"oauth_provider,omitempty"`
+	OAuthScopes   []string           `json:"oauth_scopes,omitempty"`
 	Priority      int                `json:"priority,omitempty"`
 	Weight        int                `json:"weight,omitempty"`
 	DailyTokenCap int64              `json:"daily_token_cap,omitempty"`
@@ -488,7 +494,7 @@ func (m *Manager) RehydrateAccount(workspaceID, ownerUserID string, req Rehydrat
 		return nil
 	}
 	provider := strings.ToLower(strings.TrimSpace(req.Provider))
-	if provider == "" || IsDisallowedOAuthProvider(provider) || IsDisallowedOAuthProvider(req.OAuthProvider) {
+	if provider == "" {
 		return ErrInvalidInput
 	}
 	ct, err := m.vault.Encrypt(ws, id, req.Credentials)
@@ -507,6 +513,25 @@ func (m *Manager) RehydrateAccount(workspaceID, ownerUserID string, req Rehydrat
 	if authType == "" {
 		authType = AuthTypeOAuth
 	}
+	oauthProv := strings.TrimSpace(req.OAuthProvider)
+	baseURL := strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
+	if len(baseURL) > maxBaseURLLength {
+		return fmt.Errorf("%w: base_url exceeds maximum length (%d)", ErrInvalidInput, maxBaseURLLength)
+	}
+	if baseURL != "" && !IsAllowedProviderBaseURL(provider, authType, oauthProv, baseURL) {
+		return fmt.Errorf("%w: base_url override is not allowed for provider %s", ErrInvalidInput, provider)
+	}
+	var oauthScopes []string
+	if len(req.OAuthScopes) > 0 {
+		for _, sc := range req.OAuthScopes {
+			if trimmed := strings.TrimSpace(sc); trimmed != "" {
+				oauthScopes = append(oauthScopes, trimmed)
+			}
+		}
+		if err := validateOAuthScopes(oauthScopes); err != nil {
+			return err
+		}
+	}
 	now := m.now()
 	acct := &Account{
 		ID:             id,
@@ -523,7 +548,9 @@ func (m *Manager) RehydrateAccount(workspaceID, ownerUserID string, req Rehydrat
 		MonthlyUSDCap:  req.MonthlyUSDCap,
 		Strategy:       StrategyCacheStickyBalanced,
 		Paused:         req.Paused,
-		OAuthProvider:  strings.TrimSpace(req.OAuthProvider),
+		BaseURL:        baseURL,
+		OAuthProvider:  oauthProv,
+		OAuthScopes:    oauthScopes,
 		Ciphertext:     ct,
 		KeyFingerprint: MaskSecret(req.Credentials.ActiveSecret()),
 		TokenExpiresAt: req.Credentials.ExpiresAt,
@@ -620,25 +647,54 @@ func (m *Manager) UpdatePolicy(caller Caller, req UpdatePolicyRequest) (PoolPoli
 	return p, nil
 }
 
-// HasMatchingAccount reports whether caller has at least one active pooled account
-// matching model (even if currently rate-limited / cooled down / exhausted).
-func (m *Manager) HasMatchingAccount(caller Caller, model string) bool {
+// HoldReason is why no account of a caller can take a request, from the reason
+// that waiting helps least with to the one it helps most with.
+type HoldReason int
+
+const (
+	HoldNone       HoldReason = iota // the caller has no account for the model
+	HoldNotAllowed                   // only accounts of providers the key may not use
+	HoldReauth                       // needs a new sign-in
+	HoldCapped                       // at its own daily or monthly cap until ResetsAt
+	HoldResting                      // rate-limited, cooling down or full of calls in flight for Wait
+)
+
+// AccountHold is what keeps an account from taking a request.
+type AccountHold struct {
+	Reason   HoldReason
+	Provider string
+	Wait     time.Duration
+	Cap      string
+	ResetsAt time.Time
+}
+
+// Hold is why Select found no eligible account for caller and model: of all
+// the accounts that match, the hold that waiting helps most with, and the
+// shortest wait of those. Paused accounts do not count.
+func (m *Manager) Hold(caller Caller, model string, allowed func(provider string) bool) AccountHold {
+	var best AccountHold
 	wantModel := strings.TrimSpace(model)
-	if !caller.Valid() || wantModel == "" {
-		return false
-	}
-	if !m.HasWorkspaceAccounts(caller.WorkspaceID) {
-		return false
+	if !caller.Valid() || wantModel == "" || !m.HasWorkspaceAccounts(caller.WorkspaceID) {
+		return best
 	}
 	for _, a := range m.store.List(caller.WorkspaceID) {
-		if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) {
+		if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) || !accountSupportsModel(a, wantModel) {
 			continue
 		}
-		if accountSupportsModel(a, wantModel) {
-			return true
+		var h AccountHold
+		switch {
+		case !allowed(a.Provider):
+			h.Reason = HoldNotAllowed
+		case a.ReauthRequired:
+			h = AccountHold{Reason: HoldReauth, Provider: a.Provider}
+		default:
+			h = m.quota.hold(a)
+		}
+		if h.Reason > best.Reason || (h.Reason == best.Reason && h.Wait < best.Wait) {
+			best = h
 		}
 	}
-	return false
+	return best
 }
 
 // RecordUsage records token, spend, and prompt-cache telemetry for an account.
@@ -726,8 +782,11 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	if provider == "" {
 		return nil, fmt.Errorf("%w: provider is required", ErrInvalidInput)
 	}
-	if IsDisallowedOAuthProvider(provider) || IsDisallowedOAuthProvider(req.OAuthProvider) {
-		return nil, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
+	defaultOAuthProv := ""
+	switch provider {
+	case "anthropic-oauth", "claude", "claude-oauth", "claude-pro", "claude-max":
+		provider = "anthropic"
+		defaultOAuthProv = "anthropic-oauth"
 	}
 	if len(provider) > maxProviderLength {
 		return nil, fmt.Errorf("%w: provider exceeds maximum length (%d)", ErrInvalidInput, maxProviderLength)
@@ -784,16 +843,17 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	if refreshToken == "" {
 		refreshToken = strings.TrimSpace(req.RefreshToken)
 	}
-	if IsDisallowedAnthropicOAuthToken(accessToken) || IsDisallowedAnthropicOAuthToken(refreshToken) {
-		return nil, fmt.Errorf("%w: Anthropic subscription OAuth tokens are not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
-	}
 	oauthProv := strings.TrimSpace(req.OAuthProvider)
 	tokenURL := ""
 	if IsOAuthAuthType(authType) {
 		if oauthProv == "" {
-			oauthProv = NormalizeOAuthProviderID(provider)
+			if defaultOAuthProv != "" {
+				oauthProv = defaultOAuthProv
+			} else {
+				oauthProv = NormalizeOAuthProviderID(provider)
+			}
 		}
-		if spec, ok := BuiltinOAuthProviders()[oauthProv]; ok {
+		if spec, ok := BuiltinOAuthProviders()[NormalizeOAuthProviderID(oauthProv)]; ok {
 			tokenURL = spec.TokenURL
 		}
 	}
@@ -813,6 +873,9 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 			mat.ClientID = OpenAICodexClientID()
 		}
 	}
+	if IsOAuthAuthType(authType) && NormalizeOAuthProviderID(oauthProv) == "anthropic-oauth" && mat.ClientID == "" {
+		mat.ClientID = AnthropicOAuthClientID()
+	}
 	if mat.ActiveSecret() == "" {
 		return nil, fmt.Errorf("%w: oauth_access_token is required", ErrInvalidInput)
 	}
@@ -823,8 +886,8 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	if len(baseURL) > maxBaseURLLength {
 		return nil, fmt.Errorf("%w: base_url exceeds maximum length (%d)", ErrInvalidInput, maxBaseURLLength)
 	}
-	if baseURL != "" {
-		return nil, fmt.Errorf("%w: base_url override is not allowed for OAuth accounts", ErrInvalidInput)
+	if baseURL != "" && !IsAllowedProviderBaseURL(provider, authType, oauthProv, baseURL) {
+		return nil, fmt.Errorf("%w: base_url override is not allowed for OAuth provider %s", ErrInvalidInput, provider)
 	}
 
 	var modelsList []string
@@ -896,11 +959,6 @@ func (m *Manager) CreateAccountFromOAuth(pending *oauthPendingState, mat Credent
 	if pending == nil {
 		return nil, ErrInvalidInput
 	}
-	if IsDisallowedOAuthProvider(pending.Provider) || IsDisallowedOAuthProvider(pending.TargetProv) ||
-		IsDisallowedAnthropicOAuthToken(mat.AccessToken) || IsDisallowedAnthropicOAuthToken(mat.RefreshToken) ||
-		IsDisallowedAnthropicOAuthToken(mat.APIKey) {
-		return nil, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
-	}
 	modelsList := sanitizeModels(pending.Models)
 	explicitModels := len(modelsList) > 0
 	if !explicitModels {
@@ -927,6 +985,10 @@ func (m *Manager) CreateAccountFromOAuth(pending *oauthPendingState, mat Credent
 	if explicitModels {
 		oauthUserModels = append([]string(nil), modelsList...)
 	}
+	baseURL := strings.TrimSpace(pending.BaseURL)
+	if baseURL != "" && !IsAllowedProviderBaseURL(pending.TargetProv, AuthTypeOAuth2, pending.Provider, baseURL) {
+		return nil, fmt.Errorf("%w: base_url override is not allowed for OAuth provider %s", ErrInvalidInput, pending.TargetProv)
+	}
 	now := m.now()
 	acct := &Account{
 		ID:               id,
@@ -946,6 +1008,7 @@ func (m *Manager) CreateAccountFromOAuth(pending *oauthPendingState, mat Credent
 		MonthlyUSDCap:    pending.MonthlyUSDCap,
 		Strategy:         pending.Strategy,
 		KeyFingerprint:   MaskSecret(mat.ActiveSecret()),
+		BaseURL:          baseURL,
 		OAuthProvider:    pending.Provider,
 		OAuthScopes:      append([]string(nil), pending.Scopes...),
 		TokenExpiresAt:   mat.ExpiresAt,
@@ -972,9 +1035,6 @@ func (m *Manager) ListAccounts(caller Caller) ([]AccountView, error) {
 	views := make([]AccountView, 0, len(raw))
 	for _, a := range raw {
 		if !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) {
-			continue
-		}
-		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
 			continue
 		}
 		views = append(views, *m.toViewForCaller(caller, a))
@@ -1289,13 +1349,6 @@ func (m *Manager) RefreshAccountOAuthWithMaterial(ctx context.Context, caller Ca
 	if !IsOAuthAuthType(acct.AuthType) {
 		return nil, CredentialMaterial{}, fmt.Errorf("%w: account is not an OAuth account", ErrInvalidInput)
 	}
-	if IsDisallowedOAuthProvider(acct.Provider) || IsDisallowedOAuthProvider(acct.OAuthProvider) {
-		quarantined := *acct
-		quarantined.Paused = true
-		quarantined.UpdatedAt = time.Now().UTC()
-		_ = m.store.Put(&quarantined)
-		return nil, CredentialMaterial{}, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
-	}
 	mat, err := m.vault.Decrypt(acct.WorkspaceID, acct.ID, acct.Ciphertext)
 	if err != nil {
 		return nil, CredentialMaterial{}, err
@@ -1549,8 +1602,14 @@ func (m *Manager) getOAuthClientConfig(workspaceID, provKey string) (StoredOAuth
 	return StoredOAuthClientConfig{}, false
 }
 
-// StartOAuthAuthorization fills in any saved workspace OAuth app config and starts PKCE authorization.
+// StartOAuthAuthorization fills in any saved workspace OAuth app config and starts authorization.
 func (m *Manager) StartOAuthAuthorization(caller Caller, req OAuthStartRequest) (*OAuthStartResponse, error) {
+	return m.StartOAuthAuthorizationWithContext(context.Background(), caller, req)
+}
+
+// StartOAuthAuthorizationWithContext fills in any saved workspace OAuth app config
+// and starts PKCE or RFC 8628 device-code authorization honoring ctx.
+func (m *Manager) StartOAuthAuthorizationWithContext(ctx context.Context, caller Caller, req OAuthStartRequest) (*OAuthStartResponse, error) {
 	if !caller.Valid() {
 		return nil, ErrUnauthenticated
 	}
@@ -1632,7 +1691,7 @@ func (m *Manager) StartOAuthAuthorization(caller Caller, req OAuthStartRequest) 
 			req.Scopes = append([]string(nil), wsCfg.Scopes...)
 		}
 	}
-	return m.oauth.StartAuthorization(caller, req)
+	return m.oauth.StartAuthorizationWithContext(ctx, caller, req)
 }
 
 // ExecuteWithFailover selects eligible accounts and executes fn, failing over in <1ms
@@ -1832,9 +1891,6 @@ func (m *Manager) HealthSummary(caller Caller) (*PoolHealthSummary, error) {
 		if !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) {
 			continue
 		}
-		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
-			continue
-		}
 		summary.TotalAccounts++
 		if a.Scope == ScopePersonal {
 			summary.PersonalCount++
@@ -1934,7 +1990,7 @@ func (m *Manager) refreshSingleAccount(ctx context.Context, a *Account) accountR
 		}
 	}
 
-	discoveredRaw, isStaticFallback, fetchErr := m.fetchLiveProviderModels(ctx, a, mat.ActiveSecret())
+	discoveredRaw, isStaticFallback, fetchErr := m.fetchLiveProviderModelsWithCreds(ctx, a, mat)
 	discovered := sanitizeModels(discoveredRaw)
 	if isStaticFallback {
 		out.staticFallback = true
@@ -2030,9 +2086,6 @@ func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefr
 	connectedProviders := make(map[string]bool)
 	for _, a := range raw {
 		if a == nil || !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) || a.Paused {
-			continue
-		}
-		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
 			continue
 		}
 		connectedProviders[strings.ToLower(strings.TrimSpace(a.Provider))] = true
@@ -2227,9 +2280,6 @@ func (m *Manager) refreshWorkspaceAccounts(ctx context.Context, workspaceID stri
 		if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) {
 			continue
 		}
-		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
-			continue
-		}
 		targets = append(targets, a)
 	}
 	if len(targets) == 0 {
@@ -2290,24 +2340,56 @@ func (m *Manager) refreshWorkspaceAccounts(ctx context.Context, workspaceID stri
 }
 
 func (m *Manager) fetchLiveProviderModels(ctx context.Context, acct *Account, secret string) ([]string, bool, error) {
+	return m.fetchLiveProviderModelsWithCreds(ctx, acct, CredentialMaterial{AccessToken: secret})
+}
+
+func (m *Manager) fetchLiveProviderModelsWithCreds(ctx context.Context, acct *Account, creds CredentialMaterial) ([]string, bool, error) {
+	secret := creds.ActiveSecret()
 	if acct == nil || secret == "" {
 		return nil, false, errors.New("missing account credentials")
 	}
-	if IsCodexOAuthAccount(acct, CredentialMaterial{}) {
+	if IsCodexOAuthAccount(acct, creds) {
 		// ChatGPT/Codex OAuth tokens do not expose api.openai.com/v1/models;
 		// report static fallback honestly rather than counting as live-synced.
 		return codexFallbackModels(), true, nil
+	}
+	if IsGitHubCopilotOAuthAccount(acct, creds) {
+		// GitHub OAuth tokens require Copilot token exchange rather than a direct /models call.
+		return DefaultModelsForProvider("github-models"), true, nil
 	}
 	if m.refreshClient == nil {
 		return nil, false, errors.New("model refresh HTTP client unavailable")
 	}
 	prov := strings.ToLower(strings.TrimSpace(acct.Provider))
 	base := ""
+	usedOverride := false
 	m.mu.RLock()
 	if m.providerBaseOverrides != nil {
-		base = strings.TrimRight(strings.TrimSpace(m.providerBaseOverrides[prov]), "/")
+		if ov := strings.TrimRight(strings.TrimSpace(m.providerBaseOverrides[prov]), "/"); ov != "" {
+			base = ov
+			usedOverride = true
+		}
 	}
 	m.mu.RUnlock()
+
+	var extraHeaders map[string]string
+	if !usedOverride && IsOAuthAuthType(acct.AuthType) {
+		cfg := ResolveOAuthInferenceConfig(acct, creds)
+		base = strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+		extraHeaders = cfg.Headers
+		if base != "" {
+			switch cfg.APIFormat {
+			case "anthropic":
+				if !strings.HasSuffix(base, "/v1") {
+					base += "/v1"
+				}
+			case "gemini":
+				if !strings.HasSuffix(base, "/v1beta") && !strings.HasSuffix(base, "/v1") {
+					base += "/v1beta"
+				}
+			}
+		}
+	}
 	if base == "" {
 		for _, p := range OfficialProviderCatalog() {
 			if p.ID == prov {
@@ -2331,6 +2413,15 @@ func (m *Manager) fetchLiveProviderModels(ctx context.Context, acct *Account, se
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+secret)
+	for k, v := range extraHeaders {
+		req.Header.Set(k, v)
+	}
+	if canonicalCatalogProvider(prov) == "anthropic" {
+		req.Header.Set("anthropic-version", "2023-06-01")
+		if IsOAuthAuthType(acct.AuthType) {
+			req.Header.Set("anthropic-beta", AnthropicOAuthBetaHeader)
+		}
+	}
 	resp, err := m.refreshClient.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
@@ -2398,9 +2489,6 @@ func (m *Manager) eligibleCandidates(caller Caller, req SelectRequest) []scoredC
 		if !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) {
 			continue
 		}
-		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
-			continue
-		}
 		if a.Paused || a.ReauthRequired {
 			continue
 		}
@@ -2418,6 +2506,12 @@ func (m *Manager) eligibleCandidates(caller Caller, req SelectRequest) []scoredC
 		}
 		if m.quota.IsCooling(a.ID) || m.quota.IsCapped(a) {
 			continue
+		}
+		if req.Allowed != nil {
+			mat, err := m.vault.Decrypt(a.WorkspaceID, a.ID, a.Ciphertext)
+			if err != nil || !req.Allowed(&SelectedAccount{Account: a, Credentials: mat}) {
+				continue
+			}
 		}
 		snap := m.quota.Snapshot(a)
 		out = append(out, scoredCandidate{acct: a, headroom: snap.HeadroomPct})
@@ -2818,7 +2912,7 @@ func canonicalCatalogProvider(raw string) string {
 		return "openai"
 	case "google", "google-oauth", "gemini", "vertex", "vertex_ai", "vertex_ai-language-models", "vertex_ai-chat-models", "palm":
 		return "google"
-	case "anthropic", "anthropic-oauth", "claude", "claude-oauth":
+	case "anthropic", "anthropic-oauth", "claude", "claude-oauth", "claude-pro", "claude-max":
 		return "anthropic"
 	case "xai", "xai-oauth", "grok":
 		return "xai"

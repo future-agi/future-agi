@@ -74,7 +74,7 @@ const AnnotationsChartsRenderer = ({ labels = [], names = [] }) => {
                     custom: function ({ series, seriesIndex, w }) {
                       const label = w.globals.labels[seriesIndex];
                       const value = series[seriesIndex];
-                      return `<div style="padding: 8px 12px; background: var(--bg-neutral); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: 4px; font-size: 14px;">
+                      return `<div style="padding: 8px 12px; background: var(--bg-neutral); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: 4px; font-size: 13px;">
                         <strong>${escapeHtml(label)}</strong><br/>
                         ${value.toFixed(1)}%
                       </div>`;

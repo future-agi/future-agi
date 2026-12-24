@@ -154,8 +154,8 @@ export async function runCatalogResultTypes(
   },
   testInfo: TestInfo,
 ) {
-  test.setTimeout(4_020_000);
-  // Approved ceiling: source 180 + valid task 90 + CDC 180 + UI edit 60 +
+  test.setTimeout(4_080_000);
+  // Approved ceiling: source 180 + valid task 90 + CDC 180 + UI edit 2*60 +
   // 5*(discovery + 2 detail inspections + 4 filters)*60 + graph selection 120 +
   // invalid tasks 180 + invalid CDC 180 + invalid UI (60 malformed detail +
   // 60 malformed filter + 60 API replays + 2 seeds * 5 families * 60 detail
@@ -326,8 +326,8 @@ export async function runCatalogResultTypes(
       // 002_spans_v2.sql: the collector stores these OTLP string inputs in attrs_string.
       await Promise.all(seeds.map(async (seed, i) => {
         const sources = await probe.ch<{ id: string; project_id: string; trace_id: string; attributes: string }>(
-          'SELECT id, project_id, trace_id, toJSONString(attrs_string) AS attributes FROM spans FINAL WHERE trace_id={id:String} ORDER BY id',
-          { id: seed.traceId });
+          'SELECT id, project_id, trace_id, toJSONString(attrs_string) AS attributes FROM spans FINAL WHERE project_id={p:UUID} AND trace_id={id:String} ORDER BY id',
+          { p: projectId, id: seed.traceId });
         expect(sources.map(r => r.id).sort()).toEqual([...seed.spanIds].sort());
         for (const row of sources) expect(row).toMatchObject({ project_id: projectId, trace_id: seed.traceId });
         const attrs = JSON.parse(sources.find(r => r.id === seed.spanIds[1])!.attributes);
@@ -346,14 +346,18 @@ export async function runCatalogResultTypes(
       })).result.id;
       await attach(`template-${f.key}`, { templateId: f.templateId, name: f.name });
       if (f.key === 'multi') {
-        await test.step('UI: enable multiple choices with the existing Save Version action', async () => {
+        // README step budgets: the page load + checkbox and the Save Version round trip are
+        // separate UI_READY steps; the stack probe between them is not a browser action.
+        await test.step('UI: enable multiple choices on the evaluation definition', async () => {
           await page.goto(`/dashboard/evaluations/${f.templateId}`, { waitUntil: 'domcontentloaded' });
           await page.getByRole('checkbox', { name: 'Allow multiple choices (LLM can select more than one)', exact: true }).check();
+        }, { timeout: UI_READY });
+        await mockModel.assertReady();
+        await test.step('UI: save multiple choices with the existing Save Version action', async () => {
           const update = page.waitForResponse(r => new URL(r.url()).pathname === `${TEMPLATES}${f.templateId}/update/`
             && r.request().method() === 'PUT', { timeout: UI_READY });
           const version = page.waitForResponse(r => new URL(r.url()).pathname === `${TEMPLATES}${f.templateId}/versions/create/`
             && r.request().method() === 'POST', { timeout: UI_READY });
-          await mockModel.assertReady();
           await page.getByRole('button', { name: 'Save Version', exact: true }).click();
           const [updated, saved] = await Promise.all([update, version]);
           expect(updated.status()).toBe(200); expect(saved.status()).toBe(200);
@@ -392,19 +396,27 @@ export async function runCatalogResultTypes(
       const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
       if (rejected) throw rejected.reason;
     };
-    // Start the multi-choice UI flow in slot 0 while slot 1 creates the API-only templates
-    // and binds each config as soon as projectId settles (still capped at 2 concurrent writes).
-    const templateOrder = [...families.filter(f => f.key === 'multi'), ...families.filter(f => f.key !== 'multi')];
+    // mockModel.assertReady() inspects the stack with execFileSync, which blocks this worker's
+    // event loop for ~10 s per call. Overlapping three of slot 1's API-template probes with the
+    // multi-choice UI edit left the checkbox action waiting 46.8 s of its 60 s step on CI.
+    // So create the multi-choice template and run its UI edit first, while only the async
+    // seed polls run alongside. Then bind it and create the API-only templates, still capped
+    // at 2 concurrent writes.
+    const multiFirst = families.filter(f => f.key === 'multi');
+    const templateOrder = [...multiFirst, ...families.filter(f => f.key !== 'multi')];
     const seedsReady = waitForSeedsSettled();
     await settleTuple([
       seedsReady,
-      runPool(templateOrder, 2, async f => {
-        await createTemplate(f);
-        await seedsReady;
-        f.configId = await createConfig(f.templateId, f.name, { answer: f.attribute, marker: 'eval3_marker' });
-        await attach(`binding-${f.key}`, { templateId: f.templateId, configId: f.configId, projectId,
-          modelId: mockModel.id, model: mockModel.model });
-      }),
+      (async () => {
+        for (const f of multiFirst) await createTemplate(f);
+        await runPool(templateOrder, 2, async f => {
+          if (!multiFirst.includes(f)) await createTemplate(f);
+          await seedsReady;
+          f.configId = await createConfig(f.templateId, f.name, { answer: f.attribute, marker: 'eval3_marker' });
+          await attach(`binding-${f.key}`, { templateId: f.templateId, configId: f.configId, projectId,
+            modelId: mockModel.id, model: mockModel.model });
+        });
+      })(),
     ]);
 
     await test.step('backend check 1: exact definition, task and source/config scope', async () => {
@@ -469,7 +481,11 @@ export async function runCatalogResultTypes(
 
     // Second isolated browser context for 2-lane UI checks (within the 4-browser
     // backend ceiling across 2 CI workers), keeping Observe localStorage separate.
-    extraContext = await browser.newContext({ baseURL: E2E.appUrl });
+    // A new context does not inherit test.use({ viewport }); match the page's.
+    extraContext = await browser.newContext({
+      baseURL: E2E.appUrl,
+      viewport: page.viewportSize() ?? undefined,
+    });
     await extraContext.addInitScript(authInitScript, {
       access: actor.tokens.access,
       refresh: actor.tokens.refresh,
@@ -983,8 +999,8 @@ export async function runCatalogResultTypes(
       const semanticRun = async () => {
         const invalidBindings = idBindings(invalidSeeds.map(s => s.traceId), 'String');
         await expect.poll(async () => (await probe.ch<{ id: string }>(
-          `SELECT id FROM spans FINAL WHERE trace_id IN (${invalidBindings.sql}) ORDER BY id`,
-          invalidBindings.params)).map(r => r.id), SEED_VISIBLE)
+          `SELECT id FROM spans FINAL WHERE project_id={p:UUID} AND trace_id IN (${invalidBindings.sql}) ORDER BY id`,
+          { ...invalidBindings.params, p: projectId })).map(r => r.id), SEED_VISIBLE)
           .toEqual(invalidSeeds.flatMap(s => s.spanIds).sort());
         await Promise.all([0, 1].map(async i => {
           const source = await probe.ch<{ project_id: string; trace_id: string; attributes: string }>(

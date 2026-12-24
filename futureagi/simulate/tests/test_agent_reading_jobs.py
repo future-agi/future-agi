@@ -19,6 +19,8 @@ from simulate.models import (
 from simulate.models.agent_setup import AgentVersionSetup
 from simulate.services import agent_reading_sandbox
 from simulate.services.agent_reading_sandbox import (
+    ALK_READING_DIRECT_GATEWAY_API_KEY,
+    ALK_READING_DIRECT_GATEWAY_URL,
     SECRETS_PATH,
     SIMULATOR_SECRETS_PATH,
     _launch_spec,
@@ -560,33 +562,33 @@ class TestReadingSandbox:
     ):
         settings.ALK_HOSTED_READING_TIMEOUT = configured
 
-        spec, env, _material, got, _token = _launch_spec(_Provider(), {}, ORG)
+        launch = _launch_spec(_Provider(), {}, ORG)
 
-        assert got == timeout
-        assert env["ALK_READING_MAX_DURATION_SECONDS"] == str(timeout - 420)
-        assert spec.ttl_seconds == timeout + 300
+        assert launch.timeout_seconds == timeout
+        assert launch.env["ALK_READING_MAX_DURATION_SECONDS"] == str(timeout - 420)
+        assert launch.spec.ttl_seconds == timeout + 300
 
     def test_a_short_reading_still_gets_a_minute(self, settings, simulator):
         settings.ALK_HOSTED_READING_TIMEOUT = 300
 
-        _spec, env, _material, _timeout, _token = _launch_spec(_Provider(), {}, ORG)
+        launch = _launch_spec(_Provider(), {}, ORG)
 
-        assert env["ALK_READING_MAX_DURATION_SECONDS"] == "60"
+        assert launch.env["ALK_READING_MAX_DURATION_SECONDS"] == "60"
 
     def test_a_reading_is_given_the_platforms_call_limit(self, settings, simulator):
         settings.ALK_HOSTED_READING_MAX_MODEL_CALLS = 7
 
-        _spec, env, material, _timeout, _token = _launch_spec(_Provider(), {}, ORG)
+        launch = _launch_spec(_Provider(), {}, ORG)
 
-        assert env["ALK_READING_MAX_MODEL_CALLS"] == "7"
-        assert "ALK_READING_MAX_MODEL_CALLS" not in material
+        assert launch.env["ALK_READING_MAX_MODEL_CALLS"] == "7"
+        assert "ALK_READING_MAX_MODEL_CALLS" not in launch.material
 
     def test_the_call_limit_is_60_unless_set(self, settings, simulator):
         del settings.ALK_HOSTED_READING_MAX_MODEL_CALLS
 
-        _spec, env, _material, _timeout, _token = _launch_spec(_Provider(), {}, ORG)
+        launch = _launch_spec(_Provider(), {}, ORG)
 
-        assert env["ALK_READING_MAX_MODEL_CALLS"] == "60"
+        assert launch.env["ALK_READING_MAX_MODEL_CALLS"] == "60"
 
     def test_the_simulator_values_reach_the_sandbox_in_a_private_file(
         self, simulator, monkeypatch
@@ -646,21 +648,29 @@ class TestReadingSandbox:
         provider = _Provider()
         monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
 
-        with _sandbox(b"source", {"job_id": "job-1"}, {}, organization_id=ORG) as (
-            _box,
-            env,
-            _timeout,
-        ):
-            pass
+        with _sandbox(b"source", {"job_id": "job-1"}, {}, organization_id=ORG) as ready:
+            env = ready.env
 
         uploaded = json.loads(provider.sandbox.uploads[SIMULATOR_SECRETS_PATH])
         secret_names = set(withheld) - {"HARNESS_OBSERVABILITY"}
         assert secret_names.isdisjoint(env)
         assert secret_names.isdisjoint(uploaded)
-        # The gateway's URL and key are replaced by the run's endpoint and token.
+        # The gateway's URL and key are replaced by the run's endpoint and token;
+        # the temporary gateway key travels only in the secrets file, never in env.
         expected = {**gateway, **_model_route(uploaded["AGENTCC_API_KEY"])}
         assert "harness-virtual-key" not in json.dumps([env, uploaded])
-        assert uploaded == {**expected, "HARNESS_OBSERVABILITY": "off"}
+        direct_key = uploaded[ALK_READING_DIRECT_GATEWAY_API_KEY]
+        assert direct_key
+        assert direct_key != "harness-virtual-key"
+        assert ALK_READING_DIRECT_GATEWAY_URL not in env
+        assert ALK_READING_DIRECT_GATEWAY_API_KEY not in env
+        assert direct_key not in json.dumps(env)
+        assert uploaded == {
+            **expected,
+            "HARNESS_OBSERVABILITY": "off",
+            ALK_READING_DIRECT_GATEWAY_URL: "https://gateway.example.test",
+            ALK_READING_DIRECT_GATEWAY_API_KEY: direct_key,
+        }
         assert env["HARNESS_OBSERVABILITY"] == "off"
         assert {name: env[name] for name in gateway} == expected
 

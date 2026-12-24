@@ -40,6 +40,7 @@ import {
 } from "./hooks/useGatewayConfig";
 import { useOrgConfig } from "./hooks/useOrgConfig";
 import { buildProviderRows } from "./provider-rows";
+import { SHARED_BYOK_SURFACES } from "./providerBrands";
 import DuplicateModelNotice from "../models/duplicateModels";
 import CreditBalanceChip from "./ui/CreditBalanceChip";
 import {
@@ -70,7 +71,7 @@ export default function ProviderManagementSection() {
   const location = useLocation();
   const navigate = useNavigate();
   const [addOpen, setAddOpen] = useState(false);
-  const [addPreset, setAddPreset] = useState("openai");
+  const [addPreset, setAddPreset] = useState(undefined);
   const [quickEditProvider, setQuickEditProvider] = useState(null);
   const [moreAnchorEl, setMoreAnchorEl] = useState(null);
 
@@ -210,7 +211,7 @@ export default function ProviderManagementSection() {
     });
   };
 
-  const openAddProvider = useCallback((presetId = "openai") => {
+  const openAddProvider = useCallback((presetId) => {
     setQuickEditProvider(null);
     setAddPreset(presetId);
     setAddOpen(true);
@@ -273,28 +274,28 @@ export default function ProviderManagementSection() {
         <>
           Manage provider API keys for AI Gateway routing, or use OAuth in{" "}
           <Link
+            color="text.link"
             component={RouterLink}
             href={paths.dashboard.gateway.accounts}
             underline="hover"
-            color="text.primary"
-            fontWeight={600}
             data-testid="providers-to-accounts-link"
           >
-            Connected Accounts (BYOS) →
+            Connected accounts
           </Link>
+          . Keys are shared with {SHARED_BYOK_SURFACES.join(", ")}.
         </>
       }
       testId="gateway-providers-page"
       actions={
         <>
           <CreditBalanceChip />
-          {!listEmpty && (
+          {tab === 0 && !listEmpty && (
             <GatewayAdminOnly allowed={canEdit}>
               <Button
                 variant="contained"
                 color="primary"
                 startIcon={<FaIcon name="add" />}
-                onClick={() => openAddProvider("openai")}
+                onClick={() => openAddProvider()}
                 disabled={!canEdit || loading || failed}
                 data-testid="add-provider-key-btn"
               >
@@ -311,7 +312,7 @@ export default function ProviderManagementSection() {
               data-testid="providers-more-actions-btn"
               size="small"
             >
-              <Iconify icon="solar:menu-dots-bold" width={18} />
+              <Iconify icon="solar:menu-dots-bold" width={16} />
             </IconButton>
           </Tooltip>
           <Menu
@@ -338,7 +339,6 @@ export default function ProviderManagementSection() {
           onChange={handleTabChange}
           variant="scrollable"
           allowScrollButtonsMobile
-          sx={{ borderBottom: 1, borderColor: "divider" }}
         >
           {TABS.map((t) => (
             <Tab key={t.label} label={t.label} />
@@ -369,13 +369,9 @@ export default function ProviderManagementSection() {
                 </Button>
               }
             >
-              Provider statistics could not be loaded. Health and traffic are
-              unknown; saved provider settings remain available.
+              Provider statistics could not be loaded, so health and traffic are
+              unknown.
             </Alert>
-          ) : statsPending ? (
-            <Typography typography="s2" color="text.secondary" role="status">
-              Loading provider statistics…
-            </Typography>
           ) : null)}
 
         {tab === 0 && refreshFailed && (
@@ -388,7 +384,7 @@ export default function ProviderManagementSection() {
             }
           >
             {rowsFromGatewayOnly
-              ? "Saved provider settings could not be loaded. The list shows the providers on the gateway and may leave out saved ones not yet pushed."
+              ? "Saved provider settings could not be loaded, so this list shows the gateway's providers and may miss saved ones not yet pushed."
               : "The provider list could not be refreshed. It shows the providers from the last read and may be out of date."}
           </Alert>
         )}
@@ -408,7 +404,7 @@ export default function ProviderManagementSection() {
               loading={loading}
               gatewayId={gatewayId}
               canWrite={canEdit}
-              onAdd={() => openAddProvider("openai")}
+              onAdd={() => openAddProvider()}
               managedOffered={managedOffered}
               orgProviders={currentHealth?.providers}
             />

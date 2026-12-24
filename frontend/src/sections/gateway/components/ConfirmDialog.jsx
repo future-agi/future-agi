@@ -16,9 +16,11 @@ import { GatewayIcon } from "../shell/gateway-icons";
 
 // The dialog is named by its title and described by its message, so a screen
 // reader announces what the confirmation does when focus moves into it.
-// Destructive confirm shape (D4): an X at the top right closes (on by default;
-// `showClose={false}` opts out), a bordered secondary Cancel on the left and a
-// filled action on the right that keeps its verb label while pending.
+// Confirm shape (D4): an X at the top right closes (on by default;
+// `showClose={false}` opts out), a ghost Cancel (DS ds-btn--ghost) on the left
+// and a filled action on the right that keeps its verb label while pending.
+// The action is primary by default; a destructive confirm (delete, remove,
+// revoke, turn off) passes confirmColor="error" so red marks only real loss.
 // `children` render under the message, for detail the message does not carry.
 const ConfirmDialog = ({
   open,
@@ -29,7 +31,7 @@ const ConfirmDialog = ({
   message,
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
-  confirmColor = "error",
+  confirmColor = "primary",
   typeToConfirm,
   isLoading = false,
   showClose = true,
@@ -97,7 +99,12 @@ const ConfirmDialog = ({
         {children}
       </DialogContent>
       <DialogActions>
-        <Button variant="outlined" onClick={handleClose} disabled={isLoading}>
+        <Button
+          variant="text"
+          color="inherit"
+          onClick={handleClose}
+          disabled={isLoading}
+        >
           {cancelLabel}
         </Button>
         <Button

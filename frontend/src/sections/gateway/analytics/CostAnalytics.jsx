@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useMemo } from "react";
+import { visuallyHidden } from "@mui/utils";
 import PropTypes from "prop-types";
-import { Box, Stack, Typography } from "@mui/material";
+import { Box, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import Chart from "react-apexcharts";
 import { monoSeriesColors, seriesLabelColors } from "src/theme/data-colors";
@@ -17,6 +18,7 @@ import { COST_DIMENSION_OPTIONS } from "./costDimensions";
 import ChartPanel, { AnalyticsQueryState } from "./ChartPanel";
 import { buildLogsDrilldown } from "./logsDrilldown";
 import Link from "@mui/material/Link";
+import { GatewayGrid } from "../components/frame";
 import GroupByToggle from "./GroupByToggle";
 import { TOP_SERIES, colorsForNames, withPaletteRest } from "./seriesColors";
 import { barValueOptions } from "./barLabels";
@@ -152,13 +154,13 @@ function buildBarChartOptions(
       categories,
       tickAmount: narrow ? 3 : 5,
       labels: {
-        style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+        style: { colors: theme.palette.text.secondary, fontSize: "11px" },
         formatter: (val) => formatChartCost(val, { compact: narrow }),
       },
     },
     yaxis: {
       labels: {
-        style: { colors: theme.palette.text.primary, fontSize: "12px" },
+        style: { colors: theme.palette.text.primary, fontSize: "11px" },
         maxWidth: 180,
       },
     },
@@ -217,7 +219,7 @@ function buildDonutChartOptions(
             // that vanishes on the dark theme.
             value: {
               show: true,
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 600,
               color: theme.palette.text.primary,
               // The grids' money format (grouped thousands, same digits).
@@ -228,7 +230,7 @@ function buildDonutChartOptions(
               showAlways: true,
               label: "Total",
               color: theme.palette.text.secondary,
-              fontSize: "12px",
+              fontSize: "11px",
               // The slices leave out requests with no price: a floor.
               formatter: (w) =>
                 costTotal(donutTotal(w.globals.seriesTotals, amounts), {
@@ -266,8 +268,8 @@ function buildDonutChartOptions(
               donut: {
                 size: "70%",
                 labels: {
-                  value: { fontSize: "12px" },
-                  total: { fontSize: "12px" },
+                  value: { fontSize: "11px" },
+                  total: { fontSize: "11px" },
                 },
               },
             },
@@ -278,14 +280,14 @@ function buildDonutChartOptions(
         breakpoint: 600,
         options: {
           chart: { height: 300 },
-          legend: { position: "bottom", fontSize: "12px" },
+          legend: { position: "bottom", fontSize: "11px" },
           plotOptions: {
             pie: {
               customScale: 0.78,
               donut: {
                 labels: {
-                  value: { fontSize: "12px" },
-                  total: { fontSize: "12px" },
+                  value: { fontSize: "11px" },
+                  total: { fontSize: "11px" },
                 },
               },
             },
@@ -429,6 +431,69 @@ const CostAnalytics = ({
     }
   };
 
+  const groupColumns = [
+    {
+      field: "name",
+      headerName: groupByLabel,
+      flex: 1,
+      minWidth: 160,
+      valueGetter: ({ data: group }) => group?.name || "Unknown",
+    },
+    {
+      field: "total_cost",
+      headerName: "Cost",
+      width: 160,
+      cellRenderer: ({ data: group }) => (
+        <CostTotal
+          value={group?.total_cost}
+          unpriced={group?.unpriced_requests}
+          requests={group?.request_count}
+          cell
+        />
+      ),
+    },
+    {
+      field: "request_count",
+      headerName: "Requests",
+      width: 120,
+      valueFormatter: ({ value }) =>
+        value == null ? "" : Number(value).toLocaleString(),
+    },
+    {
+      colId: "requests",
+      headerName: "",
+      width: 160,
+      sortable: false,
+      suppressHeaderMenuButton: true,
+      cellRenderer: ({ data: group }) => {
+        const name = group?.name || "Unknown";
+        const link = buildLogsDrilldown({
+          start,
+          end,
+          gatewayId,
+          dimensions: { [groupBy]: group?.name },
+        });
+        if (!link.href) return null;
+        const label = link.scoped ? "View requests" : "View range";
+        return (
+          <Link
+            color="text.link"
+            href={link.href}
+            aria-label={`${label} for ${name}`}
+            title={
+              link.scoped
+                ? "Open matching requests in Logs"
+                : "This group cannot be filtered exactly. Open all requests in this time range."
+            }
+            underline="hover"
+          >
+            {label}
+          </Link>
+        );
+      },
+    },
+  ];
+
   return (
     <AnalyticsQueryState
       title="Cost"
@@ -438,9 +503,10 @@ const CostAnalytics = ({
       onRetry={() => refetch()}
     >
       {(isFetching || isPlaceholderData) && (
-        <Typography role="status" typography="s2" color="text.secondary">
-          Updating Cost…
-        </Typography>
+        // Read out, not shown: the panel's figures say it is loading.
+        <Box role="status" sx={visuallyHidden}>
+          Updating cost…
+        </Box>
       )}
       <Box
         sx={{
@@ -506,61 +572,6 @@ const CostAnalytics = ({
             options={barChartOptions}
             series={barSeries}
           />
-          <Stack
-            component="ul"
-            aria-label="Cost group requests"
-            spacing={1}
-            sx={{ listStyle: "none", m: 0, p: 0 }}
-          >
-            {breakdown.map((group, index) => {
-              const name = group.name || "Unknown";
-              const link = buildLogsDrilldown({
-                start,
-                end,
-                gatewayId,
-                dimensions: { [groupBy]: group.name },
-              });
-              const label = link.scoped ? "View requests" : "View range";
-              return (
-                <Box
-                  component="li"
-                  key={`${name}-${index}`}
-                  sx={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "baseline",
-                    gap: 2,
-                    borderTop: "1px solid",
-                    borderColor: "divider",
-                    pt: 1,
-                  }}
-                >
-                  <Typography
-                    typography="s2"
-                    sx={{ overflowWrap: "anywhere", minWidth: 0 }}
-                  >
-                    {name}
-                  </Typography>
-                  {link.href && (
-                    <Link
-                      href={link.href}
-                      aria-label={`${label} for ${name}`}
-                      title={
-                        link.scoped
-                          ? "Open matching requests in Logs"
-                          : "This group cannot be filtered exactly. Open all requests in this time range."
-                      }
-                      underline="hover"
-                      typography="s2"
-                      sx={{ flexShrink: 0 }}
-                    >
-                      {label}
-                    </Link>
-                  )}
-                </Box>
-              );
-            })}
-          </Stack>
         </ChartPanel>
         <ChartPanel
           title="Cost distribution"
@@ -583,6 +594,23 @@ const CostAnalytics = ({
           </Box>
         </ChartPanel>
       </Box>
+      <ChartPanel
+        title={`Requests by ${groupByLabel}`}
+        loading={isLoading || isPlaceholderData}
+        height={200}
+        empty={breakdown.length === 0}
+        emptyText="No cost data available for this time range."
+        bare
+      >
+        <GatewayGrid
+          rowData={breakdown}
+          columnDefs={groupColumns}
+          stateKey="gateway-analytics-cost-groups"
+          getRowId={(params) => String(params.data.name ?? "Unknown")}
+          domLayout="autoHeight"
+          height="auto"
+        />
+      </ChartPanel>
     </AnalyticsQueryState>
   );
 };

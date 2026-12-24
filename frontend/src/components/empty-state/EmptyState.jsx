@@ -47,8 +47,8 @@ function Steps({ steps }) {
               placeItems: "center",
               bgcolor: "background.muted",
               color: "text.secondary",
-              fontSize: 12,
-              lineHeight: "16px",
+              fontSize: 11,
+              lineHeight: "14px",
               fontWeight: 500,
               fontVariantNumeric: "tabular-nums",
             }}
@@ -57,15 +57,15 @@ function Steps({ steps }) {
           </Box>
           <Box sx={{ minWidth: 0 }}>
             <Typography
-              sx={{ fontSize: 12, lineHeight: "20px", fontWeight: 500 }}
+              sx={{ fontSize: 11, lineHeight: "18px", fontWeight: 500 }}
             >
               {step.title}
             </Typography>
             {step.description && (
               <Typography
                 sx={{
-                  fontSize: 12,
-                  lineHeight: "20px",
+                  fontSize: 11,
+                  lineHeight: "18px",
                   color: "text.tertiary",
                 }}
               >
@@ -106,7 +106,7 @@ function Quickstart({ quickstart }) {
         sx={{ px: 1.5, py: 1, borderBottom: 1, borderColor: "divider" }}
       >
         <Typography
-          sx={{ fontSize: 12, lineHeight: "20px", fontWeight: 500, mr: "auto" }}
+          sx={{ fontSize: 11, lineHeight: "18px", fontWeight: 500, mr: "auto" }}
         >
           {title}
         </Typography>
@@ -132,7 +132,7 @@ function Quickstart({ quickstart }) {
           >
             <Iconify
               icon={copied ? "solar:check-read-linear" : "solar:copy-linear"}
-              width={16}
+              width={14}
             />
           </IconButton>
         </Tooltip>
@@ -154,8 +154,8 @@ function Quickstart({ quickstart }) {
           py: 1.5,
           bgcolor: "background.muted",
           fontFamily: "monospace",
-          fontSize: 12,
-          lineHeight: "18px",
+          fontSize: 11,
+          lineHeight: "16px",
           color: "text.primary",
           // Keep indentation but wrap long lines inside the box: a sideways
           // scrollbar sits under the last line, out of view, so a long line
@@ -189,7 +189,7 @@ function Quickstart({ quickstart }) {
             }}
           />
           <Typography
-            sx={{ fontSize: 12, lineHeight: "16px", color: "text.secondary" }}
+            sx={{ fontSize: 11, lineHeight: "14px", color: "text.secondary" }}
           >
             {waiting}
           </Typography>
@@ -257,8 +257,8 @@ export default function EmptyState({
             {...titleProps}
             component="h2"
             sx={{
-              fontSize: 12,
-              lineHeight: "20px",
+              fontSize: 11,
+              lineHeight: "18px",
               fontWeight: 600,
               color: "text.primary",
             }}
@@ -267,7 +267,7 @@ export default function EmptyState({
           </Typography>
           {description && (
             <Typography
-              sx={{ fontSize: 12, lineHeight: "18px", color: "text.tertiary" }}
+              sx={{ fontSize: 11, lineHeight: "16px", color: "text.tertiary" }}
             >
               {description}
             </Typography>
@@ -295,8 +295,8 @@ export default function EmptyState({
                 onClick={onDocsClick}
                 underline="hover"
                 sx={{
-                  fontSize: 12,
-                  lineHeight: "20px",
+                  fontSize: 11,
+                  lineHeight: "18px",
                   color: "text.secondary",
                   display: "inline-flex",
                   alignItems: "center",
@@ -304,14 +304,14 @@ export default function EmptyState({
                 }}
               >
                 {docsLabel}
-                <Iconify icon="solar:arrow-right-up-linear" width={14} />
+                <Iconify icon="solar:arrow-right-up-linear" width={13} />
               </Link>
             )}
           </Stack>
         )}
         {actionDisabledReason && (
           <Typography
-            sx={{ fontSize: 12, lineHeight: "18px", color: "text.secondary" }}
+            sx={{ fontSize: 11, lineHeight: "16px", color: "text.secondary" }}
           >
             {actionDisabledReason}
           </Typography>

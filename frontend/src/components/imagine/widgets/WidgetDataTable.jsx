@@ -44,8 +44,8 @@ export default function WidgetDataTable({ config }) {
       sx={{
         height: "100%",
         width: "100%",
-        "& .ag-header": { fontSize: 12, fontWeight: 600 },
-        "& .ag-cell": { fontSize: 12 },
+        "& .ag-header": { fontSize: 11, fontWeight: 600 },
+        "& .ag-cell": { fontSize: 11 },
         "& .ag-root-wrapper": { border: "none" },
       }}
     >

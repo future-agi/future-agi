@@ -74,6 +74,10 @@ type ContentBlock struct {
 	// image
 	Source *ImageSource `json:"source,omitempty"`
 
+	// document
+	Title   string `json:"title,omitempty"`
+	Context string `json:"context,omitempty"`
+
 	// tool_use (assistant side)
 	ID    string          `json:"id,omitempty"`
 	Name  string          `json:"name,omitempty"`
@@ -144,7 +148,7 @@ type ResponseUsage struct {
 	OutputTokens int `json:"output_tokens"`
 	// The cache reads and writes, which input_tokens does not count
 	// (Anthropic's convention; dialectUsage).
-	CacheCreationInputTokens int  `json:"cache_creation_input_tokens,omitempty"`
+	CacheCreationInputTokens *int `json:"cache_creation_input_tokens,omitempty"`
 	CacheReadInputTokens     *int `json:"cache_read_input_tokens,omitempty"`
 }
 

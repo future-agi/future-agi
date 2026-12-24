@@ -52,9 +52,9 @@ const PHONE_WIDE = { name: 102, type: 110, status: 88 };
 const PHONE_COMPACT = { name: 78, type: 104, status: 88 };
 const PHONE_MIN_NAME = 64;
 const PHONE_CELL_PX = 6; // each side of the phone Issues/Alert Type/Status cells
-const NAME_LINE = 18;
-const TYPE_LINE = 18;
-const RULE_LINE = 16;
+const NAME_LINE = 16;
+const TYPE_LINE = 16;
+const RULE_LINE = 14;
 const ROW_PAD = 12;
 
 function phoneColumnWidths({ width, selection }) {
@@ -299,10 +299,10 @@ export default function AlertsListView() {
     const text = (width) => width - 2 * PHONE_CELL_PX;
     const typeLines = Math.max(
       1,
-      ...items.map((row) => wrappedLines(row.metricType, text(typeWidth), 12)),
+      ...items.map((row) => wrappedLines(row.metricType, text(typeWidth), 11)),
     );
     const ruleLines = hasEarlierRule
-      ? wrappedLines(EARLIER_RULE_ROW_TEXT, text(nameWidth), 11)
+      ? wrappedLines(EARLIER_RULE_ROW_TEXT, text(nameWidth), 10)
       : 0;
     return Math.max(
       ROW_HEIGHT.twoLine,
@@ -412,8 +412,8 @@ export default function AlertsListView() {
                 <SvgColor
                   src="/assets/icons/ic_mute.svg"
                   sx={{
-                    height: 14,
-                    width: 14,
+                    height: 13,
+                    width: 13,
                     flexShrink: 0,
                     bgcolor: "status.danger.solid",
                   }}
@@ -478,7 +478,7 @@ export default function AlertsListView() {
               {getValue() || "-"}
             </Typography>
           ) : (
-            <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+            <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
               {getValue() || "-"}
             </Typography>
           ),
@@ -493,19 +493,19 @@ export default function AlertsListView() {
           const val = getValue();
           if (!val || val === "-")
             return (
-              <Typography variant="body2" sx={{ fontSize: 12 }}>
+              <Typography variant="body2" sx={{ fontSize: 11 }}>
                 -
               </Typography>
             );
           try {
             return (
-              <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+              <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
                 {formatDistanceToNow(new Date(val), { addSuffix: true })}
               </Typography>
             );
           } catch {
             return (
-              <Typography variant="body2" sx={{ fontSize: 12 }}>
+              <Typography variant="body2" sx={{ fontSize: 11 }}>
                 -
               </Typography>
             );
@@ -519,7 +519,7 @@ export default function AlertsListView() {
         size: 100,
         enableSorting: false,
         cell: ({ getValue }) => (
-          <Typography variant="body2" sx={{ fontSize: 12 }}>
+          <Typography variant="body2" sx={{ fontSize: 11 }}>
             {formatNumberWithCommas(getValue())}
           </Typography>
         ),
@@ -535,7 +535,7 @@ export default function AlertsListView() {
           if (!val) return null;
           try {
             return (
-              <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+              <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
                 {formatDistanceToNow(new Date(val), { addSuffix: true })}
               </Typography>
             );

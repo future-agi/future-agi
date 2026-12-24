@@ -260,6 +260,41 @@ def test_a_grouping_preview_starts_with_its_month(
     assert shown["daily"] == []
 
 
+def test_a_grouping_preview_with_no_model_to_read_it_fails_at_once(
+    auth_client, observe_project, monkeypatch
+):
+    """Read with a model this install can never reach (the managed models
+    with no license key): the preview is failed at once with the reason,
+    starts nothing and spends none of the hour's previews."""
+    from ee.agenthub.insights import llm
+
+    started = []
+    monkeypatch.setattr(
+        enable_views, "_start_lens_groups_preview", lambda i: started.append(i)
+    )
+    monkeypatch.setattr(
+        llm,
+        "setup_refusal",
+        lambda: llm.InsightModelSetupError("needs a license", llm.LICENSE),
+    )
+    if not TopicConfig.objects.filter(project=observe_project).update(basic_only=False):
+        TopicConfig.objects.create(project=observe_project)
+
+    response = auth_client.post(
+        GROUPS,
+        {"project_id": str(observe_project.id), "name": "Plan", "question": QUESTION},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert started == []
+    preview_id = response.json()["result"]["preview_id"]
+    shown = auth_client.get(f"{PREVIEW_URL}{preview_id}/").json()["result"]
+    assert shown["status"] == "failed"
+    assert shown["error_code"] == "no_model"
+    assert shown["error"] == setup_preview.FAILURES["no_model"]
+
+
 def test_a_grouping_preview_that_cant_start_is_failed(
     auth_client, observe_project, monkeypatch
 ):

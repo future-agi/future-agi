@@ -11,6 +11,7 @@ import { act } from "@testing-library/react";
 import { render, screen, fireEvent, waitFor } from "src/utils/test-utils";
 
 import BuilderConsole from "../console/BuilderConsole";
+import { FIX_VARIATIONS_LINE } from "src/api/simulate-environments/conversationProjection";
 import { CONSOLE_COPY } from "../build.constants";
 import { SOURCES_COPY } from "../../workspace/sources/sources.constants";
 import { injectComposerScaffold } from "../console/composerScaffoldBus";
@@ -137,6 +138,33 @@ describe("BuilderConsole", () => {
     expect(
       screen.getAllByRole("status").map((status) => status.textContent),
     ).toContain(line);
+    expect(screen.queryByText(CONSOLE_COPY.working)).toBeNull();
+  });
+
+  it("says it is writing scenario variations while an epoch prompt runs", () => {
+    render(
+      <BuilderConsole
+        turns={[
+          {
+            id: "b1",
+            role: "builder",
+            steps: [
+              {
+                id: "f1",
+                kind: "nudge-line",
+                text: FIX_VARIATIONS_LINE,
+                statusLine: FIX_VARIATIONS_LINE,
+              },
+            ],
+          },
+        ]}
+        running
+        onStop={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getAllByRole("status").map((status) => status.textContent),
+    ).toContain(FIX_VARIATIONS_LINE);
     expect(screen.queryByText(CONSOLE_COPY.working)).toBeNull();
   });
 

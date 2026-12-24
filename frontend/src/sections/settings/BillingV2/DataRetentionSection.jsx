@@ -191,7 +191,7 @@ function buildRows(apiData, normalizedPlan) {
   }));
 }
 
-function computeCostBreakdown(retentionData, includedDays) {
+function computeCostBreakdown(retentionData) {
   if (!retentionData || typeof retentionData !== "object") {
     return {
       showRetentionLine: false,
@@ -206,21 +206,9 @@ function computeCostBreakdown(retentionData, includedDays) {
   const serverRows = Array.isArray(retentionData.data_types)
     ? retentionData.data_types
     : [];
-  const hasExplicitRowCosts = serverRows.some(
-    (r) => r.monthly_cost_usd != null || r.measured === false,
-  );
   const measuredRowCosts = serverRows
     .map((r) => r.monthly_cost_usd)
     .filter((v) => v != null && v !== "");
-  const anyRowUnmeasured = serverRows.some(
-    (r) =>
-      r.measured === false ||
-      (finiteNumber(r.days) != null &&
-        finiteNumber(r.days) >
-          (finiteNumber(r.included_days) ?? includedDays) &&
-        r.monthly_cost_usd == null &&
-        hasExplicitRowCosts),
-  );
 
   const gwStorage = retentionData.gateway_log_storage;
   const gwCost = gwStorage?.monthly_cost_usd ?? null;
@@ -230,8 +218,7 @@ function computeCostBreakdown(retentionData, includedDays) {
   const gwHasPositiveCost = gwCost != null && moneySign(gwCost) > 0;
   const showGatewayLogLine = gwHasPositiveCost || gwUnmeasured;
 
-  const costCompleteFlag = retentionData.cost_complete;
-  const retentionUnmeasured = costCompleteFlag === false || anyRowUnmeasured;
+  const retentionUnmeasured = retentionData.cost_complete === false;
 
   let retentionAmount = null;
   if (measuredRowCosts.length > 0) {
@@ -345,7 +332,7 @@ export default function DataRetentionSection({ plan }) {
     showGatewayLogLine,
     gatewayLogAmount,
     gatewayLogUnmeasured,
-  } = computeCostBreakdown(retentionData, includedDays);
+  } = computeCostBreakdown(retentionData);
   const planMinUsd = retentionData?.plan_minimum_usd ?? null;
   const hasPlanMin = planMinUsd != null && moneySign(planMinUsd) > 0;
   const countsTowardMinimum = retentionData?.counts_toward_minimum;

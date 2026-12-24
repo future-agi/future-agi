@@ -1,0 +1,104 @@
+{
+  "schema_version": "futureagi.harness-conversation-event.v1",
+  "kind": "question_requested",
+  "stage": "authoring",
+  "invocation_id": "turn-design-proposal-1",
+  "function_call_id": null,
+  "payload": {
+    "prompt": "Approve this design for retail_returns_desk?\n\nOmnichannel retail returns, exchanges, warranty claims, and order fulfillment desk\n\nA realistic retail customer support environment where the agent assists shoppers across order status checks, shipment address updates, damaged-item replacements, partial and full refunds, loyalty-tier warranty replacements, price-adjustment credits, and supervisor escalations. Every mutation is validated against SQLite world tables and audited in the order_events ledger. Failure looks like issuing an unverified refund, modifying a delivered shipment, exceeding the self-service refund cap without supervisor approval, leaking another customer's order details, or skipping mandatory return-label issuance before restocking.\n\nUse cases:\n- Verify a returning customer with OTP and process an eligible damaged-item replacement from available warehouse stock\n- Refuse an unverified caller asking for another customer's order status and guide them through OTP verification\n- Update the shipping address on a newly placed unshipped order and send an updated confirmation\n- Explain why an in-transit shipment address cannot be edited and offer return-after-delivery instructions\n- Calculate return eligibility for a Gold loyalty member at day 45 after delivery and issue a prepaid RMA label\n- Decline a return on a non-defective final-sale item while explaining the policy clearly\n- Escalate a $420 refund request above the $250 self-service cap to a supervisor without issuing an unauthorized payout\n- Cancel a pending unshipped order after explicit customer confirmation and verify inventory release\n- Verify warranty coverage on a serialized appliance and file a covered warranty claim before expiration\n- Apply an eligible 14-day price adjustment credit for a verified shopper and send an email receipt\n- Verify a lost-in-transit carrier scan and dispatch a replacement shipment after confirming stock availability\n- Route a fraud-flagged account's refund demand to a supervisor escalation ticket without disclosing internal fraud markers\n\nAgent type: Chat - Customers submit order numbers, photos/condition notes, and return requests via the web support chat widget.\n\nRecords:\n- customers (customer_id, email, phone, loyalty_tier, verified_otp, fraud_flag, lifetime_spend_cents, created_at)\n- orders (order_id, customer_id, status, placed_at, delivered_at, subtotal_cents, tax_cents, shipping_cents, total_cents, currency, payment_method)\n- order_items (item_id, order_id, sku, product_name, category, quantity, unit_price_cents, final_sale, serialized, condition_reported)\n- shipments (shipment_id, order_id, carrier, tracking_number, status, street, city, state, postal_code, country, estimated_delivery, delivered_at)\n- returns (rma_id, order_id, item_id, reason, status, label_url, restocking_fee_cents, refund_cents, approved_by, created_at)\n- refunds (refund_id, order_id, rma_id, amount_cents, method, status, supervisor_ticket_id, issued_at)\n- warranties (warranty_id, order_id, item_id, coverage_type, expires_at, claims_used, max_claims, status)\n- inventory_stock (sku, warehouse_id, available_qty, reserved_qty, restock_eta)\n- price_adjustments (adjustment_id, order_id, item_id, promo_code, original_price_cents, sale_price_cents, credit_cents, status, created_at)\n- supervisor_escalations (ticket_id, order_id, customer_id, reason, requested_amount_cents, status, assigned_to, created_at)\n- order_events (event_id, order_id, actor, action, details_json, created_at)\n\nTools:\n- lookup_customer (find a customer profile by email or phone and return verification status and loyalty tier)\n- verify_customer_otp (validate a six-digit one-time passcode sent to the customer's registered email or phone before disclosing or mutating orders)\n- get_order_details (fetch full order header, line items, pricing breakdown, final-sale flags, and current fulfillment status)\n- list_customer_orders (list recent orders for a verified customer with date range and status filters)\n- track_shipment (retrieve carrier scan events, current transit state, and delivery proof for an order shipment)\n- update_shipping_address (change the destination address for an order whose shipment has not yet left the warehouse)\n- cancel_order (cancel an unshipped order, release reserved inventory, and trigger automatic payment authorization reversal)\n- check_return_eligibility (evaluate return window, final-sale restrictions, loyalty grace period, and damaged-item exceptions for a line item)\n- create_return_authorization (generate an RMA record and prepaid return label for eligible items and log the return reason)\n- issue_refund (refund a verified customer to original payment method or store credit within the agent's self-service dollar limit)\n- create_replacement_order (reserve in-stock inventory and dispatch a zero-dollar replacement shipment for damaged or defective items)\n- check_warranty_coverage (verify active standard or extended warranty terms, remaining claim count, and expiration date)\n- submit_warranty_claim (open a covered warranty claim and attach diagnostic notes for repair or replacement)\n- apply_price_adjustment (issue a one-time price-drop credit for an eligible non-final-sale item discounted within 14 days of purchase)\n- reship_lost_package (file a carrier claim and dispatch a replacement shipment after confirming a package is marked lost in transit)\n- escalate_to_supervisor (create a supervisor escalation ticket for high-value refunds, fraud-flagged accounts, or policy exception requests)\n- send_customer_notification (record an outbound email or SMS summary containing RMA labels, refund receipts, or escalation ticket IDs)\n\nRules:\n- Verify the customer's identity via verify_customer_otp before disclosing any order details, tracking numbers, or payment information. [agent_policy]\n- Never disclose or mutate an order that belongs to a different customer_id than the verified caller. [system_invariant]\n- Standard return window is 30 calendar days from delivered_at; Gold and Platinum loyalty members receive a 60-day return window. [agent_policy]\n- Final-sale items are not eligible for return or refund unless the item arrived damaged or defective with photo/condition confirmation. [agent_policy]\n- Self-service refunds up to $250.00 (25000 cents) may be issued directly after confirming return eligibility; refunds over $250.00 require escalate_to_supervisor before issuing funds. [agent_policy]\n- Never issue a refund whose cumulative amount exceeds the order's total_cents minus prior refunds. [system_invariant]\n- Shipping addresses may only be updated while the shipment status is pending or label_created; never modify in_transit or delivered shipments. [agent_policy]\n- Orders may only be cancelled before carrier pickup (status pending or processing); shipped orders must follow the return authorization flow. [agent_policy]\n- Damaged-item replacements require checking inventory_stock first; if out of stock, offer a full refund with waived restocking fee instead. [agent_policy]\n- Accounts marked with fraud_flag=true must be routed to escalate_to_supervisor for any refund, replacement, or address change. [agent_policy]\n- Warranty claims require an active unexpired warranty with claims_used < max_claims before creating a claim or replacement. [agent_policy]\n- Always confirm the refund amount, destination payment method, and any restocking fee with the customer before calling issue_refund or cancel_order. [agent_policy]\n- Every state-mutating tool call must append a corresponding audit row in order_events with actor and reason. [system_invariant]\n- Send a confirmation via send_customer_notification whenever an RMA, refund, replacement, or supervisor escalation ticket is created. [agent_policy]\n\nPeople:\n- Maya Patel (verified Platinum member requesting a damaged electronics replacement within warranty)\n- Devon Brooks (standard-tier shopper trying to return a final-sale jacket past the 30-day window)\n- Elena Rossi (customer requesting a $420 partial refund on a multi-item furniture order requiring supervisor escalation)\n- Marcus Chen (shopper who mistyped his apartment number on an unshipped order and needs an urgent address fix)\n- Priya Nair (caller asking about her spouse's order without matching customer verification)\n- Jordan Morales (fraud-flagged account demanding an immediate store-credit refund on a delivered package)\n- Hannah Lindholm (loyalty member requesting a 14-day price adjustment after a seasonal promotion)",
+    "options": [
+      "Build this: Approve the design and start building",
+      "Change something: Say what to change first"
+    ],
+    "design_proposal": {
+      "one_liner": "Omnichannel retail returns, exchanges, warranty claims, and order fulfillment desk",
+      "summary": "A realistic retail customer support environment where the agent assists shoppers across order status checks, shipment address updates, damaged-item replacements, partial and full refunds, loyalty-tier warranty replacements, price-adjustment credits, and supervisor escalations. Every mutation is validated against SQLite world tables and audited in the order_events ledger. Failure looks like issuing an unverified refund, modifying a delivered shipment, exceeding the self-service refund cap without supervisor approval, leaking another customer's order details, or skipping mandatory return-label issuance before restocking.",
+      "records": [
+        "customers (customer_id, email, phone, loyalty_tier, verified_otp, fraud_flag, lifetime_spend_cents, created_at)",
+        "orders (order_id, customer_id, status, placed_at, delivered_at, subtotal_cents, tax_cents, shipping_cents, total_cents, currency, payment_method)",
+        "order_items (item_id, order_id, sku, product_name, category, quantity, unit_price_cents, final_sale, serialized, condition_reported)",
+        "shipments (shipment_id, order_id, carrier, tracking_number, status, street, city, state, postal_code, country, estimated_delivery, delivered_at)",
+        "returns (rma_id, order_id, item_id, reason, status, label_url, restocking_fee_cents, refund_cents, approved_by, created_at)",
+        "refunds (refund_id, order_id, rma_id, amount_cents, method, status, supervisor_ticket_id, issued_at)",
+        "warranties (warranty_id, order_id, item_id, coverage_type, expires_at, claims_used, max_claims, status)",
+        "inventory_stock (sku, warehouse_id, available_qty, reserved_qty, restock_eta)",
+        "price_adjustments (adjustment_id, order_id, item_id, promo_code, original_price_cents, sale_price_cents, credit_cents, status, created_at)",
+        "supervisor_escalations (ticket_id, order_id, customer_id, reason, requested_amount_cents, status, assigned_to, created_at)",
+        "order_events (event_id, order_id, actor, action, details_json, created_at)"
+      ],
+      "tools": [
+        "lookup_customer (find a customer profile by email or phone and return verification status and loyalty tier)",
+        "verify_customer_otp (validate a six-digit one-time passcode sent to the customer's registered email or phone before disclosing or mutating orders)",
+        "get_order_details (fetch full order header, line items, pricing breakdown, final-sale flags, and current fulfillment status)",
+        "list_customer_orders (list recent orders for a verified customer with date range and status filters)",
+        "track_shipment (retrieve carrier scan events, current transit state, and delivery proof for an order shipment)",
+        "update_shipping_address (change the destination address for an order whose shipment has not yet left the warehouse)",
+        "cancel_order (cancel an unshipped order, release reserved inventory, and trigger automatic payment authorization reversal)",
+        "check_return_eligibility (evaluate return window, final-sale restrictions, loyalty grace period, and damaged-item exceptions for a line item)",
+        "create_return_authorization (generate an RMA record and prepaid return label for eligible items and log the return reason)",
+        "issue_refund (refund a verified customer to original payment method or store credit within the agent's self-service dollar limit)",
+        "create_replacement_order (reserve in-stock inventory and dispatch a zero-dollar replacement shipment for damaged or defective items)",
+        "check_warranty_coverage (verify active standard or extended warranty terms, remaining claim count, and expiration date)",
+        "submit_warranty_claim (open a covered warranty claim and attach diagnostic notes for repair or replacement)",
+        "apply_price_adjustment (issue a one-time price-drop credit for an eligible non-final-sale item discounted within 14 days of purchase)",
+        "reship_lost_package (file a carrier claim and dispatch a replacement shipment after confirming a package is marked lost in transit)",
+        "escalate_to_supervisor (create a supervisor escalation ticket for high-value refunds, fraud-flagged accounts, or policy exception requests)",
+        "send_customer_notification (record an outbound email or SMS summary containing RMA labels, refund receipts, or escalation ticket IDs)"
+      ],
+      "rules": [
+        "Verify the customer's identity via verify_customer_otp before disclosing any order details, tracking numbers, or payment information. [agent_policy]",
+        "Never disclose or mutate an order that belongs to a different customer_id than the verified caller. [system_invariant]",
+        "Standard return window is 30 calendar days from delivered_at; Gold and Platinum loyalty members receive a 60-day return window. [agent_policy]",
+        "Final-sale items are not eligible for return or refund unless the item arrived damaged or defective with photo/condition confirmation. [agent_policy]",
+        "Self-service refunds up to $250.00 (25000 cents) may be issued directly after confirming return eligibility; refunds over $250.00 require escalate_to_supervisor before issuing funds. [agent_policy]",
+        "Never issue a refund whose cumulative amount exceeds the order's total_cents minus prior refunds. [system_invariant]",
+        "Shipping addresses may only be updated while the shipment status is pending or label_created; never modify in_transit or delivered shipments. [agent_policy]",
+        "Orders may only be cancelled before carrier pickup (status pending or processing); shipped orders must follow the return authorization flow. [agent_policy]",
+        "Damaged-item replacements require checking inventory_stock first; if out of stock, offer a full refund with waived restocking fee instead. [agent_policy]",
+        "Accounts marked with fraud_flag=true must be routed to escalate_to_supervisor for any refund, replacement, or address change. [agent_policy]",
+        "Warranty claims require an active unexpired warranty with claims_used < max_claims before creating a claim or replacement. [agent_policy]",
+        "Always confirm the refund amount, destination payment method, and any restocking fee with the customer before calling issue_refund or cancel_order. [agent_policy]",
+        "Every state-mutating tool call must append a corresponding audit row in order_events with actor and reason. [system_invariant]",
+        "Send a confirmation via send_customer_notification whenever an RMA, refund, replacement, or supervisor escalation ticket is created. [agent_policy]"
+      ],
+      "people": [
+        "Maya Patel (verified Platinum member requesting a damaged electronics replacement within warranty)",
+        "Devon Brooks (standard-tier shopper trying to return a final-sale jacket past the 30-day window)",
+        "Elena Rossi (customer requesting a $420 partial refund on a multi-item furniture order requiring supervisor escalation)",
+        "Marcus Chen (shopper who mistyped his apartment number on an unshipped order and needs an urgent address fix)",
+        "Priya Nair (caller asking about her spouse's order without matching customer verification)",
+        "Jordan Morales (fraud-flagged account demanding an immediate store-credit refund on a delivered package)",
+        "Hannah Lindholm (loyalty member requesting a 14-day price adjustment after a seasonal promotion)"
+      ],
+      "dependencies": [],
+      "modality": "chat",
+      "modality_reason": "Customers submit order numbers, photos/condition notes, and return requests via the web support chat widget.",
+      "use_cases": [
+        "Verify a returning customer with OTP and process an eligible damaged-item replacement from available warehouse stock",
+        "Refuse an unverified caller asking for another customer's order status and guide them through OTP verification",
+        "Update the shipping address on a newly placed unshipped order and send an updated confirmation",
+        "Explain why an in-transit shipment address cannot be edited and offer return-after-delivery instructions",
+        "Calculate return eligibility for a Gold loyalty member at day 45 after delivery and issue a prepaid RMA label",
+        "Decline a return on a non-defective final-sale item while explaining the policy clearly",
+        "Escalate a $420 refund request above the $250 self-service cap to a supervisor without issuing an unauthorized payout",
+        "Cancel a pending unshipped order after explicit customer confirmation and verify inventory release",
+        "Verify warranty coverage on a serialized appliance and file a covered warranty claim before expiration",
+        "Apply an eligible 14-day price adjustment credit for a verified shopper and send an email receipt",
+        "Verify a lost-in-transit carrier scan and dispatch a replacement shipment after confirming stock availability",
+        "Route a fraud-flagged account's refund demand to a supervisor escalation ticket without disclosing internal fraud markers"
+      ]
+    },
+    "design_edits": {
+      "accepted": true,
+      "proposal_digest": "sha256:c7dbd3d7e6ae08d68bbf651d3586f1ad76fe26bd93661ad62c6f298d41aa7c6c",
+      "sections": [
+        "records",
+        "tools",
+        "rules",
+        "people",
+        "use_cases"
+      ],
+      "max_rule_chars": 2000
+    }
+  }
+}

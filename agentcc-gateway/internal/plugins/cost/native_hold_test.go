@@ -52,6 +52,18 @@ func TestNativeHoldFloor(t *testing.T) {
 	}
 }
 
+// A hold raised for a price that may not have applied is not the floor.
+func TestNativeHoldFloorIsTheChargeWithoutUsage(t *testing.T) {
+	p, lower := &Plugin{markupBps: 500}, int64(20000)
+	a := &models.Attempt{NativeTokenUsage: true, Pricing: &models.AttemptPricing{HoldMicros: 43025, UnansweredMicros: &lower}}
+	for billed, want := range map[int64]int64{48: 20000, 30000: 30000} {
+		c := attemptCost{billable: true, managed: true, estimated: true, billed: billed, source: models.CostSourcePriceCard}
+		if p.nativeHoldFloor(a, nil, true, false, &c); c.billed != want {
+			t.Errorf("evidence of %d is billed %d, want %d", billed, c.billed, want)
+		}
+	}
+}
+
 func TestNativeHoldSnapshot(t *testing.T) {
 	b := models.BillingState{HoldMicros: 80000, AttemptHoldMicros: 30000}
 	a := models.NewAttemptPricing(&b)

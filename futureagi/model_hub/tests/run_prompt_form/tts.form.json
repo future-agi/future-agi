@@ -1,0 +1,177 @@
+{
+  "created": {
+    "dataset_id": "dataset-1",
+    "name": "Answer 2",
+    "config": {
+      "model": "eleven_multilingual_v2",
+      "run_prompt_config": {
+        "modelName": "eleven_multilingual_v2",
+        "logoUrl": "/assets/provider-logos/elevenlabs.svg",
+        "providers": "elevenlabs",
+        "isAvailable": true,
+        "voice": "Alicia",
+        "model_name": "eleven_multilingual_v2",
+        "is_available": true,
+        "logo_url": "/assets/provider-logos/elevenlabs.svg",
+        "best_for": [
+          "voice generation"
+        ],
+        "use_case": null,
+        "cutoff": null,
+        "rate_limits": {
+          "requests_per_minute": 10
+        },
+        "latency": 300,
+        "pricing": {
+          "input_per_1M_characters": 330
+        },
+        "type": "tts",
+        "modelType": "",
+        "model_type": "tts",
+        "stability": 0.5,
+        "similarityBoost": 0.75,
+        "style": 0,
+        "booleans": {},
+        "dropdowns": {
+          "outputFormat": "mp3_44100_128"
+        },
+        "voice_id": "Alicia"
+      },
+      "voice_input_column": "",
+      "concurrency": 5,
+      "messages": [
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": ""
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Reply to {{question-column}}"
+            }
+          ]
+        }
+      ],
+      "response_format": "text",
+      "tools": [],
+      "prompt": "",
+      "prompt_version": "",
+      "run_type": "",
+      "output_format": "audio"
+    }
+  },
+  "edited": {
+    "column_id": "column-1",
+    "dataset_id": "dataset-1",
+    "name": "Answer 2",
+    "config": {
+      "model": "eleven_multilingual_v2",
+      "run_prompt_config": {
+        "modelName": "eleven_multilingual_v2",
+        "logoUrl": "/assets/provider-logos/elevenlabs.svg",
+        "providers": "elevenlabs",
+        "isAvailable": true,
+        "voice": "Alicia",
+        "modelType": "",
+        "outputFormat": "audio",
+        "model_type": "tts",
+        "stability": 0.5,
+        "similarityBoost": 0.75,
+        "style": 0,
+        "dropdowns": {
+          "outputFormat": "mp3_44100_128"
+        },
+        "voice_id": "Alicia"
+      },
+      "voice_input_column": "",
+      "concurrency": 5,
+      "messages": [
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": ""
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Reply to {{question-column}}"
+            }
+          ]
+        }
+      ],
+      "response_format": "text",
+      "tools": [],
+      "prompt": "",
+      "prompt_version": "",
+      "output_format": "audio"
+    },
+    "scope": "changed"
+  },
+  "renamed": {
+    "column_id": "column-1",
+    "dataset_id": "dataset-1",
+    "name": "Renamed answer",
+    "config": {
+      "model": "eleven_multilingual_v2",
+      "run_prompt_config": {
+        "modelName": "eleven_multilingual_v2",
+        "logoUrl": "/assets/provider-logos/elevenlabs.svg",
+        "providers": "elevenlabs",
+        "isAvailable": true,
+        "voice": "Alicia",
+        "modelType": "",
+        "outputFormat": "audio",
+        "model_type": "tts",
+        "stability": 0.5,
+        "similarityBoost": 0.75,
+        "style": 0,
+        "booleans": {},
+        "dropdowns": {
+          "outputFormat": "mp3_44100_128"
+        },
+        "voice_id": "Alicia"
+      },
+      "voice_input_column": "",
+      "concurrency": 5,
+      "messages": [
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": ""
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Reply to {{question-column}}"
+            }
+          ]
+        }
+      ],
+      "response_format": "text",
+      "tools": [],
+      "prompt": "",
+      "prompt_version": "",
+      "output_format": "audio"
+    },
+    "scope": "changed"
+  }
+}

@@ -21,7 +21,7 @@ vi.mock("../../keys/hooks/useApiKeys", () => ({
 }));
 
 describe("BudgetsConfigTab key budget match indicators", () => {
-  it("shows 'matches key <name>' for matched keys and 'No key matches' for unmatched entries", () => {
+  it("shows 'Matches key <name>' for matched keys and 'No key matches' for unmatched entries", () => {
     render(
       <BudgetsConfigTab
         budgets={{
@@ -44,11 +44,11 @@ describe("BudgetsConfigTab key budget match indicators", () => {
     fireEvent.click(screen.getByText("Key budgets"));
 
     expect(screen.getByTestId("budget-key-match-gw_prod_1")).toHaveTextContent(
-      "matches key Production Key",
+      "Matches key Production Key",
     );
     expect(
       screen.getByTestId("budget-key-match-Production Key"),
-    ).toHaveTextContent("matches key Production Key");
+    ).toHaveTextContent("Matches key Production Key");
     // The Django key UUID and the key prefix are never enforced by the
     // gateway, so they must not show as matched.
     expect(

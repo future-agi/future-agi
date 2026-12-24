@@ -8,6 +8,8 @@ import time
 from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from agentcc.services.attribution_enrichment import (
     api_key_info_for,
     format_iso_utc,
@@ -439,6 +441,7 @@ def test_filter_and_summarize_honest_oauth_readiness_counts():
     assert counts["oauth_not_built"] == 1
 
 
+@pytest.mark.django_db
 def test_attribution_view_uses_sql_aggregates_buckets_p95_and_gateway_filter():
     from types import SimpleNamespace
 
@@ -457,10 +460,10 @@ def test_attribution_view_uses_sql_aggregates_buckets_p95_and_gateway_filter():
         "unique_api_keys": 62,
     }
 
-    # Bounded latency sample slice (1..100 ms -> nearest-rank p95 = 96.0)
-    latency_slice_qs = MagicMock()
-    latency_slice_qs.__getitem__.return_value = list(range(1, 101))
-    qs.order_by.return_value.values_list.return_value = latency_slice_qs
+    # Requests per latency value: one each at 1..100 ms, so p95 = 95
+    qs.values_list.return_value.annotate.return_value.order_by.return_value = [
+        (ms, 1) for ms in range(1, 101)
+    ]
 
     # SQL time-series buckets
     qs.annotate.return_value.values.return_value.annotate.return_value.order_by.return_value = [
@@ -514,7 +517,7 @@ def test_attribution_view_uses_sql_aggregates_buckets_p95_and_gateway_filter():
     assert payload["summary"]["total_requests"] == 200
     assert payload["summary"]["unique_users"] == 75
     assert payload["summary"]["unique_api_keys"] == 62
-    assert payload["summary"]["p95_latency_ms"] == 96.0
+    assert payload["summary"]["p95_latency_ms"] == 95.0
     assert payload["buckets"] == [
         {
             "timestamp": "2026-12-11T10:00:00Z",

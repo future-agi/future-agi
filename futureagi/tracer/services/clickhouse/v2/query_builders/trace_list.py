@@ -32,6 +32,9 @@ from tracer.services.clickhouse.query_builders.filter_seed_witness import (
     floor_hour,
     witness_envelope_sql,
 )
+from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
+    trace_count_state_source,
+)
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     _TRACE_ANY_SPAN_COLUMNS,
     _rendered_literal_bytes,
@@ -76,6 +79,8 @@ TRACE_ROLLUP_COLUMNS: tuple[str, ...] = (
     "first_llm_provider",
     "first_llm_input",
     "first_llm_output",
+    "trace_rollup_tool_count",
+    "trace_rollup_failed_tool_count",
 )
 # What the rollup adds while the trajectory store is readable: the first LLM
 # span's pointers, so its content is hydrated with the page's root content.
@@ -155,6 +160,10 @@ def apply_trace_rollup(row: dict[str, Any], rollup: Mapping[str, Any]) -> None:
     ):
         if _blank_content(row.get(column)) and not _blank_content(rollup.get(key)):
             row[column] = rollup[key]
+    tool_count = int(rollup.get("trace_rollup_tool_count") or 0)
+    failed_tool_count = int(rollup.get("trace_rollup_failed_tool_count") or 0)
+    if tool_count > 0 and failed_tool_count == tool_count:
+        row["status"] = "ERROR"
 
 
 _CONTENT_STATE_KEY = "_content_state"
@@ -668,7 +677,8 @@ class _TraceRootReplayV2:
                     rollup_prompt_tokens, rollup_completion_tokens,
                     rollup_first_llm_model, rollup_first_llm_provider,
                     rollup_first_llm_key, rollup_root_has_content,
-                    usage_cost_unknown, usage_source_summary_present, usage_request_count
+                    usage_cost_unknown, usage_source_summary_present, usage_request_count,
+                    rollup_tool_count, rollup_failed_tool_count
                 ))
                 FROM (
                     SELECT project_id, trace_id,
@@ -680,7 +690,8 @@ class _TraceRootReplayV2:
                         usage_metrics.6 AS usage_source_summary_present,
                         usage_metrics.7 AS usage_request_count,
                         rollup_first_llm_model, rollup_first_llm_provider,
-                        rollup_first_llm_key, rollup_root_has_content
+                        rollup_first_llm_key, rollup_root_has_content,
+                        rollup_tool_count, rollup_failed_tool_count
                     FROM (
                     SELECT
                         project_id,
@@ -704,7 +715,12 @@ class _TraceRootReplayV2:
                         countIf(
                             (latest_parent_span_id IS NULL OR latest_parent_span_id = '')
                             AND (latest_input_length > 0 OR latest_output_length > 0)
-                        ) > 0 AS rollup_root_has_content
+                        ) > 0 AS rollup_root_has_content,
+                        countIf(observation_type = 'tool') AS rollup_tool_count,
+                        countIf(
+                            observation_type = 'tool'
+                            AND upperUTF8(latest_status) = 'ERROR'
+                        ) AS rollup_failed_tool_count
                     FROM (
                         SELECT
                             project_id,
@@ -719,6 +735,7 @@ class _TraceRootReplayV2:
                                 {usage_coverage_sql(attrs="attrs_string", include_summary=True)},
                                 {source_summary_sql(attrs="attrs_string")}), _version)
                                 AS latest_span,
+                            argMax(status, _version) AS latest_status,
                             id AS latest_id,
                             observation_type AS latest_observation_type,
                             latest_span.1 AS latest_start_time,
@@ -783,7 +800,9 @@ class _TraceRootReplayV2:
                             tupleElement(rollup_row, 9))
                 ) AS first_llm_content,
                 tupleElement(first_llm_content, 1) AS first_llm_input,
-                tupleElement(first_llm_content, 2) AS first_llm_output{first_llm_pointers}
+                tupleElement(first_llm_content, 2) AS first_llm_output,
+                tupleElement(rollup_row, 14) AS trace_rollup_tool_count,
+                tupleElement(rollup_row, 15) AS trace_rollup_failed_tool_count{first_llm_pointers}
             FROM (
                 SELECT arrayJoin(trace_rollup_rows) AS rollup_row,
                     first_llm_contents AS page_first_llm_contents
@@ -2956,17 +2975,26 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         raw path scales linearly with row count while the rollup stays
         O(hours × projects); the rollup is the only path that survives.
 
-        Slow path (with filters): fall back to v1's uniq over spans. The
-        rollup can't answer filtered counts because it doesn't know about
-        attribute-level filter predicates.
+        Slow path (with filters, or ``exact``): fall back to v1's uniq over
+        spans. The rollup can't answer filtered counts because it doesn't know
+        about attribute-level filter predicates, and it never gives back a root
+        deleted after it was counted, so it can't answer an exact count.
         """
         # Fast-path: rollup-backed count is safe whenever the only filters
-        # the caller supplied are time bounds (the rollup is itself keyed by
-        # hour so the time range applies natively). Search/project_version
-        # and any attribute filter still require raw scan.
+        # the caller supplied are time bounds (whole hours come from the
+        # rollup, the partial hours at the edges from raw roots). Exclusions
+        # such as ``not_between`` cut inside the hours, so like search,
+        # project_version and any attribute filter they require a raw scan.
         non_time_filters = self._active_non_time_filters()
+        excludes_time = any(
+            self.is_datetime_complement_filter(item)
+            for item in self.filters
+            if isinstance(item, dict)
+        )
         if (
-            not non_time_filters
+            not exact
+            and not non_time_filters
+            and not excludes_time
             and not self.search
             and not self.project_version_id
             and self.simulation_filter == SIMULATION_FILTER_INCLUDE
@@ -2979,17 +3007,13 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
             params = dict(self.params)
             params["start_date"] = start_date
             params["end_date"] = end_date
-            # toStartOfHour requires DateTime, not String — explicitly cast
-            # the bound %(start_date)s / %(end_date)s. CH's clickhouse-connect
-            # binds Python datetime as ISO-8601 String which would otherwise
-            # fail toStartOfHour with ILLEGAL_TYPE_OF_ARGUMENT.
-            sql = """
+            # The window is the list's own ``[start, end)``: the rollup alone
+            # would count the whole hours the window starts and ends in.
+            source = trace_count_state_source(self.project_filter_sql())
+            sql = f"""
         SELECT uniqExactMerge(uniq_traces_state) AS total
-        FROM trace_count_rollup
-        WHERE project_id = %(project_id)s
-          AND hour >= toStartOfHour(toDateTime(%(start_date)s))
-          AND hour <  toStartOfHour(toDateTime(%(end_date)s)) + INTERVAL 1 HOUR
-            """
+        FROM {source}
+            """  # noqa: S608 - fragments built in code; values are bound
             # V2RewriteMixin appends the v2 SETTINGS to the returned SQL.
             return sql, params
 

@@ -1,12 +1,14 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Button from "@mui/material/Button";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
+import { TablePaginationCustom } from "src/components/table";
+import { useDebounce } from "src/hooks/use-debounce";
 import { paths } from "src/routes/paths";
 
 import {
@@ -18,19 +20,55 @@ import {
 import RunCards from "./RunCards";
 import RunAgentReference from "./RunAgentReference";
 import useCardLayout from "../components/useCardLayout";
+import RangeToggle from "../components/RangeToggle";
 import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
+import {
+  loadColumnState,
+  saveColumnState,
+} from "../components/frame/column-state";
 import RunLink from "../logs/RunLink";
 import CopyReference from "../logs/CopyReference";
 import EventTime from "../components/EventTime";
 import { EMPTY, formatDuration } from "../utils/formatters";
-import { RUNS_WINDOW, useRecentRequests } from "./hooks/useRunRequests";
-import { groupRuns, runAgentLabel, runCost } from "./runModel";
+import { RUNS_PAGE_SIZE, useRuns } from "./hooks/useRuns";
+import {
+  RUN_RANGES,
+  WIDEST_RANGE,
+  rangeOf,
+  readRunsQuery,
+  updateRunsQuery,
+} from "./queryState";
+import RunsLoggingNotice from "./RunsLoggingNotice";
+import { runAgentLabel, runCost } from "./runModel";
 import { GATEWAY_MONO } from "../utils/fonts";
 
 // Agent runs that called the gateway: requests that carried a run id
-// (x-agentcc-run-id), grouped by run. Built on the request logs, newest
-// first; the page says how many requests it read, and any run, also an older
-// one, opens by its id.
+// (x-agentcc-run-id), grouped by run. The server searches, sorts and pages
+// over every run of the chosen period; an older run opens by its id.
+
+const STATE_KEY = "gateway-runs";
+
+// The columns the server can sort by. The grid keeps the server's order.
+const SORT_KEYS = {
+  agent: "agent_id",
+  requests: "request_count",
+  errors: "error_count",
+  cost: "total_cost",
+  tokens: "total_tokens",
+  duration: "duration",
+  last: "last_request_at",
+};
+const DEFAULT_ORDERING = "-last_request_at";
+const SERVER_SORTED = {
+  comparator: () => 0,
+  sortingOrder: ["desc", "asc"],
+};
+
+function orderingOf(columnState) {
+  const sorted = columnState?.find((c) => c.sort && SORT_KEYS[c.colId]);
+  if (!sorted) return DEFAULT_ORDERING;
+  return `${sorted.sort === "desc" ? "-" : ""}${SORT_KEYS[sorted.colId]}`;
+}
 
 const cellText = (value) => (value === "" || value == null ? EMPTY : value);
 
@@ -76,7 +114,7 @@ Text.propTypes = {
 // whatever the id's length.
 const RUN_WIDTH_PX = 132;
 
-const runsColumns = () => [
+const RUNS_COLUMNS = [
   {
     colId: "run",
     headerName: "Run",
@@ -136,8 +174,7 @@ const runsColumns = () => [
     headerName: "Steps",
     minWidth: 120,
     flex: 3,
-    sortable: false,
-    valueGetter: ({ data }) => data.steps.join(" → "),
+    valueGetter: ({ data }) => data.steps.join(" · "),
     cellRenderer: ({ value }) => <Text value={value} />,
   },
   {
@@ -154,14 +191,7 @@ const runsColumns = () => [
     minWidth: 104,
     flex: 0.5,
     valueGetter: ({ data }) => data.errors,
-    cellRenderer: ({ value }) => (
-      <Box
-        component="span"
-        sx={{ color: value > 0 ? "error.main" : "text.secondary" }}
-      >
-        {value}
-      </Box>
-    ),
+    cellRenderer: ({ value }) => <Text value={value} />,
   },
   {
     colId: "models",
@@ -169,7 +199,6 @@ const runsColumns = () => [
     minWidth: 110,
     flex: 1,
     hide: true,
-    sortable: false,
     valueGetter: ({ data }) => data.models.join(", "),
     cellRenderer: ({ value }) => <Text value={value} />,
   },
@@ -212,41 +241,69 @@ const runsColumns = () => [
     width: 176,
     minWidth: 176,
     flex: 0,
-    sort: "desc",
     valueGetter: ({ data }) => data.lastAt,
     cellRenderer: ({ value }) => <Text value={<EventTime value={value} />} />,
   },
 ];
 
+const runsColumns = (ordering) =>
+  RUNS_COLUMNS.map((column) => {
+    const key = SORT_KEYS[column.colId];
+    if (!key) return { ...column, sortable: false };
+    const sorted = key === ordering.replace(/^-/, "");
+    return {
+      ...column,
+      sortable: true,
+      ...(sorted && { sort: ordering.startsWith("-") ? "desc" : "asc" }),
+    };
+  });
+
 export default function RunsSection() {
   const navigate = useNavigate();
   const stacked = useCardLayout();
-  const { data, isLoading, error, refetch } = useRecentRequests();
-  const [search, setSearch] = useState("");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { range, search, page } = readRunsQuery(searchParams);
+  const updateQuery = (patch) =>
+    setSearchParams((current) => updateRunsQuery(current, patch), {
+      replace: true,
+    });
+  const [ordering, setOrdering] = useState(() =>
+    orderingOf(loadColumnState(STATE_KEY)),
+  );
   const [openId, setOpenId] = useState("");
 
-  const runs = useMemo(() => groupRuns(data?.results), [data]);
-  const columns = useMemo(() => runsColumns(), []);
-  const shown = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return runs;
-    return runs.filter((run) =>
-      [
-        run.runId,
-        run.agentId,
-        runAgentLabel(run),
-        run.workflow,
-        ...run.steps,
-        ...run.models,
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(q),
-    );
-  }, [runs, search]);
+  const settledSearch = useDebounce(search.trim(), 300);
+  const { data, isLoading, isPlaceholderData, error, refetch } = useRuns({
+    range,
+    search: settledSearch,
+    page,
+    ordering,
+  });
+  const columns = useMemo(() => runsColumns(ordering), [ordering]);
 
-  const read = data?.results?.length ?? 0;
+  const runs = data?.runs ?? [];
   const total = data?.count ?? 0;
+  const lastPage = Math.max(1, Math.ceil(total / RUNS_PAGE_SIZE));
+  const period = `the last ${rangeOf(range).label}`;
+
+  // Runs leave the period as time passes, so a kept address can name a page
+  // that no longer exists.
+  const pastTheEnd = Boolean(data) && !isPlaceholderData && page > lastPage;
+  useEffect(() => {
+    if (!pastTheEnd) return;
+    setSearchParams((current) => updateRunsQuery(current, { page: lastPage }), {
+      replace: true,
+    });
+  }, [pastTheEnd, lastPage, setSearchParams]);
+
+  const sortRuns = (event) => {
+    const state = event.api.getColumnState();
+    saveColumnState(STATE_KEY, state);
+    const next = orderingOf(state);
+    if (next === ordering) return;
+    setOrdering(next);
+    updateQuery({ page: 1 });
+  };
 
   const openRun = (event) => {
     event.preventDefault();
@@ -261,33 +318,22 @@ export default function RunsSection() {
     >
       <GatewayFilterBar
         search={search}
-        onSearchChange={setSearch}
-        searchPlaceholder="Filter by run, agent, step or model"
+        onSearchChange={(value) => updateQuery({ search: value, page: 1 })}
+        searchPlaceholder="Search by run, agent, step or model"
         actions={
           <Box
             component="form"
             onSubmit={openRun}
             sx={{ display: "flex", gap: 1 }}
           >
-            <Box
-              component="label"
-              sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}
-            >
-              <Typography typography="s3" color="text.secondary">
-                Run id
-              </Typography>
-              <TextField
-                size="small"
-                value={openId}
-                onChange={(event) => setOpenId(event.target.value)}
-                placeholder="Open a run by id"
-                inputProps={{ "aria-label": "Open a run by id" }}
-                sx={{
-                  width: { xs: "100%", sm: 220 },
-                  "& .MuiOutlinedInput-root": { height: "32px" },
-                }}
-              />
-            </Box>
+            <TextField
+              size="small"
+              label="Run id"
+              value={openId}
+              onChange={(event) => setOpenId(event.target.value)}
+              inputProps={{ "aria-label": "Open a run by id" }}
+              sx={{ width: { xs: "100%", sm: 220 } }}
+            />
             <Button
               type="submit"
               variant="outlined"
@@ -297,19 +343,29 @@ export default function RunsSection() {
             </Button>
           </Box>
         }
-      />
+      >
+        <Box sx={{ alignSelf: { sm: "flex-end" } }}>
+          <RangeToggle
+            value={range}
+            options={RUN_RANGES}
+            onChange={(value) => updateQuery({ range: value, page: 1 })}
+          />
+        </Box>
+      </GatewayFilterBar>
 
-      {!error && read > 0 && (
+      <RunsLoggingNotice />
+
+      {!error && total > 0 && (
         <Typography typography="s2" color="text.secondary">
-          {`Runs in the newest ${Math.min(read, RUNS_WINDOW).toLocaleString()} of ${total.toLocaleString()} requests. `}
-          {total > read
-            ? "Counts cover the requests read; open a run for all of its requests, or open an older run by its id."
-            : "Open a run for its timeline, steps and models."}
+          {`${total.toLocaleString()} ${settledSearch ? "matching " : ""}${total === 1 ? "run" : "runs"} in ${period}. `}
+          Counts cover the requests in this period; open a run for all of its
+          requests.
         </Typography>
       )}
 
       {error ? (
         <GatewayEmptyState
+          variant="error"
           icon="alertCircle"
           title="Runs could not be loaded"
           description={error.message || "The gateway API did not answer."}
@@ -318,14 +374,16 @@ export default function RunsSection() {
         />
       ) : stacked && isLoading ? (
         <StackedCardsSkeleton />
-      ) : stacked && !isLoading && shown.length > 0 ? (
-        <RunCards rows={shown} />
+      ) : stacked && !isLoading && runs.length > 0 ? (
+        <RunCards rows={runs} />
       ) : (
         <GatewayGrid
-          rowData={isLoading ? undefined : shown}
+          rowData={isLoading ? undefined : runs}
           loading={isLoading}
           columnDefs={columns}
-          stateKey="gateway-runs"
+          defaultColDef={SERVER_SORTED}
+          stateKey={STATE_KEY}
+          onSortChanged={sortRuns}
           getRowId={(params) => params.data.runId}
           onRowClicked={(event) => {
             if (event.event?.target?.closest?.("a, button")) return;
@@ -334,21 +392,36 @@ export default function RunsSection() {
           rowStyle={{ cursor: "pointer" }}
           rowHeight={36}
           emptyState={
-            search && runs.length > 0
+            settledSearch
               ? {
                   variant: "no-results",
                   title: "No matching runs",
-                  description: "No run in this window matches the filter.",
-                  actionLabel: "Clear filter",
-                  onAction: () => setSearch(""),
+                  description: `No run in ${period} matches this search.`,
+                  actionLabel: "Clear search",
+                  onAction: () => updateQuery({ search: "", page: 1 }),
                 }
               : {
                   icon: "runs",
-                  title: "No agent runs yet",
+                  title: `No agent runs in ${period}`,
                   description:
                     "Requests that send an x-agentcc-run-id header (with x-agentcc-agent-id and x-agentcc-step) are grouped here by run.",
+                  ...(range !== WIDEST_RANGE && {
+                    actionLabel: `Show ${rangeOf(WIDEST_RANGE).label}`,
+                    onAction: () =>
+                      updateQuery({ range: WIDEST_RANGE, page: 1 }),
+                  }),
                 }
           }
+        />
+      )}
+
+      {!error && lastPage > 1 && (
+        <TablePaginationCustom
+          count={total}
+          page={Math.min(page, lastPage) - 1}
+          rowsPerPage={RUNS_PAGE_SIZE}
+          rowsPerPageOptions={[RUNS_PAGE_SIZE]}
+          onPageChange={(_event, next) => updateQuery({ page: next + 1 })}
         />
       )}
     </GatewayPageFrame>

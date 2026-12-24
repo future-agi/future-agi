@@ -60,6 +60,11 @@ _engine_entry_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 _engine_task_selection: contextvars.ContextVar[dict[str, Any] | None] = (
     contextvars.ContextVar("eval_engine_task_selection", default=None)
 )
+# The task owning the entry the engine is running, so the evaluator boundary
+# can record the execution's cost against it (``engine_cost_owner``).
+_engine_task_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "eval_engine_task_id", default=None
+)
 # The claim this run owns, as the ``updated_at`` stamp the row carried when the
 # run began. ``RUNNING`` on its own is not an identity: the reaper can requeue
 # an entry a worker is still holding and another worker can re-claim it, and the
@@ -121,11 +126,14 @@ _RESULT_SKIP = {
 def writing_onto_entry(
     entry_id: str,
     *,
+    task_id: str | None = None,
     output_metadata: dict[str, Any] | None = None,
 ) -> Iterator[None]:
     """Within this block, eval result writes update the materialized entry in
-    place instead of creating a new (colliding) EvalLogger row."""
+    place instead of creating a new (colliding) EvalLogger row. With
+    ``task_id``, evaluator costs are recorded against that task and entry."""
     token = _engine_entry_id.set(str(entry_id))
+    task_token = _engine_task_id.set(str(task_id) if task_id is not None else None)
     selection = (
         deepcopy(output_metadata.get("_task_selection"))
         if isinstance(output_metadata, dict)
@@ -137,7 +145,23 @@ def writing_onto_entry(
         yield
     finally:
         _engine_task_selection.reset(selection_token)
+        _engine_task_id.reset(task_token)
         _engine_entry_id.reset(token)
+
+
+def engine_cost_owner() -> tuple[str, str] | None:
+    """``(task_id, entry_id)`` of the entry the engine is running, including
+    its synchronous children, or None outside a task entry run."""
+    task_id, entry_id = _engine_task_id.get(), _engine_entry_id.get()
+    if task_id is None or entry_id is None:
+        return None
+    return task_id, entry_id
+
+
+def engine_run_epoch() -> datetime | None:
+    """The claim stamp of the entry run in progress (``running_entry_epoch``),
+    which tells one execution of an entry from the next."""
+    return _engine_entry_epoch.get()
 
 
 @contextmanager

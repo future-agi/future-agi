@@ -22,7 +22,7 @@ const IndividualExperimentRow = () => {
         startIcon={
           <Iconify
             icon="solar:alt-arrow-left-linear"
-            width="24px"
+            width="22px"
             sx={{ color: "primary.main" }}
           />
         }

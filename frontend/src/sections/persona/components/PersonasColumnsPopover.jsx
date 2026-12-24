@@ -86,7 +86,7 @@ const PersonasColumnsPopover = ({
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             >
               {visibleCount} of {ALL_COLUMNS.length} visible
             </Typography>
@@ -120,13 +120,13 @@ const PersonasColumnsPopover = ({
                 label={
                   <Typography
                     variant="body2"
-                    sx={{ fontSize: "12px", ml: 0.5 }}
+                    sx={{ fontSize: "11px", ml: 0.5 }}
                   >
                     {col.label}
                     {col.locked && (
                       <Iconify
                         icon="solar:lock-linear"
-                        width={12}
+                        width={11}
                         sx={{
                           ml: 0.5,
                           verticalAlign: "text-bottom",

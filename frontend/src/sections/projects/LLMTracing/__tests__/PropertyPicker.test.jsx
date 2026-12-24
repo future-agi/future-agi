@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "src/utils/test-utils";
+import {
+  fireEvent,
+  render,
+  screen,
+  userEvent,
+  waitFor,
+} from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as PropertyPickerModule from "../PropertyPicker";
 import * as TraceFilterPanelModule from "../TraceFilterPanel";
@@ -330,5 +336,354 @@ describe("PropertyPicker", () => {
       document.querySelector("[data-filter-property-manual-exact]"),
     ).not.toBeInTheDocument();
     expect(screen.getByText("No properties found")).toBeInTheDocument();
+  });
+
+  it("offers 'Use exact attribute:' under the catalog once its search settles", async () => {
+    exactAttributePropertiesMock.mockReturnValue(
+      exactAttributeState({ data: [], browseStatus: undefined }),
+    );
+    renderPicker({ unifiedCatalogActive: true });
+
+    typeSearch("order.region");
+
+    await waitFor(() =>
+      expect(
+        document.querySelector("[data-filter-property-manual-exact]"),
+      ).toHaveTextContent("Use exact attribute: order.region"),
+    );
+  });
+
+  it("does not append 'Use exact attribute:' under the catalog when properties match the search", async () => {
+    exactAttributePropertiesMock.mockReturnValue(
+      exactAttributeState({ data: [], browseStatus: undefined }),
+    );
+    renderPicker({
+      unifiedCatalogActive: true,
+      properties: [
+        {
+          id: "eval-1",
+          name: "prefix-eval-a",
+          category: "eval",
+          type: "string",
+        },
+        {
+          id: "eval-2",
+          name: "prefix-eval-b",
+          category: "eval",
+          type: "string",
+        },
+      ],
+    });
+
+    typeSearch("prefix-eval");
+
+    await waitFor(() => {
+      const ids = [
+        ...document.querySelectorAll("[data-filter-property-option]"),
+      ].map((node) => node.getAttribute("data-filter-property-option"));
+      expect(ids).toEqual(["eval-1", "eval-2"]);
+    });
+    expect(
+      document.querySelector("[data-filter-property-manual-exact]"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not append 'Use exact attribute:' when attribute discovery is exhausted but properties match the search", async () => {
+    exactAttributePropertiesMock.mockReturnValue(
+      exactAttributeState({
+        data: [],
+        browseStatus: "exhausted",
+        hasNextPage: false,
+        debouncedSearch: "prefix-eval",
+      }),
+    );
+    legacyAttributeMetricsMock.mockReturnValue({
+      ...idleLegacyAttributeMetrics,
+      isSuccess: true,
+    });
+    renderPicker({
+      unifiedCatalogActive: true,
+      pickerSource: "spans",
+      source: "spans",
+      properties: [
+        {
+          id: "eval-1",
+          name: "prefix-eval-a",
+          category: "eval",
+          type: "string",
+        },
+        {
+          id: "eval-2",
+          name: "prefix-eval-b",
+          category: "eval",
+          type: "string",
+        },
+      ],
+    });
+
+    typeSearch("prefix-eval");
+
+    await waitFor(() => {
+      const ids = [
+        ...document.querySelectorAll("[data-filter-property-option]"),
+      ].map((node) => node.getAttribute("data-filter-property-option"));
+      expect(ids).toEqual(["eval-1", "eval-2"]);
+    });
+    expect(
+      document.querySelector("[data-filter-property-manual-exact]"),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("an unseen key on a traces picker under the catalog", () => {
+  it("offers 'Use exact attribute:' once the legacy read finds nothing", async () => {
+    exactAttributePropertiesMock.mockReturnValue(
+      exactAttributeState({ data: [], debouncedSearch: "order.region" }),
+    );
+    legacyAttributeMetricsMock.mockReturnValue({
+      ...idleLegacyAttributeMetrics,
+      isSuccess: true,
+    });
+    renderPicker({ unifiedCatalogActive: true, pickerSource: "traces" });
+
+    typeSearch("order.region");
+
+    await waitFor(() =>
+      expect(
+        document.querySelector("[data-filter-property-manual-exact]"),
+      ).toHaveTextContent("Use exact attribute: order.region"),
+    );
+  });
+});
+
+describe("PropertyPicker keys", () => {
+  const search = () => screen.getByPlaceholderText("Search properties...");
+  const highlighted = () => {
+    const row = document.querySelector('[data-highlighted="true"]');
+    return row?.getAttribute("data-filter-property-option");
+  };
+
+  it("moves with the arrow keys and picks with Enter", () => {
+    const { onSelect, onClose } = renderPicker();
+    expect(highlighted()).toBeUndefined();
+    fireEvent.keyDown(search(), { key: "ArrowDown" });
+    fireEvent.keyDown(search(), { key: "ArrowDown" });
+    expect(highlighted()).toBe("toxicity");
+    fireEvent.keyDown(search(), { key: "ArrowUp" });
+    expect(highlighted()).toBe("latency");
+    fireEvent.keyDown(search(), { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "latency" }),
+    );
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("points at the first match while typing", () => {
+    const { onSelect } = renderPicker();
+    typeSearch("plan");
+    expect(highlighted()).toBe("customer.plan");
+    fireEvent.keyDown(search(), { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "customer.plan" }),
+    );
+  });
+
+  it("closes on Esc, and the Esc goes no further", () => {
+    const { onClose } = renderPicker();
+    const handled = !fireEvent.keyDown(search(), { key: "Escape" });
+    expect(onClose).toHaveBeenCalled();
+    expect(handled).toBe(true);
+  });
+
+  it("closes on Esc from the category rail too, and the Esc goes no further", () => {
+    const { onClose } = renderPicker();
+    const all = screen.getByRole("button", { name: /^All/ });
+    const handled = !fireEvent.keyDown(all, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(handled).toBe(true);
+  });
+
+  it("reaches the category rail with Tab and picks a category with Enter", async () => {
+    const user = userEvent.setup();
+    renderPicker();
+    expect(search()).toHaveFocus();
+    await user.tab();
+    const all = screen.getByRole("button", { name: /^All/ });
+    expect(all).toHaveFocus();
+    expect(all).toHaveAttribute("aria-pressed", "true");
+    await user.tab();
+    const system = screen.getByRole("button", { name: /^System/ });
+    expect(system).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(system).toHaveAttribute("aria-pressed", "true");
+    expect(visibleOptionIds()).toEqual(["latency"]);
+  });
+});
+
+describe("PropertyPicker for Split by", () => {
+  const TRACE_ID = {
+    id: "trace_id",
+    name: "Trace ID",
+    category: "system",
+    type: "string",
+  };
+  const splitMode = (overrides = {}) => ({
+    selectedId: null,
+    onNone: vi.fn(),
+    suggestions: [
+      {
+        id: "customer.plan",
+        label: "Plan",
+        chip: "↓36",
+        chipLabel: "Biggest gap ↓36",
+        top: true,
+        tip: "Explains most · Plan = pro is 36 points lower on Refunds",
+        onSelect: vi.fn(),
+      },
+    ],
+    suggestionsTip: "Biggest resolution gap when split by this",
+    unavailable: [
+      { property: TRACE_ID, reason: "Per-session ID: can’t be split" },
+    ],
+    formatName: (name) => name,
+    ...overrides,
+  });
+
+  it("pins None and leads with the suggested splits", () => {
+    const mode = splitMode();
+    const { onClose } = renderPicker({ splitMode: mode });
+    const none = document.querySelector('[data-split-option="none"]');
+    expect(none).toHaveAttribute("aria-selected", "true");
+    const suggested = document.querySelector(
+      '[data-split-option="customer.plan"]',
+    );
+    expect(suggested).toHaveTextContent("Plan↓36");
+    expect(suggested).toHaveAttribute("title", mode.suggestions[0].tip);
+    expect(screen.getByText("Suggested")).toBeVisible();
+    // A suggested property is not listed a second time.
+    expect(visibleOptionIds()).toEqual(["latency", "toxicity", "thumbs"]);
+    fireEvent.click(suggested);
+    expect(mode.suggestions[0].onSelect).toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("groups All by category, without chips or rail totals", () => {
+    renderPicker({ splitMode: splitMode() });
+    // The rail's System and the list's System header.
+    expect(screen.getAllByText("System")).toHaveLength(2);
+    expect(screen.queryByLabelText("All property count")).toBeNull();
+    // Its rail is a list of tabs, named without the totals.
+    expect(screen.getByRole("tab", { name: "All" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.queryByLabelText("Property search result count")).toBeNull();
+    const row = document.querySelector(
+      '[data-filter-property-option="latency"]',
+    );
+    expect(row).toHaveAttribute("role", "option");
+    expect(row.querySelector(".MuiChip-root")).toBeNull();
+    typeSearch("lat");
+    expect(screen.getByLabelText("Property search result count")).toBeVisible();
+  });
+
+  it("marks the current split", () => {
+    renderPicker({ splitMode: splitMode({ selectedId: "latency" }) });
+    expect(
+      document.querySelector('[data-filter-property-option="latency"]'),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      document.querySelector('[data-split-option="none"]'),
+    ).toHaveAttribute("aria-selected", "false");
+  });
+
+  it("lists what can't split behind Show N more, with the reason", () => {
+    renderPicker({ splitMode: splitMode() });
+    expect(screen.queryByText("Trace ID")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show 1 more" }));
+    expect(screen.getByText("Can’t split")).toBeVisible();
+    const row = screen.getByText("Trace ID").closest('[role="option"]');
+    expect(row).toHaveAttribute("aria-disabled", "true");
+    expect(row).toHaveAttribute("title", "Per-session ID: can’t be split");
+    fireEvent.click(row);
+    fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+    expect(screen.queryByText("Trace ID")).toBeNull();
+  });
+
+  // Voice: the span key catalog holds none of the attributes the calls'
+  // topic units carry (clinic, language). Split by lists them as its own
+  // rows; a search found only "Use exact attribute" once the attribute
+  // read settled empty.
+  it("finds the topics' own attributes by search once the attribute read settles empty", async () => {
+    legacyAttributeMetricsMock.mockReturnValue({
+      ...idleLegacyAttributeMetrics,
+      isSuccess: true,
+    });
+    exactAttributePropertiesMock.mockReturnValue(
+      exactAttributeState({ data: [], totalCount: 0 }),
+    );
+    const clinic = {
+      id: "clinic",
+      registryId: "custom_attribute:clinic",
+      name: "clinic",
+      category: "attribute",
+      rawCategory: "custom_attribute",
+      type: "string",
+      apiColType: "SPAN_ATTRIBUTE",
+      catalogSearchFallback: true,
+    };
+    renderPicker({
+      splitMode: splitMode(),
+      properties: [...PROPERTIES, clinic],
+      source: "spans",
+      pickerSource: "spans",
+      unifiedCatalogActive: true,
+    });
+    typeSearch("clinic");
+    await waitFor(() => expect(visibleOptionIds()).toEqual(["clinic"]), {
+      timeout: 3000,
+    });
+  });
+
+  it("counts what can't split only once the catalog is read whole", () => {
+    renderPicker({ splitMode: splitMode(), hasNextCatalogPage: true });
+    expect(screen.getByRole("button", { name: "Show more" })).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /^Show \d+ more$/ }),
+    ).toBeNull();
+  });
+
+  it("lists each System field once when the catalog names it twice", () => {
+    const system = (name, source) => ({
+      name,
+      display_name: "Model",
+      type: "string",
+      category: "system_metric",
+      source,
+      property_id: `system_attribute:${source}:${name}`,
+    });
+    propertyCatalogMock.mockReturnValue({
+      ...settledCatalog,
+      metrics: [system("model", "traces"), system("llm_model", "spans")],
+      queryProvenance: "current_property_catalog",
+    });
+    renderPicker({
+      splitMode: splitMode(),
+      properties: [
+        { id: "model", name: "Model", category: "system", type: "string" },
+      ],
+      unifiedCatalogActive: true,
+      catalogQueryProvenance: "current_property_catalog",
+    });
+    expect(screen.getAllByText("Model")).toHaveLength(1);
+  });
+
+  it("picks None from the keys too", () => {
+    const mode = splitMode();
+    renderPicker({ splitMode: mode });
+    const input = screen.getByPlaceholderText("Search properties...");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(mode.onNone).toHaveBeenCalled();
   });
 });

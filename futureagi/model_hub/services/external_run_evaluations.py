@@ -458,9 +458,16 @@ class StoredEvaluationRunner(EvaluationRunner):
     def _create_reason_column(self, *args, **kwargs):
         return None
 
-    def format_output(self, result_data, row=None, eval_template=None):
+    def format_output(
+        self, result_data, row=None, eval_template=None, *, multi_choice=None
+    ):
         # The non-dataset formatter cannot create auxiliary Cell/Column results.
-        return super().format_output(result_data, row=None, eval_template=eval_template)
+        return super().format_output(
+            result_data,
+            row=None,
+            eval_template=eval_template,
+            multi_choice=multi_choice,
+        )
 
     def evaluate(self, item):
         self._item = item

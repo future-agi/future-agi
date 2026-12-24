@@ -125,7 +125,7 @@ export default function MetricTrendChart({ data, name, showWindow = true }) {
                 style: {
                   color: theme.palette.text.secondary,
                   background: theme.palette.background.paper,
-                  fontSize: "11px",
+                  fontSize: "10px",
                 },
               },
             },
@@ -161,7 +161,7 @@ export default function MetricTrendChart({ data, name, showWindow = true }) {
           startIcon={
             <Iconify
               icon={table ? "solar:graph-up-linear" : "solar:list-linear"}
-              width={16}
+              width={14}
             />
           }
           onClick={() => setTable(!table)}

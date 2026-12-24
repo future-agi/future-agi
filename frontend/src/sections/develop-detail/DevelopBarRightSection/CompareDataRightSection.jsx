@@ -225,7 +225,7 @@ const CompareDataRightSection = ({
           arrow
         >
           <Iconify
-            width={16}
+            width={14}
             icon="solar:info-circle-linear"
             sx={{ color: "text.secondary", marginLeft: 0.5 }}
           />
@@ -237,7 +237,7 @@ const CompareDataRightSection = ({
         variant="contained"
         color="primary"
         size="small"
-        startIcon={<Iconify width={16} icon="solar:check-circle-linear" />}
+        startIcon={<Iconify width={14} icon="solar:check-circle-linear" />}
         onClick={() =>
           onRunEvaluation({
             selectedColumns,

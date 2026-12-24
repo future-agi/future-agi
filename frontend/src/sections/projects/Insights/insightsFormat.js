@@ -112,6 +112,13 @@ export function formatWhen(value) {
     : "";
 }
 
+// A live timer, as a clock reads: 7 -> "0:07", 165 -> "2:45".
+export function formatClock(totalSeconds) {
+  if (!Number.isFinite(totalSeconds)) return "";
+  const seconds = Math.max(0, Math.floor(totalSeconds));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
 // 165 -> "2m 45s"
 export function formatSpan(totalSeconds) {
   if (!Number.isFinite(totalSeconds)) return "";

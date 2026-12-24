@@ -1236,14 +1236,19 @@ def _remote_browser_identity(
         account_key = _hash_endpoint_account_key(raw_endpoint)
     else:
         account_key = "default"
-    runtime = payload.get("runtime")
-    raw_parallelism = (
-        runtime.get("parallelism") if isinstance(runtime, Mapping) else None
-    )
-    try:
-        slots = max(1, int(raw_parallelism or 1))
-    except (TypeError, ValueError):
+    from simulate.services import url_gym
+
+    if url_gym.is_website_job(payload):
         slots = 1
+    else:
+        runtime = payload.get("runtime")
+        raw_parallelism = (
+            runtime.get("parallelism") if isinstance(runtime, Mapping) else None
+        )
+        try:
+            slots = max(1, int(raw_parallelism or 1))
+        except (TypeError, ValueError):
+            slots = 1
     raw_timeout = remote.get("session_timeout_s")
     try:
         lease_ttl_s = max(
@@ -1295,6 +1300,13 @@ def release_remote_browser_semaphore_for_job(
         return released
     payload = getattr(job, "payload", None)
     identity = _remote_browser_identity(payload, job=job)
+    effective_payload = payload
+    if identity is None and isinstance(payload, Mapping):
+        from simulate.services import url_gym
+
+        if url_gym.is_website_job(payload):
+            effective_payload = url_gym.with_website_remote_browser(payload)
+            identity = _remote_browser_identity(effective_payload, job=job)
     if identity is not None:
         org_id, provider, account_key, _slots, _ttl = identity
         return sem.release(
@@ -1302,7 +1314,7 @@ def release_remote_browser_semaphore_for_job(
             provider,
             account_key,
             job_id=str(job_id),
-            platform_managed=_is_platform_managed_browser_payload(payload),
+            platform_managed=_is_platform_managed_browser_payload(effective_payload),
         )
     return 0
 

@@ -15,8 +15,18 @@ suggestions (``tracer.services.clickhouse.v2.property_catalog.value_reader``):
 - A value whose source traces are all withheld is dropped while keeping the
   check complete.
 - A value with no source trace found, or whose lookup / evidence read fails or
-  exceeds its deadline, is dropped and marks the verdict incomplete so callers
-  fail closed (503 or non-publishable snapshot).
+  exceeds its deadline (including a read-only ClickHouse lane where evidence
+  reads are refused), is reported as ``omitted`` and is never served.
+
+Callers drop ``omitted`` values exactly like withheld ones and keep the read
+complete: an unverified URL value is left out of the picker, detail snapshot,
+or breakdown, while every other value is still served, instead of failing the
+whole read with a 503, a 400, or an unpublishable snapshot.
+
+A lookup or evidence read that failed or ran out of time (not a read-only lane,
+which is a standing setting) also sets ``errored`` on the verdicts. Exact
+snapshot producers mark their payload degraded on ``errored`` so a transient
+failure is retried instead of being cached as a complete snapshot.
 """
 
 from __future__ import annotations
@@ -94,6 +104,10 @@ class UrlValueVerdicts:
     served: frozenset[str]
     withheld: frozenset[str]
     omitted: frozenset[str]
+    # True when a lookup or evidence read failed or ran out of time, so some
+    # ``omitted`` values were never checked (a retry may serve them). A value
+    # with no source trace, or a read-only lane refusal, leaves it False.
+    errored: bool = False
 
     @property
     def complete(self) -> bool:
@@ -310,7 +324,11 @@ def decide_url_values(
     - ``withheld`` values were found on source traces and every read source
       trace is withheld;
     - ``omitted`` values had no source trace found or could not be verified
-      (failing closed with ``complete == False``).
+      (``complete == False``); callers drop them like withheld values.
+
+    ``errored`` is True when a lookup or evidence read failed or ran out of
+    time; a read-only lane refusal (``TraceEvidenceLaneDeclined``) is a
+    standing setting and leaves it False.
     """
     from tracer.services import simulation_recordings as recordings
 
@@ -337,6 +355,7 @@ def decide_url_values(
     served: set[str] = set()
     withheld_values: set[str] = set()
     omitted: set[str] = set()
+    errored = False
     todo: list[str] = list(unique_values)
 
     for pass_index, (pass_start, pass_end) in enumerate(passes):
@@ -373,6 +392,7 @@ def decide_url_values(
                 values=len(todo),
                 error_type=type(exc).__name__,
             )
+            errored = not isinstance(exc, recordings.TraceEvidenceLaneDeclined)
             omitted.update(todo)
             todo = []
             break
@@ -394,7 +414,10 @@ def decide_url_values(
     if todo:
         omitted.update(todo)
     return UrlValueVerdicts(
-        frozenset(served), frozenset(withheld_values), frozenset(omitted)
+        frozenset(served),
+        frozenset(withheld_values),
+        frozenset(omitted),
+        errored=errored,
     )
 
 

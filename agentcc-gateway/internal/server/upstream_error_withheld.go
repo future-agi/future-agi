@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -47,7 +48,23 @@ func withholdUpstreamError(rc *models.RequestContext, statusCode int, body []byt
 	if !rc.ContainsSecret(body) {
 		return false
 	}
-	slog.Warn("upstream error body withheld", "request_id", rc.RequestID, "route", rc.EndpointType, "upstream_status", statusCode)
+	logUpstreamErrorWithheld(rc, statusCode)
+	return true
+}
+
+func withholdRemovedProviderSecrets(rc *models.RequestContext, statusCode int, apiErr *models.APIError) bool {
+	if !rc.MatchesRemovedSecrets(apiErr) {
+		return false
+	}
+	logUpstreamErrorWithheld(rc, statusCode)
+	return true
+}
+
+func withholdRemovedRequestSecrets(rc *models.RequestContext, statusCode int) bool {
+	if !rc.MatchesRemovedErrorSecrets() {
+		return false
+	}
+	logUpstreamErrorWithheld(rc, statusCode)
 	return true
 }
 
@@ -79,11 +96,40 @@ func withholdUpstreamError(rc *models.RequestContext, statusCode int, body []byt
 // writer, in the route's own error format.
 func withheldProviderError(rc *models.RequestContext, statusCode int, err error) error {
 	var apiErr *models.APIError
-	if !errors.As(err, &apiErr) || !withholdUpstreamError(rc, statusCode, []byte(apiErr.Message)) {
+	if !errors.As(err, &apiErr) {
 		return err
+	}
+	if apiErr.Message == upstreamErrorWithheld {
+		logUpstreamErrorWithheld(rc, statusCode)
+	} else if !withholdUpstreamError(rc, statusCode, []byte(apiErr.Message)) &&
+		!withholdUpstreamError(rc, statusCode, []byte(apiErr.Type)) &&
+		!withholdUpstreamError(rc, statusCode, []byte(apiErr.Code)) &&
+		!withholdRemovedProviderSecrets(rc, statusCode, apiErr) {
+		return err
+	}
+	mappedStatus := statusCode
+	if mappedStatus == 0 {
+		mappedStatus = apiErr.ProviderStatus
+	}
+	if mappedStatus == 0 {
+		mappedStatus = apiErr.UpstreamStatus
 	}
 	withheld := *apiErr
 	withheld.Message = upstreamErrorWithheld
+	withheld.Type = models.ErrTypeUpstream
+	withheld.Code = fmt.Sprintf("provider_%d", mappedStatus)
+	withheld.SynthesizedType = true
+	withheld.SynthesizedCode = true
+	withheld.Param = nil
+	if meta := copyErrorMetadata(apiErr.Metadata); len(meta) > 0 {
+		delete(meta, "provider_type")
+		delete(meta, "provider_code")
+		if len(meta) > 0 {
+			withheld.Metadata = meta
+		} else {
+			withheld.Metadata = nil
+		}
+	}
 	return &withheld
 }
 

@@ -3,12 +3,39 @@ import {
   bySeverity,
   checksText,
   citationBudget,
+  distinctHighlights,
   highlightTitle,
   normalizeFindings,
   refsInText,
+  shortTitle,
   splitFirstSentence,
   verificationNote,
 } from "../insightsFindings";
+
+// The hub's highlight cards: six-word titles, each quote once.
+describe("hub highlights", () => {
+  it("cuts a title to six words, marking the cut", () => {
+    expect(shortTitle("Asked for a refund, got none")).toBe(
+      "Asked for a refund, got none",
+    );
+    expect(
+      shortTitle("The agent said the refund was done while the tool said no"),
+    ).toBe("The agent said the refund was…");
+    expect(shortTitle("One, two, three, four, five, six, seven")).toBe(
+      "One, two, three, four, five, six…",
+    );
+  });
+
+  it("shows a quote repeated word for word once", () => {
+    const same = { title: "Late parcel", quote: "Where is my order?" };
+    const again = { title: "Still late", quote: " where is  my order? " };
+    const other = { title: "Refund", quote: "I want my money back" };
+    const untitled = { summary: "No quote here." };
+    expect(
+      distinctHighlights([same, again, other, untitled], (h) => h.quote),
+    ).toEqual([same, other, untitled]);
+  });
+});
 import runFixture from "./fixtures/run_sessions_failures.json";
 import enrichedFixture from "./fixtures/run_sessions_failures_enriched.json";
 import omegaFixture from "./fixtures/run_sessions_failures_omega.json";

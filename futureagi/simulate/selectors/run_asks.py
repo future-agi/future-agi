@@ -13,8 +13,12 @@ from simulate.models.ask import SimulateAsk
 from simulate.models.eval_result_store import SimulateEvalResult
 from simulate.models.test_execution import TestExecution
 from simulate.services import ask_engine
-
-UNTITLED_SCENARIO = "Untitled scenario"
+from simulate.services.ask_selection import (
+    UNTITLED_SCENARIO as UNTITLED_SCENARIO,
+)
+from simulate.services.ask_selection import (
+    format_call_label,
+)
 
 
 def asks_of_run(
@@ -155,10 +159,8 @@ def ask_rows(ask: SimulateAsk) -> list[dict[str, Any]]:
 
 def _call_name(row: Mapping[str, Any]) -> str:
     """The call as the run's table names it: its scenario, and its trial."""
-    name = (
-        row["call_execution__call_metadata__harness_scenario_key"]
-        or row["call_execution__scenario__name"]
-        or UNTITLED_SCENARIO
+    return format_call_label(
+        harness_scenario_key=row["call_execution__call_metadata__harness_scenario_key"],
+        scenario_name=row["call_execution__scenario__name"],
+        trial_index=row["call_execution__call_metadata__harness_trial_index"],
     )
-    trial = row["call_execution__call_metadata__harness_trial_index"]
-    return f"{name} · Trial {trial}" if trial else str(name)

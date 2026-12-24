@@ -56,7 +56,7 @@ test(
       ],
       backendChecks: [
         'agentcc_tool_call stores one row per unique event_id under the delivering org',
-        'GET /agentcc/mcp/analytics/ returns matching total_calls, guardrail_blocks, p95_latency_ms, spend, and bucket totals',
+        'GET /agentcc/mcp/analytics/ returns matching total_calls, guardrail_blocks, errors, p95_latency_ms, spend, and bucket totals',
         'scope=personal and scope=workspace partition BYOK and managed calls accurately',
         'GET /agentcc/gateways/{gateway_id}/mcp-analytics/ isolates physical gateway and default gateway traffic',
         'peer organizations never observe the caller organization tool calls',
@@ -110,7 +110,7 @@ test(
         tool: 'create_issue',
         outcome: 'denied',
         denied_by: 'policy',
-        error_code: 'policy_denied',
+        error_code: 'tool_call_blocked',
         is_error: false,
         latency_ms: 190,
         api_key_id: gatewayKeyId,
@@ -140,6 +140,27 @@ test(
         credential_source: 'personal',
         billed_cost_micros: 25_000,
       },
+      {
+        v: 1,
+        kind: 'tool_call',
+        event_id: `mcp-e2e-${suffix}-4`,
+        tool_call_id: `mcp-e2e-${suffix}-4`,
+        org_id: caller.organizationId,
+        started_at: nowIso,
+        server_id: 'slack',
+        tool: 'delete_channel',
+        outcome: 'denied',
+        denied_by: 'policy',
+        error_code: 'tool_denied',
+        is_error: false,
+        latency_ms: 120,
+        api_key_id: gatewayKeyId,
+        client_id: 'cursor',
+        billing_mode: 'byok',
+        credential_type: 'oauth2',
+        credential_source: 'personal',
+        billed_cost_micros: 0,
+      },
     ];
 
     await test.step('deliver webhook batch and verify idempotent replay', async () => {
@@ -149,7 +170,7 @@ test(
       });
       expect(first.status(), await first.text()).toBe(200);
       const firstJson = (await first.json()) as { result: { ingested: number } };
-      expect(firstJson.result.ingested).toBe(3);
+      expect(firstJson.result.ingested).toBe(4);
 
       const replay = await req.post(`${E2E.apiUrl}${LOGS_WEBHOOK_PATH}`, {
         headers: { 'X-Webhook-Secret': WEBHOOK_SECRET },
@@ -165,7 +186,7 @@ test(
         'SELECT count(*) AS cnt FROM agentcc_tool_call WHERE organization_id = $1',
         [caller.organizationId],
       );
-      expect(Number(rows[0].cnt)).toBe(3);
+      expect(Number(rows[0].cnt)).toBe(4);
     });
 
     await test.step('verify org-wide, scoped, and per-gateway analytics', async () => {
@@ -174,29 +195,35 @@ test(
         { range: '7d', scope: 'all' },
       );
       expect(orgWide.source).toBe('live');
-      expect(orgWide.summary.total_calls).toBe(3);
+      expect(orgWide.summary.total_calls).toBe(4);
       expect(orgWide.summary.guardrail_blocks).toBe(1);
+      expect(orgWide.summary.errors).toBe(1);
       expect(orgWide.summary.p50_latency_ms).toBe(120);
       expect(orgWide.summary.p95_latency_ms).toBe(190);
-      expect(orgWide.summary.byo_calls).toBe(2);
+      expect(orgWide.summary.byo_calls).toBe(3);
       expect(orgWide.summary.managed_oauth_calls).toBe(1);
       expect(orgWide.summary.estimated_spend_usd).toBeCloseTo(0.325, 6);
       expect(
         orgWide.buckets.reduce((acc, b) => acc + b.total_calls, 0),
-      ).toBe(3);
-      expect(orgWide.recent_calls.length).toBe(3);
+      ).toBe(4);
+      expect(orgWide.recent_calls.map((call) => call.status).sort()).toEqual([
+        'blocked',
+        'denied',
+        'ok',
+        'ok',
+      ]);
 
       const h24 = await caller.api.get<McpAnalyticsPayload>(ORG_ANALYTICS_PATH, {
         range: '24h',
       });
       expect(h24.buckets.length).toBe(24);
-      expect(h24.buckets.reduce((acc, b) => acc + b.total_calls, 0)).toBe(3);
+      expect(h24.buckets.reduce((acc, b) => acc + b.total_calls, 0)).toBe(4);
 
       const personal = await caller.api.get<McpAnalyticsPayload>(
         ORG_ANALYTICS_PATH,
         { range: '7d', scope: 'personal' },
       );
-      expect(personal.summary.total_calls).toBe(2);
+      expect(personal.summary.total_calls).toBe(3);
 
       const workspace = await caller.api.get<McpAnalyticsPayload>(
         ORG_ANALYTICS_PATH,
@@ -209,7 +236,7 @@ test(
         { range: '7d' },
       );
       expect(defaultGw.gateway_id).toBe('default');
-      expect(defaultGw.summary.total_calls).toBe(2);
+      expect(defaultGw.summary.total_calls).toBe(3);
 
       const physicalGw = await caller.api.get<McpAnalyticsPayload>(
         gwAnalyticsPath(physicalGwId),

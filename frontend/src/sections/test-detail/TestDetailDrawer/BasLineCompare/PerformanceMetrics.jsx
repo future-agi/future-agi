@@ -149,8 +149,8 @@ export default function PerformanceMetrics({
         >
           <SvgColor
             sx={{
-              height: "24px",
-              width: "24px",
+              height: "22px",
+              width: "22px",
               transform: `${!collapsed ? "rotate(180deg)" : "rotate(0deg)"}`,
               transition: "transform 0.2s ease",
               transformOrigin: "center",

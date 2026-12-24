@@ -23,6 +23,7 @@
 **/Vertex.json
 **/vertex.json
 **/*.pem
+.futureagi-omega/
 **/*.key
 !**/test*.key
 **/*.p12

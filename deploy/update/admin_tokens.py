@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator
+import threading
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -19,6 +22,96 @@ PREVIOUS = "AGENTCC_ADMIN_TOKEN_PREVIOUS"
 DIRECTORY = "FI_ADMIN_ENV_DIR"
 # Group and other permission bits: the installed file is for its owner only.
 SHARED_BITS = 0o077
+PROJECTION_DIR_PREFIX = "fi-admin-env-"
+_PROJECTION_DIR_RE = re.compile(r"^fi-admin-env-([0-9]+)-")
+
+
+def _pid_is_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def sweep_stale_projections(
+    temp_root: Path | None = None,
+    *,
+    is_pid_alive: Callable[[int], bool] | None = None,
+) -> list[Path]:
+    """Remove admin-env projection directories left behind by dead processes."""
+    root = Path(temp_root) if temp_root is not None else Path(tempfile.gettempdir())
+    alive_check = is_pid_alive or _pid_is_alive
+    current_pid = os.getpid()
+    current_uid = os.geteuid() if hasattr(os, "geteuid") else None
+    removed: list[Path] = []
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return removed
+    for entry in entries:
+        match = _PROJECTION_DIR_RE.match(entry.name)
+        if not match:
+            continue
+        try:
+            st = entry.lstat()
+        except OSError:
+            continue
+        if not stat.S_ISDIR(st.st_mode):
+            continue
+        if current_uid is not None and st.st_uid != current_uid:
+            continue
+        pid = int(match.group(1))
+        if pid == current_pid or alive_check(pid):
+            continue
+        shutil.rmtree(entry, ignore_errors=True)
+        if not entry.exists():
+            removed.append(entry)
+    return removed
+
+
+@contextmanager
+def _cleanup_on_signals(directory: str) -> Iterator[None]:
+    """Remove ``directory`` on SIGTERM/SIGHUP and re-raise the signal."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    handled = [
+        sig
+        for name in ("SIGTERM", "SIGHUP")
+        if (sig := getattr(signal, name, None)) is not None
+    ]
+    previous: dict[int, object] = {}
+
+    def _on_signal(signum: int, _frame: object) -> None:
+        shutil.rmtree(directory, ignore_errors=True)
+        prior = previous.get(signum, signal.SIG_DFL)
+        try:
+            signal.signal(signum, signal.SIG_DFL if callable(prior) else prior)
+        except (OSError, ValueError):
+            pass
+        os.kill(os.getpid(), signum)
+
+    for sig in handled:
+        try:
+            previous[sig] = signal.getsignal(sig)
+            signal.signal(sig, _on_signal)
+        except (OSError, ValueError):
+            previous.pop(sig, None)
+    try:
+        yield
+    finally:
+        for sig, prior in previous.items():
+            try:
+                signal.signal(sig, prior)
+            except (OSError, ValueError):
+                pass
 
 
 def _interpolation_escape(match: re.Match) -> str:
@@ -82,16 +175,23 @@ def admin_environment(
         values[key] = _literal_token(key, token, entry.quote)
     shared = "".join(f"{key}={value}\n" for key, value in values.items())
     sync = f"AGENTCC_CONTROL_PLANE_TOKEN={values[CURRENT]}\n"
-    with tempfile.TemporaryDirectory() as directory:
-        for name, content in (("backend.env", shared), ("gateway.env", shared + sync)):
-            output = Path(directory) / name
-            output.touch(mode=0o600, exist_ok=False)
-            output.write_bytes(content.encode("utf-8", "surrogateescape"))
-        env = environ.copy()
-        env.pop(CURRENT, None)
-        env.pop(PREVIOUS, None)
-        env[DIRECTORY] = directory
-        yield env
+    sweep_stale_projections()
+    with tempfile.TemporaryDirectory(
+        prefix=f"{PROJECTION_DIR_PREFIX}{os.getpid()}-"
+    ) as directory:
+        with _cleanup_on_signals(directory):
+            for name, content in (
+                ("backend.env", shared),
+                ("gateway.env", shared + sync),
+            ):
+                output = Path(directory) / name
+                output.touch(mode=0o600, exist_ok=False)
+                output.write_bytes(content.encode("utf-8", "surrogateescape"))
+            env = environ.copy()
+            env.pop(CURRENT, None)
+            env.pop(PREVIOUS, None)
+            env[DIRECTORY] = directory
+            yield env
 
 
 def stable_config(model: object, directory: str | None) -> object:

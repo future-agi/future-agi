@@ -21,6 +21,8 @@ from tfc.deployment_telemetry.config import (
 logger = structlog.get_logger(__name__)
 
 EVENT_BUFFER_PREFIX = "event-"
+MAX_PENDING_EVENTS = 5_000
+_PRUNE_SCAN_LIMIT = 1_000_000
 
 
 @contextmanager
@@ -221,11 +223,23 @@ def prune_events(
 ) -> int:
     cutoff = (now or datetime.now(UTC)) - timedelta(days=BUFFER_RETENTION_DAYS)
     removed = 0
-    for path in pending_events(limit=10_000, instance_id=instance_id):
+    kept = []
+    for path in pending_events(limit=_PRUNE_SCAN_LIMIT, instance_id=instance_id):
         try:
-            if datetime.fromtimestamp(path.stat().st_mtime, UTC) < cutoff:
-                delete_event(path)
-                removed += 1
+            mtime = path.stat().st_mtime
         except OSError:
             continue
+        if datetime.fromtimestamp(mtime, UTC) < cutoff:
+            delete_event(path)
+            removed += 1
+        else:
+            kept.append((mtime, path))
+    # File names embed a random event_id, so age comes from mtime.
+    overflow = len(kept) - MAX_PENDING_EVENTS
+    if overflow > 0:
+        kept.sort()
+        for _, path in kept[:overflow]:
+            delete_event(path)
+        removed += overflow
+        logger.warning("deployment_telemetry_event_outbox_capped", dropped=overflow)
     return removed

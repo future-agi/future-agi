@@ -223,7 +223,7 @@ export default function McpServers({ servers, onChange, readOnly }) {
                 <Chip
                   size="small"
                   variant="outlined"
-                  icon={<Iconify icon="solar:toolbox-linear" width={14} />}
+                  icon={<Iconify icon="solar:toolbox-linear" width={13} />}
                   label={mcpLine(s)}
                   onDelete={
                     readOnly || s.from === "environment"
@@ -258,7 +258,7 @@ export default function McpServers({ servers, onChange, readOnly }) {
         {readOnly ? null : (
           <Button
             size="small"
-            startIcon={<Iconify icon="solar:add-linear" width={14} />}
+            startIcon={<Iconify icon="solar:add-linear" width={13} />}
             onClick={() => setOpen(true)}
             sx={{ typography: "s2", minWidth: 0, px: 0.75 }}
             data-testid="add-mcp"

@@ -1,0 +1,230 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import PropTypes from "prop-types";
+import { Box, Button, Skeleton, Stack, Typography } from "@mui/material";
+import Iconify from "src/components/iconify";
+import AddToDashboardButton from "src/sections/insights-hub/AddToDashboardButton";
+import { formatCount } from "src/sections/projects/Insights/insightsFormat";
+import { useLiveRead } from "./liveApi";
+import { MapOf } from "./MapChrome";
+import { MapView } from "../ConversationMap";
+import { semanticCloud } from "../conversationLayout";
+
+// The Explore card "What do the clusters look like?": the map at card
+// size (6 to 12 labels, two Show me links, a range pill and Play), with
+// its answer line, how to read it, how many dots it draws and a way to the
+// full view. It reads the same map as View › Map, once it scrolls into
+// view, so an overview that never reaches it reads no map.
+
+const MAPPED = ["want", "short", "feel"];
+const DAY = 86400000;
+// The first read's dots, and the full read's (the hub map's).
+const QUICK_POINTS = 100;
+const FULL_POINTS = 6000;
+// The card's foot while it draws the small read: fewer, bigger dots.
+const PREVIEW_NOTE = "Preview with fewer dots · the full map is loading";
+const CAPTION = "Position = how similar conversations are. Axes have no units.";
+
+// The map's one-line answer, its bad part after a red dot.
+export function AnswerLine({ answer }) {
+  const text = answer?.text ?? "";
+  if (!text) return null;
+  const bad = answer.bad && text.includes(answer.bad) ? answer.bad : null;
+  if (!bad) return <Typography variant="s1">{text}</Typography>;
+  const [before, ...rest] = text.split(bad);
+  return (
+    <Typography variant="s1">
+      {before}
+      <Box component="span" sx={{ color: "error.main", fontWeight: 500 }}>
+        ● {bad}
+      </Box>
+      {rest.join(bad)}
+    </Typography>
+  );
+}
+
+AnswerLine.propTypes = {
+  answer: PropTypes.shape({ text: PropTypes.string, bad: PropTypes.string }),
+};
+
+// Starts once the card is near the screen (at once where that can't be
+// told).
+function useNearScreen() {
+  const ref = useRef(null);
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    if (near) return undefined;
+    const node = ref.current;
+    if (!node || typeof IntersectionObserver === "undefined") {
+      setNear(true);
+      return undefined;
+    }
+    const watch = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setNear(true);
+      },
+      { rootMargin: "200px" },
+    );
+    watch.observe(node);
+    return () => watch.disconnect();
+  }, [near]);
+  return [ref, near];
+}
+
+export default function MapCard({
+  projectId,
+  lens,
+  end,
+  canWrite = false,
+  onOpenFull,
+  onOpenTopic,
+  onNavigate,
+}) {
+  const [ref, near] = useNearScreen();
+  const initial = MAPPED.includes(lens) ? lens : "want";
+  // Map of: the card starts on the page's grouping and may draw another.
+  const [grouping, setGrouping] = useState(initial);
+  const start = new Date(Date.parse(end) - 14 * DAY).toISOString();
+  const scope = { project_id: projectId, lens: grouping, start, end };
+  // The card draws from a small read of the same map first (a few dots,
+  // the groups' exact sizes and labels), and the full read fills it in
+  // once that is drawn: both read the hour's one build, so the full read
+  // waits for the small one to have built it rather than build it twice.
+  const quick = useLiveRead(
+    "map",
+    { ...scope, max_points: QUICK_POINTS },
+    near,
+  );
+  const full = useLiveRead(
+    "map",
+    { ...scope, max_points: FULL_POINTS },
+    near && quick.data !== undefined,
+  );
+  const read = full.data || full.isError ? full : quick;
+  const payload = full.data ?? quick.data;
+  const meta = payload?.meta;
+  const model = useMemo(() => semanticCloud(payload, 7), [payload]);
+  const drawable = meta?.state === "ok" && model.total > 0;
+  const loaded = near && Boolean(payload) && !read.isError;
+  // A map that can't be drawn (none laid out, still sorting) leaves the
+  // card out, as the full view says why; a grouping picked in Map of says
+  // so on the card, with Map of to pick another.
+  if (loaded && !drawable && grouping === initial) return null;
+  const one = meta?.unit_label?.one ?? "session";
+  const many = meta?.unit_label?.many ?? "sessions";
+  const thisWeek = (payload?.points ?? []).filter((p) => p.day >= 7).length;
+  const spp = meta?.sessions_per_point ?? 1;
+  const note = [
+    `${formatCount(thisWeek)} dots`,
+    spp > 1 ? `each ≈ ${formatCount(spp)} ${many}` : `each is one ${one}`,
+    "refreshed nightly",
+  ].join(" · ");
+  const pickedGap = loaded && !drawable;
+  return (
+    <Box
+      ref={ref}
+      component="section"
+      aria-labelledby="map-card-title"
+      sx={{
+        border: "1px solid",
+        borderColor: "divider",
+        borderRadius: 1,
+        p: 1.5,
+      }}
+    >
+      <Stack gap={0.5} sx={{ mb: 1 }}>
+        <Typography id="map-card-title" variant="m3" component="h3">
+          What do the clusters look like?
+        </Typography>
+        {drawable && <AnswerLine answer={meta.answer} />}
+        <Typography variant="s3" color="text.secondary">
+          {CAPTION}
+        </Typography>
+      </Stack>
+      {drawable ? (
+        <MapView
+          model={model}
+          shown={model.groups.map((g) => g.topic)}
+          projectId={projectId}
+          size="card"
+          canWrite={canWrite}
+          onOpenTopic={onOpenTopic}
+          onNavigate={onNavigate}
+          onLens={setGrouping}
+          mapOf={setGrouping}
+          range={{ start, end, filters: [] }}
+        />
+      ) : pickedGap ? (
+        <Stack direction="row" alignItems="center" gap={1.5} flexWrap="wrap">
+          <MapOf value={grouping} one={one} onChange={setGrouping} />
+          <Typography variant="s1" color="text.secondary" role="status">
+            {meta?.state === "sorting"
+              ? "Map appears when this grouping finishes sorting"
+              : "No map for this grouping yet."}
+          </Typography>
+        </Stack>
+      ) : read.isError ? (
+        <Stack direction="row" alignItems="center" gap={1}>
+          <Typography variant="s1" color="text.secondary" sx={{ flex: 1 }}>
+            The map could not be drawn.
+          </Typography>
+          <Button size="small" color="inherit" onClick={() => read.refetch()}>
+            Retry
+          </Button>
+        </Stack>
+      ) : (
+        <Skeleton
+          variant="rounded"
+          height={420}
+          aria-label="Map appears when the map data loads"
+        />
+      )}
+      <Stack direction="row" alignItems="center" gap={1} sx={{ mt: 1 }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          {/* Counted on the full read: the small one draws fewer dots,
+              and says it is a preview while the full read is on its way. */}
+          {drawable && full.data && (
+            <Typography variant="s3" color="text.secondary">
+              {note}
+            </Typography>
+          )}
+          {drawable && !full.data && !full.isError && (
+            <Typography variant="s3" color="text.secondary" role="status">
+              {PREVIEW_NOTE}
+            </Typography>
+          )}
+        </Box>
+        {/* The design's foot: Add to dashboard, then Open full view. */}
+        {drawable && (
+          <AddToDashboardButton
+            view="map"
+            projectId={projectId}
+            params={{ lens: grouping }}
+            title="What do the clusters look like?"
+          />
+        )}
+        <Button
+          size="small"
+          color="inherit"
+          endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
+          onClick={onOpenFull}
+        >
+          Open full view
+        </Button>
+      </Stack>
+    </Box>
+  );
+}
+
+MapCard.propTypes = {
+  projectId: PropTypes.string.isRequired,
+  // The page's grouping: the card starts on it when the map can draw it
+  // (What users want otherwise); Map of picks another.
+  lens: PropTypes.string,
+  // Where the map's 14 days end (the page's window).
+  end: PropTypes.string.isRequired,
+  canWrite: PropTypes.bool,
+  // View › Map.
+  onOpenFull: PropTypes.func.isRequired,
+  onOpenTopic: PropTypes.func.isRequired,
+  onNavigate: PropTypes.func,
+};

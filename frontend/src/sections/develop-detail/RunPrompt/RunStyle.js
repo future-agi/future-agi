@@ -47,7 +47,7 @@ export const RunHeader = styled(Box)(() => ({
 }));
 export const RunTitle = styled(Typography)(({ theme }) => ({
   flex: 1,
-  fontSize: "16px",
+  fontSize: "14px",
   fontWeight: theme.typography.fontWeightBold,
   color: theme.palette.text.primary,
 }));
@@ -104,7 +104,7 @@ export const PromptItem = styled(Box)(({ theme }) => ({
   padding: "12px 16px",
   minHeight: "72px",
   color: theme.palette.text.primary,
-  fontSize: "12px",
+  fontSize: "11px",
   fontWeight: theme.typography.fontWeightRegular,
   lineHeight: 1.6,
 }));

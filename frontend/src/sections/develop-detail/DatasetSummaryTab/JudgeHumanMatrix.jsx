@@ -267,7 +267,7 @@ const JudgeHumanMatrix = ({ pairs, datasetId, version, evalOrder }) => {
               </Typography>
               <Iconify
                 icon="solar:like-linear"
-                width={14}
+                width={13}
                 sx={{ color: "status.success.fg" }}
                 aria-label="thumbs up"
               />
@@ -286,7 +286,7 @@ const JudgeHumanMatrix = ({ pairs, datasetId, version, evalOrder }) => {
               </Typography>
               <Iconify
                 icon="solar:dislike-linear"
-                width={14}
+                width={13}
                 sx={{ color: "status.danger.fg" }}
                 aria-label="thumbs down"
               />
@@ -361,7 +361,7 @@ const JudgeHumanMatrix = ({ pairs, datasetId, version, evalOrder }) => {
                         {active && (
                           <Iconify
                             icon="solar:alt-arrow-right-bold"
-                            width={14}
+                            width={13}
                             sx={{ color: "primary.main" }}
                           />
                         )}

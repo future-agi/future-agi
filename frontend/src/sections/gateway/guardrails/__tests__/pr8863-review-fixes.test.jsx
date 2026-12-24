@@ -1,6 +1,12 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -20,7 +26,10 @@ import {
 import { GatewayProvider } from "../../context/GatewayContext";
 import GatewayGuard from "../../components/GatewayGuard";
 import { orgModelPageId, orgServedRoutes } from "../../models/orgServed";
-import { guardrailTotalItems, guardrailTotals } from "../hooks/useGuardrailKpis";
+import {
+  guardrailTotalItems,
+  guardrailTotals,
+} from "../hooks/useGuardrailKpis";
 import { catalogEntry } from "../catalog";
 import { formIsComplete, incompleteReason } from "../catalog/form-model";
 import { ruleRows } from "../catalog/rule-model";
@@ -122,7 +131,11 @@ describe("OME-1850: Full Config masks partner guardrail secrets", () => {
 describe("OME-1857: P2 gateway UI fixes", () => {
   it("Item 4: orgServed normalizes object-shaped provider models", () => {
     const providers = [
-      { id: "openai", models: [{ id: "gpt-4o-mini" }, { name: "gpt-4o" }], pushed: true },
+      {
+        id: "openai",
+        models: [{ id: "gpt-4o-mini" }, { name: "gpt-4o" }],
+        pushed: true,
+      },
     ];
     expect(orgModelPageId(providers, "openai", { id: "gpt-4o-mini" })).toBe(
       "openai/gpt-4o-mini",
@@ -133,12 +146,16 @@ describe("OME-1857: P2 gateway UI fixes", () => {
   it("Item 5: guardrail KPIs restore Avg latency when samples exist and distinguish missing samples from 0ms", () => {
     const withLatency = guardrailTotalItems(
       guardrailTotals({
-        overview: { data: { total_requests: 10, avg_guardrail_latency_ms: 14.4 } },
+        overview: {
+          data: { total_requests: 10, avg_guardrail_latency_ms: 14.4 },
+        },
         rules: { isLoading: true },
         trends: { isLoading: true },
       }),
     );
-    expect(withLatency.find((i) => i.label === "Avg latency")?.value).toBe("14ms");
+    expect(withLatency.find((i) => i.label === "Avg latency")?.value).toBe(
+      "14ms",
+    );
 
     const withZero = guardrailTotalItems(
       guardrailTotals({
@@ -156,7 +173,9 @@ describe("OME-1857: P2 gateway UI fixes", () => {
         trends: { isLoading: true },
       }),
     );
-    expect(withoutSamples.find((i) => i.label === "Avg latency")).toBeUndefined();
+    expect(
+      withoutSamples.find((i) => i.label === "Avg latency"),
+    ).toBeUndefined();
   });
 
   it("Item 6: input-validation labels lengths in bytes and refuses min > max", () => {
@@ -172,7 +191,9 @@ describe("OME-1857: P2 gateway UI fixes", () => {
       fields: { min_message_length: "500", max_message_length: "100" },
     };
     expect(formIsComplete(meta, badValues)).toBe(false);
-    expect(incompleteReason(meta, badValues)).toMatch(/cannot exceed max message length/i);
+    expect(incompleteReason(meta, badValues)).toMatch(
+      /cannot exceed max message length/i,
+    );
 
     const goodValues = {
       fields: { min_message_length: "10", max_message_length: "100" },
@@ -189,7 +210,10 @@ describe("OME-1857: P2 gateway UI fixes", () => {
         onChange={vi.fn()}
         check={{
           name: "custom-webhook",
-          config: { url: "https://hooks.acme.test/check", api_key: "secret-val" },
+          config: {
+            url: "https://hooks.acme.test/check",
+            api_key: "secret-val",
+          },
         }}
       />,
     );
@@ -228,7 +252,9 @@ describe("OME-1857: P2 gateway UI fixes", () => {
     fireEvent.click(retryBtn);
 
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Trying again..." })).toBeDisabled(),
+      expect(
+        screen.getByRole("button", { name: "Trying again..." }),
+      ).toBeDisabled(),
     );
 
     resolveSecond({ data: { result: [{ id: "gw-1", name: "Primary" }] } });
@@ -257,7 +283,7 @@ describe("OME-1857: P2 gateway UI fixes", () => {
     expect(warnRadio).toHaveAttribute("aria-checked", "true");
   });
 
-  it("Item 12: failed stats read marks rule rows as Not available instead of zeros", () => {
+  it("Item 12: failed stats read marks rule activity with a dash instead of zeros", () => {
     const rows = ruleRows(
       { checks: { "pii-detection": { enabled: true, action: "block" } } },
       { ruleStatsState: "error", feedbackState: "error" },
@@ -277,8 +303,10 @@ describe("OME-1857: P2 gateway UI fixes", () => {
         onRetryStats={vi.fn()}
       />,
     );
-    const group = screen.getByRole("group", { name: "Rule activity, last 7 days" });
-    expect(within(group).getAllByText("Not available")).toHaveLength(3);
+    const group = screen.getByRole("group", {
+      name: "Rule activity, last 7 days",
+    });
+    expect(within(group).getAllByText("\u2014")).toHaveLength(3);
   });
 
   it("Item 13: a slow save from rule A never closes rule B when the drawer switches", async () => {

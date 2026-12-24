@@ -283,7 +283,7 @@ func TestGatewayReplayDoesNotRepriceStoredCacheReads(t *testing.T) {
 	for _, org := range []string{"", "org"} {
 		backend := cache.NewMemoryBackend(cache.NewStore(4))
 		cached := cacheplugin.New(backend, time.Minute)
-		cached.SetSemanticStoreFromConcrete(cache.NewSemanticStore(0.9, 128, 4))
+		cached.SetSemanticStoreFromConcrete(cache.NewSemanticStore(4))
 		engine := pipeline.NewEngine(cached, New(true, func() *modeldb.ModelDB { return db }, store, nil))
 		request := func() *models.RequestContext {
 			rc := newRC(model, 0, 0)

@@ -53,7 +53,7 @@ export function readSpendRefusal(detail) {
   return remedy(
     "rate_limit",
     "Managed spending is limited",
-    "The response does not establish a reset window. Review the spending limit with an administrator before sending another request.",
+    "The response gives no reset time. Review the spending limit with an administrator before sending another request.",
     "Review the spending limit with an administrator",
   );
 }
@@ -63,14 +63,14 @@ export function readBudgetStateRefusal(detail) {
     return remedy(
       "billing_unavailable",
       "Budget state is unavailable",
-      "Wait before trying again once on the same billing source. If it still fails, stop and ask an authorized administrator to check the durable budget state.",
+      "Wait, then try once more on the same billing source. If it still fails, stop and ask an administrator to check the durable budget state.",
       "Try again once after waiting",
     );
   }
   return remedy(
     "billing_unavailable",
     "Budget state is unavailable",
-    "Ask an authorized administrator to correct missing activation, stale policy or unavailable durable budget state. Do not keep resending this request.",
+    "Ask an administrator to fix missing activation, stale policy or unavailable durable budget state. Don't resend this request.",
     "Ask an administrator to check budget state",
   );
 }
@@ -96,7 +96,7 @@ export function readAmbiguousModelRefusal(detail) {
     ...remedy(
       "other",
       "Managed model name is ambiguous",
-      "Choose an exact provider-prefixed model ID from the candidates below. If no candidates are available, open the model catalog to choose an exact ID.",
+      "Choose an exact provider-prefixed model ID below, or from the model catalog if none are listed.",
       "Choose an exact provider-prefixed model ID",
     ),
     candidates,

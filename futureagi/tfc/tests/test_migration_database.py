@@ -423,6 +423,45 @@ def test_migrate_command_override_and_post_migrate_patch_compatibility():
     assert connections["default"] is not connections["default_direct"]
 
 
+def test_migrate_command_defaults_to_default_direct_when_pg_direct_host_is_set(
+    monkeypatch,
+):
+    from tfc.management.commands.migrate import preferred_migration_database
+
+    cmd = load_command_class("tfc", "migrate")
+
+    monkeypatch.delenv("PG_DIRECT_HOST", raising=False)
+    assert preferred_migration_database() == "default"
+    parser_default = cmd.create_parser("manage.py", "migrate")
+    assert parser_default.parse_args([]).database == "default"
+
+    monkeypatch.setenv("PG_DIRECT_HOST", "   ")
+    assert preferred_migration_database() == "default"
+
+    monkeypatch.setenv("PG_DIRECT_HOST", "pg-direct.internal")
+    assert preferred_migration_database() == "default_direct"
+    parser_direct = cmd.create_parser("manage.py", "migrate")
+    assert parser_direct.parse_args([]).database == "default_direct"
+    # Explicit --database=default still overrides the automatic direct choice.
+    assert parser_direct.parse_args(["--database", "default"]).database == "default"
+
+    observed: dict[str, object] = {}
+
+    def fake_super_handle(self, *args, **options):
+        observed["database"] = options["database"]
+        observed["delegated"] = delegated_database_alias()
+        return "ok"
+
+    with mock.patch.object(django_migrate.Command, "handle", fake_super_handle):
+        assert cmd.handle() == "ok"
+
+    assert observed == {
+        "database": "default_direct",
+        "delegated": "default_direct",
+    }
+    assert delegated_database_alias() is None
+
+
 @pytest.mark.django_db(transaction=True, databases=["default", "default_direct"])
 def test_executor_guard_installed_idempotent_and_independent_of_fast_migrate():
     assert is_migration_database_guard_installed() is True

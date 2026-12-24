@@ -158,13 +158,13 @@ const InferredRow = ({ entry, depth = 0, expandable, open, onToggle }) => (
                   ? "solar:alt-arrow-down-linear"
                   : "solar:alt-arrow-right-linear"
               }
-              width={14}
+              width={13}
             />
           )}
         </Box>
         <Iconify
           icon={kindIcon(mainKind(entry.kinds))}
-          width={14}
+          width={13}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Typography
@@ -512,7 +512,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
           variant="text"
           color="inherit"
           disabled={isFetching}
-          startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+          startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
           onClick={() => {
             setRefreshedAt(Date.now());
             refetch();
@@ -522,7 +522,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
           Refresh
         </Button>
         <IconButton size="small" aria-label="Close" onClick={onClose}>
-          <Iconify icon="solar:close-linear" width={18} />
+          <Iconify icon="solar:close-linear" width={16} />
         </IconButton>
       </Stack>
       {isError && (
@@ -732,7 +732,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
                 variant="text"
                 color="inherit"
                 startIcon={
-                  <Iconify icon="solar:download-minimalistic-linear" width={16} />
+                  <Iconify icon="solar:download-minimalistic-linear" width={14} />
                 }
                 onClick={() =>
                   downloadJson(`${name}-schema.json`, {
@@ -766,7 +766,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
                   "aria-label": "Declared schema",
                   spellCheck: false,
                 }}
-                sx={{ "& textarea": { fontFamily: MONO, fontSize: 12 } }}
+                sx={{ "& textarea": { fontFamily: MONO, fontSize: 11 } }}
               />
             </Box>
             <Stack gap={0.5}>
@@ -814,7 +814,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
                         ? "solar:danger-triangle-linear"
                         : "solar:check-circle-linear"
                     }
-                    width={16}
+                    width={14}
                     sx={{
                       color: failing.length ? "warning.main" : "success.main",
                     }}

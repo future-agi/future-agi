@@ -54,7 +54,11 @@ import {
   useCommandStore,
 } from "./commandRegistry";
 import { currentProtoStage } from "src/sections/experiment-detail/results/shareLink";
-import { activePaletteHost, registerPaletteHost } from "./shortcutOwner";
+import {
+  activePaletteHost,
+  isCodeEditorTarget,
+  registerPaletteHost,
+} from "./shortcutOwner";
 import { guardedNavigate } from "./navigationGuard";
 import { AREA_LABEL, areaOf, goToRank, inArea } from "./paletteAreas";
 import {
@@ -178,7 +182,7 @@ function Row({ cmd, active, onHover, onRun, id, touch, shortLabel }) {
     >
       <Iconify
         icon={cmd.icon ?? "solar:alt-arrow-right-linear"}
-        width={18}
+        width={16}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
       <Box sx={{ minWidth: 0, flex: 1 }}>
@@ -295,14 +299,17 @@ export default function CommandPalette({ host = "app" }) {
 
   // Palette shortcuts: Cmd/Ctrl+Shift+P and Cmd/Ctrl+Shift+K. Plain
   // Cmd/Ctrl+K is reserved for Falcon AI when that feature is available.
-  // Capture phase, for every focused element.
+  // Capture phase, for every focused element, except that a code editor keeps
+  // Cmd/Ctrl+Shift+K, its own "delete line".
   useEffect(() => {
     const onKey = (e) => {
       if (activePaletteHost() !== hostId) return;
+      const isK = String(e.key).toLowerCase() === "k";
       if (!matchesAction(e, "palette")) {
         if (!(e.metaKey || e.ctrlKey) || e.altKey || !e.shiftKey) return;
-        if (String(e.key).toLowerCase() !== "k") return;
+        if (!isK) return;
       }
+      if (isK && isCodeEditorTarget(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
       if (e.repeat) return;
@@ -621,7 +628,7 @@ export default function CommandPalette({ host = "app" }) {
           }}
           startAdornment={
             <InputAdornment position="start" sx={{ ml: 2 }}>
-              <Iconify icon="solar:magnifer-linear" width={20} />
+              <Iconify icon="solar:magnifer-linear" width={18} />
             </InputAdornment>
           }
           endAdornment={

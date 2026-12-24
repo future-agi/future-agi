@@ -154,6 +154,7 @@ type CheckResult struct {
 	// FailureAdmitted records an unavailable check admitted by explicit policy.
 	FailureAdmitted bool `json:"-"`
 	InputRewritten  bool `json:"-"` // a remediator actually changed checked content
+	WireRewritten   bool `json:"-"` // the rewrite was written back to the forwarded wire payload
 	// RealtimeErr marks a verdict envelope that realtime checks refuse as
 	// unavailable. Chat checks keep the decoded verdict and ignore it.
 	RealtimeErr error                  `json:"-"`

@@ -79,6 +79,23 @@ class UserListQueryBuilderV2(V2RewriteMixin, UserListQueryBuilder):
             label_witness_params=label_witness_params,
         )
 
+    def build_seeded_remap_pairs_query(self) -> tuple[str, dict[str, Any]]:
+        # A bound current-fact read can route the page to build_activity_page,
+        # which carries no seeded map: resolving one there is a wasted read.
+        # Without the pairs the native page renders its seeded map as before.
+        if getattr(self, "_current_facts", None) is not None:
+            return "", {}
+        return super().build_seeded_remap_pairs_query()
+
+    def build_dimension_seeded_remap_pairs_query(
+        self, *, window_start: Any, window_end: Any
+    ) -> tuple[str, dict[str, Any]]:
+        if getattr(self, "_current_facts", None) is not None:
+            return "", {}
+        return super().build_dimension_seeded_remap_pairs_query(
+            window_start=window_start, window_end=window_end
+        )
+
     def build_dimension_candidate_query(
         self,
         *,

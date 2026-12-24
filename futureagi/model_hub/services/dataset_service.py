@@ -28,14 +28,13 @@ class ServiceError:
 def _check_resource_limit(organization, workspace, api_call_type, config=None):
     """Check resource limits. Returns True if allowed, False if limit reached."""
     try:
-        from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+        from tfc.constants.api_calls import APICallStatusChoices
 
         try:
-            from ee.usage.utils import log_and_deduct_cost_for_resource_request
+            from ee.usage.utils.usage_entries import (
+                log_and_deduct_cost_for_resource_request,
+            )
         except ImportError:
-            log_and_deduct_cost_for_resource_request = None
-
-        if log_and_deduct_cost_for_resource_request is None:
             return True
 
         call_log = log_and_deduct_cost_for_resource_request(
@@ -1555,10 +1554,18 @@ def create_dataset_from_huggingface(
     # Get dataset info from HuggingFace
     import requests
 
-    from tfc.settings.settings import HUGGINGFACE_API_TOKEN
+    from model_hub.services.huggingface_access import (
+        HubAccessTokenNeeded,
+        hub_headers,
+        needs_access_token,
+        organization_hub_token,
+    )
 
+    hf_token = None
     try:
-        headers = {"Authorization": f"Bearer {HUGGINGFACE_API_TOKEN}"}
+        # The organization's own saved Hugging Face key, or no token.
+        hf_token = organization_hub_token(organization.id)
+        headers = hub_headers(hf_token)
         api_url = (
             f"https://datasets-server.huggingface.co/size?dataset={hf_dataset_name}"
         )
@@ -1576,6 +1583,8 @@ def create_dataset_from_huggingface(
             )
         rows_in_dataset = num_rows if num_rows else int(split_info.get("num_rows", 0))
     except requests.exceptions.HTTPError as e:
+        if needs_access_token(e, hf_token):
+            return ServiceError(str(HubAccessTokenNeeded()), "VALIDATION_ERROR")
         if e.response and e.response.status_code == 501:
             return ServiceError(
                 "Dataset contains arbitrary code and cannot be loaded.",
@@ -1600,6 +1609,8 @@ def create_dataset_from_huggingface(
             return ServiceError(
                 "Failed to preview dataset from HuggingFace.", "VALIDATION_ERROR"
             )
+    except HubAccessTokenNeeded as e:
+        return ServiceError(str(e), "VALIDATION_ERROR")
     except Exception as e:
         return ServiceError(
             f"Failed to preview dataset from HuggingFace: {e}", "VALIDATION_ERROR"

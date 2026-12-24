@@ -32,9 +32,9 @@ LOST_BATCH_ERROR = (
     "results expired), so its outcome is unknown."
 )
 RESULTS_GONE_ERROR = (
-    "The gateway no longer holds this batch (it keeps a finished batch for an "
-    "hour, and a restart loses it), so its results and summary are gone; the "
-    "status is the one recorded when it finished."
+    "The gateway no longer holds this batch (it keeps a finished batch for a "
+    "limited time), so its results and summary are gone; the status is the one "
+    "recorded when it finished."
 )
 
 

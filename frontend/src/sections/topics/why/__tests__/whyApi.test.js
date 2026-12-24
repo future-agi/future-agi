@@ -11,6 +11,8 @@ import {
   ACTION,
   BUILT_ACTIONS,
   COMPARE_AFTER_MS,
+  FIRST_POLLS,
+  FIRST_POLL_MS,
   LANES,
   POLL_MS,
   SYSTEM_MEASURES,
@@ -18,6 +20,7 @@ import {
   actionWorse,
   canMarkExpected,
   causeRows,
+  compareGroups,
   changeIsWorse,
   changeDayWindows,
   chipName,
@@ -25,26 +28,41 @@ import {
   confidenceLine,
   countWords,
   dayRange,
+  deltaChip,
   deltaTip,
   evalMeasures,
   familyWord,
   formatValue,
   forwardedState,
+  groupSides,
   groupSources,
+  groupsRequest,
+  checkedFooter,
   headlineOf,
+  heldRange,
+  howChecks,
+  isAllTopicsMetric,
   isCurrentMeasure,
   isFinalError,
+  isScopedRequest,
+  laneLabelFor,
   leadEventId,
   markExpected,
   measureRequest,
   metricLabel,
+  mixModel,
+  mixShares,
   oddsTiles,
   pollInterval,
+  previousDaysRequest,
+  previousDaysWindows,
   primaryAction,
+  revertEvalOffer,
   questionOf,
   restorePromptAction,
   rolloutFor,
   rolloutOf,
+  rolloutText,
   saveExplanation,
   setDefaultPromptVersion,
   shortQuestionOf,
@@ -59,7 +77,11 @@ import {
   topicMeasureOptions,
   unsaveExplanation,
   verdictCause,
+  verdictSentence,
   waterfallModel,
+  guardNextVersion,
+  guardOffer,
+  guardSaved,
 } from "../whyApi";
 import { forkChartModel, tooltipWhen } from "../ForkChart";
 import {
@@ -70,8 +92,241 @@ import {
   PROMPT_WATERFALL,
   RELEASE_COMPARE,
   comparedExplanation,
+  costOverlapExplanation,
   explanation,
+  rampDay,
 } from "./whyFixtures";
+
+// The basic explanation with its prompt cause ramped up on the spans, as
+// the server needs to split runs by it.
+const rampedExplanation = (overrides = {}) => {
+  const base = explanation();
+  return explanation({
+    ...overrides,
+    result: {
+      events: base.result.events.map((event) =>
+        event.id === PROMPT_EVENT
+          ? { ...event, ramp: rampDay("2026-11-25", 0.6) }
+          : event,
+      ),
+      ...(overrides.result ?? {}),
+    },
+  });
+};
+
+describe("Guard next version", () => {
+  it("is offered for a whole-project answer led by a ramped prompt", () => {
+    expect(guardOffer(rampedExplanation())).toEqual({
+      label: "Guard next version",
+      tip: "Saves the runs that failed with Prompt v2.4 as a dataset and a Simulate scenario",
+      lead: "Prompt v2.4",
+    });
+  });
+
+  it("is not offered where the server saves no runs", () => {
+    // No ramp: the runs cannot be split by the version.
+    const base = explanation();
+    const unramped = explanation({
+      result: {
+        events: base.result.events.map((event) =>
+          event.id === PROMPT_EVENT ? { ...event, ramp: null } : event,
+        ),
+      },
+    });
+    expect(guardOffer(unramped)).toBeNull();
+    // Inside filters, or one topic.
+    const ramped = rampedExplanation();
+    const filtered = rampedExplanation({
+      request: {
+        ...ramped.request,
+        scope: { filters: [{ key: "service_name", op: "eq", value: "x" }] },
+      },
+    });
+    expect(guardOffer(filtered)).toBeNull();
+    // A saved report's sample, or a topic answer inside filters.
+    const report = rampedExplanation({
+      request: {
+        ...base.request,
+        metric: { type: "topic_measure", id: "resolution_rate", run_id: "r1" },
+      },
+    });
+    expect(guardOffer(report)).toBeNull();
+    const topicFiltered = rampedExplanation({
+      request: {
+        ...base.request,
+        metric: { type: "topic_measure", id: "resolution_rate" },
+        scope: { filters: [{ key: "service_name", op: "eq", value: "x" }] },
+      },
+    });
+    expect(guardOffer(topicFiltered)).toBeNull();
+    // Not finished, or led by no prompt or model.
+    expect(guardOffer({ ...base, status: "running" })).toBeNull();
+    expect(
+      guardOffer(
+        rampedExplanation({ result: { cause_event_id: null, waterfall: [] } }),
+      ),
+    ).toBeNull();
+    const toolLeads = rampedExplanation({
+      result: {
+        events: [{ id: "tool:x", kind: "tool", ref: "x", ramp: [{}] }],
+        cause_event_id: "tool:x",
+      },
+    });
+    expect(guardOffer(toolLeads)).toBeNull();
+  });
+
+  it("is offered on a topic's answer led by a change its sessions record", () => {
+    // The topic's sessions keep the version they ran, ramp or not; the
+    // drop left pairs that went worse to save.
+    const base = explanation();
+    const topicRequest = {
+      ...base.request,
+      metric: {
+        type: "topic_measure",
+        id: "resolution_rate",
+        higher_is_better: true,
+      },
+      scope: { topic_id: "t1" },
+    };
+    const pairsWorse = {
+      summary: { flips: { worse: 12, better: 3, same: 5 } },
+    };
+    const unramped = explanation({
+      request: topicRequest,
+      result: {
+        behaviour: pairsWorse,
+        events: base.result.events.map((event) =>
+          event.id === PROMPT_EVENT ? { ...event, ramp: null } : event,
+        ),
+      },
+    });
+    expect(guardOffer(unramped)?.lead).toBe("Prompt v2.4");
+    // A named release, as its marker names it.
+    const release = explanation({
+      request: topicRequest,
+      result: {
+        behaviour: pairsWorse,
+        events: [
+          {
+            id: "agent:1",
+            kind: "agent",
+            ref: "m1",
+            label: "Agent 1.9",
+            origin: "from release markers",
+          },
+        ],
+        cause_event_id: "agent:1",
+      },
+    });
+    expect(guardOffer(release)?.lead).toBe("Agent 1.9");
+    // A note marked by hand is not a release the sessions keep.
+    const note = explanation({
+      request: topicRequest,
+      result: {
+        behaviour: pairsWorse,
+        events: [
+          {
+            id: "agent:2",
+            kind: "agent",
+            ref: "m2",
+            label: "Deploy",
+            origin: "from marked changes",
+          },
+        ],
+        cause_event_id: "agent:2",
+      },
+    });
+    expect(guardOffer(note)).toBeNull();
+  });
+
+  it("is not offered on a topic's change that left no failing session", () => {
+    const base = explanation();
+    const topicRequest = {
+      ...base.request,
+      metric: {
+        type: "topic_measure",
+        id: "resolution_rate",
+        higher_is_better: true,
+      },
+    };
+    // No pair went worse.
+    const noneWorse = explanation({
+      request: topicRequest,
+      result: { behaviour: { summary: { flips: { worse: 0, same: 20 } } } },
+    });
+    expect(guardOffer(noneWorse)).toBeNull();
+    // A change for the better, whatever its pairs.
+    const better = explanation({
+      request: topicRequest,
+      result: {
+        behaviour: { summary: { flips: { worse: 2, better: 30 } } },
+        change: {
+          ...base.result.change,
+          onset: { ...base.result.change.onset, delta: 31 },
+        },
+      },
+    });
+    expect(guardOffer(better)).toBeNull();
+  });
+
+  it("posts the explanation to the guard route", async () => {
+    const post = vi.spyOn(axios, "post").mockResolvedValue({
+      data: { status: true, result: { saved: 3 } },
+    });
+    try {
+      await expect(guardNextVersion("e1")).resolves.toEqual({ saved: 3 });
+      expect(post).toHaveBeenCalledWith("/tracer/why/actions/guard/", {
+        explanation_id: "e1",
+      });
+      expect(getContractedApiMethods("/tracer/why/actions/guard/")).toEqual([
+        "post",
+      ]);
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  it("says what was saved, and opens Simulate or the dataset", () => {
+    expect(
+      guardSaved({
+        saved: 12,
+        existing: false,
+        simulate_url: "/dashboard/simulate/scenarios/s1",
+        dataset_url: "/dashboard/develop/d1?tab=data",
+      }),
+    ).toEqual({
+      message:
+        "Saved 12 failing conversations as a dataset and a Simulate scenario. The next version is tested on them before release.",
+      link: {
+        label: "Open in Simulate",
+        to: "/dashboard/simulate/scenarios/s1",
+      },
+    });
+    // No agent in the project: no scenario, the dataset opens instead.
+    expect(
+      guardSaved({
+        saved: 1,
+        existing: true,
+        simulate_url: null,
+        dataset_url: "/dashboard/develop/d1?tab=data",
+      }),
+    ).toEqual({
+      message: "Already saved: 1 failing conversation is in a dataset.",
+      link: { label: "Open dataset", to: "/dashboard/develop/d1?tab=data" },
+    });
+    // A new dataset with no scenario fills its rows after the answer.
+    expect(
+      guardSaved({
+        saved: 200,
+        existing: false,
+        simulate_url: null,
+        dataset_url: "/dashboard/develop/d1?tab=data",
+      }).message,
+    ).toBe(
+      "Saving 200 failing conversations as a dataset; its rows fill in over a few minutes. The next version is tested on them before release.",
+    );
+  });
+});
 
 describe("the API contract", () => {
   // The page reads through apiPath(), which refuses a path the generated
@@ -351,17 +606,15 @@ describe("primaryAction", () => {
   });
 
   it.each(["overlap", "timing", "unknown"])(
-    "records a missing release when the verdict is %s",
+    "never makes recording a release the primary when the verdict is %s",
     (kind) => {
+      // As in the design, "Add a release marker" stays in the ⋯ menu.
       const result = resultWith({
         family: null,
         verdict: { kind, headline: "x" },
         cause_event_id: null,
       });
-      expect(primaryAction(result)).toMatchObject({
-        id: ACTION.ADD_MARKER,
-        label: "Add release marker",
-      });
+      expect(primaryAction(result)).toBeNull();
     },
   );
 
@@ -381,7 +634,6 @@ describe("primaryAction", () => {
       [resultWith({ family: "measurement" }), {}, ACTION.MARK_EXPECTED],
       [noCause("timing", { family: "measurement" }), {}, ACTION.MARK_EXPECTED],
       [resultWith(), { worse: false }, ACTION.MARK_EXPECTED],
-      [resultWith({ family: "users" }), {}, ACTION.OPEN_TOPIC],
       [
         resultWith({ family: "noise", verdict: { kind: "noise" } }),
         {},
@@ -398,29 +650,136 @@ describe("primaryAction", () => {
       ACTION.OPEN_PROMPT,
       ACTION.RESTORE_PROMPT,
       ACTION.ADD_MARKER,
+      ACTION.OPEN_TOPIC,
     ]);
   });
 
-  it("records a missing release for changes that landed together, whichever way it moved and whatever led", () => {
+  it("opens the new kind of request's topic when the users changed", () => {
+    const cancel = {
+      id: "traffic:t9:20261125T0000",
+      kind: "traffic",
+      at: "2026-11-25T00:00:00+00:00",
+      label: "Cancel subscription",
+      ramp: null,
+      origin: "from Topics",
+      ref: "t9",
+      diff: {
+        topic_id: "t9",
+        lens: "want",
+        name: "Cancel subscription",
+        new: true,
+      },
+    };
+    const users = resultWith({
+      family: "users",
+      events: [cancel],
+      cause_event_id: cancel.id,
+    });
+    expect(primaryAction(users, { worse: true })).toEqual({
+      id: ACTION.OPEN_TOPIC,
+      label: "Open Cancel subscription",
+      tip: "Opens the topic in Topics, where its fix plan is",
+      topic: { lens: "want", topicId: "t9" },
+    });
+    // A users change that names no topic offers nothing to open.
+    expect(primaryAction(resultWith({ family: "users" }))).toBeNull();
+  });
+
+  // As the server words it: a new kind of request is never compared, so
+  // with nothing measured it stays a lead "not checked" and the verdict
+  // fits by timing, with no family.
+  it("opens a new kind of request that only fits by timing", () => {
+    const cancel = {
+      id: "traffic:t9:20261125T0000",
+      kind: "traffic",
+      at: "2026-11-25T00:00:00+00:00",
+      label: "Cancel subscription",
+      ramp: null,
+      origin: "from Topics",
+      ref: "t9",
+      diff: { topic_id: "t9", lens: "want", name: "Cancel subscription" },
+    };
+    const row = (state, eventId) => ({
+      source: "traffic",
+      origin: "from Topics",
+      event_id: eventId,
+      state,
+      word: "Cancel subscription, Nov 25, not checked",
+    });
+    const timing = (sources) =>
+      noCause("timing", { family: null, events: [cancel], sources });
+    expect(
+      primaryAction(timing([row("not_tested", cancel.id)]), { worse: true }),
+    ).toMatchObject({
+      id: ACTION.OPEN_TOPIC,
+      label: "Open Cancel subscription",
+      topic: { lens: "want", topicId: "t9" },
+    });
+    expect(
+      primaryAction(timing([row("not_tested", cancel.id)]), { worse: false }),
+    ).toMatchObject({ id: ACTION.OPEN_TOPIC });
+    // Ruled out, or a row that names no change, opens nothing.
+    expect(primaryAction(timing([row("not_it", cancel.id)]))).toBeNull();
+    expect(primaryAction(timing([row("not_tested", null)]))).toBeNull();
+    // A topic's own explanation (or one inside filters) never opens
+    // another topic as its one button.
+    const fits = timing([row("not_tested", cancel.id)]);
+    expect(primaryAction(fits, { worse: true, scoped: true })).toBeNull();
+    // With another change fitting by timing too, opening one would pick a
+    // cause the run did not find: no single action.
+    const two = timing([
+      row("not_tested", cancel.id),
+      {
+        source: "prompt",
+        origin: "from Prompts",
+        event_id: "prompt:v23:20261124T0000",
+        state: "not_tested",
+        word: "v2.3, Nov 24, not checked",
+      },
+    ]);
+    expect(primaryAction(two, { worse: true })).toBeNull();
+  });
+
+  it("reads a topic or filtered request as scoped", () => {
+    expect(
+      isScopedRequest({
+        metric: { type: "topic_measure", id: "resolution_rate" },
+      }),
+    ).toBe(true);
+    expect(isScopedRequest({ scope: { filters: [{ column_id: "x" }] } })).toBe(
+      true,
+    );
+    expect(isScopedRequest({ scope: { filter_count: 1 } })).toBe(true);
+    expect(
+      isScopedRequest({
+        metric: { type: "system_metric", id: "error_rate" },
+        scope: {},
+      }),
+    ).toBe(false);
+  });
+
+  it("offers the replay, once built, for changes that landed together, whichever way it moved and whatever led", () => {
     for (const family of [null, "agent", "measurement", "users"]) {
-      expect(
-        primaryAction(noCause("overlap", { family }), { worse: false })?.id,
-      ).toBe(ACTION.ADD_MARKER);
+      const overlap = noCause("overlap", { family });
+      expect(primaryAction(overlap, { worse: false })).toBeNull();
+      expect(primaryAction(overlap, { worse: false, built: every })?.id).toBe(
+        ACTION.REPLAY,
+      );
     }
   });
 
-  it("records a missing release for a change for the better with no cause", () => {
-    expect(primaryAction(noCause("unknown"), { worse: false })?.id).toBe(
-      ACTION.ADD_MARKER,
-    );
+  it("has no primary for a change for the better with no cause", () => {
+    expect(primaryAction(noCause("unknown"), { worse: false })).toBeNull();
   });
 
   it("keeps every label within three words", () => {
     const labels = [
       primaryAction(resultWith(), { worse: true }),
       primaryAction(resultWith(), { worse: true, restore: RESTORE_PLAN }),
+      // Recording a release is never the primary; a replay, once built, is.
       primaryAction(
         resultWith({ verdict: { kind: "unknown" }, cause_event_id: null }),
+        { built: every },
       ),
     ].map((action) => action.label);
     for (const label of labels) {
@@ -438,7 +797,8 @@ describe("Restore", () => {
     ).toEqual({
       id: ACTION.RESTORE_PROMPT,
       label: "Restore v2.3",
-      tip: "Makes v2.3 the default in Prompts",
+      // Where it should land: the level sessions without the change held.
+      tip: "Restore v2.3 · back near 91% · Makes v2.3 the default in Prompts",
       plan: RESTORE_PLAN,
       done: false,
     });
@@ -592,6 +952,30 @@ describe("A topic's explanation asked again", () => {
     expect(auto).not.toHaveProperty("marker_id");
     expect(auto.start).toBe(compared.request.window.start);
   });
+
+  it("asks the same measure over every topic of the lens (All topics)", () => {
+    const body = topicExplanationRequest(
+      topicExplanation({ metric: { run_id: "r1" } }),
+      { allTopics: true },
+    );
+    // A lens and no topic, read live: no topic and no report's run.
+    expect(body.metric).toEqual({
+      type: "topic_measure",
+      id: "resolution_rate",
+      lens: "want",
+    });
+    const every = topicExplanation({
+      metric: { topic_id: undefined, name: "All topics" },
+    });
+    expect(isAllTopicsMetric(every.request.metric)).toBe(true);
+    expect(isAllTopicsMetric(topicExplanation().request.metric)).toBe(false);
+    // Asked again with another measure, it stays over every topic.
+    expect(
+      topicExplanationRequest(every, { measureId: "escalation_rate" }).metric,
+    ).toEqual({ type: "topic_measure", id: "escalation_rate", lens: "want" });
+    // It is named by its measure: "Why did Resolution rate drop?".
+    expect(metricLabel(every)).toBe("Resolution rate");
+  });
 });
 
 describe("A lens's measures", () => {
@@ -611,7 +995,8 @@ describe("A lens's measures", () => {
       },
       {
         id: "evals",
-        label: "Evals",
+        // The server's catalog word; the explainer's menu says "Evals".
+        label: "Your evals",
         items: [{ id: "eval:c1", label: "Eval · Tone" }],
       },
       {
@@ -702,6 +1087,20 @@ describe("the read's polling and retries", () => {
     expect(pollInterval(query("success", runStatus))).toBe(POLL_MS);
   });
 
+  it("reads a fresh run sooner at first, then every POLL_MS", () => {
+    const read = (count) => ({
+      state: {
+        status: "success",
+        data: { status: "running" },
+        dataUpdateCount: count,
+      },
+    });
+    expect(pollInterval(read(1))).toBe(FIRST_POLL_MS);
+    expect(pollInterval(read(FIRST_POLLS))).toBe(FIRST_POLL_MS);
+    expect(pollInterval(read(FIRST_POLLS + 1))).toBe(POLL_MS);
+    expect(FIRST_POLL_MS).toBeLessThan(POLL_MS);
+  });
+
   it.each(["completed", "failed", undefined])(
     "stops polling a run that is %s",
     (runStatus) => {
@@ -760,7 +1159,8 @@ describe("stripSources", () => {
       ["Came after", 1],
       ["Not checked", 1],
       [null, 2],
-      ["Connect", 1],
+      // Each not-connected chip says "Connect" itself.
+      [null, 1],
     ]);
   });
 
@@ -874,6 +1274,223 @@ describe("shownChecks", () => {
       }).map((check) => check.id),
     ).toEqual(["b"]);
     expect(shownChecks({ checks: "timing" })).toEqual([]);
+  });
+});
+
+describe("revertEvalOffer", () => {
+  const evalCause = (diff, family = "measurement") => ({
+    family,
+    cause_event_id: "eval:c1:v4",
+    events: [{ id: "eval:c1:v4", kind: "eval", label: "Tone v4", diff }],
+  });
+  const DIFF = { config_id: "c1", old_version_id: "v3", new_version_id: "v4" };
+
+  it("names the eval whose scoring can go back", () => {
+    expect(revertEvalOffer(evalCause(DIFF))).toEqual({
+      name: "Tone",
+      label: "Tone v4",
+      action: "Revert eval",
+    });
+    // The change names the version it goes back to: the menu says it.
+    expect(revertEvalOffer(evalCause({ ...DIFF, old_version: 3 })).action).toBe(
+      "Revert to v3",
+    );
+  });
+
+  it("offers nothing without the version before, or for another change", () => {
+    expect(
+      revertEvalOffer(evalCause({ ...DIFF, old_version_id: null })),
+    ).toBeNull();
+    expect(revertEvalOffer(evalCause(DIFF, "agent"))).toBeNull();
+    expect(revertEvalOffer(explanation().result)).toBeNull();
+    expect(revertEvalOffer(null)).toBeNull();
+  });
+});
+
+describe("howChecks", () => {
+  it("names each check for the ⓘ, with a pass, a fail or not run", () => {
+    expect(howChecks(explanation().result)).toEqual([
+      {
+        id: "timing",
+        label: "Timing fits",
+        state: "pass",
+        text: "Prompt v2.4 landed just before it moved.",
+      },
+      {
+        id: "same_days",
+        label: "Same-day check",
+        state: "pass",
+        text: "With it 55 vs without 91, same days.",
+      },
+    ]);
+    expect(
+      howChecks({
+        verdict: { kind: "eval_changed" },
+        checks: [
+          {
+            id: "same_days",
+            label: "Re-scored old sessions",
+            state: "not_run",
+          },
+        ],
+      }),
+    ).toEqual([
+      {
+        id: "same_days",
+        label: "Re-scored old sessions",
+        state: "not_run",
+        text: "",
+      },
+    ]);
+  });
+
+  // The design's row for normal ups and downs: whether the number left its
+  // normal range. It used to be dropped with the timing row it stands in.
+  it("lists the normal-range check for normal ups and downs, and no timing row", () => {
+    expect(
+      howChecks({
+        verdict: { kind: "noise" },
+        checks: [
+          {
+            id: "timing",
+            label: "Outside the normal range",
+            state: "fail",
+            text: "It stays within its normal range.",
+          },
+          { id: "same_days", label: "Same days", state: "not_applicable" },
+        ],
+      }),
+    ).toEqual([
+      {
+        id: "timing",
+        // Named by where the number is, as the design's checkLabel does:
+        // "Outside the normal range" beside "It stays within" contradicted
+        // itself.
+        label: "Inside normal range",
+        state: "fail",
+        text: "It stays within its normal range.",
+      },
+    ]);
+    expect(
+      howChecks({
+        verdict: { kind: "noise" },
+        checks: [{ id: "timing", label: "Timing fits", state: "fail" }],
+      }),
+    ).toEqual([]);
+  });
+
+  it("writes the normal-range row's range as the tile does, never below zero for a cost or a count", () => {
+    const noiseOn = (unit, lo, hi, text) =>
+      howChecks({
+        verdict: { kind: "noise" },
+        series: { unit },
+        change: { is_noise: true, normal_band: { lo, hi } },
+        checks: [
+          {
+            id: "timing",
+            label: "Outside the normal range",
+            state: "fail",
+            text,
+          },
+        ],
+      })[0].text;
+    // The server's sentence prints the raw band, its low end below zero.
+    expect(
+      noiseOn(
+        "USD",
+        -20.34,
+        22.69,
+        "It stays within its normal range, -20.34 to 22.69.",
+      ),
+    ).toBe("It stays within its normal range, $0–$22.69.");
+    expect(
+      noiseOn(
+        "spans",
+        -4667.8,
+        5207,
+        "The last point is outside its normal range, -4,668 to 5,207, but no lasting change stands out.",
+      ),
+    ).toBe(
+      "The last point is outside its normal range, 0–5,207, but no lasting change stands out.",
+    );
+    expect(
+      noiseOn("%", 85, 87, "It stays within its normal range, 85 to 87."),
+    ).toBe("It stays within its normal range, 85%–87%.");
+    // As the engine's own number writer prints it: no commas.
+    expect(
+      noiseOn("spans", -4667.8, 5207, "Its normal range, -4668 to 5207."),
+    ).toBe("Its normal range, 0–5,207.");
+  });
+
+  it("checks a new kind of request by new against same requests", () => {
+    const rows = howChecks({
+      verdict: { kind: "mix" },
+      series: { unit: "%" },
+      decompose: { mix: { new_part: -2.5, same_part: -1.9, delta: -4.4 } },
+      checks: [
+        {
+          id: "timing",
+          label: "Timing fits",
+          state: "pass",
+          text: "Cancel subscription started Nov 26.",
+        },
+        {
+          id: "same_days",
+          label: "Same days, side by side",
+          state: "fail",
+          text: "No clear comparison yet.",
+        },
+      ],
+    });
+    expect(rows.map((row) => [row.label, row.state, row.text])).toEqual([
+      ["Timing fits", "pass", "Cancel subscription started Nov 26."],
+      [
+        "New vs same requests",
+        "pass",
+        "New topics −2.5, the same topics −1.9.",
+      ],
+    ]);
+  });
+});
+
+describe("checkedFooter", () => {
+  it("counts the lanes read, the changes in the window and those near the start", () => {
+    // The window runs Nov 18 – Dec 1, but the chart draws its points, Nov
+    // 23 to Nov 26: the four days the chart shows.
+    expect(checkedFooter(explanation())).toMatch(
+      /^\d+ sources? checked · 2 changes in 4 days · 1 near when it started\.$/,
+    );
+    const whole = explanation({
+      result: {
+        series: {
+          unit: "%",
+          points: [
+            { t: "2026-11-18T00:00:00+00:00" },
+            { t: "2026-12-01T23:00:00+00:00" },
+          ],
+        },
+      },
+    });
+    expect(checkedFooter(whole)).toMatch(/· 2 changes in 14 days · /);
+    // With no point drawn, the window's days.
+    const empty = explanation({
+      result: { series: { unit: "%", points: [] } },
+    });
+    expect(checkedFooter(empty)).toMatch(/· 2 changes in 14 days/);
+  });
+
+  it("leaves out the start for normal ups and downs, and says nothing without lanes", () => {
+    const base = explanation();
+    const noise = {
+      ...base,
+      result: {
+        ...base.result,
+        verdict: { kind: "noise", headline: "Not a real change" },
+        change: { ...base.result.change, is_noise: true },
+      },
+    };
+    expect(checkedFooter(noise)).toMatch(/· 2 changes in 4 days\.$/);
+    expect(checkedFooter({ result: {} })).toBe("");
   });
 });
 
@@ -1406,9 +2023,153 @@ describe("the headline", () => {
     ).toBe("Prompt v2.4 · explains 100%");
   });
 
+  it("names a new kind of request that moved every topic's number", () => {
+    const mix = {
+      family: "users",
+      ...verdict("mix", "Cancel subscription · 2.5 of 4.4 points"),
+    };
+    expect(headlineOf(mix)).toEqual({
+      text: "New request: Cancel subscription · explains 57%",
+      points: "2.5 of 4.4 points",
+    });
+  });
+
+  it("draws a split by kind of request per topic, its rest as Other topics", () => {
+    const model = waterfallModel({
+      cause_event_id: "traffic:t9",
+      family: "users",
+      verdict: { kind: "mix" },
+      waterfall: [
+        { kind: "anchor", label: "Before", value: 75.1 },
+        {
+          kind: "step",
+          label: "Cancel subscription",
+          d: -2.5,
+          event_id: "traffic:t9",
+          topic_id: "t9",
+          new: true,
+        },
+        { kind: "step", label: "Refund status", d: -2.1, event_id: null },
+        { kind: "rest", label: "Other topics", d: 0.2, leads: null },
+        { kind: "anchor", label: "After", value: 70.7 },
+      ],
+    });
+    const columns = model.columns.map((column) => [column.label, column.kind]);
+    expect(columns).toEqual([
+      ["Before", "anchor"],
+      ["Cancel subscription", "step"],
+      ["Refund status", "step"],
+      ["Other topics", "rest"],
+      ["After", "anchor"],
+    ]);
+    expect(model.columns[1].cause).toBe(true);
+    expect(model.columns[2].cause).toBe(false);
+  });
+
+  it("words normal ups and downs as the design does, when the run read a range", () => {
+    const band = { normal_band: { lo: 80, hi: 95, method: "before_change" } };
+    const none = { normal_band: { lo: null, hi: null, method: "none" } };
+    const noise = (headline, change) => ({
+      ...verdict("noise", headline),
+      change,
+    });
+    expect(headlineOf(noise("Not a real change", band))).toEqual({
+      text: "Inside the normal range",
+      points: null,
+    });
+    // With no range read, nothing says it is inside one.
+    for (const change of [undefined, none]) {
+      expect(headlineOf(noise("Not a real change", change)).text).toBe(
+        "Not a real change",
+      );
+    }
+    // A last point outside the range keeps the server's words.
+    expect(headlineOf(noise("Not a lasting change", band)).text).toBe(
+      "Not a lasting change",
+    );
+  });
+
+  it("counts the changes that fit by timing when it is not sure yet", () => {
+    const base = explanation().result;
+    // No same-days comparison read any of them, so they fit by timing only.
+    const unsure = (events, bucket = null, comparisons = {}) =>
+      headlineOf(
+        {
+          ...base,
+          events,
+          comparisons,
+          verdict: { kind: "unknown", headline: "Not sure yet" },
+        },
+        bucket,
+      ).text;
+    // The prompt landed ten minutes after the onset's hour began; the model
+    // a day and a half later.
+    expect(unsure(base.events)).toBe("Not sure yet · 1 change fits by timing");
+    const early = { ...base.events[1], id: "m0", at: "2026-11-22T09:00:00Z" };
+    expect(unsure([...base.events, early])).toBe(
+      "Not sure yet · 2 changes fit by timing",
+    );
+    // Over three days before it started does not fit.
+    const old = { ...early, id: "m1", at: "2026-11-21T21:00:00Z" };
+    expect(unsure([old])).toBe("Not sure yet");
+    // A daily run reads the onset's whole day.
+    const sameDay = { ...early, id: "m2", at: "2026-11-24T23:30:00Z" };
+    expect(unsure([sameDay])).toBe("Not sure yet");
+    expect(unsure([sameDay], "day")).toBe(
+      "Not sure yet · 1 change fits by timing",
+    );
+    // A change a same-days comparison read is not one that fits by timing
+    // only.
+    expect(unsure(base.events, null, base.comparisons)).toBe("Not sure yet");
+  });
+
+  it("names changes that landed together with the change they made together", () => {
+    const cost = costOverlapExplanation({
+      result: {
+        waterfall: [
+          { kind: "anchor", label: "Before", value: 0.05 },
+          {
+            kind: "joint",
+            label: "Prompt coder-v16 + Long-run routing",
+            d: 0.011,
+          },
+          { kind: "rest", label: "Not explained", d: 0 },
+          { kind: "anchor", label: "After", value: 0.061 },
+        ],
+      },
+    }).result;
+    expect(headlineOf(cost)).toEqual({
+      text: "Prompt coder-v16 + Long-run routing · +22% together",
+      points: null,
+    });
+    // A rate moves in points.
+    const rate = {
+      ...explanation().result,
+      verdict: { kind: "overlap", headline: "Can't separate yet: 2 changes" },
+      waterfall: [{ kind: "joint", label: "Prompt v2.4 + gpt-5", d: -31 }],
+    };
+    expect(headlineOf(rate).text).toBe(
+      "Prompt v2.4 + gpt-5 · −31 points together",
+    );
+  });
+
+  it("starts a cause in the kinds of requests with New request", () => {
+    expect(
+      headlineOf({
+        family: "users",
+        verdict: {
+          kind: "cause",
+          headline: "Cancel subscription · 2.5 of 4.4 points",
+        },
+      }),
+    ).toEqual({
+      text: "New request: Cancel subscription · explains 57%",
+      points: "2.5 of 4.4 points",
+    });
+  });
+
   it("keeps every other headline as the server wrote it", () => {
     for (const [kind, text] of [
-      ["noise", "Not a real change"],
       ["overlap", "Can't separate yet: 2 changes landed together"],
       ["unknown", "Not sure yet"],
       // Nothing to divide by.
@@ -1444,6 +2205,33 @@ describe("the headline", () => {
     const base = explanation().result;
     const bare = { ...base, verdict: { kind: "cause", headline: " " } };
     expect(verdictCause(bare)).toEqual({ role: "Cause", name: "Prompt v2.4" });
+  });
+
+  it("names a new kind of request as the headline does, for a card", () => {
+    const mix = {
+      family: "users",
+      verdict: {
+        kind: "cause",
+        headline: "Cancel subscription · 2.5 of 4.4 points",
+      },
+    };
+    expect(verdictCause(mix)).toEqual({
+      role: "Cause",
+      name: "New request: Cancel subscription",
+    });
+    // A headline that already says so is not said twice.
+    const said = {
+      ...mix,
+      verdict: {
+        kind: "cause",
+        headline: "New request: Cancel subscription · 2.5 of 4.4 points",
+      },
+    };
+    expect(verdictCause(said).name).toBe("New request: Cancel subscription");
+    // A new kind of request that carried most of the number is its cause.
+    const most = { ...mix, verdict: { ...mix.verdict, kind: "mix" } };
+    expect(verdictCause(most).role).toBe("Cause");
+    expect(verdictCause(most).name).toBe("New request: Cancel subscription");
   });
 
   it("names no cause for any other verdict, or with no name", () => {
@@ -1575,8 +2363,123 @@ describe("oddsTiles", () => {
     ]);
   });
 
+  it("names the method behind each tile", () => {
+    const [pair, range] = oddsTiles(explanation().result);
+    expect(pair.tooltip).toMatch(/^Pair test: /);
+    expect(range.tooltip).toMatch(/^From both groups' 95% ranges/);
+    const [wobble, normal] = oddsTiles({
+      series: { unit: "ms" },
+      change: { normal_band: { method: "same_weekday_4w" } },
+      odds: { p: 0.4, bucket: "1 in 2", lo: 900, hi: 1300, inside: true },
+    });
+    expect(wobble.tooltip).toMatch(/^Day-to-day wobble: how far the last/);
+    expect(normal.tooltip).toBe(
+      "Day-to-day wobble: the same weekday and hour over the 4 weeks before, ± 2 standard deviations.",
+    );
+    // Changes that landed together: only the step's own p.
+    const [step] = oddsTiles({
+      verdict: { kind: "overlap" },
+      odds: { p: 0.0004, bucket: "1 in 1,000" },
+    });
+    expect(step.tooltip).toMatch(/^Step test: /);
+    // A pair whose ranges were dropped is still the pair test.
+    const [bare] = oddsTiles({
+      verdict: { kind: "cause" },
+      odds: { p: 0.001, bucket: "1 in 1,000" },
+    });
+    expect(bare.tooltip).toMatch(/^Pair test: /);
+  });
+
   it.each([null, undefined, "1 in 20", {}])("shows nothing for %j", (odds) => {
     expect(oddsTiles({ odds })).toEqual([]);
+  });
+
+  it("never reads a normal range below zero, or a rate above 100", () => {
+    const tile = (unit, lo, hi) =>
+      oddsTiles({
+        series: { unit },
+        odds: { p: 0.44, bucket: "1 in 2", lo, hi, inside: true },
+      })[1].value;
+    // Saved before the server held the range to the unit.
+    expect(tile("USD", -20.34, 22.69)).toBe("$0–$22.69");
+    expect(tile("spans", -4667.8, 5207)).toBe("0–5,207");
+    expect(tile("%", -3, 104)).toBe("0%–100%");
+    // A unit that can go below zero keeps its range, written with "to" so
+    // the minus never reads as part of a dash.
+    expect(tile("", -3, 4)).toBe("−3 to 4");
+    expect(tile("", 1, 4)).toBe("1–4");
+  });
+});
+
+describe("Previous 7 days on a window that ends mid-day", () => {
+  // Topics' windows end at the hour they were read, 11:00 here.
+  const body = {
+    project_id: "p1",
+    metric: { type: "system_metric", id: "error_rate" },
+    start: "2026-12-03T11:00:00.000Z",
+    end: "2026-12-17T11:00:00.000Z",
+    bucket: "day",
+  };
+
+  it("asks seven whole days against the seven before, no day on both", () => {
+    expect(previousDaysRequest(body)).toEqual({
+      ...body,
+      start: "2026-12-03T00:00:00.000Z",
+      end: "2026-12-17T00:00:00.000Z",
+      split_at: "2026-12-10T00:00:00.000Z",
+    });
+    const asked = { request: { metric: body.metric, window: body } };
+    expect(previousDaysWindows(asked)).toEqual({
+      before: "Dec 3–9",
+      after: "Dec 10–16",
+    });
+  });
+
+  it("names only the days the series has points on", () => {
+    // The series starts Dec 5 and ends Dec 15: the 7 + 7 days are read
+    // where it has points, as the numbers are.
+    const points = ["05", "08", "09", "10", "15"].map((day, i) => ({
+      t: `2026-12-${day}T00:00:00+00:00`,
+      value: i < 3 ? 90 : 60,
+      n: 100,
+    }));
+    const asked = {
+      request: { metric: body.metric, window: body },
+      result: { series: { unit: "%", points } },
+    };
+    expect(previousDaysWindows(asked)).toEqual({
+      before: "Dec 5–9",
+      after: "Dec 10–15",
+    });
+  });
+
+  it("keeps the window's end as sent when it is already whole", () => {
+    const whole = { ...body, end: "2026-12-17T00:00:00+00:00" };
+    expect(previousDaysRequest(whole).end).toBe("2026-12-17T00:00:00+00:00");
+  });
+
+  it("names the title's change chip in points for a rate", () => {
+    expect(deltaChip(-31, "%")).toBe("↓31");
+    expect(deltaChip(1.2, "%")).toBe("↑1.2");
+    expect(deltaChip(880, "ms")).toBe("↑880 ms");
+  });
+});
+
+describe("heldRange", () => {
+  it("holds a range to what its unit can read", () => {
+    expect(heldRange(-2, 5, "ms")).toEqual({ lo: 0, hi: 5 });
+    expect(heldRange(90, 101, "%")).toEqual({ lo: 90, hi: 100 });
+    expect(heldRange(-2, 5, "")).toEqual({ lo: -2, hi: 5 });
+    expect(heldRange(null, 5, "%")).toEqual({ lo: null, hi: 5 });
+  });
+
+  it("writes a negative value with a true minus sign in every unit", () => {
+    expect(formatValue(-4667.8, "spans")).toBe("−4,668");
+    expect(formatValue(-20.34, "USD")).toBe("−$20.34");
+    expect(formatValue(-5, "%")).toBe("−5%");
+    expect(formatValue(-120, "ms")).toBe("−120 ms");
+    // A value that rounds to zero takes no sign.
+    expect(formatValue(-0.01, "%")).toBe("0%");
   });
 });
 
@@ -1629,6 +2532,19 @@ describe("forkChartModel", () => {
     expect(model.rollout).toEqual({ from: hour(0), to: hour(2), share: 0.86 });
   });
 
+  it("labels where the rollout settled, not its busiest hour", () => {
+    // A day of hours around 87% with one hour at 91%: the readout's share
+    // that day is 87%, and so is the label (it read "91% rolled out").
+    const day = Array.from({ length: 24 }, (_, i) => (i === 5 ? 0.91 : 0.868));
+    const until = hour(80);
+    const ramp = [0.2, 0.5, ...day].map((share, i) => ({
+      t: new Date(hour(i)).toISOString(),
+      share,
+    }));
+    expect(rolloutOf(ramp, until).share).toBeCloseTo(0.8697, 3);
+    expect(rolloutText(rolloutOf(ramp, until).share)).toBe("87% rolled out");
+  });
+
   it("gives a change at its peak in its first hour that hour's width", () => {
     const model = forkChartModel(withRamp([0.9, 0.9, 0]));
     expect(model.rollout).toEqual({ from: hour(0), to: hour(1), share: 0.9 });
@@ -1659,14 +2575,17 @@ describe("forkChartModel", () => {
     // 06:00 inside that last day, within the compared days.
     const result = withRamp([0.2, ...Array(31).fill(0.5), 0.95]);
     expect(hour(32)).toBe(Date.parse("2026-11-26T06:00:00+00:00"));
+    // The band runs to the 95% hour, but the label says where the rollout
+    // settled, Nov 25's 50% (its last full day), as the readout's day-by-day
+    // share reads it: one busy hour is not the share the change reached.
     expect(rolloutFor(result, PROMPT_EVENT)).toEqual({
       from: hour(0),
       to: hour(32),
-      share: 0.95,
+      share: 0.5,
     });
     expect(
       waterfallModel({ ...result, waterfall: PROMPT_WATERFALL }).columns[1],
-    ).toMatchObject({ label: "Prompt v2.4", rollout: 0.95 });
+    ).toMatchObject({ label: "Prompt v2.4", rollout: 0.5 });
     // The chart ends at Nov 26 00:00, six hours before the 95% hour: its
     // band is labelled with the 50% the change had reached by then.
     expect(forkChartModel(result).rollout).toEqual({
@@ -1745,10 +2664,10 @@ describe("forkChartModel", () => {
     const model = forkChartModel(explanation().result);
     expect(model.series.map((s) => s.name)).toEqual([
       "This change range",
-      "Other versions range",
+      "Earlier versions range",
       "Overall",
       "This change",
-      "Other versions",
+      "Earlier versions",
     ]);
     expect(model.forkLines[0].name).toBe("Prompt v2.4");
   });
@@ -1802,7 +2721,7 @@ describe("forkChartModel", () => {
     const model = forkChartModel(explanation().result);
     expect(model.forkLines.map((l) => l.name)).toEqual([
       "Prompt v2.4",
-      "Other versions",
+      "Earlier versions",
     ]);
   });
 
@@ -1814,5 +2733,330 @@ describe("forkChartModel", () => {
       waterfall: [{ kind: "step", event_id: PROMPT_EVENT, d: -20 }],
     });
     expect(model.forkLines.map((l) => l.value)).toEqual([55, 91]);
+  });
+});
+
+describe("laneLabelFor", () => {
+  it("names a voice project's model lane for its speech models too", () => {
+    expect(laneLabelFor("model", true)).toBe("Models & speech");
+    expect(laneLabelFor("model")).toBe("Model & provider");
+    expect(laneLabelFor("prompt", true)).toBe("Prompts");
+    expect(laneLabelFor("nope")).toBe("");
+  });
+});
+
+describe("verdictSentence", () => {
+  const noise = (unit, lo, hi, sentence) =>
+    explanation({
+      result: {
+        series: { unit, points: [] },
+        verdict: { kind: "noise", headline: "Not a real change", sentence },
+        change: {
+          onset: null,
+          segments: [],
+          normal_band: { lo, hi, method: "same_weekday_4w" },
+          is_noise: true,
+        },
+      },
+    });
+
+  it("ends a saved noise sentence on the range the unit can read", () => {
+    const cost = noise(
+      "USD",
+      -20.34,
+      22.69,
+      "Cost on Dec 1 is inside its normal range for a Sunday, -$20.34 to $22.69.",
+    );
+    expect(verdictSentence(cost)).toBe(
+      "Cost on Dec 1 is inside its normal range for a Sunday, $0–$22.69.",
+    );
+    const count = noise(
+      "count",
+      -4668,
+      5207,
+      "Span count on Dec 1 is inside its normal range, -4,668 to 5,207.",
+    );
+    expect(verdictSentence(count)).toBe(
+      "Span count on Dec 1 is inside its normal range, 0–5,207.",
+    );
+  });
+
+  it("shows an Ask answer read over too few rows as the server says it", () => {
+    // The run kept its points and their band, but read too few rows to call
+    // the share inside it.
+    const few = {
+      verdict: {
+        kind: "noise",
+        headline: "Too few readings yet",
+        sentence: "Only 9 answered rows fall in this window.",
+      },
+      change: {
+        onset: null,
+        segments: [],
+        normal_band: { lo: 76, hi: 100, method: "before_change" },
+        is_noise: true,
+      },
+      odds: null,
+    };
+    expect(headlineOf(few).text).toBe("Too few readings yet");
+    expect(oddsTiles(few)).toEqual([]);
+  });
+
+  it("keeps a range the unit can already read as the server wrote it", () => {
+    const rate = noise(
+      "%",
+      3.1,
+      4.2,
+      "Error rate on Dec 1 is inside its normal range, 3.1% to 4.2%.",
+    );
+    expect(verdictSentence(rate)).toBe(
+      "Error rate on Dec 1 is inside its normal range, 3.1% to 4.2%.",
+    );
+  });
+});
+
+describe("A group comparison", () => {
+  // Spanish sessions against English ones, same days. The engine keeps the
+  // request as `compare: { mode: "groups" }` with the split's key and its
+  // two values (it replaced the earlier sketch of a group against "the
+  // rest" by prompt or model, which no request ever held).
+  const SPLIT = { key: "attr:language", a: "Spanish", b: "English" };
+  const grouped = (split = SPLIT, metric = null) => {
+    const base = explanation();
+    return {
+      ...base,
+      request: {
+        ...base.request,
+        ...(metric ? { metric } : {}),
+        compare: { mode: "groups" },
+        split,
+      },
+    };
+  };
+
+  it("names its two groups and the attribute they differ by", () => {
+    expect(compareGroups(grouped())).toEqual({
+      a: "Spanish",
+      b: "English",
+      key: "attr:language",
+    });
+    expect(compareGroups(explanation())).toBeNull();
+    expect(compareGroups(grouped({ key: "attr:language", a: "x" }))).toBeNull();
+    // A release comparison is not a group comparison.
+    const released = grouped();
+    released.request.compare = { mode: "before_marker" };
+    expect(compareGroups(released)).toBeNull();
+  });
+
+  it("asks about the gap, and writes the two levels with vs", () => {
+    expect(questionOf(grouped())).toBe(
+      "Why is Task completion lower on Spanish than on English?",
+    );
+    expect(shortQuestionOf(grouped())).toBe(
+      "Why is Task completion lower on Spanish?",
+    );
+    // The group held against first, as the design's tooltip writes it.
+    expect(deltaTip(grouped())).toBe(
+      "92% vs 61% · English, Nov 18 – Dec 1 vs Spanish, Nov 18 – Dec 1",
+    );
+    const topic = { type: "topic_measure", id: "resolution_rate" };
+    expect(groupSides(grouped(SPLIT, topic))).toEqual({
+      before: "English sessions, Nov 18 – Dec 1",
+      after: "Spanish sessions, Nov 18 – Dec 1",
+    });
+    expect(groupSides(explanation())).toBeNull();
+  });
+
+  it("asks whether the groups differ when no real gap was found", () => {
+    const base = grouped();
+    const flat = {
+      ...base,
+      result: {
+        ...base.result,
+        change: { onset: null, segments: [], is_noise: true },
+      },
+    };
+    expect(questionOf(flat)).toBe(
+      "Is Task completion different on Spanish and English?",
+    );
+    // The page's heading names both groups too: one alone does not say
+    // what it was held against.
+    expect(shortQuestionOf(flat)).toBe(
+      "Is Task completion different on Spanish and English?",
+    );
+  });
+
+  it("names the cause after what the headline rules out", () => {
+    const result = {
+      family: "agent",
+      verdict: {
+        kind: "cause",
+        headline: "Not the prompt. Spanish on Model m-new · 32 of 35 points",
+      },
+    };
+    expect(verdictCause(result)).toEqual({
+      role: "Cause",
+      name: "Spanish on Model m-new",
+    });
+  });
+
+  it("reads both groups over the same days, with no day it started", () => {
+    expect(changeDayWindows(grouped())).toEqual({
+      before: "Nov 18 – Dec 1",
+      after: "Nov 18 – Dec 1",
+      from: "",
+    });
+  });
+
+  it("names the waterfall's ends by the groups", () => {
+    const model = waterfallModel({
+      cause_event_id: null,
+      verdict: { kind: "cause" },
+      series: { unit: "%" },
+      waterfall: [
+        { kind: "anchor", label: "English", value: 90, group: "b" },
+        { kind: "step", label: "Model m-new", d: -32, event_id: null },
+        { kind: "rest", label: "Not explained", d: -3, leads: null },
+        { kind: "anchor", label: "Spanish", value: 55, group: "a" },
+      ],
+    });
+    const labels = model.columns.map((column) => column.label);
+    expect(labels).toEqual([
+      "English",
+      "Model m-new",
+      "Not explained",
+      "Spanish",
+    ]);
+  });
+
+  it("asks a question again as two groups, without a release or a day", () => {
+    const body = {
+      project_id: "p1",
+      metric: { type: "system_metric", id: "error_rate" },
+      start: "2026-11-18T00:00:00Z",
+      end: "2026-12-02T00:00:00Z",
+      bucket: "day",
+      compare: "before_marker",
+      marker_id: "m1",
+      split_at: "2026-11-25T00:00:00Z",
+      scope: {
+        filters: [
+          { key: "attr:language", op: "eq", value: "German" },
+          { key: "service_name", op: "eq", value: "api" },
+        ],
+      },
+    };
+    expect(groupsRequest(body, { ...SPLIT, a: " Spanish " })).toEqual({
+      project_id: "p1",
+      metric: { type: "system_metric", id: "error_rate" },
+      start: "2026-11-18T00:00:00Z",
+      end: "2026-12-02T00:00:00Z",
+      bucket: "day",
+      compare: "groups",
+      split: SPLIT,
+      scope: { filters: [{ key: "service_name", op: "eq", value: "api" }] },
+    });
+    expect(groupsRequest(body, { ...SPLIT, b: "spanish" })).toBeNull();
+    expect(groupsRequest(body, { ...SPLIT, key: "" })).toBeNull();
+    expect(groupsRequest(null, SPLIT)).toBeNull();
+  });
+});
+
+describe("A number over every topic that moved with who asked", () => {
+  // The design's story C: 75.1% → 70.7%; new topics −2.5 points, the
+  // topics already asked −1.9; had last week's requests come in, 73.2%.
+  const MIX = {
+    before: 75.1,
+    after: 70.7,
+    delta: -4.4,
+    new_part: -2.5,
+    same_part: -1.9,
+    counterfactual: 73.2,
+    shares: [
+      {
+        topic_id: "refund",
+        name: "Refund status",
+        before: 31,
+        after: 28,
+        new: false,
+      },
+      {
+        topic_id: "cancel",
+        name: "Cancel subscription",
+        before: 0,
+        after: 6,
+        new: true,
+      },
+      { topic_id: "odd", name: "", before: 1, after: 1 },
+    ],
+  };
+  const mixed = (mix = MIX, kind = "mix") => ({
+    verdict: { kind },
+    cause_event_id: "traffic:cancel",
+    decompose: { mix },
+  });
+
+  it("splits the move into new and same requests, with the what-if", () => {
+    expect(mixModel(mixed(), true)).toEqual({
+      parts: [
+        {
+          key: "new",
+          label: "Different requests came in",
+          short: "New requests",
+          value: -2.5,
+        },
+        {
+          key: "same",
+          label: "Same requests handled worse",
+          short: "Same requests",
+          value: -1.9,
+          worse: true,
+        },
+      ],
+      counterfactual: 73.2,
+    });
+  });
+
+  it("says the same requests were handled better when they went the other way", () => {
+    const model = mixModel(
+      mixed({ ...MIX, same_part: 0.4, delta: -2.1 }),
+      true,
+    );
+    expect(model.parts[1].label).toBe("Same requests handled better");
+    expect(model.parts[1].worse).toBe(false);
+    // With no tone given, a fall is worse.
+    expect(mixModel(mixed()).parts[1].label).toBe(
+      "Same requests handled worse",
+    );
+  });
+
+  it("draws nothing on any other verdict or without both parts", () => {
+    expect(mixModel(mixed(MIX, "cause"), true)).toBeNull();
+    expect(mixModel(mixed({ ...MIX, same_part: null }), true)).toBeNull();
+    expect(mixModel({ verdict: { kind: "mix" } }, true)).toBeNull();
+    expect(
+      mixModel(mixed({ ...MIX, counterfactual: null }), true).counterfactual,
+    ).toBeNull();
+  });
+
+  it("lists which requests came in, in the cause's row only", () => {
+    expect(mixShares(mixed(), "traffic:cancel")).toEqual([
+      {
+        key: "refund",
+        name: "Refund status",
+        before: 31,
+        after: 28,
+        isNew: false,
+      },
+      {
+        key: "cancel",
+        name: "Cancel subscription",
+        before: 0,
+        after: 6,
+        isNew: true,
+      },
+    ]);
+    expect(mixShares(mixed(), "prompt:v24")).toEqual([]);
+    expect(mixShares(mixed(MIX, "cause"), "traffic:cancel")).toEqual([]);
   });
 });

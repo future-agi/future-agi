@@ -693,6 +693,8 @@ func TestProductionWiringPerUserGmailPollTargetToInternalDelivery(t *testing.T) 
 	if err != nil {
 		t.Fatalf("NewHTTPPollControlPlane failed: %v", err)
 	}
+	// The background poller may have sent one before its cancel.
+	pollTargetsBefore := pollTargetsCalls.Load()
 	targets, err := pollCP.PollTargets(testCtx)
 	if err != nil || len(targets) != 1 {
 		t.Fatalf("PollTargets = (%d, %v), want 1 target", len(targets), err)
@@ -763,8 +765,8 @@ func TestProductionWiringPerUserGmailPollTargetToInternalDelivery(t *testing.T) 
 	if code != http.StatusOK || !strings.Contains(body, `"delivered"`) || !strings.Contains(body, `"trig-prod-wiring-7701"`) {
 		t.Fatalf("GET deliveries = %d %s, want 200 with delivered receipt & runId", code, body)
 	}
-	if pollTargetsCalls.Load() != 1 || tokenCalls.Load() < 2 {
-		t.Fatalf("unexpected internal control plane calls: pollTargets=%d token=%d", pollTargetsCalls.Load(), tokenCalls.Load())
+	if polled := pollTargetsCalls.Load() - pollTargetsBefore; polled != 1 || tokenCalls.Load() < 2 {
+		t.Fatalf("unexpected internal control plane calls: pollTargets=%d token=%d", polled, tokenCalls.Load())
 	}
 }
 

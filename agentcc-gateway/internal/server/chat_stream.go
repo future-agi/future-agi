@@ -23,7 +23,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 
 	opened, err := h.openRoutedChatStream(ctx, rc, provider, orgCfg)
 	if err != nil {
-		h.recordAccountPoolOutcome(rc, err)
+		h.recordAccountPoolOutcome(ctx, rc, err)
 		h.failChat(w, rc, h.attemptLimitError(w, rc, err))
 		return
 	}
@@ -152,9 +152,14 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// caller that stopped the stream.
 	var upstreamErr error
 	defer func() {
-		if !callerStoppedStream(ctx, clientWriteFailed) {
-			opened.lease.Complete(ctx, upstreamErr)
-			h.recordProviderOutcome(ctx, servingProvider, opened.firstChunkLatency, upstreamErr)
+		if !callerStoppedStream(ctx, clientWriteFailed) && !isServerShutdown(ctx) {
+			// The request's deadline-ms bounds the upstream call's context, not ctx.
+			callCtx := ctx
+			if errors.Is(models.EndCause(opened.ctx), models.ErrRequestTimeLimit) {
+				callCtx = opened.ctx
+			}
+			opened.lease.Complete(callCtx, upstreamErr)
+			h.recordProviderOutcome(callCtx, servingProvider, opened.firstChunkLatency, upstreamErr)
 		} else {
 			opened.lease.Abandon()
 		}
@@ -186,24 +191,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		if callerStoppedStream(ctx, clientWriteFailed) {
 			rc.SetMetadata("stream_outcome", "cancelled")
 		}
-		if !upstreamEnded && !callerStoppedStream(ctx, clientWriteFailed) && effectiveUsage.NeedsTokenEstimate() {
-			markDispatchedWithoutUsage(rc, streamAttemptID)
-		}
-		metered := effectiveUsage // nil is OK — means provider didn't send usage
-		if metered.NeedsTokenEstimate() {
-			metered = billing.CompleteUsage(metered, relayedStreamUsage(rc, effectiveUsage, &streamed, h.keyBudgeted(rc)))
-		}
-		if metered != nil && metered.TotalTokens == 0 {
-			// Split reports may measure both dimensions without sending a
-			// total. Match Messages: settle and return their sum, without
-			// mutating the provider's shared usage object.
-			usage := *metered
-			usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
-			metered = &usage
-		}
-		if metered != nil && metered.Estimated {
-			rc.Metadata["usage_estimated"] = "true"
-		}
+		metered := h.meteredStreamUsage(ctx, rc, streamAttemptID, effectiveUsage, &streamed, upstreamEnded, clientWriteFailed)
 		rc.Response = &models.ChatCompletionResponse{
 			ID:               streamID,
 			Object:           "chat.completion",
@@ -215,7 +203,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		capture.applyTo(rc.Response)
 		heldErr = refuseUnreadHeldChat(rc, held, capture)
 		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
-		h.recordAccountPoolOutcome(rc, upstreamErr)
+		h.recordAccountPoolOutcome(ctx, rc, upstreamErr)
 		h.recordGenerationFor(rc)
 		if detach {
 			return nil, billedUsage(rc, metered)
@@ -314,9 +302,10 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				streamed.provider = provider
 			}
 		}
+		detach := ctx.Err() != nil
 		if held != nil {
 			blockErr := checkHeldTail()
-			_, usage := finalizeStream(false)
+			_, usage := finalizeStream(detach)
 			if refusal := heldRefusal(blockErr); refusal != nil {
 				refuseHeld(refusal)
 				return
@@ -328,10 +317,10 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		}
 		if !hold.pending() {
 			sseWriter.WriteError(event)
-			finalizeStream(false)
+			finalizeStream(detach)
 			return
 		}
-		_, usage := finalizeStream(false)
+		_, usage := finalizeStream(detach)
 		writeHeld(usage)
 		sseWriter.WriteError(event)
 	}
@@ -357,6 +346,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	}
 
 	var terminalErr *models.APIError
+	var pendingDisclaimer string
 	for {
 		// After observing a terminal error, consume queued chunks before
 		// settlement. Their identity and usage precede that error upstream.
@@ -404,6 +394,8 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				if res := streamChecker.ProcessChunk(checkerCtx, chunk); res.Blocked {
 					stopStream(markStreamBlocked(rc, res.Message))
 					return
+				} else if res.Disclaimer != "" && pendingDisclaimer == "" {
+					pendingDisclaimer = res.Disclaimer
 				}
 			}
 
@@ -482,8 +474,11 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 							blockErr = nil
 						}
 						answered = true
-					} else if res.Disclaimer != "" {
-						disclaimer := res.Disclaimer
+					} else if disclaimer := res.Disclaimer; disclaimer != "" || pendingDisclaimer != "" {
+						if disclaimer == "" {
+							disclaimer = pendingDisclaimer
+						}
+						pendingDisclaimer = ""
 						disclaimerChunk := models.StreamChunk{
 							Choices: []models.StreamChoice{
 								{Delta: models.Delta{Content: &disclaimer}},
@@ -570,6 +565,8 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				if res := streamChecker.ProcessChunk(checkerCtx, chunk); res.Blocked {
 					stopStream(markStreamBlocked(rc, res.Message))
 					return
+				} else if res.Disclaimer != "" && pendingDisclaimer == "" {
+					pendingDisclaimer = res.Disclaimer
 				}
 			}
 
@@ -641,6 +638,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			// the 504; a client that left gets none, nobody is reading.
 			cutErr := streamDeadlineError(ctx, upstreamStreamCtx, rc)
 			if cutErr != nil {
+				streamFailure = cutErr
 				rc.AddError(cutErr)
 			}
 			// Run post-plugins synchronously with detached context to avoid
@@ -765,12 +763,39 @@ func (o *streamedOutput) observe(chunk models.StreamChunk) {
 		if c.Delta.ReasoningContent != nil {
 			o.chars += len(*c.Delta.ReasoningContent)
 		}
-		for _, tc := range c.Delta.ToolCalls {
-			if tc.Function != nil {
-				o.chars += len(tc.Function.Name) + len(tc.Function.Arguments)
-			}
-		}
+		o.chars += c.Delta.CallBytes()
 	}
+}
+
+// meteredStreamUsage is the usage a stream of chat chunks (chat,
+// completions) is billed on, once it has ended: the reported one, completed
+// with the estimate of what was received (relayedStreamUsage) where the
+// upstream measured nothing. nil means that neither is known. A stream cut
+// before the upstream reported its usage, for a reason that is not its
+// caller's stop, is marked for its hold (markDispatchedWithoutUsage).
+func (h *Handlers) meteredStreamUsage(ctx context.Context, rc *models.RequestContext, attemptID string, reported *models.Usage, o *streamedOutput, upstreamEnded, clientWriteFailed bool) *models.Usage {
+	if !upstreamEnded && !callerStoppedStream(ctx, clientWriteFailed) && !isServerShutdown(ctx) && reported.NeedsTokenEstimate() {
+		markDispatchedWithoutUsage(rc, attemptID)
+	}
+	metered := reported
+	if metered.NeedsTokenEstimate() {
+		metered = billing.CompleteUsage(metered, relayedStreamUsage(rc, reported, o, h.keyBudgeted(rc)))
+	}
+	if metered == nil {
+		return nil
+	}
+	if metered.TotalTokens == 0 {
+		// Split reports may measure both dimensions without sending a
+		// total. Match Messages: settle and return their sum, without
+		// mutating the provider's shared usage object.
+		usage := *metered
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+		metered = &usage
+	}
+	if metered.Estimated {
+		rc.Metadata["usage_estimated"] = "true"
+	}
+	return metered
 }
 
 // estimatedStreamUsage bills a managed stream that ended before the
@@ -842,6 +867,9 @@ func estimatedManagedStreamUsage(rc *models.RequestContext, o *streamedOutput) *
 // cancels the upstream, so the provider's bill is close to what was sent
 // back. It is never settled at its hold.
 func callerStoppedStream(ctx context.Context, clientWriteFailed bool) bool {
+	if isServerShutdown(ctx) {
+		return false
+	}
 	switch err := ctx.Err(); {
 	case errors.Is(err, context.Canceled):
 		return true

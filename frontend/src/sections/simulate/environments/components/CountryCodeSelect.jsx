@@ -43,7 +43,7 @@ export default function CountryCodeSelect({ value, onChange }) {
             ...params.InputProps,
             startAdornment: (
               <InputAdornment position="start" sx={{ ml: 0.5, mr: 0 }}>
-                <Box component="span" sx={{ fontSize: 16, lineHeight: 1 }}>
+                <Box component="span" sx={{ fontSize: 14, lineHeight: 1 }}>
                   {selected?.flag}
                 </Box>
               </InputAdornment>
@@ -73,7 +73,7 @@ export default function CountryCodeSelect({ value, onChange }) {
             >
               <Box
                 component="span"
-                sx={{ fontSize: 16, lineHeight: 1, flexShrink: 0 }}
+                sx={{ fontSize: 14, lineHeight: 1, flexShrink: 0 }}
               >
                 {c.flag}
               </Box>

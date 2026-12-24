@@ -33,13 +33,9 @@ STOPPED, SKIPPED = "case-stopped", "case-skipped"
 
 
 @pytest.fixture
-def running_run(user, workspace, settings, monkeypatch):
+def running_run(user, workspace, settings):
     """A Run of two cases under way: its attempt is live and the first case's call has started."""
-    from tfc.settings import settings as app_settings
-
     settings.HARNESS_PUBLIC_BASE_URL = BASE_URL
-    # Stop goes through Temporal, as deployed; the view reads the settings module directly.
-    monkeypatch.setattr(app_settings, "TEMPORAL_TEST_EXECUTION_ENABLED", True)
     environment, _ = create_hosted_job(
         user.organization,
         _v1_payload(scenario_count=2),
@@ -271,8 +267,8 @@ def test_the_cancel_seal_waits_on_a_call_in_flight_until_its_receipt_lands(
 def test_stop_with_no_gateway_workflow_and_no_sandbox_provider_still_cancels_the_run(
     auth_client, running_run, settings, monkeypatch
 ):
-    """Stop falls back to cancelling in the platform when the gateway workflow is gone; with no sandbox provider
-    configured, an attempt that never made a sandbox still closes, and its call reads Cancelled."""
+    """With live view disabled, stop falls back to inline cancellation when the gateway workflow is gone;
+    with no sandbox provider configured, an attempt that never made a sandbox still closes, and its call reads Cancelled."""
     from simulate.services import hosted_harness_gateway as gateway_module
     from simulate.services.hosted_sandbox import SandboxProviderConfigurationError
 
@@ -280,19 +276,120 @@ def test_stop_with_no_gateway_workflow_and_no_sandbox_provider_still_cancels_the
         raise SandboxProviderConfigurationError("no sandbox provider")
 
     monkeypatch.setattr(gateway_module, "get_sandbox_provider", unconfigured)
+    settings.SIMULATE_LIVE_VIEW_ENABLED = False
     settings.HARNESS_CANCEL_SEAL_SECONDS = 0
     run, _attempt = running_run
     stopped = _call(run, STOPPED)
 
-    with patch(
-        "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
-        side_effect=RuntimeError("workflow not found"),
+    with (
+        patch(
+            "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
+            side_effect=RuntimeError("workflow not found"),
+        ),
+        patch(
+            "simulate.tasks.hosted_harness_cancel.schedule_deferred_harness_cancel",
+            return_value=True,
+        ) as defer_cancel,
     ):
         response = auth_client.post(
             f"/simulate/test-executions/{run.test_execution_id}/cancel/"
         )
 
     assert response.status_code == 200, response.content
+    defer_cancel.assert_not_called()
+    run.refresh_from_db()
+    stopped.refresh_from_db()
+    assert run.state == HostedHarnessJob.State.CANCELED
+    assert stopped.status == CallExecution.CallStatus.CANCELLED
+
+
+@pytest.mark.django_db
+def test_stop_with_no_gateway_workflow_defers_cancel_when_live_view_enabled(
+    auth_client, running_run, settings, monkeypatch
+):
+    """With live view enabled, stop schedules deferred cleanup when the gateway workflow signal fails,
+    leaving the run CLEANING_UP until the deferred task finishes cancellation."""
+    from simulate.services import hosted_harness_gateway as gateway_module
+    from simulate.services.hosted_sandbox import SandboxProviderConfigurationError
+
+    def unconfigured():
+        raise SandboxProviderConfigurationError("no sandbox provider")
+
+    monkeypatch.setattr(gateway_module, "get_sandbox_provider", unconfigured)
+    settings.SIMULATE_LIVE_VIEW_ENABLED = True
+    settings.HARNESS_CANCEL_SEAL_SECONDS = 0
+    run, _attempt = running_run
+    stopped = _call(run, STOPPED)
+
+    from simulate.tasks.hosted_harness_cancel import deferred_cancel_hosted_harness_job
+
+    with (
+        patch(
+            "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
+            side_effect=RuntimeError("workflow not found"),
+        ),
+        patch(
+            "simulate.tasks.hosted_harness_cancel.schedule_deferred_harness_cancel",
+            return_value=True,
+        ) as defer_cancel,
+    ):
+        response = auth_client.post(
+            f"/simulate/test-executions/{run.test_execution_id}/cancel/"
+        )
+
+    assert response.status_code == 200, response.content
+    defer_cancel.assert_called_once_with(str(run.id), reason="user_canceled")
+    run.refresh_from_db()
+    assert run.state == HostedHarnessJob.State.CLEANING_UP
+
+    with patch(
+        "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
+        side_effect=RuntimeError("workflow not found"),
+    ):
+        deferred_cancel_hosted_harness_job._original_func(str(run.id), "user_canceled")
+
+    run.refresh_from_db()
+    stopped.refresh_from_db()
+    assert run.state == HostedHarnessJob.State.CANCELED
+    assert stopped.status == CallExecution.CallStatus.CANCELLED
+
+
+@pytest.mark.django_db
+def test_harness_job_cancel_with_no_gateway_workflow_falls_back_inline_when_live_view_disabled(
+    auth_client, running_run, settings, monkeypatch
+):
+    """With live view disabled, POST /simulate/api/harness-jobs/{id}/cancel/ falls back to
+    inline cancellation when the gateway workflow signal fails and does not schedule deferred cleanup."""
+    from simulate.services import hosted_harness_gateway as gateway_module
+    from simulate.services.hosted_sandbox import SandboxProviderConfigurationError
+
+    def unconfigured():
+        raise SandboxProviderConfigurationError("no sandbox provider")
+
+    monkeypatch.setattr(gateway_module, "get_sandbox_provider", unconfigured)
+    settings.SIMULATE_LIVE_VIEW_ENABLED = False
+    settings.HARNESS_CANCEL_SEAL_SECONDS = 0
+    run, _attempt = running_run
+    stopped = _call(run, STOPPED)
+
+    with (
+        patch(
+            "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
+            side_effect=RuntimeError("workflow not found"),
+        ),
+        patch(
+            "simulate.tasks.hosted_harness_cancel.schedule_deferred_harness_cancel",
+            return_value=True,
+        ) as defer_cancel,
+    ):
+        response = auth_client.post(
+            f"/simulate/api/harness-jobs/{run.id}/cancel/",
+            {"reason": "user_canceled"},
+            format="json",
+        )
+
+    assert response.status_code == 200, response.content
+    defer_cancel.assert_not_called()
     run.refresh_from_db()
     stopped.refresh_from_db()
     assert run.state == HostedHarnessJob.State.CANCELED

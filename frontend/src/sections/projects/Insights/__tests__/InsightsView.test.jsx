@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -32,8 +33,15 @@ const mocks = vi.hoisted(() => ({
   actionCredits: vi.fn(),
   patch: vi.fn(),
   collect: vi.fn(),
+  retireStrip: vi.fn(),
   enriched: false,
   omega: false,
+}));
+
+// Deleting or starting a report retires the hub's first-visit strip.
+vi.mock("src/sections/insights-hub/hubStripMemory", async (importOriginal) => ({
+  ...(await importOriginal()),
+  retireHubFirstVisitStrip: mocks.retireStrip,
 }));
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
@@ -836,6 +844,23 @@ describe("InsightsView", () => {
     ).toBeInTheDocument();
   });
 
+  it("reads the report's latest run beside the report, not after it", async () => {
+    const base = mocks.readQuery.getMockImplementation();
+    const configUrl = `/tracer/insights/configs/${CONFIG_ID}/`;
+    // The report itself has not answered yet.
+    mocks.readQuery.mockImplementation((url, options) =>
+      url === configUrl ? new Promise(() => {}) : base(url, options),
+    );
+    renderAt(`?report=${CONFIG_ID}`);
+    await waitFor(() =>
+      expect(mocks.readQuery).toHaveBeenCalledWith(
+        `/tracer/insights/runs/${RUN_ID}/`,
+        expect.anything(),
+      ),
+    );
+    expect(mocks.readQuery).toHaveBeenCalledWith(configUrl, expect.anything());
+  });
+
   it("opens the most recent report when none is chosen", async () => {
     renderAt("");
     await waitFor(() =>
@@ -870,6 +895,7 @@ describe("InsightsView", () => {
     fireEvent.click(
       screen.getByRole("button", { name: `Actions for ${newest.name}` }),
     );
+    mocks.retireStrip.mockClear();
     fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
     await waitFor(() =>
@@ -878,6 +904,9 @@ describe("InsightsView", () => {
     expect(
       screen.queryByText(/This report could not be loaded/),
     ).not.toBeInTheDocument();
+    // The viewer's own move, though the URL is replaced in place: the hub's
+    // first-visit strip retires.
+    expect(mocks.retireStrip).toHaveBeenCalled();
   });
 
   // The report's own menu deletes too; the list the auto-open reads must
@@ -955,6 +984,22 @@ describe("InsightsView", () => {
     expect(
       await screen.findByRole("radiogroup", { name: "What to learn" }),
     ).toBeInTheDocument();
+  });
+
+  // A reviewer reaches the first-run state of a project that has reports.
+  it("previews the first-run state in the hub with ?state=empty", async () => {
+    renderAt("?state=empty", { hub: true });
+    const main = await screen.findByRole("main");
+    expect(
+      within(main).getByRole("heading", { name: "No reports yet" }),
+    ).toBeInTheDocument();
+    // The latest report does not open over it, and the rail lists none.
+    expect(screen.getByTestId("location").textContent).toBe("?state=empty");
+    expect(screen.queryByText(sessionsConfig.name)).toBeNull();
+    fireEvent.click(within(main).getByRole("button", { name: "New report" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("location").textContent).toBe("?new=1"),
+    );
   });
 
   it("opens New report on the template picked from the rail", async () => {
@@ -2126,7 +2171,13 @@ describe("InsightsView", () => {
   });
 
   it("counts the unit the user picks while the sessions check is still out", async () => {
-    // The check for sessions never answers.
+    // The check for sessions never answers, nor does the sessions count.
+    const counted = mocks.post.getMockImplementation();
+    mocks.post.mockImplementation((url, body) =>
+      url === "/tracer/insights/estimate/" && body?.unit === "sessions"
+        ? new Promise(() => {})
+        : counted(url, body),
+    );
     mocks.collect.mockImplementation(({ unit, limit }) =>
       unit === "sessions" && limit === 1
         ? new Promise(() => {})
@@ -2144,18 +2195,17 @@ describe("InsightsView", () => {
         expect.objectContaining({ unit: "sessions", limit: 1 }),
       ),
     );
-    expect(postsTo("/tracer/insights/estimate/")).toHaveLength(0);
+    // Sessions, the default, is counted beside the check, not after it.
+    const units = () =>
+      postsTo("/tracer/insights/estimate/").map(([, sent]) => sent.unit);
+    await waitFor(() => expect(units()).toEqual(["sessions"]));
     expect(screen.getByRole("button", { name: "Run report" })).toBeDisabled();
     // The footer says what it waits for, not the tail of a sentence.
     expect(screen.getByText("Counting the sessions…")).toBeInTheDocument();
     expect(screen.queryByText(/it keeps running if you leave/)).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Traces" }));
-    await waitFor(() =>
-      expect(postsTo("/tracer/insights/estimate/")).toHaveLength(1),
-    );
-    const [[, counted]] = postsTo("/tracer/insights/estimate/");
-    expect(counted.unit).toBe("traces");
+    await waitFor(() => expect(units()).toEqual(["sessions", "traces"]));
     expect(
       (await screen.findAllByText(/Analysing all 108 traces/)).length,
     ).toBeGreaterThan(0);
@@ -2180,12 +2230,12 @@ describe("InsightsView", () => {
       ),
     );
     renderAt("?new=1&lens=failures");
-    await waitFor(() =>
-      expect(postsTo("/tracer/insights/estimate/")).toHaveLength(1),
-    );
-    // Counted once, for traces: never first for sessions and thrown away.
-    const [[, counted]] = postsTo("/tracer/insights/estimate/");
-    expect(counted.unit).toBe("traces");
+    // Sessions may be counted beside the check (it no longer waits for it);
+    // once the check finds none, the form counts traces and keeps them.
+    const units = () =>
+      postsTo("/tracer/insights/estimate/").map(([, sent]) => sent.unit);
+    await waitFor(() => expect(units()).toContain("traces"));
+    expect(units().at(-1)).toBe("traces");
     expect(screen.getByRole("button", { name: "Traces" })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -2197,8 +2247,66 @@ describe("InsightsView", () => {
     );
   });
 
-  it("counts sessions when the user clicks Sessions while the check is still out", async () => {
-    // The check for sessions never answers.
+  it("keeps counting when no sessions are counted before the check answers", async () => {
+    // The sessions count answers 0 first; the check answers later.
+    const counted = mocks.post.getMockImplementation();
+    mocks.post.mockImplementation((url, body) =>
+      url === "/tracer/insights/estimate/" && body?.unit === "sessions"
+        ? ok({
+            population: 0,
+            population_is_lower_bound: false,
+            sample_size: 0,
+          })
+        : counted(url, body),
+    );
+    let answerCheck;
+    const check = new Promise((resolve) => {
+      answerCheck = resolve;
+    });
+    mocks.collect.mockImplementation(({ unit, limit }) =>
+      unit === "sessions" && limit === 1
+        ? check
+        : Promise.resolve({
+            items: population.slice(0, limit),
+            total: 108,
+            totalIsLowerBound: false,
+            truncated: false,
+          }),
+    );
+    renderAt("?new=1&lens=failures");
+    const units = () =>
+      postsTo("/tracer/insights/estimate/").map(([, sent]) => sent.unit);
+    await waitFor(() => expect(units()).toEqual(["sessions"]));
+    // Let the empty count land.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    // Not yet an empty scope: the project may have no sessions at all.
+    expect(screen.getByText("Counting the sessions…")).toBeInTheDocument();
+    expect(
+      screen.queryByText("There are no sessions in this scope."),
+    ).toBeNull();
+    expect(screen.queryByText(/\b0 sessions\b/)).toBeNull();
+
+    answerCheck({
+      items: [],
+      total: 0,
+      totalIsLowerBound: false,
+      truncated: false,
+    });
+    await waitFor(() => expect(units()).toEqual(["sessions", "traces"]));
+    expect(
+      (await screen.findAllByText(/Analysing all 108 traces/)).length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.queryByText("There are no sessions in this scope."),
+    ).toBeNull();
+  });
+
+  it("counts sessions while the check for sessions is still out", async () => {
+    // The check for sessions never answers. The count no longer waits for
+    // it: the check reads the whole sessions list and took 13-16 s on the
+    // live stack, holding the count back that long.
     mocks.collect.mockImplementation(({ unit, limit }) =>
       unit === "sessions" && limit === 1
         ? new Promise(() => {})
@@ -2216,18 +2324,18 @@ describe("InsightsView", () => {
         expect.objectContaining({ unit: "sessions", limit: 1 }),
       ),
     );
-    expect(postsTo("/tracer/insights/estimate/")).toHaveLength(0);
-    const sessions = screen.getByRole("button", { name: "Sessions" });
-    expect(sessions).toHaveAttribute("aria-pressed", "true");
-
-    // Sessions is already shown; clicking it makes it the user's choice.
-    fireEvent.click(sessions);
     await waitFor(() =>
       expect(postsTo("/tracer/insights/estimate/")).toHaveLength(1),
     );
     const [[, counted]] = postsTo("/tracer/insights/estimate/");
     expect(counted.unit).toBe("sessions");
+    const sessions = screen.getByRole("button", { name: "Sessions" });
     expect(sessions).toHaveAttribute("aria-pressed", "true");
+
+    // Clicking Sessions makes it the user's choice; it is counted already.
+    fireEvent.click(sessions);
+    expect(sessions).toHaveAttribute("aria-pressed", "true");
+    expect(postsTo("/tracer/insights/estimate/")).toHaveLength(1);
     await waitFor(() =>
       expect(
         screen.getByRole("button", { name: "Run report" }),
@@ -2276,6 +2384,25 @@ describe("InsightsView", () => {
     expect(body.population).toHaveLength(12);
     expect(mocks.collect).not.toHaveBeenCalledWith(
       expect.objectContaining({ limit: 2000 }),
+    );
+  });
+
+  it("names a category's report once in its scope line", async () => {
+    const key = "seedcategory1";
+    sessionStorage.setItem(
+      `observe-handoff:${key}`,
+      JSON.stringify({
+        unit: "sessions",
+        population: population.slice(0, 12),
+        question: "Within “Refund status”, what distinct patterns are there?",
+        label: "Refund status · Weekly review",
+        source: "Weekly review",
+      }),
+    );
+    renderAt(`?new=1&seed=${key}`);
+    const count = await screen.findByText("12 sessions");
+    expect(count.parentElement).toHaveTextContent(
+      /^12 sessions from Weekly review · Refund status$/,
     );
   });
 
@@ -2365,6 +2492,11 @@ describe("InsightsView", () => {
     renderAt(`?report=${CONFIG_ID}`);
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("presentation");
+    // The scope reads as it is until Change scope opens it, as the design's
+    // drawer shows it.
+    fireEvent.click(
+      within(drawer).getByRole("button", { name: "Change scope" }),
+    );
     // A report saved with "All" reads all time until a date is chosen.
     fireEvent.click(within(drawer).getByRole("button", { name: "All time" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Past 30D" }));
@@ -2453,6 +2585,35 @@ describe("InsightsView", () => {
       scope: { preset: "7D", window: week, filters: [windowItem(week)] },
     });
     expect(body).not.toHaveProperty("population");
+  });
+
+  it("holds Run again with the reason when this install can't run a report", async () => {
+    const LICENSE =
+      "Insights couldn't use Future AGI's managed models: they need an Enterprise license.";
+    mocks.post.mockImplementation((url) =>
+      url === "/tracer/insights/estimate/"
+        ? ok({
+            population: 108,
+            population_is_lower_bound: false,
+            sample_size: 108,
+            setup_problem: { code: "license", message: LICENSE },
+          })
+        : Promise.reject({
+            statusCode: 503,
+            code: "license",
+            message: LICENSE,
+          }),
+    );
+    renderAt(`?report=${CONFIG_ID}`);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Run now" }, { timeout: 5000 }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText(LICENSE)).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "Run again" }),
+    ).toBeDisabled();
+    expect(postsTo("/tracer/insights/runs/")).toHaveLength(0);
   });
 
   it("runs a handed-over report again on the same rows", async () => {
@@ -2602,7 +2763,7 @@ describe("InsightsView", () => {
 
   describe("a new report handed over from a topic", () => {
     const TOPIC_PAGE = `/dashboard/insights/${PROJECT}/topics/short/t-refund`;
-    const FROM = "From Topics: Where it falls short · Refund delayed";
+    const FROM = "From Topics: Where AI falls short · Refund delayed";
     const back = { label: "Back to topic", href: TOPIC_PAGE, from: FROM };
     // The topic's sessions, as its New report hands them over.
     const stash = (key, way = back) =>
@@ -2642,6 +2803,43 @@ describe("InsightsView", () => {
       await opened();
       expect(screen.queryByText(FROM)).toBeNull();
       expect(screen.queryByRole("link", { name: "Back to topic" })).toBeNull();
+    });
+
+    // One banner in the hub: New report leaves out its own source line.
+    it("says where it came from once in the hub", async () => {
+      stash("seedback4");
+      renderAt("?new=1&seed=seedback4", { hub: true });
+      await opened();
+      expect(screen.getByText(FROM)).toBeInTheDocument();
+      expect(screen.queryByText(/From Topics: Refund delayed/)).toBeNull();
+    });
+
+    // A report reads one population, so the banner promises no comparison.
+    it("names an explanation, with the way back", async () => {
+      sessionStorage.setItem(
+        "observe-handoff:seedwhy1",
+        JSON.stringify({
+          unit: "traces",
+          source: "Change explanation",
+          title: "Why did Refund status drop?",
+          explanationId: "e1",
+          split: { lane: "prompt", value: "v2.4", label: "Prompt v2.4" },
+          label: "Whole project · Nov 26 – Dec 2",
+        }),
+      );
+      renderAt("?new=1&seed=seedwhy1", { hub: true });
+      await opened();
+      const banner = screen
+        .getByText("From Why did Refund status drop?", { exact: true })
+        .closest('[role="alert"]');
+      expect(banner).not.toHaveTextContent(/compares/);
+      expect(
+        within(banner).getByRole("link", { name: "Back to the explanation" }),
+      ).toHaveAttribute(
+        "href",
+        `/dashboard/insights/${PROJECT}/reports/why/e1`,
+      );
+      expect(screen.queryByText(/From Change explanation/)).toBeNull();
     });
   });
 

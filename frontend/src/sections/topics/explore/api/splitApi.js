@@ -58,6 +58,13 @@ const ID_RE =
   /(^|[._])(trace|span|session|call|response|tool\.call|conversation)[._]?id$/i;
 const LIST_TYPES = new Set(["array", "list", "map", "json", "annotator"]);
 const DATE_TYPES = new Set(["date", "datetime"]);
+// System fields holding a whole message, typed as strings: free text.
+const LONG_TEXT_KEYS = new Set([
+  "input",
+  "output",
+  "first_message",
+  "last_message",
+]);
 const METRIC_TYPES = new Set([
   "number",
   "score",
@@ -133,7 +140,10 @@ export function splitEligibility(property) {
   if (DATE_TYPES.has(valueType)) {
     return { eligible: false, reason: SPLIT_REASONS.date };
   }
-  if (valueType === "text") {
+  if (
+    valueType === "text" ||
+    (category === "system" && LONG_TEXT_KEYS.has(key.toLowerCase()))
+  ) {
     return { eligible: false, reason: SPLIT_REASONS.text };
   }
   const metric =

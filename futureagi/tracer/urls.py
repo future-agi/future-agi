@@ -41,6 +41,7 @@ from tracer.views.feed import (
     FeedDetailView,
     FeedListView,
     FeedOverviewView,
+    FeedRcaTraceView,
     FeedRedirectView,
     FeedRootCauseView,
     FeedSidebarView,
@@ -215,8 +216,10 @@ from tracer.views.why import (
     WhySeriesView,
 )
 from tracer.views.why_actions import WhyGuardView, WhyRevertEvalView
+from tracer.views.why_check import WhyCheckView
 from tracer.views.why_entry import WhyChangesSummaryView, WhyLookupView
 from tracer.views.why_replay import WhyReplayView
+from tracer.views.why_rescore import WhyRescoreView
 
 router = DefaultRouter()
 
@@ -259,7 +262,9 @@ urlpatterns = [
         WhyChangesSummaryView.as_view(),
         name="why-changes-summary",
     ),
+    path("why/check/", WhyCheckView.as_view(), name="why-check"),
     path("why/replay/", WhyReplayView.as_view(), name="why-replay"),
+    path("why/rescore/", WhyRescoreView.as_view(), name="why-rescore"),
     path(
         "why/actions/revert-eval/",
         WhyRevertEvalView.as_view(),
@@ -1019,6 +1024,11 @@ urlpatterns = [
         "feed/issues/<str:cluster_id>/deep-analysis/",
         FeedDeepAnalysisView.as_view(),
         name="feed-issue-deep-analysis",
+    ),
+    path(
+        "feed/issues/<str:cluster_id>/rca-trace/",
+        FeedRcaTraceView.as_view(),
+        name="feed-issue-rca-trace",
     ),
     # Linear integration
     path(

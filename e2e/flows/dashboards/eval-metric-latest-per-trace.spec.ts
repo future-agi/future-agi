@@ -429,7 +429,7 @@ test('DASH-E2E-019: an eval pass-rate widget counts each trace once per minute, 
     }, { timeout: UI_READY });
 
     await test.step('add a widget, name it, and choose Table, 30 mins and Minute', async () => {
-      await page.getByRole('button', { name: /^add widget$/i }).first().click();
+      await page.getByTestId('empty-dashboard-custom-chart-card').click();
       await page.getByText('Untitled widget', { exact: true }).click();
       await page.getByPlaceholder('Untitled widget').fill(widgetName);
       await page.getByPlaceholder('Untitled widget').press('Enter');

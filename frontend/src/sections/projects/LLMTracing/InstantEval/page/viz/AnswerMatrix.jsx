@@ -195,7 +195,7 @@ export default function AnswerMatrix({
               variant="caption"
               color="text.secondary"
               sx={{
-                lineHeight: "14px",
+                lineHeight: "13px",
                 minWidth: 0,
                 overflowWrap: "anywhere",
                 display: "-webkit-box",

@@ -10,6 +10,8 @@ import { buildAnswerFilter } from "../useInstantEval";
 
 export const ASK_RUN_PARAM = "run";
 export const ASK_UNIT_PARAM = "unit";
+// Inside the hub: the question of a run its rail card opened it on.
+export const ASK_QUESTION_PARAM = "q";
 export const OBSERVE_TAB_PARAM = "tab";
 
 const DAY_MS = 24 * 3600 * 1000;

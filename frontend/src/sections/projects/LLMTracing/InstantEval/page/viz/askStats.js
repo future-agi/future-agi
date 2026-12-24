@@ -57,6 +57,15 @@ export const MIN_DELTA_RARE = 0.05;
 export const MIN_DELTA_TABLE = 0.05;
 export const MIN_ROWS = 3;
 export const MAX_PATTERNS = 5;
+// The hub's floor for What stands out, as the design draws it: a group is
+// listed only when its share is at least SHOWN_GAP from the whole run's and
+// it holds at least SURE_ROWS rows. One as far off on fewer rows could be
+// chance ("too few to tell"), and a group under the larger of FEW_MIN_ROWS
+// and FEW_MIN_SHARE of the run is not counted at all.
+export const SHOWN_GAP = 0.15;
+export const SURE_ROWS = 30;
+const FEW_MIN_ROWS = 4;
+const FEW_MIN_SHARE = 0.03;
 const WINDOW_HOURS = 3;
 // A model's change needs this many days on each side of the day it starts.
 const MIN_SPLIT_DAYS = 3;
@@ -207,6 +216,8 @@ const PARTITIONS = new Set([
   "weekday",
   "weekpart",
   "tod",
+  "topic",
+  "attr",
 ]);
 
 // When two time groups hold the same cells, the one kept says it best.
@@ -258,7 +269,13 @@ function sumTallies(tallies, labels) {
  * {key, dimension, partition, where, filter, n, answered, errors, byLabel,
  *  cells?: "day|hour,…" (time groups), day?, from?, to?}.
  */
-export function buildGroups(summary, questions, question, unit) {
+export function buildGroups(
+  summary,
+  questions,
+  question,
+  unit,
+  { topics = false } = {},
+) {
   const { configId, labels } = question;
   const groups = [];
   const add = (group) => groups.push({ partition: group.dimension, ...group });
@@ -462,6 +479,33 @@ export function buildGroups(summary, questions, question, unit) {
         : "when the trace had no error";
     },
   );
+  // What Topics knows of the rows (the server reads it once a run has
+  // settled), inside the hub: each row's topic, and each attribute its
+  // reading kept, one partition per attribute ("where channel is chat").
+  facet(
+    "topic",
+    () => topics,
+    (entry) => `where topic is ${entry.label || entry.key}`,
+  );
+  groupEntries(summary, "attr").forEach((entry) => {
+    if (!topics || !entry.attr) return;
+    const t = tally(entry, configId, labels);
+    const name = String(entry.attr_label || entry.attr).toLowerCase();
+    const value = entry.value ?? entry.label;
+    add({
+      key: `attr:${entry.key}`,
+      dimension: "attr",
+      partition: `attr:${entry.attr}`,
+      entryKey: entry.key,
+      name: value,
+      where: `where ${name} is ${value}`,
+      filter: { group: `attr:${entry.key}` },
+      n: t.n,
+      answered: t.answered,
+      errors: t.errors,
+      byLabel: t.byLabel,
+    });
+  });
 
   // Each model since each day, against the same model before it: a change
   // that starts on a day (a deploy) rather than one spread over the run.
@@ -685,15 +729,30 @@ function focusOf(focus, questions) {
   return { question, answer: null, explicit };
 }
 
+// The groups "too few to tell" counts: those a person would name.
+const CHANCE_DIMENSIONS = new Set([
+  "day",
+  "weekday",
+  "weekpart",
+  "tod",
+  "model",
+  "turns",
+  "error",
+  "question",
+  "topic",
+  "attr",
+]);
+
 /**
  * Patterns for the question in focus.
  *   {question, answer, labels, answered, matches, rate, tested, counted,
- *    groupsChecked, unclear, patterns, isSample}
+ *    groupsChecked, unclear, chance, patterns, isSample}
  * `answer` is the label tested, or null when every label of a category
  * question was (`labels`). `tested` is how many distinct comparisons were made
  * and `counted` how many the correction counted. `groupsChecked` is how many
  * groups were compared, and `unclear` how many of them have a big enough gap
- * that could still be chance. Each pattern:
+ * that could still be chance; `chance` lists those ({key, label, dimension,
+ * where, n}, widest gap first). Each pattern:
  * {key, label, dimension, text, where, when, filter, n, k, rate, restRate,
  *  overallRate, delta, p, q}; `filter` selects the group's rows on the rows
  *  endpoint, and `overallRate` is the label's share across the run.
@@ -707,6 +766,10 @@ export function findPatterns({
   unit = "sessions",
   window,
   max = MAX_PATTERNS,
+  // Whether to look at Topics' groups (a topic, an attribute): the hub does.
+  topics = false,
+  // Whether to hold callouts to the hub's floor (SHOWN_GAP, SURE_ROWS).
+  floor = false,
 }) {
   const summary =
     given ||
@@ -727,6 +790,7 @@ export function findPatterns({
     unclear: 0,
     patterns: [],
     more: [],
+    chance: [],
     isSample,
   };
   if (!question) return empty;
@@ -747,6 +811,7 @@ export function findPatterns({
     questions,
     question,
     unit,
+    { topics },
   );
   // Time groups holding the same answered cells are one group: keep the
   // clearest description.
@@ -870,11 +935,24 @@ export function findPatterns({
   testable.forEach((t, i) => {
     t.q = qs[i];
   });
-  let passing = tests.filter((t) => t.q < Q_MAX && passesEffect(t));
+  // With the hub's floor, a callout's gap is measured from the whole run's
+  // share, as its delta chip shows it, and it needs SURE_ROWS rows; a group
+  // as far off on fewer rows (but not a tiny one) is too few to tell.
+  const overallOf = (t) => (run.byLabel.get(t.label) || 0) / total;
+  const farFromAll = (t) => Math.abs(t.rate - overallOf(t)) >= SHOWN_GAP;
+  const fewFloor = Math.max(FEW_MIN_ROWS, Math.round(total * FEW_MIN_SHARE));
+  const sure = (t) => !floor || (farFromAll(t) && t.n >= SURE_ROWS);
+  // A single user rarely holds 30 rows: users that stand out the same way
+  // are merged below first, and the floor is held to the merged group.
+  let passing = tests.filter(
+    (t) =>
+      t.q < Q_MAX &&
+      passesEffect(t) &&
+      (t.group.dimension === "user" || sure(t)),
+  );
   // The groups compared, whatever the answers (a run where every row gave
   // the same answer still has them; a partition split in two is one
-  // comparison), and those with a gap as big as a callout's that could
-  // still be chance: too few rows to tell, where a larger run would.
+  // comparison).
   const halves = new Map();
   groups.forEach((g) => {
     if (PARTITIONS.has(g.dimension))
@@ -885,14 +963,50 @@ export function findPatterns({
       list.length === 2 && list[0].answered + list[1].answered === total,
   ).length;
   const groupsChecked = groups.length - splitInTwo;
+  // Groups whose gap is as big as a callout's but could still be chance: too
+  // few rows to tell, where a larger run would. Counted beside the callouts,
+  // widest gap first, leaving out any that stands out for another answer.
+  // Only groups a person would name (a day, a weekday, a time of day, a
+  // model, a turn count, errors, another answer), each once: overlapping
+  // stretches of a day, a model since each day and users picked for their
+  // extremes would count one gap many times. A stretch holding all of its
+  // day's rows is that day.
   const significant = new Set(passing.map((t) => t.group.key));
-  const unclear = new Set(
-    tests
-      .filter(
-        (t) => t.q >= Q_MAX && passesEffect(t) && !significant.has(t.group.key),
-      )
-      .map((t) => t.group.key),
-  ).size;
+  const dayByCells = new Map(
+    all.filter((g) => g.dimension === "day").map((g) => [g.cells, g]),
+  );
+  const namedGroup = (g) =>
+    (g.dimension === "window" && dayByCells.get(g.cells)) || g;
+  const chanceSeen = new Set();
+  const unsure = (t) =>
+    floor
+      ? farFromAll(t) && t.n >= fewFloor && (t.q >= Q_MAX || t.n < SURE_ROWS)
+      : t.q >= Q_MAX && passesEffect(t);
+  const chance = tests
+    .filter(
+      (t) =>
+        unsure(t) &&
+        !significant.has(t.group.key) &&
+        CHANCE_DIMENSIONS.has(namedGroup(t.group).dimension),
+    )
+    .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
+    .filter((t) => {
+      const key = namedGroup(t.group).where;
+      if (chanceSeen.has(key)) return false;
+      chanceSeen.add(key);
+      return true;
+    })
+    .map((t) => {
+      const group = namedGroup(t.group);
+      return {
+        key: `${t.label}|${group.key}`,
+        label: t.label,
+        dimension: group.dimension,
+        where: group.where,
+        n: t.n,
+      };
+    });
+  const unclear = chance.length;
 
   const sameLabel = (a, b) => a.label === b.label;
   // Within a partition, groups where the answer is more common imply the
@@ -1034,7 +1148,10 @@ export function findPatterns({
       });
     }),
   );
-  passing = [...passing.filter((t) => t.group.dimension !== "user"), ...merged];
+  passing = [
+    ...passing.filter((t) => t.group.dimension !== "user"),
+    ...merged.filter(sure),
+  ];
 
   // Strongest evidence first. A time group gives way to an explanation
   // (a model, users, errors, turns, another answer) of comparable strength,
@@ -1165,6 +1282,7 @@ export function findPatterns({
     unclear,
     patterns,
     more,
+    chance,
   };
 }
 

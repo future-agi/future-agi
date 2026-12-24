@@ -288,8 +288,7 @@ class LLMToolCompletionTimeoutTests(unittest.TestCase):
         )
         llm._try_gateway_completion = mock.Mock(return_value=None)
         llm._set_last_finish_reason_from_response = mock.Mock()
-        llm._update_token_usage = mock.Mock()
-        llm._update_cost = mock.Mock()
+        llm._record_call = mock.Mock()
         response = SimpleNamespace(
             choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))]
         )

@@ -20,6 +20,105 @@ export const CELL_STATE = {
   EMPTY: "__EMPTY__",
 };
 
+export const IN_PROGRESS_EVAL_STATUSES = [
+  "Running",
+  "NotStarted",
+  "Not Started",
+];
+
+export const isEvalStatusInProgress = (status) =>
+  IN_PROGRESS_EVAL_STATUSES.includes(status);
+
+export const normalizeEvaluationEntries = (
+  evalOutput = {},
+  evalStatus = {},
+  outputLength = 1,
+) => {
+  const normalized = {};
+  Object.keys(evalOutput || {}).forEach((evalId) => {
+    const outputArray = evalOutput[evalId];
+    const status = evalStatus?.[evalId];
+
+    if (!outputArray || outputArray.length === 0) {
+      if (status) {
+        normalized[evalId] = Array.from({ length: outputLength }, () => ({
+          status,
+          value: null,
+          output: null,
+          meta: {
+            reason: `Status: ${status}`,
+            failure: false,
+          },
+        }));
+      } else {
+        normalized[evalId] = outputArray;
+      }
+      return;
+    }
+
+    normalized[evalId] = outputArray.map((entry) => {
+      const safeEntry = entry && typeof entry === "object" ? entry : {};
+      // Preserve explicit per-entry statuses (e.g. Completed/Error on other rows
+      // or versions while a single cell is rerunning) and only backfill missing
+      // entry status from the config-level eval_status.
+      if (!safeEntry.status && status) {
+        return {
+          ...safeEntry,
+          status,
+        };
+      }
+      return entry;
+    });
+  });
+  return normalized;
+};
+
+export const markEvaluationCellRunning = (
+  rows,
+  rowIndex,
+  evalTemplateId,
+  version,
+) => {
+  if (!Array.isArray(rows) || rowIndex < 0 || rowIndex >= rows.length) {
+    return rows;
+  }
+  const cellField = `${evalTemplateId}-${version}`;
+  return rows.map((row, idx) => {
+    if (idx !== rowIndex) return row;
+    const prevCell = row?.[cellField];
+    const baseCell =
+      prevCell && typeof prevCell === "object" ? prevCell : { value: null };
+    return {
+      ...row,
+      [cellField]: {
+        ...baseCell,
+        status: "Running",
+      },
+    };
+  });
+};
+
+export const restoreEvaluationCell = (
+  rows,
+  rowIndex,
+  evalTemplateId,
+  version,
+  previousValue,
+) => {
+  if (!Array.isArray(rows) || rowIndex < 0 || rowIndex >= rows.length) {
+    return rows;
+  }
+  const cellField = `${evalTemplateId}-${version}`;
+  return rows.map((row, idx) =>
+    idx === rowIndex
+      ? {
+          ...row,
+          [cellField]: previousValue,
+        }
+      : row,
+  );
+};
+
 // Unsaved local row: flagged _isLocal on add (cleared once persisted). Not
 // sniffing __EMPTY__ cells, which misfires after the row is run or compared.
 export const isUnsavedRow = (rowData) => !!rowData?._isLocal;

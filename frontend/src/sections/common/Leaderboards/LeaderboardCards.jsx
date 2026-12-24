@@ -291,7 +291,7 @@ export default function LeaderboardCards({
               onClick={() => setSheet(true)}
               onDelete={() => setSheet(true)}
               deleteIcon={
-                <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+                <Iconify icon="solar:alt-arrow-down-linear" width={14} />
               }
               sx={{ maxWidth: 1 }}
             />

@@ -800,7 +800,7 @@ export default function ImageLens({
                 disabled={zoom <= 1}
                 onClick={() => zoomBy(-1)}
               >
-                <Iconify icon="solar:magnifier-zoom-out-linear" width={18} />
+                <Iconify icon="solar:magnifier-zoom-out-linear" width={16} />
               </IconButton>
             </span>
           </KeyHintTooltip>
@@ -823,7 +823,7 @@ export default function ImageLens({
                 disabled={zoom >= ZOOMS[ZOOMS.length - 1]}
                 onClick={() => zoomBy(1)}
               >
-                <Iconify icon="solar:magnifier-zoom-in-linear" width={18} />
+                <Iconify icon="solar:magnifier-zoom-in-linear" width={16} />
               </IconButton>
             </span>
           </KeyHintTooltip>
@@ -832,7 +832,7 @@ export default function ImageLens({
             aria-label="More image options"
             onClick={(e) => setMoreAnchor(e.currentTarget)}
           >
-            <Iconify icon="solar:menu-dots-bold" width={18} />
+            <Iconify icon="solar:menu-dots-bold" width={16} />
           </IconButton>
         </Stack>
         <Menu
@@ -855,7 +855,7 @@ export default function ImageLens({
                     ? "solar:check-circle-bold"
                     : "solar:circle-linear"
                 }
-                width={18}
+                width={16}
               />
             </ListItemIcon>
             <ListItemText primaryTypographyProps={{ typography: "s2" }}>
@@ -873,7 +873,7 @@ export default function ImageLens({
                     ? "solar:check-circle-bold"
                     : "solar:circle-linear"
                 }
-                width={18}
+                width={16}
               />
             </ListItemIcon>
             <ListItemText
@@ -907,7 +907,7 @@ export default function ImageLens({
             startIcon={
               <Iconify
                 icon={inputOpen ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
-                width={16}
+                width={14}
               />
             }
             sx={{ typography: "s3", color: "text.secondary" }}

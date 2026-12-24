@@ -644,11 +644,14 @@ class ReleasePromotionWorkflowWiringTests(unittest.TestCase):
             update_manifest: str,
             dispatch_ee: str = "success",
             simulation_runner: str = "success",
+            backend_tests: str = "success",
+            backend_gate: str = "required",
         ) -> bool:
             python_expr = (
                 expr.replace("always()", "True")
                 .replace("needs.guard.result", "'success'")
-                .replace("needs.backend_tests.result", "'success'")
+                .replace("needs.backend_tests.result", repr(backend_tests))
+                .replace("needs.guard.outputs.backend_gate", repr(backend_gate))
                 .replace("needs.release-worker.result", "'success'")
                 .replace("needs.update-manifest.result", repr(update_manifest))
                 .replace("needs.dispatch-ee.result", repr(dispatch_ee))
@@ -698,6 +701,29 @@ class ReleasePromotionWorkflowWiringTests(unittest.TestCase):
                 update_manifest="success",
             )
         )
+
+        # The bump-only dispatch builds nothing, so the guard says the backend
+        # suite is not needed. Its skip counts only together with that.
+        for backend_gate, backend_tests, allowed in (
+            ("not-needed", "skipped", True),
+            ("not-needed", "failure", False),
+            ("not-needed", "cancelled", False),
+            ("required", "skipped", False),
+            ("", "skipped", False),
+        ):
+            self.assertIs(
+                eval_bump_if(
+                    event_name="workflow_dispatch",
+                    components='["bump"]',
+                    update_manifest="skipped",
+                    dispatch_ee="skipped",
+                    simulation_runner="skipped",
+                    backend_tests=backend_tests,
+                    backend_gate=backend_gate,
+                ),
+                allowed,
+                f"backend_gate={backend_gate} backend_tests={backend_tests}",
+            )
 
         # Single-component workflow_dispatch (components=bump only, update-manifest skipped)
         # is allowed into the job where verify_release_update_manifest.py gates promotion.

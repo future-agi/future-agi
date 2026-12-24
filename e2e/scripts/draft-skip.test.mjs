@@ -281,7 +281,7 @@ const WORKFLOWS = {
       "upgrade",
       "standalone-compose-default-smoke",
     ],
-    light: ["changes", "standalone-unit"],
+    light: ["changes", "standalone-unit", "selfhost-tests"],
     derived: {},
     elsewhere: {},
   },
@@ -642,10 +642,18 @@ test("agentcc-gateway-ci.yml: not draft-gated, by decision", () => {
   assert.deepEqual(Object.keys(workflow.jobs), [
     "changes",
     "gateway",
+    "gateway-race",
     "gateway-pass",
   ]);
-  const { gateway } = workflow.jobs;
-  assert.ok(!flat(gateway.if).includes("pull_request.draft"), flat(gateway.if));
+  const { gateway, "gateway-race": gatewayRace } = workflow.jobs;
+  for (const job of [gateway, gatewayRace]) {
+    assert.ok(!flat(job.if).includes("pull_request.draft"), flat(job.if));
+    assert.ok(
+      !(job.steps ?? []).some((step) =>
+        flat(step.if).includes("pull_request.draft"),
+      ),
+    );
+  }
   assert.ok(
     gateway.steps.some(
       (step) => step.name === "Check generated gateway contracts",
@@ -653,8 +661,8 @@ test("agentcc-gateway-ci.yml: not draft-gated, by decision", () => {
   );
   assert.ok(gateway.steps.some((step) => step.name === "Run gateway tests"));
   assert.ok(
-    !(gateway.steps ?? []).some((step) =>
-      flat(step.if).includes("pull_request.draft"),
+    gatewayRace.steps.some(
+      (step) => step.name === "Run gateway tests under the race detector",
     ),
   );
 });

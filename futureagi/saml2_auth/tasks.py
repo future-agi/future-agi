@@ -3,9 +3,11 @@
 from datetime import timedelta
 
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 
 from saml2_auth.models import SamlLoginAttempt, SamlResponseCandidate
+from saml2_auth.services import delete_expired_batch
 from tfc.temporal.drop_in import temporal_activity
 
 
@@ -23,13 +25,9 @@ def purge_login_state():
 def _purge_in_batches(model, before):
     deleted = 0
     for _ in range(50):
-        ids = list(
-            model.objects.filter(expires_at__lt=before)
-            .order_by("expires_at")
-            .values_list("id", flat=True)[:1000]
-        )
-        if not ids:
+        with transaction.atomic():
+            count = delete_expired_batch(model, before, 1000)
+        if not count:
             break
-        count, _ = model.objects.filter(id__in=ids).delete()
         deleted += count
     return deleted

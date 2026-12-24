@@ -208,6 +208,13 @@ export function useYankOwn(publisher, name) {
   return useHubMutation(
     ({ version, reason }) =>
       hubPost(hubApi.yank(publisher, name, version), { reason }),
-    [hubKeys.entry(publisher, name), hubKeys.versions(publisher, name)],
+    [hubKeys.all],
+  );
+}
+
+export function useUnlistOwn(publisher, name) {
+  return useHubMutation(
+    () => hubPost(hubApi.unlist(publisher, name)),
+    [hubKeys.all],
   );
 }

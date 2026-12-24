@@ -8,7 +8,7 @@ const LatencyCell = ({ value }) => {
     <Typography
       variant="body2"
       sx={{
-        fontSize: 12,
+        fontSize: 11,
         fontVariantNumeric: "tabular-nums",
         textAlign: "right",
         width: "100%",

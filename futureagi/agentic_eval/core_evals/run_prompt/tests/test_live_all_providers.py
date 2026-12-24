@@ -179,21 +179,14 @@ ANTHROPIC_MODELS = [
 
 # Groq Models
 GROQ_MODELS = [
-    "groq/llama3-8b-8192",
-    "groq/llama3-70b-8192",
     "groq/llama-3.3-70b-versatile",
     "groq/llama-3.1-8b-instant",
-    "groq/gemma2-9b-it",
     "groq/meta-llama/llama-4-scout-17b-16e-instruct",
     "groq/moonshotai/kimi-k2-instruct",
     "groq/openai/gpt-oss-120b",
     "groq/openai/gpt-oss-20b",
     "groq/meta-llama/llama-guard-4-12b",
     "groq/qwen/qwen3-32b",
-    "groq/meta-llama/llama-4-maverick-17b-128e-instruct",
-    "groq/compound-beta",
-    "groq/compound-beta-mini",
-    "groq/deepseek-r1-distill-llama-70b",
     "groq/allam-2-7b",
 ]
 

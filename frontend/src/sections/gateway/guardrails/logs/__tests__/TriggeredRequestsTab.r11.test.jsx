@@ -1,6 +1,6 @@
 import React, { forwardRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { MockAgGrid, renderPage } from "../../__tests__/helpers";
@@ -97,32 +97,13 @@ describe("Guardrails logs: one name per rule (r11)", () => {
     ).toBe("Rule id: secrets-detection");
   });
 
-  it("copies the exact rule id from the Rule cell by keyboard", async () => {
+  it("keeps the rule id off the row: it is copied from the request drawer", async () => {
     answer();
-    const user = userEvent.setup();
     renderPage(<TriggeredRequestsTab />);
     const row = await screen.findByTestId("row-l1");
     expect(
-      within(row).queryByText("secrets-detection"),
+      within(row).queryByRole("button", { name: "Copy rule ID" }),
     ).not.toBeInTheDocument();
-    const copy = within(row).getByRole("button", { name: "Copy rule ID" });
-    const cell = copy.closest("td");
-    cell.setAttribute("role", "gridcell");
-    cell.tabIndex = -1;
-    act(() => cell.focus());
-    let suppressed;
-    cell.addEventListener("keydown", (event) => {
-      const ruleCol = grid.columnDefs.find((col) => col.colId === "rule");
-      suppressed = ruleCol.suppressKeyboardEvent({ event });
-    });
-    await user.tab();
-    expect(suppressed).toBe(true);
-    expect(copy).toHaveFocus();
-    await user.keyboard("{Enter}");
-    await waitFor(async () =>
-      expect(await navigator.clipboard.readText()).toBe("secrets-detection"),
-    );
-    expect(screen.getByTestId("row-l1")).toBeInTheDocument();
   });
 
   it("lists the custom check by name in the rule select and still filters by it", async () => {
@@ -204,70 +185,17 @@ describe("Guardrails logs: one name per rule (r11)", () => {
     ).toBe(true);
   });
 
-  it("copies the rule ID from the phone card without opening the request", async () => {
+  it("keeps the rule id off the phone card", async () => {
     setNarrow(true);
     answer();
-    const user = userEvent.setup();
     renderPage(<TriggeredRequestsTab />);
     const cards = await screen.findAllByTestId("stacked-row-card");
-    const card = cards.find((item) =>
-      within(item).queryByText("Secrets detection"),
-    );
-    await user.click(
-      within(card).getByRole("button", { name: "Copy rule ID" }),
-    );
-    await waitFor(async () =>
-      expect(await navigator.clipboard.readText()).toBe("secrets-detection"),
-    );
-    expect(card).toBeInTheDocument();
+    for (const card of cards) {
+      expect(
+        within(card).queryByRole("button", { name: "Copy rule ID" }),
+      ).not.toBeInTheDocument();
+    }
   });
-
-  it.each(["denied", "unavailable"])(
-    "offers the selected rule reference on a phone tap when clipboard access is %s",
-    async (availability) => {
-      setNarrow(true);
-      answer();
-      const user = userEvent.setup();
-      const write =
-        availability === "denied"
-          ? vi
-              .spyOn(navigator.clipboard, "writeText")
-              .mockRejectedValue(new Error("Clipboard denied"))
-          : null;
-      if (!write) {
-        vi.spyOn(navigator, "clipboard", "get").mockReturnValue(undefined);
-      }
-      renderPage(<TriggeredRequestsTab />);
-      const [card] = await screen.findAllByTestId("stacked-row-card");
-      const contents = within(card);
-      const copy = contents.getByRole("button", { name: "Copy rule ID" });
-      const reference = "pii-detection";
-      expect(contents.queryByDisplayValue(reference)).not.toBeInTheDocument();
-      await user.pointer({ keys: "[TouchA]", target: copy });
-      if (write) expect(write).toHaveBeenCalledWith(reference);
-
-      const error = await contents.findByRole("alert");
-      expect(error).toBeVisible();
-      expect(error).toHaveTextContent(
-        "Couldn't copy. Select the reference below and copy it.",
-      );
-      const fallback = contents.getByRole("textbox", { name: "Reference" });
-      expect(fallback).toBeVisible();
-      expect(fallback).toHaveAttribute("readonly");
-      expect(fallback).toHaveValue(reference);
-      expect(fallback).toHaveFocus();
-      expect(fallback.selectionStart).toBe(0);
-      expect(fallback.selectionEnd).toBe(reference.length);
-      await user.pointer({ keys: "[TouchA]", target: fallback });
-      expect(card).toBeInTheDocument();
-      expect(fallback).toBeVisible();
-      await user.click(
-        contents.getByRole("button", { name: "Hide reference" }),
-      );
-      expect(fallback).not.toBeInTheDocument();
-      expect(copy).toHaveFocus();
-    },
-  );
 
   it.each([false, true])(
     "shows only catalog names on five blocked requests (stacked: %s)",

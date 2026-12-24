@@ -152,6 +152,13 @@ func TestR7ModelDBLimitsMaxInput(t *testing.T) {
 	unknown := r7Plugin(t, `{"model_database":{"overrides":{"my-llama-70b":{"max_input_tokens":100}}}}`)
 	wantRefused(t, unknown.ProcessRequest(ctx, r7RC("my-llama-70b", long(480))), http.StatusRequestEntityTooLarge,
 		"input_too_large", "max_input_tokens 100", `"my-llama-70b"`)
+
+	// The older functions list counts as tools does.
+	functions := r7Req(func(r *models.ChatCompletionRequest) {
+		r.Extra = map[string]json.RawMessage{"functions": json.RawMessage(`[{"name":"f","description":"` + strings.Repeat("a", 480) + `"}]`)}
+	})
+	wantRefused(t, p.ProcessRequest(ctx, r7RC("test-model", functions)), http.StatusRequestEntityTooLarge,
+		"input_too_large", "max_input_tokens 100")
 }
 
 // TestR7ModelDBCapabilitiesSwitchesOff: every switch the org turns off
@@ -169,6 +176,9 @@ func TestR7ModelDBCapabilitiesSwitchesOff(t *testing.T) {
 	}{
 		{"function_calling", "test-model", func(r *models.ChatCompletionRequest) {
 			r.Tools = []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "f"}}}
+		}},
+		{"function_calling", "test-model", func(r *models.ChatCompletionRequest) {
+			r.Extra = map[string]json.RawMessage{"functions": json.RawMessage(`[{"name":"f"}]`)}
 		}},
 		{"parallel_tool_calls", "test-model", func(r *models.ChatCompletionRequest) {
 			r.Extra = map[string]json.RawMessage{"parallel_tool_calls": json.RawMessage(`true`)}

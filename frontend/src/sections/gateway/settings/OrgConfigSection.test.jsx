@@ -61,9 +61,7 @@ vi.mock("./OrgConfigEditor", () => ({
     open ? (
       <div role="dialog" aria-label="Org config editor">
         <span>{defaultTab}</span>
-        {savedReceipt && (
-          <span>Editor receipt: {savedReceipt.applyState}</span>
-        )}
+        {savedReceipt && <span>Editor receipt: {savedReceipt.applyState}</span>}
         <button
           onClick={() =>
             onSaved({
@@ -113,9 +111,9 @@ describe("OrgConfigSection", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it.each([
-    ["not_applied", "Saved · Not applied"],
+    ["not_applied", "Saved, not applied"],
     ["unconfirmed", "Saved, application not confirmed"],
-    ["applied", "Saved · Applied to gateway"],
+    ["applied", "Saved and applied to the gateway"],
   ])(
     "retains the %s receipt after closing and passes it back when reopened",
     async (state, label) => {
@@ -158,19 +156,15 @@ describe("OrgConfigSection", () => {
       await userEvent.click(
         screen.getByRole("button", { name: "Close editor" }),
       );
-      expect(screen.getByText("Saved · Not applied")).toBeInTheDocument();
+      expect(screen.getByText("Saved, not applied")).toBeInTheDocument();
       if (scope === "organization") mockOrganizationId = "org-2";
       else mockGatewayId = "gateway-2";
       rerender(<OrgConfigSection />);
-      expect(
-        screen.queryByText("Saved · Not applied"),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Saved, not applied")).not.toBeInTheDocument();
       mockOrganizationId = "org-1";
       mockGatewayId = "gateway-1";
       rerender(<OrgConfigSection />);
-      expect(
-        screen.queryByText("Saved · Not applied"),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Saved, not applied")).not.toBeInTheDocument();
       expect(mockMutate).not.toHaveBeenCalled();
     },
   );
@@ -179,9 +173,7 @@ describe("OrgConfigSection", () => {
     const refetch = vi.fn();
     mockOrgConfigReturn.data = { version: 5 };
     const { rerender } = render(<OrgConfigSection />);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Edit config" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Edit config" }));
     mockOrgConfigReturn = {
       ...mockOrgConfigReturn,
       error: { statusCode: 500 },
@@ -194,13 +186,9 @@ describe("OrgConfigSection", () => {
     expect(
       screen.getByText(/Could not refresh organization config/),
     ).toBeInTheDocument();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Store config" }),
-    );
-    await userEvent.click(
-      screen.getByRole("button", { name: "Close editor" }),
-    );
-    expect(screen.getByText("Saved · Not applied")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Store config" }));
+    await userEvent.click(screen.getByRole("button", { name: "Close editor" }));
+    expect(screen.getByText("Saved, not applied")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(refetch).toHaveBeenCalledTimes(1);
     expect(mockMutate).not.toHaveBeenCalled();
@@ -319,7 +307,8 @@ describe("OrgConfigSection", () => {
       screen.getByText(/Update guardrail pii-detector/),
     ).toBeInTheDocument();
     expect(screen.getAllByText("2")).toHaveLength(2);
-    expect(screen.getAllByText(/2 configured/i)[0]).toBeInTheDocument();
-    expect(screen.getAllByText(/2 overrides/i)[0]).toBeInTheDocument();
+    // Captions don't repeat the number above them.
+    expect(screen.queryByText(/2 configured/i)).toBeNull();
+    expect(screen.queryByText(/2 overrides/i)).toBeNull();
   });
 });

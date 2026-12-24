@@ -145,8 +145,8 @@ const PromptCard = ({
                     src={item.icon}
                     sx={{
                       backgroundColor: item.color,
-                      width: "32px",
-                      height: "32px",
+                      width: "29px",
+                      height: "29px",
                     }}
                   />
                 </Box>
@@ -211,9 +211,9 @@ const PromptCard = ({
                 if (datasetIndex != null && datasetIndex != undefined) {
                   const { tagBackground, tagForeground } =
                     getUniqueColorPalette(datasetIndex);
-                  showLabel += `<span style="margin-left: 8px;color:${tagForeground}; background-color:${tagBackground}; width:24px; height:24px; border-radius: 5px; font-size: 12px; font-weight:500; padding: 0px 4px; display: flex; justify-content: center; align-items: center;">${String.fromCharCode(65 + (datasetIndex || 0))}</span>`;
+                  showLabel += `<span style="margin-left: 8px;color:${tagForeground}; background-color:${tagBackground}; width:24px; height:24px; border-radius: 5px; font-size: 11px; font-weight:500; padding: 0px 4px; display: flex; justify-content: center; align-items: center;">${String.fromCharCode(65 + (datasetIndex || 0))}</span>`;
                 }
-                return `<span style="font-size: 16px;display:flex;gap:8px;align-items: center;">${showLabel} <span>${escapeHtml(seriesName)}</span></span>`; // 👈 custom format here
+                return `<span style="font-size: 14px;display:flex;gap:8px;align-items: center;">${showLabel} <span>${escapeHtml(seriesName)}</span></span>`; // 👈 custom format here
               },
             }}
             colors={["pink", "orange", "blue", "purple", "green", "red"]}

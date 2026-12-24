@@ -613,6 +613,7 @@ def regrade_run_evals(
                         eval_configs,
                         enable_tool_evaluation=bool(run_test.enable_tool_evaluation),
                     )
+                metadata["evals_updated_at"] = timezone.now().isoformat()
                 test_execution.execution_metadata = metadata
                 test_execution.picked_up_by_executor = False
                 updated_test_executions.append(str(test_execution.id))

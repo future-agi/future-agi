@@ -688,7 +688,7 @@ export default function ErrorFeedPanel({
                                 ? "solar:alt-arrow-up-linear"
                                 : "solar:alt-arrow-down-linear"
                             }
-                            width={16}
+                            width={14}
                           />
                         </IconButton>
                       </TableCell>

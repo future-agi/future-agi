@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import base64
-import binascii
 import copy
 import functools
-import json
 import os
 from collections.abc import Callable
 from typing import Any
@@ -16,13 +13,70 @@ from django.conf import settings
 from django.db import DEFAULT_DB_ALIAS, transaction
 from django.db.models import Q
 
+from model_hub.services.key_at_rest import (
+    ENCRYPTED_PREFIX as ENCRYPTED_PREFIX,
+)
+from model_hub.services.key_at_rest import (
+    EPHEMERAL_KEY as EPHEMERAL_KEY,
+)
+from model_hub.services.key_at_rest import (
+    KEY_FIX as KEY_FIX,
+)
+from model_hub.services.key_at_rest import (
+    LEGACY_SALT_BYTES as LEGACY_SALT_BYTES,
+)
+from model_hub.services.key_at_rest import (
+    MALFORMED_KEY as MALFORMED_KEY,
+)
+from model_hub.services.key_at_rest import (
+    NO_KEY as NO_KEY,
+)
+from model_hub.services.key_at_rest import (
+    allow_plaintext_legacy_fallback as allow_plaintext_legacy_fallback,
+)
+from model_hub.services.key_at_rest import (
+    decode_legacy_lenient as decode_legacy_lenient,
+)
+from model_hub.services.key_at_rest import (
+    decode_legacy_salted as decode_legacy_salted,
+)
+from model_hub.services.key_at_rest import (
+    decrypt_fernet_envelope as decrypt_fernet_envelope,
+)
+from model_hub.services.key_at_rest import (
+    encode_legacy_salted as encode_legacy_salted,
+)
+from model_hub.services.key_at_rest import (
+    encrypt_fernet_envelope as encrypt_fernet_envelope,
+)
+from model_hub.services.key_at_rest import (
+    has_encrypted_prefix as has_encrypted_prefix,
+)
+from model_hub.services.key_at_rest import (
+    has_stable_encryption_key as has_stable_encryption_key,
+)
+from model_hub.services.key_at_rest import (
+    is_encrypted_token_shape as is_encrypted_token_shape,
+)
+from model_hub.services.key_at_rest import (
+    is_fernet_shaped_token as is_fernet_shaped_token,
+)
+from model_hub.services.key_at_rest import (
+    key_problem as key_problem,
+)
+from model_hub.services.key_at_rest import (
+    legacy_candidate_salts as legacy_candidate_salts,
+)
+from model_hub.services.key_at_rest import (
+    legacy_salt_bytes as legacy_salt_bytes,
+)
+
 logger = structlog.get_logger(__name__)
-ENCRYPTED_PREFIX = "enc::"
 WRITE_FERNET_SETTING = "FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET"
 
-
-def has_encrypted_prefix(value: Any) -> bool:
-    return isinstance(value, str) and value.startswith(ENCRYPTED_PREFIX)
+# Canonical aliases preserved for callers and tests.
+_encode_legacy_salted = encode_legacy_salted
+_decode_legacy_salted = decode_legacy_salted
 
 
 def _parse_bool_flag(raw: Any) -> bool:
@@ -92,61 +146,11 @@ def should_write_fernet_credentials() -> bool:
     return False
 
 
-def _encode_legacy_salted(plaintext: str) -> str:
-    """Encode plaintext in dev's legacy SECRET_KEY[:16]-salted base64 format."""
-    salt = str(getattr(settings, "SECRET_KEY", "") or "")[:16].encode("utf-8")
-    return base64.b64encode(salt + plaintext.encode("utf-8")).decode("ascii")
-
-
-def _decode_legacy_salted(
-    value: str,
-    *,
-    allow_unsalted_fallback: bool = False,
-    unwrap_fernet: bool = False,
-    model_label: str = "",
-) -> tuple[bool, str | None]:
-    if not value:
-        return False, None
-    try:
-        decoded = base64.b64decode(value, validate=True)
-    except (binascii.Error, ValueError):
-        return False, None
-    salt = str(getattr(settings, "SECRET_KEY", "") or "")[:16].encode("utf-8")
-    inner: str | None = None
-    if salt and decoded.startswith(salt):
-        try:
-            inner = decoded[len(salt) :].decode("utf-8")
-        except UnicodeDecodeError:
-            logger.warning("model_hub_legacy_credential_decode_failed")
-            return True, None
-    elif allow_unsalted_fallback:
-        # Fallback matching dev's legacy reader for rows salted under an earlier
-        # SECRET_KEY: base64-decode, drop the 16-byte salt prefix, and decode UTF-8.
-        if len(decoded) <= 16:
-            return False, None
-        try:
-            decoded[:16].decode("utf-8")
-            inner = decoded[16:].decode("utf-8")
-        except UnicodeDecodeError:
-            return False, None
-    else:
-        return False, None
-
-    if unwrap_fernet and inner is not None and has_encrypted_prefix(inner):
-        # Defensive unwrap: an old dev pod saving an enc:: row salt-wraps the
-        # enc:: string. Recover the true plaintext when the inner token is valid
-        # Fernet ciphertext; leave literal user values starting with enc:: intact.
-        ok, fernet_plain = _decrypt_fernet(inner, model_label, log=False)
-        if ok:
-            return True, fernet_plain
-    return True, inner
-
-
 def _is_legacy_wrapped_fernet(value: Any, *, model_label: str = "") -> bool:
     """Return True if value is legacy salted-base64 wrapping a valid enc:: token."""
     if not isinstance(value, str) or not value or has_encrypted_prefix(value):
         return False
-    matched, inner = _decode_legacy_salted(
+    matched, inner = decode_legacy_salted(
         value,
         allow_unsalted_fallback=True,
         unwrap_fernet=False,
@@ -154,7 +158,7 @@ def _is_legacy_wrapped_fernet(value: Any, *, model_label: str = "") -> bool:
     )
     if not matched or not isinstance(inner, str) or not has_encrypted_prefix(inner):
         return False
-    return _decrypt_fernet(inner, model_label, log=False)[0]
+    return decrypt_fernet_envelope(inner, model_label=model_label, log=False)[0]
 
 
 def _log_fail(model_label: str, exc_or_code: Exception | str) -> None:
@@ -179,40 +183,7 @@ def log_credential_write_refused(exc: Exception, *, endpoint: str) -> str:
 def _decrypt_fernet(
     value: str, model_label: str = "", log: bool = True
 ) -> tuple[bool, str | None]:
-    if not has_encrypted_prefix(value):
-        return False, None
-    token = value[len(ENCRYPTED_PREFIX) :]
-    if not token:
-        if log:
-            _log_fail(model_label, "EmptyCiphertextToken")
-        return False, None
-    from cryptography.fernet import InvalidToken
-
-    from integrations.services.credentials import (
-        CredentialManager,
-        EncryptionKeyNotConfigured,
-        UnreadableCredentials,
-    )
-
-    try:
-        payload = CredentialManager.decrypt(token.encode("utf-8"))
-    except (
-        UnreadableCredentials,
-        EncryptionKeyNotConfigured,
-        InvalidToken,
-        ValueError,
-        TypeError,
-        UnicodeEncodeError,
-        json.JSONDecodeError,
-    ) as exc:
-        if log:
-            _log_fail(model_label, exc)
-        return False, None
-    if not isinstance(payload, dict) or not isinstance(payload.get("v"), str):
-        if log:
-            _log_fail(model_label, "MalformedCredentialEnvelope")
-        return False, None
-    return True, payload["v"]
+    return decrypt_fernet_envelope(value, model_label=model_label, log=log)
 
 
 def _is_ephemeral_key_active() -> bool:
@@ -264,12 +235,8 @@ def has_persistent_encryption_key() -> bool:
 
 
 def _encrypt_raw(plaintext: str) -> str:
-    from integrations.services.credentials import CredentialManager
-
     _require_persistent_encryption_key()
-    blob = CredentialManager.encrypt({"v": plaintext})
-    token = blob.decode("ascii") if isinstance(blob, bytes) else str(blob)
-    return f"{ENCRYPTED_PREFIX}{token}"
+    return encrypt_fernet_envelope(plaintext)
 
 
 def is_encrypted_credential(value: Any) -> bool:

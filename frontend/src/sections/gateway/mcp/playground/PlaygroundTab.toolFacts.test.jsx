@@ -152,7 +152,9 @@ describe("PlaygroundTab tool facts (restored from v1.58.0)", () => {
         server_id: "crm-tools",
       }),
     );
-    expect(screen.getByText("Ran on server crm-tools")).toBeInTheDocument();
+    expect(screen.getByText("Server").nextSibling).toHaveTextContent(
+      "crm-tools",
+    );
   });
 
   it("runs the tool with its schema's starting arguments when none are typed", () => {

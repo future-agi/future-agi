@@ -480,7 +480,11 @@ def trace_clickhouse_query(func: Callable) -> Callable:
             return func(*args, **kwargs)
         name, kind, attributes = _clickhouse_span_args(args, kwargs)
         with _get_clickhouse_tracer().start_as_current_span(
-            name, kind=kind, attributes=attributes
+            name,
+            kind=kind,
+            attributes=attributes,
+            record_exception=False,
+            set_status_on_exception=False,
         ) as span:
             try:
                 result = func(*args, **kwargs)
@@ -546,7 +550,11 @@ def trace_clickhouse_query_async(func: Callable) -> Callable:
     async def wrapper(*args, **kwargs):
         name, kind, attributes = _clickhouse_span_args(args, kwargs)
         with _get_clickhouse_tracer().start_as_current_span(
-            name, kind=kind, attributes=attributes
+            name,
+            kind=kind,
+            attributes=attributes,
+            record_exception=False,
+            set_status_on_exception=False,
         ) as span:
             try:
                 result = await func(*args, **kwargs)
@@ -594,11 +602,16 @@ def _record_clickhouse_result(span: Any, result: Any, kwargs: dict) -> None:
 
 
 def _record_clickhouse_error(span: Any, error: Exception) -> None:
+    """Record the error's class and server code, never its text: a driver error
+    can quote the statement and the values bound into it."""
     from opentelemetry.trace import Status, StatusCode
 
-    span.set_status(Status(StatusCode.ERROR, str(error)))
-    span.set_attribute("error.type", type(error).__name__)
-    span.set_attribute("error.message", str(error))
+    error_type = type(error).__name__
+    span.set_status(Status(StatusCode.ERROR, error_type))
+    span.set_attribute("error.type", error_type)
+    code = getattr(error, "code", None)
+    if isinstance(code, int):
+        span.set_attribute("error.code", code)
 
 
 # Query entry points of clickhouse-driver (native) and clickhouse-connect (HTTP).

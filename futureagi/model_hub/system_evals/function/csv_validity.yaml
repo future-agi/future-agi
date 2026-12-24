@@ -1,0 +1,65 @@
+eval_id: 297
+name: csv_validity
+display_name: "CSV Validity"
+description: Checks whether output text is well-formed CSV with consistent column counts.
+criteria: Validates CSV syntax and uniform column counts across all non-empty rows.
+eval_tags:
+- Format
+- Deterministic
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: pass_fail
+pass_threshold: 1.0
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config:
+    delimiter: ","
+    require_header: true
+  config_params_desc:
+    output: CSV text to validate.
+    delimiter: Field delimiter character (default ',').
+    require_header: Require at least one header row (default true).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import csv
+        import io
+
+        if not isinstance(output, str) or not output.strip():
+            return {"score": 0.0, "reason": "Invalid CSV: empty output"}
+
+        delimiter = str(kwargs.get("delimiter", ","))
+        if len(delimiter) != 1:
+            raise ValueError("delimiter must be a single character")
+
+        try:
+            reader = csv.reader(io.StringIO(output.strip()), delimiter=delimiter, strict=True)
+            rows = [row for row in reader if any(cell.strip() for cell in row)]
+        except csv.Error as exc:
+            return {"score": 0.0, "reason": f"Invalid CSV syntax: {exc}"}
+
+        if not rows:
+            return {"score": 0.0, "reason": "Invalid CSV: no non-empty rows"}
+
+        expected_cols = len(rows[0])
+        if expected_cols == 0:
+            return {"score": 0.0, "reason": "Invalid CSV: empty header row"}
+
+        for idx, row in enumerate(rows[1:], start=2):
+            if len(row) != expected_cols:
+                return {
+                    "score": 0.0,
+                    "reason": (
+                        f"Invalid CSV: row {idx} has {len(row)} columns, "
+                        f"expected {expected_cols}"
+                    ),
+                }
+
+        return {
+            "score": 1.0,
+            "reason": f"Valid CSV: {len(rows)} rows x {expected_cols} columns",
+        }

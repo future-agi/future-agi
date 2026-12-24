@@ -49,23 +49,36 @@ def visible_eval_template_ids(
     workspace: Any,
     *,
     has_global_workspace_access: bool = False,
+    include_deleted: bool = False,
+    include_legacy_org_level: bool = False,
 ) -> set[str]:
-    """Subset of ``template_ids`` (as strings) that the caller may read."""
+    """Subset of ``template_ids`` (as strings) that the caller may read.
+
+    ``include_deleted`` also counts soft-deleted templates in the caller's
+    scope. ``include_legacy_org_level`` also counts the organization's legacy
+    rows with no workspace when a global-access caller is on a non-default
+    workspace of that organization. Both stay off for every other surface.
+    """
     ids = [tid for tid in template_ids if tid]
     if not ids:
         return set()
+    if include_deleted:
+        templates = EvalTemplate._base_manager.filter(id__in=ids)
+    else:
+        templates = EvalTemplate.no_workspace_objects.filter(id__in=ids, deleted=False)
+    visible_q = visible_eval_template_q(
+        organization_id,
+        workspace,
+        has_global_workspace_access=has_global_workspace_access,
+    )
+    if (
+        include_legacy_org_level
+        and has_global_workspace_access
+        and organization_id is not None
+        and workspace is not None
+        and str(workspace.organization_id) == str(organization_id)
+    ):
+        visible_q |= Q(organization_id=organization_id, workspace__isnull=True)
     return {
-        str(tid)
-        for tid in EvalTemplate.no_workspace_objects.filter(
-            id__in=ids,
-            deleted=False,
-        )
-        .filter(
-            visible_eval_template_q(
-                organization_id,
-                workspace,
-                has_global_workspace_access=has_global_workspace_access,
-            )
-        )
-        .values_list("id", flat=True)
+        str(tid) for tid in templates.filter(visible_q).values_list("id", flat=True)
     }

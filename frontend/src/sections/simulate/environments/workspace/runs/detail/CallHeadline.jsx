@@ -1,7 +1,11 @@
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
 
-import { callRowOutcome, isCallNotStarted } from "./trace/traceTable.constants";
+import {
+  callRowOutcome,
+  formatBackgroundNoise,
+  isCallNotStarted,
+} from "./trace/traceTable.constants";
 
 /**
  * The drawer header's one-line summary of the open call: its outcome, then
@@ -20,10 +24,12 @@ export default function CallHeadline({ task }) {
     task.persona && attributionTag && task.persona !== attributionTag
       ? `${task.persona} (${attributionTag})`
       : task.persona || attributionTag;
+  const noise = formatBackgroundNoise(task);
   const rest = [
     isCallNotStarted(task) && "Not charged",
     task.sourceScenario,
     personaLabel,
+    noise?.headline,
   ].filter(Boolean);
   const full = [outcome.label, ...rest].join(" · ");
   return (
@@ -53,5 +59,8 @@ CallHeadline.propTypes = {
     sourceScenario: PropTypes.string,
     persona: PropTypes.string,
     personaAttribution: PropTypes.string,
+    backgroundNoise: PropTypes.string,
+    backgroundNoiseLabel: PropTypes.string,
+    backgroundNoiseOn: PropTypes.bool,
   }).isRequired,
 };

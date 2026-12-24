@@ -16,16 +16,17 @@ import (
 // StreamGuardrailChecker inspects streaming response chunks and runs
 // post-stage guardrails on accumulated text at configurable intervals.
 type StreamGuardrailChecker struct {
-	engine        *Engine
-	rulePolicy    *policy.Policy // the policy the rules run under (RulePolicy)
-	requestPolicy policy.RequestPolicy
-	request       *models.ChatCompletionRequest
-	metadata      map[string]string
-	callerKeys    []string
-	checkInterval int    // chars between checks (0 = only check at end)
-	failureAction string // "stop" or "disclaimer"
-	accumulated   strings.Builder
-	lastCheckLen  int
+	engine            *Engine
+	rulePolicy        *policy.Policy // the policy the rules run under (RulePolicy)
+	requestPolicy     policy.RequestPolicy
+	request           *models.ChatCompletionRequest
+	metadata          map[string]string
+	callerKeys        []string
+	checkInterval     int    // chars between checks (0 = only check at end)
+	failureAction     string // "stop" or "disclaimer"
+	accumulated       strings.Builder
+	lastCheckLen      int
+	pendingDisclaimer string
 	// arguments is what the checks read in the request's tool calls'
 	// arguments, shared by every check of the stream: the request is the
 	// same at each one.
@@ -143,16 +144,37 @@ func (sc *StreamGuardrailChecker) ProcessChunk(ctx context.Context, chunk models
 }
 
 // Finish runs a final guardrail check on the full accumulated text.
-// Should be called when the stream is complete.
+// Should be called when the stream is complete. If an earlier chunk check
+// already triggered a disclaimer and no new text arrived after it, Finish
+// still returns that disclaimer so it is not lost at stream end.
 func (sc *StreamGuardrailChecker) Finish(ctx context.Context) *StreamCheckResult {
 	if sc.accumulated.Len() == 0 {
 		return &StreamCheckResult{}
 	}
 	// Only run if we haven't just checked at this length.
 	if sc.accumulated.Len() == sc.lastCheckLen {
+		if sc.pendingDisclaimer != "" {
+			disclaimer := sc.pendingDisclaimer
+			sc.pendingDisclaimer = ""
+			return &StreamCheckResult{Disclaimer: disclaimer}
+		}
 		return &StreamCheckResult{}
 	}
-	return sc.runCheck(ctx)
+	res := sc.runCheck(ctx)
+	if res.Blocked {
+		sc.pendingDisclaimer = ""
+		return res
+	}
+	if res.Disclaimer != "" {
+		sc.pendingDisclaimer = ""
+		return res
+	}
+	if sc.pendingDisclaimer != "" {
+		disclaimer := sc.pendingDisclaimer
+		sc.pendingDisclaimer = ""
+		return &StreamCheckResult{Disclaimer: disclaimer}
+	}
+	return res
 }
 
 // Blocks reports whether the checker can stop the stream: its failure
@@ -217,8 +239,12 @@ func (sc *StreamGuardrailChecker) runCheck(ctx context.Context) *StreamCheckResu
 	)
 
 	if sc.failureAction == "disclaimer" {
+		disclaimer := "\n\n[Content warning: " + msg + "]"
+		if sc.pendingDisclaimer == "" {
+			sc.pendingDisclaimer = disclaimer
+		}
 		return &StreamCheckResult{
-			Disclaimer: "\n\n[Content warning: " + msg + "]",
+			Disclaimer: disclaimer,
 		}
 	}
 

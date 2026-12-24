@@ -297,10 +297,13 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
                 )
             version = next_version(project, lens)
             topic_id = target.id
+            # The names, so Topic list history can say what went where.
             payload = {
                 "review_id": str(item.id),
                 "action": action,
                 "topic_id": str(topic_id),
+                "name": item.proposed_name,
+                "into_name": target.name,
             }
         else:
             named = (data.get("name") or "").strip()
@@ -374,9 +377,12 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
             )
         if item.state == TopicReviewState.ACCEPTED:
             raise _Refused(
+                # An added topic is a topic of the list now: Edit topics
+                # hides it, which is the way back that exists.
                 _conflict(
                     self._gm,
-                    "Undo an added topic from Topic list history.",
+                    "An added topic is part of your topic list now. Hide it "
+                    "in Edit topics if you don't want it.",
                     CANNOT_REOPEN,
                 )
             )
@@ -465,6 +471,31 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
             return RESORT_NONE
         return RESORT_QUEUED
 
+    def _start_absorb(self, project, lens: str, edit_id) -> str:
+        """Moves a merged suggestion's sessions into its target now: a
+        re-sort that asks for no topic moves the sessions of suggestions
+        merged lately (``refit.absorb_merged``). Without the starter, or when
+        it fails, they move at the nightly refit."""
+        try:
+            from tfc.temporal.topics.starters import start_resort
+        except ImportError:
+            logger.info("topics_review_absorb_unavailable", project_id=str(project.id))
+            return RESORT_NONE
+        try:
+            _awaited(
+                start_resort(
+                    str(project.id),
+                    str(project.organization_id),
+                    lens,
+                    [],
+                    str(edit_id),
+                )
+            )
+        except Exception:  # noqa: BLE001 - moving is best effort
+            logger.exception("topics_review_absorb_failed", project_id=str(project.id))
+            return RESORT_NONE
+        return RESORT_QUEUED
+
     @topics_gated
     @validated_request(
         request_serializer=TopicReviewDecisionV2RequestSerializer,
@@ -481,6 +512,7 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
         data = request.validated_data
         action = data["action"]
         accepted = None
+        merged = None
         topic_id = None
         try:
             with transaction.atomic():
@@ -504,11 +536,18 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
                     topic_id, version, edit = self._decide(request, item, data)
                     if action == "accept":
                         accepted = (item.project, item.lens, topic_id, edit.id)
+                    elif action == "merge":
+                        merged = (item.project, item.lens, edit.id)
         except _Refused as refused:
             return refused.response
         except IntegrityError:
             return edit_conflict(self._gm)
-        resort = self._start_resort(*accepted) if accepted else RESORT_NONE
+        if accepted:
+            resort = self._start_resort(*accepted)
+        elif merged:
+            resort = self._start_absorb(*merged)
+        else:
+            resort = RESORT_NONE
         return self._gm.success_response(
             {"topic_id": topic_id, "taxonomy_version": version, "resort": resort}
         )

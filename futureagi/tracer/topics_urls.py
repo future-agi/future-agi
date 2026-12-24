@@ -28,6 +28,7 @@ from tracer.views.topics import (
     review,
     sessions,
     setup,
+    simulations,
     split,
     topic,
     track,
@@ -72,6 +73,12 @@ urlpatterns = [
         "topics/measures/", overview.TopicMeasuresView.as_view(), name="topics-measures"
     ),
     path("topics/changes/", overview.TopicChangesView.as_view(), name="topics-changes"),
+    # The Topics list for your own code (⋯ › Copy API call).
+    path(
+        "v1/projects/<uuid:project_id>/topics/",
+        overview.TopicsApiView.as_view(),
+        name="topics-api-list",
+    ),
     path(
         "topics/transcript/",
         sessions.TopicTranscriptView.as_view(),
@@ -149,6 +156,11 @@ urlpatterns = [
         name="topics-assignments-lookup",
     ),
     path("topics/rate/", rate.TopicsRateView.as_view(), name="topics-rate"),
+    path(
+        "topics/simulations/",
+        simulations.TopicSimulationsView.as_view(),
+        name="topics-simulations",
+    ),
     path("topics/pricing/", org.TopicsPricingView.as_view(), name="topics-pricing"),
     path("topics/alerts/", alerts.TopicAlertsView.as_view(), name="topics-alerts"),
     path(

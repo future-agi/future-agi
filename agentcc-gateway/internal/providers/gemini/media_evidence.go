@@ -2,7 +2,6 @@ package gemini
 
 import (
 	"encoding/json"
-	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -17,17 +16,25 @@ func collectMedia(resp *geminiResponse, stream bool) *models.MediaEvidence {
 	for _, candidate := range resp.Candidates {
 		complete = complete && candidate.FinishReason != ""
 		for _, part := range candidate.Content.Parts {
+			if file := part.FileData; file != nil {
+				if isAudioMimeType(file.MimeType) {
+					m.ObservedAudioParts++
+				} else {
+					// Its bytes are not here to check.
+					m.ObservedImageParts++
+					m.InvalidImage = true
+				}
+			}
 			if part.InlineData == nil {
 				continue
 			}
 			data := part.InlineData
-			if strings.HasPrefix(data.MimeType, "audio/") {
+			if isAudioMimeType(data.MimeType) {
 				m.ObservedAudioParts++
 				continue
 			}
-			if !strings.HasPrefix(data.MimeType, "image/") {
-				continue
-			}
+			// translateResponse answers with every other part as an image,
+			// whatever its type says.
 			m.ObservedImageParts++
 			if m.ObservedImageParts > 64 || len(data.Data) > 8*1024*1024 {
 				m.InvalidImage = true

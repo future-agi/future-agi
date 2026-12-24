@@ -13,12 +13,15 @@ function Session({ gatewayId, route, children }) {
   const [open, setOpen] = useState(false);
   const [reveal, setReveal] = useState(null);
   const secret = reveal?.secret || "";
-  const blocked = reveal && route && !(
-    permits(reveal.allowedModels, route.id) &&
-    permits(reveal.allowedProviders, route.provider) &&
-    permits(reveal.requestedModels ?? [], route.id) &&
-    permits(reveal.requestedProviders ?? [], route.provider)
-  );
+  const blocked =
+    reveal &&
+    route &&
+    !(
+      permits(reveal.allowedModels, route.id) &&
+      permits(reveal.allowedProviders, route.provider) &&
+      permits(reveal.requestedModels ?? [], route.id) &&
+      permits(reveal.requestedProviders ?? [], route.provider)
+    );
   const active = useRef(true);
   React.useEffect(() => {
     active.current = true;
@@ -57,11 +60,12 @@ function Session({ gatewayId, route, children }) {
       )}
       {blocked ? (
         <Alert severity="warning">
-          The selected model does not match this key&apos;s access lists. Choose an
-          allowed model above or select Discover models. Your new key is still
-          shown here; no request has been sent.
+          The selected model does not match this key&apos;s access lists. Choose
+          an allowed model or Discover models; no request was sent.
         </Alert>
-      ) : children(secret)}
+      ) : (
+        children(secret)
+      )}
       {open && (
         <CreateKeyDialog
           open

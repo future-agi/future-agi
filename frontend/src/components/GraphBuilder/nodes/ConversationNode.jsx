@@ -94,7 +94,7 @@ const ConversationNode = ({ data, isConnectable, id }) => {
         />
         <ShowComponent condition={data?.isGlobal}>
           <Chip
-            icon={<Iconify icon="solar:global-linear" width={14} />}
+            icon={<Iconify icon="solar:global-linear" width={13} />}
             label="Global"
             size="small"
             sx={{

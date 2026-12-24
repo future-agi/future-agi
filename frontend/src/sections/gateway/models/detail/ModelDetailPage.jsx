@@ -1,6 +1,14 @@
 import React, { useCallback, useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import { Alert, Box, Button, Skeleton, Tab, Typography } from "@mui/material";
+import {
+  Alert,
+  AlertTitle,
+  Box,
+  Button,
+  Skeleton,
+  Tab,
+  Typography,
+} from "@mui/material";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { paths } from "src/routes/paths";
@@ -38,10 +46,23 @@ function Summary({ row, unverified }) {
   const chip = accessChip(row, unverified);
   const retire = row.retirement;
   return (
-    <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1 }}>
-      <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.25, minWidth: 0 }}>
+    <Box
+      sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1 }}
+    >
+      <Box
+        sx={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 0.25,
+          minWidth: 0,
+        }}
+      >
         <Mono sx={{ color: "text.secondary" }}>{row.id}</Mono>
-        <CopyButton text={row.id} label="Copy model ID" message="Model ID copied" />
+        <CopyButton
+          text={row.id}
+          label="Copy model ID"
+          message="Model ID copied"
+        />
       </Box>
       <Typography typography="s2" color="text.secondary">
         {row.uncatalogued
@@ -50,12 +71,18 @@ function Summary({ row, unverified }) {
       </Typography>
       <GatewayStatusChip tone={chip.tone} label={chip.label} />
       {retire && (
-        <GatewayStatusChip tone="warning" label={retire.date ? `Retires ${retire.date}` : "Deprecated"} />
+        <GatewayStatusChip
+          tone="warning"
+          label={retire.date ? `Retires ${retire.date}` : "Deprecated"}
+        />
       )}
     </Box>
   );
 }
-Summary.propTypes = { row: PropTypes.object.isRequired, unverified: PropTypes.bool };
+Summary.propTypes = {
+  row: PropTypes.object.isRequired,
+  unverified: PropTypes.bool,
+};
 
 // The keyed boundary resets in-memory work on model/gateway changes, not tabs.
 // Tab continuity keeps drafts, results and snapshots in memory, not view-state storage.
@@ -63,7 +90,9 @@ export default function ModelDetailPage() {
   const params = useParams();
   const id = modelIdFromParams(params);
   const data = useCatalogRows();
-  return <ModelDetailContent key={`${data.gatewayId}:${id}`} id={id} data={data} />;
+  return (
+    <ModelDetailContent key={`${data.gatewayId}:${id}`} id={id} data={data} />
+  );
 }
 
 function ModelDetailContent({ id, data }) {
@@ -73,9 +102,10 @@ function ModelDetailContent({ id, data }) {
   const [tryState, setTryState] = useState(createTryState);
   const [requestSnapshot, setRequestSnapshot] = useState(null);
   const browse = catalogBrowseState(location.state?.gatewayModelBrowse);
-  const back = location.state?.gatewayModelOrigin === "your"
-    ? { href: `${paths.dashboard.gateway.models}/your`, label: "Your models" }
-    : { href: `${browse.pathname}${browse.search}`, label: "Models" };
+  const back =
+    location.state?.gatewayModelOrigin === "your"
+      ? { href: `${paths.dashboard.gateway.models}/your`, label: "Your models" }
+      : { href: `${browse.pathname}${browse.search}`, label: "Models" };
   const setTab = useCallback(
     (_, next) => {
       const query = new URLSearchParams(location.search);
@@ -93,11 +123,16 @@ function ModelDetailContent({ id, data }) {
   const catalogRow = data.rows?.find((r) => r.id === id);
   const providerList = data.providers.data?.providers;
   const gatewayModels = data.providers.data?.gateway_models;
-  const catalogSettled = Boolean(data.status.data) && (!data.offered || Boolean(data.rows));
+  const catalogSettled =
+    Boolean(data.status.data) && (!data.offered || Boolean(data.rows));
   const servedRow = useMemo(
     () =>
       catalogSettled && !catalogRow
-        ? orgServedRow(id, providerList, findGatewayModel(gatewayModels, id, providerList))
+        ? orgServedRow(
+            id,
+            providerList,
+            findGatewayModel(gatewayModels, id, providerList),
+          )
         : null,
     [catalogSettled, catalogRow, id, providerList, gatewayModels],
   );
@@ -113,17 +148,28 @@ function ModelDetailContent({ id, data }) {
     return base;
   }, [data.rows, providerList, gatewayModels]);
   const row = catalogRow || servedRow;
-  const providersPending = !Array.isArray(providerList) && data.providers.isLoading;
-  const unverified = Boolean(data.providers.error) && !Array.isArray(providerList);
-  const retryModel = () => { data.status.refetch(); data.catalog.refetch(); };
+  const providersPending =
+    !Array.isArray(providerList) && data.providers.isLoading;
+  const unverified =
+    Boolean(data.providers.error) && !Array.isArray(providerList);
+  const retryModel = () => {
+    data.status.refetch();
+    data.catalog.refetch();
+  };
 
-  if ((data.catalog.error && !data.catalog.data) || (data.status.error && !data.status.data)) {
+  if (
+    (data.catalog.error && !data.catalog.data) ||
+    (data.status.error && !data.status.data)
+  ) {
     return (
       <GatewayPageFrame title={id || "Model"} back={back}>
         <GatewayEmptyState
           icon="catalog"
           title="Couldn't load this model"
-          description={data.catalog.error?.message || "The gateway did not answer. Try again in a moment."}
+          description={
+            data.catalog.error?.message ||
+            "The gateway did not answer. Try again in a moment."
+          }
           actionLabel="Try again"
           onAction={retryModel}
         />
@@ -162,8 +208,17 @@ function ModelDetailContent({ id, data }) {
 
   if (!row && (!data.rows || providersPending)) {
     return (
-      <GatewayPageFrame title={<Skeleton width={240} />} documentTitle={id || "Model"} back={back}>
-        <Skeleton variant="rounded" height={32} width={420} sx={{ maxWidth: "100%" }} />
+      <GatewayPageFrame
+        title={<Skeleton width={240} />}
+        documentTitle={id || "Model"}
+        back={back}
+      >
+        <Skeleton
+          variant="rounded"
+          height={32}
+          width={420}
+          sx={{ maxWidth: "100%" }}
+        />
         <Skeleton variant="rounded" height={88} />
         <Skeleton variant="rounded" height={260} />
       </GatewayPageFrame>
@@ -185,22 +240,53 @@ function ModelDetailContent({ id, data }) {
   }
 
   const note = notPushedNote(row);
-  const routesUnknown = (unverified || providersPending) && row.access === ACCESS.NONE;
+  const routesUnknown =
+    (unverified || providersPending) && row.access === ACCESS.NONE;
   const resolvedEndpoint = gatewayEndpoint(data.baseUrl, {
     hosted: data.hosted,
     deploymentModeConfirmed: data.deploymentModeConfirmed,
   });
   return (
-    <GatewayPageFrame title={row.name} documentTitle={`${row.name} · Models`} back={back}>
+    <GatewayPageFrame
+      title={row.name}
+      documentTitle={`${row.name} · Models`}
+      back={back}
+    >
       <Summary row={row} unverified={unverified || providersPending} />
       {data.providers.error && (
-        <Alert severity="warning" action={<Button color="inherit" size="small" onClick={() => data.providers.refetch()}>Try again</Button>}>
-          <Typography typography="s2" fontWeight={600}>Could not verify your providers</Typography>
-          {unverified ? "Try again to check this model's routes." : "Showing the last loaded provider routes. Try again to check for changes."}
+        <Alert
+          severity="warning"
+          action={
+            <Button
+              variant="outlined"
+              color="inherit"
+              size="small"
+              onClick={() => data.providers.refetch()}
+            >
+              Try again
+            </Button>
+          }
+        >
+          <AlertTitle>Could not verify your providers</AlertTitle>
+          {unverified
+            ? "Try again to check this model's routes."
+            : "Showing the last loaded provider routes. Try again to check for changes."}
         </Alert>
       )}
       {(data.catalog.error || data.status.error) && (
-        <Alert severity="warning" action={<Button color="inherit" size="small" onClick={retryModel}>Try model again</Button>}>
+        <Alert
+          severity="warning"
+          action={
+            <Button
+              variant="outlined"
+              color="inherit"
+              size="small"
+              onClick={retryModel}
+            >
+              Try again
+            </Button>
+          }
+        >
           Could not refresh this model. Showing the last loaded information.
         </Alert>
       )}
@@ -211,19 +297,22 @@ function ModelDetailContent({ id, data }) {
         aria-label="Model views"
         variant="scrollable"
         scrollButtons={false}
-        sx={{ borderBottom: 1, borderColor: "divider" }}
       >
-        {MODEL_TABS.map((t) => <Tab key={t} value={t} label={TAB_LABELS[t]} />)}
+        {MODEL_TABS.map((t) => (
+          <Tab key={t} value={t} label={TAB_LABELS[t]} />
+        ))}
       </CustomTabs>
-      {routesUnknown && providersPending && <Skeleton variant="rounded" height={88} />}
-      {!routesUnknown && tab === "overview" && (row.uncatalogued
-        ? (
+      {routesUnknown && providersPending && (
+        <Skeleton variant="rounded" height={88} />
+      )}
+      {!routesUnknown &&
+        tab === "overview" &&
+        (row.uncatalogued ? (
           <OrgServedOverview
             row={row}
             onTryInPlayground={() => setTab(null, "try")}
           />
-        )
-        : (
+        ) : (
           <ModelOverview
             row={row}
             onTryInPlayground={() => setTab(null, "try")}
@@ -241,14 +330,25 @@ function ModelDetailContent({ id, data }) {
           state={tryState}
           onStateChange={setTryState}
           onOpenApi={() => setTab(null, "api")}
-          onUseRequest={(snapshot) => { setRequestSnapshot(snapshot); setTab(null, "api"); }}
-          delegatedPlaygroundAvailable={data.gateway?.delegatedPlaygroundAvailable}
+          onUseRequest={(snapshot) => {
+            setRequestSnapshot(snapshot);
+            setTab(null, "api");
+          }}
+          delegatedPlaygroundAvailable={
+            data.gateway?.delegatedPlaygroundAvailable
+          }
           catalogRows={compareRows}
         />
       )}
-      {!routesUnknown && tab === "api" && requestSnapshot && row.uncatalogued && (
-        <Alert severity="info">Your submitted request is a chat request. Choose Chat in Request kind to view its code. This does not send another request or verify other model capabilities.</Alert>
-      )}
+      {!routesUnknown &&
+        tab === "api" &&
+        requestSnapshot &&
+        row.uncatalogued && (
+          <Alert severity="info">
+            Your submitted request is a chat request: choose Chat in Request
+            kind to view its code, without sending another request.
+          </Alert>
+        )}
       {!routesUnknown && tab === "api" && (
         <>
           <ModelApi
@@ -278,4 +378,7 @@ function ModelDetailContent({ id, data }) {
     </GatewayPageFrame>
   );
 }
-ModelDetailContent.propTypes = { id: PropTypes.string.isRequired, data: PropTypes.object.isRequired };
+ModelDetailContent.propTypes = {
+  id: PropTypes.string.isRequired,
+  data: PropTypes.object.isRequired,
+};

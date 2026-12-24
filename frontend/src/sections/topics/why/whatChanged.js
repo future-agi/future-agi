@@ -19,10 +19,12 @@ import {
   formatValue,
   formatWhen,
   metricLabel,
+  originText,
   shouldRetry,
   stripSources,
   timeOf,
   unitOf,
+  wholePoints,
   whyKeys,
   windowText,
 } from "./whyApi";
@@ -38,6 +40,9 @@ import {
 
 export const ALL_CHANGES_DAYS = 14;
 export const NOT_EXPLAINED = "Not explained";
+// A change the explanations checked and ruled out, as What changed this
+// week groups and names it.
+export const NO_EFFECT_FOUND = "No effect found";
 
 const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -133,10 +138,11 @@ export async function fetchRecentChanges(projectId, range, signal) {
 }
 
 /**
- * `{ events, range }`: the last two weeks' changes, or null
+ * `{ events, range, loading }`: the last two weeks' changes, or null
  * events when they are not to be shown (not read, still reading, the read
  * failed, or a source could not be read). Null events once the read is done
- * mean whether there were changes is not known.
+ * mean whether there were changes is not known. `loading` is true while
+ * they are being read, so a count of them is not given early.
  */
 export function useRecentChanges(projectId, { enabled = true } = {}) {
   const on = enabled && Boolean(projectId);
@@ -158,6 +164,7 @@ export function useRecentChanges(projectId, { enabled = true } = {}) {
   return {
     events: read ? query.data : null,
     range,
+    loading: on && query.status === "pending",
   };
 }
 
@@ -426,6 +433,66 @@ export function roleOf(roles, event) {
   return unsure ? UNKNOWN_ROLE : null;
 }
 
+/**
+ * The changes from `since` on that every saved explanation naming them
+ * ruled out ("Not it"): checked against a number that moved, and found to
+ * have no effect on it. A change any explanation names as a cause, a part,
+ * or anything else keeps that role instead.
+ */
+export function noEffectChanges(events, roles, since) {
+  const from = timeOf(since);
+  return listOf(events).filter((event) => {
+    if (!hasId(event) || roleOf(roles, event)?.state !== STATE.NOT_IT) {
+      return false;
+    }
+    const at = timeOf(event.at);
+    return at !== null && (from === null || at >= from);
+  });
+}
+
+/**
+ * How many of the changes a saved explanation names as a cause or a part
+ * of one, or null until every snapshot was read (one not read could name
+ * any of them).
+ */
+export function movedCount(events, roles, settled) {
+  if (!settled) return null;
+  return listOf(events).filter((event) => {
+    const state = roleOf(roles, event)?.state;
+    return state === STATE.CAUSE || state === STATE.PARTLY;
+  }).length;
+}
+
+/**
+ * The count line's parts: `{ count, tail }`, "11 changes" (the button that
+ * opens every change) and " · Nov 18 – Dec 1 · 3 moved your numbers", the
+ * same fourteen days All changes lists. `tail` names how many moved only
+ * once that is known.
+ */
+export function changesLine(events, range, moved) {
+  const n = listOf(events).length;
+  const parts = [
+    windowText(range),
+    Number.isFinite(moved) ? `${moved} moved your numbers` : "",
+  ].filter(Boolean);
+  return {
+    count: `${n} change${n === 1 ? "" : "s"}`,
+    tail: parts.length ? ` · ${parts.join(" · ")}` : "",
+  };
+}
+
+/**
+ * What a change is, for a list row with nothing on the page to open: its
+ * name, when it landed, its lane and where it was read, as the design's
+ * toast says it ("Shipping FAQ · Dec 3, 09:00 UTC · Knowledge base · from
+ * marked changes"). Takes a row (`{ label, when, laneLabel, origin }`).
+ */
+export function changeDetails(change) {
+  return [change?.label, change?.when, change?.laneLabel, change?.origin]
+    .filter(isText)
+    .join(" · ");
+}
+
 /** The changes from `since` on that no saved explanation names. */
 export function unnamedChanges(events, roles, since) {
   const from = timeOf(since);
@@ -438,14 +505,28 @@ export function unnamedChanges(events, roles, since) {
 
 const dayOf = (value) => formatWhen(value).split(",")[0];
 
+// The word a change's row takes. A change the explanations ruled out reads
+// as its group on this page does ("No effect found"), and only while it is
+// in that group, from `since` on: an earlier one names its lane alone, as
+// the design's All changes does. Any other keeps its explanation's word.
+function roleWord(event, role, settled, since) {
+  if (role === null) return settled ? NOT_EXPLAINED : "";
+  if (role.state !== STATE.NOT_IT) return role.word;
+  const from = timeOf(since);
+  const at = timeOf(event?.at);
+  return from === null || (at !== null && at >= from) ? NO_EFFECT_FOUND : "";
+}
+
 /**
  * One change as the page shows it: `{ id, lane, label, laneLabel, day,
  * origin, role, lead, explanationId }`. `role` is the word the explanation
  * that names it gave it, "Not explained" once every snapshot was read and
- * none names it, else "". A release the explanation folded into a prompt
- * version or model takes that change's lane, as the explanation shows it.
+ * none names it, else "". A ruled-out change from before `since` (the
+ * week's No effect found group) has no word. A release the explanation
+ * folded into a prompt version or model takes that change's lane, as the
+ * explanation shows it.
  */
-export function changeRow(event, roles, settled) {
+export function changeRow(event, roles, settled, since = null) {
   const id = String(event?.id ?? "");
   const role = roleOf(roles, event);
   const lane = isText(role?.lane)
@@ -460,8 +541,9 @@ export function changeRow(event, roles, settled) {
     label: isText(event?.label) ? event.label : laneLabel || "Change",
     laneLabel,
     day: dayOf(event?.at),
-    origin: isText(event?.origin) ? event.origin : "",
-    role: role !== null ? role.word : settled ? NOT_EXPLAINED : "",
+    when: formatWhen(event?.at),
+    origin: originText(event),
+    role: roleWord(event, role, settled, since),
     lead: role ? [STATE.CAUSE, STATE.PARTLY].includes(role.state) : false,
     explanationId: role ? role.explanationId : null,
   };
@@ -489,9 +571,11 @@ export function cardDelta(explanation) {
   const change = changeOf(result);
   if (!change) return null;
   const unit = unitOf(result);
+  // A rate's points as its levels write them, as the explainer's title.
+  const points = wholePoints(change.before, change.after, unit);
   const size =
     unit === "%"
-      ? formatValue(Math.abs(change.delta), "")
+      ? formatValue(Math.abs(points ?? change.delta), "")
       : formatAmount(change.delta, unit);
   const request = explanation?.request?.metric
     ? explanation.request
@@ -505,6 +589,16 @@ export function cardDelta(explanation) {
 
 // A day bucket starts at UTC midnight.
 const startsDay = (t) => t % DAY_MS === 0;
+
+// The closest two points' distance: the series' own step (an hour, a day).
+function stepOf(points) {
+  let step = Infinity;
+  for (let i = 1; i < points.length; i += 1) {
+    const gap = points[i].t - points[i - 1].t;
+    if (gap > 0 && gap < step) step = gap;
+  }
+  return step;
+}
 
 /**
  * The card's sparkline from the snapshot's series: `{ points, from,
@@ -557,7 +651,14 @@ export function sparkModel(result) {
   // Where each point's own vertices start in the line as drawn.
   const starts = [];
   const scaled = [];
+  // Points that are not days are missing between two more than two of the
+  // series' own steps apart: the line breaks there, as a missing day does,
+  // rather than drawing a slope across the gap.
+  const step = daily ? DAY_MS : stepOf(points);
   points.forEach((p, index) => {
+    if (!daily && index > 0 && p.t - points[index - 1].t > 2 * step) {
+      scaled.push({ x: xOf((points[index - 1].t + p.t) / 2), y: null });
+    }
     if (daily && index > 0) {
       // Each whole day with no point since the last one's end: a gap.
       const previousEnd = points[index - 1].t + DAY_MS;
@@ -580,12 +681,18 @@ export function sparkModel(result) {
   // gap comes between them.
   const next = onset === null ? -1 : points.findIndex((p) => p.t >= onset);
   const before = next > 0 ? scaled[starts[next] - 1] : null;
+  // Points that are not days: when the last one before the onset is more
+  // than two of the series' own steps before it, data is missing between,
+  // and the stretch starts at the first point after the onset, not back
+  // across the gap.
+  const gapBefore =
+    !daily && next > 0 && onset - points[next - 1].t > 2 * stepOf(points);
   const from =
     next === -1
       ? null
       : next === 0
         ? 0
-        : before.y === null
+        : before.y === null || gapBefore
           ? starts[next]
           : starts[next] - 1;
   // A bucket at or after the onset keeps it inside the box's end.

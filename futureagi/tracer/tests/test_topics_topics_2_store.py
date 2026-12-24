@@ -135,6 +135,30 @@ def test_a_persons_move_is_never_overwritten_by_the_sorting(observe_project):
     assert str(moved.topic_id) == str(promos.id)
 
 
+def test_the_fact_scope_keeps_the_same_assignments(observe_project, project):
+    refunds = topic(observe_project, "Refunds")
+    inside = fact(observe_project, "s1")
+    outside = fact(observe_project, "s2", started=NOW - timedelta(days=20))
+    for reading in (inside, outside):
+        store.assign(
+            observe_project,
+            "want",
+            reading,
+            str(refunds.id),
+            assigned_by="centroid",
+            taxonomy_version=1,
+        )
+    store.tombstone_units(str(observe_project.id), ["s2"])
+    plain = store.assignments(observe_project, "want", window=WINDOW)
+    scoped = store.with_fact_scope(plain, observe_project, WINDOW)
+    assert sorted(scoped.values_list("unit_id", flat=True)) == ["s1"]
+    assert sorted(scoped.values_list("id", flat=True)) == sorted(
+        plain.values_list("id", flat=True)
+    )
+    # Another project's facts are never in scope.
+    assert not store.with_fact_scope(plain, project, WINDOW).exists()
+
+
 def test_write_centroids_replaces_a_topics_centroid_in_a_version(observe_project):
     refunds = topic(observe_project, "Refunds")
     rows = [{"topic_id": str(refunds.id), "vector": [1, 0], "member_count": 4}]
@@ -154,6 +178,49 @@ def test_facts_filter_by_unit_and_window(observe_project):
     assert list(store.facts(observe_project, unit="sessions", window=WINDOW)) == [
         recent
     ]
+
+
+# Hub filters now keep every matching unit (up to hundreds of thousands): a
+# long list travels as one array, not one placeholder an id.
+def test_a_long_unit_list_narrows_as_one_array(observe_project, monkeypatch):
+    monkeypatch.setattr(store, "ID_ARRAY_MIN", 2)
+    ids = [str(uuid.uuid4()) for _ in range(4)]
+    for unit_id in ids[:3]:
+        fact(observe_project, unit_id)
+    wanted = set(ids[1:])
+    qs = store.facts(observe_project, unit_ids=wanted)
+    assert "= ANY(" in str(qs.query)
+    assert {f.unit_id for f in qs} == set(ids[1:3])
+    # Narrowed assignments read the same inside their joins.
+    assert store.assignments(observe_project, "want", unit_ids=wanted).count() == 0
+    # A short list binds each id.
+    assert "= ANY(" not in str(store.facts(observe_project, unit_ids={ids[0]}).query)
+    # An id holding a newline (the joined text's separator) still narrows.
+    fact(observe_project, "odd\nid")
+    odd = store.facts(observe_project, unit_ids={"odd\nid", ids[0], ids[3]})
+    assert {f.unit_id for f in odd} == {"odd\nid", ids[0]}
+
+
+def test_every_unit_of_a_window_reads_that_window_without_narrowing(observe_project):
+    from tracer.services.topics.scope import AllUnits
+
+    ids = [str(uuid.uuid4()) for _ in range(3)]
+    for unit_id in ids:
+        fact(observe_project, unit_id)
+    # Only one id held: a read that narrowed to it would find one fact.
+    every = AllUnits({ids[0]}, WINDOW)
+    assert store.facts(observe_project, window=WINDOW, unit_ids=every).count() == 3
+    # A window it does not cover is narrowed as any other set.
+    wider = (WINDOW[0] - timedelta(days=1), WINDOW[1])
+    assert store.facts(observe_project, window=wider, unit_ids=every).count() == 1
+    assert store.facts(observe_project, unit_ids=every).count() == 1
+
+
+def test_a_canonical_unit_id_is_kept_as_it_is():
+    canonical = "0b5c3a1e-7d2f-4c8a-9e61-3f2a1b0c9d8e"
+    assert store.canonical_unit_id(canonical) == canonical
+    assert store.canonical_unit_id(canonical.upper()) == canonical
+    assert store.canonical_unit_id("0b5c3a1e7d2f4c8a9e613f2a1b0c9d8e") == canonical
 
 
 def test_assignments_follow_merged_topics_and_subtopics(observe_project):
@@ -351,6 +418,37 @@ def test_coverage_sums_topics_being_sorted_when_live(observe_project, monkeypatc
     }
     Topic.objects.update(sort_progress={})
     assert store.coverage(observe_project)["sorting"] is None
+
+
+def test_sorting_reads_the_topic_furthest_behind_not_a_sum(observe_project):
+    """A re-sort sorts every one of its topics over the same sessions: 37
+    topics of 3,572 sessions read as 3,572, not 132,164."""
+    config = TopicConfig.objects.create(
+        project=observe_project, status=TopicConfigStatus.LIVE
+    )
+    for name, done in (("A", 30), ("B", 10), ("C", 20)):
+        topic(
+            observe_project,
+            name,
+            sort_progress={"done": done, "total": 40, "started_at": "x"},
+        )
+    topic(
+        observe_project,
+        "Elsewhere",
+        lens="short",
+        sort_progress={"done": 0, "total": 40, "started_at": "x"},
+    )
+
+    assert store.sorting_progress(observe_project, config) == {
+        "done": 0,
+        "total": 40,
+        "pct": 0.0,
+    }
+    assert store.sorting_progress(observe_project, config, "want") == {
+        "done": 10,
+        "total": 40,
+        "pct": 0.25,
+    }
 
 
 def test_active_centroids_use_the_newest_version_with_rows(observe_project):

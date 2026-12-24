@@ -1,4 +1,4 @@
-"""Unit tests for MCP analytics SQL buckets, p50/p95 latency, and bounded sampling."""
+"""Tests for MCP analytics SQL buckets and p50/p95 latency."""
 
 from __future__ import annotations
 
@@ -6,39 +6,69 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
+from mcp_server.models.usage import MCPUsageRecord
 from mcp_server.serializers.usage import (
     MCPUsageSummarySerializer,
     MCPUsageTimelineSerializer,
 )
 from mcp_server.views.analytics import (
-    MAX_LATENCY_PERCENTILE_SAMPLE,
     MCPAnalyticsSummaryView,
     MCPAnalyticsTimelineView,
-    _bounded_latency_percentiles,
-    _compute_percentiles,
 )
 
 
-def test_compute_percentiles_handles_empty_single_and_sorted_samples():
-    assert _compute_percentiles([]) == {0.5: 0.0, 0.95: 0.0}
-    assert _compute_percentiles([42]) == {0.5: 42.0, 0.95: 42.0}
-    pcts = _compute_percentiles(list(range(1, 101)))
-    assert pcts[0.5] == 50.5
-    assert pcts[0.95] == 95.0
+@pytest.fixture
+def record_calls(mcp_session):
+    def record(latencies, response_status="success"):
+        MCPUsageRecord.objects.bulk_create(
+            MCPUsageRecord(
+                session=mcp_session,
+                organization=mcp_session.organization,
+                workspace=mcp_session.workspace,
+                user=mcp_session.user,
+                tool_name="whoami",
+                tool_group="context",
+                response_status=response_status,
+                latency_ms=latency,
+            )
+            for latency in latencies
+        )
+
+    return record
 
 
-def test_bounded_latency_percentiles_caps_sample_slice():
-    qs = MagicMock()
-    sliced = MagicMock()
-    sliced.__getitem__.return_value = [10, 20, 30, 40, 100]
-    qs.order_by.return_value.values_list.return_value = sliced
+def _summary_percentiles(client):
+    response = client.get("/mcp/analytics/summary/")
+    assert response.status_code == 200
+    result = response.data["result"]
+    return result["p50_latency_ms"], result["p95_latency_ms"]
 
-    p50, p95 = _bounded_latency_percentiles(qs)
-    assert p50 == 30.0
-    assert p95 == 88.0
-    sliced.__getitem__.assert_called_once_with(
-        slice(None, MAX_LATENCY_PERCENTILE_SAMPLE)
-    )
+
+def test_summary_percentiles_count_every_call(auth_client, record_calls):
+    """A cap on the calls read, fastest first, would lower both values."""
+    record_calls(range(12_001))
+
+    assert _summary_percentiles(auth_client) == (6000.0, 11400.0)
+
+
+@pytest.mark.parametrize(
+    ("latencies", "expected"),
+    [
+        ([], (0.0, 0.0)),
+        ([42], (42.0, 42.0)),
+        ([100, 50, 400, 200, 150], (150.0, 360.0)),
+    ],
+    ids=["no-calls", "one-call", "between-two-calls"],
+)
+def test_summary_percentiles_interpolate_and_skip_rate_limited_calls(
+    auth_client, record_calls, latencies, expected
+):
+    record_calls(latencies)
+    record_calls([9_000] * 10, response_status="rate_limited")
+
+    assert _summary_percentiles(auth_client) == expected
 
 
 def test_mcp_analytics_summary_returns_p50_p95_error_count_and_buckets():
@@ -47,13 +77,11 @@ def test_mcp_analytics_summary_returns_p50_p95_error_count_and_buckets():
     usage_qs.aggregate.return_value = {
         "total_calls": 40,
         "avg_latency_ms": 125.44,
+        "p50_latency_ms": 150.0,
+        "p95_latency_ms": 360.04,
         "error_count": 4,
         "rate_limited_count": 0,
     }
-    sliced = MagicMock()
-    sliced.__getitem__.return_value = [50, 100, 150, 200, 400]
-    usage_qs.exclude.return_value = usage_qs
-    usage_qs.order_by.return_value.values_list.return_value = sliced
     usage_qs.annotate.return_value.values.return_value.annotate.return_value.order_by.return_value = [
         {
             "bucket": bucket_ts,

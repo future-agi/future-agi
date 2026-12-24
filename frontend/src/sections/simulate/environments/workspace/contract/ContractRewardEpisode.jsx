@@ -47,7 +47,7 @@ export default function ContractRewardEpisode({ reward, episode, buildMode, onGo
           direction="row" spacing={1.25} alignItems="center"
           sx={{ px: 1.5, py: 1.25, borderTop: "1px solid", borderColor: "divider" }}
         >
-          <Iconify icon="solar:info-circle-linear" width={15} sx={{ color: "text.subtitle", flexShrink: 0 }} />
+          <Iconify icon="solar:info-circle-linear" width={14} sx={{ color: "text.subtitle", flexShrink: 0 }} />
           <Typography sx={{ typography: "s1", color: "text.secondary", flex: 1 }}>
             {buildMode ? CONTRACT_COPY.rewardBuildNote : CONTRACT_COPY.rewardNote}
           </Typography>
@@ -96,14 +96,14 @@ export default function ContractRewardEpisode({ reward, episode, buildMode, onGo
         </Box>
         <Stack divider={<Box sx={{ borderBottom: "1px solid", borderColor: "divider" }} />} sx={{ borderTop: "1px solid", borderColor: "divider" }}>
           <Stack direction="row" spacing={1.5} sx={{ px: 1.5, py: 1.25 }} alignItems="flex-start">
-            <Iconify icon="solar:clock-circle-linear" width={16} sx={{ color: "text.subtitle", flexShrink: 0, mt: "1px" }} />
+            <Iconify icon="solar:clock-circle-linear" width={14} sx={{ color: "text.subtitle", flexShrink: 0, mt: "1px" }} />
             <Box>
               <Typography sx={{ typography: "s1", fontWeight: 500 }}>{CONTRACT_COPY.clockLabel(episode.clock.mode)}</Typography>
               <Typography sx={{ typography: "s1", color: "text.secondary" }}>{episode.clock.note}</Typography>
             </Box>
           </Stack>
           <Stack direction="row" spacing={1.5} sx={{ px: 1.5, py: 1.25 }} alignItems="flex-start">
-            <Iconify icon="solar:dice-linear" width={16} sx={{ color: "text.subtitle", flexShrink: 0, mt: "1px" }} />
+            <Iconify icon="solar:dice-linear" width={14} sx={{ color: "text.subtitle", flexShrink: 0, mt: "1px" }} />
             <Box>
               <Typography sx={{ typography: "s1", fontWeight: 500 }}>{CONTRACT_COPY.seedTitle}</Typography>
               <Typography sx={{ typography: "s1", color: "text.secondary" }}>{episode.seed.note}</Typography>

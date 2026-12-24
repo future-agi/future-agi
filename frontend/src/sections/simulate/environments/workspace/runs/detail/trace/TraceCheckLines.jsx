@@ -177,7 +177,7 @@ function Row({ item }) {
             aria-label={C.state[item.state]}
             sx={{ display: "flex", color: look.color, flexShrink: 0 }}
           >
-            <Iconify icon={look.icon} width={14} aria-hidden="true" />
+            <Iconify icon={look.icon} width={13} aria-hidden="true" />
           </Box>
           <Typography
             noWrap
@@ -222,7 +222,7 @@ function Row({ item }) {
           title={C.state[item.state]}
           sx={{ display: "flex", color: look.color, flexShrink: 0 }}
         >
-          <Iconify icon={look.icon} width={14} aria-hidden="true" />
+          <Iconify icon={look.icon} width={13} aria-hidden="true" />
         </Box>
         <Typography
           noWrap

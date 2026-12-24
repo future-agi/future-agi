@@ -616,6 +616,51 @@ def _find_live_guardrail_entry(
     return None
 
 
+def policy_owner_for_check(
+    org: Any,
+    guardrails: object,
+    check_name: str,
+    *,
+    target_field: str | None = None,
+) -> tuple[str, str] | None:
+    """Return ``(policy_id, policy_name)`` if owned by a live named policy.
+
+    Returns ``None`` when the check has no owning policy, belongs only to the
+    internal ``__ui_guardrails__`` quick-editor mirror policy, or points at a
+    missing or deleted policy row.
+    """
+    found = _find_live_guardrail_entry(
+        guardrails, check_name, target_field=target_field
+    )
+    if found is None:
+        return None
+    _, entry = found
+    pid = _parse_uuid(entry.get("_policy"))
+    if pid is None:
+        return None
+    raw_name = entry.get("_policy_name")
+    if raw_name == UI_GUARDRAILS_POLICY_NAME:
+        return None
+    policy = (
+        AgentccGuardrailPolicy.no_workspace_objects.filter(
+            id=pid,
+            organization=org,
+            deleted=False,
+        )
+        .exclude(name=UI_GUARDRAILS_POLICY_NAME)
+        .only("id", "name")
+        .first()
+    )
+    if policy is None:
+        return None
+    resolved_name = (
+        raw_name.strip()
+        if isinstance(raw_name, str) and raw_name.strip()
+        else str(policy.name or "").strip()
+    )
+    return str(policy.id), resolved_name
+
+
 def lock_ui_guardrails_policy(
     org: Any, *, create: bool = False
 ) -> tuple[AgentccGuardrailPolicy | None, bool]:

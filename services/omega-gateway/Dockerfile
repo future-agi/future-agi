@@ -6,6 +6,8 @@ FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdc
 WORKDIR /app
 COPY package.json ./
 COPY src ./src
+# A checkout made under a strict umask has files only their owner can read.
+RUN chmod -R a+rX /app
 # No route list ships in the image: the Console route manifest is loaded from EE at runtime and
 # the route policy is a deployment file (OMEGA_GATEWAY_ROUTE_POLICY_FILE); see README.md.
 

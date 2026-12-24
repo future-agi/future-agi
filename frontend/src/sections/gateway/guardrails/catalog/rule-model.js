@@ -230,6 +230,28 @@ export function thresholdOf(
   return storedThreshold(check, defaultThreshold);
 }
 
+const UI_GUARDRAILS_POLICY_NAME = "__ui_guardrails__";
+
+/**
+ * Returns owning policy metadata (`{ id, name }`) when a guardrail check is
+ * owned by a named policy (not the internal quick-editor mirror policy),
+ * otherwise null.
+ */
+export function policyOwnerOf(check) {
+  const id = check?._policy;
+  if (typeof id !== "string" || !id.trim()) return null;
+  const rawName =
+    typeof check?._policy_name === "string" ? check._policy_name.trim() : "";
+  if (
+    !rawName ||
+    rawName === UI_GUARDRAILS_POLICY_NAME ||
+    rawName.startsWith("__")
+  ) {
+    return null;
+  }
+  return { id: id.trim(), name: rawName };
+}
+
 const statsByName = (list, key) =>
   new Map((Array.isArray(list) ? list : []).map((item) => [item?.[key], item]));
 
@@ -259,6 +281,7 @@ export function ruleRows(
       const ruleName = check?._originalName || check?.name || catalogName;
       const stat = stats.get(catalogName) || stats.get(ruleName) || {};
       const review = reviews.get(catalogName) || reviews.get(ruleName);
+      const policyOwner = policyOwnerOf(check);
       return {
         id: catalogName,
         ruleName,
@@ -293,6 +316,8 @@ export function ruleRows(
             ? Number(review.correct_rate)
             : null,
         needsSetup: needsSetup(meta, check),
+        policyOwner,
+        policyOwned: Boolean(policyOwner),
         check,
       };
     },

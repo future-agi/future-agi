@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 from unittest.mock import patch
 
+import httpx
 import pytest
 from rest_framework.test import APIRequestFactory, force_authenticate
 
@@ -11,7 +12,8 @@ from accounts.models.organization_membership import OrganizationMembership
 from agentcc.models import AgentccMCPToolRevision, AgentccOrgConfig
 from agentcc.services import mcp_revisions
 from agentcc.services.gateway_admin import mcp_revisions as gateway_revisions
-from agentcc.services.gateway_client import GatewayClientError
+from agentcc.services.gateway_client import GatewayClient, GatewayClientError
+from agentcc.services.org_config_writer import activate_config_version
 from agentcc.views.mcp_revisions import (
     MCPRevisionApproveBaselineView,
     MCPRevisionApproveView,
@@ -233,6 +235,132 @@ def test_reject_and_approve_baseline_lifecycle():
     assert baseline_out["gateway_synced"] is False
 
 
+REV_A, REV_B = "a" * 64, "b" * 64
+
+
+def _tick(org, *records):
+    """One pull while the gateway holds ``records``."""
+    with patch.object(gateway_revisions, "list_revisions", return_value=list(records)):
+        return mcp_revisions.pull(org)
+
+
+def _approve(org, row, admin, *, synced=True):
+    with patch("agentcc.services.config_push.push_org_config", return_value=synced):
+        return mcp_revisions.approve(org, row.pk, admin)
+
+
+def _row(org, revision):
+    return AgentccMCPToolRevision.objects.get(organization=org, revision=revision)
+
+
+def _pinned(org):
+    active = AgentccOrgConfig.objects.get(organization=org, is_active=True)
+    return mcp_revisions.pins_of(active.mcp).get("srv-1/search")
+
+
+def test_a_held_tool_that_was_not_listed_for_one_tick_can_be_accepted():
+    org, admin = _make_org_and_user("rev-back")
+    _seed_mcp_config(org, pins={"srv-1/search": "0" * 64})
+    _tick(org, _revision_record(org, revision=REV_A, previous_revision="0" * 64))
+    _tick(org)
+    assert _row(org, REV_A).status == "superseded"
+
+    _tick(org, _revision_record(org, revision=REV_A, previous_revision="0" * 64))
+    assert _row(org, REV_A).status == "pending"
+    assert _approve(org, _row(org, REV_A), admin)["status"] == "approved"
+    assert _pinned(org) == REV_A
+
+
+def test_a_tool_that_goes_back_to_an_earlier_revision_can_be_accepted_again():
+    org, admin = _make_org_and_user("rev-return")
+    _seed_mcp_config(org, pins={"srv-1/search": "0" * 64})
+    for revision in (REV_A, REV_B):
+        _tick(org, _revision_record(org, revision=revision))
+        _approve(org, _row(org, revision), admin)
+    row = _row(org, REV_A)
+    assert (row.status, row.decided_by) == ("superseded", admin)
+
+    record = _revision_record(org, revision=REV_A, previous_revision=REV_B)
+    record["definition"] = {"name": "search", "description": "Back again"}
+    record["diff"] = [{"field": "description", "before": "B", "after": "Back again"}]
+    _tick(org, record)
+    row = _row(org, REV_A)
+    assert row.status == "pending"
+    assert (row.decided_by, row.decided_at) == (None, None)
+    assert row.previous_revision == REV_B
+    assert (row.definition, row.diff) == (record["definition"], record["diff"])
+
+    _approve(org, row, admin)
+    assert _pinned(org) == REV_A
+    assert _row(org, REV_B).status == "superseded"
+
+
+def test_an_accepted_revision_can_be_accepted_again_after_a_config_restore():
+    org, admin = _make_org_and_user("rev-restore")
+    first = _seed_mcp_config(org, pins={"srv-1/search": REV_A})
+    held = _revision_record(org, revision=REV_B, previous_revision=REV_A)
+    _tick(org, held)
+    _approve(org, _row(org, REV_B), admin)
+    with patch("agentcc.services.config_push.push_org_config", return_value=True):
+        activate_config_version(first)
+    assert (_row(org, REV_B).status, _pinned(org)) == ("approved", REV_A)
+
+    held["diff"] = [{"field": "description", "before": "A", "after": "B"}]
+    _tick(org, held)
+    row = _row(org, REV_B)
+    assert (row.status, row.decided_by, row.decided_at) == ("pending", None, None)
+    assert (row.previous_revision, row.diff) == (REV_A, held["diff"])
+    rows = list(AgentccMCPToolRevision.objects.filter(organization=org).values())
+    _tick(org, held)
+    assert rows == list(
+        AgentccMCPToolRevision.objects.filter(organization=org).values()
+    )
+    _approve(org, row, admin)
+    assert _pinned(org) == REV_B
+
+
+def test_a_rejected_revision_stays_rejected_when_it_is_listed_again():
+    org, admin = _make_org_and_user("rev-stay-rejected")
+    _seed_mcp_config(org, pins={"srv-1/search": "0" * 64})
+    record = _revision_record(org, revision=REV_A)
+    _tick(org, record)
+    mcp_revisions.reject(org, _row(org, REV_A).pk, admin)
+    _tick(org)
+    _tick(org, record)
+    row = _row(org, REV_A)
+    assert (row.status, row.decided_by) == ("rejected", admin)
+
+
+def test_a_tick_before_the_gateway_has_the_new_pin_keeps_the_accepted_revision():
+    org, admin = _make_org_and_user("rev-late-pin")
+    _seed_mcp_config(org, pins={"srv-1/search": "0" * 64})
+    before = [_revision_record(org, revision=r) for r in (REV_A, REV_B)]
+    _tick(org, *before)
+    assert not _approve(org, _row(org, REV_B), admin, synced=False)["gateway_synced"]
+
+    _tick(org, *before)
+    row = _row(org, REV_B)
+    assert (row.status, row.decided_by, _pinned(org)) == ("approved", admin, REV_B)
+    # The gateway has the pin now and holds nothing.
+    _tick(org)
+    assert _row(org, REV_A).status == "superseded"
+    assert (_row(org, REV_B).status, _pinned(org)) == ("approved", REV_B)
+
+
+def test_the_pinned_revision_is_not_held_again():
+    org, _ = _make_org_and_user("rev-pinned")
+    _seed_mcp_config(org, pins={"srv-1/search": REV_A})
+    AgentccMCPToolRevision.objects.create(
+        organization=org,
+        server_id="srv-1",
+        tool="search",
+        revision=REV_A,
+        status="superseded",
+    )
+    _tick(org, _revision_record(org, revision=REV_A))
+    assert _row(org, REV_A).status == "superseded"
+
+
 def test_views_enforce_tenancy_membership_admin_and_query_validation():
     org_a, admin_a = _make_org_and_user("rev-view-a", level=Level.ADMIN)
     org_b, admin_b = _make_org_and_user("rev-view-b", level=Level.ADMIN)
@@ -365,3 +493,51 @@ def test_approve_in_non_default_workspace_deactivates_org_config():
     active = AgentccOrgConfig.no_workspace_objects.get(organization=org, is_active=True)
     assert active.version == 2
     assert active.mcp["pinning"]["pins"]["srv-1/ws_tool"] == "9" * 64
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected_message"),
+    [
+        (httpx.ReadError("connection reset"), "transport error"),
+        (httpx.RemoteProtocolError("server disconnected"), "transport error"),
+        (ValueError("Expecting value"), "not JSON"),
+    ],
+)
+def test_gateway_admin_maps_transport_and_non_json_errors(exc, expected_message):
+    with patch.object(GatewayClient, "_request", side_effect=exc):
+        with pytest.raises(GatewayClientError, match=expected_message) as rev_err:
+            gateway_revisions.list_revisions("org-1")
+        assert rev_err.value.status_code is None
+
+        with pytest.raises(GatewayClientError, match=expected_message) as tools_err:
+            gateway_revisions.list_tools("org-1")
+        assert tools_err.value.status_code is None
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        httpx.ReadError("connection reset"),
+        ValueError("Expecting value"),
+    ],
+)
+def test_revision_list_view_falls_back_on_transport_and_non_json_errors(exc):
+    org, admin = _make_org_and_user("rev-fallback", level=Level.ADMIN)
+    _seed_mcp_config(org)
+    stored = AgentccMCPToolRevision.objects.create(
+        organization=org,
+        server_id="srv-1",
+        tool="cached_tool",
+        revision="a" * 64,
+        status=AgentccMCPToolRevision.Status.PENDING,
+    )
+
+    request = APIRequestFactory().get("/agentcc/mcp/revisions/?status=pending")
+    request.organization = org
+    force_authenticate(request, user=admin)
+    with patch.object(GatewayClient, "_request", side_effect=exc):
+        response = MCPRevisionListView.as_view()(request)
+
+    assert response.status_code == 200
+    assert response.data["result"]["gateway_synced"] is False
+    assert [item["id"] for item in response.data["result"]["revisions"]] == [stored.pk]

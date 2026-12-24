@@ -102,7 +102,7 @@ export default function DevKeysView() {
             <Typography
               variant="body2"
               noWrap
-              sx={{ fontSize: 12, minWidth: 0, flex: "0 1 auto" }}
+              sx={{ fontSize: 11, minWidth: 0, flex: "0 1 auto" }}
             >
               {getValue()}
             </Typography>
@@ -147,7 +147,7 @@ export default function DevKeysView() {
                   height: 24,
                 }}
               />
-              <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+              <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
                 {val}
               </Typography>
             </Box>
@@ -165,7 +165,7 @@ export default function DevKeysView() {
           const date = new Date(val);
           if (isNaN(date.getTime())) return "";
           return (
-            <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+            <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
               {format(date, "MM-dd-yyyy")}
             </Typography>
           );
@@ -262,7 +262,7 @@ export default function DevKeysView() {
               color: "text.secondary",
             }}
           >
-            <Iconify icon="solar:key-square-linear" width={28} />
+            <Iconify icon="solar:key-square-linear" width={25} />
           </Box>
           <Box
             display="flex"

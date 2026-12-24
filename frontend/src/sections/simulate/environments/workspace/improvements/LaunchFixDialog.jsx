@@ -164,7 +164,7 @@ export const RunEpochButton = (props) => (
     size="small"
     variant="contained"
     color="primary"
-    startIcon={<Iconify icon="solar:play-bold" width={16} />}
+    startIcon={<Iconify icon="solar:play-bold" width={14} />}
     {...props}
   >
     Run Epoch
@@ -716,7 +716,7 @@ export function LaunchFixSetup({
                 ? "solar:alt-arrow-up-linear"
                 : "solar:alt-arrow-down-linear"
             }
-            width={16}
+            width={14}
           />
         }
         sx={{ typography: "s2", mt: 1.5, ml: -1, color: "text.secondary" }}

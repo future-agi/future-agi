@@ -24,7 +24,7 @@ import { remoteOfForm } from "./remoteScorerForm";
 
 const pre = {
   fontFamily: "monospace",
-  fontSize: 12,
+  fontSize: 11,
   whiteSpace: "pre-wrap",
   wordBreak: "break-all",
   bgcolor: "background.neutral",

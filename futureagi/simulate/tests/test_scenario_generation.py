@@ -1045,3 +1045,315 @@ class TestGenerateScenarioRowsPrefetch:
                     description="test",
                     new_rows_id=row_ids,
                 )
+
+
+@pytest.mark.integration
+class TestFailedScenarioCellsEnd:
+    """A failed or short generation must end every cell it was meant to fill.
+
+    The views create the new cells as ``running``; nothing else ends them, so a
+    cell the task never reaches stays ``running`` for good.
+    """
+
+    @staticmethod
+    def _scenario(dataset, agent_definition, organization, workspace):
+        return TestGenerateScenarioRowsPrefetch._make_scenario_and_graph(
+            dataset, agent_definition, organization, workspace
+        )
+
+    @staticmethod
+    def _running_cells(dataset, columns, row_ids):
+        Cell.objects.bulk_create(
+            [
+                Cell(
+                    dataset=dataset,
+                    column=c,
+                    row_id=rid,
+                    value=None,
+                    status=CellStatus.RUNNING.value,
+                )
+                for rid in row_ids
+                for c in columns
+            ]
+        )
+
+    @staticmethod
+    def _generate_rows(dataset, scenario, row_ids, cases, num_rows=None):
+        from simulate.tasks.scenario_tasks import generate_scenario_rows
+
+        with (
+            patch(
+                "simulate.tasks.scenario_tasks.EnhancedScenariosAgent"
+            ) as mock_agent_cls,
+            patch("simulate.tasks.scenario_tasks.close_old_connections"),
+        ):
+            agent = mock_agent_cls.return_value
+            agent.graph_generator.get_branches.return_value = []
+            agent._generate_cases_for_branches.return_value = cases
+            generate_scenario_rows(
+                dataset_id=dataset.id,
+                scenario_id=scenario.id,
+                num_rows=num_rows if num_rows is not None else len(row_ids),
+                description="test",
+                new_rows_id=row_ids,
+            )
+
+    def test_rows_the_agent_returned_no_case_for_end_in_error(
+        self, db, scenario_dataset, agent_definition, organization, workspace
+    ):
+        columns = list(Column.objects.filter(dataset=scenario_dataset))
+        row_ids = TestGenerateScenarioRowsPrefetch._seed_rows(scenario_dataset, 4)
+        self._running_cells(scenario_dataset, columns, row_ids)
+        scenario = self._scenario(
+            scenario_dataset, agent_definition, organization, workspace
+        )
+        cases = TestGenerateScenarioRowsPrefetch._build_cases(2, columns)
+
+        self._generate_rows(scenario_dataset, scenario, row_ids, cases)
+
+        for i, rid in enumerate(row_ids):
+            statuses = set(
+                Cell.objects.filter(row_id=rid).values_list("status", flat=True)
+            )
+            expected = CellStatus.PASS.value if i < 2 else CellStatus.ERROR.value
+            assert statuses == {expected}, f"row {i}: {statuses}"
+        assert not Cell.objects.filter(
+            dataset=scenario_dataset, status=CellStatus.RUNNING.value
+        ).exists()
+
+    def test_the_rows_that_were_filled_keep_their_values(
+        self, db, scenario_dataset, agent_definition, organization, workspace
+    ):
+        columns = list(Column.objects.filter(dataset=scenario_dataset))
+        row_ids = TestGenerateScenarioRowsPrefetch._seed_rows(scenario_dataset, 3)
+        self._running_cells(scenario_dataset, columns, row_ids)
+        scenario = self._scenario(
+            scenario_dataset, agent_definition, organization, workspace
+        )
+        cases = TestGenerateScenarioRowsPrefetch._build_cases(1, columns)
+
+        self._generate_rows(scenario_dataset, scenario, row_ids, cases)
+
+        for c in columns:
+            cell = Cell.objects.get(row_id=row_ids[0], column=c)
+            assert cell.value == f"val_r0_c{c.name}"
+        for rid in row_ids[1:]:
+            assert set(
+                Cell.objects.filter(row_id=rid).values_list("value", flat=True)
+            ) == {None}
+
+    def test_rows_outside_the_new_rows_are_not_touched(
+        self, db, scenario_dataset, agent_definition, organization, workspace
+    ):
+        columns = list(Column.objects.filter(dataset=scenario_dataset))
+        all_ids = TestGenerateScenarioRowsPrefetch._seed_rows(scenario_dataset, 3)
+        old_ids, new_ids = all_ids[:1], all_ids[1:]
+        # Another generation on the same dataset is still running its own cells
+        self._running_cells(scenario_dataset, columns, old_ids)
+        self._running_cells(scenario_dataset, columns, new_ids)
+        scenario = self._scenario(
+            scenario_dataset, agent_definition, organization, workspace
+        )
+        cases = TestGenerateScenarioRowsPrefetch._build_cases(1, columns)
+
+        self._generate_rows(scenario_dataset, scenario, new_ids, cases)
+
+        old_cells = Cell.objects.filter(row_id__in=old_ids)
+        assert old_cells.count() == len(columns)
+        assert set(old_cells.values_list("status", flat=True)) == {
+            CellStatus.RUNNING.value
+        }
+
+    def test_a_cell_that_already_ended_is_not_overwritten_by_the_cleanup(
+        self, db, scenario_dataset, agent_definition, organization, workspace
+    ):
+        columns = list(Column.objects.filter(dataset=scenario_dataset))
+        row_ids = TestGenerateScenarioRowsPrefetch._seed_rows(scenario_dataset, 2)
+        self._running_cells(scenario_dataset, columns, row_ids)
+        done = Cell.objects.get(row_id=row_ids[1], column=columns[0])
+        done.status = CellStatus.PASS.value
+        done.value = "kept"
+        done.save()
+        scenario = self._scenario(
+            scenario_dataset, agent_definition, organization, workspace
+        )
+        cases = TestGenerateScenarioRowsPrefetch._build_cases(1, columns)
+
+        self._generate_rows(scenario_dataset, scenario, row_ids, cases)
+
+        done.refresh_from_db()
+        assert (done.status, done.value) == (CellStatus.PASS.value, "kept")
+
+    @staticmethod
+    def _new_columns(dataset, names):
+        columns = [
+            Column.objects.create(
+                dataset=dataset,
+                name=name,
+                data_type="text",
+                source=SourceChoices.OTHERS.value,
+                status=StatusType.RUNNING.value,
+            )
+            for name in names
+        ]
+        return columns, [str(c.id) for c in columns]
+
+    @staticmethod
+    def _add_columns(dataset, scenario, names, column_ids, generated=None, error=None):
+        from simulate.tasks.scenario_tasks import add_scenario_columns_task
+
+        info = [{"name": n, "data_type": "text", "description": n} for n in names]
+        with (
+            patch(
+                "simulate.tasks.scenario_tasks.generate_scenario_columns",
+                side_effect=error,
+                return_value=generated,
+            ),
+            patch("simulate.tasks.scenario_tasks.close_old_connections"),
+            # The activity wrapper closes connections around the call too; the
+            # test connection must stay open.
+            patch("tfc.temporal.drop_in.decorator.close_old_connections"),
+        ):
+            return add_scenario_columns_task(
+                dataset_id=str(dataset.id),
+                scenario_id=str(scenario.id),
+                new_columns_info=info,
+                new_column_ids=column_ids,
+            )
+
+    def test_add_columns_failure_ends_the_new_cells(
+        self, db, scenario_dataset, agent_definition, organization, workspace
+    ):
+        old_columns = list(Column.objects.filter(dataset=scenario_dataset))
+        row_ids = TestGenerateScenarioRowsPrefetch._seed_rows(scenario_dataset, 3)
+        TestGenerateScenarioRowsPrefetch._seed_cells(
+            scenario_dataset, old_columns, row_ids
+        )
+        new_columns, new_ids = self._new_columns(scenario_dataset, ["tone", "locale"])
+        self._running_cells(scenario_dataset, new_columns, row_ids)
+        scenario = self._scenario(
+            scenario_dataset, agent_definition, organization, workspace
+        )
+
+        with pytest.raises(RuntimeError, match="model down"):
+            self._add_columns(
+                scenario_dataset,
+                scenario,
+                ["tone", "locale"],
+                new_ids,
+                error=RuntimeError("model down"),
+            )
+
+        new_cells = Cell.objects.filter(column__in=new_columns)
+        assert new_cells.count() == 6
+        assert set(new_cells.values_list("status", flat=True)) == {
+            CellStatus.ERROR.value
+        }
+        assert set(
+            Column.objects.filter(id__in=new_ids).values_list("status", flat=True)
+        ) == {StatusType.FAILED.value}
+        old_cells = Cell.objects.filter(column__in=old_columns)
+        assert set(old_cells.values_list("status", flat=True)) == {
+            CellStatus.PASS.value
+        }
+
+    def test_add_columns_failure_still_raises_the_original_error_when_the_cleanup_fails(
+        self, db, scenario_dataset, agent_definition, organization, workspace, caplog
+    ):
+        from django.db import OperationalError
+
+        new_columns, new_ids = self._new_columns(scenario_dataset, ["tone"])
+        row_ids = TestGenerateScenarioRowsPrefetch._seed_rows(scenario_dataset, 2)
+        self._running_cells(scenario_dataset, new_columns, row_ids)
+        scenario = self._scenario(
+            scenario_dataset, agent_definition, organization, workspace
+        )
+
+        with (
+            patch(
+                "simulate.tasks.scenario_tasks._end_running_cells",
+                side_effect=OperationalError("connection lost"),
+            ),
+            caplog.at_level("ERROR"),
+            pytest.raises(RuntimeError, match="model down"),
+        ):
+            self._add_columns(
+                scenario_dataset,
+                scenario,
+                ["tone"],
+                new_ids,
+                error=RuntimeError("model down"),
+            )
+
+        # The cleanup's own failure is logged, not raised over the real one
+        assert "Error ending the new cells" in caplog.text
+        assert "connection lost" in caplog.text
+        # The columns are still marked failed before the cleanup runs
+        assert set(
+            Column.objects.filter(id__in=new_ids).values_list("status", flat=True)
+        ) == {StatusType.FAILED.value}
+
+    def test_add_columns_that_returns_fewer_rows_ends_the_missing_cells(
+        self, db, scenario_dataset, agent_definition, organization, workspace
+    ):
+        import pandas as pd
+
+        row_ids = TestGenerateScenarioRowsPrefetch._seed_rows(scenario_dataset, 3)
+        # Two columns: a cleanup that ended only the first would leave the second running
+        new_columns, new_ids = self._new_columns(scenario_dataset, ["tone", "locale"])
+        self._running_cells(scenario_dataset, new_columns, row_ids)
+        scenario = self._scenario(
+            scenario_dataset, agent_definition, organization, workspace
+        )
+        generated = pd.DataFrame(
+            {"tone": ["warm", "dry"], "locale": ["en", "fr"]},
+            index=[str(row_ids[0]), str(row_ids[1])],
+        )
+
+        self._add_columns(
+            scenario_dataset,
+            scenario,
+            ["tone", "locale"],
+            new_ids,
+            generated=generated,
+        )
+
+        for column, values in zip(
+            new_columns, (["warm", "dry"], ["en", "fr"]), strict=True
+        ):
+            by_row = {
+                str(c.row_id): (c.status, c.value)
+                for c in Cell.objects.filter(column=column)
+            }
+            assert by_row == {
+                str(row_ids[0]): (CellStatus.PASS.value, values[0]),
+                str(row_ids[1]): (CellStatus.PASS.value, values[1]),
+                str(row_ids[2]): (CellStatus.ERROR.value, None),
+            }, column.name
+
+    def test_add_columns_that_succeeds_leaves_no_cell_running(
+        self, db, scenario_dataset, agent_definition, organization, workspace
+    ):
+        import pandas as pd
+
+        row_ids = TestGenerateScenarioRowsPrefetch._seed_rows(scenario_dataset, 2)
+        new_columns, new_ids = self._new_columns(scenario_dataset, ["tone"])
+        self._running_cells(scenario_dataset, new_columns, row_ids)
+        scenario = self._scenario(
+            scenario_dataset, agent_definition, organization, workspace
+        )
+        generated = pd.DataFrame(
+            {"tone": ["warm", "dry"]}, index=[str(r) for r in row_ids]
+        )
+
+        result = self._add_columns(
+            scenario_dataset, scenario, ["tone"], new_ids, generated=generated
+        )
+
+        assert result["status"] == "success"
+        assert set(
+            Cell.objects.filter(column__in=new_columns).values_list("status", flat=True)
+        ) == {CellStatus.PASS.value}
+        assert set(
+            Column.objects.filter(id__in=new_ids).values_list("status", flat=True)
+        ) == {StatusType.COMPLETED.value}

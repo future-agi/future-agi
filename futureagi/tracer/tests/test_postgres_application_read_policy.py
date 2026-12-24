@@ -366,3 +366,64 @@ def test_bounded_list_postgres_reads_does_not_hold_transaction_across_clickhouse
         assert pg.in_atomic_block is False
 
     assert pg.timeout == "750ms" and not pg.in_atomic_block and not pg.wrappers
+
+
+@pytest.mark.parametrize("inner_fails", [False, True])
+def test_nested_scope_inside_release_after_statement_inherits_per_statement_release(
+    inner_fails,
+):
+    pg = FakePostgres(outer=False, timeout="750ms")
+    tx_states: list[bool] = []
+    with pg.scope(
+        release_after_statement=True,
+        statement_timeout_ms=lambda: 500,
+    ):
+        pg.execute("SELECT outer_before")
+        tx_states.append(pg.in_atomic_block)
+        try:
+            with pg.scope(
+                read_only=True,
+                statement_timeout_ms=lambda: 120,
+            ):
+                pg.execute("SELECT inner_first")
+                tx_states.append(pg.in_atomic_block)
+                pg.execute("SELECT inner_second")
+                tx_states.append(pg.in_atomic_block)
+                if inner_fails:
+                    raise ValueError("inner caller failure")
+        except ValueError:
+            pass
+        pg.execute("SELECT outer_after")
+        tx_states.append(pg.in_atomic_block)
+
+    assert tx_states == [False, False, False, False]
+    assert pg.query_timeouts == ["500", "120", "120", "500"]
+    assert pg.timeout == "750ms" and not pg.in_atomic_block and not pg.wrappers
+    assert not any(ev == "savepoint" for ev, _ in pg.events)
+    assert sum(1 for ev, _ in pg.events if ev == "commit") == 4
+    # Inner read_only=True must emit SET TRANSACTION READ ONLY before set_config.
+    inner_at = pg.events.index(("SELECT inner_first", ()))
+    begin_at = max(i for i in range(inner_at) if pg.events[i][0] == "begin")
+    tx_slice = [sql for sql, _ in pg.events[begin_at + 1 : inner_at]]
+    assert tx_slice[0] == "SET TRANSACTION READ ONLY"
+
+
+def test_nested_repeatable_read_inside_release_scope_keeps_snapshot_then_resumes_release():
+    pg = FakePostgres(outer=False, timeout="750ms")
+    with pg.scope(release_after_statement=True):
+        pg.execute("SELECT outer_before")
+        assert pg.in_atomic_block is False
+        with pg.scope(read_only=True, repeatable_read=True):
+            pg.execute("SELECT snap_1")
+            assert pg.in_atomic_block is True
+            pg.execute("SELECT snap_2")
+            assert pg.in_atomic_block is True
+        assert pg.in_atomic_block is False
+        pg.execute("SELECT outer_after")
+        assert pg.in_atomic_block is False
+
+    assert pg.timeout == "750ms" and not pg.in_atomic_block and not pg.wrappers
+    assert (
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
+        None,
+    ) in pg.events

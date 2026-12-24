@@ -8,6 +8,14 @@ describe("deleteBlockedReason", () => {
     ).toBeNull();
   });
 
+  it("lets an agent be deleted when its tab lists only a build that tests nothing", () => {
+    expect(
+      deleteBlockedReason({ environmentCount: 1, testedByEnvironment: false }, [
+        { name: "Failed build" },
+      ]),
+    ).toBeNull();
+  });
+
   it("names how many environments its tab lists when names are unavailable", () => {
     expect(
       deleteBlockedReason({ environmentCount: 2, testedByEnvironment: true }),

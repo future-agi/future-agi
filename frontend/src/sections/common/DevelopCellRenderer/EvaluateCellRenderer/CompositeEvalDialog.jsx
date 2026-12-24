@@ -40,7 +40,7 @@ const CompositeEvalDialog = () => {
       >
         Composite evaluation breakdown
         <IconButton size="small" onClick={close} aria-label="Close">
-          <Iconify icon="solar:close-linear" width={20} />
+          <Iconify icon="solar:close-linear" width={18} />
         </IconButton>
       </DialogTitle>
       <DialogContent dividers sx={{ p: 0 }}>

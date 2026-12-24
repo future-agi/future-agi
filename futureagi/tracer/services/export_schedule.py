@@ -14,6 +14,7 @@ from tracer.models.bulk_export import BulkExportJob
 from tracer.models.export_schedule import ExportSchedule
 from tracer.serializers.bulk_export import validate_export_query
 from tracer.services.bulk_export import (
+    EXPORT_TIMED_OUT_MESSAGE,
     JOB_TIMEOUT_SECONDS,
     fail_export,
     forget_warehouse_credentials,
@@ -22,6 +23,13 @@ from tracer.services.export_destination import WAREHOUSE_TYPES
 
 INTERVALS = {"hourly": timedelta(hours=1), "daily": timedelta(days=1)}
 
+# An attempt that ran and failed is repeated after this long, not on every
+# tick: each attempt reads the whole window again.
+RETRY_DELAY = timedelta(minutes=15)
+# A window that timed out is read in parts this many times shorter.
+SPLIT_FACTOR = 4
+MIN_PART = timedelta(minutes=1)
+
 # A schedule saved from an Observe view keeps the view's date range as a
 # lookback, resolved against each run's time, never as fixed dates.
 RELATIVE_WINDOW = "relative_window"
@@ -29,7 +37,10 @@ MAX_LOOKBACK_SECONDS = 366 * 24 * 3600
 
 
 def _absolute_date_range_seconds(item):
-    """Duration of a top-level view date range, or None for any other filter."""
+    """Lookback of a top-level view date range, capped at MAX_LOOKBACK_SECONDS.
+
+    Returns None for any other filter.
+    """
     if not isinstance(item, dict) or item.get("column_id") != "created_at":
         return None
     config = item.get("filter_config")
@@ -54,7 +65,7 @@ def _absolute_date_range_seconds(item):
     if start is None or end is None or (start.tzinfo is None) != (end.tzinfo is None):
         return None
     seconds = int((end - start).total_seconds())
-    return seconds if 0 < seconds <= MAX_LOOKBACK_SECONDS else None
+    return min(seconds, MAX_LOOKBACK_SECONDS) if seconds > 0 else None
 
 
 def relativize_schedule_filters(options):
@@ -154,12 +165,28 @@ def _attempts_spent(schedule, retry):
     )
 
 
+def _loaded_nothing(schedule, job):
+    """Whether no attempt of ``job``'s run key got as far as its destination.
+
+    A window times out while its rows are still being read. Any other failure
+    of the key can have come after rows landed, so its window is kept whole.
+    """
+    if job.error != EXPORT_TIMED_OUT_MESSAGE:
+        return False
+    return not BulkExportJob.objects.filter(
+        ~Q(error=EXPORT_TIMED_OUT_MESSAGE),
+        schedule=schedule,
+        destination__run_key=job.destination["run_key"],
+    ).exists()
+
+
 def _failed_window(schedule, lower):
     """The schedule's latest window if it failed and was never completed.
 
     Only warehouse windows are re-run exactly: their destination dedupes by
     run key. A completed window moved the watermark to its end, so it never
-    matches ``window_end > lower``.
+    matches ``window_end > lower``. A window that timed out before it loaded
+    anything is not re-run either: the next one is a part of it.
     """
     latest = (
         BulkExportJob.objects.filter(schedule=schedule, window_end__gt=lower)
@@ -171,9 +198,50 @@ def _failed_window(schedule, lower):
         and latest.status == "failed"
         and (latest.destination or {}).get("type") in WAREHOUSE_TYPES
         and (latest.destination or {}).get("run_key")
+        and not _loaded_nothing(schedule, latest)
     ):
         return latest
     return None
+
+
+def _waits_to_retry(schedule, now):
+    """Whether the last attempt ran and failed within ``RETRY_DELAY``.
+
+    A timed-out window is not repeated, a job that never started cost
+    nothing, and a schedule edited since may have been put right: none waits.
+    """
+    latest = (
+        BulkExportJob.objects.filter(schedule=schedule).order_by("-created_at").first()
+    )
+    return (
+        latest is not None
+        and latest.status == "failed"
+        and latest.error != EXPORT_TIMED_OUT_MESSAGE
+        and latest.started_at is not None
+        and latest.finished_at is not None
+        and schedule.updated_at <= latest.finished_at
+        and now < latest.finished_at + RETRY_DELAY
+    )
+
+
+def _part_length(schedule, lower):
+    """How much of the backlog one run may read, or None for all of it.
+
+    Set until the watermark has passed every window that timed out: a
+    fraction of the last one that did, so a part that is still too long is
+    split again.
+    """
+    timed_out = BulkExportJob.objects.filter(
+        schedule=schedule, status="failed", error=EXPORT_TIMED_OUT_MESSAGE
+    )
+    if not timed_out.filter(window_end__gt=lower).exists():
+        return None
+    latest = timed_out.latest("created_at")
+    # ``_new_window`` adds the window's own range last.
+    window = latest.filters["filters"][-1]["filter_config"]["filter_value"]
+    start, end = (parse_datetime(bound) for bound in window)
+    assert start is not None and end is not None
+    return max((end - start) / SPLIT_FACTOR, MIN_PART)
 
 
 def _new_window(schedule, lower, now):
@@ -184,6 +252,8 @@ def _new_window(schedule, lower, now):
     start = window_start(
         watermark=lower, now=now, interval=schedule.interval, lookback=lookback
     )
+    part = _part_length(schedule, lower)
+    end = now if part is None else min(now, start + part)
     options["filters"] = [
         *validated["filters"],
         {
@@ -191,12 +261,12 @@ def _new_window(schedule, lower, now):
             "filter_config": {
                 "filter_type": "datetime",
                 "filter_op": "between",
-                "filter_value": [start.isoformat(), now.isoformat()],
+                "filter_value": [start.isoformat(), end.isoformat()],
             },
         },
     ]
     validate_export_query(schedule.row_type, options, schedule.project_id)
-    return options, now
+    return options, end
 
 
 def dispatch_due_exports(*, now=None):
@@ -204,11 +274,12 @@ def dispatch_due_exports(*, now=None):
 
     Each window is [last successful window end, this tick), intersected with
     the saved Observe predicates. Dates describe row event time, not ingestion
-    time: late-arriving rows older than the watermark are not replayed.
+    time: late-arriving rows older than the watermark are not replayed. After
+    a window timed out, the backlog is read in shorter ones, oldest first.
     """
     now = now or timezone.now()
     queued = []
-    due = ExportSchedule.objects.filter(enabled=True).filter(
+    due = ExportSchedule.objects.filter(enabled=True, project__deleted=False).filter(
         Q(interval="hourly", last_run_at__lte=now - INTERVALS["hourly"])
         | Q(
             interval="hourly",
@@ -226,7 +297,7 @@ def dispatch_due_exports(*, now=None):
         with transaction.atomic():
             schedule = (
                 ExportSchedule.objects.select_for_update()
-                .filter(pk=schedule_id, enabled=True)
+                .filter(pk=schedule_id, enabled=True, project__deleted=False)
                 .first()
             )
             if schedule is None:
@@ -253,7 +324,7 @@ def dispatch_due_exports(*, now=None):
             )
             for stale_id in stale_ids:
                 forget_warehouse_credentials(stale_id)
-            if active.exists():
+            if active.exists() or _waits_to_retry(schedule, now):
                 continue
             retry = _failed_window(schedule, lower)
             if retry is not None:

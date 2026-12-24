@@ -35,7 +35,6 @@ from rest_framework.views import APIView
 from accounts.permissions import RequiresIndependentAuth, RequiresUserSignIn
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
-    AccountsEmptyRequestSerializer,
     PasskeyOptionsResponseSerializer,
 )
 from accounts.services import step_up
@@ -53,15 +52,31 @@ logger = structlog.get_logger(__name__)
 STEP_UP_RETURN_PATH = "/dashboard/step-up/complete"
 
 
-class StepUpPasswordRequestSerializer(serializers.Serializer):
+class _ReasonSerializer(serializers.Serializer):
+    reason = serializers.ChoiceField(
+        choices=step_up.REASONS,
+        required=False,
+        help_text="Why the person is re-proving themselves; written to the audit entry.",
+    )
+
+
+class StepUpPasswordRequestSerializer(_ReasonSerializer):
     password = serializers.CharField(
         max_length=1024, trim_whitespace=False, allow_blank=True
     )
 
 
-class StepUpPasskeyVerifyRequestSerializer(serializers.Serializer):
+class StepUpPasskeyOptionsRequestSerializer(_ReasonSerializer):
+    pass
+
+
+class StepUpPasskeyVerifyRequestSerializer(_ReasonSerializer):
     credential = serializers.JSONField()
     session_id = serializers.CharField(max_length=64)
+
+
+class StepUpSSOStartRequestSerializer(_ReasonSerializer):
+    pass
 
 
 class StepUpResponseSerializer(serializers.Serializer):
@@ -156,13 +171,18 @@ class StepUpPasswordView(_StepUpView):
             step_up.check_password(user, request.validated_data["password"])
         except step_up.StepUpError as exc:
             return _refusal(exc)
-        until = step_up.stamp(token_id, user, "password")
+        until = step_up.stamp(
+            token_id,
+            user,
+            "password",
+            reason=request.validated_data.get("reason"),
+        )
         return _success(until) if until else _no_session()
 
 
 class StepUpPasskeyOptionsView(_StepUpView):
     @validated_request(
-        request_serializer=AccountsEmptyRequestSerializer,
+        request_serializer=StepUpPasskeyOptionsRequestSerializer,
         responses={200: PasskeyOptionsResponseSerializer, **STEP_UP_RESPONSES},
         reject_unknown_fields=True,
     )
@@ -250,7 +270,12 @@ class StepUpPasskeyVerifyView(_StepUpView):
         if not verified:
             # The reserved slot stays counted as a failure.
             return _refusal(step_up.invalid())
-        until = step_up.stamp(token_id, user, "passkey")
+        until = step_up.stamp(
+            token_id,
+            user,
+            "passkey",
+            reason=request.validated_data.get("reason"),
+        )
         return _success(until) if until else _no_session()
 
 
@@ -259,7 +284,7 @@ class StepUpSSOStartView(_StepUpView):
     here: the callback stamps only after the IdP proves a fresh sign-in."""
 
     @validated_request(
-        request_serializer=AccountsEmptyRequestSerializer,
+        request_serializer=StepUpSSOStartRequestSerializer,
         responses={200: StepUpSSOStartResponseSerializer, **STEP_UP_RESPONSES},
         reject_unknown_fields=True,
     )
@@ -275,7 +300,12 @@ class StepUpSSOStartView(_StepUpView):
             return _refusal(exc)
 
         binding = secrets.token_urlsafe(32)
-        nonce = step_up.begin_sso(token_id, request.user, binding)
+        nonce = step_up.begin_sso(
+            token_id,
+            request.user,
+            binding,
+            reason=request.validated_data.get("reason"),
+        )
         params = {
             "response_type": "code",
             "client_id": settings.AUTH0_CLIENT_ID,

@@ -58,8 +58,8 @@ export default function Header({ onClose }) {
           >
             <SvgColor
               sx={{
-                width: 24,
-                height: 24,
+                width: 22,
+                height: 22,
               }}
               src="/assets/icons/ic_close.svg"
             />

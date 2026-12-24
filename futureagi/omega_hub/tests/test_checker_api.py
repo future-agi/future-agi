@@ -1,11 +1,16 @@
 """The checker's pull endpoints (SPEC §4.1, §9.4): secret, leases, retries and result integrity."""
 
+import hashlib
+import json
 from datetime import timedelta
 
 import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 
 from omega_hub.models import CheckJob, Submission
+from omega_hub.services import checks
+from omega_hub.services.bundles import catalog_digest, pack_canonical, read_canonical
 from omega_hub.tests.helpers import (
     build_report,
     checker_client,
@@ -74,6 +79,42 @@ def test_expired_lease_is_requeued_and_errors_after_three_attempts(world):
     assert checker.post("/omega-hub/internal/checker/claim").status_code == 200
 
 
+def could_not_run(world, checker):
+    """An upload whose checks errored three times."""
+    sub_id, _ = queued(world)
+    for _ in range(3):
+        job = checker.post("/omega-hub/internal/checker/claim").json()
+        assert job["submission"] == sub_id
+        CheckJob.objects.filter(pk=job["job"]).update(
+            lease_expires_at=timezone.now() - timedelta(minutes=1)
+        )
+    assert checker.post("/omega-hub/internal/checker/claim").status_code == 204
+    assert Submission.objects.get(pk=sub_id).status == "check_error"
+    return sub_id
+
+
+def test_an_upload_whose_checks_could_not_run_can_be_withdrawn(world):
+    sub_id = could_not_run(world, checker_client())
+    withdrawn = token_client(world.token_a).post(
+        f"/omega-hub/v1/submissions/{sub_id}/withdraw"
+    )
+    assert withdrawn.status_code == 200, withdrawn.content
+    assert withdrawn.json()["status"] == "withdrawn"
+    waiting = world.b.get("/omega-hub/v1/review/queue?status=check_error").json()
+    assert waiting["count"] == 0
+
+
+def test_a_newer_upload_replaces_one_whose_checks_could_not_run(world):
+    checker = checker_client()
+    old_id = could_not_run(world, checker)
+    other_id, _ = queued(world, version="1.0.1")
+    assert Submission.objects.get(pk=old_id).status == "check_error"
+    new_id, _ = queued(world)
+    old = Submission.objects.get(pk=old_id)
+    assert old.status == "superseded" and str(old.superseded_by_id) == new_id
+    assert Submission.objects.get(pk=other_id).status == "received"
+
+
 def test_result_with_another_bundle_is_refused(world):
     _, files = queued(world)
     checker = checker_client()
@@ -109,6 +150,184 @@ def test_an_error_result_requeues(world):
     assert post_result(checker, job, report, None).status_code == 200
     assert CheckJob.objects.get(pk=job["job"]).status == "queued"
     assert Submission.objects.get(pk=sub_id).status == "checking"
+
+
+def test_a_report_with_characters_the_database_refuses_is_kept(world):
+    """A picture read as text brings NUL characters; a text cut inside an emoji ends in half a pair."""
+    sub_id, files = queued(world)
+    checker = checker_client()
+    job = checker.post("/omega-hub/internal/checker/claim").json()
+    diff = {
+        "previous": "0.9.0",
+        "files": {"added": ["chart.png"], "removed": [], "changed": []},
+        "manifest": [{"field": "title", "before": "a\x00b", "after": "ok"}],
+        "highlights": ["cut here \ud83d"],
+        "text": {"chart.png": "+1: \x00\x00IHDR", "whole \U0001f600": "+1: \U0001f600"},
+    }
+    report, bundle = build_report(job, files, diff=diff)
+    response = post_result(checker, job, report, bundle)
+    assert response.status_code == 200
+    assert Submission.objects.get(pk=sub_id).status == "in_review"
+    stored = CheckJob.objects.get(pk=job["job"]).report
+    kept = next(step for step in stored["steps"] if step["id"] == "diff")["diff"]
+    assert kept["text"] == {
+        "chart.png": "+1: \ufffd\ufffdIHDR",
+        "whole \U0001f600": "+1: \U0001f600",
+    }
+    assert kept["manifest"][0]["before"] == "a\ufffdb"
+    assert kept["highlights"] == ["cut here \ufffd"]
+
+
+def test_a_manifest_with_characters_the_database_refuses_is_kept(world):
+    files = entry_files("first-agent", manifest={"notes_for_tests": "a\x00b \ud83d"})
+    sub_id = submit(token_client(world.token_a), "future-agi", files).json()["id"]
+    checker = checker_client()
+    job = checker.post("/omega-hub/internal/checker/claim").json()
+    report, bundle = build_report(job, files)
+    assert post_result(checker, job, report, bundle).status_code == 200
+    submission = Submission.objects.get(pk=sub_id)
+    assert submission.status == "in_review"
+    assert submission.manifest["notes_for_tests"] == "a\ufffdb \ufffd"
+
+
+def _failed_checks(world, **manifest) -> Submission:
+    """Upload an entry with these manifest fields and report that its checks failed."""
+    files = entry_files("first-agent", manifest=manifest)
+    sub_id = submit(token_client(world.token_a), "future-agi", files).json()["id"]
+    checker = checker_client()
+    job = checker.post("/omega-hub/internal/checker/claim").json()
+    asked = {
+        "name": "first-agent",
+        "version": manifest.get("version", "1.0.0"),
+        "remixOf": manifest.get("remix_of"),
+    }
+    context = checker.post(
+        job["contextUrl"], json.dumps(asked), content_type="application/json"
+    )
+    assert context.status_code == 200, context.content
+    assert context.json()["versionTaken"] is False
+    assert context.json()["remixTargetOk"] is not True
+    report, bundle = build_report(job, files, blocks=[("U1-1", "U1")])
+    response = post_result(checker, job, report, bundle)
+    assert response.status_code == 200, response.content
+    submission = Submission.objects.get(pk=sub_id)
+    assert submission.status == "checks_failed"
+    return submission
+
+
+def _nested(levels: int) -> str:
+    """JSON of so many lists and objects inside each other, around a text."""
+    pairs, one = levels // 2, levels % 2
+    opening, closing = '{"in": [' * pairs + "[" * one, "]" * one + "]}" * pairs
+    return f'{opening}"a\\u0000b"{closing}'
+
+
+# So deep that reading the JSON fails.
+UNREADABLE = checks.DEEPEST * 300
+
+
+def _result_with(world, *, in_manifest=None, in_report=None) -> Submission:
+    """Upload an entry and send its result, with such a value in the manifest or in the report."""
+    _, files = queued(world)
+    checker = checker_client()
+    job = checker.post("/omega-hub/internal/checker/claim").json()
+    report, _ = build_report(job, files, flags=[("A7-1", "A7")])
+    raw = json.loads(files["omega.hub.json"])
+    if in_manifest is not None:
+        text = json.dumps({**raw, "notes_for_tests": "HERE"})
+        files["omega.hub.json"] = text.replace('"HERE"', in_manifest).encode()
+    bundle = pack_canonical(files)
+    report["bundleSha256"] = hashlib.sha256(bundle).hexdigest()
+    report["digest"] = catalog_digest(read_canonical(bundle), raw)
+    text = json.dumps({**report, "extra": "HERE"})
+    parts = {
+        "report": SimpleUploadedFile(
+            "report.json", text.replace('"HERE"', in_report or "null").encode()
+        ),
+        "bundle": SimpleUploadedFile("bundle.tar.gz", bundle),
+    }
+    response = checker.post(
+        f"/omega-hub/internal/checker/jobs/{job['job']}/result",
+        parts,
+        format="multipart",
+    )
+    assert response.status_code == 200, response.content
+    return Submission.objects.get()
+
+
+@pytest.mark.parametrize("where", ["in_manifest", "in_report"])
+def test_what_nests_as_deeply_as_it_may_is_stored(world, where):
+    # The manifest and the report are themselves the first level.
+    submission = _result_with(world, **{where: _nested(checks.DEEPEST - 1)})
+    assert submission.status == "in_review"
+    if where == "in_manifest":
+        kept = submission.manifest["notes_for_tests"]
+    else:
+        kept = CheckJob.objects.get().report["extra"]
+    while not isinstance(kept, str):
+        kept = kept["in"] if isinstance(kept, dict) else kept[0]
+    assert kept == "a\ufffdb"
+
+
+@pytest.mark.parametrize("where", ["in_manifest", "in_report"])
+@pytest.mark.parametrize("levels", [checks.DEEPEST, UNREADABLE])
+def test_what_nests_more_deeply_ends_as_failed_checks_with_the_reason(
+    world, where, levels
+):
+    submission = _result_with(world, **{where: _nested(levels)})
+    assert submission.status == "checks_failed" and submission.manifest is None
+    job = CheckJob.objects.get()
+    assert (job.status, job.attempt) == ("failed", 1)
+    (finding,) = [
+        item
+        for step in job.report["steps"]
+        for item in step["findings"]
+        if item["severity"] == "block"
+    ]
+    assert finding["file"] == "omega.hub.json"
+    assert finding["message"] == "This file is nested too deeply"
+    assert not checks._too_deep(job.report)
+    assert job.report.get("extra") is None
+
+
+def test_a_reference_that_nests_too_deeply_to_be_read_is_none(world):
+    queued(world)
+    checker = checker_client()
+    job = checker.post("/omega-hub/internal/checker/claim").json()
+    context = checker.post(
+        job["contextUrl"],
+        f'{{"name": "first-agent", "remixOf": {_nested(UNREADABLE)}}}',
+        content_type="application/json",
+    )
+    assert context.status_code == 200, context.content
+    assert context.json()["remixTargetOk"] is not True
+
+
+@pytest.mark.parametrize(
+    ("manifest", "version"),
+    [
+        ({"version": "1.0.0-preview.of.the.twenty.third"}, None),
+        ({"version": "1.0.0\x00"}, "1.0.0\ufffd"),
+        ({"version": "1.0.0\ud83d"}, "1.0.0\ufffd"),
+        ({"remix_of": 7}, "1.0.0"),
+    ],
+    ids=["too long", "a NUL", "half a pair", "a number"],
+)
+def test_a_version_or_reference_that_can_be_none_ends_as_failed_checks(
+    world, manifest, version
+):
+    submission = _failed_checks(world, **manifest)
+    assert (submission.name, submission.version) == ("first-agent", version)
+
+
+def test_an_error_text_with_characters_the_database_refuses_requeues(world):
+    _, files = queued(world)
+    checker = checker_client()
+    job = checker.post("/omega-hub/internal/checker/claim").json()
+    report, _ = build_report(job, files, outcome="error")
+    report["error"] = "the runner said \x00"
+    assert post_result(checker, job, report, None).status_code == 200
+    assert CheckJob.objects.get(pk=job["job"]).status == "queued"
 
 
 def test_a_newer_upload_supersedes_the_older_one(world):

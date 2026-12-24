@@ -99,7 +99,7 @@ func ParseOpenRouterEndpoints(model string, body []byte) ([]Endpoint, error) {
 }
 
 func convertEndpoints(model string, in []openRouterEndpoint) []Endpoint {
-	out := make([]Endpoint, 0, len(in))
+	out, pricings := make([]Endpoint, 0, len(in)), make([]map[string]any, 0, len(in))
 	for _, e := range in {
 		tag := e.Tag
 		slug := upstreamSlug(tag, e.ProviderName)
@@ -142,7 +142,9 @@ func convertEndpoints(model string, in []openRouterEndpoint) []Endpoint {
 		ep.Unpriced = !completePricing(e.Pricing)
 		ep.admissionPricing = e.Pricing
 		out = append(out, ep)
+		pricings = append(pricings, e.Pricing)
 	}
+	warnUnknownPrices("endpoints of "+model, pricings)
 	return out
 }
 

@@ -237,7 +237,7 @@ export default function TcViewMenu({
               flexShrink: 0,
             }}
           >
-            <Iconify icon="solar:tuning-2-linear" width={18} />
+            <Iconify icon="solar:tuning-2-linear" width={16} />
             {modified ? (
               <Box sx={{ position: "absolute", top: 3, right: 3 }}>{dot}</Box>
             ) : null}
@@ -251,8 +251,8 @@ export default function TcViewMenu({
             aria-haspopup="dialog"
             aria-expanded={open}
             onClick={() => setOpen(true)}
-            startIcon={<Iconify icon="solar:tuning-2-linear" width={16} />}
-            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+            startIcon={<Iconify icon="solar:tuning-2-linear" width={14} />}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
             sx={{
               typography: "s2",
               color: "text.secondary",
@@ -338,7 +338,7 @@ export default function TcViewMenu({
               size="small"
               disabled={!modified}
               onClick={() => onReset()}
-              startIcon={<Iconify icon="solar:restart-linear" width={16} />}
+              startIcon={<Iconify icon="solar:restart-linear" width={14} />}
               sx={{ typography: "s2" }}
             >
               Reset view

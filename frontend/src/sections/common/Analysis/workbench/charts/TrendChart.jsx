@@ -73,10 +73,10 @@ function TrendLabel({ x, y, index, data, measure, theme }) {
         ? "start"
         : "middle";
   return (
-    <text x={x} y={y - 12} textAnchor={anchor} fontSize={12} fill={theme.ink}>
+    <text x={x} y={y - 12} textAnchor={anchor} fontSize={11} fill={theme.ink}>
       {fmtValue(measure, p.cell?.value, { precise: true })}
       {p.hop ? (
-        <tspan fill={theme.axis} fontSize={11}>{` · ${p.hop}`}</tspan>
+        <tspan fill={theme.axis} fontSize={10}>{` · ${p.hop}`}</tspan>
       ) : null}
     </text>
   );
@@ -146,7 +146,7 @@ const TrendChart = ({
               angle: -90,
               position: "insideLeft",
               fill: t.axis,
-              fontSize: 12,
+              fontSize: 11,
               dy: 40,
             }}
           />

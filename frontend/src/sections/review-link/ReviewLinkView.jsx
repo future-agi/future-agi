@@ -171,7 +171,7 @@ export default function ReviewLinkView({ token, startItemId }) {
         sx={{ py: 12 }}
         data-testid="review-link-error"
       >
-        <Iconify icon="solar:link-broken-linear" width={40} color="text.disabled" />
+        <Iconify icon="solar:link-broken-linear" width={36} color="text.disabled" />
         <Typography variant="h6">{errorCopy(status, message)}</Typography>
       </Stack>
     );

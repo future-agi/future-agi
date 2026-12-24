@@ -53,7 +53,18 @@ def _run_external_platform_evaluation(
         "output": output_type,
     }
 
-    value = runner.format_output(result_data=response, eval_template=eval_model)
+    from evaluations.engine.runner import _resolve_effective_multi_choice
+
+    effective_multi_choice = _resolve_effective_multi_choice(
+        eval_instance,
+        eval_model,
+        runtime_config=getattr(external_eval_config, "config", None),
+    )
+    value = runner.format_output(
+        result_data=response,
+        eval_template=eval_model,
+        multi_choice=effective_multi_choice,
+    )
     response["value"] = value
 
     return response

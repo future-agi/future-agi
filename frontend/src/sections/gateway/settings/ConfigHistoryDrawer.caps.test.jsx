@@ -144,4 +144,11 @@ describe("restoring a version with daily caps", () => {
     expect(screen.queryByTestId("activate-caps-notice")).toBeNull();
     expect(screen.queryByText(RESTORE_OFF)).toBeNull();
   });
+
+  it("keeps the settings page behind readable with a transparent backdrop", () => {
+    renderDrawer([version("cfg-4", 4, true, ON)]);
+    expect(
+      document.querySelector(".MuiBackdrop-root").style.backgroundColor,
+    ).toBe("transparent");
+  });
 });

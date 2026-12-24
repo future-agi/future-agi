@@ -65,13 +65,13 @@ export default function RunWithAlk({
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((prev) => !prev)}
-        startIcon={<Iconify icon="solar:laptop-2-linear" width={14} />}
+        startIcon={<Iconify icon="solar:laptop-2-linear" width={13} />}
         endIcon={
           <Iconify
             icon={
               open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"
             }
-            width={12}
+            width={11}
           />
         }
         sx={{
@@ -247,7 +247,7 @@ export default function RunWithAlk({
                 }}
               >
                 {link.label}
-                <Iconify icon="solar:arrow-right-up-linear" width={13} />
+                <Iconify icon="solar:arrow-right-up-linear" width={12} />
               </Link>
             ))}
           </Box>

@@ -32,10 +32,11 @@ def deliver_outbox(row_id: str | None = None):
     max_retries=0,
 )
 def check_operations():
-    """Reap expired checker leases and page durable operational alerts."""
-    from omega_hub.services import ops
+    """Reap expired checker leases, page operational alerts, then mail what waits for a maintainer."""
+    from omega_hub.services import ops, waiting
 
-    return ops.check_and_page()
+    result = ops.check_and_page()
+    return {**result, "waitingMailed": waiting.mail()}
 
 
 @temporal_activity(

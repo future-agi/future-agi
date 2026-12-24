@@ -90,6 +90,9 @@ func (s *Server) modelDBRefreshHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.handlers.catalogue != nil {
+		s.handlers.catalogue.UseRefreshed()
+	}
 	s.RefreshModelDB()
 	total := meta.Loaded
 	if db := s.handlers.ModelDB(); db != nil {

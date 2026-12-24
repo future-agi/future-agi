@@ -96,8 +96,9 @@ function useRetainedRead(query, queryKey, scope, valid, enabled = true) {
   const error = !enabled
     ? null
     : !current.confirmed
-      ? current.error
+      ? current.error ?? (current.checking ? query.failureReason : null) ?? null
       : query.error ||
+        query.failureReason ||
         (query.isSuccess && !valid(query.data) ? INCOMPLETE_READ : null);
   return {
     ...query,

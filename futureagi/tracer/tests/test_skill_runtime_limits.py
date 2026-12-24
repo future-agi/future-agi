@@ -1,5 +1,6 @@
 """Exact skill evidence reads at the SQL, row and request-window boundaries."""
 
+import json
 from datetime import UTC, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
@@ -10,7 +11,7 @@ from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.runtime_usage import read_runtime_statement
 from tracer.services.clickhouse import read_budget
 from tracer.services.clickhouse.query_service import QueryResult
-from tracer.services.clickhouse.read_budget import ReadDeadline
+from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.query_builders.skill_runtime import (
     RuntimeReadSession,
     SkillRuntimeQueryBuilder,
@@ -254,6 +255,332 @@ def test_replay_stops_paging_once_the_shared_wall_is_spent(
     assert calls == [1000]  # no page is sent after the wall expires
 
 
+class _FakeKeyPages:
+    """Answer paged nomination and replay statements without ClickHouse.
+
+    ``keys`` are (span id, identity, replay rows) in storage order. A key is
+    nominated, and its winner replayed, only while its identity is in the
+    catalogue bound on that statement, as the compiler's SQL does. The
+    one-batch statement always overflows, as it does above 1024 keys.
+    """
+
+    supports_per_query_read_settings = True
+
+    def __init__(self, project, keys):
+        self.project = project
+        self.keys = keys
+        self.unpaged = 0  # one-batch statements refused
+        self.nominated = []  # the catalogue bound on each key page
+        self.replayed = []  # the span ids bound on each replay
+
+    def execute_ch_query(self, sql, params, **kwargs):
+        from tracer.services.clickhouse.skill_replay_errors import (
+            SKILL_REPLAY_OVERFLOW_MESSAGE,
+            SkillReplayBudgetExceeded,
+        )
+
+        if "skill_replay_keys" not in params and "row_number() OVER" not in sql:
+            self.unpaged += 1
+            raise SkillReplayBudgetExceeded(SKILL_REPLAY_OVERFLOW_MESSAGE)
+        name = (
+            "picker_identities"
+            if "picker_identities" in params
+            else "verified_identities"
+        )
+        catalogue = [tuple(identity) for identity in params[name]]
+        if "skill_replay_keys" in params:
+            spans = [key[2] for key in params["skill_replay_keys"]]
+            self.replayed.append(spans)
+            rows = [
+                dict(row)
+                for span, identity, out in self.keys
+                if span in spans and identity in catalogue
+                for row in out
+            ]
+        else:
+            self.nominated.append(catalogue)
+            order = [span for span, _, _ in self.keys]
+            after = params.get("skill_after_id")
+            start = order.index(after) + 1 if after is not None else 0
+            rows = [
+                {
+                    "project_id": self.project,
+                    "trace_id": f"trace-{span}",
+                    "id": span,
+                    "skill_hour": 0,
+                    "observation_type": "unknown",
+                    "service_name": "support",
+                }
+                for span, identity, _ in self.keys[start:]
+                if identity in catalogue
+            ][: params["skill_page_limit"]]
+        return SimpleNamespace(data=rows, row_count=len(rows))
+
+
+def _small_key_pages(monkeypatch, size=2):
+    from tracer.services.clickhouse.query_builders import filters
+    from tracer.services.clickhouse.v2.query_builders import skill_runtime
+
+    monkeypatch.setattr(filters, "SKILL_REPLAY_BATCH_SIZE", size)
+    monkeypatch.setattr(skill_runtime, "SKILL_REPLAY_BATCH_SIZE", size)
+
+
+def test_picker_merges_every_key_page_into_one_sorted_distinct_page(monkeypatch):
+    # More loads than one replay batch used to fail the picker with a 503.
+    _read_clock(monkeypatch)
+    _small_key_pages(monkeypatch)
+    project = str(uuid4())
+    identity = (evidence.SKILL, evidence.VERSION, evidence.DIGEST)
+    agents = ["b", "a", "b", "d", "c"]
+    service = _FakeKeyPages(
+        project,
+        [(f"k{i}", identity, [{"value": a}]) for i, a in enumerate(agents)],
+    )
+    builder = SkillRuntimeQueryBuilder(
+        project_ids=[project], start=evidence.START, end=evidence.END
+    )
+    statement = builder.build_filter_values(
+        field="skill.agent", verified_identities=[identity], limit=2
+    )
+    session = RuntimeReadSession(service, deadline=ReadDeadline.start(1000))
+    rows = read_runtime_statement(session, statement, max_rows=3)
+    # A later key page held smaller values; repeats did not spend the page.
+    assert rows == [{"value": "a"}, {"value": "b"}, {"value": "c"}]
+    assert [span for spans in service.replayed for span in spans] == [
+        f"k{i}" for i in range(len(agents))
+    ]
+    assert len(service.nominated) == 3
+    assert service.unpaged == 1  # refused once, then paged
+
+
+@pytest.mark.parametrize("error", [None, EOFError("private connection details")])
+def test_picker_pages_only_after_a_replay_overflow(monkeypatch, error):
+    _read_clock(monkeypatch)
+    project = str(uuid4())
+    sent = []
+
+    class Service:
+        supports_per_query_read_settings = True
+
+        def execute_ch_query(self, sql, params, **kwargs):
+            sent.append(sql)
+            if error is not None:
+                raise error
+            return SimpleNamespace(data=[{"value": "a"}], row_count=1)
+
+    builder = SkillRuntimeQueryBuilder(
+        project_ids=[project], start=evidence.START, end=evidence.END
+    )
+    sql, pages = builder.build_filter_values(
+        field="skill.agent",
+        verified_identities=[(evidence.SKILL, evidence.VERSION, evidence.DIGEST)],
+    )
+    session = RuntimeReadSession(Service(), deadline=ReadDeadline.start(1000))
+    # The statement can page, but only sends the one-batch SQL first.
+    assert pages.unpaged_first
+    if error is None:
+        # A quiet project is answered by the exact one-batch statement alone.
+        assert read_runtime_statement(session, (sql, pages)) == [{"value": "a"}]
+    else:
+        # Any other failure is the read's failure, never a reason to page.
+        with pytest.raises(SkillsHubError) as denial:
+            read_runtime_statement(session, (sql, pages))
+        assert denial.value.code == "runtime_read_unavailable"
+    assert sent == [sql]
+
+
+@pytest.mark.parametrize(
+    "error,code",
+    [
+        # An untyped failure in the paged fallback (a statement over the query
+        # size limit, say) answers the original refusal, as dev did: not a 500.
+        (RuntimeError("max_query_size exceeded"), "runtime_read_too_large"),
+        # Typed failures keep their own 503.
+        (EOFError("private connection details"), "runtime_read_unavailable"),
+        (ReadDeadlineExceeded("wall spent"), "runtime_read_budget_exceeded"),
+    ],
+)
+def test_picker_paged_fallback_failure_stays_a_typed_503(monkeypatch, error, code):
+    _read_clock(monkeypatch)
+    project = str(uuid4())
+    identity = (evidence.SKILL, evidence.VERSION, evidence.DIGEST)
+
+    class Service(_FakeKeyPages):
+        def execute_ch_query(self, sql, params, **kwargs):
+            if self.unpaged:  # the one-batch read already refused
+                raise error
+            return super().execute_ch_query(sql, params, **kwargs)
+
+    service = Service(project, [("k0", identity, [{"value": "a"}])])
+    builder = SkillRuntimeQueryBuilder(
+        project_ids=[project], start=evidence.START, end=evidence.END
+    )
+    statement = builder.build_filter_values(
+        field="skill.agent", verified_identities=[identity]
+    )
+    session = RuntimeReadSession(service, deadline=ReadDeadline.start(1000))
+    with pytest.raises(SkillsHubError) as denial:
+        read_runtime_statement(session, statement, max_rows=101)
+    assert (denial.value.code, denial.value.status) == (code, 503)
+    assert service.unpaged == 1 and service.nominated == []
+
+
+def test_skill_graph_replay_overflow_is_a_typed_graph_error(monkeypatch):
+    # The skill-version graph is not paged: above its key limit it must reach
+    # the Observe graph view as its typed 503, not an unhandled 500.
+    from tracer.services.clickhouse import skill_graph
+    from tracer.services.clickhouse.bounded_graph_reads import BoundedGraphReadError
+    from tracer.services.clickhouse.skill_replay_errors import (
+        SKILL_REPLAY_OVERFLOW_MESSAGE,
+        SkillReplayBudgetExceeded,
+    )
+
+    _read_clock(monkeypatch)
+
+    class Builder:
+        def __init__(self, **kwargs):
+            pass
+
+        def build(self):
+            return "SELECT 1", {}
+
+    def execute(*args, **kwargs):
+        raise SkillReplayBudgetExceeded(SKILL_REPLAY_OVERFLOW_MESSAGE)
+
+    monkeypatch.setattr(skill_graph, "TimeSeriesQueryBuilder", Builder)
+    monkeypatch.setattr(
+        skill_graph,
+        "cache",
+        SimpleNamespace(
+            get=lambda key: None,
+            set=lambda *args, **kwargs: pytest.fail("cached a refused read"),
+        ),
+    )
+    analytics = SimpleNamespace(
+        execute_ch_query=execute, supports_per_query_read_settings=True
+    )
+    with pytest.raises(BoundedGraphReadError) as error:
+        skill_graph.fetch_skill_version_graph(
+            analytics=analytics,
+            project_id=str(uuid4()),
+            organization_id=str(uuid4()),
+            workspace_id=None,
+            filters=[],
+            interval="hour",
+            metric_id="cost",
+            timeout_ms=3000,
+        )
+    assert error.value.error_code == "runtime_read_too_large"
+    assert isinstance(error.value.__cause__, SkillsHubError)
+
+
+def test_picker_stops_nominating_identities_it_has_decided(monkeypatch):
+    _read_clock(monkeypatch)
+    _small_key_pages(monkeypatch)
+    project = str(uuid4())
+    busy = (evidence.SKILL, evidence.VERSION, evidence.DIGEST)
+    quiet = (evidence.SKILL, evidence.OTHER_VERSION, evidence.DIGEST)
+    keys = [(f"busy-{i}", busy, [{"value": busy[1]}]) for i in range(4)]
+    keys.append(("quiet", quiet, [{"value": quiet[1]}]))
+    service = _FakeKeyPages(project, keys)
+    builder = SkillRuntimeQueryBuilder(
+        project_ids=[project], start=evidence.START, end=evidence.END
+    )
+    statement = builder.build_filter_values(
+        field="skill.version_id", verified_identities=[busy, quiet]
+    )
+    session = RuntimeReadSession(service, deadline=ReadDeadline.start(1000))
+    for _ in range(2):  # a second read of one statement starts afresh
+        service.nominated.clear()
+        service.replayed.clear()
+        rows = read_runtime_statement(session, statement, max_rows=101)
+        assert rows == [{"value": busy[1]}, {"value": quiet[1]}]
+        # The busy version is decided by its first replay; its other loads
+        # are never nominated again, and nothing is read once both are found.
+        assert service.nominated == [[busy, quiet], [quiet]]
+        assert service.replayed == [["busy-0", "busy-1"], ["quiet"]]
+
+    # A cursor past a value drops that identity before the first key page.
+    after = builder.build_filter_values(
+        field="skill.version_id", verified_identities=[busy, quiet], after=busy[1]
+    )
+    service.nominated.clear()
+    assert read_runtime_statement(session, after, max_rows=101) == [{"value": quiet[1]}]
+    assert service.nominated == [[quiet]]
+
+
+def test_picker_applies_the_context_shortlist_to_the_paged_winner(monkeypatch):
+    _read_clock(monkeypatch)
+    _small_key_pages(monkeypatch)
+    project, wanted, other = str(uuid4()), str(uuid4()), str(uuid4())
+    identity = (evidence.SKILL, evidence.VERSION, evidence.DIGEST)
+    service = _FakeKeyPages(
+        project,
+        [
+            ("moved", identity, [{"value": other}]),
+            ("kept", identity, [{"value": wanted}]),
+        ],
+    )
+    builder = SkillRuntimeQueryBuilder(
+        project_ids=[project], start=evidence.START, end=evidence.END
+    )
+    sql, pages = builder.build_filter_values(
+        field="skill.context_id", verified_identities=[identity], context_ids=[wanted]
+    )
+    session = RuntimeReadSession(service, deadline=ReadDeadline.start(1000))
+    assert read_runtime_statement(session, (sql, pages), max_rows=101) == [
+        {"value": wanted}
+    ]
+    # An empty shortlist can match nothing: no key page is read.
+    empty = builder.build_filter_values(
+        field="skill.context_id", verified_identities=[identity], context_ids=[]
+    )
+    service.nominated.clear()
+    assert read_runtime_statement(session, empty, max_rows=101) == []
+    assert service.nominated == []
+
+
+@pytest.mark.parametrize(
+    "limit,ordinals,replayed",
+    [
+        (5, [0, 1, 2, 3], [["k0"], ["k1"], ["k2"], ["k3"]]),
+        # limit + 1 distinct pairs are the sentinel and end the read: k3 is unread.
+        (2, [0, 1, 2], [["k0"], ["k1"], ["k2"]]),
+    ],
+)
+def test_observed_files_count_distinct_pairs_toward_the_sentinel(
+    monkeypatch, limit, ordinals, replayed
+):
+    _read_clock(monkeypatch)
+    _small_key_pages(monkeypatch, size=1)
+    project = str(uuid4())
+    identity = (evidence.SKILL, evidence.VERSION, evidence.DIGEST)
+
+    def pair(ordinal):
+        return {"value": evidence.VERSION, "ordinal": ordinal}
+
+    service = _FakeKeyPages(
+        project,
+        [
+            ("k0", identity, [pair(0), pair(1)]),
+            ("k1", identity, [pair(1)]),
+            ("k2", identity, [pair(2)]),
+            ("k3", identity, [pair(3)]),
+        ],
+    )
+    builder = SkillRuntimeQueryBuilder(
+        project_ids=[project], start=evidence.START, end=evidence.END
+    )
+    statement = builder.build_observed_files(
+        verified_identities=[identity], limit=limit
+    )
+    session = RuntimeReadSession(service, deadline=ReadDeadline.start(1000))
+    rows = read_runtime_statement(session, statement, max_rows=limit + 1)
+    # A repeated pair is neither returned twice nor counted toward limit + 1.
+    assert [row["ordinal"] for row in rows] == ordinals
+    assert service.replayed == replayed
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("per_query_settings", [True, False])
 def test_native_eval_replay_bounds_both_identifier_sets(
@@ -310,6 +637,54 @@ def test_native_eval_replay_bounds_both_identifier_sets(
     assert (
         len(observed) == len(set(observed)) == len(config_batches) * len(trace_batches)
     )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("table", ["tracer_eval_logger", "tracer_eval_logger_v2"])
+def test_eval_read_prunes_by_the_eval_table_sorting_key(
+    skill_query_client, settings, table
+):
+    from conftest import _ch_test_native_client
+    from tracer.tests._ch_seed import _ensure_ch_eval_logger_table
+
+    # The v2 schema has no legacy table; that one is still the default source.
+    _ensure_ch_eval_logger_table(skill_query_client)
+    settings.CH25_EVAL_LOGGER_TABLE = table
+    project = str(uuid4())
+    trace, config, other_trace, other_config = (str(uuid4()) for _ in range(4))
+    # The trace leads one table's key and the config the other's, so the other
+    # row differs in both. It has its own month, so no merge can put both rows
+    # in one granule.
+    earlier = evidence.START - timedelta(days=60)
+    for config_id, trace_id, when in (
+        (config, trace, evidence.START),
+        (other_config, other_trace, earlier),
+    ):
+        skill_query_client.insert(
+            table,
+            [(uuid4(), config_id, trace_id, 0.5, when, when)],
+            column_names=[
+                "id",
+                "custom_eval_config_id",
+                "trace_id",
+                "output_float",
+                "created_at",
+                "updated_at",
+            ],
+        )
+    sql, params = SkillRuntimeQueryBuilder(
+        project_ids=[project], start=evidence.START, end=evidence.END
+    ).build_usage_evals(config_ids=[config], members=[(project, trace)])
+    with _ch_test_native_client(database=skill_query_client.database) as native:
+        rows = native.execute(sql, params)
+        lines = native.execute(f"EXPLAIN indexes=1, json=1 {sql}", params)
+    assert rows == [(trace, None, config, 0.5, None, None)]
+    plan = json.loads("\n".join(line for (line,) in lines))[0]["Plan"]
+    assert any(
+        index["Type"] == "PrimaryKey"
+        and index["Selected Granules"] < index["Initial Granules"]
+        for index in evidence._scan_indexes(plan)
+    ), plan
 
 
 @pytest.mark.integration

@@ -286,7 +286,7 @@ const LeftPanelSplit = ({
         >
           <Iconify
             icon="solar:menu-dots-linear"
-            width={16}
+            width={14}
             color="text.disabled"
           />
         </Box>

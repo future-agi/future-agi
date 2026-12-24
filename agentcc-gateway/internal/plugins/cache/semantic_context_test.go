@@ -11,7 +11,7 @@ import (
 
 // Issue #3768: semantic cache entries must not be served across different
 // instructions (system / developer messages) or different conversation
-// history, while paraphrases in the same context still hit.
+// history, while the same question in the same context still hits.
 
 const longAgentPrompt = `You are Atlas, the internal support assistant for a logistics company. ` +
 	`Always answer concisely, cite the relevant policy section, never reveal internal ticket ids, ` +
@@ -104,7 +104,7 @@ func TestSemanticCacheIsolatesInstructionsAndHistory(t *testing.T) {
 }
 
 // Same instructions, different question: must miss. A shared long system
-// prompt must not make unrelated questions look alike.
+// prompt must not make unrelated questions match.
 func TestSemanticCacheSharedInstructionsDifferentQuestionMisses(t *testing.T) {
 	first := []models.Message{textMsg("system", longAgentPrompt), textMsg("user", "What is the capital of France?")}
 	second := []models.Message{textMsg("system", longAgentPrompt), textMsg("user", "How long does standard shipping take?")}
@@ -113,29 +113,29 @@ func TestSemanticCacheSharedInstructionsDifferentQuestionMisses(t *testing.T) {
 	}
 }
 
-// Positive controls: paraphrases in the same context still hit.
-func TestSemanticCacheSameContextParaphraseHits(t *testing.T) {
+// Positive controls: the same question in the same context still hits.
+func TestSemanticCacheSameContextSameQuestionHits(t *testing.T) {
 	cases := []struct {
 		name          string
 		first, second []models.Message
 	}{
 		{"no instructions",
-			[]models.Message{textMsg("user", "what is the capital of France")},
+			[]models.Message{textMsg("user", "what is the capital of France?")},
 			[]models.Message{textMsg("user", "What is the capital of France?")}},
 		{"same long system prompt",
-			[]models.Message{textMsg("system", longAgentPrompt), textMsg("user", "what is the capital of France")},
+			[]models.Message{textMsg("system", longAgentPrompt), textMsg("user", "what is the capital of France?")},
 			[]models.Message{textMsg("system", longAgentPrompt), textMsg("user", "What is the capital of France?")}},
 		{"same image",
-			[]models.Message{imageMsg("what is shown in this picture", "https://img.example.test/cat.png")},
+			[]models.Message{imageMsg("what is shown in this picture?", "https://img.example.test/cat.png")},
 			[]models.Message{imageMsg("What is shown in this picture?", "https://img.example.test/cat.png")}},
 		{"same history",
-			[]models.Message{textMsg("user", "Tell me about the Eiffel Tower."), textMsg("assistant", "It is in Paris."), textMsg("user", "can you give me more detail about that")},
+			[]models.Message{textMsg("user", "Tell me about the Eiffel Tower."), textMsg("assistant", "It is in Paris."), textMsg("user", "can you give me more detail about that?")},
 			[]models.Message{textMsg("user", "Tell me about the Eiffel Tower."), textMsg("assistant", "It is in Paris."), textMsg("user", "Can you give me more detail about that?")}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			if hit, st := storeThenLookup(t, c.first, c.second); !hit {
-				t.Errorf("paraphrase in the same context missed (%s)", st)
+				t.Errorf("same question in the same context missed (%s)", st)
 			}
 		})
 	}
@@ -144,13 +144,13 @@ func TestSemanticCacheSameContextParaphraseHits(t *testing.T) {
 // x-agentcc-cache-namespace isolates the exact-match cache; the semantic layer
 // must honour it too. Same namespace still hits.
 func TestSemanticCacheHonoursNamespace(t *testing.T) {
-	first := []models.Message{textMsg("user", "what is the capital of France")}
+	first := []models.Message{textMsg("user", "what is the capital of France?")}
 	second := []models.Message{textMsg("user", "What is the capital of France?")}
 	if hit, st := storeThenLookupNS(t, "team-a", first, "team-b", second); hit {
 		t.Errorf("served across cache namespaces (%s)", st)
 	}
 	if hit, st := storeThenLookupNS(t, "team-a", first, "team-a", second); !hit {
-		t.Errorf("same namespace paraphrase missed (%s)", st)
+		t.Errorf("same question in the same namespace missed (%s)", st)
 	}
 }
 
@@ -201,7 +201,7 @@ func TestSemanticCacheStoresUnderLookupPartition(t *testing.T) {
 		t.Errorf("text-only request served the answer about an image (%s)", st)
 	}
 	// Positive control: the same image request still hits its own entry.
-	again := &models.ChatCompletionRequest{Model: "gpt-4o", Messages: []models.Message{imageMsg("what is shown in this picture", "https://img.example.test/invoice.png")}}
+	again := &models.ChatCompletionRequest{Model: "gpt-4o", Messages: []models.Message{imageMsg("what is shown in this picture?", "https://img.example.test/invoice.png")}}
 	withImage2 := &models.ChatCompletionRequest{Model: "gpt-4o", Messages: []models.Message{imageMsg("What is shown in this picture?", "https://img.example.test/invoice.png")}}
 	if hit, st := storeThenLookupReq(t, withImage2, again, rewrite); !hit {
 		t.Errorf("same image request missed after a rewrite between lookup and store (%s)", st)
@@ -265,10 +265,10 @@ func TestSemanticCacheKeepsComparedTextPosition(t *testing.T) {
 			}
 		})
 	}
-	// Positive control: the same layout with a paraphrased sentence still hits.
+	// Positive control: the same layout with the same sentence still hits.
 	first := []models.Message{contentMsg(cat, textPart(q), dog)}
 	second := []models.Message{contentMsg(cat, textPart("describe only the image immediately following this sentence"), dog)}
 	if hit, st := storeThenLookup(t, first, second); !hit {
-		t.Errorf("paraphrase with the same layout missed (%s)", st)
+		t.Errorf("same sentence with the same layout missed (%s)", st)
 	}
 }

@@ -434,7 +434,9 @@ describe("known Sentry protocol URL fields", () => {
     ).toBeNull();
     const dashboardReplay = samlUrlPrivacyIntegration().processEvent({
       type: "replay_event",
-      urls: [`https://app.owned.invalid/dashboard/develop?aws_link_code=${late}`],
+      urls: [
+        `https://app.owned.invalid/dashboard/develop?aws_link_code=${late}`,
+      ],
     });
     expect(dashboardReplay.urls).toEqual([
       "https://app.owned.invalid/dashboard/develop",
@@ -558,7 +560,9 @@ describe("known Sentry protocol URL fields", () => {
           request: { url, headers: { Referer: referer } },
         }),
       ).toBeNull();
-      expect(integration.processEvent(dashboardReplay)).toEqual(dashboardReplay);
+      expect(integration.processEvent(dashboardReplay)).toEqual(
+        dashboardReplay,
+      );
     },
   );
 
@@ -577,7 +581,9 @@ describe("known Sentry protocol URL fields", () => {
       }),
     ).toBeNull();
     for (let id = 1; id <= 3; id++) {
-      expect(integration.processEvent({ ...dashboardReplay, segment_id: id })).toBeNull();
+      expect(
+        integration.processEvent({ ...dashboardReplay, segment_id: id }),
+      ).toBeNull();
     }
   });
 
@@ -587,33 +593,36 @@ describe("known Sentry protocol URL fields", () => {
     ["/auth/jwt/verify/id/example", true],
     ["/%61uth/jwt/verify/%2f/example", false],
     ["/shared/example", false],
-  ])("blocks every segment after visiting %s (at init: %s) until reload", async (path, atInit) => {
-    const { href } = window.location;
-    const { state } = window.history;
-    try {
-      window.history.replaceState(null, "", atInit ? path : "/dashboard");
-      const page = await freshPage();
-      const integration = page.samlUrlPrivacyIntegration();
-      if (!atInit) {
-        window.history.replaceState(null, "", path);
+  ])(
+    "blocks every segment after visiting %s (at init: %s) until reload",
+    async (path, atInit) => {
+      const { href } = window.location;
+      const { state } = window.history;
+      try {
+        window.history.replaceState(null, "", atInit ? path : "/dashboard");
+        const page = await freshPage();
+        const integration = page.samlUrlPrivacyIntegration();
+        if (!atInit) {
+          window.history.replaceState(null, "", path);
+          page.noteSentryReplayPath(window.location.pathname);
+        }
+        window.history.replaceState(null, "", "/dashboard");
         page.noteSentryReplayPath(window.location.pathname);
+        for (let id = 1; id <= 3; id++) {
+          const segment = {
+            ...dashboardReplay,
+            segment_id: id,
+            timestamp: Date.now() / 1000 + id * 60,
+          };
+          expect(integration.processEvent(segment)).toBeNull();
+        }
+        const reloaded = (await freshPage()).samlUrlPrivacyIntegration();
+        expect(reloaded.processEvent(dashboardReplay)).toEqual(dashboardReplay);
+      } finally {
+        window.history.replaceState(state, "", href);
       }
-      window.history.replaceState(null, "", "/dashboard");
-      page.noteSentryReplayPath(window.location.pathname);
-      for (let id = 1; id <= 3; id++) {
-        const segment = {
-          ...dashboardReplay,
-          segment_id: id,
-          timestamp: Date.now() / 1000 + id * 60,
-        };
-        expect(integration.processEvent(segment)).toBeNull();
-      }
-      const reloaded = (await freshPage()).samlUrlPrivacyIntegration();
-      expect(reloaded.processEvent(dashboardReplay)).toEqual(dashboardReplay);
-    } finally {
-      window.history.replaceState(state, "", href);
-    }
-  });
+    },
+  );
 
   it("uses only segment URL checks after login", () => {
     const { href } = window.location;
@@ -623,7 +632,9 @@ describe("known Sentry protocol URL fields", () => {
       const integration = samlUrlPrivacyIntegration();
       window.history.replaceState(null, "", "/dashboard");
       noteSentryReplayPath(window.location.pathname);
-      expect(integration.processEvent(dashboardReplay)).toEqual(dashboardReplay);
+      expect(integration.processEvent(dashboardReplay)).toEqual(
+        dashboardReplay,
+      );
       expect(
         integration.processEvent({ ...dashboardReplay, urls: [initialUrl] }),
       ).toBeNull();
@@ -660,11 +671,14 @@ describe("known Sentry protocol URL fields", () => {
   it.each([
     ["/auth/jwt/login", true],
     [dashboard, false],
-  ])("filters console message URL %s with a truncated argument", (url, blocked) => {
-    const event = consoleEvent("Redirecting to ...");
-    event.data.payload.message = `Redirecting to ${url}`;
-    expect(filterReplayRecordingEvent(event)).toEqual(blocked ? null : event);
-  });
+  ])(
+    "filters console message URL %s with a truncated argument",
+    (url, blocked) => {
+      const event = consoleEvent("Redirecting to ...");
+      event.data.payload.message = `Redirecting to ${url}`;
+      expect(filterReplayRecordingEvent(event)).toEqual(blocked ? null : event);
+    },
+  );
 
   it.each([
     [resetUrl, true],
@@ -674,31 +688,38 @@ describe("known Sentry protocol URL fields", () => {
     expect(filterReplayRecordingEvent(event)).toEqual(blocked ? null : event);
   });
 
-  it.each(["message", "key"])("enforces the console %s character budget before parsing", (field) => {
-    const eventFor = (value) => {
-      if (field === "key") return consoleEvent({ [value]: true });
-      const event = consoleEvent();
-      event.data.payload.message = value;
-      return event;
-    };
-    const NativeURL = globalThis.URL;
-    const parse = vi.fn(function (...args) {
-      return new NativeURL(...args);
-    });
-    vi.stubGlobal("URL", parse);
-    try {
-      const atLimit = dashboard.padEnd(4096, "x");
-      const oversized = `${atLimit}x`;
-      const clean = eventFor(atLimit);
-      expect(filterReplayRecordingEvent(clean)).toEqual(clean);
-      expect(parse.mock.calls.map(([url]) => url)).toContain(atLimit);
-      expect(filterReplayRecordingEvent(eventFor(oversized))).toBeNull();
-      expect(parse.mock.calls.map(([url]) => url)).not.toContain(oversized);
-      expect(filterReplayRecordingEvent(eventFor("/auth/jwt/login".padStart(4096)))).toBeNull();
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
+  it.each(["message", "key"])(
+    "enforces the console %s character budget before parsing",
+    (field) => {
+      const eventFor = (value) => {
+        if (field === "key") return consoleEvent({ [value]: true });
+        const event = consoleEvent();
+        event.data.payload.message = value;
+        return event;
+      };
+      const NativeURL = globalThis.URL;
+      const parse = vi.fn(function (...args) {
+        return new NativeURL(...args);
+      });
+      vi.stubGlobal("URL", parse);
+      try {
+        const atLimit = dashboard.padEnd(4096, "x");
+        const oversized = `${atLimit}x`;
+        const clean = eventFor(atLimit);
+        expect(filterReplayRecordingEvent(clean)).toEqual(clean);
+        expect(parse.mock.calls.map(([url]) => url)).toContain(atLimit);
+        expect(filterReplayRecordingEvent(eventFor(oversized))).toBeNull();
+        expect(parse.mock.calls.map(([url]) => url)).not.toContain(oversized);
+        expect(
+          filterReplayRecordingEvent(
+            eventFor("/auth/jwt/login".padStart(4096)),
+          ),
+        ).toBeNull();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 
   it.each([
     [`${dashboard},https://app.invalid/auth/jwt/login`, true],
@@ -711,7 +732,9 @@ describe("known Sentry protocol URL fields", () => {
   });
 
   it("drops a console breadcrumb with a reset URL at depth six", () => {
-    const event = consoleEvent({ a: { b: { c: { d: { target: resetUrl } } } } });
+    const event = consoleEvent({
+      a: { b: { c: { d: { target: resetUrl } } } },
+    });
     expect(filterReplayRecordingEvent(event)).toBeNull();
   });
 
@@ -1848,5 +1871,62 @@ describe("URL reduction follow-ups", () => {
     expect(span.description).not.toContain("SECRET_INLINE_PAYLOAD");
     expect(span.data.url).toBe("[Filtered protocol URL]");
     expect(span.data.url).not.toContain("U0VDUkVUX0JPRFkwMQ==");
+  });
+
+  it("redacts token query parameters on the existing-user invite accept API route", () => {
+    const inviteToken = "signed-invite-token-secret-999";
+    const apiUrl = `https://api.owned.invalid/accounts/organization/invite/accept/?token=${inviteToken}&keep=1`;
+
+    expect(scrubProtocolUrl(apiUrl)).toBe(
+      "https://api.owned.invalid/accounts/organization/invite/accept/?keep=1",
+    );
+    expect(
+      scrubProtocolUrl(
+        `GET /accounts/organization/invite/accept/?token=${inviteToken}`,
+      ),
+    ).toBe("GET /accounts/organization/invite/accept/");
+    expect(
+      scrubProtocolUrl(
+        `/backend/accounts/organization/invite/accept/?token=${inviteToken}`,
+      ),
+    ).toBe("/backend/accounts/organization/invite/accept/");
+    expect(scrubProtocolUrl(`Request failed for ${apiUrl}`)).toBe(
+      "[Filtered protocol URL]",
+    );
+
+    const crumb = scrubSamlBreadcrumb({
+      category: "xhr",
+      data: {
+        method: "GET",
+        url: `https://api.owned.invalid/accounts/organization/invite/accept/?token=${inviteToken}`,
+        "http.query": `?token=${inviteToken}`,
+      },
+    });
+    expect(crumb.data.url).toBe(
+      "https://api.owned.invalid/accounts/organization/invite/accept/",
+    );
+    expect(crumb.data["http.query"]).toBe("");
+    expect(JSON.stringify(crumb)).not.toContain(inviteToken);
+
+    const span = scrubSamlSpan({
+      description: `GET https://api.owned.invalid/accounts/organization/invite/accept/?token=${inviteToken}`,
+      data: {
+        "http.url": `https://api.owned.invalid/accounts/organization/invite/accept/?token=${inviteToken}`,
+        "http.query": `token=${inviteToken}&keep=1`,
+      },
+    });
+    expect(span.description).toBe(
+      "GET https://api.owned.invalid/accounts/organization/invite/accept/",
+    );
+    expect(span.data["http.url"]).toBe(
+      "https://api.owned.invalid/accounts/organization/invite/accept/",
+    );
+    expect(span.data["http.query"]).toBe("keep=1");
+    expect(JSON.stringify(span)).not.toContain(inviteToken);
+
+    // Unrelated routes keep ordinary ?token= parameters intact.
+    expect(scrubProtocolUrl("/dashboard/settings?token=ordinary")).toBe(
+      "/dashboard/settings?token=ordinary",
+    );
   });
 });

@@ -564,3 +564,38 @@ def test_heartbeat_reports_null_not_zero_when_clickhouse_fails(
         and e["log_level"] == "warning"
     }
     assert {"traces", "spans", "active_users"} <= failed
+
+
+@pytest.mark.django_db
+def test_heartbeat_schedule_time_limit_covers_a_slow_cycle(
+    fresh_ch_client, monkeypatch
+):
+    """Every ClickHouse read, and both POSTs, may use their whole timeouts."""
+    from tfc.deployment_telemetry import transport
+    from tfc.deployment_telemetry.config import get_telemetry_timeout_seconds
+    from tfc.temporal.drop_in.decorator import _ACTIVITY_REGISTRY
+    from tfc.temporal.schedules.deployment_telemetry import (
+        DEPLOYMENT_TELEMETRY_SCHEDULES,
+    )
+
+    monkeypatch.delenv("FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS", raising=False)
+    read_seconds: list[float] = []
+
+    class _Slow:
+        def execute_read(self, query, params, timeout_ms):
+            read_seconds.append(timeout_ms / 1000)
+            raise TimeoutError("the read used its whole timeout")
+
+    monkeypatch.setattr(ch_counts, "_ch25_client", _Slow())
+    collect_counts(*_isolated_window())
+
+    # Traces, spans and the projects behind active users.
+    assert len(read_seconds) == 3
+    post_seconds = transport._MAX_ATTEMPTS * get_telemetry_timeout_seconds() + sum(
+        transport._RETRY_DELAYS_SECONDS
+    )
+    # A cycle can register the install and then send its heartbeat.
+    schedule = DEPLOYMENT_TELEMETRY_SCHEDULES[0]
+    assert schedule.schedule_id == "deployment-telemetry-heartbeat"
+    time_limit = _ACTIVITY_REGISTRY[schedule.activity_name]["time_limit"]
+    assert time_limit > sum(read_seconds) + 2 * post_seconds

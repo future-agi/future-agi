@@ -1,12 +1,12 @@
 import React, { useCallback, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
-import { alpha } from "@mui/material/styles";
 import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
+import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 
 import GatewayEmptyState from "../GatewayEmptyState";
 import { loadColumnState, saveColumnState } from "./column-state";
@@ -19,6 +19,20 @@ const FILL = { height: "100%", width: "100%" };
 // engineering detail on a landing screen. The sort itself is unchanged.
 const CHROME_SX = {
   "& .ag-sort-order": { display: "none" },
+  // One 1px line at a pinned column's edge. A global grid style draws the
+  // pinned section's edge at 2px, and the edge cell adds its own border;
+  // together they read as a heavy bar.
+  [`& .ag-pinned-left-header:not(.ag-hidden),
+    & .ag-pinned-left-cols-container:not(.ag-hidden),
+    & .ag-pinned-left-floating-top:not(.ag-hidden),
+    & .ag-pinned-left-floating-bottom:not(.ag-hidden)`]: {
+    borderRightWidth: "1px",
+  },
+  // AG Grid draws the edge cell's border from this variable. (A right-pinned
+  // section has no edge of its own, so its cell keeps the line.)
+  "& .ag-cell-last-left-pinned": {
+    "--ag-pinned-column-border": "none",
+  },
   "& .ag-header-cell-resize::after": {
     opacity: 0,
     transition: "opacity 120ms ease",
@@ -81,7 +95,7 @@ const MORE_RIGHT_SX = {
   zIndex: 2,
   pointerEvents: "none",
   background: (theme) =>
-    `linear-gradient(to right, transparent, ${alpha(theme.palette.grey[500], 0.28)})`,
+    `linear-gradient(to right, transparent, ${theme.palette.border?.strong || theme.palette.divider})`,
 };
 
 // A gateway table: AG Grid on the Future AGI theme (theme/ag-theme.js, grey
@@ -109,7 +123,18 @@ export default function GatewayGrid({
   scrollCueAtPinned = false,
   ...gridProps
 }) {
-  const theme = useAgThemeWith(AG_THEME_OVERRIDES.noHeaderBorder);
+  // The theme's row height sets the cell line height, which centres plain
+  // text vertically. A grid with taller rows (rowHeight prop) passes it to
+  // the theme too, so text cells sit mid-row like the rendered ones.
+  const rowHeight =
+    typeof gridProps.rowHeight === "number"
+      ? gridProps.rowHeight
+      : ROW_HEIGHT.default;
+  const themeParams = useMemo(
+    () => ({ ...AG_THEME_OVERRIDES.noHeaderBorder, rowHeight }),
+    [rowHeight],
+  );
+  const theme = useAgThemeWith(themeParams);
   const [moreRight, setMoreRight] = useState(false);
   const [pinnedRight, setPinnedRight] = useState(0);
   const colDef = useMemo(
@@ -208,10 +233,11 @@ export default function GatewayGrid({
         columnDefs={columnDefs}
         defaultColDef={colDef}
         loading={loading}
-        headerHeight={40}
-        rowHeight={40}
+        headerHeight={TABLE_HEADER_HEIGHT.default}
+        rowHeight={ROW_HEIGHT.default}
         tooltipShowDelay={400}
         suppressCellFocus={!onRowClicked}
+        suppressNoRowsOverlay
         onGridReady={handleGridReady}
         onRowClicked={onRowClicked ? handleRowClicked : undefined}
         onCellKeyDown={

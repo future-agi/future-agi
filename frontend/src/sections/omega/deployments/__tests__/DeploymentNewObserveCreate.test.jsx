@@ -82,7 +82,7 @@ describe("New deployment wizard create-time observe configuration", () => {
     expect(screen.getByTestId("tracing-enable-switch")).not.toBeChecked();
     await userEvent.click(screen.getByTestId("wizard-continue"));
     expect(screen.getByTestId("deploy-review")).toHaveTextContent(
-      "Off ($0 zero-retention)",
+      "Observe tracingOff",
     );
 
     await userEvent.click(screen.getByTestId("deploy-submit"));
@@ -96,7 +96,7 @@ describe("New deployment wizard create-time observe configuration", () => {
     expect(engine.observePuts).toHaveLength(0);
   });
 
-  it("sends observe on and non-reserved OTLP env vars on POST create when tracing is enabled", async () => {
+  it("sends observe on, and no variables for it, on POST create when tracing is enabled", async () => {
     const engine = fakeEngine();
     renderDeployments(<DeploymentNewPage />, {
       api: engine.api,
@@ -118,16 +118,13 @@ describe("New deployment wizard create-time observe configuration", () => {
     const body = engine.creates[0];
     expect(body.observe).toEqual({ enabled: true, captureContent: true });
     expect(body).not.toHaveProperty("tracing");
-    expect(body.env).toMatchObject({
-      FI_TRACING_ENABLED: "true",
-      FI_SAMPLE_RATE: "1.0",
-    });
-    expect(body.env).not.toHaveProperty("FI_PROJECT_NAME");
+    expect(body.env).toEqual({});
     expect(engine.observePuts).toHaveLength(0);
   });
 
   it("preserves stored observe off on redeploy even when an Observe link already exists", async () => {
     const existing = detailView({
+      redeploy: { keepEnv: true },
       observe: {
         projectName: "deploy/greeter",
         enabled: false,
@@ -154,21 +151,20 @@ describe("New deployment wizard create-time observe configuration", () => {
     expect(screen.getByTestId("tracing-enable-switch")).not.toBeChecked();
     await userEvent.click(screen.getByTestId("wizard-continue"));
     expect(screen.getByTestId("deploy-review")).toHaveTextContent(
-      "Off ($0 zero-retention)",
+      "Observe tracingOff · stays as it is",
     );
 
     await userEvent.click(screen.getByTestId("deploy-submit"));
     await waitFor(() => expect(engine.creates).toHaveLength(1));
 
-    expect(engine.creates[0].observe).toEqual({
-      enabled: false,
-      captureContent: false,
-    });
+    // EE keeps the stored setting of a create that leaves `observe` out.
+    expect(engine.creates[0]).not.toHaveProperty("observe");
     expect(engine.observePuts).toHaveLength(0);
   });
 
   it("preserves stored captureContent=false on redeploy when tracing is on", async () => {
     const existing = detailView({
+      redeploy: { keepEnv: true },
       observe: {
         projectName: "deploy/greeter",
         enabled: true,
@@ -193,15 +189,15 @@ describe("New deployment wizard create-time observe configuration", () => {
 
     await userEvent.click(screen.getByTestId("wizard-continue"));
     expect(screen.getByTestId("tracing-enable-switch")).toBeChecked();
+    // Off and on again: the switch must not turn content capture on.
+    await userEvent.click(screen.getByTestId("tracing-enable-switch"));
+    await userEvent.click(screen.getByTestId("tracing-enable-switch"));
     await userEvent.click(screen.getByTestId("wizard-continue"));
 
     await userEvent.click(screen.getByTestId("deploy-submit"));
     await waitFor(() => expect(engine.creates).toHaveLength(1));
 
-    expect(engine.creates[0].observe).toEqual({
-      enabled: true,
-      captureContent: false,
-    });
+    expect(engine.creates[0]).not.toHaveProperty("observe");
     expect(engine.observePuts).toHaveLength(0);
   });
 });

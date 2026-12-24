@@ -27,6 +27,9 @@ class FunctionCallSerializer(serializers.Serializer):
     output = serializers.JSONField(required=False)
     duration_ms = serializers.FloatField(required=False)
     start_time_ms = serializers.IntegerField(required=False)
+    observed_start_time_ms = serializers.IntegerField(
+        required=False, help_text="Delivery offset before display clamping."
+    )
     ok = serializers.BooleanField(required=False)
     error = serializers.CharField(required=False, allow_blank=True)
     refused = serializers.BooleanField(required=False)

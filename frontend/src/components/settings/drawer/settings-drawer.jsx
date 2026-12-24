@@ -131,7 +131,7 @@ export default function SettingsDrawer() {
         <Tooltip title="Only available at large resolutions > 1600px (xl)">
           <Iconify
             icon="solar:info-circle-linear"
-            width={16}
+            width={14}
             sx={{ ml: 0.5 }}
           />
         </Tooltip>

@@ -159,7 +159,7 @@ export default function AlertsChart({ series, options, controlsContainer }) {
         >
           <Iconify
             icon="solar:chevrons-down-up-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.secondary" }}
           />
         </IconButton>
@@ -214,7 +214,7 @@ export default function AlertsChart({ series, options, controlsContainer }) {
         >
           <Iconify
             icon="solar:grip-horizontal-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.secondary", padding: theme.spacing(0.25) }}
           />
         </Box>
@@ -298,8 +298,8 @@ export default function AlertsChart({ series, options, controlsContainer }) {
           <SvgColor
             src="/assets/icons/status/success.svg"
             sx={{
-              height: 16,
-              width: 16,
+              height: 14,
+              width: 14,
               bgcolor: "status.success.solid",
             }}
           />
@@ -315,8 +315,8 @@ export default function AlertsChart({ series, options, controlsContainer }) {
           <SvgColor
             src="/assets/icons/ic_critical.svg"
             sx={{
-              height: 16,
-              width: 16,
+              height: 14,
+              width: 14,
               bgcolor: "status.danger.solid",
             }}
           />
@@ -332,8 +332,8 @@ export default function AlertsChart({ series, options, controlsContainer }) {
           <SvgColor
             src="/assets/icons/ic_warning.svg"
             sx={{
-              height: 16,
-              width: 16,
+              height: 14,
+              width: 14,
               bgcolor: "status.warning.solid",
             }}
           />

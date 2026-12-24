@@ -1,0 +1,91 @@
+{
+  "schema_version": "futureagi.corpus-roster-vectors.v1",
+  "snapshot": "6c5e1f3ffdaf0123456789abcdef0123456789abcdef0123456789abcdef0123",
+  "groups": [
+    {
+      "key": "kn_in.transcription",
+      "split": "train",
+      "labels": {"language": "kn_in", "family": "transcription"},
+      "count": 2282
+    },
+    {
+      "key": "hi_in.transcription",
+      "split": "train",
+      "labels": {"language": "hi_in", "family": "transcription"},
+      "count": 3100
+    },
+    {
+      "key": "language_id",
+      "split": "train",
+      "labels": {"family": "language_id"},
+      "count": 5382
+    },
+    {
+      "key": "kn_in.transcription",
+      "split": "validation",
+      "labels": {"language": "kn_in", "family": "transcription"},
+      "count": 400
+    },
+    {
+      "key": "kn_in.transcription",
+      "split": "test",
+      "labels": {"language": "kn_in", "family": "transcription"},
+      "count": 838
+    },
+    {
+      "key": "language_id",
+      "split": "test",
+      "labels": {"family": "language_id"},
+      "count": 838
+    }
+  ],
+  "expected_counts": {
+    "train": 10764,
+    "validation": 400,
+    "test": 1676
+  },
+  "index_to_handle": [
+    {"split": "train", "index": 0, "handle": "6c5e1f3ffdaf.train.kn_in.transcription.0"},
+    {"split": "train", "index": 81, "handle": "6c5e1f3ffdaf.train.kn_in.transcription.81"},
+    {"split": "train", "index": 2281, "handle": "6c5e1f3ffdaf.train.kn_in.transcription.2281"},
+    {"split": "train", "index": 2282, "handle": "6c5e1f3ffdaf.train.hi_in.transcription.0"},
+    {"split": "train", "index": 5381, "handle": "6c5e1f3ffdaf.train.hi_in.transcription.3099"},
+    {"split": "train", "index": 5382, "handle": "6c5e1f3ffdaf.train.language_id.0"},
+    {"split": "train", "index": 10763, "handle": "6c5e1f3ffdaf.train.language_id.5381"},
+    {"split": "validation", "index": 0, "handle": "6c5e1f3ffdaf.validation.kn_in.transcription.0"},
+    {"split": "validation", "index": 399, "handle": "6c5e1f3ffdaf.validation.kn_in.transcription.399"},
+    {"split": "test", "index": 0, "handle": "6c5e1f3ffdaf.test.kn_in.transcription.0"},
+    {"split": "test", "index": 837, "handle": "6c5e1f3ffdaf.test.kn_in.transcription.837"},
+    {"split": "test", "index": 838, "handle": "6c5e1f3ffdaf.test.language_id.0"},
+    {"split": "test", "index": 1675, "handle": "6c5e1f3ffdaf.test.language_id.837"}
+  ],
+  "slice_checks": [
+    {
+      "split": "train",
+      "start": 2280,
+      "end": 2284,
+      "handles": [
+        "6c5e1f3ffdaf.train.kn_in.transcription.2280",
+        "6c5e1f3ffdaf.train.kn_in.transcription.2281",
+        "6c5e1f3ffdaf.train.hi_in.transcription.0",
+        "6c5e1f3ffdaf.train.hi_in.transcription.1"
+      ]
+    }
+  ],
+  "invalid_handles": [
+    "",
+    "000000000000.train.kn_in.transcription.0",
+    "6c5e1f3ffdaf.train.kn_in.transcription.2282",
+    "6c5e1f3ffdaf.train.kn_in.transcription.-1",
+    "6c5e1f3ffdaf.train.kn_in.transcription.01",
+    "6c5e1f3ffdaf.train.unknown_group.0",
+    "6c5e1f3ffdaf.unknown_split.kn_in.transcription.0",
+    "6c5e1f3ffdaf.train.language_id.abc",
+    "6c5e1f3ffdaf.train"
+  ],
+  "out_of_range_indices": [
+    {"split": "train", "index": -1},
+    {"split": "train", "index": 10764},
+    {"split": "test", "index": 1676}
+  ]
+}

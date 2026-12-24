@@ -66,7 +66,7 @@ function Radar({ series, metrics, hover, setHover, baseline }) {
           <text
             x={c + 3}
             y={c - r * ring + 10}
-            fontSize={11}
+            fontSize={10}
             fill="currentColor"
             opacity={0.55}
           >
@@ -90,7 +90,7 @@ function Radar({ series, metrics, hover, setHover, baseline }) {
             <text
               x={lx}
               y={ly}
-              fontSize={11}
+              fontSize={10}
               fill="currentColor"
               textAnchor={
                 Math.abs(lx - c) < 8 ? "middle" : lx > c ? "start" : "end"

@@ -241,7 +241,7 @@ export default function RunLogsTab({
               color="inherit"
               onClick={() => onOpenTrial?.(selectedTrial.callExecutionId)}
               endIcon={
-                <Iconify icon="solar:arrow-right-up-linear" width={14} />
+                <Iconify icon="solar:arrow-right-up-linear" width={13} />
               }
             >
               Open scenario

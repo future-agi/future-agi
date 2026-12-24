@@ -102,8 +102,8 @@ const SortMenu = ({
         variant="outlined"
         size="small"
         onClick={() => setOpen(true)}
-        startIcon={<Iconify icon="solar:sort-from-top-to-bottom-linear" width={18} />}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+        startIcon={<Iconify icon="solar:sort-from-top-to-bottom-linear" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         sx={{
           px: 1.25,
           typography: "s2",
@@ -167,7 +167,7 @@ const SortMenu = ({
                   {e.fields.length > 0 && (
                     <Iconify
                       icon="solar:alt-arrow-right-linear"
-                      width={16}
+                      width={14}
                       sx={{ ml: "auto", color: "text.disabled" }}
                     />
                   )}

@@ -22,9 +22,14 @@ func (p *Plugin) BeginInclusive(rc *models.RequestContext, attemptID string) err
 	if durable, ok := owner.(interface {
 		BeginInclusiveWithRecord(context.Context, string, string, string, billing.Settlement) error
 	}); ok {
-		rec := p.journalOf(rc)
+		rec, pricing := p.journalOf(rc), models.NewAttemptPricing(&rc.Billing)
+		owed := pricing.WithoutUsage()
 		if card := rc.Billing.ReservePrice; card != nil && card.Inclusive != nil {
 			rec.InclusiveBindings[attemptID] = rc.Billing.InclusiveIdentity
+			owed = pricing.InclusiveWithoutUsage()
+		}
+		if pricing.UnansweredMicros != nil {
+			rec.UnansweredMicros = map[string]int64{attemptID: owed}
 		}
 		err = durable.BeginInclusiveWithRecord(context.Background(), orgIDOf(rc), rc.RequestID, attemptID, rec)
 	} else {

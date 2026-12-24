@@ -115,8 +115,13 @@ def test_eval_membership_is_windowed_span_join() -> None:
         assert "project_id = %(project_id)s" in subq
         assert "observation_span_id IN" not in sql
         assert "INTERVAL 30 DAY" not in sql
-    assert "SELECT id FROM spans" in value_sql
-    assert "SELECT id, start_time FROM spans" in ts_sql
+        # Membership is the newest live version of each span, not every
+        # physical version: a tombstoned span admits no evals.
+        assert "FROM spans FINAL" in subq
+        assert "ARRAY JOIN [newest_version] AS latest_span" in subq
+        assert "latest_span.2 = 0" in subq
+    assert "SELECT id FROM (" in value_sql
+    assert "SELECT id, start_time FROM (" in ts_sql
 
 
 def _eval_guards(sql: str) -> str:

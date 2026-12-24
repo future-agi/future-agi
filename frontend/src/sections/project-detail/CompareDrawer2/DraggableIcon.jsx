@@ -58,8 +58,8 @@ const DraggableIcon = ({ top, setTop, minTop, maxTop, offset = 130 }) => {
         cursor: "grab",
         userSelect: "none",
       }}
-      width={22}
-      height={22}
+      width={20}
+      height={20}
     />
   );
 };

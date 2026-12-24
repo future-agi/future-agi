@@ -13,7 +13,6 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
@@ -31,6 +30,9 @@ import (
 // (streamCutError). It is nil when the client left: nobody is reading, and
 // the request is the client's cancellation, not a failure.
 func genaiStreamEndError(ctx, callCtx context.Context, rc *models.RequestContext, err error) *models.APIError {
+	if isServerShutdown(ctx) || isServerShutdown(callCtx) {
+		return errServerShutdownAPI()
+	}
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return nil
 	}
@@ -89,7 +91,7 @@ func genaiPendingStreamError(errCh <-chan error) error {
 // translator, sends an error object in place of a chunk. The client gets the
 // chunk as it was sent; this is what records the request as the failure it
 // was rather than as a success.
-func genaiUpstreamStreamError(raw []byte) *models.APIError {
+func genaiUpstreamStreamError(raw []byte, secrets ...string) *models.APIError {
 	if !bytes.Contains(raw, []byte(`"error"`)) {
 		return nil
 	}
@@ -105,7 +107,7 @@ func genaiUpstreamStreamError(raw []byte) *models.APIError {
 	}
 	_ = json.Unmarshal(data, &payload)
 	if payload.Error.Message != "" {
-		return models.ErrUpstreamProvider(0, privacy.RedactCredentials(payload.Error.Message, common.ProviderRedacted))
+		return models.ErrUpstreamProvider(0, redactNativeErrorText(payload.Error.Message, secrets...))
 	}
 	return models.ErrUpstreamProvider(0, "upstream reported an error in the stream")
 }
@@ -122,16 +124,16 @@ func genaiUpstreamStreamError(raw []byte) *models.APIError {
 // object, data that is not one line of JSON, no data at all) is upstream or
 // proxy text, not the model's output, and is redacted whole as an error chunk
 // is. An event with no credential comes back unchanged.
-func redactGenAIRelayedEvent(ev streaming.Event) streaming.Event {
+func redactGenAIRelayedEvent(ev streaming.Event, secrets ...string) streaming.Event {
 	data := bytes.TrimSpace(ev.Data())
 	if len(data) == 0 {
-		return streaming.RedactErrorEvent(ev)
+		return streaming.RedactErrorEventWithSecrets(ev, secrets...)
 	}
 	if !json.Valid(data) {
-		return streaming.RedactErrorEvent(ev)
+		return streaming.RedactErrorEventWithSecrets(ev, secrets...)
 	}
 	if genaiCarriesError(data) {
-		return streaming.RedactErrorEvent(ev)
+		return streaming.RedactErrorEventWithSecrets(ev, secrets...)
 	}
 	return redactEventOutsideOutput(ev, genaiChunkOutput)
 }

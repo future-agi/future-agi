@@ -156,14 +156,14 @@ const ManageLogs = ({ alertId }) => {
               {log.type === "ALERT" ? (
                 <Iconify
                   icon="solar:danger-circle-linear"
-                  width={16}
-                  height={16}
+                  width={14}
+                  height={14}
                 />
               ) : (
                 <Iconify
                   icon="solar:info-circle-linear"
-                  width={16}
-                  height={16}
+                  width={14}
+                  height={14}
                 />
               )}
             </Box>

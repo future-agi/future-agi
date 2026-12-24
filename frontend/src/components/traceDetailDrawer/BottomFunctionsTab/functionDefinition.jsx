@@ -115,7 +115,7 @@ const FunctionDefinition = ({ toolDefinitions = [] }) => {
                         <Typography
                           sx={{
                             padding: 1.5,
-                            fontSize: "12px",
+                            fontSize: "11px",
                             backgroundColor: "background.neutral",
                           }}
                         >
@@ -156,7 +156,7 @@ const FunctionDefinition = ({ toolDefinitions = [] }) => {
                             {param.name}
                           </Typography>
                           <Typography
-                            sx={{ fontSize: 12, color: "text.tertiary" }}
+                            sx={{ fontSize: 11, color: "text.tertiary" }}
                           >
                             {param.isRequired
                               ? `${param.type} · required`
@@ -166,7 +166,7 @@ const FunctionDefinition = ({ toolDefinitions = [] }) => {
                         <Typography
                           sx={{
                             padding: 1.5,
-                            fontSize: "12px",
+                            fontSize: "11px",
                             backgroundColor: "background.neutral",
                           }}
                         >

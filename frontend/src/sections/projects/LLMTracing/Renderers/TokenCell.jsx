@@ -12,7 +12,7 @@ const cellCount = (value) => compactCount.format(value).toLocaleLowerCase();
 
 const BreakdownTooltip = ({ promptTokens, completionTokens, totalTokens }) => (
   <Box sx={{ p: 0.5, minWidth: 160 }}>
-    <Typography sx={{ fontSize: 12, fontWeight: 600, mb: 1 }}>
+    <Typography sx={{ fontSize: 11, fontWeight: 600, mb: 1 }}>
       Usage breakdown
     </Typography>
     <BRow
@@ -49,18 +49,18 @@ const BRow = ({ label, value, icon, bold }) => (
     <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
       <Typography
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: bold ? 600 : 400,
           color: bold ? "inherit" : "text.secondary",
         }}
       >
         {label}
       </Typography>
-      {icon && <Iconify icon={icon} width={12} />}
+      {icon && <Iconify icon={icon} width={11} />}
     </Box>
     <Typography
       sx={{
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: bold ? 600 : 400,
         fontVariantNumeric: "tabular-nums",
       }}
@@ -103,7 +103,7 @@ const TokenCell = ({ value, data, colId = "total_tokens" }) => {
       <Typography
         variant="body2"
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           color: "text.disabled",
           px: 1.5,
           width: "100%",
@@ -132,7 +132,7 @@ const TokenCell = ({ value, data, colId = "total_tokens" }) => {
         <Typography
           variant="body2"
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontVariantNumeric: "tabular-nums",
             whiteSpace: "nowrap",
           }}
@@ -181,7 +181,7 @@ const TokenCell = ({ value, data, colId = "total_tokens" }) => {
           pr: 1.5,
           gap: 0.75,
           whiteSpace: "nowrap",
-          fontSize: 12,
+          fontSize: 11,
           lineHeight: 1.5,
           fontVariantNumeric: "tabular-nums",
           cursor: "default",

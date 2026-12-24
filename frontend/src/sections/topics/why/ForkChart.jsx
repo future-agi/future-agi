@@ -11,6 +11,7 @@ import {
 } from "./releaseMarkers";
 import {
   COMPARE_AFTER_MS,
+  STATE_WORD,
   changeOf,
   comparisonFor,
   dailyOnset,
@@ -18,12 +19,74 @@ import {
   formatAmount,
   formatValue,
   formatWhen,
+  heldRange,
   leadEventId,
+  mixLevelDigits,
+  mixModel,
+  rangeText,
+  resultGroups,
   rolloutFor,
   rolloutText,
   timeOf,
   unitOf,
 } from "./whyApi";
+
+// The line without the change moved too when, the same way as the number,
+// it moved past its own likely range, at least this share of the change,
+// and at least DRIFT_POINTS points for a rate or DRIFT_SHARE of the level
+// before for anything else: something both groups share moved. The
+// project's level before is that group's own only when every session
+// before was without the change: when the change landed in the onset's own
+// hour or day, or the one before it. Otherwise nothing is flagged.
+const DRIFT_PART = 0.15;
+const DRIFT_POINTS = 3;
+const DRIFT_SHARE = 0.05;
+
+/**
+ * Whether the line without the change also moved, as the design flags it
+ * on its end label: `{ glyph, tip }` ("↓", "The rest also fell, 92% → 80%:
+ * something both groups share moved, which is the part not explained. Not
+ * checked: refund_lookup slower, Nov 25."), or null. The open leads are the
+ * waterfall's, with their lanes' words.
+ */
+function sharedDrift(result, line, landedNear) {
+  const change = changeOf(result);
+  if (
+    !landedNear ||
+    !change ||
+    !isNumber(line?.value) ||
+    line.role !== "without"
+  ) {
+    return null;
+  }
+  const moved = line.value - change.before;
+  const unit = unitOf(result);
+  const big =
+    unit === "%"
+      ? Math.abs(moved) >= DRIFT_POINTS
+      : change.before !== 0 && Math.abs(moved / change.before) >= DRIFT_SHARE;
+  if (
+    moved * change.delta <= 0 ||
+    Math.abs(moved / change.delta) < DRIFT_PART ||
+    !big ||
+    (isNumber(line.ci) && Math.abs(moved) <= line.ci)
+  ) {
+    return null;
+  }
+  const way = moved < 0 ? "fell" : "rose";
+  const levels = `${formatValue(change.before, unit)} → ${formatValue(line.value, unit)}`;
+  let tip = `${line.name} also ${way}, ${levels}: something both groups share moved, which is the part not explained.`;
+  const steps = Array.isArray(result?.waterfall) ? result.waterfall : [];
+  const leads = steps.find((step) => step?.kind === "rest")?.leads;
+  const rows = Array.isArray(result?.sources) ? result.sources : [];
+  const words = (Array.isArray(leads?.sources) ? leads.sources : [])
+    .map((lane) => rows.find((row) => row?.source === lane)?.word)
+    .filter((word) => typeof word === "string" && word.trim() !== "");
+  if (words.length && STATE_WORD[leads.state]) {
+    tip += ` ${STATE_WORD[leads.state]}: ${words.join("; ")}.`;
+  }
+  return { glyph: moved < 0 ? "↓" : "↑", tip };
+}
 
 // The hero chart. The metric over the window; from where it started to move,
 // the change that leads forks off as two lines over the same days: the
@@ -81,11 +144,19 @@ const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
 const HOUR_MS = 60 * 60 * 1000;
 
 const LEAD_NAME = "This change";
-const OTHERS = { prompt: "Other versions", model: "Other models" };
+// The side without the change, named for its lane as the design names it:
+// a prompt version's are the earlier versions, a release's the releases
+// before it, as its paired bars' tooltip and the tool proof name them.
+const OTHERS = {
+  prompt: "Earlier versions",
+  model: "Other models",
+  agent: "Earlier releases",
+};
 const NORMAL = "Normal range";
 // A same-weekday range is read over this window, however many of those
 // weekdays in it had data.
 const WEEKDAY_WINDOW = "4-week range";
+// eslint-disable-next-line react-refresh/only-export-components
 export const MARKED_NOTE = "Marked as expected";
 
 /**
@@ -95,6 +166,7 @@ export const MARKED_NOTE = "Marked as expected";
  * Empty for any other metric. The eval's name is project text, so only the
  * version number reaches the label.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function evalBreaks(result, metric, from, to) {
   if (metric?.type !== "eval_metric" || !metric?.id) return [];
   const configId = String(metric.id).toLowerCase();
@@ -134,8 +206,10 @@ export function evalBreaks(result, metric, from, to) {
 const WINDOW_AVERAGE = "Compared days' average";
 // Room right of the plot for the end labels, and their least gap, in px. The
 // chart's box reaches 8px past the content on each side, so a label stays
-// END_LABEL_GUTTER px short of the box's right edge.
-export const END_LABEL_ROOM = 136;
+// END_LABEL_GUTTER px short of the box's right edge. The room holds a
+// two-word name and its value ("Same requests 73.2%") without cutting it.
+// eslint-disable-next-line react-refresh/only-export-components
+export const END_LABEL_ROOM = 160;
 const END_LABEL_GUTTER = 12;
 const LABEL_GAP = 18;
 // A release line this close to the onset (px) puts its label right of the
@@ -191,6 +265,7 @@ function dayPath(points, offset) {
  * and `y` its value. Points with no time or no finite value are left out;
  * a side with no days (a snapshot saved before they were kept) gives [].
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function cohortDays(side) {
   return (Array.isArray(side?.daily) ? side.daily : [])
     .map((point) => {
@@ -202,6 +277,33 @@ export function cohortDays(side) {
     })
     .filter((point) => point.x !== null && isNumber(point.y))
     .sort((a, b) => a.x - b.x);
+}
+
+/**
+ * The change's share of each day's traces, from both groups' own days:
+ * `with / (with + without)` by the day's start. A day either group lacks
+ * is left out, so a day before the change, or one a group had too few
+ * traces on, has no share.
+ */
+function dayShares(comparison) {
+  const counts = (side) => {
+    const byDay = new Map();
+    (Array.isArray(side?.daily) ? side.daily : []).forEach((point) => {
+      const t = timeOf(point?.t);
+      if (t !== null && isNumber(point?.n)) {
+        byDay.set(Math.floor(t / DAY_MS) * DAY_MS, point.n);
+      }
+    });
+    return byDay;
+  };
+  const got = counts(comparison?.with);
+  const other = counts(comparison?.without);
+  const shares = new Map();
+  got.forEach((n, day) => {
+    const rest = other.get(day);
+    if (isNumber(rest) && n + rest > 0) shares.set(day, n / (n + rest));
+  });
+  return shares;
 }
 
 /**
@@ -311,6 +413,7 @@ function cohortGrid(path, daily, onset, comparison) {
  * the step into the first after day is on its line. For any other bucket
  * `path` is `points`, and `from` and `to` are the first and last points.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function forkChartModel(
   result,
   { bucket = null, metric = null, marked = false } = {},
@@ -335,12 +438,17 @@ export function forkChartModel(
   // Ranges are drawn first, under the lines (ApexCharts' range combos also
   // expect them first).
   const ranges = [];
+  // A group comparison's line is the group asked about ("Spanish"), read
+  // over the same days as the other: its onset is only where the window's
+  // points start, so the chart has none, and nothing reads Before or After.
+  const sameDays = resultGroups(result);
+  const overallName = groupName(sameDays?.a) || "Overall";
   const lines = [
-    { name: "Overall", type: "line", role: "overall", data: path },
+    { name: overallName, type: "line", role: "overall", data: path },
   ];
   const forkLines = [];
   const change = changeOf(result);
-  const found = change ? timeOf(result.change.onset.t) : null;
+  const found = change && !sameDays ? timeOf(result.change.onset.t) : null;
   // A daily chart shows the change from the midnight its after days start
   // at, as the run split the days and Compare names them.
   const onset = daily && found !== null ? dailyOnset(result) : found;
@@ -413,7 +521,8 @@ export function forkChartModel(
         to: drawn.last.x,
         at: drawn.last.y,
       });
-      return { role: line.role, name: word, byDay: drawn.byDay };
+      // The readout names each group as its end label does ("Prompt v2.4").
+      return { role: line.role, name: line.name, byDay: drawn.byDay };
     });
   } else if (onset !== null && cmp && end > onset) {
     const span = (value) => [
@@ -480,11 +589,28 @@ export function forkChartModel(
       },
     );
   }
+  // The line without the change that moved too carries the flag, when the
+  // change landed no earlier than the bucket before the onset's.
+  const step = daily ? DAY_MS : HOUR_MS;
+  const landed = timeOf(event?.at);
+  const landedNear =
+    found !== null &&
+    landed !== null &&
+    landed >= Math.floor(found / step) * step - step;
+  forkLines.forEach((line, index) => {
+    const drift = sharedDrift(result, line, landedNear);
+    if (drift) forkLines[index] = { ...line, drift };
+  });
   let band = null;
   let bandLabel = "";
   let lastPoint = null;
-  const normal = result?.change?.normal_band;
-  if (!change && isNumber(normal?.lo) && isNumber(normal?.hi)) {
+  const saved = result?.change?.normal_band;
+  if (!change && isNumber(saved?.lo) && isNumber(saved?.hi)) {
+    // Held to what the unit can read: a count never below zero.
+    const normal = {
+      ...saved,
+      ...heldRange(saved.lo, saved.hi, unitOf(result)),
+    };
     // The same-weekday range is read for the last point's weekday and hour.
     const weekly = normal.method === "same_weekday_4w";
     band = { lo: normal.lo, hi: normal.hi, at: weekly ? last : null };
@@ -509,6 +635,21 @@ export function forkChartModel(
   // A note outside the series is left out, as breaks are.
   const at = marked ? onset ?? timeOf(event?.at) : null;
   const markedAt = at !== null && at >= from && at <= end ? at : null;
+  // A users verdict's what-if, dashed across the days after the change:
+  // the number had last week's kinds of requests come in.
+  const whatIf = mixModel(result)?.counterfactual ?? null;
+  // It is written at the decimals its waterfall writes the rate with.
+  const counterfactual =
+    isNumber(whatIf) && onset !== null && onset < end && !forkLines.length
+      ? { value: whatIf, from: onset, to: end, digits: mixLevelDigits(result) }
+      : null;
+  // A group comparison with no change to fork on labels the group asked
+  // about at its level over the same days ("Spanish 76%"), beside the other
+  // group's ("English 76%"), so both lines are named at the plot's end.
+  const groupLevel =
+    sameDays && !forkLines.length && isNumber(sameDays.a?.level)
+      ? { value: sameDays.a.level, name: overallName, from, to: end }
+      : null;
   return {
     series: [...ranges, ...lines],
     points,
@@ -516,9 +657,18 @@ export function forkChartModel(
     forkLines,
     cohorts,
     onset,
+    counterfactual,
+    overallName,
+    groupLevel,
+    reference: referenceOf(result, path, offset),
     rollout,
     // A daily point holds a whole day; the ramp's shares are hours.
     ramp: forkLines.length && bucket === "hour" ? rampOf(event?.ramp) : [],
+    // A day's share is read from both groups' traces that day instead.
+    dayShares:
+      forkLines.length && daily
+        ? dayShares(result?.comparisons?.[leadId])
+        : new Map(),
     band,
     from,
     to: end,
@@ -534,17 +684,25 @@ export function forkChartModel(
  * The chart's text alternative: what it shows, then the eval breaks and
  * the note it draws, in fixed words.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function chartLabel(model) {
   return [
     model?.forkLines?.length
       ? "The number over time, with the change that leads"
       : "The number over time",
+    ...(model?.counterfactual
+      ? ["with what it would be had last week's kinds of requests come in"]
+      : []),
+    ...(model?.reference
+      ? [`against ${model.reference.name}, the other group`]
+      : []),
     ...(model?.breaks ?? []).map((step) => `${step.label} break`),
     ...(isNumber(model?.markedAt) ? [MARKED_NOTE] : []),
   ].join(" · ");
 }
 
 /** The tooltip's time, "Nov 24, 22:00 UTC", or "" for one that is not. */
+// eslint-disable-next-line react-refresh/only-export-components
 export function tooltipWhen(value) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "" : formatWhen(date.toISOString());
@@ -600,23 +758,42 @@ function shareAt(ramp, t) {
  * `{ t, when, side, rows }`. A daily point is drawn at its day's middle, so
  * the point nearest `t` is the day that holds it, and `when` is the day's
  * own start. `side` is "Before" or "After" the onset (null
- * with no onset), and each row is `{ key, label, text }`: the overall value
- * at that point; after the change, where the chart draws the groups' own
+ * with no onset, as on a group comparison), and each row is `{ key, label,
+ * text }`: the overall value at that point, named by the group asked about
+ * on a group comparison ("Spanish"); the other group's own value in that
+ * bucket (`model.reference`), where it has one; after the change, where the
+ * chart draws the groups' own
  * days (`model.cohorts`), each group's value on the UTC day that holds the
  * point, keyed by its role and named by its fixed series word, with "(day)"
  * added when the chart's points are not days; the normal range where it
- * holds at that point; and the change's share measured in that hour. The
+ * holds at that point; a users verdict's what-if after the change ("If
+ * requests matched last week"); and the change's share measured in that
+ * hour. The
  * groups' averages over the compared days are not values at a time, so
  * they are never rows here, and a chart of flat levels has no group rows.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function readoutAt(model, t, unit) {
   const points = Array.isArray(model?.points) ? model.points : [];
   if (!points.length || !isNumber(t)) return null;
   const point = points[nearestIndex(points, t)];
   const rows = [
-    { key: "overall", label: "Overall", text: formatValue(point.y, unit) },
+    {
+      key: "overall",
+      label: model.overallName || "Overall",
+      text: formatValue(point.y, unit),
+    },
   ];
   const offset = model.offset ?? 0;
+  // A group comparison's other group, its own value in the same bucket.
+  const other = model.reference?.byTime?.get(point.x - offset);
+  if (isNumber(other)) {
+    rows.push({
+      key: "reference",
+      label: model.reference.name,
+      text: formatValue(other, unit),
+    });
+  }
   const cohorts = Array.isArray(model.cohorts) ? model.cohorts : [];
   if (cohorts.length && isNumber(model.onset)) {
     // A daily point is its own day; any other point reads the UTC day that
@@ -639,11 +816,24 @@ export function readoutAt(model, t, unit) {
   const held =
     !isNumber(at) || (point.x <= at && (at - point.x) % WEEK_MS === 0);
   if (model.band && held) {
-    const lo = formatValue(model.band.lo, unit);
-    const hi = formatValue(model.band.hi, unit);
-    rows.push({ key: "normal", label: "Normal range", text: `${lo}–${hi}` });
+    const text = rangeText(model.band.lo, model.band.hi, unit);
+    rows.push({ key: "normal", label: "Normal range", text });
   }
-  const share = shareAt(model.ramp ?? [], point.x);
+  // A users verdict's what-if, on the days after the change it is drawn on,
+  // as the design's readout names it.
+  const whatIf = model.counterfactual;
+  if (whatIf && point.x >= whatIf.from && point.x <= whatIf.to) {
+    rows.push({
+      key: "counterfactual",
+      label: "If requests matched last week",
+      text: formatValue(whatIf.value, unit, whatIf.digits ?? null),
+    });
+  }
+  // An hourly chart reads the ramp's hour; a daily one the day's traces.
+  let share = shareAt(model.ramp ?? [], point.x);
+  if (share === null && offset && model.dayShares instanceof Map) {
+    share = model.dayShares.get(point.x - offset) ?? null;
+  }
   if (share !== null) {
     rows.push({
       key: "share",
@@ -657,7 +847,10 @@ export function readoutAt(model, t, unit) {
       : point.x < model.onset
         ? "Before"
         : "After";
-  const when = tooltipWhen(point.x - offset);
+  // A daily point is a whole day: its day alone, with no time of day.
+  const when = offset
+    ? tooltipWhen(point.x - offset).split(",")[0]
+    : tooltipWhen(point.x);
   return { t: point.x, when, side, rows };
 }
 
@@ -671,11 +864,17 @@ function roleColor(theme, role, worse) {
         : theme.palette.text.primary;
   if (role === "with" || role === "withRange" || role === "movement")
     return hot;
-  if (role === "without" || role === "withoutRange") {
+  if (role === "without" || role === "withoutRange" || role === "reference") {
     return theme.palette.text.secondary;
   }
   if (role === "recovery") return theme.palette.status.success.solid;
-  if (role === "normal") return theme.palette.text.tertiary;
+  if (
+    role === "normal" ||
+    role === "counterfactual" ||
+    role === RULER_ROLES.NEW
+  ) {
+    return theme.palette.text.tertiary;
+  }
   return theme.palette.text.disabled;
 }
 
@@ -729,12 +928,249 @@ function observedSeries(model, recoveredAt) {
   ];
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
+export const COUNTERFACTUAL_NAME = "Same requests";
+
+/**
+ * The what-if as a labelled level: "Same requests 73.2%", its tooltip
+ * "73.2% if requests matched last week", at its own `digits` when it has
+ * them (mixLevelDigits).
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function counterfactualLevel(what, unit) {
+  const digits = what.digits ?? null;
+  const value = formatValue(what.value, unit, digits);
+  return {
+    role: "counterfactual",
+    name: COUNTERFACTUAL_NAME,
+    value: what.value,
+    digits,
+    ci: null,
+    from: what.from,
+    to: what.to,
+    tip: `${value} if requests matched last week`,
+  };
+}
+
+/**
+ * `series` with the users verdict's what-if (model.counterfactual) as one
+ * more line: flat at its value from the onset to the line's end, on the
+ * same time grid as the others (Apex aligns line series by index), empty
+ * before. `series` unchanged without one.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function withCounterfactual(series, model) {
+  const what = model?.counterfactual;
+  if (!what) return series;
+  return [
+    ...series,
+    {
+      name: COUNTERFACTUAL_NAME,
+      role: "counterfactual",
+      type: "line",
+      data: model.path.map((point) =>
+        point.x >= what.from
+          ? { x: point.x, y: what.value }
+          : { ...point, y: null },
+      ),
+    },
+  ];
+}
+
+// A group's name as the result keeps it ("Spanish"), or "" with none.
+function groupName(group) {
+  const value = group?.value;
+  if (value === null || value === undefined) return "";
+  return String(value).trim();
+}
+
+/**
+ * A group comparison's other group as a reference line, named by the group
+ * ("English"), as the design draws the group the line is held against:
+ * `{ value, name, from, to, data, byTime }`. `data` is its own points on
+ * the chart's time grid (`path`, a daily one holding each day's start and
+ * end), null where it has none, and `byTime` its value by bucket start;
+ * a snapshot that kept only its level draws it flat at that level. `from`
+ * and `to` are the grid's ends. Null for any other explanation.
+ */
+function referenceOf(result, path, offset) {
+  const saved = result?.series?.reference;
+  const name = typeof saved?.label === "string" ? saved.label.trim() : "";
+  if (!name || !isNumber(saved?.level) || !path.length) return null;
+  const byTime = new Map();
+  (Array.isArray(saved.points) ? saved.points : []).forEach((point) => {
+    const t = timeOf(point?.t);
+    if (t !== null && isNumber(point?.value)) byTime.set(t, point.value);
+  });
+  // A daily grid holds each day's start, then its end.
+  const bucketAt = (point, i) =>
+    offset && i % 2 === 1 ? point.x - DAY_MS : point.x;
+  const data = byTime.size
+    ? path.map((point, i) => ({
+        x: point.x,
+        y: byTime.get(bucketAt(point, i)) ?? null,
+      }))
+    : path.map((point) => ({ x: point.x, y: saved.level }));
+  return {
+    value: saved.level,
+    name,
+    from: path[0].x,
+    to: path[path.length - 1].x,
+    data,
+    byTime,
+  };
+}
+
+/**
+ * The reference line's level label, "English 90%", its tooltip saying it
+ * is the other group over the same days.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function referenceLevel(reference, unit) {
+  const value = formatValue(reference.value, unit);
+  return {
+    role: "reference",
+    name: reference.name,
+    value: reference.value,
+    ci: null,
+    from: reference.from,
+    to: reference.to,
+    tip: `${reference.name} ${value} · the other group, same days`,
+  };
+}
+
+/**
+ * The group asked about as a level label, "Spanish 76%" (model.groupLevel),
+ * its tooltip saying it is that group over the same days as the other.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function groupLevelOf(group, unit) {
+  const value = formatValue(group.value, unit);
+  return {
+    role: "overall",
+    name: group.name,
+    value: group.value,
+    ci: null,
+    from: group.from,
+    to: group.to,
+    tip: `${group.name} ${value} · the group asked about, same days`,
+  };
+}
+
+/**
+ * `series` with a group comparison's reference line (model.reference) as
+ * one more line, the other group's own points on the same time grid as the
+ * others; `series` unchanged without one.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function withReference(series, model) {
+  const reference = model?.reference;
+  if (!reference) return series;
+  return [
+    ...series,
+    {
+      name: reference.name,
+      role: "reference",
+      type: "line",
+      data: reference.data,
+    },
+  ];
+}
+
+// A re-score's two rulers: the same sessions scored by the version before
+// and the version after the eval's change.
+// eslint-disable-next-line react-refresh/only-export-components
+export const RULER_ROLES = Object.freeze({
+  OLD: "rulerOld",
+  NEW: "rulerNew",
+  // The new version's ruler while the original scores are shown.
+  NEW_ORIGINAL: "rulerNewOriginal",
+});
+
+const utcDay = (t) => Math.floor(t / DAY_MS) * DAY_MS;
+
+/**
+ * `series` with a re-score's two rulers (rescoreModel's `rulers`, one
+ * `{ t, old, new }` per UTC day) as two more lines on the same time grid
+ * (Apex aligns line series by index): each drawn point takes the score its
+ * UTC day's sessions got from that version, and none on a day no session
+ * was re-scored. `series` unchanged without two days of rulers.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function withRulers(series, model, rescored) {
+  const days = Array.isArray(rescored?.rulers) ? rescored.rulers : [];
+  const path = model?.path ?? [];
+  if (days.length < 2 || !path.length) return series;
+  const byDay = new Map();
+  days.forEach((day) => {
+    const t = timeOf(day.t);
+    if (t !== null) byDay.set(utcDay(t), day);
+  });
+  // A daily chart draws each day as its start and its end.
+  const line = (key) =>
+    path.map((point, i) => {
+      const start = model.offset ? path[i - (i % 2)].x : point.x;
+      const day = byDay.get(utcDay(start));
+      return { x: point.x, y: day ? day[key] : null };
+    });
+  return [
+    ...series,
+    {
+      name: rescored.old,
+      role: RULER_ROLES.OLD,
+      type: "line",
+      data: line("old"),
+    },
+    // The new version's ruler is the number re-scored, so it is drawn solid
+    // and named so, as the design redraws it; with the original scores shown
+    // (the menu's re-score toggled off) it is a faint dashed ruler again.
+    rescored.original
+      ? {
+          name: rescored.new,
+          role: RULER_ROLES.NEW_ORIGINAL,
+          type: "line",
+          data: line("new"),
+        }
+      : {
+          name: `${rescored.new} (re-scored)`,
+          role: RULER_ROLES.NEW,
+          type: "line",
+          data: line("new"),
+        },
+  ];
+}
+
+const isRuler = (role) => Object.values(RULER_ROLES).includes(role);
+// Lines drawn thinner than the change's own, and lines always dashed: the
+// old version's ruler, and the new one's while the original scores show,
+// never the re-scored one.
+const thinLine = (role) =>
+  role === "overall" ||
+  role === "counterfactual" ||
+  role === "reference" ||
+  isRuler(role);
+const dashedLine = (role) =>
+  role === "counterfactual" ||
+  role === "reference" ||
+  role === RULER_ROLES.OLD ||
+  role === RULER_ROLES.NEW_ORIGINAL;
+
+// The lines that draw what the chart reported, before and after the change.
+const REPORTED_ROLES = ["overall", "movement"];
+
+// A series' stroke: none for a range, thinner for the context lines.
+function lineWidth(s) {
+  if (s.type === "rangeArea") return 0;
+  return thinLine(s.role) ? 1.5 : 2;
+}
+
 /**
  * The time the stock tooltip names for the drawn vertex at `index`: on a
  * daily chart the start of the day it belongs to (each day is drawn as its
  * start and its end, and its end sits on the next day's midnight), else
  * `value` itself.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function drawnTime(model, value, index) {
   if (!model?.offset) return value;
   const start =
@@ -744,9 +1180,35 @@ export function drawnTime(model, value, index) {
   return start ? start.x : value;
 }
 
+// A rate is never below 0% or above 100%: a band (value ± its range) that
+// reaches past either is drawn to it, so the axis never runs to 200%.
+const RATE_FLOOR = 0;
+const RATE_CEILING = 100;
+const heldRate = (y) =>
+  y == null ? y : Math.min(RATE_CEILING, Math.max(RATE_FLOOR, y));
+
+/** `series` with every value and band of a rate held to 0–100%. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function heldRateSeries(series, unit) {
+  if (unit !== "%" || !Array.isArray(series)) return series;
+  return series.map((line) => ({
+    ...line,
+    data: (line.data ?? []).map((point) =>
+      point?.y == null
+        ? point
+        : {
+            ...point,
+            y: Array.isArray(point.y)
+              ? point.y.map(heldRate)
+              : heldRate(point.y),
+          },
+    ),
+  }));
+}
+
 // Apex can otherwise give a 0 → 100% series a 200% axis. Use whole
-// percentage ticks around all observations AND confidence bands. Never
-// truncate data outside the usual range or force every rate to start at 0.
+// percentage ticks around all observations AND confidence bands, held to
+// 0–100%. Never force every rate to start at 0.
 function percentScale(series) {
   let lo = Infinity;
   let hi = -Infinity;
@@ -758,11 +1220,66 @@ function percentScale(series) {
       hi = Math.max(hi, high);
     }
   }
-  if (lo < 0 || hi > 100) return {};
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return {};
+  lo = Math.max(RATE_FLOOR, lo);
+  hi = Math.min(RATE_CEILING, hi);
   const step = [1, 2, 5, 10, 20, 25].find((size) => size * 4 >= hi - lo);
   const min = Math.max(0, Math.floor((lo - step / 2) / step) * step);
   const max = Math.min(100, Math.ceil((hi + step / 2) / step) * step);
   return { min, max, tickAmount: (max - min) / step };
+}
+
+// The fewest decimals that write `n` whole: 0 for 25, 4 for 0.0025.
+const decimalsOf = (n) => {
+  for (let d = 0; d < 12; d += 1) {
+    const scaled = n * 10 ** d;
+    if (Math.abs(Math.round(scaled) - scaled) < 1e-6) return d;
+  }
+  return 12;
+};
+
+/**
+ * Any other unit's axis (a cost, a latency, a count): `{ min, max,
+ * tickAmount, digits }`, ticks a step of 1, 2, 2.5 or 5 at the size the
+ * values span apart, around every point and band of every line, never below
+ * zero for values that are not; `digits` the decimals the step needs, so no
+ * two ticks read alike. Left to itself, the chart scaled a mix of ranged
+ * areas and lines from the days before only: a cost that rose from $0.049
+ * to $0.061 ran off an axis that stopped at $0.049, its ticks all "$0.049"
+ * or "$0.048". Empty with no value.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function valueScale(series) {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const line of series ?? []) {
+    for (const { y } of line?.data ?? []) {
+      if (y == null) continue;
+      const [low, high] = Array.isArray(y) ? y : [y, y];
+      if (isNumber(low)) lo = Math.min(lo, low);
+      if (isNumber(high)) hi = Math.max(hi, high);
+    }
+  }
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return {};
+  // A flat line still gets an axis around it.
+  const span = hi > lo ? hi - lo : Math.abs(hi) || 1;
+  const raw = span / 4;
+  const size = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * size).find((s) => s >= raw);
+  const digits = decimalsOf(step);
+  const round = (n) => Number(n.toFixed(digits));
+  let min = Math.floor(lo / step) * step;
+  if (lo >= 0) min = Math.max(0, min);
+  let max = Math.ceil(hi / step) * step;
+  if (max <= min) max = min + step;
+  min = round(min);
+  max = round(max);
+  return {
+    min,
+    max,
+    tickAmount: Math.max(1, Math.round((max - min) / step)),
+    digits,
+  };
 }
 
 /**
@@ -771,6 +1288,7 @@ function percentScale(series) {
  * across. `bottom` (the plot's lower edge from the box's top) is null when
  * it does not say that, and `outer` (the whole box's width) undefined.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function plotBox(config) {
   const globals = config?.globals;
   const left = globals?.translateX;
@@ -795,6 +1313,7 @@ export function plotBox(config) {
  * Where the plot sits down the chart's box, `{ top, height }` in px, from
  * the chart's own layout; null when it does not say.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function plotRows(config) {
   const top = config?.globals?.translateY;
   const height = config?.globals?.gridHeight;
@@ -807,6 +1326,7 @@ export function plotRows(config) {
  * bottom, `{ top, height, min, max }`, from the chart's own layout; null when
  * it does not say all of them.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function plotScale(config) {
   const globals = config?.globals;
   const top = globals?.translateY;
@@ -837,6 +1357,7 @@ const sameScale = (a, b) =>
  * ends: its last day's value (`at`) for a line drawn day by day, else its
  * level. Labels are pushed apart so no two are closer than `gap`.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function placeEndLabels(lines, scale, gap = LABEL_GAP) {
   if (!scale) return [];
   const span = scale.max - scale.min;
@@ -867,8 +1388,13 @@ export function placeEndLabels(lines, scale, gap = LABEL_GAP) {
 }
 
 // One label's colour and weight: the change that leads in its line's
-// colour, the side without in the muted one.
+// colour, the side without in the muted one, and the group asked about in
+// the main ink, as the design labels the number's own line.
+// eslint-disable-next-line react-refresh/only-export-components
 export function labelInk(theme, role, worse) {
+  if (role === "overall") {
+    return { color: theme.palette.text.primary, weight: 600 };
+  }
   if (role !== "with") {
     return { color: theme.palette.text.secondary, weight: 500 };
   }
@@ -889,10 +1415,12 @@ export function labelInk(theme, role, worse) {
  * written once: "1,260 ± 20 ms".
  */
 function levelTip(line, unit) {
+  // The what-if says what it is instead.
+  if (line.tip) return line.tip;
   const ranged = line.ci !== null;
   const value = formatValue(line.value, ranged && unit === "ms" ? "" : unit);
   const range = ranged ? ` ± ${formatAmount(line.ci, unit)}` : "";
-  return [
+  const level = [
     `${line.name} ${value}${range}`,
     WINDOW_AVERAGE,
     isNumber(line.baseline)
@@ -901,15 +1429,18 @@ function levelTip(line, unit) {
   ]
     .filter(Boolean)
     .join(" · ");
+  // A line without the change that moved too says so, and names the leads.
+  return line.drift ? `${level}. ${line.drift.tip}` : level;
 }
 
 // The level labels in the room right of the plot. A long name is cut, never
-// the value.
+// the value. A line without the change that moved too ends with ↓ or ↑.
 function EndLabels({ lines, plot, unit, worse }) {
   const theme = useTheme();
   return lines.map((line) => {
     const ink = labelInk(theme, line.role, worse);
-    const value = formatValue(line.value, unit);
+    const level = formatValue(line.value, unit, line.digits ?? null);
+    const value = line.drift ? `${level} ${line.drift.glyph}` : level;
     const type = {
       color: ink.color,
       fontWeight: ink.weight,
@@ -977,6 +1508,30 @@ function nearOnset(model, t, width = null) {
   return (Math.abs(t - model.onset) / span) * px < RELEASE_ROOM;
 }
 
+// The room the "Marked as expected" note (drawn left of its line) and an
+// eval break's label (drawn right of its line, "Eval v4") need side by side,
+// in px at the chart's 11px type.
+const MARKED_NOTE_ROOM = 170;
+// How far a crowded note drops: one line of 11px type.
+// eslint-disable-next-line react-refresh/only-export-components
+export const MARKED_NOTE_DROP = 14;
+
+/**
+ * Whether the "Marked as expected" note would run into an eval break's
+ * label: a break just left of the note's line, its label reaching right
+ * into the note, on a plot `width` px wide. The note then drops a line.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function markedNoteCrowded(model, width = null) {
+  const span = model?.to - model?.from;
+  if (!isNumber(model?.markedAt) || !(span > 0)) return false;
+  const px = isNumber(width) && width > 0 ? width : PLOT_WIDTH_GUESS;
+  return (model.breaks ?? []).some((step) => {
+    const gap = model.markedAt - step.t;
+    return gap >= 0 && (gap / span) * px < MARKED_NOTE_ROOM;
+  });
+}
+
 // "Before" and "After", above the plot either side of the onset. A label is
 // left out when its side is too narrow for it, so the two never overlap, and
 // "After" gives way to a release labelled beside the onset.
@@ -989,11 +1544,14 @@ function SideLabels({ model, plot, scale, releases = NO_RELEASES }) {
     color: "text.tertiary",
     pointerEvents: "none",
   };
+  // A release labelled beside the onset takes the space right of it, so
+  // "After" moves to the after side's far end instead of going.
+  const crowded = releases.some((release) =>
+    nearOnset(model, release.t, plot.width),
+  );
   const fits = {
     before: x - plot.left >= SIDE_ROOM.before,
-    after:
-      plot.left + plot.width - x >= SIDE_ROOM.after &&
-      !releases.some((release) => nearOnset(model, release.t, plot.width)),
+    after: plot.left + plot.width - x >= SIDE_ROOM.after * (crowded ? 3 : 1),
   };
   return (
     <>
@@ -1010,7 +1568,16 @@ function SideLabels({ model, plot, scale, releases = NO_RELEASES }) {
         <Typography
           variant="s3"
           data-testid="why-fork-after"
-          sx={{ ...sx, left: x + 6 }}
+          data-place={crowded ? "end" : "onset"}
+          sx={
+            crowded
+              ? {
+                  ...sx,
+                  left: plot.left + plot.width - 4,
+                  transform: "translateX(-100%)",
+                }
+              : { ...sx, left: x + 6 }
+          }
         >
           After
         </Typography>
@@ -1028,7 +1595,7 @@ SideLabels.propTypes = {
 };
 
 // The readout card's width and its gap from the line, in px.
-const READOUT_WIDTH = 184;
+const READOUT_WIDTH = 232;
 const READOUT_GAP = 12;
 
 /**
@@ -1188,10 +1755,15 @@ function DayReadout({ model, plot, scale, unit, onInspect }) {
                 data-testid="why-fork-readout-row"
                 data-row={row.key}
               >
+                {/* A long label ("Share on the new setting") wraps rather
+                    than being cut off. */}
                 <Typography
                   variant="s3"
-                  noWrap
-                  sx={{ color: "text.secondary", minWidth: 0 }}
+                  sx={{
+                    color: "text.secondary",
+                    minWidth: 0,
+                    overflowWrap: "anywhere",
+                  }}
                 >
                   {row.label}
                 </Typography>
@@ -1232,7 +1804,7 @@ function lineLabel(theme, text, textAnchor, offsetX) {
     style: {
       color: theme.palette.text.tertiary,
       background: "transparent",
-      fontSize: "11px",
+      fontSize: "10px",
     },
   };
 }
@@ -1247,6 +1819,9 @@ export default function ForkChart({
   transition = 0,
   onTransition,
   releases = NO_RELEASES,
+  recent = null,
+  onOpenRow,
+  rulers = null,
 }) {
   const theme = useTheme();
   // The marker row lines up with the plot once the chart has drawn.
@@ -1269,11 +1844,26 @@ export default function ForkChart({
         if (isNumber(at)) onTransition(at >= recoveryAt ? 1 : 0);
       }
     : undefined;
-  const series = observedSeries(
-    model,
-    recovered?.kind === "recovery" ? timeOf(recovered.at) : null,
-  );
   const unit = unitOf(result);
+  const series = heldRateSeries(
+    withRulers(
+      withReference(
+        withCounterfactual(
+          observedSeries(
+            model,
+            recovered?.kind === "recovery" ? timeOf(recovered.at) : null,
+          ),
+          model,
+        ),
+        model,
+      ),
+      model,
+      rulers,
+    ),
+    unit,
+  );
+  // Whether the chart draws a re-score's two rulers.
+  const ruled = series.some((s) => isRuler(s.role));
   const axis = chartAxisColors(theme);
   const ranges = series.some((s) => s.type === "rangeArea");
   // The lines the stock tooltip reads: the measured ones, each group's days
@@ -1300,17 +1890,28 @@ export default function ForkChart({
   };
   const down = plot && rows ? rows : null;
   const placed = plot && scale ? scale : null;
+  // The levels: the groups', a users verdict's what-if ("Same requests
+  // 73.2%"), and a group comparison's two groups ("Spanish 77%", "English
+  // 90%").
+  const levels = [
+    ...model.forkLines,
+    ...(model.counterfactual
+      ? [counterfactualLevel(model.counterfactual, unit)]
+      : []),
+    ...(model.groupLevel ? [groupLevelOf(model.groupLevel, unit)] : []),
+    ...(model.reference ? [referenceLevel(model.reference, unit)] : []),
+  ];
   // Only levels that run to the plot's right end are labelled there; levels
   // that end earlier stay in the legend.
   const reaching =
     plot?.outer < theme.breakpoints.values.sm
       ? []
-      : model.forkLines.filter((line) => line.to >= model.to);
+      : levels.filter((line) => line.to >= model.to);
   const endLabels = placed ? placeEndLabels(reaching, placed) : [];
   // The legend names every line not labelled at the plot's end: all of them
   // until the labels can be placed, and any that ends early, as one group's
   // days can end before the other's.
-  const unlabelled = model.forkLines.filter(
+  const unlabelled = levels.filter(
     (line) => !endLabels.some((label) => label.role === line.role),
   );
   const sides =
@@ -1379,6 +1980,9 @@ export default function ForkChart({
           }),
         }
       : result;
+  // Any unit but a rate gets its axis from every value drawn (valueScale).
+  const { digits: axisDigits = null, ...axisRest } =
+    unit === "%" ? {} : valueScale(series);
   const options = {
     chart: {
       type: ranges ? "rangeArea" : "line",
@@ -1391,16 +1995,23 @@ export default function ForkChart({
       events: { mounted: measure, updated: measure },
     },
     theme: { mode: theme.palette.mode },
-    colors: series.map((s) => roleColor(theme, s.role, worse)),
+    // Under a re-score's two rulers, what the chart reported is the one
+    // bold line, in the text colour its legend names, before and after.
+    colors: series.map((s) =>
+      ruled && REPORTED_ROLES.includes(s.role)
+        ? theme.palette.text.primary
+        : roleColor(theme, s.role, worse),
+    ),
     stroke: {
       curve: "straight",
       width: series.map((s) =>
-        s.type === "rangeArea" ? 0 : s.role === "overall" ? 1.5 : 2,
+        ruled && REPORTED_ROLES.includes(s.role) ? 2.5 : lineWidth(s),
       ),
       // The group without is dashed only as a flat level; drawn day by day
-      // it is solid, as the overall line it continues.
+      // it is solid, as the overall line it continues. The what-if and a
+      // re-score's two rulers are always dashed.
       dashArray: series.map((s) =>
-        s.role === "without" && !model.cohorts ? 4 : 0,
+        (s.role === "without" && !model.cohorts) || dashedLine(s.role) ? 4 : 0,
       ),
     },
     // The ranges are the line's colour at 8%; the normal range a little more.
@@ -1423,7 +2034,7 @@ export default function ForkChart({
       labels: {
         datetimeUTC: true,
         datetimeFormatter: AXIS_DATES,
-        style: { fontSize: "11px", colors: theme.palette.text.tertiary },
+        style: { fontSize: "10px", colors: theme.palette.text.tertiary },
       },
       axisBorder: { show: false },
       axisTicks: { show: false },
@@ -1431,10 +2042,11 @@ export default function ForkChart({
     },
     yaxis: {
       tickAmount: 4,
-      ...(unit === "%" ? percentScale(series) : {}),
+      ...(unit === "%" ? percentScale(series) : axisRest),
       labels: {
-        formatter: (value) => formatValue(value, unit),
-        style: { fontSize: "11px", colors: theme.palette.text.tertiary },
+        formatter: (value) =>
+          formatValue(value, unit, unit === "%" ? null : axisDigits),
+        style: { fontSize: "10px", colors: theme.palette.text.tertiary },
       },
     },
     // The readout (DayReadout) takes the stock tooltip's place once the
@@ -1488,7 +2100,7 @@ export default function ForkChart({
                   style: {
                     color: theme.palette.text.tertiary,
                     background: "transparent",
-                    fontSize: "11px",
+                    fontSize: "10px",
                   },
                 },
               },
@@ -1541,7 +2153,14 @@ export default function ForkChart({
                     ? "transparent"
                     : theme.palette.text.secondary,
                 strokeDashArray: 3,
-                label: lineLabel(theme, MARKED_NOTE, "end", -4),
+                // Beside an eval break's label it drops a line, so the
+                // two never print over each other.
+                label: {
+                  ...lineLabel(theme, MARKED_NOTE, "end", -4),
+                  ...(markedNoteCrowded(model, plot?.width)
+                    ? { offsetY: MARKED_NOTE_DROP }
+                    : {}),
+                },
               },
             ]
           : []),
@@ -1561,11 +2180,14 @@ export default function ForkChart({
               label: {
                 text: formatValue(model.lastPoint.y, unit),
                 borderWidth: 0,
+                // The dot is at the plot's right edge: the label ends at it,
+                // so it is never cut off.
+                textAnchor: "end",
                 offsetY: -4,
                 style: {
                   color: theme.palette.text.primary,
                   background: "transparent",
-                  fontSize: "11px",
+                  fontSize: "10px",
                 },
               },
             },
@@ -1632,6 +2254,8 @@ export default function ForkChart({
           from={model.from}
           to={model.to}
           plot={plot}
+          recent={recent}
+          onOpenRow={onOpenRow}
         />
       </Box>
       {/* The legend names the lines with no end label. */}
@@ -1670,7 +2294,8 @@ export default function ForkChart({
                     fontVariantNumeric: "tabular-nums",
                   }}
                 >
-                  {formatValue(line.value, unit)}
+                  {formatValue(line.value, unit, line.digits ?? null)}
+                  {line.drift ? ` ${line.drift.glyph}` : ""}
                 </Typography>
               </Tooltip>
             </Stack>
@@ -1721,4 +2346,13 @@ ForkChart.propTypes = {
   releases: PropTypes.arrayOf(
     PropTypes.shape({ name: PropTypes.string, t: PropTypes.number }),
   ),
+  /** The project's changes of the last two weeks, for "All changes (N)". */
+  recent: PropTypes.object,
+  /** (eventId) opens a change's row on the page. */
+  onOpenRow: PropTypes.func,
+  /**
+   * rescoreModel(explanation) once the eval that changed was re-scored: its
+   * day-by-day rulers are drawn faint and dashed under the reported line.
+   */
+  rulers: PropTypes.object,
 };

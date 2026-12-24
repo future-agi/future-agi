@@ -996,3 +996,45 @@ def test_entrypoint_temporal_worker_reload_defaults_to_watchfiles_in_dev(tmp_pat
     assert "CALL:watchfiles --filter python" in completed.stdout
     assert "--all-queues" in completed.stdout
     assert "CALL:temporal-worker" not in completed.stdout
+
+
+def test_entrypoint_run_migrations_uses_default_direct_when_pg_direct_host_is_set():
+    source = ENTRYPOINT.read_text()
+    start = source.index("run_migrations() {")
+    end = source.index("\n}\n", start) + 3
+    func_source = source[start:end]
+
+    def _run(pg_direct_host: str | None) -> list[str]:
+        env = os.environ.copy()
+        if pg_direct_host is None:
+            env.pop("PG_DIRECT_HOST", None)
+        else:
+            env["PG_DIRECT_HOST"] = pg_direct_host
+        completed = subprocess.run(
+            ["bash"],
+            input=(
+                "set -e\n"
+                "SERVICE_TYPE=bootstrap\n"
+                'python() { echo "CALL:python $*"; }\n'
+                f"{func_source}\n"
+                "run_migrations\n"
+            ),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        assert completed.returncode == 0, completed.stderr
+        return [
+            line for line in completed.stdout.splitlines() if line.startswith("CALL:")
+        ]
+
+    assert _run(None) == [
+        "CALL:python manage.py migrate --noinput",
+        "CALL:python manage.py waitlist_reconcile",
+    ]
+    assert _run("pg-direct.internal") == [
+        "CALL:python manage.py migrate --noinput --database=default_direct",
+        "CALL:python manage.py waitlist_reconcile",
+    ]

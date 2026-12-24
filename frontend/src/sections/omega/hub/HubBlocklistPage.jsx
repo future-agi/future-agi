@@ -6,11 +6,19 @@ import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
+import { ConfirmDialog } from "src/components/custom-dialog";
+
 import { REMOVAL_CATEGORIES } from "./constants";
 import { useAddBlock, useHubMe, useLiftBlock, useReviewBlocklist } from "./api/queries";
 import { formatDate, shortDigest } from "./lib/format";
 import { HubEmpty, HubError, HubSection, HubSkeletonCards } from "./components/HubStates";
 import MaintainerGate from "./components/MaintainerGate";
+import { NO_ANSWER, problemText } from "./components/PublisherSettings";
+
+const blockName = (row) =>
+  row.entry
+    ? `${row.entry}${row.version ? `@${row.version}` : ""}`
+    : shortDigest(row.digest || row.bundleSha256, 16);
 
 // The blocklist (SPEC §3.4, §5.5): removed entries' digests, plus bare
 // digests found outside the Hub. The Hub publishes it (omega-hub-blocklist/v1)
@@ -23,7 +31,12 @@ export default function HubBlocklistPage() {
   const [digest, setDigest] = useState("");
   const [category, setCategory] = useState(REMOVAL_CATEGORIES[0]);
   const [note, setNote] = useState("");
+  const [lifting, setLifting] = useState(null);
   const rows = blocks.data || [];
+  const askLift = (row) => {
+    lift.reset();
+    setLifting(row);
+  };
   return (
     <MaintainerGate title="Blocklist" documentTitle="Blocklist" description="Entries, versions and bundles that may not be installed or run, by reference, digest or bundle hash." testId="hub-blocklist">
       <HubSection title="Block a digest">
@@ -66,19 +79,40 @@ export default function HubBlocklistPage() {
             <Box component="li" key={row.id} sx={{ display: "flex", gap: 1.5, alignItems: "center", px: 2, py: 1.25, borderTop: index ? "1px solid" : 0, borderColor: "divider", flexWrap: "wrap", opacity: row.liftedAt ? 0.6 : 1 }}>
               <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Typography typography="s2" fontWeight={600} sx={{ fontFamily: "monospace", overflowWrap: "anywhere" }}>
-                  {row.entry ? `${row.entry}${row.version ? `@${row.version}` : ""}` : shortDigest(row.digest || row.bundleSha256, 16)}
+                  {blockName(row)}
                 </Typography>
                 <Typography typography="s3" color="text.secondary">
                   {`${row.category} · added ${formatDate(row.addedAt)}${row.addedBy ? ` by ${row.addedBy}` : ""}${row.liftedAt ? ` · lifted ${formatDate(row.liftedAt)}` : ""}${row.note ? ` · ${row.note}` : ""}`}
                 </Typography>
               </Box>
               {!row.liftedAt && (
-                <Button size="small" disabled={lift.isPending} onClick={() => lift.mutate(row.id)}>Lift</Button>
+                <Button size="small" disabled={lift.isPending} onClick={() => askLift(row)}>Lift</Button>
               )}
             </Box>
           ))}
         </Box>
       )}
+      <ConfirmDialog
+        open={Boolean(lifting)}
+        title="Lift this block?"
+        onClose={() => !lift.isPending && setLifting(null)}
+        closeDisabled={lift.isPending}
+        content={
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+            <Typography typography="s2" sx={{ overflowWrap: "anywhere" }}>
+              {`${lifting ? blockName(lifting) : ""} may be installed and run again. To stop it once more, block it again.`}
+            </Typography>
+            {lift.isError && (
+              <Alert severity="error">{problemText(lift.error, `The block was not lifted. ${NO_ANSWER}`)}</Alert>
+            )}
+          </Box>
+        }
+        action={
+          <Button variant="contained" color="error" disabled={lift.isPending} onClick={() => lift.mutate(lifting.id, { onSuccess: () => setLifting(null) })}>
+            Lift the block
+          </Button>
+        }
+      />
     </MaintainerGate>
   );
 }

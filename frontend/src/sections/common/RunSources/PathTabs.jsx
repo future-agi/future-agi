@@ -142,7 +142,7 @@ function InstallStep({ step, wrap, onCopied, bare = false }) {
               >
                 <Iconify
                   icon={shown ? "solar:eye-closed-linear" : "solar:eye-linear"}
-                  width={16}
+                  width={14}
                 />
               </IconButton>
             </CustomTooltip>
@@ -160,7 +160,7 @@ function InstallStep({ step, wrap, onCopied, bare = false }) {
                 }}
               >
                 Get your keys
-                <Iconify icon="solar:arrow-right-up-linear" width={12} />
+                <Iconify icon="solar:arrow-right-up-linear" width={11} />
               </Link>
             ) : null}
           </Stack>
@@ -193,7 +193,7 @@ function DryLine({ command, flag, text }) {
   return (
     <Box>
       <Typography typography="s2" color="text.secondary">
-        <Box component="code" sx={{ fontSize: 12, color: "text.primary" }}>
+        <Box component="code" sx={{ fontSize: 11, color: "text.primary" }}>
           {flag}
         </Box>{" "}
         {text}
@@ -246,7 +246,7 @@ function SandboxStep({ step, wrap, onCopied, bare = false }) {
             onClick={() =>
               downloadText(step.fileName, step.file, "text/x-python")
             }
-            startIcon={<Iconify icon="solar:download-minimalistic-linear" width={16} />}
+            startIcon={<Iconify icon="solar:download-minimalistic-linear" width={14} />}
             data-testid="download-sandbox-server"
             sx={{ typography: "s2", mt: 0.5 }}
           >
@@ -326,7 +326,7 @@ export function CopyLabelButton({
       startIcon={
         <Iconify
           icon={copied ? "solar:check-linear" : "solar:copy-linear"}
-          width={14}
+          width={13}
           sx={{ color: copied ? "success.main" : undefined }}
         />
       }
@@ -363,7 +363,7 @@ function ScriptPane({ open, onClose, title, text, language, wrap, onCopied }) {
       data-testid="script-pane"
     >
       <Stack direction="row" alignItems="center" gap={1}>
-        <Iconify icon="solar:code-square-linear" width={18} />
+        <Iconify icon="solar:code-square-linear" width={16} />
         <Typography typography="s1" fontWeight="fontWeightSemiBold">
           {title}
         </Typography>
@@ -374,7 +374,7 @@ function ScriptPane({ open, onClose, title, text, language, wrap, onCopied }) {
           size="small"
           variant="outlined"
           onClick={() => downloadText(title, text)}
-          startIcon={<Iconify icon="solar:download-minimalistic-linear" width={16} />}
+          startIcon={<Iconify icon="solar:download-minimalistic-linear" width={14} />}
           data-testid="script-pane-download"
           sx={{ typography: "s2" }}
         >
@@ -386,7 +386,7 @@ function ScriptPane({ open, onClose, title, text, language, wrap, onCopied }) {
           testId="script-pane-copy"
         />
         <IconButton size="small" onClick={onClose} aria-label="Close script">
-          <Iconify icon="solar:close-linear" width={18} />
+          <Iconify icon="solar:close-linear" width={16} />
         </IconButton>
       </Stack>
       <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
@@ -590,7 +590,7 @@ function AccordionStep({
             }}
           >
             {done ? (
-              <Iconify icon="solar:check-linear" width={14} />
+              <Iconify icon="solar:check-linear" width={13} />
             ) : (
               <Box
                 component="span"
@@ -624,7 +624,7 @@ function AccordionStep({
           {!open ? (
             <Iconify
               icon="solar:alt-arrow-down-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.disabled", flexShrink: 0 }}
             />
           ) : null}
@@ -640,7 +640,7 @@ function AccordionStep({
                 size="small"
                 variant="outlined"
                 onClick={onNext}
-                endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+                endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
                 data-testid={`step-next-${id}`}
                 sx={{ typography: "s2" }}
               >
@@ -699,7 +699,7 @@ function SandboxToolsLink({ tools }) {
             <li key={t}>
               <Box
                 component="code"
-                sx={{ fontSize: 12, color: "text.primary" }}
+                sx={{ fontSize: 11, color: "text.primary" }}
               >
                 {t}
               </Box>
@@ -848,7 +848,7 @@ export default function PathTabs({
         variant="text"
         onClick={() => mark(id, MARKED)}
         disabled={Boolean(done[id])}
-        startIcon={<Iconify icon="solar:check-linear" width={14} />}
+        startIcon={<Iconify icon="solar:check-linear" width={13} />}
         data-testid={`mark-done-${id}`}
         sx={{ typography: "s2", px: 0.5 }}
       >
@@ -947,7 +947,7 @@ export default function PathTabs({
                   onCopied?.(snippet.file);
                 }
               }}
-              startIcon={<Iconify icon="solar:download-minimalistic-linear" width={16} />}
+              startIcon={<Iconify icon="solar:download-minimalistic-linear" width={14} />}
               data-testid="download-runner"
               sx={{ typography: "s2" }}
             >
@@ -962,7 +962,7 @@ export default function PathTabs({
               size="small"
               onClick={() => setFullOpen(true)}
               aria-haspopup="dialog"
-              startIcon={<Iconify icon="solar:code-square-linear" width={16} />}
+              startIcon={<Iconify icon="solar:code-square-linear" width={14} />}
               data-testid="show-full-script"
               sx={{ typography: "s2", color: "text.secondary", px: 0.5 }}
             >
@@ -1030,7 +1030,7 @@ export default function PathTabs({
                   variant="outlined"
                   onClick={checkSandbox}
                   disabled={sandboxCheck?.state === "checking"}
-                  startIcon={<Iconify icon="solar:cloud-check-linear" width={14} />}
+                  startIcon={<Iconify icon="solar:cloud-check-linear" width={13} />}
                   data-testid="check-sandbox"
                   sx={{ typography: "s2" }}
                 >
@@ -1128,7 +1128,7 @@ export default function PathTabs({
                       ? "solar:alt-arrow-down-linear"
                       : "solar:alt-arrow-right-linear"
                   }
-                  width={16}
+                  width={14}
                 />
               }
               data-testid="show-agent-example"
@@ -1172,7 +1172,7 @@ export default function PathTabs({
                       )
                     }
                     startIcon={
-                      <Iconify icon="solar:download-minimalistic-linear" width={16} />
+                      <Iconify icon="solar:download-minimalistic-linear" width={14} />
                     }
                     data-testid="download-sample-rows"
                     sx={{ typography: "s2" }}
@@ -1334,7 +1334,7 @@ export default function PathTabs({
             size="small"
             onClick={() => setWrap(!wrap)}
             aria-pressed={wrap}
-            startIcon={<Iconify icon="solar:notes-linear" width={16} />}
+            startIcon={<Iconify icon="solar:notes-linear" width={14} />}
             sx={{
               typography: "s2",
               color: wrap ? "primary.main" : "text.secondary",
@@ -1405,7 +1405,7 @@ export default function PathTabs({
                     ? "solar:alt-arrow-down-linear"
                     : "solar:alt-arrow-right-linear"
                 }
-                width={16}
+                width={14}
               />
               Run without connecting
             </ButtonBase>

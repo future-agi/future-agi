@@ -152,7 +152,7 @@ export default function MayChangeRow({
                         ? "solar:check-circle-linear"
                         : "solar:close-circle-linear"
                     }
-                    width={14}
+                    width={13}
                   />
                 }
                 onClick={() => toggleSurface(surface.id)}

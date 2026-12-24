@@ -61,7 +61,7 @@ const PersonaListContent = ({
           color: "text.primary",
         }}
       >
-        <Iconify icon="solar:close-linear" width={20} />
+        <Iconify icon="solar:close-linear" width={18} />
       </IconButton>
       <Box
         sx={{

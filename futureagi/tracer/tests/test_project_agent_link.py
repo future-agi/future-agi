@@ -134,6 +134,21 @@ def _mock_ch_service(return_values):
     return service
 
 
+def _live_spans(*, live):
+    """The answers to ``project_has_live_span``'s two statements: one row that
+    looks live, and how many of its spans still are."""
+    sample = {
+        "sampled": 1,
+        "identities": 1,
+        "first_us": 1,
+        "last_us": 1,
+        "kinds": ["llm"],
+        "services": [""],
+        "traces": ["trace"],
+    }
+    return [[sample], [{"live": live, "identities": 1}]]
+
+
 def test_list_projects_returns_linked_agent_with_zero_n_plus_one(
     auth_client, organization, workspace
 ):
@@ -319,7 +334,7 @@ def test_retrieve_returns_linked_agent_and_has_traces_from_rollup(
         production_project=project,
         agent_kind="source",
     )
-    ch = _mock_ch_service([[{"present": 1}]])
+    ch = _mock_ch_service([[{"present": 1}], *_live_spans(live=1)])
 
     with patch("tracer.views.project.V2AnalyticsQueryService", return_value=ch):
         response = auth_client.get(
@@ -335,22 +350,38 @@ def test_retrieve_returns_linked_agent_and_has_traces_from_rollup(
         "name": "Billing Agent",
     }
     assert result["has_traces"] is True
-    # Short-circuited on rollup hit: spans fallback must not run.
-    assert len(ch.calls) == 1
+    # The rollup keeps deleted traces, so a hit there is confirmed from spans.
+    assert len(ch.calls) == 3
     query, params, kwargs = ch.calls[0]
     assert "FROM trace_count_rollup" in query
     assert "PREWHERE project_id = %(pid)s" in query
     assert "LIMIT 1" in query
     assert params == {"pid": str(project.id)}
-    assert kwargs["server_execution_cap_ms"] <= 2_000
-    assert kwargs["settings"]["max_bytes_to_read"] > 0
+    for _query, _params, kwargs in ch.calls:
+        assert kwargs["server_execution_cap_ms"] <= 2_000
+        assert kwargs["settings"]["max_bytes_to_read"] > 0
+
+
+def test_retrieve_has_traces_false_once_every_trace_is_deleted(
+    auth_client, organization, workspace
+):
+    project = _make_project(organization, workspace, "Emptied Prod")
+    ch = _mock_ch_service([[{"present": 1}], *_live_spans(live=0)])
+
+    with patch("tracer.views.project.V2AnalyticsQueryService", return_value=ch):
+        response = auth_client.get(
+            f"/tracer/project/{project.id}/", {"include_has_traces": "true"}
+        )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["result"]["has_traces"] is False
 
 
 def test_retrieve_has_traces_falls_back_to_spans_for_older_traces(
     auth_client, organization, workspace
 ):
     project = _make_project(organization, workspace, "Archive Prod")
-    ch = _mock_ch_service([[], [{"present": 1}]])
+    ch = _mock_ch_service([[], *_live_spans(live=1)])
 
     with patch("tracer.views.project.V2AnalyticsQueryService", return_value=ch):
         response = auth_client.get(
@@ -361,19 +392,19 @@ def test_retrieve_has_traces_falls_back_to_spans_for_older_traces(
     result = response.json()["result"]
     assert result["linked_agent"] is None
     assert result["has_traces"] is True
-    assert len(ch.calls) == 2
-    fallback_query, params, kwargs = ch.calls[1]
-    assert "FROM spans" in fallback_query
-    assert "PREWHERE project_id = %(pid)s" in fallback_query
-    assert "WHERE is_deleted = 0" in fallback_query
-    assert "LIMIT 1" in fallback_query
-    assert params == {"pid": str(project.id)}
+    assert len(ch.calls) == 3
+    sample_query, params, kwargs = ch.calls[1]
+    assert "FROM spans" in sample_query
+    assert "PREWHERE project_id = %(pid)s" in sample_query
+    assert "WHERE is_deleted = 0" in sample_query
+    assert "LIMIT %(sample_rows)s" in sample_query
+    assert params == {"pid": str(project.id), "sample_rows": 1_000}
     assert kwargs["server_execution_cap_ms"] <= 2_000
 
 
 def test_retrieve_has_traces_false_when_empty(auth_client, organization, workspace):
     project = _make_project(organization, workspace, "Fresh Empty")
-    ch = _mock_ch_service([[], []])
+    ch = _mock_ch_service([[], [{"sampled": 0}]])
 
     with patch("tracer.views.project.V2AnalyticsQueryService", return_value=ch):
         response = auth_client.get(

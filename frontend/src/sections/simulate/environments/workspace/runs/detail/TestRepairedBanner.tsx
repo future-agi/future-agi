@@ -114,7 +114,7 @@ export default function TestRepairedBanner({
     >
       <Iconify
         icon="solar:restart-linear"
-        width={15}
+        width={14}
         sx={{ color: "status.warning.fg", flexShrink: 0 }}
       />
       <Typography

@@ -5,6 +5,7 @@ from typing import TypedDict
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
+from accounts.services.organization_access import select_login_membership
 from accounts.services.token_service import issue_tokens
 from accounts.services.two_factor_challenge import (
     TwoFactorChallenge,
@@ -27,18 +28,12 @@ class TwoFactorLoginRefused(Exception):
         super().__init__(reason)
 
 
-def compute_new_org_flag(user: User) -> bool:
-    """Match POST /accounts/token/: True only when login org is_new and user is Owner."""
-    membership = (
-        OrganizationMembership.no_workspace_objects.filter(
-            user=user,
-            is_active=True,
-            deleted=False,
-        )
-        .select_related("organization")
-        .order_by("created_at")
-        .first()
-    )
+def compute_new_org_flag(
+    user: User, membership: OrganizationMembership | None = None
+) -> bool:
+    """Match POST /accounts/token/: True when login org is_new and user is Owner."""
+    if membership is None:
+        membership = select_login_membership(user)
     if membership is None or membership.organization is None:
         return False
     return bool(
@@ -58,10 +53,18 @@ def complete_two_factor_login(
     longer valid, and ``CredentialStateChanged`` from ``issue_tokens``.
     """
     if "saml" not in challenge:
+        tokens = issue_tokens(user, interactive=True)
+        membership = select_login_membership(user)
+        if membership is not None and membership.organization is not None:
+            org_id = str(membership.organization.id)
+            user.update_config(
+                selected_organization_id=org_id,
+                currentOrganizationId=org_id,
+            )
         return {
             "tokens": {
-                **issue_tokens(user, interactive=True),
-                "new_org": compute_new_org_flag(user),
+                **tokens,
+                "new_org": compute_new_org_flag(user, membership=membership),
             },
             "is_saml": False,
         }

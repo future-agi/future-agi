@@ -104,7 +104,7 @@ const OptimizeAgentHeaderComponent = ({ optimization, isLoading }) => {
             }}
             icon={
               <SvgColor
-                sx={{ width: 16 }}
+                sx={{ width: 14 }}
                 src="/assets/icons/navbar/ic_optimize.svg"
               />
             }
@@ -139,7 +139,7 @@ const OptimizeAgentHeaderComponent = ({ optimization, isLoading }) => {
               size="small"
               startIcon={
                 <SvgColor
-                  width={16}
+                  width={14}
                   src="/assets/prompt/slider-options.svg"
                   sx={{ color: "text.primary" }}
                 />
@@ -265,10 +265,10 @@ const OptimizeAgentHeaderComponent = ({ optimization, isLoading }) => {
               target="_blank"
               rel="noopener noreferrer"
               fontWeight="fontWeightMedium"
-              fontSize="12px"
+              fontSize="11px"
               sx={{
                 textDecoration: "underline",
-                fontSize: "12px",
+                fontSize: "11px",
                 alignSelf: "center",
                 marginBottom: 1,
               }}
@@ -312,8 +312,8 @@ const OptimizeAgentHeaderComponent = ({ optimization, isLoading }) => {
                         >
                           <SvgColor
                             sx={{
-                              width: "12px",
-                              height: "12px",
+                              width: "11px",
+                              height: "11px",
                               marginTop: "4px",
                             }}
                             src="/assets/icons/ic_info.svg"

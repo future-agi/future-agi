@@ -135,8 +135,8 @@ const SingleFileDetail = ({ file, fileSize, deleteFile, isLoading }) => {
               <Iconify
                 icon="solar:close-linear"
                 color="text.primary"
-                width={16}
-                height={16}
+                width={14}
+                height={14}
               />
             )}
           </IconButton>

@@ -205,7 +205,20 @@ export function formatCardMetaLine(entry) {
   if (hubRef && HUB_REF_META_SOURCES.has(entry.source_kind)) {
     parts.push(hubRef);
   }
-  if (typeof entry.tasks_count === "number") {
+  if (
+    typeof entry.backed_task_count === "number" &&
+    typeof entry.upstream_total_tasks === "number" &&
+    entry.upstream_total_tasks > 0 &&
+    entry.backed_task_count < entry.upstream_total_tasks
+  ) {
+    parts.push(
+      `${entry.backed_task_count.toLocaleString("en-US")} of ${entry.upstream_total_tasks.toLocaleString("en-US")} upstream`,
+    );
+  } else if (typeof entry.backed_task_count === "number") {
+    parts.push(
+      `${entry.backed_task_count.toLocaleString("en-US")} ${entry.backed_task_count === 1 ? "task" : "tasks"}`,
+    );
+  } else if (typeof entry.tasks_count === "number") {
     parts.push(
       `${entry.tasks_count} ${entry.tasks_count === 1 ? "task" : "tasks"}`,
     );

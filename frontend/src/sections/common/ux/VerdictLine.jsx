@@ -124,7 +124,7 @@ function VerdictAction({ action }) {
       // read as plain text: links take the dark brand accent instead.
       ...DARK_LINK_SX,
     },
-    endIcon: action.icon ? <Iconify icon={action.icon} width={14} /> : null,
+    endIcon: action.icon ? <Iconify icon={action.icon} width={13} /> : null,
   };
   const button = action.href ? (
     <Button {...common} component={RouterLink} to={action.href}>

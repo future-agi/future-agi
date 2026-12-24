@@ -90,7 +90,7 @@ export function NavArrow({ icon, label, onClick, disabled }) {
           disabled={disabled}
           sx={{ p: 0.25 }}
         >
-          <Iconify icon={icon} width={16} />
+          <Iconify icon={icon} width={14} />
         </IconButton>
       </span>
     </Tooltip>
@@ -377,7 +377,7 @@ export default function ChatCallDrawer({
           >
             <Iconify
               icon="solar:copy-linear"
-              width={14}
+              width={13}
               sx={{ color: "text.subtitle" }}
             />
           </IconButton>
@@ -411,7 +411,7 @@ export default function ChatCallDrawer({
           >
             <Iconify
               icon="basil:share-outline"
-              width={16}
+              width={14}
               sx={{ color: "text.subtitle" }}
             />
           </IconButton>
@@ -419,7 +419,7 @@ export default function ChatCallDrawer({
         <IconButton size="small" onClick={onClose} aria-label="Close">
           <Iconify
             icon="solar:close-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.subtitle" }}
           />
         </IconButton>
@@ -656,7 +656,7 @@ export default function ChatCallDrawer({
             >
               <Iconify
                 icon="solar:close-circle-bold"
-                width={15}
+                width={14}
                 sx={{ color: "status.danger.solid", flexShrink: 0, mt: "1px" }}
               />
               <Typography sx={{ typography: "s2", minWidth: 0 }}>
@@ -689,7 +689,7 @@ export default function ChatCallDrawer({
                 >
                   <Iconify
                     icon="solar:close-circle-bold"
-                    width={15}
+                    width={14}
                     sx={{
                       color: "status.danger.solid",
                       flexShrink: 0,

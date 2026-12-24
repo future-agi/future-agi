@@ -282,6 +282,76 @@ describe("useEnvironmentStatusSocket", () => {
     });
   });
 
+  it("invalidates a shared key once per event however many hooks hold it", () => {
+    const jobEvent = {
+      type: "environment_update",
+      data: {
+        resource: ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB,
+        organization_id: "org-1",
+        workspace_id: "ws-1",
+        job_id: "job-1",
+        environment_id: "job-1",
+        state: "running",
+      },
+    };
+    const first = vi.fn();
+    const second = vi.fn();
+    const other = vi.fn();
+    const hold = (onInvalidate: () => void, key: string) =>
+      renderHook(() =>
+        useEnvironmentStatusSocket({
+          dedupeKey: ["harness-job", key],
+          onInvalidate,
+        }),
+      );
+    const leader = hold(first, "job-1");
+    hold(second, "job-1");
+    hold(other, "job-2");
+    act(() => FakeWebSocket.instances[0].open());
+
+    act(() => {
+      FakeWebSocket.instances[0].emitMessage(jobEvent);
+      vi.advanceTimersByTime(250);
+    });
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).not.toHaveBeenCalled();
+    expect(other).toHaveBeenCalledTimes(1);
+
+    leader.unmount();
+    act(() => {
+      FakeWebSocket.instances[0].emitMessage(jobEvent);
+      vi.advanceTimersByTime(250);
+    });
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(other).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps every hook invalidating when none passes a shared key", () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    renderHook(() => useEnvironmentStatusSocket({ onInvalidate: first }));
+    renderHook(() => useEnvironmentStatusSocket({ onInvalidate: second }));
+    act(() => FakeWebSocket.instances[0].open());
+
+    act(() => {
+      FakeWebSocket.instances[0].emitMessage({
+        type: "environment_update",
+        data: {
+          resource: ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB,
+          organization_id: "org-1",
+          workspace_id: "ws-1",
+          job_id: "job-1",
+          environment_id: "job-1",
+          state: "running",
+        },
+      });
+      vi.advanceTimersByTime(250);
+    });
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
   it("falls back to >= 5s polling with backoff while socket is disconnected", () => {
     const { result } = renderHook(() => useEnvironmentStatusSocket());
     expect(result.current.connected).toBe(false);

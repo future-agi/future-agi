@@ -7,8 +7,12 @@ import {
   settleOmegaConsoleSwitch,
 } from "../flags";
 import {
+  GATEWAY_PROBE_AGAIN_MS,
+  GATEWAY_PROBE_LATER_TIMEOUT_MS,
+  GATEWAY_PROBE_TIMEOUT_MS,
   GATEWAY_STATE,
   askGateway,
+  askGatewayNow,
   gatewayProbeState,
   gatewayProbeUrl,
   resetGatewayProbe,
@@ -71,7 +75,7 @@ describe("askGateway", () => {
 
   it("is yes only for the gateway's own 200 JSON {live: true}", async () => {
     const fetchImpl = vi.fn(async () => gatewayLive());
-    await expect(askGateway({ fetchImpl })).resolves.toBe(true);
+    await expect(askGateway({ fetchImpl })).resolves.toBe(GATEWAY_STATE.UP);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const [url, init] = fetchImpl.mock.calls[0];
     expect(url).toBe(gatewayProbeUrl());
@@ -90,34 +94,56 @@ describe("askGateway", () => {
     ["the UI nginx's older JSON 404 for /omega/", uiNginx404],
     ["an SPA fallback's 200 index.html", spaFallback],
     ["a 200 JSON that is not the gateway's", () => answer(200, { ok: true })],
-    ["a 503 JSON", () => answer(503, { error: "omega_gateway_draining" })],
     ["a 200 JSON body that does not parse", () => answer(200, "{not json")],
   ])("is no for %s", async (_name, make) => {
     await expect(askGateway({ fetchImpl: async () => make() })).resolves.toBe(
-      false,
+      GATEWAY_STATE.DOWN,
     );
   });
 
-  it("is no on a network error, a synchronous throw, or no fetch at all", async () => {
-    await expect(
-      askGateway({
-        fetchImpl: async () => {
-          throw new TypeError("Failed to fetch");
+  // These say nothing about whether a gateway runs here.
+  it.each([
+    [
+      "a 503 of a gateway that restarts",
+      async () => answer(503, { error: "omega_gateway_draining" }),
+    ],
+    [
+      "a 502 page of the edge",
+      async () => answer(502, "<h1>502 Bad Gateway</h1>", "text/html"),
+    ],
+    ["a 429", async () => answer(429, { error: "rate_limited" })],
+    [
+      "a lost connection",
+      async () => {
+        throw new TypeError("Failed to fetch");
+      },
+    ],
+    [
+      "a connection lost in the middle of the answer",
+      async () => ({
+        ...gatewayLive(),
+        json: async () => {
+          throw new TypeError("network error");
         },
       }),
-    ).resolves.toBe(false);
+    ],
+  ])("is no answer for %s", async (_name, fetchImpl) => {
+    await expect(askGateway({ fetchImpl })).resolves.toBe(GATEWAY_STATE.SILENT);
+  });
+
+  it("is no on a synchronous throw, or with no fetch at all", async () => {
     await expect(
       askGateway({
         fetchImpl: () => {
           throw new TypeError("fetch is not a function");
         },
       }),
-    ).resolves.toBe(false);
+    ).resolves.toBe(GATEWAY_STATE.DOWN);
     vi.stubGlobal("fetch", undefined);
-    await expect(askGateway()).resolves.toBe(false);
+    await expect(askGateway()).resolves.toBe(GATEWAY_STATE.DOWN);
   });
 
-  it("is no at the timeout, and aborts the request, even if fetch ignores the abort", async () => {
+  it("is no answer at the timeout, and aborts the request, even if fetch ignores the abort", async () => {
     vi.useFakeTimers();
     let signal;
     const fetchImpl = vi.fn((_url, init) => {
@@ -133,7 +159,7 @@ describe("askGateway", () => {
     expect(settled).toBe(false);
     expect(signal.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
-    await expect(asked).resolves.toBe(false);
+    await expect(asked).resolves.toBe(GATEWAY_STATE.SILENT);
     expect(signal.aborted).toBe(true);
   });
 });
@@ -174,6 +200,7 @@ describe("the switch with VITE_OMEGA_CONSOLE unset", () => {
     vi.stubEnv("VITE_OMEGA_API_BASE", "");
   });
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     delete window.__FUTURE_AGI_CONFIG__;
@@ -221,14 +248,85 @@ describe("the switch with VITE_OMEGA_CONSOLE unset", () => {
     expect(fetchMock.mock.calls[0][0]).toBe("/omega/api/healthz");
   });
 
-  it("stays off where the UI answers 'no gateway'", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => uiNoGateway()),
-    );
+  it("stays off where the UI answers 'no gateway', and asks nothing more", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => uiNoGateway());
+    vi.stubGlobal("fetch", fetchMock);
     await settleOmegaConsoleSwitch();
     expect(gatewayProbeState()).toBe(GATEWAY_STATE.DOWN);
     expect(isOmegaConsoleEnabled()).toBe(false);
+    await vi.advanceTimersByTimeAsync(300_000);
+    await askGatewayNow();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks again by itself after a lost question, and turns on when the gateway answers", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi
+      .fn(async () => gatewayLive())
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", fetchMock);
+    await settleOmegaConsoleSwitch();
+    expect(gatewayProbeState()).toBe(GATEWAY_STATE.SILENT);
+    expect(isOmegaConsoleEnabled()).toBe(false);
+    await vi.advanceTimersByTimeAsync(GATEWAY_PROBE_AGAIN_MS[0]);
+    expect(gatewayProbeState()).toBe(GATEWAY_STATE.UP);
+    expect(isOmegaConsoleEnabled()).toBe(true);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives a later question time for a slow server", async () => {
+    vi.useFakeTimers();
+    // Every answer takes 5 seconds, longer than the first question waits.
+    const fetchMock = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(() => resolve(gatewayLive()), 5000);
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    settleOmegaConsoleSwitch();
+    await vi.advanceTimersByTimeAsync(GATEWAY_PROBE_TIMEOUT_MS);
+    expect(gatewayProbeState()).toBe(GATEWAY_STATE.SILENT);
+    await vi.advanceTimersByTimeAsync(GATEWAY_PROBE_AGAIN_MS[0] + 5000);
+    expect(gatewayProbeState()).toBe(GATEWAY_STATE.UP);
+    expect(GATEWAY_PROBE_LATER_TIMEOUT_MS).toBeGreaterThan(5000);
+  });
+
+  it("asks a silent gateway ever more rarely, and not from a hidden tab", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => answer(502, "", "text/html"));
+    vi.stubGlobal("fetch", fetchMock);
+    await settleOmegaConsoleSwitch();
+    await vi.advanceTimersByTimeAsync(60_000);
+    // At 1, 3, 7, 15, 30 and 60 seconds.
+    expect(fetchMock).toHaveBeenCalledTimes(7);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetchMock).toHaveBeenCalledTimes(9);
+    const visibility = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("hidden");
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(fetchMock).toHaveBeenCalledTimes(9);
+    visibility.mockRestore();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(fetchMock).toHaveBeenCalledTimes(10);
+  });
+
+  it("asks at once when the person tries again, one question at a time", async () => {
+    vi.useFakeTimers();
+    const { fetchMock, respond } = deferredFetch();
+    fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", fetchMock);
+    await settleOmegaConsoleSwitch();
+    const again = askGatewayNow();
+    askGatewayNow();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    respond(gatewayLive());
+    await expect(again).resolves.toBe(GATEWAY_STATE.UP);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("settles off with no fetch at all", async () => {

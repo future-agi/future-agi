@@ -83,7 +83,7 @@ function TemplateCard({ template, selected, onPick }) {
     >
       <Iconify
         icon={template.icon}
-        width={16}
+        width={14}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
       <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -99,7 +99,7 @@ function TemplateCard({ template, selected, onPick }) {
       {selected && (
         <Iconify
           icon="solar:check-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.primary", flexShrink: 0 }}
         />
       )}

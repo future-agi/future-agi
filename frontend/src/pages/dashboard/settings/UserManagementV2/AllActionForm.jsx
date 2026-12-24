@@ -43,10 +43,38 @@ const emailRules = {
   validate: (value) => value.length > 0 || "Please add at least one email",
 };
 
+const isExistingOrgMember = (member) => {
+  if (!member?.email) return false;
+  if (member.type === "invite") return false;
+  if (
+    member.status === "Pending" ||
+    member.status === "Expired" ||
+    member.status === "Deactivated"
+  ) {
+    return false;
+  }
+  return (
+    member.type === "member" ||
+    member.status === "Active" ||
+    member.org_level != null ||
+    Boolean(member.org_role)
+  );
+};
+
+const getExistingMemberRoleLabel = (member) =>
+  member?.org_role || orgLevelToString[member?.org_level] || "Member";
+
+const areAllExistingOrgMembers = (emails, existingOrgMemberEmails) =>
+  Array.isArray(emails) &&
+  emails.length > 0 &&
+  emails.every((email) =>
+    existingOrgMemberEmails.has(email.trim().toLowerCase()),
+  );
+
 /**
  * Build Zod schema for invite form.
  */
-const inviteFormSchema = (existingEmails) =>
+const inviteFormSchema = (pendingInviteEmails, existingOrgMemberEmails) =>
   zodResolver(
     z
       .object({
@@ -56,13 +84,13 @@ const inviteFormSchema = (existingEmails) =>
           .refine(
             (emails) => {
               const duplicates = emails.filter((email) =>
-                existingEmails.includes(email),
+                pendingInviteEmails.has(email.trim().toLowerCase()),
               );
               return duplicates.length === 0;
             },
             (emails) => {
               const duplicates = emails.filter((email) =>
-                existingEmails.includes(email),
+                pendingInviteEmails.has(email.trim().toLowerCase()),
               );
               return {
                 message:
@@ -72,16 +100,36 @@ const inviteFormSchema = (existingEmails) =>
               };
             },
           ),
-        orgLevel: z.number({ error: "Organization role is required" }),
+        orgLevel: z.union([z.number(), z.literal("")]).optional().nullable(),
         wsLevel: z.number().optional().nullable(),
         workspaceIds: z.array(z.string()).optional(),
       })
       .refine(
         (data) => {
+          if (areAllExistingOrgMembers(data.emails, existingOrgMemberEmails)) {
+            return true;
+          }
+          return typeof data.orgLevel === "number";
+        },
+        {
+          message: "Organization role is required",
+          path: ["orgLevel"],
+        },
+      )
+      .refine(
+        (data) => {
+          if (areAllExistingOrgMembers(data.emails, existingOrgMemberEmails)) {
+            return Boolean(data.workspaceIds && data.workspaceIds.length > 0);
+          }
           // Admin/Owner auto-access all workspaces, no selection needed
-          if (data.orgLevel >= LEVELS.ADMIN) return true;
+          if (
+            typeof data.orgLevel === "number" &&
+            data.orgLevel >= LEVELS.ADMIN
+          ) {
+            return true;
+          }
           // Member/Viewer must have at least one workspace
-          return data.workspaceIds && data.workspaceIds.length > 0;
+          return Boolean(data.workspaceIds && data.workspaceIds.length > 0);
         },
         {
           message: "Please select at least one workspace",
@@ -131,7 +179,37 @@ const AllActionForm = ({
   const awaitingInviteRef = useRef(false);
   const { user, orgLevel: actorOrgLevel } = useAuthContext();
   const { usersList } = useUserManagementStore();
-  const existingEmails = usersList.map((u) => u.email);
+  // Note: usersList holds only the currently loaded grid page (after search/filters),
+  // so hints are best-effort for loaded members; members on other pages are still
+  // handled cleanly by the backend's already_members response.
+  const existingOrgMembersByEmail = useMemo(() => {
+    const map = new Map();
+    (usersList || []).forEach((member) => {
+      if (isExistingOrgMember(member)) {
+        map.set(member.email.trim().toLowerCase(), member);
+      }
+    });
+    return map;
+  }, [usersList]);
+  const existingOrgMemberEmails = useMemo(
+    () => new Set(existingOrgMembersByEmail.keys()),
+    [existingOrgMembersByEmail],
+  );
+  const pendingInviteEmails = useMemo(
+    () =>
+      new Set(
+        (usersList || [])
+          .filter(
+            (member) =>
+              member?.email &&
+              !isExistingOrgMember(member) &&
+              member.status !== "Deactivated" &&
+              member.status !== "Expired",
+          )
+          .map((member) => member.email.trim().toLowerCase()),
+      ),
+    [usersList],
+  );
 
   const isOwner =
     actorOrgLevel != null
@@ -176,7 +254,7 @@ const AllActionForm = ({
       workspaceIds: workspaceId ? [workspaceId] : [],
     },
     mode: "onChange",
-    resolver: inviteFormSchema(existingEmails),
+    resolver: inviteFormSchema(pendingInviteEmails, existingOrgMemberEmails),
   });
 
   // Edit role form
@@ -338,16 +416,34 @@ const AllActionForm = ({
       });
       refetchData();
 
+      const invitedCount = result?.invited?.length || 0;
+      const alreadyMemberCount = result?.already_members?.length || 0;
+
       if (revealInviteLinks && awaitingInviteRef.current) {
-        setInviteLinks(normalizeInvites(result, variables?.emails));
+        if (alreadyMemberCount > 0) {
+          enqueueSnackbar(
+            `Added ${alreadyMemberCount} existing ${alreadyMemberCount === 1 ? "member" : "members"} to selected workspace(s)`,
+            { variant: "success" },
+          );
+        }
+        if (invitedCount > 0) {
+          setInviteLinks(normalizeInvites(result, variables?.emails));
+          return;
+        }
+        handleOnClose();
         return;
       }
 
-      const successCount = result?.invited?.length || 0;
-      if (successCount > 0) {
-        enqueueSnackbar(`Successfully invited ${successCount} user(s)`, {
+      if (invitedCount > 0) {
+        enqueueSnackbar(`Successfully invited ${invitedCount} user(s)`, {
           variant: "success",
         });
+      }
+      if (alreadyMemberCount > 0) {
+        enqueueSnackbar(
+          `Added ${alreadyMemberCount} existing ${alreadyMemberCount === 1 ? "member" : "members"} to selected workspace(s)`,
+          { variant: "success" },
+        );
       }
       handleOnClose();
     },
@@ -564,14 +660,22 @@ const AllActionForm = ({
   // ---------------------------------------------------------------
 
   const handleInvite = (formData) => {
-    const orgLevel = formData.orgLevel ?? LEVELS.VIEWER;
+    const allExisting = areAllExistingOrgMembers(
+      formData.emails,
+      existingOrgMemberEmails,
+    );
+    const orgLevel = allExisting
+      ? LEVELS.VIEWER
+      : typeof formData.orgLevel === "number"
+        ? formData.orgLevel
+        : LEVELS.VIEWER;
     const defaultWsLevel = defaultWorkspaceLevel(orgLevel);
     const wsLevel = formData.wsLevel ?? defaultWsLevel;
     const workspaceIds = formData.workspaceIds || [];
 
     // Build workspace_access array
     const workspaceAccess =
-      orgLevel >= LEVELS.ADMIN
+      !allExisting && orgLevel >= LEVELS.ADMIN
         ? [] // Admin/Owner auto-access all workspaces
         : workspaceIds.map((wsId) => ({
             workspace_id: wsId,
@@ -710,10 +814,36 @@ const AllActionForm = ({
 
   // Watch org level to auto-disable ws fields and keep default workspace role
   // aligned (selecting Org Viewer defaults workspace role to Workspace Viewer).
+  const rawWatchedInviteEmails = inviteForm.watch("emails");
+  const watchedInviteEmails = useMemo(
+    () => rawWatchedInviteEmails || [],
+    [rawWatchedInviteEmails],
+  );
   const watchedOrgLevel = inviteForm.watch("orgLevel");
   const watchedWsLevel = inviteForm.watch("wsLevel");
+  const matchedExistingMembers = useMemo(
+    () =>
+      watchedInviteEmails
+        .map((email) => {
+          const member = existingOrgMembersByEmail.get(
+            email.trim().toLowerCase(),
+          );
+          if (!member) return null;
+          return {
+            email,
+            roleLabel: getExistingMemberRoleLabel(member),
+          };
+        })
+        .filter(Boolean),
+    [watchedInviteEmails, existingOrgMembersByEmail],
+  );
+  const allSelectedAreExistingOrgMembers =
+    watchedInviteEmails.length > 0 &&
+    matchedExistingMembers.length === watchedInviteEmails.length;
   const isOrgAdminOrAbove =
-    watchedOrgLevel != null && watchedOrgLevel >= LEVELS.ADMIN;
+    typeof watchedOrgLevel === "number" && watchedOrgLevel >= LEVELS.ADMIN;
+  const showInviteWorkspaceFields =
+    allSelectedAreExistingOrgMembers || !isOrgAdminOrAbove;
   const effectiveInviteLevel = isOrgAdminOrAbove
     ? watchedOrgLevel
     : Math.max(watchedOrgLevel ?? 0, watchedWsLevel ?? 0);
@@ -816,24 +946,70 @@ const AllActionForm = ({
                     />
                   )}
                 />
+                {matchedExistingMembers.length > 0 && (
+                  <Box
+                    data-testid="existing-org-members-hints"
+                    sx={{
+                      mt: 1,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 0.75,
+                    }}
+                  >
+                    {matchedExistingMembers.map(({ email, roleLabel }) => (
+                      <Box
+                        key={email}
+                        sx={{
+                          display: "flex",
+                          alignItems: "center",
+                          flexWrap: "wrap",
+                          gap: 1,
+                        }}
+                      >
+                        <Typography variant="caption" color="text.secondary">
+                          {email}
+                        </Typography>
+                        <Chip
+                          size="small"
+                          label={`Already in org as ${roleLabel}`}
+                          sx={{
+                            bgcolor: "status.info.bg",
+                            color: "status.info.fg",
+                          }}
+                        />
+                      </Box>
+                    ))}
+                  </Box>
+                )}
               </Box>
 
-              {/* Org Role dropdown — hidden for WS Admin */}
-              {filteredOrgRoleOptions.length > 0 && (
-                <FormSearchSelectFieldControl
-                  control={inviteForm.control}
-                  fieldName={"orgLevel"}
-                  label="Organization role"
-                  required
-                  options={filteredOrgRoleOptions}
-                  showClear={false}
-                  size="small"
-                  fullWidth
-                />
+              {/* Org Role dropdown — hidden for WS Admin or when only existing org members are selected */}
+              {filteredOrgRoleOptions.length > 0 &&
+                !allSelectedAreExistingOrgMembers && (
+                  <FormSearchSelectFieldControl
+                    control={inviteForm.control}
+                    fieldName={"orgLevel"}
+                    label="Organization role"
+                    required
+                    options={filteredOrgRoleOptions}
+                    showClear={false}
+                    size="small"
+                    fullWidth
+                  />
+                )}
+              {allSelectedAreExistingOrgMembers && (
+                <Typography
+                  variant="body2"
+                  color="text.secondary"
+                  data-testid="existing-org-role-unchanged-note"
+                >
+                  Existing organization members keep their current organization
+                  role and will be added to the selected workspaces.
+                </Typography>
               )}
 
-              {/* WS Role dropdown — disabled when org role is Admin+ */}
-              {!isOrgAdminOrAbove && (
+              {/* WS Role dropdown — disabled when org role is Admin+ for new invitees */}
+              {showInviteWorkspaceFields && (
                 <FormSearchSelectFieldControl
                   control={inviteForm.control}
                   fieldName={"wsLevel"}
@@ -845,8 +1021,8 @@ const AllActionForm = ({
                 />
               )}
 
-              {/* Workspace multi-select — hidden for Admin+ */}
-              {!isOrgAdminOrAbove && (
+              {/* Workspace multi-select — hidden for Admin+ for new invitees */}
+              {showInviteWorkspaceFields && (
                 <Controller
                   name="workspaceIds"
                   control={inviteForm.control}
@@ -895,12 +1071,14 @@ const AllActionForm = ({
                   )}
                 />
               )}
-              {isOrgAdminOrAbove && (
+              {!allSelectedAreExistingOrgMembers && isOrgAdminOrAbove && (
                 <Typography variant="body2" color="text.secondary">
                   Owner and Admin roles have automatic access to all workspaces.
                 </Typography>
               )}
-              {!isOrgAdminOrAbove && watchedOrgLevel != null && (
+              {!allSelectedAreExistingOrgMembers &&
+                !isOrgAdminOrAbove &&
+                typeof watchedOrgLevel === "number" && (
                 <Box
                   data-testid="invite-effective-access-preview"
                   sx={{
@@ -924,7 +1102,7 @@ const AllActionForm = ({
                   </Typography>
                 </Box>
               )}
-              {hasElevatedWorkspaceRole && (
+              {!allSelectedAreExistingOrgMembers && hasElevatedWorkspaceRole && (
                 <Alert
                   severity="warning"
                   data-testid="invite-role-elevation-warning"

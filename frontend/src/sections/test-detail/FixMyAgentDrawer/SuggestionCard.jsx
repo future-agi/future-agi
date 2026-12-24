@@ -121,8 +121,8 @@ const SuggestionCard = ({
                 <SvgColor
                   src="/assets/icons/ic_phone_call.svg"
                   sx={{
-                    width: 16,
-                    height: 16,
+                    width: 14,
+                    height: 14,
                     color: isSelected ? theme.palette.primary.main : undefined,
                   }}
                 />

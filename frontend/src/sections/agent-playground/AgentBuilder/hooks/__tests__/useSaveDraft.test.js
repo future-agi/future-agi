@@ -105,6 +105,18 @@ describe("useSaveDraft", () => {
     expect(mockSaveDraftMutation).not.toHaveBeenCalled();
   });
 
+  it("sends the edited version as the draft's base_version_id", () => {
+    setStoreState({
+      currentAgent: { id: "g1", version_id: "v1", is_draft: false },
+    });
+    const { result } = renderHook(() => useSaveDraft());
+
+    act(() => result.current.saveDraft());
+
+    const { payload } = mockCreateVersionMutation.mock.calls[0][0];
+    expect(payload.base_version_id).toBe("v1");
+  });
+
   it("calls onCreateDraft callback on successful POST", () => {
     setStoreState({
       currentAgent: { id: "g1", version_id: "v1", is_draft: false },
@@ -531,6 +543,10 @@ describe("useSaveDraft – ensureDraft", () => {
 
     // Single POST fired
     expect(mockCreateVersionMutation).toHaveBeenCalledTimes(1);
+    // The draft is based on the version being edited
+    expect(
+      mockCreateVersionMutation.mock.calls[0][0].payload.base_version_id,
+    ).toBe("v1");
 
     let firstResult;
     let secondResult;

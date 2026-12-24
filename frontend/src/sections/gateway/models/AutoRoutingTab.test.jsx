@@ -179,7 +179,7 @@ describe("AutoRoutingTab", () => {
     await userEvent.click(preference("Cost"));
     await userEvent.click(screen.getByRole("button", { name: /Save changes/ }));
     const retry = await screen.findByRole("button", {
-      name: "Try applying again",
+      name: "Try again",
     });
     await waitFor(() => expect(retry).toBeEnabled());
     expect(screen.getByRole("button", { name: /Save changes/ })).toBeDisabled();
@@ -210,7 +210,7 @@ describe("AutoRoutingTab", () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(4));
     await waitFor(() =>
       expect(
-        screen.queryByRole("button", { name: "Try applying again" }),
+        screen.queryByRole("button", { name: "Try again" }),
       ).not.toBeInTheDocument(),
     );
     post.mock.calls.forEach(([, body]) => expect(body).toEqual(savedBody()));
@@ -236,20 +236,20 @@ describe("AutoRoutingTab", () => {
     const other = renderTab({ gatewayId: "gw-2" }, client);
     await waitFor(() => expect(preference("Cost")).toBeEnabled());
     expect(
-      screen.queryByRole("button", { name: "Try applying again" }),
+      screen.queryByRole("button", { name: "Try again" }),
     ).not.toBeInTheDocument();
     other.unmount();
     organization.id = "org-two";
     const otherOrg = renderTab({}, client);
     await waitFor(() => expect(preference("Cost")).toBeEnabled());
     expect(
-      screen.queryByRole("button", { name: "Try applying again" }),
+      screen.queryByRole("button", { name: "Try again" }),
     ).not.toBeInTheDocument();
     otherOrg.unmount();
     organization.id = "org-one";
     renderTab({}, client);
     expect(
-      await screen.findByRole("button", { name: "Try applying again" }),
+      await screen.findByRole("button", { name: "Try again" }),
     ).toBeEnabled();
   });
 
@@ -263,7 +263,7 @@ describe("AutoRoutingTab", () => {
     await userEvent.click(preference("Cost"));
     await userEvent.click(screen.getByRole("button", { name: /Save changes/ }));
     const retry = await screen.findByRole("button", {
-      name: "Try applying again",
+      name: "Try again",
     });
     await waitFor(() => expect(retry).toBeEnabled());
     await userEvent.click(preference("Quality"));
@@ -371,7 +371,7 @@ describe("AutoRoutingTab", () => {
     providerRead.current = new Error("Provider lookup failed");
     renderTab();
     const retry = await screen.findByRole("button", {
-      name: "Try loading providers again",
+      name: "Try again",
     });
     const configReads = get.mock.calls.filter(([url]) =>
       url.endsWith("/config"),

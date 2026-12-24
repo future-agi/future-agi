@@ -33,7 +33,7 @@ export default function NoAccessState({
     >
       <Iconify
         icon="solar:lock-keyhole-minimalistic-linear"
-        width={48}
+        width={43}
         sx={{ color: "text.secondary" }}
       />
       <Typography variant="h5" component="h1">

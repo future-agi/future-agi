@@ -5,7 +5,11 @@ import type { HarnessRunCostEstimateApi } from "src/generated/api-contracts/api.
 import RunCostSection from "../RunCostSection";
 import { validateRunMaxCredits } from "../runCostValidation";
 import { inlineRunError, runLimitRefusal } from "../runErrors";
-import { CREDIT_LIMIT_INPUT_ERROR } from "src/api/simulate-environments/runCost";
+import {
+  CREDIT_LIMIT_NOT_A_NUMBER_ERROR,
+  CREDIT_LIMIT_TOO_MANY_DECIMALS_ERROR,
+  CREDIT_LIMIT_TOO_SMALL_ERROR,
+} from "src/api/simulate-environments/runCost";
 
 const ESTIMATE_COST: HarnessRunCostEstimateApi = {
   available: true,
@@ -216,13 +220,13 @@ describe("RunCostSection", () => {
     expect(onChange).toHaveBeenCalled();
 
     expect(validateRunMaxCredits("0", ESTIMATE_COST).error).toBe(
-      CREDIT_LIMIT_INPUT_ERROR,
+      CREDIT_LIMIT_TOO_SMALL_ERROR,
     );
     expect(validateRunMaxCredits("abc", ESTIMATE_COST).error).toBe(
-      CREDIT_LIMIT_INPUT_ERROR,
+      CREDIT_LIMIT_NOT_A_NUMBER_ERROR,
     );
     expect(validateRunMaxCredits("1.234", ESTIMATE_COST).error).toBe(
-      CREDIT_LIMIT_INPUT_ERROR,
+      CREDIT_LIMIT_TOO_MANY_DECIMALS_ERROR,
     );
     expect(validateRunMaxCredits("12.5", ESTIMATE_COST)).toEqual({
       value: 12.5,

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -260,4 +261,41 @@ func newTestVault(t *testing.T) *Vault {
 		t.Fatalf("NewVault: %v", err)
 	}
 	return v
+}
+
+// Allowed sees only accounts whose credentials can be read; one that cannot be
+// read does not keep the next from being chosen.
+func TestSelectAllowedLeavesOutUnreadableCredentials(t *testing.T) {
+	mgr, err := NewManager(nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	caller := Caller{WorkspaceID: "ws", UserID: "u", IsAdmin: true}
+	strategy := StrategyPriorityFallback
+	if _, err := mgr.UpdatePolicy(caller, UpdatePolicyRequest{Strategy: &strategy}); err != nil {
+		t.Fatalf("UpdatePolicy: %v", err)
+	}
+	var ids []string
+	for i, token := range []string{"oa-unreadable", "oa-refused", "oa-allowed"} {
+		acct, err := mgr.CreateAccount(caller, CreateAccountRequest{Provider: "xai", Label: token, AuthType: AuthTypeOAuth2,
+			Scope: ScopeWorkspacePool, OAuthAccessToken: token, Models: []string{"grok-4.5"}, Priority: i + 1})
+		if err != nil {
+			t.Fatalf("CreateAccount: %v", err)
+		}
+		ids = append(ids, acct.ID)
+	}
+	if _, err := mgr.store.Update(ids[0], func(a *Account) error { a.Ciphertext = "unreadable"; return nil }); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	var seen []string
+	sel, err := mgr.Select(context.Background(), caller, SelectRequest{Model: "grok-4.5", Allowed: func(s *SelectedAccount) bool {
+		seen = append(seen, s.Account.ID)
+		return s.Credentials.ActiveSecret() == "oa-allowed"
+	}})
+	if err != nil || sel.Account.ID != ids[2] {
+		t.Fatalf("Select = %+v, %v, want the third account", sel, err)
+	}
+	if len(seen) != 2 || slices.Contains(seen, ids[0]) {
+		t.Fatalf("Allowed saw %v, want the second and the third account", seen)
+	}
 }

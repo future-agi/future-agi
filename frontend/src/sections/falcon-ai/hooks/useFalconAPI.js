@@ -73,7 +73,12 @@ function extractOrgMcpServers(orgPayload) {
   return mcp.servers && typeof mcp.servers === "object" ? mcp.servers : null;
 }
 
-export async function fetchConnectors({ includeLegacy = true } = {}) {
+// With `quietRefusal`, a licence refusal (402) of the legacy list is left to
+// the caller, which reads it as no legacy connectors, instead of toasted.
+export async function fetchConnectors({
+  includeLegacy = true,
+  quietRefusal = false,
+} = {}) {
   const hasConnectorCatalogEndpoint = Boolean(
     endpoints.gateway?.connectorCatalog,
   );
@@ -98,7 +103,11 @@ export async function fetchConnectors({ includeLegacy = true } = {}) {
         })
       : Promise.resolve(null),
     fetchLegacy
-      ? axiosInstance.get(endpoints.falconAI.connectors)
+      ? quietRefusal
+        ? axiosInstance.get(endpoints.falconAI.connectors, {
+            upgradeRefusalHandled: true,
+          })
+        : axiosInstance.get(endpoints.falconAI.connectors)
       : Promise.resolve(null),
     hasOrgConfigEndpoint
       ? axiosInstance.get(endpoints.gateway.orgConfig.active)

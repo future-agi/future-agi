@@ -320,9 +320,12 @@ func responsesPart(d *doc, m *message, raw json.RawMessage, at path) error {
 		m.addText(text{at: at.to("refusal"), value: s, part: at})
 	case "input_image":
 		url, _ := stringField(o, at, "image_url")
+		if url == "" {
+			d.skipMedia(raw)
+		}
 		m.addImage(url)
 	case "input_file", "input_audio":
-		// A file or audio, by id or inline: not read.
+		d.skipMedia(raw) // by id or inline
 	default:
 		d.pickText(m, raw, at)
 	}

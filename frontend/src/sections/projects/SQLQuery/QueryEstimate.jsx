@@ -70,7 +70,7 @@ export default function QueryEstimate({
             ? "solar:danger-triangle-linear"
             : "solar:database-linear"
         }
-        width={12}
+        width={11}
         sx={{ flexShrink: 0 }}
       />
       {text}

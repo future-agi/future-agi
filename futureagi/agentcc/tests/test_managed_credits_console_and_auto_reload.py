@@ -246,3 +246,44 @@ def test_enabled_settings_save_stores_account_and_consent_receipt():
     assert receipt.amount_micros == 25_000_000
     assert receipt.payment_method_id == "pm_test_save_a"
     assert account.autoreload_enabled is True
+
+
+@pytest.mark.django_db
+def test_settings_api_carries_default_own_level_and_off():
+    org, ws, owner = _make_org_user("low-balance", Level.OWNER)
+    client = _jwt_client(owner, org, ws)
+    path = "/agentcc/managed-credits/settings/"
+    off = {"auto_reload": {"enabled": False}}
+
+    def shown(response):
+        assert response.status_code == 200, response.content
+        result = response.json()["result"]
+        return tuple(
+            None if result[name] is None else Decimal(str(result[name]))
+            for name in ("low_balance_threshold_usd", "low_balance_default_usd")
+        ) + (result["low_balance_alert_enabled"],)
+
+    def put(**body):
+        return client.put(path, off | body, format="json")
+
+    assert shown(client.get(path)) == (None, None, True)
+    ledger = managed_credits._ledger()
+    ledger.grant(org, 40_000_000, idempotency_key="lb", actor=None, note="test")
+    assert shown(client.get(path)) == (None, Decimal(8), True)
+    assert shown(client.get("/agentcc/managed-credits/")) == (None, Decimal(8), True)
+
+    # Today's fields only.
+    assert shown(put(low_balance_threshold_usd=3)) == (Decimal(3), Decimal(8), True)
+    assert shown(put(low_balance_threshold_usd=None)) == (None, Decimal(8), True)
+    # Off, and an old client's null that must not undo it.
+    turned_off = put(low_balance_threshold_usd=None, low_balance_alert_enabled=False)
+    assert shown(turned_off) == (None, Decimal(8), False)
+    assert shown(put(low_balance_threshold_usd=None)) == (None, Decimal(8), False)
+    assert shown(client.get("/agentcc/managed-credits/")) == (None, Decimal(8), False)
+
+    refused = put(low_balance_threshold_usd=3, low_balance_alert_enabled=False)
+    assert refused.status_code == 400
+    assert shown(client.get(path)) == (None, Decimal(8), False)
+
+    back = put(low_balance_threshold_usd=None, low_balance_alert_enabled=True)
+    assert shown(back) == (None, Decimal(8), True)

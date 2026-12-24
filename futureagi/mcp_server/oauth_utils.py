@@ -176,13 +176,18 @@ def generate_oauth_token(
     *,
     session_hash: str | None = None,
     grant_id: str | None = None,
+    refresh_family_id: str | None = None,
     connection_id=None,
     connection_generation=None,
     api_key_id=None,
     cache_backed=False,
     db_backed=False,
 ):
-    """Generate encrypted OAuth access token. Returns (token_str, expires_at)."""
+    """Generate encrypted OAuth access token. Returns (token_str, expires_at).
+
+    ``refresh_family_id`` names the DB-backed refresh-token family issued with
+    this token so revoking that family also ends this token.
+    """
     now = datetime.now(UTC)
     expires_at = now + timedelta(seconds=expires_in)
     payload = {
@@ -199,6 +204,8 @@ def generate_oauth_token(
         payload["session_hash"] = session_hash
     if grant_id:
         payload["grant_id"] = grant_id
+    if refresh_family_id is not None:
+        payload["refresh_family_id"] = str(refresh_family_id)
     if connection_id is not None:
         payload["connection_id"] = str(connection_id)
     if connection_generation is not None:
@@ -220,6 +227,26 @@ SCOPED_REFRESH_TOKEN_TYPE = "mcp_refresh_scoped"
 REFRESH_TOKEN_EXPIRY_SECONDS = 30 * 24 * 3600
 
 
+def refresh_token_ttl_seconds() -> int:
+    """Configured lifetime for MCP OAuth refresh tokens, in seconds."""
+    value = getattr(
+        settings,
+        "MCP_OAUTH_REFRESH_TOKEN_TTL_SECONDS",
+        REFRESH_TOKEN_EXPIRY_SECONDS,
+    )
+    return max(int(value), 1)
+
+
+def refresh_token_expiry(now: datetime | None = None) -> datetime:
+    """Expiry timestamp for a refresh token minted at ``now``."""
+    return (now or datetime.now(UTC)) + timedelta(seconds=refresh_token_ttl_seconds())
+
+
+def hash_refresh_token(token: str) -> str:
+    """SHA-256 hex digest of a refresh token for server-side lookup."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 def generate_refresh_token(
     user_id,
     org_id,
@@ -230,10 +257,16 @@ def generate_refresh_token(
     connection_id=None,
     connection_generation=None,
     api_key_id=None,
-    expires_in: int = REFRESH_TOKEN_EXPIRY_SECONDS,
+    expires_in: int | None = None,
+    expires_at: datetime | None = None,
 ):
     """Generate an encrypted refresh token bound to the original grant."""
     now = datetime.now(UTC)
+    if expires_at is not None:
+        expiry = expires_at
+    else:
+        ttl = refresh_token_ttl_seconds() if expires_in is None else expires_in
+        expiry = now + timedelta(seconds=ttl)
     payload = {
         "type": SCOPED_REFRESH_TOKEN_TYPE,
         "user_id": str(user_id),
@@ -241,7 +274,7 @@ def generate_refresh_token(
         "client_id": client_id,
         "scope": scope,
         "issued_at": now.isoformat(),
-        "expires_at": (now + timedelta(seconds=expires_in)).isoformat(),
+        "expires_at": expiry.isoformat(),
     }
     if session_hash:
         payload["session_hash"] = session_hash

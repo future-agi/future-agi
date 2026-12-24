@@ -601,6 +601,21 @@ class HarnessCatalogueEntrySerializer(serializers.Serializer):
     system = serializers.BooleanField()
     created_at = serializers.DateTimeField(allow_null=True)
     release = HarnessReleaseSerializer(allow_null=True)
+    license_spdx = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    license_label = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    commercial_use = serializers.BooleanField(required=False, allow_null=True)
+    backed_task_count = serializers.IntegerField(required=False, allow_null=True)
+    upstream_total_tasks = serializers.IntegerField(required=False, allow_null=True)
+    evaluation_only = serializers.BooleanField(required=False, allow_null=True)
+    domain = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    module = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    attribution = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
 
 
 class HarnessCatalogueListResponseSerializer(serializers.Serializer):

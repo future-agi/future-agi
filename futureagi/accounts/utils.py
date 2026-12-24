@@ -876,6 +876,14 @@ def build_invite_accept_link(user, *, offer=None, mailbox_only=False):
     return f"{settings.APP_BASE_URL}/auth/jwt/invitation/accept/{uid}/{token}"
 
 
+def build_existing_user_invite_accept_link(user, offer):
+    """Build the invite-accept link for an existing active user."""
+    from accounts.invite_tokens import make_existing_user_invite_token
+
+    token = make_existing_user_invite_token(user, offer)
+    return f"{settings.APP_BASE_URL}/auth/jwt/invitation/accept-existing/{token}"
+
+
 def build_invite_links(invites):
     """Map each home organization's exact pending offer to its activation link."""
     from tfc.ee_gating import is_oss
@@ -1021,6 +1029,13 @@ def send_invite_email(
                 )
         else:
             context["invite_link"] = build_invite_accept_link(existing)
+    elif (
+        offer is not None
+        and offer.status == InviteStatus.PENDING
+        and offer.organization_id == organization.pk
+        and offer.accepted_by_id in (None, existing.pk)
+    ):
+        context["invite_link"] = build_existing_user_invite_accept_link(existing, offer)
 
     recipient = existing.email
     user_id = str(existing.pk)
@@ -1042,13 +1057,14 @@ def send_invite_email(
     return InviteEmail(existing, link, deliver)
 
 
-def issue_password_reset_token(user):
+def issue_password_reset_token(user, *, welcome=False):
     """Mint the one-use token behind a password reset link for ``user``.
 
     Returns ``(token_row, uidb64, token)``; pass the last two to
-    build_password_reset_link. The reset request and the welcome email both
-    mint through here, so a welcome link is a reset link: the same purpose,
-    the same lifetime and the same confirm endpoint.
+    build_password_reset_link. A welcome link (``welcome=True``) is a reset
+    link with the same purpose, origin and confirm endpoint; its payload also
+    carries WELCOME_LINK_CLAIM, so the confirm endpoint gives it
+    WELCOME_LINK_EXPIRATION_MINUTES instead of the reset lifetime.
     """
     from django.utils import timezone
 
@@ -1056,6 +1072,7 @@ def issue_password_reset_token(user):
     from accounts.models.auth_token import (
         PASSWORD_RESET_ORIGIN,
         PASSWORD_RESET_PURPOSE,
+        WELCOME_LINK_CLAIM,
         AuthToken,
         AuthTokenType,
     )
@@ -1067,13 +1084,14 @@ def issue_password_reset_token(user):
         last_used_at=timezone.now(),
         auth_origin=PASSWORD_RESET_ORIGIN,
     )
-    token = generate_encrypted_message(
-        {
-            "user_id": str(user.id),
-            "id": str(token_row.id),
-            "purpose": PASSWORD_RESET_PURPOSE,
-        }
-    )
+    payload: dict[str, str | bool] = {
+        "user_id": str(user.id),
+        "id": str(token_row.id),
+        "purpose": PASSWORD_RESET_PURPOSE,
+    }
+    if welcome:
+        payload[WELCOME_LINK_CLAIM] = True
+    token = generate_encrypted_message(payload)
     uidb64 = urlsafe_base64_encode(force_bytes(user.id))
     return token_row, str(uidb64), token
 
@@ -1081,18 +1099,19 @@ def issue_password_reset_token(user):
 def send_signup_email(user):
     """Welcome a new account that has no password yet, with a link to set one.
 
-    The link is a password reset link (issue_password_reset_token), so it
-    expires like one; the email says a fresh link comes from "Forgot
-    password". Where mail is not delivered (console or dummy backend) no link
-    is minted, so none is printed to a log.
+    The link is a welcome reset link (issue_password_reset_token with
+    ``welcome=True``); it lives for WELCOME_LINK_EXPIRATION_MINUTES, the
+    lifetime the email states, and the email says a fresh link comes from
+    "Forgot password". Where mail is not delivered (console or dummy backend)
+    no link is minted, so none is printed to a log.
     """
-    from accounts.models.auth_token import AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES
+    from accounts.models.auth_token import WELCOME_LINK_EXPIRATION_MINUTES
 
     if not email_delivery_configured():
         logger.info("signup_email_skipped_no_delivery", user_id=str(user.id))
         return
 
-    token_row, uidb64, token = issue_password_reset_token(user)
+    token_row, uidb64, token = issue_password_reset_token(user, welcome=True)
     # The link is never logged; the row id ties this email to the confirmation.
     logger.info(
         "signup_set_password_link_issued",
@@ -1105,7 +1124,7 @@ def send_signup_email(user):
         {
             "first_name": (user.name or "").split(" ")[0],
             "set_password_link": build_password_reset_link(uidb64, token),
-            "link_valid_days": AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES // (24 * 60),
+            "link_valid_days": WELCOME_LINK_EXPIRATION_MINUTES // (24 * 60),
             "app_url": settings.APP_URL,
         },
         [user.email],

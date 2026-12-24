@@ -4,6 +4,7 @@ import {
   parseVersionResponse,
 } from "../versionPayloadUtils";
 import { API_NODE_TYPES, NODE_TYPES } from "../constants";
+import { UNKNOWN_NODE_TYPE } from "../../nodeKit/constants";
 
 function createApiHttpNode(overrides = {}) {
   return {
@@ -50,11 +51,11 @@ describe("parseVersionResponse — http_request nodes", () => {
     expect(nodes[0].type).toBe(NODE_TYPES.HTTP_REQUEST);
   });
 
-  it("keeps atomic nodes without template name as LLM_PROMPT", () => {
+  it("maps atomic nodes without a template name to the unknown type", () => {
     const apiNode = createApiHttpNode();
     delete apiNode.node_template_name;
     const { nodes } = parseVersionResponse({ nodes: [apiNode] });
-    expect(nodes[0].type).toBe(NODE_TYPES.LLM_PROMPT);
+    expect(nodes[0].type).toBe(UNKNOWN_NODE_TYPE);
   });
 
   it("carries raw config onto the node data", () => {
@@ -70,10 +71,9 @@ describe("parseVersionResponse — http_request nodes", () => {
     });
   });
 
-  it("carries node_template_id and node_template_name", () => {
+  it("carries node_template_id", () => {
     const { nodes } = parseVersionResponse({ nodes: [createApiHttpNode()] });
     expect(nodes[0].data.node_template_id).toBe("tpl-http");
-    expect(nodes[0].data.node_template_name).toBe("http_request");
   });
 
   it("defaults config to empty object when missing", () => {
@@ -97,14 +97,6 @@ describe("parseVersionResponse — http_request nodes", () => {
       key: "response",
       direction: "output",
     });
-  });
-
-  it("accepts camelCase API shape (nodeTemplateName)", () => {
-    const apiNode = createApiHttpNode();
-    apiNode.nodeTemplateName = "http_request";
-    delete apiNode.node_template_name;
-    const { nodes } = parseVersionResponse({ nodes: [apiNode] });
-    expect(nodes[0].type).toBe(NODE_TYPES.HTTP_REQUEST);
   });
 });
 

@@ -65,8 +65,14 @@ const plainLabelSx = {
 // Shared collapsible card used for both a tool call (name + arguments) and a
 // tool result. Kept generic so the trace view and the simulation transcript
 // render tool activity identically.
-const CollapsibleToolCard = ({ icon, label, body, monoLabel = false }) => {
-  const [open, setOpen] = useState(false);
+const CollapsibleToolCard = ({
+  icon,
+  label,
+  body,
+  monoLabel = false,
+  defaultOpen = false,
+}) => {
+  const [open, setOpen] = useState(defaultOpen);
   const bodyId = useId();
   const labelSx = monoLabel ? monoLabelSx : plainLabelSx;
 
@@ -94,7 +100,7 @@ const CollapsibleToolCard = ({ icon, label, body, monoLabel = false }) => {
         onKeyDown={handleKeyDown}
         sx={headerSx}
       >
-        <Iconify icon={icon} width={14} sx={iconSx} />
+        <Iconify icon={icon} width={13} sx={iconSx} />
         <Typography typography="s1" sx={labelSx}>
           {label}
         </Typography>
@@ -102,7 +108,7 @@ const CollapsibleToolCard = ({ icon, label, body, monoLabel = false }) => {
           icon={
             open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"
           }
-          width={14}
+          width={13}
           sx={iconSx}
         />
       </Box>
@@ -122,17 +128,24 @@ CollapsibleToolCard.propTypes = {
   label: PropTypes.string,
   body: PropTypes.string,
   monoLabel: PropTypes.bool,
+  defaultOpen: PropTypes.bool,
 };
 
 const asText = (value) =>
   typeof value === "string" ? value : JSON.stringify(value, null, 2);
 
-export const ToolCallCard = ({ toolCall }) => (
+export const ToolCallCard = ({
+  toolCall,
+  label = toolCall.name,
+  monoLabel = label === toolCall.name,
+  defaultOpen = false,
+}) => (
   <CollapsibleToolCard
     icon="solar:toolbox-linear"
-    label={toolCall.name}
+    label={label}
     body={asText(toolCall.arguments)}
-    monoLabel
+    monoLabel={monoLabel}
+    defaultOpen={defaultOpen}
   />
 );
 
@@ -141,18 +154,28 @@ ToolCallCard.propTypes = {
     name: PropTypes.string.isRequired,
     arguments: PropTypes.oneOfType([PropTypes.string, PropTypes.object]),
   }).isRequired,
+  label: PropTypes.string,
+  monoLabel: PropTypes.bool,
+  defaultOpen: PropTypes.bool,
 };
 
-export const ToolResultCard = ({ content }) => (
+export const ToolResultCard = ({
+  content,
+  label = "Tool result",
+  defaultOpen = false,
+}) => (
   <CollapsibleToolCard
     icon="solar:arrow-left-linear"
-    label="Tool result"
+    label={label}
     body={asText(content)}
+    defaultOpen={defaultOpen}
   />
 );
 
 ToolResultCard.propTypes = {
   content: PropTypes.oneOfType([PropTypes.string, PropTypes.object]),
+  label: PropTypes.string,
+  defaultOpen: PropTypes.bool,
 };
 
 export default ToolCallCard;

@@ -520,16 +520,13 @@ def test_user_list_scope(member_access):
     assert rows[member.email]["workspace_role"] == membership.role
     assert (elsewhere.email in rows) == (caller != "bound-own")
     assert (viewer.email in rows) == (caller != "bound-own")
-    if caller != "bound-own":
-        assert rows[admin.email]["role"] == OrganizationRoles.MEMBER
-        assert rows[admin.email]["workspace_role"] == OrganizationRoles.WORKSPACE_MEMBER
-        assert admin_without_account_role.email not in rows
-        return
-
     workspace_admin = OrganizationRoles.WORKSPACE_ADMIN
     for org_admin in admins:
         assert rows[org_admin.email]["role"] == OrganizationRoles.ADMIN
         assert rows[org_admin.email]["workspace_role"] == workspace_admin
+
+    if caller != "bound-own":
+        return
 
     filtered = client.get(
         "/accounts/user/list/",

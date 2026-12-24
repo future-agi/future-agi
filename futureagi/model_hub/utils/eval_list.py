@@ -5,10 +5,12 @@ Handles: queryset building, eval type derivation, output type derivation,
 30-day chart data computation.
 """
 
+import operator
 from collections import defaultdict
 from collections.abc import Iterable
 from copy import deepcopy
 from datetime import timedelta
+from functools import reduce
 from typing import TYPE_CHECKING
 
 from django.db.models import Count, Q, QuerySet
@@ -404,6 +406,7 @@ def build_eval_list_queryset(
     owner_filter: str = "all",
     search: str | None = None,
     filters: dict | EvalListFilters | None = None,
+    filter_combinator: str = "and",
 ) -> QuerySet:
     """
     Build a filtered, scoped QuerySet for EvalTemplate.
@@ -413,13 +416,20 @@ def build_eval_list_queryset(
         workspace: Workspace instance (optional)
         owner_filter: "all", "user", or "system"
         search: Search string for name filtering
-        filters: Advanced filters (eval_type, output_type, tags)
+        filters: Advanced filters (eval_type, output_type, tags, etc.)
+        filter_combinator: "and" (default) or "or" to join advanced filters
 
     Returns:
         Filtered QuerySet of EvalTemplate
     """
     from model_hub.models.evals_metric import EvalTemplate
     from model_hub.utils.workspace_scope import workspace_filter
+
+    combinator = (filter_combinator or "and").lower()
+    if combinator not in ("and", "or"):
+        raise ValueError(
+            f"Invalid filter_combinator {filter_combinator!r}; expected 'and' or 'or'."
+        )
 
     # Use no_workspace_objects to bypass the BaseModelManager's automatic
     # workspace filtering — system evals have no workspace/org and would
@@ -450,13 +460,22 @@ def build_eval_list_queryset(
     if search:
         qs = qs.filter(normalize_search_for_name(search))
 
-    # Advanced filters
+    # Advanced filters (joined with AND by default, or OR when requested;
+    # owner scope, organization/workspace scope, and search stay ANDed outside).
     if filters:
         # Support both dict (from DRF serializer) and Pydantic object
         def _f(key):
             if isinstance(filters, dict):
                 return filters.get(key)
             return getattr(filters, key, None)
+
+        filter_clauses: list[Q] = []
+
+        # Eval type filter
+        if _f("eval_type"):
+            filter_clauses.append(Q(eval_type__in=_f("eval_type")))
+        if _f("eval_type_not"):
+            filter_clauses.append(~Q(eval_type__in=_f("eval_type_not")))
 
         # Output type filter
         if _f("output_type"):
@@ -488,7 +507,7 @@ def build_eval_list_queryset(
                 combined = parts[0]
                 for p in parts[1:]:
                     combined |= p
-                qs = qs.filter(combined)
+                filter_clauses.append(combined)
 
         # Tags filter — case-insensitive by lowercasing both sides.
         # The DB expression ARRAY(SELECT LOWER(u) FROM UNNEST(eval_tags) u)
@@ -497,7 +516,6 @@ def build_eval_list_queryset(
         if _f("tags") or _f("tags_not"):
             from django.contrib.postgres.fields import ArrayField as PGArrayField
             from django.db.models import Func, TextField
-            from django.db.models.functions import Cast
 
             class _LowerArray(Func):
                 function = "ARRAY"
@@ -510,22 +528,22 @@ def build_eval_list_queryset(
 
             if _f("tags"):
                 lower_filter = [t.lower() for t in _f("tags")]
-                qs = qs.filter(_tags_lower__overlap=lower_filter)
+                filter_clauses.append(Q(_tags_lower__overlap=lower_filter))
             if _f("tags_not"):
                 lower_not = [t.lower() for t in _f("tags_not")]
-                qs = qs.exclude(_tags_lower__overlap=lower_not)
+                filter_clauses.append(~Q(_tags_lower__overlap=lower_not))
 
         # Template type filter (single/composite)
         if _f("template_type"):
-            qs = qs.filter(template_type__in=_f("template_type"))
+            filter_clauses.append(Q(template_type__in=_f("template_type")))
         if _f("template_type_not"):
-            qs = qs.exclude(template_type__in=_f("template_type_not"))
+            filter_clauses.append(~Q(template_type__in=_f("template_type_not")))
 
         # Exact-name multi-select (dropdown picker)
         if _f("names"):
-            qs = qs.filter(name__in=_f("names"))
+            filter_clauses.append(Q(name__in=_f("names")))
         if _f("names_not"):
-            qs = qs.exclude(name__in=_f("names_not"))
+            filter_clauses.append(~Q(name__in=_f("names_not")))
 
         # Created by filter (user names)
         if _f("created_by"):
@@ -546,14 +564,14 @@ def build_eval_list_queryset(
                 organization__name__in=created_by_list
             )
             if "System" in created_by_list:
-                qs = qs.filter(
+                filter_clauses.append(
                     Q(id__in=version_template_ids)
                     | Q(id__in=version_template_ids_email)
                     | org_q
                     | Q(owner="system")
                 )
             else:
-                qs = qs.filter(
+                filter_clauses.append(
                     Q(id__in=version_template_ids)
                     | Q(id__in=version_template_ids_email)
                     | org_q
@@ -589,7 +607,7 @@ def build_eval_list_queryset(
                 combined = parts[0]
                 for p in parts[1:]:
                     combined |= p
-                qs = qs.exclude(combined)
+                filter_clauses.append(~combined)
 
         # Created by exclusion filter
         if _f("created_by_not"):
@@ -610,12 +628,11 @@ def build_eval_list_queryset(
             org_q = Q(organization__display_name__in=excluded_by_list) | Q(
                 organization__name__in=excluded_by_list
             )
-            qs = qs.exclude(Q(id__in=exc_ids) | org_q)
+            filter_clauses.append(~(Q(id__in=exc_ids) | org_q))
 
-        # Note: eval_type filter is applied in-memory after fetching because
-        # eval_type is derived from multiple fields (config + tags), not a single
-        # DB column. For better performance with large datasets, consider adding
-        # a denormalized eval_type field to EvalTemplate in a future phase.
+        if filter_clauses:
+            join_op = operator.or_ if combinator == "or" else operator.and_
+            qs = qs.filter(reduce(join_op, filter_clauses))
 
     return qs
 

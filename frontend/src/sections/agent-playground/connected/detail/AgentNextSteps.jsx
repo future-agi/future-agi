@@ -163,7 +163,7 @@ export function ConnectTracesDrawer({
           {DRAWER_TITLE[mode]}
         </Typography>
         <IconButton size="small" onClick={close} aria-label="Close">
-          <Iconify icon="solar:close-circle-linear" width={20} />
+          <Iconify icon="solar:close-circle-linear" width={18} />
         </IconButton>
       </Stack>
       <Box sx={{ px: 3, py: 3, flex: 1, overflowY: "auto" }}>
@@ -310,7 +310,7 @@ function PathCell({
             spacing={0.25}
             sx={{ color: "text.secondary" }}
           >
-            <Iconify icon="solar:check-circle-linear" width={14} />
+            <Iconify icon="solar:check-circle-linear" width={13} />
             <Typography sx={{ typography: "s2", color: "inherit" }}>
               Done
             </Typography>
@@ -825,7 +825,7 @@ export default function AgentNextSteps({ agent }) {
           <Stack direction="row" alignItems="center" spacing={1.25}>
             <Iconify
               icon="solar:graph-new-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.secondary", flexShrink: 0 }}
             />
             <Box sx={{ flex: 1, minWidth: 0 }}>

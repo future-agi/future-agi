@@ -1,0 +1,52 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const http = vi.hoisted(() => ({ post: vi.fn() }));
+
+// The real endpoint map, so each request goes to the path the contract
+// serves.
+vi.mock("src/utils/axios", async () => {
+  const actual = await vi.importActual("src/utils/axios");
+  return { ...actual, default: { post: http.post } };
+});
+
+import { stopLiveTask } from "../useInstantEval";
+
+const TASK = "11111111-1111-4111-8111-111111111111";
+const PAUSE = `/tracer/eval-task/pause_eval_task/?eval_task_id=${TASK}`;
+const DELETE = "/tracer/eval-task/mark_eval_tasks_deleted/";
+const refused = (message) =>
+  Object.assign(new Error("Request failed with status code 400"), {
+    response: { status: 400, data: { status: false, message } },
+  });
+
+beforeEach(() => {
+  http.post.mockReset();
+});
+
+describe("Stop answering", () => {
+  it("pauses a running task, keeping it", async () => {
+    http.post.mockResolvedValue({ data: { status: true } });
+    await stopLiveTask(TASK);
+    expect(http.post.mock.calls.map(([url]) => url)).toEqual([PAUSE]);
+  });
+
+  it("removes a task stopped before it started, which cannot be paused", async () => {
+    http.post.mockImplementation(async (url) => {
+      if (url === PAUSE)
+        throw refused(
+          "Cannot pause eval task with status 'pending'. Only running tasks can be paused.",
+        );
+      return { data: { status: true } };
+    });
+    await stopLiveTask(TASK);
+    expect(http.post).toHaveBeenLastCalledWith(DELETE, {
+      eval_task_ids: [TASK],
+    });
+  });
+
+  it("deletes nothing when the pause fails for another reason", async () => {
+    http.post.mockRejectedValue(refused("Eval task not found"));
+    await expect(stopLiveTask(TASK)).rejects.toThrow();
+    expect(http.post).toHaveBeenCalledTimes(1);
+  });
+});

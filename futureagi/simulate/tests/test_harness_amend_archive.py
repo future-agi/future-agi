@@ -255,9 +255,12 @@ class _Sandbox:
             f"/work/authoring/scenarios/{name}/scenario.json": doc
             for name, doc in self.folders.items()
         }
-        if command.startswith("test -f "):
+        body_cmd = (
+            command.partition("; ")[2] if command.startswith("PATH=") else command
+        )
+        if body_cmd.startswith("test -f "):
             # An entry given as a result answers its read with that exec result.
-            own = files.get(shlex.split(command)[2])
+            own = files.get(shlex.split(body_cmd)[2])
             if isinstance(own, _Result):
                 return own
         if (answer := answer_read(files, command)) is not None:

@@ -10,6 +10,7 @@ them atomically to FAILED with a truthful reason.
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -27,6 +28,10 @@ PROMPT_OPTIMISER_MAX_RUNTIME = timedelta(hours=5)
 AGENT_OPTIMISER_STALE_AFTER = timedelta(minutes=75)
 # Hard ceiling for executor-driven test executions whose workflow hung.
 TEST_EXECUTION_MAX_RUNTIME = timedelta(hours=12)
+# Grace window before settling an active CallExecution whose parent run is terminal.
+CALL_EXECUTION_STALE_GRACE = timedelta(minutes=15)
+# Hard ceiling for a call stuck in an active status with no live workflow.
+CALL_EXECUTION_MAX_RUNTIME = timedelta(hours=1)
 
 _BATCH_LIMIT = 100
 
@@ -46,6 +51,10 @@ REASON_TEST_EXEC_TIMEOUT = "Simulation run exceeded its maximum runtime."
 REASON_ORPHANED_RESERVATION = (
     "Execution reservation expired before workflow handoff; start the rerun again."
 )
+REASON_CALL_EXEC_STRANDED = (
+    "Call execution stopped updating before final status sync completed."
+)
+REASON_CALL_EXEC_TIMEOUT = "Call execution exceeded its maximum processing runtime."
 
 
 def _now(now: datetime | None) -> datetime:
@@ -72,6 +81,12 @@ def _test_execution_model():
     from simulate.models.test_execution import TestExecution
 
     return TestExecution
+
+
+def _call_execution_model():
+    from simulate.models.test_execution import CallExecution
+
+    return CallExecution
 
 
 def agent_prompt_optimiser_workflow_running(run_id: str) -> bool:
@@ -500,6 +515,205 @@ def sweep_orphaned_execution_reservations(
     return counts
 
 
+def _run_test_model():
+    from simulate.models.run_test import RunTest
+
+    return RunTest
+
+
+def sweep_stranded_call_executions(
+    now: datetime | None = None,
+) -> dict[str, int]:
+    """Settle active CallExecution rows stranded after provider completion or workflow loss.
+
+    When a call's parent TestExecution is already terminal or the call has been
+    idle past ``CALL_EXECUTION_MAX_RUNTIME`` with no active Temporal workflow,
+    promote calls that already received completion evidence (``ended_at`` or
+    ``transcript_available``) to ``COMPLETED`` and fail the rest with a clear
+    reason. Never disturbs SDK-owned runs, prompt-simulation / platform text
+    chat runs owned by the chat sweeps, or runs with a live workflow.
+    """
+    from django.db.models import Q
+
+    current = _now(now)
+    call_model = _call_execution_model()
+    exec_model = _test_execution_model()
+    run_test_model = _run_test_model()
+    active_statuses = [
+        call_model.CallStatus.PENDING,
+        call_model.CallStatus.REGISTERED,
+        call_model.CallStatus.ONGOING,
+        call_model.CallStatus.ANALYZING,
+    ]
+    terminal_exec_statuses = {
+        exec_model.ExecutionStatus.COMPLETED,
+        exec_model.ExecutionStatus.FAILED,
+        exec_model.ExecutionStatus.CANCELLED,
+    }
+    workflow_sinks = ("native_temporal", "hosted_harness", "hosted_runner")
+    workflow_driven_q = (
+        Q(test_execution__picked_up_by_executor=True)
+        | Q(
+            test_execution__execution_metadata__contains={
+                "result_sink": "native_temporal"
+            }
+        )
+        | Q(
+            test_execution__execution_metadata__contains={
+                "result_sink": "hosted_harness"
+            }
+        )
+        | Q(
+            test_execution__execution_metadata__contains={
+                "result_sink": "hosted_runner"
+            }
+        )
+    )
+    platform_text_chat_q = (
+        Q(simulation_call_type=call_model.SimulationCallType.TEXT)
+        & ~Q(
+            test_execution__execution_metadata__contains={
+                "result_sink": "hosted_harness"
+            }
+        )
+        & ~Q(
+            test_execution__execution_metadata__contains={
+                "result_sink": "hosted_runner"
+            }
+        )
+    )
+    base_qs = (
+        call_model.no_workspace_objects.filter(
+            workflow_driven_q,
+            status__in=active_statuses,
+            deleted=False,
+            updated_at__lte=current - CALL_EXECUTION_STALE_GRACE,
+        )
+        .exclude(test_execution__execution_metadata__contains={"result_sink": "sdk"})
+        .exclude(
+            test_execution__run_test__source_type=run_test_model.SourceTypes.PROMPT
+        )
+        .exclude(platform_text_chat_q)
+        .select_related("test_execution")
+        .order_by("updated_at", "id")
+    )
+
+    counts = {"checked": 0, "completed": 0, "failed": 0, "errors": 0}
+    workflow_running_cache: dict[Any, bool] = {}
+    cursor_updated_at: datetime | None = None
+    cursor_id: Any = None
+    settled = 0
+    max_scanned = _BATCH_LIMIT * 20
+    deadline = time.monotonic() + 30.0
+
+    while (
+        settled < _BATCH_LIMIT
+        and counts["checked"] < max_scanned
+        and time.monotonic() < deadline
+    ):
+        page_qs = base_qs
+        if cursor_updated_at is not None:
+            page_qs = page_qs.filter(
+                Q(updated_at__gt=cursor_updated_at)
+                | Q(updated_at=cursor_updated_at, id__gt=cursor_id)
+            )
+        batch = list(page_qs[:_BATCH_LIMIT])
+        if not batch:
+            break
+
+        for call in batch:
+            cursor_updated_at = call.updated_at
+            cursor_id = call.id
+            counts["checked"] += 1
+            try:
+                execution = getattr(call, "test_execution", None)
+                if execution is not None and is_sdk_owned_test_execution(execution):
+                    continue
+
+                parent_terminal = (
+                    execution is None or execution.status in terminal_exec_statuses
+                )
+                overdue = (current - call.updated_at) >= CALL_EXECUTION_MAX_RUNTIME
+                metadata = (
+                    _execution_metadata(execution) if execution is not None else {}
+                )
+                has_workflow_driver = bool(
+                    execution is not None
+                    and (
+                        getattr(execution, "picked_up_by_executor", False)
+                        or metadata.get("result_sink") in workflow_sinks
+                    )
+                )
+                if not parent_terminal and (not overdue or not has_workflow_driver):
+                    continue
+
+                if execution is not None:
+                    if execution.id not in workflow_running_cache:
+                        workflow_running_cache[execution.id] = (
+                            _test_execution_workflow_running(execution, metadata)
+                        )
+                    if workflow_running_cache[execution.id]:
+                        continue
+
+                has_completion_evidence = call.ended_at is not None or bool(
+                    getattr(call, "transcript_available", False)
+                )
+                if has_completion_evidence:
+                    updated = call_model.no_workspace_objects.filter(
+                        id=call.id,
+                        status__in=active_statuses,
+                    ).update(
+                        status=call_model.CallStatus.COMPLETED,
+                        ended_at=call.ended_at or current,
+                        updated_at=current,
+                    )
+                    if updated:
+                        counts["completed"] += 1
+                        settled += 1
+                        logger.warning(
+                            "stranded_call_execution_completed",
+                            call_execution_id=str(call.id),
+                            previous_status=call.status,
+                        )
+                else:
+                    reason = call.ended_reason or (
+                        REASON_CALL_EXEC_TIMEOUT
+                        if overdue and not parent_terminal
+                        else REASON_CALL_EXEC_STRANDED
+                    )
+                    updated = call_model.no_workspace_objects.filter(
+                        id=call.id,
+                        status__in=active_statuses,
+                    ).update(
+                        status=call_model.CallStatus.FAILED,
+                        ended_at=current,
+                        ended_reason=reason,
+                        updated_at=current,
+                    )
+                    if updated:
+                        counts["failed"] += 1
+                        settled += 1
+                        logger.warning(
+                            "stranded_call_execution_failed",
+                            call_execution_id=str(call.id),
+                            previous_status=call.status,
+                            reason=reason,
+                        )
+            except Exception:
+                counts["errors"] += 1
+                logger.exception(
+                    "stranded_call_execution_sweep_failed",
+                    call_execution_id=str(call.id),
+                )
+            if settled >= _BATCH_LIMIT or counts["checked"] >= max_scanned:
+                break
+
+        if len(batch) < _BATCH_LIMIT:
+            break
+
+    return counts
+
+
 def sweep_stranded_runs(now: datetime | None = None) -> dict[str, dict[str, int]]:
     """Run all stranded-run sweeps with per-category failure isolation."""
     current = _now(now)
@@ -509,6 +723,7 @@ def sweep_stranded_runs(now: datetime | None = None) -> dict[str, dict[str, int]
         ("agent_optimiser", sweep_stranded_agent_optimiser_runs),
         ("test_executions", sweep_stranded_test_executions),
         ("orphaned_reservations", sweep_orphaned_execution_reservations),
+        ("call_executions", sweep_stranded_call_executions),
     ):
         try:
             results[key] = sweeper(now=current)

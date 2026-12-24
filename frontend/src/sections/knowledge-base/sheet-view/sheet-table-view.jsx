@@ -110,6 +110,7 @@ const SheetTableView = forwardRef((props, ref) => {
         field: "name",
         flex: 1,
         cellRenderer: TitleCell,
+        cellRendererParams: { knowledgeId },
         columnId: "name",
       },
       {

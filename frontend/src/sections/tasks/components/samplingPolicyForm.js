@@ -91,6 +91,23 @@ export const samplingPredicateError = (predicate) =>
     ? "Enter one complete, finite number."
     : undefined;
 
+const ISO_WITH_TZ_RE =
+  /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+export const hasTimezoneDesignator = (value) =>
+  typeof value === "string" && ISO_WITH_TZ_RE.test(value.trim());
+
+export const toSamplingIsoTimestamp = (value) => {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (!trimmed) return value;
+  if (hasTimezoneDesignator(trimmed) && !trimmed.includes(" ")) return trimmed;
+  const normalized = trimmed.replace(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})/, "$1T$2");
+  const parsed = new Date(normalized);
+  if (!Number.isFinite(parsed.getTime())) return value;
+  return parsed.toISOString();
+};
+
 // Only the wire copy is normalized; preview/save never rewrite the form draft.
 export const samplingPolicyForApi = (policy) => {
   if (!policy) return policy;
@@ -99,8 +116,18 @@ export const samplingPolicyForApi = (policy) => {
       "Complete the sampling policy before previewing or saving.",
     );
   }
+  const normalizedWindow = policy.window
+    ? {
+        ...policy.window,
+        start: toSamplingIsoTimestamp(policy.window.start),
+        ...(policy.window.end != null && {
+          end: toSamplingIsoTimestamp(policy.window.end),
+        }),
+      }
+    : undefined;
   return {
     ...policy,
+    ...(normalizedWindow && { window: normalizedWindow }),
     ...(policy.strata && {
       strata: policy.strata.map((rule) => ({
         ...rule,

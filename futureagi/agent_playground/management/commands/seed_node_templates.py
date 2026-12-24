@@ -17,6 +17,7 @@ from typing import Callable, Optional
 from django.core.management.base import BaseCommand
 
 from agent_playground.templates import get_all_templates
+from agent_playground.templates._registry import NOT_STORED_FIELDS
 
 # Fields that can be safely updated without breaking existing Node records
 SAFE_UPDATE_FIELDS = {"display_name", "description", "icon", "categories"}
@@ -53,7 +54,7 @@ def seed_node_templates(
 
     created, updated = 0, 0
     for name, definition in templates.items():
-        defaults = {k: v for k, v in definition.items() if k != "name"}
+        defaults = {k: v for k, v in definition.items() if k not in NOT_STORED_FIELDS}
         existing = node_template_model.objects.filter(name=name, deleted=False).first()
 
         if existing:
@@ -110,7 +111,7 @@ class Command(BaseCommand):
                     self.style.WARNING(f"[DRY RUN] Would upsert template: '{name}'")
                 )
                 for field, value in definition.items():
-                    if field != "name":
+                    if field not in NOT_STORED_FIELDS:
                         self.stdout.write(f"  {field}: {value}")
             return
 

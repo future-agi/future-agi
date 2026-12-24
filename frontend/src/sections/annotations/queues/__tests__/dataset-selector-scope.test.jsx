@@ -130,13 +130,24 @@ const batchedIds = Array.from({ length: 602 }, (_, index) =>
 
 const enumerationPage = (options) => {
   const page = options.queryKey[2];
+  const pageSize = 10;
+  const rows = harness.responseIds
+    .slice(page * pageSize, (page + 1) * pageSize)
+    .map((row_id) => ({ row_id }));
+  const hasMore = (page + 1) * pageSize < harness.responseIds.length;
   return {
     data: {
       status: true,
       result: {
         column_config: [],
-        metadata: { dataset_name: "Scope fixture", total_rows: harness.responseIds.length },
-        table: harness.responseIds.slice(page * 10, (page + 1) * 10).map((row_id) => ({ row_id })),
+        metadata: {
+          dataset_name: "Scope fixture",
+          total_rows: harness.responseIds.length,
+          page_size: pageSize,
+          has_more: hasMore,
+          next_page_index: hasMore ? page + 1 : null,
+        },
+        table: rows,
       },
     },
   };

@@ -104,6 +104,9 @@ func (s *Server) handleExecuteTool(w http.ResponseWriter, r *http.Request) {
 		switch resp.Code {
 		case "execution_not_supported":
 			status = http.StatusNotImplemented
+			if s.mcp != nil {
+				resp.Error += ", or invoke tools via " + mcpEndpoint(s.cfg)
+			}
 		case "tool_not_found":
 			status = http.StatusNotFound
 		case "approval_denied":

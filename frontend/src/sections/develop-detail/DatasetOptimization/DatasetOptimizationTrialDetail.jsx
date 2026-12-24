@@ -214,7 +214,7 @@ const DatasetOptimizationTrialDetail = ({
         separator={
           <SvgColor
             src="/assets/icons/custom/lucide--chevron-right.svg"
-            sx={{ width: 16, height: 16, bgcolor: "text.primary" }}
+            sx={{ width: 14, height: 14, bgcolor: "text.primary" }}
           />
         }
       >
@@ -303,7 +303,7 @@ const DatasetOptimizationTrialDetail = ({
             >
               <SvgColor
                 src="/assets/icons/ic_info.svg"
-                sx={{ width: 16, height: 16 }}
+                sx={{ width: 14, height: 14 }}
               />
             </CustomTooltip>
           </Box>
@@ -359,7 +359,7 @@ const DatasetOptimizationTrialDetail = ({
             >
               <SvgColor
                 src="/assets/icons/ic_info.svg"
-                sx={{ width: 16, height: 16, color: "status.info.fg" }}
+                sx={{ width: 14, height: 14, color: "status.info.fg" }}
               />
               <Typography typography="s2">
                 Iterations ran to optimize the prompt

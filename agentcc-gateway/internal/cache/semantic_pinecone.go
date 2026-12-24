@@ -12,47 +12,33 @@ import (
 
 // PineconeBackend provides semantic caching via Pinecone vector database.
 type PineconeBackend struct {
-	client    *http.Client
-	baseURL   string // e.g. "https://index-name-projectid.svc.environment.pinecone.io"
-	apiKey    string
-	threshold float64
-	dims      int
+	client  *http.Client
+	baseURL string // e.g. "https://index-name-projectid.svc.environment.pinecone.io"
+	apiKey  string
+	dims    int
 }
 
 // NewPineconeBackend creates a Pinecone-backed semantic cache.
-func NewPineconeBackend(baseURL, apiKey string, threshold float64, dims int, timeout time.Duration) (*PineconeBackend, error) {
+func NewPineconeBackend(baseURL, apiKey string, dims int, timeout time.Duration) (*PineconeBackend, error) {
 	if timeout <= 0 {
 		timeout = 3 * time.Second
-	}
-	if threshold <= 0 || threshold > 1 {
-		threshold = 0.85
 	}
 	if dims <= 0 {
 		dims = 256
 	}
 
 	return &PineconeBackend{
-		client:    &http.Client{Timeout: timeout},
-		baseURL:   baseURL,
-		apiKey:    apiKey,
-		threshold: threshold,
-		dims:      dims,
+		client:  &http.Client{Timeout: timeout},
+		baseURL: baseURL,
+		apiKey:  apiKey,
+		dims:    dims,
 	}, nil
 }
 
-var _ TextAwareSemanticBackend = (*PineconeBackend)(nil)
+var _ SemanticBackend = (*PineconeBackend)(nil)
 
-func (p *PineconeBackend) Search(scope string, vector []float32, model string) *SearchResult {
-	return p.search(scope, "", false, vector, model)
-}
-
-// SearchWithText queries Pinecone while requiring an exact match on the prompt's
-// distinctive-token guard. Legacy vectors lacking cache_entity_sig fail closed.
-func (p *PineconeBackend) SearchWithText(scope, promptText string, vector []float32, model string) *SearchResult {
-	return p.search(scope, EntityGuardToken(promptText), true, vector, model)
-}
-
-func (p *PineconeBackend) search(scope, entitySig string, checkEntity bool, vector []float32, model string) *SearchResult {
+func (p *PineconeBackend) Search(scope, text, model string) *models.ChatCompletionResponse {
+	token := TextToken(text)
 	nowUnix := time.Now().Unix()
 
 	filter := map[string]interface{}{
@@ -67,15 +53,13 @@ func (p *PineconeBackend) search(scope, entitySig string, checkEntity bool, vect
 		"expires_at": map[string]interface{}{
 			"$gt": nowUnix,
 		},
-	}
-	if checkEntity {
-		filter[entitySigPayloadKey] = map[string]interface{}{
-			"$eq": entitySig,
-		}
+		textTokenPayloadKey: map[string]interface{}{
+			"$eq": token,
+		},
 	}
 
 	body := map[string]interface{}{
-		"vector":          vector,
+		"vector":          tokenVector(token, p.dims),
 		"topK":            1,
 		"includeMetadata": true,
 		"filter":          filter,
@@ -106,7 +90,6 @@ func (p *PineconeBackend) search(scope, entitySig string, checkEntity bool, vect
 
 	var result struct {
 		Matches []struct {
-			Score    float64                `json:"score"`
 			Metadata map[string]interface{} `json:"metadata"`
 		} `json:"matches"`
 	}
@@ -114,16 +97,13 @@ func (p *PineconeBackend) search(scope, entitySig string, checkEntity bool, vect
 		return nil
 	}
 
-	if len(result.Matches) == 0 || result.Matches[0].Score < p.threshold {
+	if len(result.Matches) == 0 {
 		return nil
 	}
 
 	hit := result.Matches[0]
-	if checkEntity {
-		gotSig, ok := hit.Metadata[entitySigPayloadKey].(string)
-		if !ok || gotSig == "" || gotSig != entitySig {
-			return nil
-		}
+	if !isEntry(hit.Metadata, "model", scope, model, token) {
+		return nil
 	}
 	responseJSON, ok := hit.Metadata["response"].(string)
 	if !ok {
@@ -135,22 +115,10 @@ func (p *PineconeBackend) search(scope, entitySig string, checkEntity bool, vect
 		return nil
 	}
 
-	return &SearchResult{
-		Response:   &chatResp,
-		Similarity: hit.Score,
-	}
+	return &chatResp
 }
 
-func (p *PineconeBackend) Set(scope, key string, vector []float32, model string, resp *models.ChatCompletionResponse, ttl time.Duration) {
-	p.set(scope, key, "", vector, model, resp, ttl)
-}
-
-// SetWithText stores a vector together with the prompt's distinctive-token guard.
-func (p *PineconeBackend) SetWithText(scope, key, promptText string, vector []float32, model string, resp *models.ChatCompletionResponse, ttl time.Duration) {
-	p.set(scope, key, EntityGuardToken(promptText), vector, model, resp, ttl)
-}
-
-func (p *PineconeBackend) set(scope, key, entitySig string, vector []float32, model string, resp *models.ChatCompletionResponse, ttl time.Duration) {
+func (p *PineconeBackend) Set(scope, key, text, model string, resp *models.ChatCompletionResponse, ttl time.Duration) {
 	if ttl <= 0 || resp == nil {
 		return
 	}
@@ -160,24 +128,23 @@ func (p *PineconeBackend) set(scope, key, entitySig string, vector []float32, mo
 		return
 	}
 
+	token := TextToken(text)
 	expiresAt := time.Now().Add(ttl).Unix()
 
 	metadata := map[string]interface{}{
-		scopePayloadKey: scope,
-		"model":         model,
-		"cache_key":     key,
-		"response":      string(responseJSON),
-		"expires_at":    expiresAt,
-	}
-	if entitySig != "" {
-		metadata[entitySigPayloadKey] = entitySig
+		scopePayloadKey:     scope,
+		"model":             model,
+		"cache_key":         key,
+		"response":          string(responseJSON),
+		"expires_at":        expiresAt,
+		textTokenPayloadKey: token,
 	}
 
 	body := map[string]interface{}{
 		"vectors": []map[string]interface{}{
 			{
 				"id":       key,
-				"values":   vector,
+				"values":   tokenVector(token, p.dims),
 				"metadata": metadata,
 			},
 		},
@@ -221,8 +188,4 @@ func (p *PineconeBackend) Len() int {
 	}
 	json.NewDecoder(resp.Body).Decode(&result)
 	return result.TotalVectorCount
-}
-
-func (p *PineconeBackend) Dims() int {
-	return p.dims
 }

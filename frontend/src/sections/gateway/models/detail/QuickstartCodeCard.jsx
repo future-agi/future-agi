@@ -68,9 +68,12 @@ export default function QuickstartCodeCard({
           <Typography typography="s1" fontWeight={600} sx={{ pb: 1 }}>
             Quickstart
           </Typography>
+          {/* The header's own line spans the card, so the tabs drop the
+              theme's rail instead of doubling it. */}
           <CustomTabs
             value={lang}
             onChange={(_, v) => setLang(v)}
+            sx={{ boxShadow: "none" }}
           >
             {Object.entries(snippets).map(([key, item]) => (
               <Tab
@@ -101,7 +104,7 @@ export default function QuickstartCodeCard({
           bgcolor: "background.neutral",
           color: "text.primary",
           fontFamily: GATEWAY_MONO,
-          fontSize: 12,
+          fontSize: 11,
           lineHeight: 1.6,
           overflowX: "auto",
         }}

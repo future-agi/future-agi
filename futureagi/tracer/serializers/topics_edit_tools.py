@@ -79,6 +79,10 @@ class TopicEditV2RequestSerializer(TopicEditRequestSerializer):
         default=list,
     )
     edit_id = serializers.UUIDField(required=False, allow_null=True)
+    # move_session of dots picked on the map: the end of the map's window.
+    # Each dot then moves every unit it stands for (the units of its group
+    # and week nearest it on that map), not only its own.
+    map_end = serializers.DateTimeField(required=False, allow_null=True)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -143,6 +147,8 @@ class TopicEditV2ResultSerializer(TopicEditResultSerializer):
     topic_ids = serializers.ListField(child=serializers.UUIDField())
     # Null for an undo: an undo can't be undone.
     undo = TopicEditUndoRefSerializer(allow_null=True)
+    # How many units a move_session placed; null for any other change.
+    moved = serializers.IntegerField(required=False, allow_null=True)
 
 
 class TopicEditV2ResponseSerializer(serializers.Serializer):
@@ -191,6 +197,9 @@ class TopicSplitSuggestResultSerializer(serializers.Serializer):
         ref_name = "ToolsTopicSplitSuggestResult"
 
     suggestions = TopicSplitSuggestionSerializer(many=True)
+    # The topic's sessions over the last 30 days: what each share is of.
+    # Absent from a suggestion kept from before it was added.
+    total = serializers.IntegerField(required=False)
 
 
 class TopicSplitSuggestResponseSerializer(serializers.Serializer):

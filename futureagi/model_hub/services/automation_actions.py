@@ -81,30 +81,14 @@ def rule_run_lock(rule_id):
 
 
 def encrypt_secret(secret):
-    try:
-        from model_hub.services.key_at_rest import encrypt
-    except ImportError:
-        from model_hub.utils.credential_encryption import encrypt_credential_value
+    from model_hub.services.key_at_rest import encrypt
 
-        encrypted = encrypt_credential_value(secret)
-        if not encrypted:
-            raise ValueError("Webhook signing secret could not be encrypted.") from None
-        return encrypted
     return encrypt(secret)
 
 
 def reveal_secret(rule):
-    try:
-        from model_hub.services.key_at_rest import reveal
-    except ImportError:
-        from model_hub.utils.credential_encryption import decrypt_credential_value
+    from model_hub.services.key_at_rest import reveal
 
-        revealed = decrypt_credential_value(
-            rule.webhook_secret, model_label=SECRET_LABEL
-        )
-        if not revealed:
-            raise ValueError("Webhook signing secret could not be revealed.") from None
-        return revealed
     return reveal(rule.webhook_secret, SECRET_LABEL)
 
 

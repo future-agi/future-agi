@@ -40,7 +40,7 @@ export default function AddSourceMenu({
             }}
             sx={rowSx}
           >
-            <Iconify icon="solar:upload-linear" width={16} />
+            <Iconify icon="solar:upload-linear" width={14} />
             <Typography sx={{ typography: "s1", flex: 1 }}>
               {COPY.upload}
             </Typography>
@@ -59,13 +59,13 @@ export default function AddSourceMenu({
               }}
               sx={rowSx}
             >
-              <Iconify icon="solar:document-text-linear" width={16} />
+              <Iconify icon="solar:document-text-linear" width={14} />
               <Typography sx={{ typography: "s1", flex: 1 }}>
                 {COPY.kb}
               </Typography>
               <Iconify
                 icon="solar:alt-arrow-right-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.tertiary" }}
               />
             </MenuItem>

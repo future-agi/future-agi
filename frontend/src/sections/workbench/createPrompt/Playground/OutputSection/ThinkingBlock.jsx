@@ -46,7 +46,7 @@ const ThinkingBlock = ({ content, isThinking, outputType, sx = {} }) => {
       >
         <Iconify
           icon="solar:alt-arrow-right-linear"
-          width={14}
+          width={13}
           sx={{
             transform: expanded ? "rotate(90deg)" : "rotate(0deg)",
             transition: "transform 0.2s",

@@ -439,6 +439,9 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
             ),
             None,
         )
+        # The units it was found in, this week's and last week's near it:
+        # adding or merging it takes exactly these (``store.mark_suggestion``).
+        member_ids = [f.id for f in ordered] + [f.id for f in cluster["prior"]]
         if existing is not None:
             for key, value in fields.items():
                 setattr(existing, key, value)
@@ -447,6 +450,7 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
             ):
                 existing.first_seen = first_seen
             existing.save()
+            store.mark_suggestion(lens, member_ids, existing.id)
             written.append(existing)
             continue
         context = context_for(lens, config, ordered)
@@ -463,6 +467,7 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
             state=TopicReviewState.OPEN,
             **fields,
         )
+        store.mark_suggestion(lens, member_ids, item.id)
         decided.append(item)
         written.append(item)
     logger.info(

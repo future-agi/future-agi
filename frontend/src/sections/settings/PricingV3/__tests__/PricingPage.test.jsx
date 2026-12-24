@@ -1041,7 +1041,7 @@ describe("PricingPage", () => {
     });
     expect(
       screen.getByText(
-        /The exact amount, including any proration, is shown by Stripe before you pay\./i,
+        /The exact amount cannot be shown here right now\. If you have a saved payment method, it is charged as soon as you confirm\./i,
       ),
     ).toBeInTheDocument();
   });

@@ -119,8 +119,7 @@ const agentsCount = (count) => `${count} agent${count === 1 ? "" : "s"}`;
 
 // Whether the server keeps the agent on delete: something tests it, even what its
 // row doesn't count.
-export const isTestedByEnvironment = (agent) =>
-  !!agent.testedByEnvironment || agent.environmentCount > 0;
+export const isTestedByEnvironment = (agent) => !!agent.testedByEnvironment;
 
 // An agent its row counts none for is still held by at least one.
 const usedIn = (agents) =>

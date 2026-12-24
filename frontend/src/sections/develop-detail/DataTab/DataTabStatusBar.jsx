@@ -1,11 +1,14 @@
-import { Box, Link, Typography } from "@mui/material";
+import { Box, CircularProgress, Link, Tooltip, Typography } from "@mui/material";
 import { endpoints } from "src/utils/axios";
 import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import React, { useCallback, useEffect, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
-import { getDatasetQueryKey } from "src/api/develop/develop-detail";
+import {
+  getDatasetQueryKey,
+  getDatasetQueryOptions,
+} from "src/api/develop/develop-detail";
 import {
   latestOf,
   useDatasetVersions,
@@ -13,6 +16,7 @@ import {
 } from "src/api/develop/dataset-versions";
 import { versionedQueryOptions } from "./Versions/versionedSource";
 import { asOfFooterCounts } from "./asOfFooterCounts";
+import { summarizeRunningColumns } from "./runningColumnStatus";
 import { useDevelopDetailContext } from "../Context/DevelopDetailContext";
 import { useDevelopSelectedRowsStoreShallow } from "../states";
 import { useChangeSetStore } from "./Versions/changeSetStore";
@@ -21,8 +25,79 @@ import { dataFooterParts } from "./DataGrid/dataHelp";
 import { useDataGridView } from "./DataGrid/useDataGridView";
 import { useDatasetKind } from "src/sections/common/Datasets/datasetKind";
 import { fmtCount } from "src/sections/common/format/fmt";
+import { statusColors } from "src/utils/runStatus";
 import Term from "src/sections/common/ux/Term";
 import CollabFooterLinks from "src/sections/common/Collab/CollabFooterLinks";
+
+const RunningColumnsStatusBadge = ({ runningStatus }) => {
+  if (!runningStatus) return null;
+
+  return (
+    <Tooltip title={runningStatus.tooltip} arrow>
+      <Box
+        component="span"
+        role="status"
+        aria-live="polite"
+        data-testid="dataset-running-columns-status"
+        sx={(theme) => {
+          const colors = statusColors(theme, runningStatus.role);
+          return {
+            ml: 1,
+            px: 0.75,
+            py: 0.125,
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 0.5,
+            flexShrink: 0,
+            borderRadius: 1,
+            border: "1px solid",
+            borderColor: colors.border,
+            bgcolor: colors.bg,
+            color: colors.fg,
+          };
+        }}
+      >
+        {runningStatus.isQueuedOnly ? (
+          <Box
+            component="span"
+            aria-hidden="true"
+            sx={{
+              width: 7,
+              height: 7,
+              borderRadius: "50%",
+              border: "1.5px solid currentColor",
+              flexShrink: 0,
+            }}
+          />
+        ) : (
+          <CircularProgress
+            size={11}
+            thickness={5}
+            aria-hidden="true"
+            sx={{ color: "inherit", flexShrink: 0 }}
+          />
+        )}
+        <Typography
+          component="span"
+          typography="s2"
+          noWrap
+          sx={{ color: "inherit", fontVariantNumeric: "tabular-nums" }}
+        >
+          {runningStatus.label}
+        </Typography>
+      </Box>
+    </Tooltip>
+  );
+};
+
+RunningColumnsStatusBadge.propTypes = {
+  runningStatus: PropTypes.shape({
+    isQueuedOnly: PropTypes.bool,
+    label: PropTypes.string.isRequired,
+    role: PropTypes.string.isRequired,
+    tooltip: PropTypes.string.isRequired,
+  }),
+};
 
 /**
  * AG Grid sizes a status-bar section to its content and clips whatever
@@ -69,6 +144,12 @@ const DataTabStatusBar = ({ datasetId, versioned = false }) => {
   const [isLoading, setIsLoading] = useState(true);
   const [fitRef, fitWidth] = useFitToStatusBar();
   const queryClient = useQueryClient();
+  // Passive cache subscription to page-0 dataset detail so live running
+  // prompt/eval column status updates immediately as polling writes updates.
+  const { data: livePageData } = useQuery({
+    ...getDatasetQueryOptions(datasetId, 0, [], [], ""),
+    enabled: false,
+  });
   // `?version=5` (read-only as-of view) labels the bar with that version.
   const [searchParams] = useSearchParams();
   const asOfVersion = Number(searchParams.get("version")) || null;
@@ -147,20 +228,26 @@ const DataTabStatusBar = ({ datasetId, versioned = false }) => {
 
   if (isLoading) return <Box sx={{ padding: 1 }} />;
 
+  // Unfiltered size and version come from the page-0 table read (no filters).
+  const baseResult =
+    livePageData?.data?.result ??
+    queryClient.getQueryData(getDatasetQueryKey(datasetId, 0, [], [], ""))?.data
+      ?.result;
+  const runningStatus = !asOfVersion
+    ? summarizeRunningColumns(baseResult?.column_config)
+    : null;
+
   if (!versioned) {
     return (
       <Box sx={{ padding: 1, display: "flex", alignItems: "center", gap: 1 }}>
         <span>
           Showing Rows: {loadedRows} / Total Rows: {totalRows || 0}
         </span>
+        <RunningColumnsStatusBadge runningStatus={runningStatus} />
       </Box>
     );
   }
 
-  // Unfiltered size and version come from the page-0 table read (no filters).
-  const baseResult = queryClient.getQueryData(
-    getDatasetQueryKey(datasetId, 0, [], [], ""),
-  )?.data?.result;
   // v2.1 g8 (versions:as-of): `?version=N` counts that version's rows (its
   // N1 row_count, else its own unfiltered page-0 read), never latest's.
   const asOfRow = asOfVersion ? versionByNumber(versions, asOfVersion) : null;
@@ -265,6 +352,7 @@ const DataTabStatusBar = ({ datasetId, versioned = false }) => {
           </>
         ) : null}
       </Typography>
+      <RunningColumnsStatusBadge runningStatus={runningStatus} />
       <CollabFooterLinks
         datasetId={datasetId}
         gridView={gridView}

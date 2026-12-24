@@ -58,6 +58,7 @@ def require_jury_scope(template, org, workspace):
     if (
         template.owner != OwnerChoices.USER.value
         or not template.workspace_id
+        or org is None
         or template.organization_id != org.id
         or not workspace
         or template.workspace_id != workspace.id

@@ -83,7 +83,7 @@ const PatternCallout = ({
     >
       <Iconify
         icon="solar:lightbulb-linear"
-        width={18}
+        width={16}
         sx={{ color: "primary.main", flexShrink: 0 }}
       />
       {wrap ? (
@@ -135,7 +135,7 @@ const PatternCallout = ({
           <Button
             size="small"
             color="inherit"
-            startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
+            startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={14} />}
             onClick={onCompare}
             sx={{ typography: "s2", whiteSpace: "nowrap" }}
           >
@@ -189,7 +189,7 @@ const PatternCallout = ({
               color: "text.secondary",
             }}
           >
-            <Iconify icon="solar:stars-minimalistic-linear" width={14} />
+            <Iconify icon="solar:stars-minimalistic-linear" width={13} />
           </Box>
         </CustomTooltip>
       </Stack>

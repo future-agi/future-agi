@@ -362,3 +362,24 @@ def test_the_unit_word_comes_from_the_meta():
 
     assert items[0]["text"].startswith("2,840 runs · ")
     assert items[1]["text"] == "1,320 runs · since Nov 26"
+
+
+def test_expected_hand_overs_never_lead_the_failing_parts():
+    # "Talk to a human" hands over by design: its part's 3,400 escalations
+    # are the group working, so the refund part leads.
+    talk = lobe("talk:fail", "Ignored request for a human", 3793, 100, "")
+    talk["outcome_mix"] = mix(resolved=293, escalated=3400, unresolved=100)
+    clusters = [
+        cluster(
+            "talk",
+            "Talk to a human",
+            9000,
+            flags={"handoff_expected": True},
+            lobes=[talk],
+        ),
+        *support_want(),
+    ]
+
+    items = highlights(model("want", clusters))
+
+    assert items[0]["id"] == "h-refund:fail"

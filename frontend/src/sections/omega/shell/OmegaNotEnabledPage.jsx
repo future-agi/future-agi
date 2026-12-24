@@ -1,12 +1,21 @@
 /* eslint-disable react-refresh/only-export-components */
-import React from "react";
+import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import { Helmet } from "react-helmet-async";
 
 import { useAuthContext } from "src/auth/hooks";
 
 import FeatureOffState from "src/components/feature-off-state";
+import { LoadingScreen } from "src/components/loading-screen";
+
+import OmegaEmptyState from "./OmegaEmptyState";
+import {
+  GATEWAY_STATE,
+  askGatewayNow,
+  useGatewayProbeState,
+} from "./gatewayProbe";
 
 // Shown at every console path when the console switch is off (flags.js). The
 // paths stay registered with this page (routes/sections/omega.jsx), so a deep
@@ -68,10 +77,61 @@ const ADMIN_DETAILS = (
   </>
 );
 
+// The gateway has not answered (gatewayProbe.js, SILENT). Nobody knows then
+// whether the products are turned on, so the page does not say that they
+// aren't. It asks again by itself; when the gateway answers, the router puts the
+// page that belongs here in its place.
+export const OMEGA_NO_ANSWER_TITLE =
+  "Agents and sandboxes can't be opened right now";
+export const OMEGA_NO_ANSWER_LINE =
+  "The server didn't answer. This page keeps trying and opens as soon as it does.";
+// One lost question is over in a second or two: the page is still loading.
+export const OMEGA_NO_ANSWER_AFTER_MS = 4000;
+
+function OmegaNoAnswer() {
+  const [late, setLate] = useState(false);
+  const [asking, setAsking] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), OMEGA_NO_ANSWER_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!late) return <LoadingScreen sx={undefined} />;
+  const tryAgain = async () => {
+    setAsking(true);
+    await askGatewayNow();
+    setAsking(false);
+  };
+  return (
+    <OmegaEmptyState
+      icon="sandboxes"
+      title={OMEGA_NO_ANSWER_TITLE}
+      description={OMEGA_NO_ANSWER_LINE}
+      action={
+        <Button
+          variant="outlined"
+          size="small"
+          disabled={asking}
+          onClick={tryAgain}
+        >
+          Try again
+        </Button>
+      }
+    />
+  );
+}
+
 export default function OmegaNotEnabledPage({ standalone = false }) {
   const { user } = useAuthContext() || {};
   const isAdmin = ADMIN_ROLES.includes(user?.organization_role);
-  const state = (
+  const silent = useGatewayProbeState() === GATEWAY_STATE.SILENT;
+  const state = silent ? (
+    <>
+      <Helmet>
+        <title>{OMEGA_NOT_ENABLED_HEADER}</title>
+      </Helmet>
+      <OmegaNoAnswer />
+    </>
+  ) : (
     <>
       <Helmet>
         <title>{OMEGA_NOT_ENABLED_HEADER}</title>

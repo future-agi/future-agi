@@ -9,10 +9,7 @@ import GatewayAdminOnly from "../../components/GatewayAdminOnly";
 import { KIND_LABELS, STAGE_LABELS } from "../catalog";
 import { EMPTY } from "../../utils/formatters";
 import { ActionChip, RuleCell } from "./RuleCells";
-import {
-  GUARDRAILS_OFF_REASON,
-  NOT_ENFORCED_STATUS,
-} from "../../utils/guardrailPipeline";
+import Skeleton from "@mui/material/Skeleton";
 
 // Cells inside the row that act on their own carry this attribute, so a
 // click on them does not also open the row (AG Grid sees the native click
@@ -36,6 +33,29 @@ export function thresholdText(value) {
 // On/Status column, which stays pinned right, so the switch stays on screen.
 const fixed = (width) => ({ width, minWidth: width, flex: 0 });
 
+// A stats cell: a skeleton while the stats load, the empty mark when they
+// failed (the page reports the failure once, above the grid).
+const statCell = (stateKey, format = (value) => value) => {
+  function StatCell({ value, data }) {
+    const state = data?.[stateKey];
+    if (state === "loading") {
+      return (
+        <Skeleton
+          width={32}
+          sx={{ display: "inline-block" }}
+          aria-label="Loading"
+        />
+      );
+    }
+    if (state === "error" || value === null || value === undefined) {
+      return EMPTY;
+    }
+    return format(value);
+  }
+  StatCell.propTypes = { value: PropTypes.any, data: PropTypes.object };
+  return StatCell;
+};
+
 // `canEdit`: switching a rule on or off and setting one up change the
 // organization's gateway config, which only an Owner or Admin may do
 // (useGatewayAdmin); for anyone else both show disabled and say why.
@@ -49,11 +69,11 @@ export function ruleColumns({
   enforced = true,
 }) {
   function StatusCell({ data }) {
-    if (data.storedOnly) {
+    if (data.storedOnly || data.policyOwned) {
       return (
         <GatewayStatusChip
           tone={enforced && data.enabled ? "healthy" : "neutral"}
-          label={!enforced ? NOT_ENFORCED_STATUS : data.enabled ? "On" : "Off"}
+          label={data.enabled ? "On" : "Off"}
           showIcon={false}
         />
       );
@@ -84,19 +104,6 @@ export function ruleColumns({
           lineHeight: 1,
         }}
       >
-        {!enforced && (
-          <Box
-            component="span"
-            title={GUARDRAILS_OFF_REASON}
-            sx={{ display: "inline-flex" }}
-          >
-            <GatewayStatusChip
-              tone="neutral"
-              label={NOT_ENFORCED_STATUS}
-              showIcon={false}
-            />
-          </Box>
-        )}
         <GatewayAdminOnly allowed={canEdit}>
           <Switch
             size="small"
@@ -153,14 +160,7 @@ export function ruleColumns({
       field: "triggers",
       headerName: "Matches",
       headerTooltip: "Requests this rule matched in the last 7 days",
-      valueFormatter: ({ value, data }) =>
-        data?.statsState === "error"
-          ? "Not available"
-          : data?.statsState === "loading"
-            ? "Loading…"
-            : value === null || value === undefined
-              ? EMPTY
-              : value,
+      cellRenderer: statCell("statsState"),
       ...fixed(115),
       type: "rightAligned",
     },
@@ -168,14 +168,7 @@ export function ruleColumns({
       field: "blocked",
       headerName: "Blocked",
       headerTooltip: "Requests this rule blocked in the last 7 days",
-      valueFormatter: ({ value, data }) =>
-        data?.statsState === "error"
-          ? "Not available"
-          : data?.statsState === "loading"
-            ? "Loading…"
-            : value === null || value === undefined
-              ? EMPTY
-              : value,
+      cellRenderer: statCell("statsState"),
       ...fixed(111),
       type: "rightAligned",
     },
@@ -183,14 +176,10 @@ export function ruleColumns({
       field: "accuracy",
       headerName: "Accuracy",
       headerTooltip: "Reviews marked correct in Feedback, out of all reviews",
-      valueFormatter: ({ value, data }) =>
-        data?.feedbackState === "error"
-          ? "Not available"
-          : data?.feedbackState === "loading"
-            ? "Loading…"
-            : value === null || value === undefined
-              ? EMPTY
-              : `${Math.round(value)}%`,
+      cellRenderer: statCell(
+        "feedbackState",
+        (value) => `${Math.round(value)}%`,
+      ),
       ...fixed(122),
       type: "rightAligned",
     },

@@ -2,6 +2,7 @@ package gemini_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -236,5 +237,16 @@ func TestResponseFromCanonical_EmptyChoices(t *testing.T) {
 	var gr geminiRespDecoded
 	if err := json.Unmarshal(b, &gr); err != nil {
 		t.Fatalf("decode error: %v", err)
+	}
+}
+
+// An answer with no text and no tool call has no parts, not one empty part.
+func TestResponseFromCanonical_EmptyAnswerHasNoEmptyPart(t *testing.T) {
+	b, err := translator().ResponseFromCanonical(makeTextResponse("", "stop", "gemini-2.0-flash"))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if s := string(b); strings.Contains(s, "parts") || !strings.Contains(s, `"finishReason":"STOP"`) {
+		t.Fatalf("answer = %s; want a finished candidate without parts", s)
 	}
 }

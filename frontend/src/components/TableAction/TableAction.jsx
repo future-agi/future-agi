@@ -70,7 +70,7 @@ const TableAction = (params) => {
             disabled={isReRunningExperiment}
           >
             <SvgColor
-              sx={{ width: 20, height: 20 }}
+              sx={{ width: 18, height: 18 }}
               src="/assets/icons/navbar/ic_evaluate.svg"
             />
           </IconButton>
@@ -111,7 +111,7 @@ const TableAction = (params) => {
               }
             >
               <SvgColor
-                sx={{ width: 20, height: 20, color: "error.main" }}
+                sx={{ width: 18, height: 18, color: "error.main" }}
                 src="/assets/icons/ic_stop.svg"
               />
             </IconButton>

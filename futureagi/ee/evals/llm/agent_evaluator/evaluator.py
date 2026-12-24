@@ -15,16 +15,19 @@ a structured JSON result.
 
 import asyncio
 import base64
+import contextvars
 import json
 import math
 import os
 import re
+import threading
 import time
 import uuid
+from collections.abc import Callable, Coroutine
 from contextlib import aclosing
 from datetime import UTC, datetime
 from io import BytesIO
-from typing import Any, TypeGuard
+from typing import Any, TypeGuard, TypeVar
 
 import httpx
 import jinja2
@@ -381,6 +384,38 @@ def _coerce_connector_ids(tools_config) -> list[str]:
             return [str(x) for x in c if x]
         return []
     return [str(key) for key, val in tools_config.items() if val and key != "internet"]
+
+
+def _format_static_few_shot_examples(
+    examples: list[object] | None,
+) -> tuple[str, int]:
+    """Format static few-shot examples for inclusion in the evaluation prompt."""
+    if not examples:
+        return "", 0
+    blocks: list[str] = []
+    for example in examples:
+        if not isinstance(example, dict):
+            continue
+        inp = example.get("input")
+        out = example.get("output")
+        score = example.get("score")
+        if inp in (None, "") and out in (None, ""):
+            continue
+        lines = [f"### Example {len(blocks) + 1}"]
+        if inp not in (None, ""):
+            lines.append(f"Input:\n{inp}")
+        if out not in (None, ""):
+            lines.append(f"Expected Output:\n{out}")
+        if score not in (None, ""):
+            lines.append(f"Score: {score}")
+        blocks.append("\n".join(lines))
+    if not blocks:
+        return "", 0
+    header = (
+        "\n\n## Few-Shot Examples\n\n"
+        "Use these examples as guidance for evaluating the input:\n\n"
+    )
+    return header + "\n\n".join(blocks), len(blocks)
 
 
 # Summary type prompts
@@ -1080,6 +1115,7 @@ class AgentEvaluator:
         kb_binding: dict | None = None,
         data_injection: dict | None = None,
         summary: dict | None = None,
+        few_shot_examples: list[dict] | None = None,
         # Context (set by eval_runner)
         organization_id: str | None = None,
         workspace_id: str | None = None,
@@ -1093,6 +1129,11 @@ class AgentEvaluator:
         self._is_protect = ModelConfigs.is_protect(model)
         # Effective Turing alias after any runtime override (alias only).
         self._effective_model = model
+        # The model the agent's client runs on once _run_agent picks it: the
+        # managed model, a Turing alias, a multimodal upgrade or, without
+        # managed AI, the configured model. Callers store it in their records;
+        # the result keeps naming the configured model.
+        self.ran_on_model: str | None = None
         # Generic media-type flags (audio/image/pdf/video) from input detection.
         self._media_types: list[str] = []
         self._output_type = output_type
@@ -1113,6 +1154,7 @@ class AgentEvaluator:
         self.kb_binding = kb_binding
         self.data_injection = data_injection or {}
         self.summary_config = summary or {"type": "concise"}
+        self._few_shot_examples = list(few_shot_examples) if few_shot_examples else []
         self.organization_id = organization_id
         self.workspace_id = workspace_id
         self.user_id = user_id
@@ -1298,6 +1340,8 @@ class AgentEvaluator:
         """Apply per-run overrides without mixing caller context into inputs."""
         from agentic_eval.core_evals.fi_evals.base_evaluator import BatchRunResult
 
+        self.ran_on_model = None
+
         kwargs = dict(inputs)
         # Split kwargs: override values vs. template variables.
         # If a key is also a required template variable, keep it in kwargs
@@ -1457,12 +1501,18 @@ class AgentEvaluator:
         _hosted = has_harness(kwargs.get("call_context"))
         _scaffold_roots: set[str] = set()
 
-        # Few-shot feedback examples follow the rendered prompt. They are kept
-        # apart until the first message is fitted (`_run_agent`), where they
-        # give way first if the message would otherwise be cut.
-        few_shot_text = ""
+        # Static and feedback few-shot examples follow the rendered prompt.
+        # They are kept apart until the first message is fitted (`_run_agent`),
+        # where they give way first if the message would otherwise be cut.
+        few_shot_sections: list[str] = []
         few_shot_count = 0
         row_data = ""
+        static_few_shot_text, static_few_shot_count = _format_static_few_shot_examples(
+            getattr(self, "_few_shot_examples", None)
+        )
+        if static_few_shot_text:
+            few_shot_sections.append(static_few_shot_text)
+            few_shot_count += static_few_shot_count
         if few_shots:
             few_shot_texts = []
             for block in few_shots if isinstance(few_shots, list) else [few_shots]:
@@ -1471,15 +1521,18 @@ class AgentEvaluator:
                 elif isinstance(block, str):
                     few_shot_texts.append(block)
             if few_shot_texts:
-                few_shot_text = "\n\n".join(few_shot_texts) + "\n\n"
+                few_shot_sections.append("\n\n".join(few_shot_texts))
                 # The producer's own count; reading the blocks is the
                 # fallback for a list that lost it on the way.
                 counted = getattr(few_shots, "example_count", None)
-                few_shot_count = (
+                few_shot_count += (
                     counted
                     if isinstance(counted, int)
                     else count_feedback_examples(few_shot_texts)
                 )
+        few_shot_text = (
+            "\n\n".join(few_shot_sections) + "\n\n" if few_shot_sections else ""
+        )
 
         logger.info(
             "agent_eval_prompt_rendered",
@@ -2916,7 +2969,7 @@ class AgentEvaluator:
         tools and instructions, runs the multi-turn loop, and returns the result.
         """
         # Import here to avoid circular imports
-        from ee.falcon_ai.agent import AgentLoop
+        from ee.agent_runtime import AgentLoop
 
         # Build tool context from stored org/workspace
         tool_context = self._build_tool_context()
@@ -2987,6 +3040,8 @@ class AgentEvaluator:
                 None,
             )
 
+        self.ran_on_model = agent.llm_client.model
+
         # Tell the wrapper client what the per-turn iteration budget is.
         # The client uses this to inject soft hints at 70% / 90% so the
         # agent consolidates before hitting the cap. Eval-only — Falcon
@@ -3042,12 +3097,17 @@ class AgentEvaluator:
 
         # MCP connectors — `_coerce_connector_ids` reads canonical
         # `{internet, connectors[]}` or legacy `{uuid: true}` shape.
+        # Connectors load only for a fully resolved caller scope: the same org,
+        # active member, and accessible workspace carried by `tool_context`.
         if tools_allowed and self.tools_config:
             connector_ids = _coerce_connector_ids(self.tools_config)
-            if connector_ids and self.organization_id:
+            scope_resolved = (
+                tool_context.organization is not None
+                and tool_context.user is not None
+                and tool_context.workspace is not None
+            )
+            if connector_ids and scope_resolved:
                 try:
-                    from accounts.models.organization import Organization
-                    from accounts.models.workspace import Workspace
                     from ee.falcon_ai.agent import _is_connector_write_tool
                     from ee.falcon_ai.mcp_tools import (
                         disambiguate_mcp_tool_names,
@@ -3055,19 +3115,20 @@ class AgentEvaluator:
                         load_mcp_tools,
                     )
 
-                    org = Organization.objects.get(id=self.organization_id)
-                    ws = None
-                    if self.workspace_id:
-                        ws = Workspace.objects.filter(
-                            id=self.workspace_id, organization=org
-                        ).first()
+                    org = tool_context.organization
+                    ws = tool_context.workspace
+                    caller = tool_context.user
                     mcp_tools = disambiguate_mcp_tool_names(
                         [
-                            *load_mcp_tools(organization=org, workspace=ws),
+                            *load_mcp_tools(
+                                organization=org,
+                                workspace=ws,
+                                user=caller,
+                            ),
                             *load_gateway_mcp_tools(
                                 organization=org,
                                 workspace=ws,
-                                user=getattr(tool_context, "user", None),
+                                user=caller,
                             ),
                         ]
                     )
@@ -3086,6 +3147,15 @@ class AgentEvaluator:
                             eval_tools.append(mcp_tool)
                 except Exception as e:
                     logger.warning("Failed to load MCP connector tools for eval: %s", e)
+            elif connector_ids:
+                logger.warning(
+                    "agent_eval_connector_tools_not_loaded",
+                    eval_id=getattr(self, "_current_eval_id", None),
+                    has_user_id=bool(self.user_id),
+                    has_user=tool_context.user is not None,
+                    has_organization=tool_context.organization is not None,
+                    has_workspace=tool_context.workspace is not None,
+                )
 
         logger.info(
             "agent_eval_tools_configured",
@@ -3390,22 +3460,13 @@ class AgentEvaluator:
             return agent_result
 
         # Run the async agent loop — handle both sync and async Django contexts
-        import concurrent.futures
-
-        def _run_in_thread():
-            """Run the agent in a fresh event loop via asyncio.run()."""
-            from django.db import close_old_connections
-
-            async def run_with_deadline():
-                # Cancelling the async task closes in-flight streams/backoff
-                # before returning. A Future timeout alone cannot stop a thread
-                # and used to discard successful (billable) recovery results.
-                return await asyncio.wait_for(
-                    run_async(), timeout=AGENT_RUN_TIMEOUT_SECONDS
-                )
-
-            close_old_connections()
-            return asyncio.run(run_with_deadline())
+        async def run_with_deadline() -> dict[str, Any]:
+            # Cancelling the async task closes in-flight streams/backoff
+            # before returning. A Future timeout alone cannot stop a thread
+            # and used to discard successful (billable) recovery results.
+            return await asyncio.wait_for(
+                run_async(), timeout=AGENT_RUN_TIMEOUT_SECONDS
+            )
 
         from ee.falcon_ai.llm_client import (
             RETRYABLE_MANAGED_CODES,
@@ -3418,8 +3479,7 @@ class AgentEvaluator:
         )
 
         try:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                result = pool.submit(_run_in_thread).result()
+            result = _run_async_bridge(run_with_deadline)
         except GradingError:
             raise
         except EmptyStreamError as exc:
@@ -3677,29 +3737,29 @@ class AgentEvaluator:
         from ai_tools.base import ToolContext
 
         if not self.organization_id:
-            return ToolContext(user=None, organization=None, workspace=None)
+            return ToolContext.unauthenticated()
 
         try:
             org = Organization.objects.get(id=self.organization_id)
         except (Organization.DoesNotExist, ValueError, TypeError):
-            return ToolContext(user=None, organization=None, workspace=None)
+            return ToolContext.unauthenticated()
 
         user = None
         if self.user_id:
             candidate = User.objects.filter(id=self.user_id, is_active=True).first()
             if candidate is None or not candidate.can_access_organization(org):
-                return ToolContext(user=None, organization=None, workspace=None)
+                return ToolContext.unauthenticated()
             user = candidate
 
         workspace = None
         if self.workspace_id:
             if user is None:
-                return ToolContext(user=None, organization=None, workspace=None)
+                return ToolContext.unauthenticated()
             workspace = Workspace.no_workspace_objects.filter(
                 id=self.workspace_id, organization=org, is_active=True
             ).first()
             if workspace is None or not user.can_access_workspace(workspace):
-                return ToolContext(user=None, organization=None, workspace=None)
+                return ToolContext.unauthenticated()
 
         return ToolContext(user=user, organization=org, workspace=workspace)
 
@@ -3887,6 +3947,50 @@ class AgentEvaluator:
             return last_json
 
         return None
+
+
+_T = TypeVar("_T")
+
+
+def _run_async_bridge(
+    coro_factory: Callable[[], Coroutine[Any, Any, _T]],
+) -> _T:
+    """Run an async callable from sync code on a dedicated bridge thread.
+
+    Always isolates execution via ``asgiref.sync.async_to_sync`` on a
+    non-daemon worker thread with a copied ``contextvars`` context and
+    ``close_old_connections()`` cleanup. Running on a dedicated thread ensures
+    callers invoked from an outer event loop, including ``sync_to_async(...,
+    thread_sensitive=False)`` worker threads, never schedule onto the outer
+    loop or share its cancellation and DB-connection lifecycle.
+    """
+    from asgiref.sync import async_to_sync
+    from django.db import close_old_connections
+
+    outcome: list[_T] = []
+    error: list[BaseException] = []
+    ctx = contextvars.copy_context()
+
+    def _worker() -> None:
+        close_old_connections()
+        try:
+            outcome.append(async_to_sync(coro_factory)())
+        except BaseException as exc:  # noqa: BLE001
+            error.append(exc)
+        finally:
+            close_old_connections()
+
+    thread = threading.Thread(
+        target=ctx.run,
+        args=(_worker,),
+        name="agent-eval-async-bridge",
+        daemon=False,
+    )
+    thread.start()
+    thread.join()
+    if error:
+        raise error[0]
+    return outcome[0]
 
 
 class _EvalConversation:

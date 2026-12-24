@@ -30,7 +30,10 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 
 from accounts.authentication import APIKeyAuthentication
-from simulate.authentication import InternalServiceAuthentication
+from simulate.authentication import (
+    ExecutionSubmitTokenAuthentication,
+    InternalServiceAuthentication,
+)
 from simulate.models import CallExecution, RunTest, SimulatorAgent, TestExecution
 from simulate.models.simulator_agent import run_test_simulator_agent_scope
 from simulate.serializers.alk_simulate_ingestion import (
@@ -163,7 +166,11 @@ class ALKSimulateIngestionViewSet(ViewSet):
     `simulate.services.alk_simulate_ingestion`, and format the response.
     """
 
-    authentication_classes = [InternalServiceAuthentication, APIKeyAuthentication]
+    authentication_classes = [
+        ExecutionSubmitTokenAuthentication,
+        InternalServiceAuthentication,
+        APIKeyAuthentication,
+    ]
     permission_classes = [IsAuthenticated]
 
     def __init__(self, **kwargs):
@@ -199,6 +206,15 @@ class ALKSimulateIngestionViewSet(ViewSet):
             raise Http404 from exc
         execution_organization = test_execution.run_test.organization
         if is_internal_service:
+            scoped_execution_id = getattr(
+                request.user, "scoped_test_execution_id", None
+            )
+            scoped_org_id = getattr(request.user, "scoped_organization_id", None)
+            if scoped_execution_id is not None and (
+                test_execution.id != scoped_execution_id
+                or execution_organization.id != scoped_org_id
+            ):
+                raise Http404
             return test_execution, execution_organization
 
         organization = self._resolve_organization(request)
@@ -230,6 +246,15 @@ class ALKSimulateIngestionViewSet(ViewSet):
         )
         execution_organization = call_execution.test_execution.run_test.organization
         if is_internal_service:
+            scoped_execution_id = getattr(
+                request.user, "scoped_test_execution_id", None
+            )
+            scoped_org_id = getattr(request.user, "scoped_organization_id", None)
+            if scoped_execution_id is not None and (
+                call_execution.test_execution_id != scoped_execution_id
+                or execution_organization.id != scoped_org_id
+            ):
+                raise Http404
             return call_execution, execution_organization
 
         organization = self._resolve_organization(request)

@@ -29,7 +29,7 @@ CardTime.propTypes = {
   text: PropTypes.node,
 };
 
-// The grid sorted by its column headers; the cards have none, so a 32px
+// The grid sorted by its column headers; the cards have none, so a
 // "Sort by" select stands in. `options` are { value, label }.
 export function CardSort({ value, onChange, options }) {
   return (
@@ -40,7 +40,6 @@ export function CardSort({ value, onChange, options }) {
       value={value}
       onChange={(event) => onChange(event.target.value)}
       SelectProps={{ MenuProps: { disableScrollLock: true } }}
-      sx={{ "& .MuiInputBase-root": { height: 32, borderRadius: "6px" } }}
     >
       {options.map((option) => (
         <MenuItem key={option.value} value={option.value}>

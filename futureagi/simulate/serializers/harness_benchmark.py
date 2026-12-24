@@ -249,9 +249,24 @@ class HarnessBenchmarkCatalogEntrySerializer(serializers.Serializer):
     test_only = serializers.BooleanField()
     rl_allowed = serializers.BooleanField()
     rl_message = serializers.CharField(allow_null=True)
-    access_status = serializers.ChoiceField(choices=("available", "needs_access"))
+    access_status = serializers.ChoiceField(
+        choices=("available", "needs_access", "coming_soon")
+    )
     access_label = serializers.CharField()
     access_note = serializers.CharField(allow_null=True)
+    license_spdx = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    license_label = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    commercial_use = serializers.BooleanField(required=False, allow_null=True)
+    backed_task_count = serializers.IntegerField(required=False, allow_null=True)
+    evaluation_only = serializers.BooleanField(required=False, allow_null=True)
+    module = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    attribution = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
     default_runtime_config = serializers.DictField()
     upstream_runtime_config = serializers.DictField()
     known_failure_task = serializers.CharField()

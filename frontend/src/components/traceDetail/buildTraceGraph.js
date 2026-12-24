@@ -35,13 +35,24 @@ function flattenTree(entries, depth = 0, parentSpanId = null) {
   return result;
 }
 
+function normalizeGraphNodeId(value) {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed || null;
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
+  return null;
+}
+
 /** Get graph.node.id from span attributes (supports multiple key formats) */
 function getGraphNodeId(span) {
   const attrs = span?.span_attributes || span?.eval_attributes || {};
   return (
-    attrs["graph.node.id"] ||
-    attrs["graph_node_id"] ||
-    attrs["graphNodeId"] ||
+    normalizeGraphNodeId(attrs["graph.node.id"]) ||
+    normalizeGraphNodeId(attrs["graph_node_id"]) ||
+    normalizeGraphNodeId(attrs["graphNodeId"]) ||
     null
   );
 }
@@ -50,9 +61,9 @@ function getGraphNodeId(span) {
 function getGraphNodeParentId(span) {
   const attrs = span?.span_attributes || span?.eval_attributes || {};
   return (
-    attrs["graph.node.parent_id"] ||
-    attrs["graph_node_parent_id"] ||
-    attrs["graphNodeParentId"] ||
+    normalizeGraphNodeId(attrs["graph.node.parent_id"]) ||
+    normalizeGraphNodeId(attrs["graph_node_parent_id"]) ||
+    normalizeGraphNodeId(attrs["graphNodeParentId"]) ||
     null
   );
 }
@@ -208,9 +219,13 @@ function buildExplicitGraph(flatSpans) {
     }),
   );
 
+  const validEdges = Object.values(edgeMap).filter(
+    (edge) => Boolean(nodeMap[edge.source]) && Boolean(nodeMap[edge.target]),
+  );
+
   return {
     nodes,
-    edges: finalizeRecordedEdges(Object.values(edgeMap)),
+    edges: finalizeRecordedEdges(validEdges),
     // graph.node.parent_id is topology, not chronological execution order.
     path_edges: [],
     nodeToSpanIds,

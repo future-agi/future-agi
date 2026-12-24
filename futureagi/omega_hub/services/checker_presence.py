@@ -10,10 +10,10 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from django.db.models import Max
+from django.db.models import Max, Q
 from django.utils import timezone
 
-from omega_hub.models import CheckerPresence, CheckJob
+from omega_hub.models import CheckerPresence, CheckJob, Submission
 
 # One write per checker at most this often, so the 5-second idle poll mostly only reads.
 WRITE_EVERY = timedelta(seconds=30)
@@ -42,11 +42,15 @@ def last_seen():
 
 
 def alive(*, now=None) -> bool:
-    """A checker is alive when any checker called within ALIVE_WITHIN, or a check job is
-    RUNNING under a lease that has not ended."""
+    """A checker is alive when any checker called within ALIVE_WITHIN, or one is at work on a
+    job whose lease has not ended. An upload that is withdrawn meanwhile ends its job, but the
+    checker hears of that only at its next heartbeat."""
     now = now or timezone.now()
     seen = last_seen()
     if seen is not None and seen >= now - ALIVE_WITHIN:
         return True
-    running = CheckJob.objects.filter(status=CheckJob.Status.RUNNING)
-    return running.filter(lease_expires_at__gte=now).exists()
+    at_work = Q(status=CheckJob.Status.RUNNING) | Q(
+        status=CheckJob.Status.ERRORED,
+        submission__status=Submission.Status.WITHDRAWN,
+    )
+    return CheckJob.objects.filter(at_work, lease_expires_at__gte=now).exists()

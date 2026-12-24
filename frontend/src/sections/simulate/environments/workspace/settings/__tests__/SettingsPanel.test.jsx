@@ -9,9 +9,14 @@ import { harnessEnvironmentKey } from "src/api/simulate-environments/environment
 // The rename mutation is stubbed so we can assert what it's called with without
 // hitting the network.
 const mutate = vi.fn();
+const updateEgressMutate = vi.fn();
 const updateProdMutate = vi.fn();
 vi.mock("src/api/simulate-environments/environments", () => ({
   useRenameEnvironment: () => ({ mutate, isPending: false }),
+  useUpdateEnvironmentEgressDomains: () => ({
+    mutate: updateEgressMutate,
+    isPending: false,
+  }),
 }));
 vi.mock("src/api/simulate-environments/evidenceSources", () => ({
   useUpdateWorkspaceProductionScenarios: () => ({
@@ -67,6 +72,7 @@ function renderPanel({
 
 beforeEach(() => {
   mutate.mockClear();
+  updateEgressMutate.mockClear();
   updateProdMutate.mockClear();
 });
 
@@ -163,7 +169,7 @@ describe("SettingsPanel — environment variables (§11, read-only)", () => {
 describe("SettingsPanel — rename (§8)", () => {
   it("seeds the field from the §6 name and keeps Save disabled until it changes", () => {
     renderPanel();
-    const input = screen.getByRole("textbox");
+    const input = screen.getByRole("textbox", { name: "Environment name" });
     expect(input).toHaveValue("Ride booking");
 
     const save = screen.getByRole("button", { name: /^Rename$/ });
@@ -175,7 +181,7 @@ describe("SettingsPanel — rename (§8)", () => {
 
   it("rejects a blank name without calling the mutation", () => {
     renderPanel();
-    const input = screen.getByRole("textbox");
+    const input = screen.getByRole("textbox", { name: "Environment name" });
     fireEvent.change(input, { target: { value: "   " } });
     fireEvent.click(screen.getByRole("button", { name: /^Rename$/ }));
     expect(mutate).not.toHaveBeenCalled();
@@ -183,12 +189,65 @@ describe("SettingsPanel — rename (§8)", () => {
 
   it("calls the rename mutation with a trimmed name on a valid save", () => {
     renderPanel();
-    fireEvent.change(screen.getByRole("textbox"), {
-      target: { value: "  New name  " },
-    });
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Environment name" }),
+      {
+        target: { value: "  New name  " },
+      },
+    );
     fireEvent.click(screen.getByRole("button", { name: /^Rename$/ }));
     expect(mutate).toHaveBeenCalledTimes(1);
     expect(mutate.mock.calls[0][0]).toEqual({ id: "env-1", name: "New name" });
+  });
+});
+
+describe("SettingsPanel — additional egress domains", () => {
+  it("seeds existing domains and saves normalized hostnames via PATCH mutation", () => {
+    renderPanel({
+      detail: {
+        ...DETAIL,
+        settings: {
+          ...DETAIL.settings,
+          security: { allowed_egress_domains: ["api.acme.com"] },
+        },
+      },
+    });
+
+    const input = screen.getByRole("textbox", {
+      name: "Additional egress domains",
+    });
+    expect(input).toHaveValue("api.acme.com");
+
+    const saveBtn = screen.getByRole("button", { name: /^Save domains$/ });
+    expect(saveBtn).toBeDisabled();
+
+    fireEvent.change(input, {
+      target: { value: "API.Acme.com, turn.acme.com." },
+    });
+    expect(saveBtn).toBeEnabled();
+    fireEvent.click(saveBtn);
+
+    expect(updateEgressMutate).toHaveBeenCalledTimes(1);
+    expect(updateEgressMutate.mock.calls[0][0]).toEqual({
+      id: "env-1",
+      allowedEgressDomains: ["api.acme.com", "turn.acme.com"],
+    });
+  });
+
+  it("rejects malformed hostnames inline without calling the mutation", () => {
+    renderPanel();
+    const input = screen.getByRole("textbox", {
+      name: "Additional egress domains",
+    });
+    fireEvent.change(input, {
+      target: { value: "https://api.acme.com" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Save domains$/ }));
+
+    expect(updateEgressMutate).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(/Enter public hostnames only/),
+    ).toBeInTheDocument();
   });
 });
 
@@ -239,9 +298,16 @@ describe("SettingsPanel — as a Viewer", () => {
     });
     renderPanel();
 
-    const input = screen.getByRole("textbox");
+    const input = screen.getByRole("textbox", { name: "Environment name" });
     expect(input).toHaveAttribute("readonly");
     expect(screen.getByRole("button", { name: /^Rename$/ })).toBeDisabled();
+    const egressInput = screen.getByRole("textbox", {
+      name: "Additional egress domains",
+    });
+    expect(egressInput).toHaveAttribute("readonly");
+    expect(
+      screen.getByRole("button", { name: /^Save domains$/ }),
+    ).toBeDisabled();
     vi.mocked(useSimulationAccess).mockReturnValue({
       canEdit: true,
       canRun: true,

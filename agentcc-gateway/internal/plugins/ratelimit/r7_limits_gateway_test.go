@@ -47,7 +47,7 @@ var r7OtherAnswers = map[string]string{
 	"/responses":             `{"id":"resp_r7","object":"response","created_at":1,"model":"` + r7Model + `","status":"completed","output":[{"type":"message","id":"msg_r7","status":"completed","role":"assistant","content":[{"type":"output_text","text":"hello","annotations":[]}]}],"usage":{"input_tokens":1000,"output_tokens":1000,"total_tokens":2000}}`,
 	"/messages/count_tokens": `{"input_tokens":5}`,
 	"/v1/completions":        `{"id":"cmpl_r7","object":"text_completion","created":1,"model":"` + r7Model + `","choices":[{"index":0,"text":"hello","finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":1000,"total_tokens":2000}}`,
-	"/embeddings":            `{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.1,0.2,0.3]}],"model":"` + r7Model + `","usage":{"prompt_tokens":5,"total_tokens":5}}`,
+	"/embeddings":            `{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.1,0.2,0.3]}],"model":"` + r7Model + `","usage":{"prompt_tokens":2000,"total_tokens":2000}}`,
 	"/images/generations":    `{"created":1,"data":[{"b64_json":"aGVsbG8="}]}`,
 	"/ocr":                   `{"pages":[{"index":0,"markdown":"hello"}],"model":"` + r7Model + `","usage_info":{"pages_processed":1}}`,
 	"/assistants":            `{"id":"asst_r7","object":"assistant","created_at":1,"model":"` + r7Model + `","tools":[]}`,
@@ -244,11 +244,12 @@ func TestR7OrgWideRPMThroughGateway(t *testing.T) {
 	r7Want(t, "org-b", g.chat(g.keys[2], "", nil), http.StatusOK, "")
 }
 
-// global_tpm=1000 against calls of 2000 tokens: the first call is admitted
-// (nothing counted yet), the next is refused, from any key of the org.
+// global_tpm=1000 against calls of 2000 actual tokens (max_tokens=500 fits
+// under the pre-request strict check, then settles to 2000): the first call is
+// admitted, the next is refused, from any key of the org.
 func TestR7OrgTPMThroughGateway(t *testing.T) {
 	g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, GlobalTPM: 1000}, 2)
-	w := g.chat(g.keys[0], "", nil)
+	w := g.chat(g.keys[0], `,"max_tokens":500`, nil)
 	r7Want(t, "org-a key1", w, http.StatusOK, "")
 	if w.Header().Get("x-ratelimit-limit-tokens") != "1000" {
 		t.Errorf("x-ratelimit-limit-tokens = %q, want 1000", w.Header().Get("x-ratelimit-limit-tokens"))
@@ -256,19 +257,19 @@ func TestR7OrgTPMThroughGateway(t *testing.T) {
 	if w.Header().Get("x-ratelimit-remaining-tokens") != "0" {
 		t.Errorf("x-ratelimit-remaining-tokens after 2000 tokens = %q, want 0", w.Header().Get("x-ratelimit-remaining-tokens"))
 	}
-	r7Want(t, "org-a key2", g.chat(g.keys[1], "", nil), http.StatusTooManyRequests, "global_tpm")
-	r7Want(t, "org-b", g.chat(g.keys[2], "", nil), http.StatusOK, "")
+	r7Want(t, "org-a key2", g.chat(g.keys[1], `,"max_tokens":500`, nil), http.StatusTooManyRequests, "global_tpm")
+	r7Want(t, "org-b", g.chat(g.keys[2], `,"max_tokens":500`, nil), http.StatusOK, "")
 }
 
 // A stream settles on the usage in its last chunk.
 func TestR7OrgTPMThroughGatewayStream(t *testing.T) {
 	g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, GlobalTPM: 1000}, 2)
-	w := g.chat(g.keys[0], `,"stream":true`, nil)
+	w := g.chat(g.keys[0], `,"stream":true,"max_tokens":500`, nil)
 	r7Want(t, "org-a key1 stream", w, http.StatusOK, "")
 	if !strings.Contains(w.Body.String(), "[DONE]") {
 		t.Fatalf("stream body: %q", w.Body.String())
 	}
-	r7Want(t, "org-a key2 after the stream", g.chat(g.keys[1], "", nil), http.StatusTooManyRequests, "global_tpm")
+	r7Want(t, "org-a key2 after the stream", g.chat(g.keys[1], `,"max_tokens":500`, nil), http.StatusTooManyRequests, "global_tpm")
 }
 
 // per_user_rpm=1: the user is x-agentcc-user-id, else the body's user; a

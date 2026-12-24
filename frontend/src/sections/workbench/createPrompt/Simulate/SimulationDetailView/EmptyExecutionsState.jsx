@@ -75,8 +75,8 @@ const EmptyExecutionsState = () => {
       >
         <Iconify
           icon="solar:play-circle-linear"
-          width={32}
-          height={32}
+          width={29}
+          height={29}
           color={theme.palette.info.main}
         />
       </Box>

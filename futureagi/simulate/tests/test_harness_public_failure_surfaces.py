@@ -72,6 +72,15 @@ def _assert_present_for_staff(payload):
         assert token in dumped, f"Staff payload missing {token!r}: {dumped}"
 
 
+def _assert_staff_debug_without_secret(payload):
+    """Staff receives internal debugging context while secrets stay redacted at read time."""
+    dumped = json.dumps(payload, default=str)
+    for token in (POISON_PATH, POISON_MODULE, POISON_TRACEBACK):
+        assert token in dumped, f"Staff payload missing {token!r}: {dumped}"
+    assert POISON_SECRET not in dumped, f"Staff payload leaked secret: {dumped}"
+    assert "[REDACTED]" in dumped, f"Staff payload missing redaction marker: {dumped}"
+
+
 def _make_failed_job_and_attempt(
     organization, workspace, *, run_test=None, execution=None
 ):
@@ -153,7 +162,7 @@ def test_l1_status_failure_isolated_for_customer_and_visible_for_staff(
 
     assert staff["status"]["failure"] is not None
     assert staff["status"]["public_failure"] is not None
-    _assert_present_for_staff(staff["status"]["failure"])
+    _assert_staff_debug_without_secret(staff["status"]["failure"])
 
 
 # L2: runtime.sandbox_id and diagnostics.{object_key,error,sha256} omitted for customers.
@@ -179,7 +188,7 @@ def test_l2_runtime_diagnostics_and_sandbox_id_omitted_for_customer(
         == "diagnostics/org/job/attempt.json"
     )
     assert staff["runtime"]["diagnostics"]["sha256"] == "a" * 64
-    _assert_present_for_staff(staff["runtime"]["diagnostics"]["error"])
+    _assert_staff_debug_without_secret(staff["runtime"]["diagnostics"]["error"])
 
 
 # L3: events[].payload allowlisted; terminal failure replaced; log events sanitized.
@@ -257,7 +266,7 @@ def test_l3_events_allowlisted_terminal_replaced_and_logs_sanitized(
 
     staff_types = [e["type"] for e in staff["events"]]
     assert "world_unhealthy" in staff_types
-    _assert_present_for_staff(staff["events"])
+    _assert_staff_debug_without_secret(staff["events"])
 
 
 # L4: receipts[] failure.message replaced by C4 sentence + strict allowlist on failure keys.
@@ -321,7 +330,7 @@ def test_l4_receipts_failure_message_replaced_with_c4_sentence(
         "This scenario can't be graded. Fix the scenario's sub-goals."
     )
     _assert_clean_for_customer(customer["receipts"])
-    _assert_present_for_staff(staff["receipts"])
+    _assert_staff_debug_without_secret(staff["receipts"])
 
 
 # L5: Conversation builder payloads (tool_result, authoring_activity, turn_interrupted).
@@ -365,8 +374,8 @@ def test_l5_conversation_builder_payloads_sanitized_for_customer(
 
     _assert_clean_for_customer(customer["events"])
     _assert_clean_for_customer(customer["messages"])
-    _assert_present_for_staff(staff["events"])
-    _assert_present_for_staff(staff["messages"])
+    _assert_staff_debug_without_secret(staff["events"])
+    _assert_staff_debug_without_secret(staff["messages"])
 
 
 # L6 + D2: Log endpoints drop harness entrypoint & platform-owned logs, replace job failure entry.

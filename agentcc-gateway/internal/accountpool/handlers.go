@@ -184,7 +184,7 @@ func (h *HTTPHandler) StartOAuth(w http.ResponseWriter, r *http.Request) {
 		writeDecodeError(w, err)
 		return
 	}
-	resp, err := h.mgr.StartOAuthAuthorization(caller, req)
+	resp, err := h.mgr.StartOAuthAuthorizationWithContext(r.Context(), caller, req)
 	if err != nil {
 		writeMappedError(w, err)
 		return
@@ -305,6 +305,20 @@ func (h *HTTPHandler) ExchangeOAuth(w http.ResponseWriter, r *http.Request) {
 	}
 	pending, mat, err := h.mgr.OAuth().ExchangeCallback(r.Context(), caller, req)
 	if err != nil {
+		var pendingErr *DevicePollPendingError
+		if errors.As(err, &pendingErr) {
+			statusName := "authorization_pending"
+			if errors.Is(err, ErrOAuthSlowDown) {
+				statusName = "slow_down"
+			}
+			writePoolJSON(w, http.StatusAccepted, map[string]any{
+				"status":   statusName,
+				"pending":  true,
+				"state":    pendingErr.State,
+				"interval": pendingErr.Interval,
+			})
+			return
+		}
 		writeMappedError(w, err)
 		return
 	}
@@ -476,6 +490,10 @@ func writeMappedError(w http.ResponseWriter, err error) {
 		writePoolError(w, http.StatusBadRequest, "oauth_client_not_configured", err.Error())
 	case errors.Is(err, ErrDurableStoreRequired):
 		writePoolError(w, http.StatusServiceUnavailable, "durable_store_required", err.Error())
+	case errors.Is(err, ErrOAuthExpiredToken):
+		writePoolError(w, http.StatusBadRequest, "oauth_expired_token", err.Error())
+	case errors.Is(err, ErrOAuthAccessDenied):
+		writePoolError(w, http.StatusBadRequest, "oauth_access_denied", err.Error())
 	case errors.Is(err, ErrInvalidInput), errors.Is(err, ErrUnsupportedProvider), errors.Is(err, ErrInvalidOAuthState):
 		writePoolError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, ErrOAuthExchangeFailed):

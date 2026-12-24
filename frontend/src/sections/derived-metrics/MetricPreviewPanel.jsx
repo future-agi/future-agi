@@ -182,7 +182,7 @@ export default function MetricPreviewPanel({
           >
             <Iconify
               icon="solar:graph-up-linear"
-              width={16}
+              width={14}
               sx={{ flexShrink: 0 }}
             />
             <Typography variant="body2" color="text.secondary">
@@ -363,7 +363,7 @@ export default function MetricPreviewPanel({
       <Stack direction="row" gap={0.75} alignItems="flex-start">
         <Iconify
           icon="solar:info-circle-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.disabled", mt: "1px", flexShrink: 0 }}
         />
         <Typography variant="caption" color="text.secondary">

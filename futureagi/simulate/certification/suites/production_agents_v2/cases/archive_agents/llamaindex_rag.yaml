@@ -1,0 +1,20 @@
+case_key: llamaindex_rag
+name: LlamaIndex RAG archive agent
+tiers:
+- full
+source:
+  kind: archive
+  fixture: llamaindex-rag-agentcc
+  source_fingerprint: ec381243752152b9e14da4fda0f4057e1dd7d1529bac6cf7ab5ffd84406d02ec
+  origin:
+    repository: future-agi/certification-agents
+    commit_sha: b1644fa9c1190b7f4f61c7871de3ad556f5ea69f
+    path: archive_agents/llamaindex-rag-agentcc
+agent:
+  connector: auto
+  credentials:
+  - openai-agentcc
+  env_preset: agentcc-openai
+authorization: futureagi
+expect:
+  outcome: completed

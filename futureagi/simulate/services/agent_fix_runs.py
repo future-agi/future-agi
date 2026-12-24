@@ -21,6 +21,7 @@ from simulate.models import (
     AgentFixRun,
     HarnessAgentVersionRuntime,
     HarnessSuiteMember,
+    HarnessSuiteVersion,
     HostedHarnessJob,
     HostedHarnessScenario,
     Scenarios,
@@ -594,6 +595,12 @@ def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:
     # without them. Its last error stays with it.
     lost_models = recent_lost_models(original.engine_notes)
     with transaction.atomic():
+        # Serialize retry ownership transfer with late variation-row cleanup on the
+        # same private suite by locking the suite version before the fix run.
+        if original.suite_version_id is not None:
+            HarnessSuiteVersion.no_workspace_objects.select_for_update().filter(
+                id=original.suite_version_id
+            ).first()
         # Another Retry may have made its retry since this one read the fix. Both lock the
         # original, from either page, so they go one at a time, and only while the retry
         # is free.
@@ -1266,6 +1273,11 @@ def close_fix_run(
                     "updated_at",
                 ]
             )
+            from simulate.selectors.live_epoch import (
+                invalidate_live_snapshots_for_fix_run,
+            )
+
+            invalidate_live_snapshots_for_fix_run(locked.id)
             logger.info("agent_fix_run_closed", fix_run=str(locked.id), state=state)
             schedule_epoch_update(locked, event="state_changed")
             schedule_org_queue_changed(locked.organization_id)
@@ -1387,12 +1399,19 @@ def drop_variation_rows(fix_run: AgentFixRun) -> bool:
     variations = written_variations(fix_run.suite_version)
     if not variations:
         return True
-    if AgentFixRun.no_workspace_objects.filter(
-        suite_version_id=fix_run.suite_version_id, created_at__gt=fix_run.created_at
-    ).exists():
-        return True
     try:
         with transaction.atomic():
+            # Lock the private suite version before checking ownership so a
+            # concurrent retry cannot take over between the check and delete.
+            if fix_run.suite_version_id is not None:
+                HarnessSuiteVersion.no_workspace_objects.select_for_update().filter(
+                    id=fix_run.suite_version_id
+                ).first()
+            if AgentFixRun.no_workspace_objects.filter(
+                suite_version_id=fix_run.suite_version_id,
+                created_at__gt=fix_run.created_at,
+            ).exists():
+                return True
             bound = list(
                 HostedHarnessScenario._base_manager.filter(
                     job_id=fix_run.environment_id,
@@ -1597,6 +1616,21 @@ def _candidate_archive_id(candidate: AgentFixCandidate) -> str | None:
     return str(raw) if raw else None
 
 
+def _winner_is_proven_and_graded(candidate: AgentFixCandidate) -> bool:
+    """Whether a WINNER candidate passes require_shippable's active-run,
+    outside-attempt ready, and platform-eval grading checks."""
+    if candidate.outcome != AgentFixCandidate.Outcome.WINNER:
+        return False
+    if candidate.fix_run.state in AgentFixRun.ACTIVE_STATES:
+        return False
+    if (
+        is_outside_attempt(candidate.fix_run)
+        and candidate.fix_run.state != AgentFixRun.State.READY
+    ):
+        return False
+    return eval_review(candidate.fix_run).grading != EvalGrading.PENDING
+
+
 def refuse_outside_the_epoch(
     *,
     organization_id: Any,
@@ -1673,17 +1707,18 @@ def refuse_outside_the_epoch(
     )
     if not candidates:
         return
-    # A winner only exempts the same environment's tree, never another agent's.
+    # A winner only exempts the same environment's tree once its Epoch has
+    # finished proving it and platform eval grading is no longer pending.
     winner_envs = {
         one.fix_run.environment_id
         for one in candidates
-        if one.outcome == AgentFixCandidate.Outcome.WINNER
+        if _winner_is_proven_and_graded(one)
     }
     archive_id_str = str(archive_artifact_id) if archive_artifact_id else None
     blocking: list[AgentFixCandidate] = []
     for one in candidates:
         if (
-            one.outcome == AgentFixCandidate.Outcome.WINNER
+            _winner_is_proven_and_graded(one)
             or one.fix_run.environment_id in winner_envs
         ):
             continue
@@ -1737,6 +1772,19 @@ def _not_outside_the_epoch(
         message = (
             f"{named}, which ended before checking it, so it can't be made the default."
         )
+    elif candidate.outcome == AgentFixCandidate.Outcome.WINNER:
+        if eval_review(candidate.fix_run).grading == EvalGrading.PENDING:
+            code = "fix_grading_pending"
+            message = (
+                f"{named}. Platform evals are still scoring this candidate."
+                " You can make it the default once they finish."
+            )
+        else:
+            code = "fix_candidate_not_proven"
+            message = (
+                f"{named}, which did not finish proven, so it can't be made"
+                " the default."
+            )
     elif candidate.outcome != AgentFixCandidate.Outcome.REJECTED:
         code = "fix_candidate_not_picked"
         passed = f"{named}, whose checks passed, but Epoch {number} picked another"

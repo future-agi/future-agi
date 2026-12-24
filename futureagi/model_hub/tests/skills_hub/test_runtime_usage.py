@@ -102,6 +102,24 @@ def test_eval_coverage_reads_configured_live_results(settings, table, guard):
     assert params["config_ids"] == [config] and params["trace_ids"] == [trace]
 
 
+@pytest.mark.parametrize("table", ["tracer_eval_logger", "tracer_eval_logger_v2"])
+def test_eval_read_compares_typed_keys_and_drops_ids_no_eval_can_have(settings, table):
+    settings.CH25_EVAL_LOGGER_TABLE = table
+    project, trace, config = (str(uuid4()) for _ in range(3))
+    # Trace ids are free text on a span. One that is not a UUID's own text can
+    # match no eval row, and would fail the typed read for the whole cohort.
+    others = ["trace-1", "a" * 32, f"{{{trace}}}", trace + "\n"]
+    sql, params = builder(project).build_usage_evals(
+        config_ids=[config], members=[(project, value) for value in [trace, *others]]
+    )
+    assert params["trace_ids"] == [trace]
+    where = sql.split("WHERE", 1)[1]
+    assert "raw_eval_logger.custom_eval_config_id IN (" in where
+    assert "raw_eval_logger.trace_id IN (" in where
+    # A key column inside a function is hidden from the primary index.
+    assert "toString(" not in where
+
+
 def test_agent_filter_rejects_foreign_project_and_binds_names():
     project = str(uuid4())
     query = builder(project)

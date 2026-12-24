@@ -76,12 +76,24 @@ def test_soft_delete_schedules_attachment_sweep_on_commit_per_project(monkeypatc
         "tracer.services.clickhouse.v2.span_writer.retire_trace_spans_on_commit",
         lambda *_a, **_kw: None,
     )
+    session_retired = []
+
+    def retire_sessions(project_id, session_ids):
+        session_retired.append((project_id, list(session_ids)))
+
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.span_writer.retire_session_spans_on_commit",
+        retire_sessions,
+    )
 
     ts._soft_delete_trace_session_tree(sessions)
 
     # Sweep must not run before the transaction commits.
     assert swept == []
     assert len(callbacks) == 2
+    # The PG session path keeps only the flag-gated per-trace tombstones; the
+    # session tombstone task belongs to the CH-only session delete.
+    assert session_retired == []
 
     for cb in callbacks:
         cb()

@@ -163,7 +163,7 @@ function ScrubStrip({ clock, lanes, marks, onExpand, phone }) {
         variant={phone ? "outlined" : "text"}
         color="inherit"
         onClick={onExpand}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
         sx={[SCRUB_BUTTON, phone && PHONE_TARGET]}
         data-wave-expand=""
       >
@@ -214,7 +214,7 @@ function PlayAll({ clock, disabled, onToggle, phone, secondary }) {
   const icon = (
     <Iconify
       icon={playing ? "solar:pause-linear" : "solar:play-linear"}
-      width={16}
+      width={14}
     />
   );
   const label = playing ? "Pause" : "Play all";
@@ -587,7 +587,7 @@ export default function CallLens({
       focusOn(steps.find((s) => s.n === diff.turn));
       if (!clock.isPlaying()) toggle();
     },
-    startIcon: <Iconify icon="solar:play-linear" width={14} />,
+    startIcon: <Iconify icon="solar:play-linear" width={13} />,
     sx: [
       PLAY_DIFFERENCE,
       phoneCall && {
@@ -655,7 +655,7 @@ export default function CallLens({
       >
         <Iconify
           icon="solar:target-linear"
-          width={16}
+          width={14}
           sx={{ color: diff ? "warning.dark" : "text.disabled", flexShrink: 0 }}
         />
         {isLoading ? (
@@ -733,7 +733,7 @@ export default function CallLens({
               sx={{
                 px: 0.75,
                 height: phoneCall ? "auto" : 20,
-                lineHeight: "20px",
+                lineHeight: "18px",
                 borderRadius: 0.5,
                 typography: "s3",
                 color: "status.error.dark",
@@ -810,7 +810,7 @@ export default function CallLens({
           variant="outlined"
           disabled={!anyAudio}
           onClick={(e) => setSoloAnchor(e.currentTarget)}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
           sx={{ typography: "s3", borderColor: "divider" }}
           data-solo={solo ?? "all"}
         >
@@ -832,7 +832,7 @@ export default function CallLens({
               disabled={!anyAudio || !focusStep}
               onChange={() => setLoopOn((v) => !v)}
             >
-              <Iconify icon="solar:repeat-linear" width={14} sx={{ mr: 0.5 }} />
+              <Iconify icon="solar:repeat-linear" width={13} sx={{ mr: 0.5 }} />
               Loop this turn
             </ToggleButton>
           </span>
@@ -843,7 +843,7 @@ export default function CallLens({
           onClick={(e) => setMoreAnchor(e.currentTarget)}
           sx={{ ml: "auto" }}
         >
-          <Iconify icon="solar:menu-dots-linear" width={18} />
+          <Iconify icon="solar:menu-dots-linear" width={16} />
         </IconButton>
         <Menu
           anchorEl={soloAnchor}
@@ -905,7 +905,7 @@ export default function CallLens({
                     ? "solar:check-circle-bold"
                     : "solar:circle-linear"
                 }
-                width={18}
+                width={16}
               />
             </ListItemIcon>
             <ListItemText
@@ -930,7 +930,7 @@ export default function CallLens({
                     ? "solar:check-circle-bold"
                     : "solar:circle-linear"
                 }
-                width={18}
+                width={16}
               />
             </ListItemIcon>
             <ListItemText
@@ -961,7 +961,7 @@ export default function CallLens({
                     ? "solar:check-circle-bold"
                     : "solar:circle-linear"
                 }
-                width={18}
+                width={16}
               />
             </ListItemIcon>
             <ListItemText
@@ -1158,7 +1158,7 @@ export default function CallLens({
                     ? "solar:alt-arrow-up-linear"
                     : "solar:alt-arrow-down-linear"
                 }
-                width={14}
+                width={13}
               />
             }
             sx={{ typography: "s3", flexShrink: 0 }}

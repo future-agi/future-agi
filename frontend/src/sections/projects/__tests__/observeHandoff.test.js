@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { KEEP_HANDOFFS, readHandoff, stashHandoff } from "../observeHandoff";
+import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
+import {
+  HUB_TARGET,
+  KEEP_HANDOFFS,
+  askLink,
+  insightsReportLink,
+  readHandoff,
+  stashHandoff,
+} from "../observeHandoff";
 
 // A session storage holding at most `capacity` characters.
 function boundedStorage(capacity = Infinity) {
@@ -52,5 +60,88 @@ describe("hand-offs in session storage", () => {
     let last;
     for (let i = 0; i < 6; i += 1) last = stashHandoff({ i, ids });
     expect(readHandoff(last)).toEqual({ i: 5, ids });
+  });
+});
+
+// With the Insights hub on it is the only home of Ask and Reports, so a
+// hand-off with no target opens the hub; with it off, Observe's pages.
+describe("where a hand-off opens", () => {
+  const parse = (link) => new URL(link, "http://app.test");
+  const seedOf = (link) => readHandoff(parse(link).searchParams.get("seed"));
+  const view = "/dashboard/observe/p1/llm-tracing?tab=traces&from=7D";
+
+  beforeEach(() => {
+    vi.stubGlobal("sessionStorage", boundedStorage());
+    window.history.replaceState(null, "", view);
+  });
+  afterEach(() => {
+    setInsightsHubOverride(null);
+    window.history.replaceState(null, "", "/");
+    vi.unstubAllGlobals();
+  });
+
+  it("opens Observe's Ask and Insights while the hub is off", () => {
+    setInsightsHubOverride(false);
+    const ask = parse(askLink("p1", { unit: "sessions" }));
+    expect(ask.pathname).toBe("/dashboard/observe/p1/ask");
+    expect(ask.searchParams.get("tab")).toBe("sessions");
+    expect(seedOf(askLink("p1", { unit: "sessions" })).back).toBeUndefined();
+    const report = parse(insightsReportLink("p1", { unit: "traces" }));
+    expect(report.pathname).toBe("/dashboard/observe/p1/insights");
+    expect(seedOf(report.href).back).toBeUndefined();
+  });
+
+  it("opens the hub's Ask and Reports while the hub is on", () => {
+    setInsightsHubOverride(true);
+    const ask = parse(askLink("p1", { unit: "sessions" }));
+    expect(ask.pathname).toBe("/dashboard/insights/p1/ask");
+    expect(ask.searchParams.get("unit")).toBe("sessions");
+    expect(ask.searchParams.get("new")).toBe("1");
+    // Only Observe's tab bar reads `tab`.
+    expect(ask.searchParams.has("tab")).toBe(false);
+    const report = parse(insightsReportLink("p1", { unit: "traces" }));
+    expect(report.pathname).toBe("/dashboard/insights/p1/reports");
+    expect(report.searchParams.get("new")).toBe("1");
+  });
+
+  it("opens the hub when asked to, whatever the flag", () => {
+    setInsightsHubOverride(false);
+    expect(
+      parse(askLink("p1", { unit: "traces" }, { target: HUB_TARGET })).pathname,
+    ).toBe("/dashboard/insights/p1/ask");
+    expect(
+      parse(insightsReportLink("p1", {}, { target: HUB_TARGET })).pathname,
+    ).toBe("/dashboard/insights/p1/reports");
+  });
+
+  it("carries the way back to the Observe view it left", () => {
+    setInsightsHubOverride(true);
+    expect(seedOf(askLink("p1", { unit: "sessions" })).back).toEqual({
+      label: "Back to Sessions",
+      href: view,
+      from: "From Sessions",
+    });
+    expect(seedOf(insightsReportLink("p1", { unit: "users" })).back).toEqual({
+      label: "Back to Users",
+      href: view,
+      from: "From Users",
+    });
+    expect(seedOf(insightsReportLink("p1", {})).back.label).toBe(
+      "Back to Traces",
+    );
+  });
+
+  it("keeps a way back the seed already names", () => {
+    setInsightsHubOverride(true);
+    const back = { label: "Back to topic", href: "/dashboard/x", from: "T" };
+    expect(seedOf(askLink("p1", { unit: "traces", back })).back).toEqual(back);
+  });
+
+  it("adds no way back when it does not start in an Observe view", () => {
+    setInsightsHubOverride(true);
+    window.history.replaceState(null, "", "/dashboard/insights/p1/ask?run=r1");
+    expect(seedOf(insightsReportLink("p1", { unit: "traces" })).back).toBe(
+      undefined,
+    );
   });
 });

@@ -15,17 +15,21 @@ import { EMBED_STATUS, EmbeddedSurface } from "src/sections/omega/embed";
 import { useConsolePaletteBridge } from "src/sections/common/CommandPalette/consoleBridge";
 import {
   badgeText,
+  keepConsoleInbox,
   readConsoleInbox,
   reportConsoleInbox,
   useConsoleInbox,
 } from "src/sections/omega/shell/console-inbox";
 import { maybeNotifyInbox } from "src/sections/omega/shell/console-notify";
 
+import { explainConsoleNoHello } from "./console-answer";
 import { useConsoleChrome } from "./console-chrome-link";
 import {
   CONSOLE_BASE_PATH,
+  CONSOLE_KEY_CHECK_TIMEOUT_MS,
   CONSOLE_NO_KEY_TIMEOUT_MS,
   CONSOLE_ROUTE_MODE,
+  CONSOLE_SLOW_AFTER_MS,
   consoleFrameAttributes,
   consoleOrigin,
 } from "./console-config";
@@ -131,6 +135,8 @@ export default function ConsoleFrame({
     setFrameShown(connected);
   }, [connected, setFrameShown]);
   useEffect(() => () => setFrameShown(false), [setFrameShown]);
+  // The count in the tab's title holds for as long as the Console is open.
+  useEffect(() => (connected ? keepConsoleInbox() : undefined), [connected]);
 
   // The exchange refused a viewer or a member without a workspace seat:
   // swap out the frame so the iframe never sits on a generic "Future AGI is unavailable" error.
@@ -151,6 +157,9 @@ export default function ConsoleFrame({
     [mintAssertion],
   );
 
+  // Written at once (defer={false} below): Helmet's default waits for the next
+  // animation frame, and a browser draws none in a tab that is behind another
+  // one, which is where this count is read.
   const title =
     inbox > 0 ? `(${badgeText(inbox)}) ${CONSOLE_LABEL}` : CONSOLE_LABEL;
 
@@ -161,7 +170,7 @@ export default function ConsoleFrame({
         data-state="no-workspace"
         sx={{ flex: "1 1 auto", display: "flex", minHeight: 0 }}
       >
-        <Helmet>
+        <Helmet defer={false}>
           <title>{title}</title>
         </Helmet>
         <ConsoleViewerPanel
@@ -191,7 +200,7 @@ export default function ConsoleFrame({
         minHeight: 0,
       }}
     >
-      <Helmet>
+      <Helmet defer={false}>
         <title>{title}</title>
       </Helmet>
       <EmbeddedSurface
@@ -208,6 +217,13 @@ export default function ConsoleFrame({
         // "open it directly" link (an empty string turns it off).
         openHref=""
         noKeyTimeoutMs={CONSOLE_NO_KEY_TIMEOUT_MS}
+        // A slow line or a busy server is a wait, not a broken installation:
+        // the panel says so and keeps going. A frame left with an error page
+        // is loaded once more, and so is one that found no Console, when the
+        // Console is back.
+        keyCheckTimeoutMs={CONSOLE_KEY_CHECK_TIMEOUT_MS}
+        explainNoHello={explainConsoleNoHello}
+        slowAfterMs={CONSOLE_SLOW_AFTER_MS}
         // Handing the key over proves nothing: the Console may turn it down
         // or never answer. It is connected only once its gate says "ready";
         // until then the panel stays pending, then shows why it is not.

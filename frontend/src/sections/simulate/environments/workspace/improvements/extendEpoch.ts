@@ -1,9 +1,8 @@
 import type { AgentFixRunDetailApi } from "src/generated/api-contracts/api.schemas";
 
-export const MAX_LINEAGE_CREDITS = 50000;
-export const BUDGET_PRESETS = [
-  500, 1000, 1500, 2500, 5000, 10000, 25000, 50000,
-];
+// Whole credits ($1 each), up to the API's budget_credits maximum.
+export const MAX_LINEAGE_CREDITS = 500;
+export const BUDGET_PRESETS = [5, 10, 15, 25, 50, 100, 250, 500];
 export const EXTRA_MINUTE_PRESETS = [15, 30, 60, 120, 240, 480, 1440];
 export const DEFAULT_EXTRA_MINUTES = 60;
 

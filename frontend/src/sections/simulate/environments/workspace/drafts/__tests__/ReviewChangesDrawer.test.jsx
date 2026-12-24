@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen } from "src/utils/test-utils";
+import { fireEvent, render, screen, within } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 
 const { enqueueSnackbar } = vi.hoisted(() => ({ enqueueSnackbar: vi.fn() }));
@@ -39,6 +39,9 @@ vi.mock("../../../buildEnvironment/console/builderChatFocusBus", () => ({
 }));
 
 const { default: ReviewChangesDrawer } = await import("../ReviewChangesDrawer");
+const { useEnvironmentVersions } = await import(
+  "src/api/simulate-environments/versions"
+);
 
 const change = (overrides) => ({
   id: "tool:refund",
@@ -860,5 +863,54 @@ describe("ReviewChangesDrawer", () => {
       },
     });
     await vi.waitFor(() => expect(decideReset).toHaveBeenCalled());
+  });
+
+  it("says in the footer what Save makes and that past runs keep their version", () => {
+    vi.mocked(useEnvironmentVersions).mockReturnValue({
+      data: {
+        defaults: { environment: { label: "v3" }, suite: { label: "v2" } },
+      },
+    });
+    setFlow([
+      change({ id: "rule:a", kind: "rule", key: "a", revalidate: ["s1"] }),
+      change({ id: "rule:b", kind: "rule", key: "b", revalidate: ["s2"] }),
+    ]);
+    renderDrawer();
+    expect(
+      screen.getByText(
+        "Environment spec edit → new version · 2 scenarios rechecked",
+      ),
+    ).toBeVisible();
+    expect(screen.getByText("Runs on v3 stay on v3.")).toBeVisible();
+  });
+
+  it("lists the hand edits above the change groups", () => {
+    setFlow([change()], {
+      drafts: {
+        environment: {
+          id: "d1",
+          revision: 3,
+          handEdits: [
+            {
+              id: "0123456789abcdef0123456789abcdef",
+              kind: "tool",
+              op: "edit",
+              summary: "Changed the effects of refund",
+              at: "2026-12-22T09:00:00Z",
+              by: "Asha",
+            },
+          ],
+        },
+      },
+    });
+    renderDrawer();
+    const list = screen.getByRole("region", { name: "Edits by hand" });
+    expect(
+      within(list).getByText("Changed the effects of refund"),
+    ).toBeVisible();
+    const tools = screen.getByRole("region", { name: "Tools" });
+    expect(
+      list.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });

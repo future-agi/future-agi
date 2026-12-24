@@ -88,6 +88,18 @@ const renderPage = () =>
     </HelmetProvider>,
   );
 
+// Row actions live in each row's ⋯ menu.
+async function deleteRow(user, name) {
+  await user.click(
+    screen.getByRole("button", { name: `Actions for ${name}`, hidden: true }),
+  );
+  await user.click(
+    within(screen.getAllByRole("menu").at(-1)).getByRole("menuitem", {
+      name: "Delete",
+    }),
+  );
+}
+
 describe("AlertingMonitoringSection", () => {
   beforeEach(() => {
     mockOrgLevel = 8;
@@ -127,10 +139,10 @@ describe("AlertingMonitoringSection", () => {
       expect(screen.getByText("high-errors")).toBeInTheDocument();
       expectAdminOnly(screen.getByRole("button", { name: "Create rule" }));
       expectAdminOnly(
-        screen.getByRole("button", { name: "Delete rule high-errors" }),
+        screen.getByRole("button", { name: "Actions for high-errors" }),
       );
       expectAdminOnly(
-        screen.getByRole("button", { name: "Delete rule high-cost" }),
+        screen.getByRole("button", { name: "Actions for high-cost" }),
       );
       unmount();
 
@@ -139,7 +151,7 @@ describe("AlertingMonitoringSection", () => {
       expect(screen.getByText("oncall")).toBeInTheDocument();
       expectAdminOnly(screen.getByRole("button", { name: "Add channel" }));
       expectAdminOnly(
-        screen.getByRole("button", { name: "Delete channel oncall" }),
+        screen.getByRole("button", { name: "Actions for oncall" }),
       );
       expect(mockUpdateMutate).not.toHaveBeenCalled();
     },
@@ -151,16 +163,14 @@ describe("AlertingMonitoringSection", () => {
     const { unmount } = renderPage();
     expectEditable(screen.getByRole("button", { name: "Create rule" }));
     expectEditable(
-      screen.getByRole("button", { name: "Delete rule high-errors" }),
+      screen.getByRole("button", { name: "Actions for high-errors" }),
     );
     unmount();
 
     currentTab = "channels";
     renderPage();
     expectEditable(screen.getByRole("button", { name: "Add channel" }));
-    expectEditable(
-      screen.getByRole("button", { name: "Delete channel oncall" }),
-    );
+    expectEditable(screen.getByRole("button", { name: "Actions for oncall" }));
   });
 
   it("deletes a rule by saving the list without it", async () => {
@@ -172,9 +182,7 @@ describe("AlertingMonitoringSection", () => {
       </HelmetProvider>,
     );
 
-    await user.click(
-      screen.getByRole("button", { name: "Delete rule high-errors" }),
-    );
+    await deleteRow(user, "high-errors");
     // Asks first, naming the rule.
     expect(mockUpdateMutate).not.toHaveBeenCalled();
     const dialog = screen.getByRole("dialog");
@@ -198,9 +206,7 @@ describe("AlertingMonitoringSection", () => {
       </HelmetProvider>,
     );
 
-    await user.click(
-      screen.getByRole("button", { name: "Delete channel oncall" }),
-    );
+    await deleteRow(user, "oncall");
     // Asks first, naming the channel.
     expect(mockUpdateMutate).not.toHaveBeenCalled();
     let dialog = screen.getByRole("dialog");
@@ -208,9 +214,7 @@ describe("AlertingMonitoringSection", () => {
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(mockUpdateMutate).not.toHaveBeenCalled();
-    await user.click(
-      screen.getByRole("button", { name: "Delete channel oncall" }),
-    );
+    await deleteRow(user, "oncall");
     dialog = screen.getByRole("dialog");
     await user.click(
       within(dialog).getByRole("button", { name: "Delete channel" }),
@@ -233,9 +237,7 @@ describe("AlertingMonitoringSection", () => {
       const view = renderPage();
       const open = async () => {
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-        await user.click(
-          screen.getByRole("button", { name: `Delete ${kind} ${name}` }),
-        );
+        await deleteRow(user, name);
       };
       const confirm = () =>
         user.click(

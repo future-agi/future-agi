@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -198,16 +199,20 @@ func (a *crowdstrikeAdapter) parseResponse(body []byte) *guardrails.CheckResult 
 	for name := range resp.Result.Detectors {
 		detectors = append(detectors, name)
 	}
+	sort.Strings(detectors)
+
+	summary := boundExternalDetail(resp.Summary, maxExternalDetailBytes)
+	msg := boundExternalDetail(fmt.Sprintf("crowdstrike blocked: %s — %s", strings.Join(detectors, ", "), summary), maxExternalDetailBytes)
 
 	return &guardrails.CheckResult{
 		Pass:    false,
 		Score:   1.0,
-		Message: fmt.Sprintf("crowdstrike blocked: %s — %s", strings.Join(detectors, ", "), resp.Summary),
+		Message: msg,
 		Details: map[string]interface{}{
 			"blocked":     resp.Result.Blocked,
 			"transformed": resp.Result.Transformed,
 			"detectors":   detectors,
-			"summary":     resp.Summary,
+			"summary":     summary,
 		},
 	}
 }

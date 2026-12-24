@@ -49,7 +49,7 @@ vi.mock("../../analytics/hooks/useAnalyticsOverview", () => ({
   }),
 }));
 
-const BASE_HEIGHT = 56;
+const BASE_HEIGHT = 44;
 const OVER_LIMIT_LINE = 20;
 const PAST_LIMIT_LINE = 48;
 const AMOUNTS_LINE = 16;

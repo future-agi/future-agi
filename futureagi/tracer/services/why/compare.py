@@ -29,7 +29,12 @@ from typing import TypedDict
 
 from model_hub.models.run_prompt import PromptVersion
 from tracer.services.clickhouse.v2.query_builders import why_compare
-from tracer.services.clickhouse.v2.query_builders.why_compare import DAY, MODEL, PROMPT
+from tracer.services.clickhouse.v2.query_builders.why_compare import (
+    DAY,
+    MODEL,
+    PROMPT,
+    RELEASE,
+)
 from tracer.services.why import events, series
 from tracer.services.why.collectors.prompt import _template_scope
 from tracer.services.why.lanes import utc
@@ -88,6 +93,11 @@ OTHER_MEASURES = (
 GRID_LEVELS = 2
 # What each group's own days are read from.
 DAILY_SUMS = ("traces", "m_sum", "y_sum")
+# Wall-time cap of the comparison's one statement. It reads every span of
+# the window to find what each trace ran, so on a project of a few hundred
+# thousand traces over two weeks it takes 10-20 s on a quiet cluster, about
+# the lanes' cap (events.READ_CAP_MS). It runs only when asked for.
+READ_CAP_MS = 45_000
 
 
 class DailyPoint(TypedDict):
@@ -107,8 +117,10 @@ class SessionsOnly(Exception):
 
 
 def other_lane(kind) -> str:
-    """The lane a candidate of ``kind`` is not on."""
-    return MODEL if kind == PROMPT else PROMPT
+    """The lane a candidate of ``kind`` is balanced on: the model for a
+    prompt version or a release (a release can ship a prompt version, so
+    balancing on that would hide the release), else the prompt version."""
+    return MODEL if kind in (PROMPT, RELEASE) else PROMPT
 
 
 def default_balance(kind) -> list[str]:
@@ -502,13 +514,25 @@ def compare(project, metric, start, end, candidate, balance_on, run=None) -> dic
     """
     run = run or events.connected_rows
     dims = list(balance_on)
-    read = run(
-        *why_compare.compare_query(project.id, metric, start, end, candidate, dims)
-    )
+    with events.read_cap(READ_CAP_MS):
+        read = run(
+            *why_compare.compare_query(project.id, metric, start, end, candidate, dims)
+        )
     skipped = round(sum(float(row["m_sum"]) for row in read if row["session_row"]))
     rows = [row for row in read if not row["session_row"]]
     if skipped and not rows:
         raise SessionsOnly
+    found = summarise(metric, rows, candidate["kind"], dims)
+    found["skipped_session_rows"] = skipped
+    return found
+
+
+def summarise(metric, rows, kind, dims) -> dict:
+    """``compare``'s result, but ``skipped_session_rows``, from cells already
+    read: each row one cell of a UTC ``day``, ``had`` (whether its items ran
+    the change), ``member`` (whether they are in either group at all) and the
+    levels of ``dims``, with the SUMS of its traces and items. A topic's
+    comparison builds such cells from its sessions (``topic_compare``)."""
     members = [row for row in rows if row["member"]]
     days = _same_days(members)
     kept = [row for row in members if _day(row) in days] if days else members
@@ -550,8 +574,10 @@ def compare(project, metric, start, end, candidate, balance_on, run=None) -> dic
             p = p_value(tested["gap"], tested["ci_with"], tested["ci_without"])
             got["ci"], other["ci"] = tested["ci_with"], tested["ci_without"]
         also_moved = _also_moved(metric, sums)
-        grid = interaction_grid(candidate["kind"], kept, dims)
-        ran = side_sets(candidate["kind"], kept, sums)
+        grid = interaction_grid(kind, kept, dims)
+        # Cells built from sessions carry no sets per trace.
+        if "side_levels" in kept[0]:
+            ran = side_sets(kind, kept, sums)
     return {
         "with": got,
         "without": other,
@@ -565,5 +591,4 @@ def compare(project, metric, start, end, candidate, balance_on, run=None) -> dic
         "sides": ran,
         "days": len(days),
         "unit": UNIT,
-        "skipped_session_rows": skipped,
     }

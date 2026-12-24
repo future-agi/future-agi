@@ -11,7 +11,7 @@ follow the same rule through ``sockets.membership``.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import AsyncIterable, AsyncIterator, Callable, Iterable, Iterator
 from functools import partial
 from typing import Any, cast
 
@@ -167,6 +167,76 @@ def stream_while_member(
     """
     organization_id = getattr(organization, "pk", organization)
     return recheck_access(
+        chunks,
+        partial(
+            request_access_is_current,
+            request,
+            organization_id,
+            every_workspace=_reads_every_workspace_at_start(request),
+        ),
+        ended=ended,
+    )
+
+
+def arecheck_access(
+    chunks: AsyncIterable[Any],
+    still_allowed: Callable[[], bool],
+    *,
+    ended: Any = None,
+) -> AsyncIterator[Any]:
+    """Async counterpart to ``recheck_access`` for async streaming bodies."""
+    interval = float(
+        getattr(settings, "STREAM_ACCESS_RECHECK_SECONDS", DEFAULT_RECHECK_SECONDS)
+    )
+    return _arechecked(
+        aiter(chunks),
+        sync_to_async(still_allowed, thread_sensitive=True),
+        interval,
+        ended,
+        time.monotonic(),
+    )
+
+
+async def _arechecked(
+    source: AsyncIterator[Any],
+    still_allowed: Callable[[], Any],
+    interval: float,
+    ended: Any,
+    checked_at: float,
+) -> AsyncIterator[Any]:
+    try:
+        while True:
+            if time.monotonic() - checked_at >= interval:
+                if not await still_allowed():
+                    logger.info("stream_access_ended")
+                    if ended is not None:
+                        yield ended
+                    return
+                checked_at = time.monotonic()
+            try:
+                chunk = await anext(source)
+            except StopAsyncIteration:
+                return
+            if time.monotonic() - checked_at >= interval:
+                if not await still_allowed():
+                    logger.info("stream_access_ended")
+                    if ended is not None:
+                        yield ended
+                    return
+                checked_at = time.monotonic()
+            yield chunk
+    finally:
+        aclose = getattr(source, "aclose", None)
+        if aclose is not None:
+            await aclose()
+
+
+def astream_while_member(
+    chunks: AsyncIterable[Any], request: Any, organization: Any, *, ended: Any = None
+) -> AsyncIterator[Any]:
+    """``arecheck_access`` with the request's membership as the check."""
+    organization_id = getattr(organization, "pk", organization)
+    return arecheck_access(
         chunks,
         partial(
             request_access_is_current,

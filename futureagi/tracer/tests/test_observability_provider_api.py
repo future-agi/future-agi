@@ -278,6 +278,12 @@ def _turn_off(client, provider):
     )
 
 
+def _turn_on(client, provider):
+    return client.patch(
+        f"{PROVIDERS_PATH}{provider.id}/", data={"enabled": True}, format="json"
+    )
+
+
 def _delete(client, provider):
     return client.delete(f"{PROVIDERS_PATH}{provider.id}/")
 
@@ -296,6 +302,61 @@ def test_the_poller_of_an_agent_an_environment_made_is_refused(
     body = response.json()
     assert (body["code"], body["message"]) == ("managed_by_environment", MANAGED)
     assert _stored(provider) == (True, False)
+
+
+@pytest.mark.django_db
+def test_reenabling_the_poller_of_an_environment_agent_is_refused(
+    auth_client, observe_project
+):
+    provider = _poller(observe_project)
+    provider.enabled = False
+    provider.save(update_fields=["enabled"])
+    _agent_on(provider, owner="environment")
+
+    response = _turn_on(auth_client, provider)
+
+    assert response.status_code == status.HTTP_409_CONFLICT, response.content
+    body = response.json()
+    assert (body["code"], body["message"]) == ("managed_by_environment", MANAGED)
+    assert _stored(provider) == (False, False)
+
+
+@pytest.mark.django_db
+def test_reenabling_a_non_environment_poller_reuses_single_org_scoped_agent_lookup(
+    auth_client, observe_project, monkeypatch
+):
+    from tracer.views import observability_provider as view_mod
+
+    provider = _poller(observe_project)
+    provider.enabled = False
+    provider.save(update_fields=["enabled"])
+    agent = _agent_on(provider, owner="connected")
+
+    filter_calls: list[dict] = []
+    real_filter = AgentDefinition.no_workspace_objects.filter
+
+    def tracked_filter(*args, **kwargs):
+        filter_calls.append(kwargs)
+        return real_filter(*args, **kwargs)
+
+    checked_agents: list[AgentDefinition] = []
+    monkeypatch.setattr(
+        view_mod.AgentDefinition.no_workspace_objects, "filter", tracked_filter
+    )
+    monkeypatch.setattr(
+        view_mod,
+        "check_observability_prerequisites",
+        lambda linked: checked_agents.append(linked),
+    )
+
+    response = _turn_on(auth_client, provider)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert result(response)["enabled"] is True
+    assert _stored(provider) == (True, False)
+    assert checked_agents == [agent]
+    assert len(filter_calls) == 1
+    assert filter_calls[0]["organization_id"] == provider.organization_id
 
 
 @pytest.mark.django_db
@@ -417,3 +478,96 @@ def test_verify_request_serializer_accepts_supported_providers(
 
     s = getattr(ser, serializer_cls)(data={"provider": provider, "api_key": "x"})
     assert s.is_valid(), s.errors
+
+
+@pytest.mark.django_db
+def test_creating_a_second_poller_for_an_environment_agent_project_is_refused(
+    auth_client, observe_project, monkeypatch
+):
+    provider = _poller(observe_project)
+    _agent_on(provider, owner="environment")
+    monkeypatch.setattr(
+        "tracer.views.observability_provider.collector_grants_enabled",
+        lambda: True,
+    )
+
+    response = auth_client.post(
+        PROVIDERS_PATH,
+        data={
+            "provider": ProviderChoices.RETELL,
+            "api_key": "second-key",
+            "project_name": observe_project.name,
+            "enabled": True,
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_409_CONFLICT, response.content
+    body = response.json()
+    assert (body["code"], body["message"]) == ("managed_by_environment", MANAGED)
+    assert (
+        ObservabilityProvider.no_workspace_objects.filter(
+            project=observe_project, deleted=False
+        ).count()
+        == 1
+    )
+
+
+@pytest.mark.django_db
+def test_archived_environment_agent_does_not_block_poller_changes(
+    auth_client, observe_project
+):
+    provider = _poller(observe_project)
+    agent = _agent_on(provider, owner="environment")
+    agent.deleted = True
+    agent.save(update_fields=["deleted"])
+
+    turned_off = _turn_off(auth_client, provider)
+    assert turned_off.status_code == status.HTTP_200_OK, turned_off.content
+    assert result(turned_off)["enabled"] is False
+    assert _stored(provider) == (False, False)
+
+    deleted = _delete(auth_client, provider)
+    assert deleted.status_code == status.HTTP_200_OK, deleted.content
+    assert _stored(provider) == (False, True)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("send", [_turn_off, _delete], ids=["patch-off", "delete"])
+def test_environment_owned_poller_checks_lock_the_agent_row(
+    auth_client, observe_project, monkeypatch, send
+):
+    from django.db import transaction
+
+    from tracer.views import observability_provider as view_mod
+
+    provider = _poller(observe_project)
+    _agent_on(provider, owner="environment")
+
+    lock_calls: list[tuple[bool, dict]] = []
+    real_filter = AgentDefinition.no_workspace_objects.filter
+
+    class _TrackedQuerySet:
+        def __init__(self, qs):
+            self._qs = qs
+
+        def order_by(self, *args, **kwargs):
+            return _TrackedQuerySet(self._qs.order_by(*args, **kwargs))
+
+        def select_for_update(self, *args, **kwargs):
+            lock_calls.append((transaction.get_connection().in_atomic_block, kwargs))
+            return _TrackedQuerySet(self._qs.select_for_update(*args, **kwargs))
+
+        def first(self):
+            return self._qs.first()
+
+    monkeypatch.setattr(
+        view_mod.AgentDefinition.no_workspace_objects,
+        "filter",
+        lambda *args, **kwargs: _TrackedQuerySet(real_filter(*args, **kwargs)),
+    )
+
+    response = send(auth_client, provider)
+
+    assert response.status_code == status.HTTP_409_CONFLICT, response.content
+    assert lock_calls == [(True, {"no_key": True, "of": ("self",)})]

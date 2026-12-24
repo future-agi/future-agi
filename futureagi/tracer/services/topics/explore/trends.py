@@ -150,6 +150,22 @@ def day_start(day: date) -> datetime:
     return datetime.combine(day, time.min, tzinfo=UTC)
 
 
+def window_buckets(window) -> tuple[timedelta, list[date], list[date]]:
+    """The 14 buckets of 24 hours that end exactly at the window's end, so
+    the last 7 are the window's own week and never an empty or partial day
+    after midnight. Returns the shift (the end's time of day), each bucket's
+    key (the UTC date of its start less the shift, as a query groups it) and
+    its label (the date that holds most of it). An end at midnight gives the
+    calendar days of ``series_days``."""
+    # A window's end is a date or datetime, so this is never None.
+    end = cast(datetime, as_utc(window[1]))
+    shift = end - day_start(end.date())
+    keys = series_days((None, end - shift))
+    half_day = timedelta(hours=12)
+    labels = [(day_start(key) + shift + half_day).date() for key in keys]
+    return shift, keys, labels
+
+
 def previous_window(window) -> tuple[datetime, datetime]:
     """The window of the same length just before ``window``."""
     # A window's bounds are dates or datetimes, so neither is None.
@@ -566,35 +582,41 @@ def compute(
     source,
 ) -> dict:
     """E19 ``trends``. Ignores the measure and compare (SPEC-v6-views.md:158);
-    the window only fixes the end of the 14 days."""
+    the window only fixes the end of the 14 days. The days are 24-hour steps
+    back from the window's end (``window_buckets``), so this week is the
+    window's own week: its counts match the topic table's for the same
+    window at any hour."""
     rl = row_lens(lens)
     lens_label = lens_name(project, rl)
     if source == BRIDGE:
         return _bridge_trends(project, rl, lens_label, params, unit_ids)
 
-    from django.db.models import Count
+    from django.db.models import Count, F
     from django.db.models.functions import TruncDate
 
     from tracer.services.topics import store
 
-    days = series_days(window)
-    # series_days has already read window[1] as a date or datetime.
+    shift, keys, days = window_buckets(window)
+    # window_buckets has already read window[1] as a date or datetime.
     end = cast(datetime, as_utc(window[1]))
+    # Grouped by the UTC date of (start - shift): one bucket per 24 hours
+    # ending at the window's end, in the same single grouped query.
+    started = F("started_at") - shift if shift else F("started_at")
     rows = (
         store.assignments(
             project,
             rl,
-            window=(day_start(days[0]), end),
+            window=(day_start(keys[0]) + shift, end),
             unit_ids=unit_ids,
             include_other=False,
         )
         .order_by()
-        .annotate(day=TruncDate("started_at", tzinfo=UTC))
+        .annotate(day=TruncDate(started, tzinfo=UTC))
         .values("topic_id", "day")
         .annotate(n=Count("id"))
     )
     index = topic_index(project, rl)
-    daily = daily_by_topic(rows, index, days)
+    daily = daily_by_topic(rows, index, keys)
     topics = shown_topics(index)
     only = narrow_topic(index, topic_id)
     if only:

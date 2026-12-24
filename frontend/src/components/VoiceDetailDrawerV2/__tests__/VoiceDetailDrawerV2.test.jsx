@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   savedViews: [],
   toolbarProps: vi.fn(),
   imagineProps: vi.fn(),
+  rightPanelProps: vi.fn(),
 }));
 
 vi.mock("src/components/traceDetail/DrawerToolbar", () => ({
@@ -29,11 +30,14 @@ vi.mock("../VoiceLeftPanel", () => ({
 }));
 
 vi.mock("../VoiceRightPanel", () => ({
-  default: ({ onAction }) => (
-    <button type="button" onClick={() => onAction("queue")}>
-      Open queue action
-    </button>
-  ),
+  default: (props) => {
+    mocks.rightPanelProps(props);
+    return (
+      <button type="button" onClick={() => props.onAction("queue")}>
+        Open queue action
+      </button>
+    );
+  },
 }));
 
 vi.mock(
@@ -62,6 +66,10 @@ vi.mock("src/components/share-dialog", () => ({
 }));
 
 vi.mock("src/api/project/saved-views", () => ({
+  useGetWorkspaceSavedViews: () => ({ data: undefined }),
+  useRefreshSavedViews: () => vi.fn(),
+  classifySavedViewError: () => ({ kind: "unavailable_record" }),
+  resolveExpectedRevision: vi.fn(),
   useGetSavedViews: () => ({ data: { custom_views: mocks.savedViews } }),
   useDeleteSavedView: () => ({ mutate: vi.fn() }),
   useReorderSavedViews: () => ({ mutate: vi.fn() }),
@@ -307,5 +315,32 @@ describe("VoiceDetailDrawerV2 Imagine views", () => {
     expect(imagine.savedViewId).toBe("view-new");
     expect(imagine.readOnly).toBe(true);
     expect(imagine.savedConversationId).toBe("conv-1");
+  });
+});
+
+describe("VoiceDetailDrawerV2 status chip", () => {
+  const lastRightPanelProps = () => mocks.rightPanelProps.mock.calls.at(-1)[0];
+
+  it("passes hideStatusChip through to the right panel", () => {
+    renderWithClient(
+      <VoiceDetailDrawerV2
+        data={{ module: "simulate", id: "call-1", status: "completed" }}
+        onClose={vi.fn()}
+        hideStatusChip
+      />,
+    );
+
+    expect(lastRightPanelProps().hideStatusChip).toBe(true);
+  });
+
+  it("keeps the right panel's Status chip by default", () => {
+    renderWithClient(
+      <VoiceDetailDrawerV2
+        data={{ module: "simulate", id: "call-1", status: "completed" }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(lastRightPanelProps().hideStatusChip).toBe(false);
   });
 });

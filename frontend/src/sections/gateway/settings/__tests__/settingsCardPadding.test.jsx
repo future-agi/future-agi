@@ -154,7 +154,7 @@ describe("Open job by ID form", () => {
   it("puts the Open job button on the field's row from 600 px up, and keeps it full width on a phone", () => {
     render(<BatchJobsTab config={{ batch: {} }} gatewayId="gateway-1" />);
     const form = screen.getByLabelText("Batch job ID").closest("form");
-    expect(styleAt(form, "align-items", 1024)).toBe("flex-end");
-    expect(styleAt(form, "align-items", 390)).not.toBe("flex-end");
+    expect(styleAt(form, "align-items", 1024)).toBe("center");
+    expect(styleAt(form, "align-items", 390)).not.toBe("center");
   });
 });

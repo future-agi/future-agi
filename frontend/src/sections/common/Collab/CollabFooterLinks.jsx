@@ -243,7 +243,7 @@ const CollabFooterLinks = ({ datasetId, gridView, selection }) => {
         sx={{ ...linkSx, display: "inline-flex", alignItems: "center" }}
       >
         Assigned
-        <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+        <Iconify icon="solar:alt-arrow-down-linear" width={13} />
       </Link>,
     );
 

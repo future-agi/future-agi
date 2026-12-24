@@ -61,7 +61,7 @@ const ErrorBody = ({ reason, onRerun, rerunning, canEdit, rerunOff }) => (
     <Stack direction="row" gap={1} alignItems="flex-start">
       <Iconify
         icon="solar:danger-circle-linear"
-        width={18}
+        width={16}
         sx={{ color: "error.main", mt: 0.125, flexShrink: 0 }}
       />
       <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -87,7 +87,7 @@ const ErrorBody = ({ reason, onRerun, rerunning, canEdit, rerunOff }) => (
           color="error"
           disabled={rerunning}
           onClick={onRerun}
-          startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+          startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
           sx={{ flexShrink: 0 }}
         >
           {rerunning ? "Re-running…" : "Re-run this cell"}
@@ -155,6 +155,8 @@ const OutputCard = ({
     : (column.origin_type ?? column.originType) === "conditional"
       ? "Re-running individual conditional cells is not supported. Existing values remain readable."
       : null;
+  const isRunPromptOrigin =
+    (column.origin_type ?? column.originType) === "run_prompt";
   const footer = outputFooter(cell);
   const expected =
     expectedOptions.find((e) => e.column.id === compareWithId) ??
@@ -275,6 +277,24 @@ const OutputCard = ({
                   : "Completed"}
             </Box>
           </Typography>
+          {canEdit &&
+            !rerunOff &&
+            isRunPromptOrigin &&
+            status !== "error" &&
+            status !== "running" &&
+            onRerun && (
+              <Button
+                size="small"
+                variant="text"
+                disabled={rerunning}
+                onClick={() => onRerun(column)}
+                startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+                aria-label={`Re-run ${column.name}`}
+                sx={{ typography: "s2", py: 0, minWidth: 0 }}
+              >
+                {rerunning ? "Re-running…" : "Re-run"}
+              </Button>
+            )}
           {onToggleExpanded && (
             <OutlineToggle
               open={expanded !== false}
@@ -320,7 +340,7 @@ const OutputCard = ({
                   variant="text"
                   onClick={() => setTraceOpen(true)}
                   startIcon={
-                    <Iconify icon="solar:notes-linear" width={16} />
+                    <Iconify icon="solar:notes-linear" width={14} />
                   }
                   aria-label={`View trace of ${column.name}`}
                   sx={{ typography: "s2", py: 0 }}

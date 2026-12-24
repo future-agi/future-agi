@@ -169,6 +169,35 @@ def _has_only_positive_window_filters(filters: list[dict[str, Any]]) -> bool:
     )
 
 
+def _rollup_excluded_session_ids(project_id: str) -> list[str]:
+    """Deleted session ids the rollup graph must leave out.
+
+    ``spans_per_session`` is insert-only and never subtracts a tombstoned
+    span, so a deleted session stays in it. Both kinds are left out: those
+    marked in the overlay (CH-only) and those with a deleted Postgres row. A
+    failed lookup is logged with the error class only and excludes nothing of
+    its kind; it never fails the graph.
+    """
+
+    from tracer.services.attachments import session_deletion
+
+    excluded: list[str] = []
+    for recent_deleted in (
+        session_deletion.recent_deleted_overlay_session_ids,
+        session_deletion.recent_deleted_pg_session_ids,
+    ):
+        try:
+            excluded += recent_deleted(project_id)
+        except Exception as exc:  # noqa: BLE001 - optional exclusion; fail open
+            logger.warning(
+                "session_rollup_deleted_sessions_unavailable",
+                project_id=str(project_id),
+                error_type=type(exc).__name__,
+            )
+    # One statement binds at most this many ids.
+    return excluded[: session_deletion.EXCLUDED_SESSIONS_LIMIT]
+
+
 def _fetch_rollup_system_metric_graph(
     *,
     analytics: QueryExecutor,
@@ -177,6 +206,7 @@ def _fetch_rollup_system_metric_graph(
     interval: str,
     metric_id: str,
     started: float,
+    excluded_session_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     """Execute one retained-rollup statement inside the interactive deadline."""
 
@@ -185,6 +215,7 @@ def _fetch_rollup_system_metric_graph(
         filters=filters,
         interval=interval,
         metric_id=metric_id,
+        excluded_session_ids=excluded_session_ids,
     )
     query, params = builder.build()
     if (
@@ -968,6 +999,7 @@ def fetch_session_graph_ch(
                 interval=interval,
                 metric_id=metric_id,
                 started=started,
+                excluded_session_ids=_rollup_excluded_session_ids(str(project_id)),
             )
         if metric_id == "avg_traces_per_session" and _has_only_positive_window_filters(
             filters

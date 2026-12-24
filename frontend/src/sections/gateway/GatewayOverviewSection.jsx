@@ -206,7 +206,7 @@ const GatewayOverviewSection = () => {
             variant="outlined"
             size="small"
             startIcon={
-              <SvgColor width={16} src="/assets/icons/agent/docs.svg" />
+              <SvgColor width={14} src="/assets/icons/agent/docs.svg" />
             }
             onClick={() => {
               window.open(
@@ -236,14 +236,14 @@ const GatewayOverviewSection = () => {
             <Typography
               sx={{
                 fontFamily: GATEWAY_MONO,
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.primary",
                 wordBreak: "break-all",
               }}
             >
               {gateway.baseUrl}
             </Typography>
-            <Typography sx={{ fontSize: 12, color: "text.tertiary", mt: 0.5 }}>
+            <Typography sx={{ fontSize: 11, color: "text.tertiary", mt: 0.5 }}>
               Send OpenAI-compatible requests to this URL. Use your API key for
               authentication.
             </Typography>
@@ -252,7 +252,7 @@ const GatewayOverviewSection = () => {
             <IconButton onClick={handleCopyUrl} size="small">
               <Iconify
                 icon={copied ? "solar:check-linear" : "solar:copy-linear"}
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary" }}
               />
             </IconButton>
@@ -276,8 +276,8 @@ const GatewayOverviewSection = () => {
           />
           <Typography
             sx={{
-              fontSize: 12,
-              lineHeight: "16px",
+              fontSize: 11,
+              lineHeight: "14px",
               color: "text.secondary",
               mt: 1,
             }}
@@ -396,24 +396,24 @@ const GatewayOverviewSection = () => {
             })}
           </Stack>
         ) : (
-          <Typography sx={{ fontSize: 12, color: "text.tertiary" }}>
+          <Typography sx={{ fontSize: 11, color: "text.tertiary" }}>
             No provider data. Run a health check to see provider status.
           </Typography>
         )}
         <Stack direction="row" spacing={4} mt={2}>
           <Box>
-            <Typography sx={{ fontSize: 12, color: "text.tertiary" }}>
+            <Typography sx={{ fontSize: 11, color: "text.tertiary" }}>
               Models
             </Typography>
-            <Typography sx={{ fontSize: 12, color: "text.primary" }}>
+            <Typography sx={{ fontSize: 11, color: "text.primary" }}>
               {gateway.modelCount ?? 0}
             </Typography>
           </Box>
           <Box>
-            <Typography sx={{ fontSize: 12, color: "text.tertiary" }}>
+            <Typography sx={{ fontSize: 11, color: "text.tertiary" }}>
               Last check
             </Typography>
-            <Typography sx={{ fontSize: 12, color: "text.primary" }}>
+            <Typography sx={{ fontSize: 11, color: "text.primary" }}>
               {gateway.lastHealthCheck
                 ? new Date(gateway.lastHealthCheck).toLocaleString()
                 : "Never"}
@@ -451,7 +451,7 @@ const GatewayOverviewSection = () => {
                 bgcolor: "transparent",
                 color: "text.primary",
                 font: "inherit",
-                fontSize: 12,
+                fontSize: 11,
                 textAlign: "left",
                 cursor: "pointer",
                 "&:hover": { bgcolor: "action.hover" },
@@ -459,7 +459,7 @@ const GatewayOverviewSection = () => {
             >
               <Iconify
                 icon={link.icon}
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary", flexShrink: 0 }}
               />
               {link.label}

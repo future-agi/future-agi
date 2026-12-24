@@ -1,4 +1,4 @@
-// Round 5, G-4 (omega shell): the product menu's type scale (14/12), the
+// Round 5, G-4 (omega shell): the product menu's type scale (13/11), the
 // product menu at phone width from every caller, and the page frame's back link, title and description (DECISIONS-1122
 // D1 and D3).
 import React from "react";
@@ -34,16 +34,16 @@ afterEach(() => {
 });
 
 describe("product menu rows", () => {
-  it("set the name at 14/500 and the description at 12", async () => {
+  it("set the name at 13/500 and the description at 11", async () => {
     renderAt(<ProductSwitcher />, "/dashboard/gateway");
     await userEvent.click(screen.getByTestId("omega-product-switcher"));
     const row = screen.getByTestId("omega-product-option-ai-gateway");
     expect(within(row).getByText("AI Gateway")).toHaveStyle({
-      fontSize: "14px",
+      fontSize: "13px",
       fontWeight: "500",
     });
     expect(screen.getByTestId("omega-product-detail-ai-gateway")).toHaveStyle({
-      fontSize: "12px",
+      fontSize: "11px",
     });
   });
 });
@@ -69,7 +69,7 @@ describe("product menu at phone width", () => {
 });
 
 describe("OmegaPageFrame type", () => {
-  it("sets the title 16/600, the description 13/400 and a 13px arrow back link", () => {
+  it("sets the title 14/600, the description 12/400 and a 12px arrow back link", () => {
     renderAt(
       <OmegaPageFrame
         title="Deployments"
@@ -82,13 +82,13 @@ describe("OmegaPageFrame type", () => {
     );
     expect(
       screen.getByRole("heading", { level: 1, name: "Deployments" }),
-    ).toHaveStyle({ fontSize: "16px", fontWeight: "600" });
+    ).toHaveStyle({ fontSize: "14px", fontWeight: "600" });
     expect(screen.getByText("Hosted agents")).toHaveStyle({
-      fontSize: "13px",
+      fontSize: "12px",
       fontWeight: "400",
     });
     const back = screen.getByRole("link", { name: /Console/ });
-    expect(back).toHaveStyle({ fontSize: "13px" });
+    expect(back).toHaveStyle({ fontSize: "12px" });
     expect(back).toHaveTextContent(/←\s*Console/);
   });
 });

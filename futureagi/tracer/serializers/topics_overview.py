@@ -23,8 +23,10 @@ from tracer.services.topics import measures as topic_measures
 DEFAULT_WINDOW = timedelta(days=7)
 MAX_WINDOW = timedelta(days=92)
 SOURCES = ("live", "insights_report")
-SORTS = ("sessions", "measure", "change", "name", "position")
+SORTS = ("sessions", "unresolved", "measure", "change", "name", "position")
 _COMPARE = re.compile(r"^(none|prev7|prev30|release:[0-9a-fA-F-]{36})$")
+# A public Topics read's relative window: whole days back, "7d".
+_RANGE = re.compile(r"^([0-9]{1,2})d$")
 UNITS = ("pct", "usd", "ms", "score", "count")
 CARD_KINDS = (
     "regression",
@@ -50,6 +52,8 @@ CARD_CHIPS = (
     "grew",
     "fewer",
     "worth_a_look",
+    # The cheaper-route card on a topic that is not the biggest spend.
+    "cheaper",
 )
 CARD_ACTIONS = ("open_topic", "simulate_fix", "fix_plan", "copy_request", "ask")
 
@@ -102,12 +106,47 @@ class TopicOverviewQuerySerializer(TopicScopeQueryMixin):
     source = serializers.ChoiceField(choices=SOURCES, required=False, default="live")  # type: ignore[assignment]  # the API field is named source, as Field's own
     run_id = serializers.UUIDField(required=False)
     with_why = serializers.BooleanField(required=False, default=False)
+    # Each topic's measure a day too (its measure_daily, the Over time
+    # view's line); without it the trend counts sessions a day alone.
+    daily_measure = serializers.BooleanField(required=False, default=False)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
         if attrs.get("source") == "insights_report" and not attrs.get("run_id"):
             raise serializers.ValidationError({"run_id": "Choose the report run."})
         return attrs
+
+
+class TopicsApiQuerySerializer(TopicScopeQueryMixin):
+    """GET /tracer/v1/projects/<project_id>/topics/: the Topics list as
+    JSON for your own code, signed with an API key pair. The project is in
+    the path. ``range`` (``7d``, ``30d``, up to ``92d``) reads that many days
+    back from the next whole hour, as the Topics page does, so the same
+    command reads the latest list whenever it runs; without one, ``start``
+    and ``end`` read a fixed window (the last 7 days when left out)."""
+
+    project_id = None  # type: ignore[assignment]  # the project is in the path
+    range = serializers.CharField(max_length=4, required=False)
+    sort = serializers.ChoiceField(choices=SORTS, required=False)
+
+    def validate_range(self, value):
+        found = _RANGE.match(value.strip().lower())
+        days = int(found.group(1)) if found else 0
+        if not 1 <= days <= MAX_WINDOW.days:
+            raise serializers.ValidationError(
+                f"Use a range of 1d to {MAX_WINDOW.days}d, such as 7d."
+            )
+        return timedelta(days=days)
+
+    def validate(self, attrs):
+        span = attrs.pop("range", None)
+        if span is not None:
+            now = timezone.now()
+            end = now.replace(minute=0, second=0, microsecond=0)
+            if end < now:
+                end += timedelta(hours=1)
+            attrs["start"], attrs["end"] = end - span, end
+        return super().validate(attrs)
 
 
 class TopicMeasuresQuerySerializer(serializers.Serializer):
@@ -150,6 +189,9 @@ class TopicCompareSerializer(serializers.Serializer):
     start = serializers.DateTimeField(allow_null=True)
     end = serializers.DateTimeField(allow_null=True)
     marker = TopicMarkerSerializer(allow_null=True)
+    # Previous 30 days set against a shorter window, when its 30 days hold
+    # data on fewer of them: how many (counts are scaled by those days).
+    days_with_data = serializers.IntegerField(required=False)
 
 
 class TopicWhyRefSerializer(serializers.Serializer):
@@ -211,6 +253,18 @@ class TopicSortingSerializer(serializers.Serializer):
     pct = serializers.FloatField()
 
 
+class TopicSilentSerializer(serializers.Serializer):
+    """The signal that makes a topic a silent failure, with its rate and the
+    lens's, for the No errors chip's words."""
+
+    class Meta:
+        ref_name = "OverviewTopicSilent"
+
+    signal = serializers.CharField()
+    rate = serializers.FloatField()
+    project_rate = serializers.FloatField()
+
+
 class TopicRowSerializer(serializers.Serializer):
     """One topic in any list of topics (CONTRACT §2.7.0)."""
 
@@ -229,10 +283,21 @@ class TopicRowSerializer(serializers.Serializer):
     cost = TopicCostSerializer(allow_null=True)
     sparkline = TopicSparkPointSerializer(many=True)
     chips = serializers.ListField(child=serializers.CharField(), max_length=2)
+    # Why the No errors chip shows; null where it doesn't.
+    silent = TopicSilentSerializer(required=False, allow_null=True)
     has_children = serializers.BooleanField()
     position = serializers.IntegerField(allow_null=True)
     sorting = TopicSortingSerializer(allow_null=True)
     why = TopicWhyRefSerializer(allow_null=True)
+    description = serializers.CharField(required=False, allow_blank=True)
+    first_seen_at = serializers.CharField(required=False, allow_null=True)
+    # The measure a day over the sparkline's 14 days (null on a day with no
+    # reading).
+    measure_daily = TopicSparkPointSerializer(many=True, required=False)
+    # The release the topic is clearly worse on over those 14 days, by the
+    # release attribution rule, which its Over time card draws; only a read
+    # that draws the measure a day has it.
+    release = TopicMarkerSerializer(allow_null=True, required=False)
 
 
 # ── E07 ─────────────────────────────────────────────────────────────────────
@@ -345,6 +410,9 @@ class TopicChangeCardSerializer(serializers.Serializer):
     tooltip = serializers.CharField(allow_blank=True)
     value = TopicCardValueSerializer()
     goal = serializers.FloatField(allow_null=True)
+    # Why the goal is where it is ("the average across all sessions: 84%"),
+    # or null with no goal.
+    goal_why = serializers.CharField(allow_null=True, required=False)
     chip = serializers.ChoiceField(choices=CARD_CHIPS)
     series = TopicCardPointSerializer(many=True)
     marker = TopicMarkerSerializer(allow_null=True)

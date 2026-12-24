@@ -27,6 +27,11 @@ from simulate.services.harness_scenario_lifecycle import (
 )
 from simulate.services.harness_versioning.assembly import bundle_key, certify_enabled
 from simulate.services.harness_versioning.locked_versions import select_split
+from simulate.services.harness_versioning.pair_exclusions import (
+    exclusion_warning,
+    pair_exclusions,
+    refuse_excluded_scenarios,
+)
 from simulate.services.harness_versioning.read import (
     _agent_label,
     _label,
@@ -115,7 +120,14 @@ def _needs_revalidation(environment_version: Any, suite_version: Any) -> list[st
         if one["decision"] == "accepted" and one["graded"]
         for key in one["revalidate"]
     }
-    if not touched:
+    # The member keys a Save resolved while its suite was known: a key survives a later rename, a folder name does not.
+    stored = {
+        key
+        for one in reviewed
+        if one["decision"] == "accepted" and one["graded"]
+        for key in one.get("revalidate_keys", [])
+    }
+    if not touched and not stored:
         return []
     members = list(
         HarnessSuiteMember.no_workspace_objects.filter(
@@ -135,9 +147,13 @@ def _needs_revalidation(environment_version: Any, suite_version: Any) -> list[st
     # A change names a scenario by its folder, the suite by its key: a member is touched when its key, name or folder
     # is, so a renamed or suffixed-key scenario (`late-refund-2` in folder `late_refund`) is listed too.
     tokens = {scenario_token(key) for key in touched}
+    kept = {scenario_token(key) for key in stored}
+    reached = touched_members(tokens, members) | {
+        key for key, _ in members if scenario_token(key) in kept
+    }
     return sorted(
         key
-        for key in touched_members(tokens, members)
+        for key in reached
         if not any(
             _reached(proof) and scenario_token(name) == scenario_token(key)
             for name, proof in proofs.items()
@@ -354,11 +370,18 @@ def run_warnings(
             )
         )
     agent_version = pins.agent_version
+    exclusions = pair_exclusions(environment, pins=pins)
+    if (excluded_warn := exclusion_warning(exclusions, hidden=hidden_keys)) is not None:
+        warnings.append(excluded_warn)
     warnings.extend(
         _not_measured_warnings(
             environment_version,
             suite_version,
-            [key for key, view in lifecycle.items() if runnable(view)],
+            [
+                key
+                for key, view in lifecycle.items()
+                if runnable(view) and key not in exclusions
+            ],
             agent_version.id if agent_version is not None else None,
         )
     )
@@ -544,9 +567,12 @@ def preview_run(
 ) -> dict[str, Any]:
     """The versions a run of ``picks`` would use, its warnings, whether its bundle
     is cached (``None`` when the run is not assembled), ``run_verdict`` for
-    ``scenario_keys``, and the history-based credit estimate; without versioning only
-    the verdict and estimate are filled. A ``split`` the run could not take is refused
-    as the run would refuse it; one it could take names the scenarios it would run."""
+    ``scenario_keys``, run-plan additions (``conversations``, ``readiness_lines``,
+    ``blockers``), and the history-based credit estimate; without versioning only the
+    verdict, additions, and estimate are filled. A ``split`` the run could not take is
+    refused as the run would refuse it; one it could take names the scenarios it would
+    run."""
+    from simulate.selectors.harness_run_plan import build_run_plan_additions
     from simulate.selectors.run_cost import _unavailable_estimate, estimate_run
     from simulate.services.harness_releases import composition_of, unscorable_scenarios
     from simulate.services.harness_tool_reach import (
@@ -563,11 +589,14 @@ def preview_run(
     pins = resolve_run_pins(environment, picks=picks)
     # The run would be refused, so the preview is too.
     refuse_unpaired_pins(environment, pins)
+    exclusions = pair_exclusions(environment, pins=pins)
     locked_version = None
     if split is not None:
         selection = select_split(environment, pins, split, scenario_keys)
         locked_version = selection.locked_version
         scenario_keys = selection.scenario_keys
+    elif scenario_keys is not None:
+        refuse_excluded_scenarios(scenario_keys, exclusions, ignore=hidden)
     composition_selection: dict[str, Any] | None = None
     if (composition := composition_of(environment)) is not None:
         # Ready releases don't use authored readiness. Their binding proof is the
@@ -633,9 +662,18 @@ def preview_run(
     if runner_blockers and verdict["runnable"]:
         verdict["runnable"] = False
         verdict["blocked_code"] = "all_cases_blocked"
+    additions = build_run_plan_additions(
+        environment,
+        pins,
+        verdict=verdict,
+        scenario_keys=scenario_keys,
+        hidden=hidden,
+        trials=trials,
+    )
     if scenario_keys is not None:
         selected_count = len([key for key in scenario_keys if key not in hidden])
     else:
+        omitted = set(hidden) | set(exclusions)
         doc_scenarios = _version_scenarios(
             environment, _version_documents(environment, pins)
         )
@@ -644,12 +682,12 @@ def preview_run(
                 [
                     key
                     for one in doc_scenarios
-                    if (key := scenario_key(one)) and key not in hidden
+                    if (key := scenario_key(one)) and key not in omitted
                 ]
             )
         else:
             selected_count = environment.scenario_registrations.exclude(
-                scenario_key__in=hidden
+                scenario_key__in=omitted
             ).count()
     voice = _resolve_scenario_modality(environment, {}) == "voice"
     try:
@@ -668,6 +706,7 @@ def preview_run(
             pins.cached if pins is not None and _assembles(pins) else None
         ),
         **verdict,
+        **additions,
         **(
             {"scenario_keys": scenario_keys}
             if split is not None or composition_selection is not None

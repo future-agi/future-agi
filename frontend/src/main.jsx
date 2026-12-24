@@ -17,6 +17,7 @@ configureLocalMonaco();
 // Self-hosted WOFF2 faces (Inter + editor IBM Plex Sans).
 import "./assets/fonts/fonts.css";
 
+import "./components/charts/apex-defaults";
 import App from "./app";
 import { bootstrapSamlSession } from "./auth/saml-bootstrap";
 import { captureAwsMarketplaceLinkCode } from "./auth/aws-marketplace-link";

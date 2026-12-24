@@ -36,7 +36,7 @@ const CreateNewDataset = ({ open, onClose }) => {
             zIndex: 1,
           }}
         >
-          <Iconify icon="solar:close-linear" width={24} />
+          <Iconify icon="solar:close-linear" width={22} />
         </IconButton>
         <DialogTitle sx={{ fontWeight: "600" }}>Create Dataset</DialogTitle>
         <DialogContent>
@@ -52,7 +52,7 @@ const CreateNewDataset = ({ open, onClose }) => {
             <Iconify
               icon="solar:danger-circle-linear"
               color="grey"
-              width={24}
+              width={22}
               sx={{
                 marginRight: 0.5,
                 transform: "rotate(180deg)",
@@ -72,7 +72,7 @@ const CreateNewDataset = ({ open, onClose }) => {
                   border: "none",
                   borderBottom: "2px solid var(--border-default)",
                   outline: "none",
-                  fontSize: "16px",
+                  fontSize: "14px",
                 }}
               />
             </FormControl>

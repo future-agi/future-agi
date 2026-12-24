@@ -39,10 +39,11 @@ vi.mock("src/sections/omega/shared", async (importOriginal) => ({
   ...(await importOriginal()),
   useOmegaSession: () => session,
 }));
+const deployment = vi.hoisted(() => ({ display_mode: "oss", features: {} }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
   useCapabilities: () => ({
-    data: { display_mode: "oss", features: {} },
+    data: deployment,
     isLoading: false,
     isError: false,
   }),
@@ -54,6 +55,7 @@ const { default: SandboxesListPage } = await import("../SandboxesListPage");
 const ID = "sbx_0123456789abcdef01234567";
 
 beforeEach(() => {
+  deployment.display_mode = "oss";
   Object.assign(session, {
     state: "ready",
     code: null,
@@ -240,6 +242,7 @@ describe("omega.channel.v1 binary PTY protocol client", () => {
 describe("Sandboxes 10x Leap UI integration", () => {
 
   it("shows live pricing badge & persistent volume toggle in CreateSandboxDrawer", async () => {
+    deployment.display_mode = "cloud";
     const api = fakeApi();
     renderSandboxes(
       <CreateSandboxDrawer

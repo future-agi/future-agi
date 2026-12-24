@@ -323,17 +323,17 @@ export default function ImagineTab({
       >
         <Iconify
           icon="solar:stars-minimalistic-linear"
-          width={32}
+          width={29}
           sx={{ color: "common.white" }}
         />
       </Box>
 
-      <Typography fontSize={12} fontWeight={600} color="text.primary">
+      <Typography fontSize={11} fontWeight={600} color="text.primary">
         Imagine with AI
       </Typography>
 
       <Typography
-        fontSize={12}
+        fontSize={11}
         color="text.secondary"
         textAlign="center"
         maxWidth={360}
@@ -387,7 +387,7 @@ export default function ImagineTab({
             borderRadius: "4px",
             border: "1px solid",
             borderColor: "border.hover",
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 500,
             color: shownWidgets.length ? "text.primary" : "text.disabled",
             "&:hover": {
@@ -396,7 +396,7 @@ export default function ImagineTab({
             },
           }}
         >
-          <Iconify icon="solar:diskette-linear" width={14} />
+          <Iconify icon="solar:diskette-linear" width={13} />
           {isSaving ? "Saving..." : "Save View"}
         </ButtonBase>
 
@@ -412,7 +412,7 @@ export default function ImagineTab({
             borderRadius: "4px",
             border: "1px solid",
             borderColor: showChat ? "primary.main" : "divider",
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 500,
             color: showChat ? "primary.main" : "text.secondary",
             bgcolor: showChat ? "action.hover" : "transparent",
@@ -421,7 +421,7 @@ export default function ImagineTab({
             },
           }}
         >
-          <Iconify icon="solar:stars-minimalistic-linear" width={14} />
+          <Iconify icon="solar:stars-minimalistic-linear" width={13} />
           Chat
         </ButtonBase>
       </Box>
@@ -531,7 +531,7 @@ export default function ImagineTab({
         <Box sx={{ px: 0.5, py: 0.25 }}>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.primary",
               fontFamily: "'IBM Plex Sans', sans-serif",
@@ -541,7 +541,7 @@ export default function ImagineTab({
           </Typography>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.secondary",
               fontFamily: "'IBM Plex Sans', sans-serif",
               mt: 0.25,
@@ -566,7 +566,7 @@ export default function ImagineTab({
             autoFocus
             InputProps={{
               sx: {
-                fontSize: 12,
+                fontSize: 11,
                 fontFamily: "'IBM Plex Sans', sans-serif",
                 borderRadius: "4px",
               },

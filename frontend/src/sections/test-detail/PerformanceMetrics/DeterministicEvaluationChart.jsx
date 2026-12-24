@@ -74,7 +74,7 @@ const DeterministicEvaluationChart = ({ title, data }) => {
       enabled: true,
       formatter: (val) => `${val.toFixed(0)}%`,
       style: {
-        fontSize: "12px",
+        fontSize: "11px",
         fontWeight: 600,
       },
     },

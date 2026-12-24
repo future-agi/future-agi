@@ -8,18 +8,20 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/gemini"
 )
 
 // StatusFor is the HTTP status of an explicit route refused with code: 410
 // for an expired model, 404 when no provider matches the caller's filters,
-// 403 for every other refusal.
+// 400 for a routing preference or a server tool the route cannot honour, 403
+// for every other refusal.
 func StatusFor(code string) int {
 	switch code {
 	case CodeModelExpired:
 		return http.StatusGone
 	case CodeNoProviderMatches:
 		return http.StatusNotFound
-	case CodeProviderPreferenceUnavailable:
+	case CodeProviderPreferenceUnavailable, CodeServerToolUnsupported:
 		return http.StatusBadRequest
 	}
 	return http.StatusForbidden
@@ -68,11 +70,6 @@ func checkCatalogState(c *checker) (string, string) {
 // signature, so a later generation needs no config change. A configured
 // list of globs replaces the default.
 const ThoughtSignatureFromGeneration = 3
-
-// signedToolCallMarker separates a tool call id from the thought signature
-// restored by the native Gemini adapter. OpenRouter instead restores opaque
-// extra_content or reasoning_details, never this native-only ID marker.
-const signedToolCallMarker = "::sig::"
 
 // checkToolHistory is rule 10: Gemini refuses a transcript whose earlier
 // assistant tool calls lack a thought signature, as calls another model made
@@ -152,8 +149,11 @@ func hasUnsignedToolCall(req *models.ChatCompletionRequest, aggregator bool) boo
 			}
 			continue
 		}
+		// The native Gemini adapter restores the thought signature from the
+		// tool call id it signed, in either of its id forms. OpenRouter instead
+		// restores opaque extra_content or reasoning_details, never these ids.
 		for _, tc := range m.ToolCalls {
-			if !strings.Contains(tc.ID, signedToolCallMarker) {
+			if !gemini.IsSignedToolCallID(tc.ID) {
 				return true
 			}
 		}

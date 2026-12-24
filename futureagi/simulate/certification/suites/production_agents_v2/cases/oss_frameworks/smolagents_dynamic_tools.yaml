@@ -1,0 +1,24 @@
+case_key: smolagents_dynamic_tools
+name: smolagents dynamic tools Gradio agent
+tiers:
+- full
+source:
+  kind: github
+  repository: joejoe2/smolagents-dynamic-tools
+  commit_sha: 89ac57c29858b2895e0b8f05d21e03b0146df3e1
+agent:
+  connector: auto
+  credentials:
+  - openai-agentcc
+  env_preset: agentcc-openai
+  env:
+    openai_api_base: https://gateway.futureagi.com/v1
+    model_id: vertex_ai/gemini-3.7-flash
+    GRADIO_SERVER_NAME: 0.0.0.0
+    GRADIO_SERVER_PORT: '7860'
+authorization: futureagi
+expect:
+  outcome: completed
+known_issue:
+  url: https://github.com/future-agi/future-agi/issues/14908
+  reason: smolagents_lowercase_openai_api_key_alias_and_crash

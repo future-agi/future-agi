@@ -9,9 +9,9 @@ import TableCell from "@mui/material/TableCell";
 import TableRow from "@mui/material/TableRow";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import { alpha, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
+import { GatewayStatusChip } from "../components/frame";
 
 function formatCooldown(cooldownUntil) {
   if (!cooldownUntil) return null;
@@ -38,6 +38,13 @@ function isTokenExpired(account) {
   const diffMs = new Date(account.token_expires_at).getTime() - Date.now();
   return Number.isFinite(diffMs) && diffMs <= 0;
 }
+
+const HEALTH_TONE = {
+  default: "neutral",
+  warning: "warning",
+  error: "error",
+  success: "healthy",
+};
 
 function getLiveHealth(account) {
   if (account?.paused || account?.status === "paused") {
@@ -69,7 +76,7 @@ function getLiveHealth(account) {
     };
   }
   return {
-    label: "Active · Auto-refresh",
+    label: "Active",
     color: "success",
     detail: "OAuth session healthy and auto-refreshing",
   };
@@ -83,7 +90,6 @@ function formatCompact(n) {
 }
 
 function QuotaAndCacheCell({ account }) {
-  const theme = useTheme();
   const quota = account.quota || {};
   const headroom = Math.max(
     0,
@@ -125,7 +131,9 @@ function QuotaAndCacheCell({ account }) {
 
   const capParts = [];
   if (Number(account.daily_token_cap) > 0) {
-    capParts.push(`${Number(account.daily_token_cap).toLocaleString()} tokens/day`);
+    capParts.push(
+      `${Number(account.daily_token_cap).toLocaleString()} tokens/day`,
+    );
   }
   if (Number(account.monthly_usd_cap) > 0) {
     capParts.push(`$${Number(account.monthly_usd_cap).toLocaleString()}/month`);
@@ -142,8 +150,8 @@ function QuotaAndCacheCell({ account }) {
       >
         <Typography
           variant="s3"
-          fontWeight={600}
-          color={hitPct > 0 ? "success.main" : "text.primary"}
+          fontWeight="fontWeightMedium"
+          color="text.primary"
           sx={{ fontVariantNumeric: "tabular-nums" }}
         >
           {hitPct}% cache hit
@@ -160,12 +168,7 @@ function QuotaAndCacheCell({ account }) {
         variant="determinate"
         value={cooling ? 100 : Math.max(4, utilization)}
         color={barColor}
-        sx={{
-          mt: 0.5,
-          height: 5,
-          borderRadius: 3,
-          bgcolor: alpha(theme.palette.text.primary, 0.08),
-        }}
+        sx={{ mt: 0.5 }}
       />
       {capsSummary && (
         <Typography
@@ -199,7 +202,7 @@ export default function AccountPoolRow({
   const isWorkspace =
     account.scope === "workspace_pool" || account.scope === "workspace";
   const isPaused = Boolean(account.paused || account.status === "paused");
-  const scopeLabel = isWorkspace ? "Team Pool" : "Only Me";
+  const scopeLabel = isWorkspace ? "Team pool" : "Only me";
   const health = getLiveHealth(account);
   const needsReauth = health.label === "Re-auth needed";
   const ownerName = account.owner_name || "";
@@ -223,8 +226,8 @@ export default function AccountPoolRow({
     <Tooltip
       title={
         canToggleScope
-          ? "Click to switch between Team Pool and Only Me"
-          : "Only organization admins can change Team Pool sharing"
+          ? "Click to switch between team pool and only me"
+          : "Only organization admins can change team pool sharing"
       }
     >
       <Chip
@@ -239,24 +242,33 @@ export default function AccountPoolRow({
         }}
         data-testid={`pool-scope-toggle-${account.id}`}
         label={scopeLabel}
-        color={isWorkspace ? "primary" : "default"}
-        variant={isWorkspace ? "filled" : "outlined"}
+        variant="outlined"
       />
     </Tooltip>
   );
 
   const modelsUnverified =
-    account?.models_status === "unverified" || account?.models_verified === false;
+    account?.models_status === "unverified" ||
+    account?.models_verified === false;
   const healthBadge = (
-    <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap>
+    <Stack
+      direction="row"
+      spacing={0.5}
+      alignItems="center"
+      flexWrap="wrap"
+      useFlexGap
+    >
       <Tooltip title={health.detail}>
-        <Chip
-          size="small"
-          label={health.label}
-          color={health.color}
-          variant="outlined"
+        <Box
+          component="span"
+          sx={{ display: "inline-flex" }}
           data-testid={`pool-health-badge-${account.id}`}
-        />
+        >
+          <GatewayStatusChip
+            tone={HEALTH_TONE[health.color] || "neutral"}
+            label={health.label}
+          />
+        </Box>
       </Tooltip>
       {modelsUnverified && (
         <Chip
@@ -282,13 +294,13 @@ export default function AccountPoolRow({
       <Button
         size="small"
         variant="outlined"
-        startIcon={<Iconify icon="solar:chart-2-linear" width={15} />}
+        startIcon={<Iconify icon="solar:chart-2-linear" width={14} />}
         {...(onViewUsage
           ? { onClick: () => onViewUsage(account) }
           : { component: "a", href: usageHref })}
         data-testid={`pool-usage-btn-${account.id}`}
       >
-        Usage &amp; Logs
+        Usage and logs
       </Button>
       {(onRefreshOAuth || onReconnect) && (
         <Button

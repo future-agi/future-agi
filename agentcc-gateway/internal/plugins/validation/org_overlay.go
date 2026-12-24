@@ -120,7 +120,7 @@ type capabilitySwitch struct {
 var capabilitySwitches = []capabilitySwitch{
 	{"function_calling", "the request sends tools",
 		func(c *tenant.CapabilityOverrideOrg) *bool { return c.FunctionCalling },
-		func(r *models.ChatCompletionRequest) bool { return len(r.Tools) > 0 }},
+		func(r *models.ChatCompletionRequest) bool { return len(r.Tools) > 0 || hasExtra(r, "functions") }},
 	{"parallel_tool_calls", "the request sets parallel_tool_calls",
 		func(c *tenant.CapabilityOverrideOrg) *bool { return c.ParallelToolCalls },
 		func(r *models.ChatCompletionRequest) bool { return extraTrue(r, "parallel_tool_calls") }},

@@ -113,7 +113,7 @@ export default function CopyId({
           </Typography>
           <Iconify
             icon={copied ? "solar:check-linear" : "solar:copy-linear"}
-            width={12}
+            width={11}
             sx={{ color: copied ? "status.success.fg" : "inherit" }}
           />
         </Box>
@@ -131,7 +131,7 @@ export default function CopyId({
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:hashtag-linear" width={18} />
+            <Iconify icon="solar:hashtag-linear" width={16} />
           </ListItemIcon>
           Copy id
         </MenuItem>
@@ -143,7 +143,7 @@ export default function CopyId({
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:programming-linear" width={18} />
+              <Iconify icon="solar:programming-linear" width={16} />
             </ListItemIcon>
             Copy API path
           </MenuItem>
@@ -156,7 +156,7 @@ export default function CopyId({
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:code-square-linear" width={18} />
+              <Iconify icon="solar:code-square-linear" width={16} />
             </ListItemIcon>
             Copy as API call
           </MenuItem>
@@ -168,7 +168,7 @@ export default function CopyId({
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:link-linear" width={18} />
+            <Iconify icon="solar:link-linear" width={16} />
           </ListItemIcon>
           Copy link
         </MenuItem>

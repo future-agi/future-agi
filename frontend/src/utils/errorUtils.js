@@ -51,6 +51,27 @@ export function getRefusalMessage(error) {
   return refusal ? refusalMessage(refusal) : null;
 }
 
+// A paid feature this organization can't turn on (402 with `upgrade_required`):
+// the server's sentence, plus what unlocks it when that sentence doesn't say.
+// Null for anything else, so callers keep their existing copy.
+export function getUpgradeRequiredMessage(error) {
+  const data = error?.response?.data || error;
+  const status = error?.response?.status ?? error?.statusCode;
+  if (status !== RESPONSE_CODES.PAYMENT_REQUIRED || !data?.upgrade_required)
+    return null;
+  const message = pickMessage(data.message, data.error?.message, data.error);
+  if (!isShowableShape(message) || !hasNoInternalDetail(message)) return null;
+  if (data.code === "PLAN_FEATURE_MISSING") {
+    return data.upgrade_cta?.text
+      ? `${message} ${data.upgrade_cta.text} to use it.`
+      : `${message} Talk to us about a plan that includes it.`;
+  }
+  if (data.code === "EE_CODE_UNAVAILABLE") {
+    return `${message} It needs the Enterprise Edition and an Enterprise license.`;
+  }
+  return message;
+}
+
 const hasTerminalPunctuation = (message) => /[.!?]$/.test(message);
 
 const pickMessage = (...messages) =>
@@ -95,10 +116,7 @@ const FIXED_USER_REFUSALS = new Set([
 export function getSafeActionErrorMessage(
   error,
   fallback,
-  {
-    maxLength = SAFE_MESSAGE_MAX_LENGTH,
-    allowPermissionDenied = false,
-  } = {},
+  { maxLength = SAFE_MESSAGE_MAX_LENGTH, allowPermissionDenied = false } = {},
 ) {
   const gatewayRemedy = getGatewayAuthenticationErrorMessage(error);
   if (gatewayRemedy) return gatewayRemedy;
@@ -290,7 +308,8 @@ export function getSignupFieldErrors(error) {
     const detailKeys = Object.keys(error.details);
     if (
       detailKeys.some(
-        (key) => key in SIGNUP_FIELD_TO_FORM_FIELD || key === "non_field_errors",
+        (key) =>
+          key in SIGNUP_FIELD_TO_FORM_FIELD || key === "non_field_errors",
       )
     ) {
       fieldErrors = error.details;

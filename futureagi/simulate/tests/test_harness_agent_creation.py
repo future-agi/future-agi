@@ -1778,6 +1778,13 @@ class TestPreflightParity:
 
 
 class TestSandboxProvider:
+    @pytest.fixture(autouse=True)
+    def _stub_sandbox_github_head(self, monkeypatch):
+        monkeypatch.setattr(
+            "simulate.services.agent_versions.branch_head_of",
+            lambda *_args, **_kwargs: "a" * 40,
+        )
+
     def test_values_are_stored_for_the_sandbox_server(
         self, client, user, workspace, settings
     ):

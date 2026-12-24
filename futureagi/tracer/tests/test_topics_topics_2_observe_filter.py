@@ -38,6 +38,90 @@ def test_parse_topic_param():
         assert observe_filter.parse_topic_param(bad) is None
 
 
+def test_parse_topic_slice():
+    narrowing = ";outcome=unresolved;signal=reasked;attr.prompt_version=v2.4"
+    param = f"want:{TOPIC_ID}{narrowing}"
+    assert observe_filter.parse_topic_param(param) == ("want", TOPIC_ID)
+    assert observe_filter.parse_topic_slice(param) == {
+        "outcome": "unresolved",
+        "signal": "reasked",
+        "attrs": {"prompt_version": "v2.4"},
+    }
+    # Close the loop's "N with errors" opens the units that logged one.
+    errored = observe_filter.parse_topic_slice(f"want:{TOPIC_ID};errors=yes")
+    assert errored == {"errors": True}
+    # Anything else in a slice is left out.
+    bad = f"want:{TOPIC_ID};outcome=sideways;signal=x;attr.a__in=1;attr.=2;model"
+    assert observe_filter.parse_topic_slice(bad) == {}
+    assert observe_filter.parse_topic_slice(f"want:{TOPIC_ID};errors=no") == {}
+    # A key whose values are never read back is never matched on.
+    reserved = f"want:{TOPIC_ID};attr.fi.skill=x;attr.fi.skill.files_read.path=y"
+    assert observe_filter.parse_topic_slice(reserved) == {}
+    assert observe_filter.parse_topic_slice(f"want:{TOPIC_ID}") == {}
+
+
+@pytest.mark.django_db
+def test_a_slice_keeps_the_topics_units_in_it(observe_project):
+    """Explore opens a topic's sessions that ended unresolved, that showed a
+    behaviour, or of one group: the list holds those, and says which."""
+    TopicConfig.objects.create(project=observe_project, status=TopicConfigStatus.LIVE)
+    refunds = _topics.topic(observe_project, "Refunds")
+    readings = [
+        ("unresolved", {"reasked": 1}, "v2.4", {"failure_present": True}),
+        ("abandoned", {}, "v2.3", {}),
+        ("resolved", {"reasked": 1}, "v2.4", {"metrics": {"error_count": 2}}),
+    ]
+    for index, (outcome, signals, version, errors) in enumerate(readings):
+        reading = store.upsert_fact(
+            observe_project,
+            "sessions",
+            f"r-{index}",
+            started_at=NOW - timedelta(hours=index + 1),
+            outcome=outcome,
+            signals=signals,
+            **errors,
+            # "in" is also a lookup's name: read as a key all the same.
+            attrs={"prompt_version": version, "in": "yes" if index == 0 else "no"},
+        )
+        store.assign(
+            observe_project,
+            "want",
+            reading,
+            str(refunds.id),
+            assigned_by="centroid",
+            taxonomy_version=1,
+        )
+    window = observe_filter.window_from_filters([])
+
+    def listed(narrowing):
+        entries, meta = observe_filter.topic_filter_entries(
+            str(observe_project.id),
+            f"want:{refunds.id};{narrowing}",
+            "sessions",
+            window,
+        )
+        return entries[0]["filter_config"]["filter_value"], meta["topic_filter"]
+
+    # Abandoned reads as unresolved, as everywhere in Topics.
+    ids, meta = listed("outcome=unresolved")
+    assert ids == ["r-0", "r-1"]
+    assert meta["matched"] == 2
+    assert meta["slice"] == {"outcome": "unresolved"}
+    assert listed("signal=reasked")[0] == ["r-0", "r-2"]
+    assert listed("attr.prompt_version=v2.4")[0] == ["r-0", "r-2"]
+    assert listed("outcome=resolved;attr.prompt_version=v2.4")[0] == ["r-2"]
+    assert listed("attr.in=yes")[0] == ["r-0"]
+    # Logged an error: a failed step or an error count, as the page counts.
+    ids, meta = listed("errors=yes")
+    assert ids == ["r-0", "r-2"]
+    assert meta["slice"] == {"errors": True}
+    assert listed("errors=yes;outcome=resolved")[0] == ["r-2"]
+    # A slice nothing is in matches nothing.
+    none, meta = listed("attr.prompt_version=v9")
+    assert none == [observe_filter.NIL_ID]
+    assert meta["matched"] == 0
+
+
 def test_window_from_filters():
     now = datetime(2026, 12, 9, 12, tzinfo=UTC)
 
@@ -186,6 +270,29 @@ def test_the_id_list_is_capped_and_says_so(observe_project, monkeypatch):
     assert entries[0]["filter_config"]["filter_value"] == ["Refunds-0", "Refunds-1"]
     assert meta["topic_filter"]["truncated"] is True
     assert meta["topic_filter"]["matched"] == 3
+
+
+@pytest.mark.django_db
+def test_a_trace_list_holds_its_own_newest_units_and_names_the_cap(observe_project):
+    # The Trace lists pass a smaller cap, which their bounded read can page
+    # through; the meta says how many units the list holds.
+    refunds = _topics.topic(observe_project, "Refunds")
+    _sorted_into(observe_project, refunds, 3)
+    window = observe_filter.window_from_filters([])
+    entries, meta = observe_filter.topic_filter_entries(
+        str(observe_project.id), f"want:{refunds.id}", "sessions", window, 2
+    )
+    assert entries[0]["filter_config"]["filter_value"] == ["Refunds-0", "Refunds-1"]
+    assert meta["topic_filter"]["truncated"] is True
+    assert meta["topic_filter"]["matched"] == 3
+    assert meta["topic_filter"]["cap"] == 2
+    # Under the cap, nothing is held back and no cap is named.
+    _, meta = observe_filter.topic_filter_entries(
+        str(observe_project.id), f"want:{refunds.id}", "sessions", window, 5
+    )
+    assert meta["topic_filter"]["truncated"] is False
+    assert "cap" not in meta["topic_filter"]
+    assert observe_filter.TRACE_LIST_MAX_IDS < observe_filter.MAX_IDS
 
 
 @pytest.mark.django_db

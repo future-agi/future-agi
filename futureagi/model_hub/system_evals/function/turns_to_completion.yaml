@@ -1,0 +1,109 @@
+eval_id: 293
+name: turns_to_completion
+display_name: "Turns To Completion"
+description: Computes mean dialogue turns across simulation sessions and scores efficiency against target and maximum turn bounds.
+criteria: Measures average dialogue turns to completion across simulation sessions; fewer turns yield a higher efficiency score.
+eval_tags:
+- Simulation
+- Agent
+- Voice
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  function_params_schema:
+    target_turns:
+      type: number
+      default: 5.0
+      minimum: 0
+    max_turns:
+      type: number
+      default: 20.0
+      minimum: 1
+  config_params_desc:
+    output: Simulation results JSON list (or injected via _simulation_results).
+    target_turns: Mean turn count that scores 1.0 (default 5.0).
+    max_turns: Mean turn count at or above which score reaches 0.0 (default 20.0).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+
+        raw = kwargs.get("_simulation_results")
+        if raw is None:
+            raw = output
+        if isinstance(raw, str):
+            text = raw.strip()
+            if not text:
+                raw = []
+            else:
+                try:
+                    raw = json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(
+                        f"Cannot parse simulation results JSON: {exc}"
+                    ) from exc
+        if not isinstance(raw, list):
+            raw = []
+
+        raw_target = kwargs.get("target_turns")
+        raw_max = kwargs.get("max_turns")
+        if isinstance(raw_target, bool) or isinstance(raw_max, bool):
+            raise ValueError("Invalid turns_to_completion bounds: booleans not allowed")
+        try:
+            target_turns = 5.0 if raw_target is None else float(raw_target)
+            max_turns = 20.0 if raw_max is None else float(raw_max)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid turns_to_completion bounds: {exc}") from exc
+        if not math.isfinite(target_turns) or not math.isfinite(max_turns):
+            raise ValueError("Invalid turns_to_completion bounds: bounds must be finite")
+        if target_turns < 0 or max_turns <= target_turns:
+            raise ValueError(
+                "Invalid turns_to_completion bounds: max_turns must exceed target_turns"
+            )
+
+        rows = [row for row in raw if isinstance(row, dict)]
+        turn_counts = []
+        for row in rows:
+            val = row.get("turns")
+            if val is None or isinstance(val, bool):
+                continue
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid turn count value: {val!r}") from exc
+            if not math.isfinite(num):
+                raise ValueError(f"Turn count must be finite: {val!r}")
+            if num < 0:
+                raise ValueError(f"Turn count must be non-negative: {num}")
+            turn_counts.append(num)
+
+        if not turn_counts:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no turn counts in simulation results",
+            }
+
+        mean_turns = sum(turn_counts) / len(turn_counts)
+        if mean_turns <= target_turns:
+            score = 1.0
+        elif mean_turns >= max_turns:
+            score = 0.0
+        else:
+            score = 1.0 - (mean_turns - target_turns) / (max_turns - target_turns)
+        return {
+            "score": round(score, 4),
+            "reason": (
+                f"Mean turns to completion: {mean_turns:.2f} across "
+                f"{len(turn_counts)} sessions (target {target_turns:g}, max {max_turns:g})"
+            ),
+        }

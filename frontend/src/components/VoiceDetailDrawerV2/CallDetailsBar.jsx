@@ -35,9 +35,9 @@ const MetricChip = ({ label, value }) => (
       borderColor: "divider",
       borderRadius: "4px",
       minWidth: 64,
-      fontSize: 12,
+      fontSize: 11,
       color: "text.primary",
-      lineHeight: "16px",
+      lineHeight: "14px",
       whiteSpace: "nowrap",
     }}
   >
@@ -110,7 +110,7 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
     >
       <Iconify
         icon="solar:tag-linear"
-        width={14}
+        width={13}
         sx={{ color: "text.disabled" }}
       />
       {normalized.map((tag, idx) => (
@@ -155,7 +155,7 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
           size="small"
           color="inherit"
           onClick={() => setIsAdding(true)}
-          startIcon={<Iconify icon="solar:add-linear" width={12} />}
+          startIcon={<Iconify icon="solar:add-linear" width={11} />}
           sx={{ color: "text.secondary" }}
         >
           tag
@@ -209,14 +209,20 @@ const formatEndedReason = (reason) => {
   return raw;
 };
 
-const CallDetailsBar = ({ data, onAction, hiddenActionIds = [] }) => {
+// hideStatusChip: for hosts whose header already shows the call's outcome.
+const CallDetailsBar = ({
+  data,
+  onAction,
+  hiddenActionIds = [],
+  hideStatusChip = false,
+}) => {
   const chips = useMemo(() => {
     const out = [];
     const callType = data?.call_type;
     if (callType) out.push({ label: "Type", value: String(callType) });
 
     const status = data?.status;
-    if (status) {
+    if (status && !hideStatusChip) {
       out.push({
         label: "Status",
         value: String(status).replace(/_/g, " "),
@@ -252,7 +258,7 @@ const CallDetailsBar = ({ data, onAction, hiddenActionIds = [] }) => {
       });
     }
     return out;
-  }, [data]);
+  }, [data, hideStatusChip]);
 
   const providerEndReason = useMemo(() => {
     const raw =
@@ -339,9 +345,9 @@ const CallDetailsBar = ({ data, onAction, hiddenActionIds = [] }) => {
         <Box
           sx={{
             mt: 0.5,
-            fontSize: 12,
+            fontSize: 11,
             color: "text.secondary",
-            lineHeight: "16px",
+            lineHeight: "14px",
           }}
         >
           {`${formatProviderLabel(data?.provider || data?.call_metadata?.provider) || "Provider"}: ${providerEndReason}`}
@@ -363,6 +369,7 @@ CallDetailsBar.propTypes = {
   data: PropTypes.object,
   onAction: PropTypes.func,
   hiddenActionIds: PropTypes.arrayOf(PropTypes.string),
+  hideStatusChip: PropTypes.bool,
 };
 
 export default CallDetailsBar;

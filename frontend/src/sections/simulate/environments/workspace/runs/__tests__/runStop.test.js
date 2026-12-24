@@ -102,4 +102,19 @@ describe("runStop", () => {
       "Stopped: cleanup finished. Finished trials are kept.",
     );
   });
+
+  it("keeps 'so the agent may still be running' in stopLiveLineOf for sandbox cleanup_failed", () => {
+    const line = stopLiveLineOf({
+      ...windows,
+      cleanup_grace_minutes: 10,
+      status: "cleanup_failed",
+      kind: "sandbox",
+      provider: null,
+      requested_at: at,
+      confirmed_by: "cleanup_failed",
+    });
+    expect(line).toBe(
+      "Cleanup failed: the stop wasn't confirmed after 10 minutes, so the agent may still be running. Finished trials are kept.",
+    );
+  });
 });

@@ -445,8 +445,8 @@ export default function SavedViewsMenu({
           color="inherit"
           aria-haspopup="menu"
           onClick={(e) => setAnchor(e.currentTarget)}
-          startIcon={<Iconify icon="solar:book-bookmark-linear" width={16} />}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+          startIcon={<Iconify icon="solar:book-bookmark-linear" width={14} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           sx={{
             typography: "s2",
             color: "text.secondary",
@@ -485,7 +485,7 @@ export default function SavedViewsMenu({
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:restart-linear" width={18} />
+              <Iconify icon="solar:restart-linear" width={16} />
             </ListItemIcon>
             <ListItemText primaryTypographyProps={{ typography: "s1" }}>
               Reset to default
@@ -500,7 +500,7 @@ export default function SavedViewsMenu({
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:diskette-linear" width={18} />
+            <Iconify icon="solar:diskette-linear" width={16} />
           </ListItemIcon>
           <ListItemText primaryTypographyProps={{ typography: "s1" }}>
             Save as…
@@ -548,7 +548,7 @@ export default function SavedViewsMenu({
                   copyLink(v);
                 }}
               >
-                <Iconify icon="solar:link-linear" width={16} />
+                <Iconify icon="solar:link-linear" width={14} />
               </IconButton>
             </CustomTooltip>
             {canDeleteView(v) && (
@@ -561,7 +561,7 @@ export default function SavedViewsMenu({
                     handleDelete(v);
                   }}
                 >
-                  <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+                  <Iconify icon="solar:trash-bin-trash-linear" width={14} />
                 </IconButton>
               </CustomTooltip>
             )}

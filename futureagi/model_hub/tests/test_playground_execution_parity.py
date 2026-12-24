@@ -35,7 +35,9 @@ def preview(monkeypatch):
         )
         request.organization = org
         request.workspace = workspace
-        force_authenticate(request, user=SimpleNamespace(is_authenticated=True))
+        force_authenticate(
+            request, user=SimpleNamespace(is_authenticated=True, pk="user-1")
+        )
         return playground.EvalPlayGroundAPIView.as_view()(request)
 
     return SimpleNamespace(
@@ -84,6 +86,7 @@ def test_post_passes_workspace_and_all_contexts_and_returns_feedback_log_id(prev
         use_working_copy=False,
         resolved_version=None,
         playground_call_id=None,
+        actor_user_id="user-1",
     )
 
 

@@ -264,6 +264,7 @@ class AgentVersion(BaseModel):
             observability_enabled=observability_is_on(agent),
             model=agent.model,
             model_details=agent.model_details,
+            websocket_url=agent.websocket_url,
             livekit_url=livekit_url,
             livekit_agent_name=livekit_agent_name,
             livekit_config_json=livekit_config_json or None,
@@ -329,6 +330,7 @@ class AgentVersion(BaseModel):
         # the same destination; never move it or copy a key from history.
         provider = snapshot.get("provider")
         assistant = snapshot.get("assistant_id")
+        previous_provider = agent.provider
         current = (logical(agent.provider), agent.assistant_id or "")
         if current != (logical(provider), assistant or ""):
             agent.api_key = ""
@@ -429,4 +431,26 @@ class AgentVersion(BaseModel):
                 )
                 copy_version_skills(version, restored_version)
                 self._restored_version = restored_version
+        from simulate.services.voice_binding_writer import provider_change_clears
+
+        if provider_change_clears(previous_provider, agent.provider):
+            # A key saved for one provider never reaches another, and a voice
+            # provider's endpoint URL could change freely. Cleared once the
+            # restored version is written, so a key it copied goes too.
+            from simulate.services.agent_definition import clear_moved_endpoint_keys
+
+            clear_moved_endpoint_keys(
+                agent,
+                providers=(previous_provider, agent.provider),
+                keep_definition_key=False,
+            )
+            if not getattr(self, "_restored_version", None):
+                active = agent.active_version or agent.latest_version
+                if active is not None:
+                    active_snapshot = dict(active.configuration_snapshot or {})
+                    active_snapshot["provider"] = agent.provider
+                    active_snapshot["agent_type"] = agent.agent_type
+                    active_snapshot["websocket_url"] = agent.websocket_url or ""
+                    active.configuration_snapshot = active_snapshot
+                    active.save(update_fields=["configuration_snapshot", "updated_at"])
         return agent

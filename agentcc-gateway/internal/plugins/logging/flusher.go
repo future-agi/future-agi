@@ -120,15 +120,16 @@ const spoolOldestWarn = time.Hour
 const reasonNoRequestID = "no_request_id"
 
 // logFlushPayload is one webhook batch. Logs holds log entries and, next to
-// them, events (records with a kind); it is written from logBatch.
+// them, events (records with a kind); encodeLogs writes it.
 type logFlushPayload struct {
 	Logs []logEntry `json:"logs"`
 }
 
-// logBatch is the webhook batch as sent: log entries, then events.
-type logBatch struct {
-	Logs []any `json:"logs"`
-}
+// The webhook batch as sent, written around its log entries, then events.
+const (
+	logBatchOpen  = `{"logs":[`
+	logBatchClose = `]}`
+)
 
 // logEntry is one request's entry in the webhook batch (log-entry-v2, plan
 // section 6.3): the v1 fields, then the v2 fields, every one of which is
@@ -339,7 +340,7 @@ func (f *LogFlusher) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			f.flush()
+			f.flushPaced(nil) // the last flush does not wait
 			slog.Info("log flusher stopped")
 			return
 		case <-f.stop:
@@ -525,6 +526,15 @@ func encodeLogs(records []TraceRecord) ([]byte, error) {
 }
 
 func (f *LogFlusher) encodeLogs(records []TraceRecord, events []json.RawMessage) ([]byte, error) {
+	return f.encodeLogsPaced(records, events, nil)
+}
+
+// encodeLogsPaced is encodeLogs with a rest between records when pace says so.
+// It writes the bytes json.Marshal would for the whole batch, and like that
+// call it fails as a whole when one record or event cannot be encoded.
+func (f *LogFlusher) encodeLogsPaced(records []TraceRecord, events []json.RawMessage, pace *encodePacer) ([]byte, error) {
+	turn := pace.begin()
+	defer turn.end()
 	f.mu.Lock()
 	states := make([]*requestState, len(records))
 	for i, rec := range records {
@@ -532,7 +542,19 @@ func (f *LogFlusher) encodeLogs(records []TraceRecord, events []json.RawMessage)
 	}
 	f.mu.Unlock()
 
-	items := make([]any, 0, len(records)+len(events))
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	add := func(item any) error {
+		if buf.Len() > len(logBatchOpen) {
+			buf.WriteByte(',')
+		}
+		if err := enc.Encode(item); err != nil {
+			return err
+		}
+		buf.Truncate(buf.Len() - 1) // the newline Encode adds
+		return nil
+	}
+	buf.WriteString(logBatchOpen)
 	for i, rec := range records {
 		var entry logEntry
 		if st := states[i]; st != nil {
@@ -540,12 +562,19 @@ func (f *LogFlusher) encodeLogs(records []TraceRecord, events []json.RawMessage)
 		} else {
 			entry = buildLogEntryV1(rec)
 		}
-		items = append(items, entry)
+		if err := add(entry); err != nil {
+			return nil, err
+		}
+		turn.step()
 	}
 	for _, e := range events {
-		items = append(items, e)
+		if err := add(e); err != nil {
+			return nil, err
+		}
+		turn.step()
 	}
-	return json.Marshal(logBatch{Logs: items})
+	buf.WriteString(logBatchClose)
+	return buf.Bytes(), nil
 }
 
 // buildLogEntry is a request's log-entry-v2: the v1 fields from rec, and the
@@ -901,18 +930,48 @@ func splitChunksByBytes(chunks [][]TraceRecord, maxBytes int) [][]TraceRecord {
 	return bounded
 }
 
+// serializeBodies encodes the bodies that records still hold as structs, in
+// place, so that estimateRecordBytes sees their real size. The payload reuses
+// the bytes. A body the log entry will leave out stays as it is. It stops when
+// ctx ends: nothing is sent after that.
+func (f *LogFlusher) serializeBodies(ctx context.Context, records []TraceRecord, pace *encodePacer) {
+	turn := pace.begin()
+	defer turn.end()
+	f.mu.Lock()
+	skip := make([]bool, len(records))
+	for i, rec := range records {
+		st := f.states[rec.RequestID]
+		skip[i] = st != nil && !st.opts.IncludeBodies
+	}
+	f.mu.Unlock()
+	for i := range records {
+		if ctx.Err() != nil {
+			return
+		}
+		rec := &records[i]
+		if skip[i] {
+			continue
+		}
+		if rec.RequestBody != nil && len(rec.RequestBodyJSON) == 0 {
+			if raw, err := json.Marshal(rec.RequestBody); err == nil {
+				rec.RequestBodyJSON, rec.RequestBody = raw, nil
+			}
+		}
+		if rec.ResponseBody != nil && len(rec.ResponseBodyJSON) == 0 {
+			if raw, err := json.Marshal(rec.ResponseBody); err == nil {
+				rec.ResponseBodyJSON, rec.ResponseBody = raw, nil
+			}
+		}
+		turn.step()
+	}
+}
+
 // estimateRecordBytes is a cheap upper-bound guess of a record's encoded
 // size, used to keep each webhook POST under the batch byte caps.
 func estimateRecordBytes(rec TraceRecord) int {
 	size := 512 + len(rec.RequestID) + len(rec.Model) + len(rec.ResolvedModel) +
 		len(rec.Provider) + len(rec.ErrorMessage) + len(rec.RequestBodyJSON) +
 		len(rec.ResponseBodyJSON)
-	if len(rec.RequestBodyJSON) == 0 && rec.RequestBody != nil {
-		size += 4096
-	}
-	if len(rec.ResponseBodyJSON) == 0 && rec.ResponseBody != nil {
-		size += 4096
-	}
 	for k, vs := range rec.RequestHeaders {
 		size += len(k) + 8
 		for _, v := range vs {
@@ -925,7 +984,13 @@ func estimateRecordBytes(rec TraceRecord) int {
 	return size
 }
 
+// flush sends what is buffered, spreading the encoding over time unless the
+// flush before it failed.
 func (f *LogFlusher) flush() {
+	f.flushPaced(f.newEncodePacer())
+}
+
+func (f *LogFlusher) flushPaced(pace *encodePacer) {
 	f.sendMu.Lock()
 	defer f.sendMu.Unlock()
 
@@ -936,6 +1001,31 @@ func (f *LogFlusher) flush() {
 		return
 	}
 
+	// A flush counts as one failure however many of its batches fail, so a
+	// short outage does not use up the retries of a flush split into many.
+	f.mu.Lock()
+	attempt := f.consecutiveFails + 1
+	f.mu.Unlock()
+	if attempt > 1 {
+		// The last flush failed. If this one fails too, its records go back
+		// into the buffer: the longer it takes, the less room they find.
+		pace = nil
+	}
+	var failed atomic.Bool
+	defer func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.consecutiveFails = 0
+		if failed.Load() && attempt <= maxFlushRetries {
+			f.consecutiveFails = attempt
+		}
+	}()
+	send := func(records []TraceRecord, events []json.RawMessage) {
+		if !f.flushBatch(records, events, attempt, pace) {
+			failed.Store(true)
+		}
+	}
+
 	batchSize := f.maxBatchSize
 	if batchSize <= 0 {
 		batchSize = defaultMaxWebhookBatch
@@ -944,11 +1034,12 @@ func (f *LogFlusher) flush() {
 	if batchBytes <= 0 {
 		batchBytes = defaultMaxWebhookBatchBytes
 	}
+	f.serializeBodies(f.sendCtx, records, pace)
 	chunks := splitRecordChunksBySize(records, batchSize, batchBytes)
 	chunks = splitChunksByBytes(chunks, maxFlushBatchBytes)
 	if len(chunks) == 0 {
 		// Events only.
-		f.flushBatch(nil, events)
+		send(nil, events)
 		return
 	}
 	concurrency := f.maxConcurrent
@@ -958,7 +1049,7 @@ func (f *LogFlusher) flush() {
 			if i == 0 {
 				chunkEvents = events
 			}
-			f.flushBatch(chunk, chunkEvents)
+			send(chunk, chunkEvents)
 		}
 		return
 	}
@@ -977,20 +1068,22 @@ func (f *LogFlusher) flush() {
 		go func(c []TraceRecord, ev []json.RawMessage) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			f.flushBatch(c, ev)
+			send(c, ev)
 		}(chunk, chunkEvents)
 	}
 	wg.Wait()
 }
 
-func (f *LogFlusher) flushBatch(records []TraceRecord, events []json.RawMessage) {
-	body, err := f.encodeLogs(records, events)
+// flushBatch sends one batch of a flush that is the attempt-th in a row to
+// fail if it fails, and reports false when the send failed and may be retried.
+func (f *LogFlusher) flushBatch(records []TraceRecord, events []json.RawMessage, attempt int, pace *encodePacer) bool {
+	body, err := f.encodeLogsPaced(records, events, pace)
 	if err != nil {
 		slog.Error("log flusher: marshal failed", "error", err, "count", len(records), "events", len(events))
 		f.droppedRecords.Add(int64(len(records)))
 		f.drop(records)
 		f.countLostEvents(len(events))
-		return
+		return true
 	}
 
 	postCtx, cancel := f.batchContext(f.sendCtx, len(records)+len(events))
@@ -1000,47 +1093,37 @@ func (f *LogFlusher) flushBatch(records []TraceRecord, events []json.RawMessage)
 		// Close's deadline passed during the send; Close counts these.
 		f.reEnqueue(records)
 		f.requeueEvents(events)
-		return
+		return true
 	}
 	if retryable(status, err) {
 		cause := slog.Any("error", err)
 		if err == nil {
 			cause = slog.Int("status", status)
 		}
-		f.mu.Lock()
-		f.consecutiveFails++
-		fails := f.consecutiveFails
-		f.mu.Unlock()
-		if fails > maxFlushRetries && !f.closing() {
+		if attempt > maxFlushRetries && !f.closing() {
 			if f.spoolRecords(records, events) {
 				slog.Warn("log flusher: webhook unavailable, spooled records for later delivery",
-					cause, "count", len(records), "consecutive_failures", fails)
-				f.mu.Lock()
-				f.consecutiveFails = 0
-				f.mu.Unlock()
-				return
+					cause, "count", len(records), "consecutive_failures", attempt)
+				return false
 			}
 			slog.Error("log flusher: max retries exceeded, dropping records",
 				cause,
 				"count", len(records),
-				"consecutive_failures", fails,
+				"consecutive_failures", attempt,
 			)
-			f.mu.Lock()
-			f.consecutiveFails = 0
-			f.mu.Unlock()
 			f.droppedRecords.Add(int64(len(records)))
 			f.drop(records)
 			f.countLostEvents(len(events))
-			return
+			return false
 		}
 		slog.Error("log flusher: send failed, re-enqueuing records",
 			cause,
 			"count", len(records),
-			"retry", fails,
+			"retry", attempt,
 		)
 		f.reEnqueue(records)
 		f.requeueEvents(events)
-		return
+		return false
 	}
 	if status >= 400 {
 		// Any refusal but a malformed batch may pass later (a secret being
@@ -1048,32 +1131,23 @@ func (f *LogFlusher) flushBatch(records []TraceRecord, events []json.RawMessage)
 		if !permanentRefusal(status, code) && f.spoolRecords(records, events) {
 			slog.Warn("log flusher: webhook refused the batch, spooled it for later delivery",
 				"status", status, "count", len(records))
-			f.mu.Lock()
-			f.consecutiveFails = 0
-			f.mu.Unlock()
-			return
+			return true
 		}
 		// Client error — retrying won't help, drop immediately.
 		slog.Error("log flusher: webhook returned client error, dropping records",
 			"status", status,
 			"count", len(records),
 		)
-		f.mu.Lock()
-		f.consecutiveFails = 0
-		f.mu.Unlock()
 		f.droppedRecords.Add(int64(len(records)))
 		f.drop(records)
 		f.countLostEvents(len(events))
-		return
+		return true
 	}
 
-	// Success — reset retry counter.
-	f.mu.Lock()
-	f.consecutiveFails = 0
-	f.mu.Unlock()
 	f.forget(records)
 	// The webhook takes batches again: deliver any the spool holds.
 	f.requestDrain()
+	return true
 }
 
 // batchContext derives a timeout proportional to batch size while respecting
@@ -1184,6 +1258,7 @@ func (f *LogFlusher) deliverLeft(ctx context.Context, records []TraceRecord) ([]
 		batchSize = f.maxBuffer
 	}
 	start := 0
+	f.serializeBodies(ctx, records, nil)
 	for _, batch := range splitChunksByBytes(splitRecordChunks(records, batchSize), maxFlushBatchBytes) {
 		err := f.deliverBatch(ctx, batch)
 		if err == nil {

@@ -128,7 +128,7 @@ const ChainSpan = ({
                       <Iconify
                         icon="solar:copy-linear"
                         color="grey"
-                        width={20}
+                        width={18}
                         sx={{ color: "text.secondary" }}
                       />
                     </IconButton>

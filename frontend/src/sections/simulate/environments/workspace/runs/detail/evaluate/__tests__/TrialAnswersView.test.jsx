@@ -239,4 +239,228 @@ describe("TrialAnswersView", () => {
       "Stopped · 3 of 3 trials read",
     );
   });
+
+  it("opens unread rows and tiles whose call still exists and explains why each row was not read", async () => {
+    const user = userEvent.setup();
+    const { onOpenCall } = renderView();
+
+    const notReadRow = screen
+      .getByText("Not captured: never uploaded.")
+      .closest("tr");
+    expect(notReadRow).toBeTruthy();
+    await user.click(notReadRow);
+    expect(onOpenCall).toHaveBeenCalledWith("c4");
+
+    const grid = screen.getByTestId("every-trial");
+    const notReadTile = within(grid).getByRole("button", {
+      name: "Rebook, Not read",
+    });
+    expect(notReadTile).not.toBeDisabled();
+    expect(notReadTile).not.toHaveAttribute("aria-disabled");
+    await user.click(notReadTile);
+    expect(onOpenCall).toHaveBeenCalledTimes(2);
+    expect(onOpenCall).toHaveBeenLastCalledWith("c4");
+  });
+
+  it("shows an inline notice when clicking a Not read row whose call cannot be opened", async () => {
+    const user = userEvent.setup();
+    const ask = {
+      ...ASK,
+      results: [
+        {
+          call_execution_id: "gone-1",
+          test_execution_id: "ex1",
+          call_name: "Refund · Trial 1",
+          question_key: "q1",
+          state: "unmeasured",
+          cause: "calls_gone",
+          answer: null,
+          score: null,
+          confidence: null,
+          reason: null,
+          finished_at: "2026-11-30T14:50:28Z",
+        },
+      ],
+    };
+    const { onOpenCall } = renderView({ ask });
+
+    const goneRow = screen.getByText("This call was deleted.").closest("tr");
+    expect(goneRow).toBeTruthy();
+    await user.click(goneRow);
+
+    expect(onOpenCall).not.toHaveBeenCalled();
+    expect(screen.getByTestId("not-read-trial-notice")).toHaveTextContent(
+      /This call was deleted\./,
+    );
+  });
+
+  it("shows an unavailable-call notice when clicking an answered row missing from a complete call index", async () => {
+    const user = userEvent.setup();
+    const { onOpenCall } = renderView({
+      calls: {
+        byId: new Map(),
+        complete: true,
+        isLoading: false,
+        error: null,
+      },
+    });
+
+    const answeredRow = screen
+      .getAllByText("Because Resolved")[0]
+      .closest("tr");
+    expect(answeredRow).toBeTruthy();
+    await user.click(answeredRow);
+
+    expect(onOpenCall).not.toHaveBeenCalled();
+    const notice = screen.getByTestId("not-read-trial-notice");
+    expect(notice).toHaveTextContent(
+      /This call is no longer available to open\./,
+    );
+    expect(notice).not.toHaveTextContent(/Because Resolved/);
+    expect(notice).not.toHaveTextContent(/This trial could not be read\./);
+  });
+
+  it("explains every unread state and cause and blocks opening only when the call cannot be opened", async () => {
+    const user = userEvent.setup();
+    const makeRow = (id, name, state, cause) => ({
+      call_execution_id: id,
+      test_execution_id: "ex1",
+      call_name: name,
+      question_key: "q1",
+      state,
+      cause,
+      answer: null,
+      score: null,
+      confidence: null,
+      reason: null,
+      finished_at: "2026-11-30T14:50:28Z",
+    });
+    const results = [
+      makeRow("u1", "Stop · Trial 1", "cancelled", "person"),
+      makeRow("u2", "Cutoff · Trial 1", "infrastructure_error", "job_ended"),
+      makeRow("u3", "Large · Trial 1", "unmeasured", "too_large"),
+      makeRow("u4", "Gone · Trial 1", "unmeasured", "calls_gone"),
+      makeRow("u5", "Missing · Trial 1", "unmeasured", "not_found"),
+      makeRow("u6", "Input · Trial 1", "unmeasured", "input_missing"),
+      makeRow("u7", "Expired · Trial 1", "unmeasured", "no_longer_kept"),
+      makeRow("u8", "Tools · Trial 1", "not_applicable", "tool_calls"),
+      makeRow("u9", "Unknown · Trial 1", "unmeasured", ""),
+      makeRow("u10", "NoCall · Trial 1", "unmeasured", "not_uploaded"),
+    ];
+    const ask = {
+      ...ASK,
+      requested: results.length,
+      questions: [
+        {
+          ...QUESTIONS[0],
+          counts: counts({
+            requested: results.length,
+            answered: 0,
+            unmeasured: 7,
+            not_applicable: 1,
+            cancelled: 1,
+            infrastructure_error: 1,
+          }),
+        },
+      ],
+      results,
+    };
+    const calls = {
+      byId: new Map(
+        results
+          .filter((r) => r.call_execution_id !== "u10")
+          .map((r, i) => [
+            r.call_execution_id,
+            call(r.call_execution_id, r.call_name.split(" · ")[0], i + 1, "passed"),
+          ]),
+      ),
+      complete: true,
+      isLoading: false,
+      error: null,
+    };
+    const { onOpenCall } = renderView({ ask, calls });
+
+    expect(
+      screen.getAllByText(
+        "Left unread: the ask stopped before this trial was read.",
+      ),
+    ).toHaveLength(2);
+    expect(screen.getByText("Too large to read.")).toBeInTheDocument();
+    expect(screen.getByText("This call was deleted.")).toBeInTheDocument();
+    expect(
+      screen.getByText("This call is no longer in this workspace."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("An input the question reads is missing."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Not captured: no longer kept."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Tool calls is not part of this kind of call."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("This trial could not be read."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Not captured: never uploaded."),
+    ).toBeInTheDocument();
+
+    // Unread rows whose call exists (cancelled, too_large, not_applicable) still open.
+    await user.click(screen.getByText("Too large to read.").closest("tr"));
+    expect(onOpenCall).toHaveBeenCalledWith("u3");
+    await user.click(
+      screen
+        .getByText("Tool calls is not part of this kind of call.")
+        .closest("tr"),
+    );
+    expect(onOpenCall).toHaveBeenCalledWith("u8");
+
+    // Deleted, not-found, and missing-call rows do not invoke onOpenCall.
+    onOpenCall.mockClear();
+    await user.click(screen.getByText("This call was deleted.").closest("tr"));
+    await user.click(
+      screen.getByText("This call is no longer in this workspace.").closest("tr"),
+    );
+    await user.click(
+      screen.getByText("Not captured: never uploaded.").closest("tr"),
+    );
+    expect(onOpenCall).not.toHaveBeenCalled();
+
+    // Tiles for blocked calls use aria-disabled (keeping Tooltip hover) and block clicks.
+    const grid = screen.getByTestId("every-trial");
+    const goneTile = within(grid).getByRole("button", {
+      name: "Gone, Not read",
+    });
+    expect(goneTile).not.toBeDisabled();
+    expect(goneTile).toHaveAttribute("aria-disabled", "true");
+    await user.click(goneTile);
+    expect(onOpenCall).not.toHaveBeenCalled();
+
+    // Tiles for existing unread calls (e.g. cancelled) still open.
+    const stopTile = within(grid).getByRole("button", {
+      name: "Stop, waiting",
+    });
+    expect(stopTile).not.toHaveAttribute("aria-disabled");
+    await user.click(stopTile);
+    expect(onOpenCall).toHaveBeenCalledWith("u1");
+  });
+
+  it("still opens answered trials when the call index failed to load or is incomplete", async () => {
+    const user = userEvent.setup();
+    const { onOpenCall } = renderView({
+      calls: {
+        byId: new Map(),
+        complete: false,
+        isLoading: false,
+        error: new Error("network error"),
+      },
+    });
+    // c1 and c3 both answered "Resolved" to the first question.
+    for (const why of screen.getAllByText("Because Resolved")) {
+      await user.click(why.closest("tr"));
+    }
+    expect(onOpenCall).toHaveBeenCalledWith("c1");
+    expect(onOpenCall).toHaveBeenCalledWith("c3");
+  });
 });

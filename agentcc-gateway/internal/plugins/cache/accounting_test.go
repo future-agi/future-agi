@@ -82,7 +82,7 @@ func TestCachedProviderWorkIsChargedOnce(t *testing.T) {
 	}
 	for _, tc := range []struct{ status, prompt, etag string }{
 		{"hit_exact", prompt, ""},
-		{"hit_semantic", "What is the capital of France?", ""},
+		{"hit_semantic", "What is the capital of France.", ""},
 		{"hit_conditional", prompt, first.Metadata["edge_cache_etag"]},
 	} {
 		rc := send(tc.prompt, tc.etag)

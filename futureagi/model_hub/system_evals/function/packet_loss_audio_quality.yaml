@@ -1,0 +1,126 @@
+eval_id: 265
+name: packet_loss_audio_quality
+display_name: "Packet Loss Audio Quality"
+description: Scores voice call network audio quality from packet loss percentage and optional jitter. Higher score means lower degradation.
+criteria: Evaluates infrastructure audio degradation from packet loss and jitter metrics; 0% packet loss and low jitter scores 1.0.
+eval_tags:
+- Voice
+- Latency
+- Call Metrics
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  function_params_schema:
+    max_packet_loss_pct:
+      type: number
+      default: 10.0
+      minimum: 0.1
+    max_jitter_ms:
+      type: number
+      default: 100.0
+      minimum: 1
+  config_params_desc:
+    output: Call payload dict with call_metrics (or injected via call_metrics).
+    max_packet_loss_pct: Packet loss percentage at or above which quality penalty reaches 1.0 (default 10.0).
+    max_jitter_ms: Jitter in ms at or above which jitter penalty reaches 1.0 (default 100.0).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+
+        def _parse_num(val, label):
+            if isinstance(val, bool):
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}")
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}") from exc
+            if not math.isfinite(num):
+                raise ValueError(f"Non-finite numeric value for {label}: {val!r}")
+            return num
+
+        def _load_json(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse JSON input: {exc}") from exc
+            return val
+
+        max_loss = _parse_num(
+            kwargs.get("max_packet_loss_pct", 10.0), "max_packet_loss_pct"
+        )
+        max_jitter = _parse_num(kwargs.get("max_jitter_ms", 100.0), "max_jitter_ms")
+        if max_loss <= 0 or max_jitter <= 0:
+            raise ValueError("Packet loss and jitter bounds must be positive")
+
+        metrics = _load_json(kwargs.get("call_metrics") or kwargs.get("_call_metrics"))
+        payload = _load_json(output)
+        if metrics is None and isinstance(payload, dict):
+            metrics = payload.get("call_metrics") or payload
+
+        if not isinstance(metrics, dict):
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no packet loss or jitter metrics provided",
+            }
+
+        loss_pct = None
+        if metrics.get("packet_loss_pct") is not None:
+            loss_pct = _parse_num(metrics["packet_loss_pct"], "packet_loss_pct")
+        elif metrics.get("packet_loss_rate") is not None:
+            loss_pct = _parse_num(metrics["packet_loss_rate"], "packet_loss_rate") * 100.0
+
+        jitter_ms = None
+        if metrics.get("jitter_ms") is not None:
+            jitter_ms = _parse_num(metrics["jitter_ms"], "jitter_ms")
+
+        if loss_pct is None and jitter_ms is None:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no packet loss or jitter metrics provided",
+            }
+        if loss_pct is not None and (loss_pct < 0 or loss_pct > 100):
+            raise ValueError("packet_loss_pct must be between 0 and 100")
+        if jitter_ms is not None and jitter_ms < 0:
+            raise ValueError("jitter_ms must be non-negative")
+
+        loss_score = (
+            max(0.0, min(1.0, 1.0 - (loss_pct / max_loss)))
+            if loss_pct is not None
+            else None
+        )
+        jitter_score = (
+            max(0.0, min(1.0, 1.0 - (jitter_ms / max_jitter)))
+            if jitter_ms is not None
+            else None
+        )
+
+        if loss_score is not None and jitter_score is not None:
+            score = round(0.7 * loss_score + 0.3 * jitter_score, 4)
+            detail = f"packet_loss={loss_pct:.2f}%, jitter={jitter_ms:.1f} ms"
+        elif loss_score is not None:
+            score = round(loss_score, 4)
+            detail = f"packet_loss={loss_pct:.2f}%"
+        else:
+            score = round(jitter_score, 4)
+            detail = f"jitter={jitter_ms:.1f} ms"
+
+        return {
+            "score": score,
+            "reason": f"Packet loss audio quality: {detail} (score {score:.4f})",
+        }

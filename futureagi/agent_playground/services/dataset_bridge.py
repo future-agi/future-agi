@@ -14,7 +14,6 @@ from django.db import transaction
 from django.utils import timezone
 
 from agent_playground.models.choices import GraphVersionStatus, PortDirection
-from agent_playground.models.graph import Graph
 from agent_playground.models.graph_dataset import GraphDataset
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.utils.graph import (
@@ -22,6 +21,7 @@ from agent_playground.utils.graph import (
     get_linked_only_input_names,
 )
 from agent_playground.utils.graph_validation import validate_version_for_activation
+from agent_playground.utils.reference_locks import lock_activation_graphs
 from model_hub.models.choices import DataTypeChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Row
 from model_hub.services.lifecycle import bulk_restore
@@ -199,16 +199,7 @@ def activate_version_locked(
     serializes with granular node writes and graph deletion without deadlocking.
     """
     with force_primary(), transaction.atomic():
-        locked_graph = (
-            Graph.no_workspace_objects.using("default")
-            .select_for_update()
-            .get(pk=graph.pk)
-        )
-        locked_version = (
-            GraphVersion.no_workspace_objects.using("default")
-            .select_for_update()
-            .get(pk=version.pk, graph_id=locked_graph.pk)
-        )
+        locked_graph, locked_version = lock_activation_graphs(graph, version.pk)
         validate_version_for_activation(locked_version)
 
         old_active_qs = GraphVersion.no_workspace_objects.using("default").filter(

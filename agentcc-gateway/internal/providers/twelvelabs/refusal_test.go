@@ -205,25 +205,25 @@ func TestUpstreamErrorMessagesAreBounded(t *testing.T) {
 	}
 }
 
-func TestParseErrorSanitizesAndBoundsUpstreamCode(t *testing.T) {
+func TestParseErrorDoesNotForwardUpstreamCodeAsGatewayCode(t *testing.T) {
 	cases := map[string]string{
 		"empty":    "",
 		"too long": strings.Repeat("a", 64+10),
 		"spaces":   "bad code with spaces",
 		"newline":  "bad_code\nsecret=123",
+		"vendor":   "parameter_invalid",
 	}
-	for name, badCode := range cases {
+	for name, upstreamCode := range cases {
 		t.Run(name, func(t *testing.T) {
-			body, _ := json.Marshal(map[string]string{"code": badCode, "message": "failed"})
+			body, _ := json.Marshal(map[string]string{"code": upstreamCode, "message": "failed"})
 			apiErr := parseError(http.StatusBadRequest, body)
-			if apiErr.Code != "invalid_request_error" {
-				t.Errorf("code = %q, want invalid_request_error", apiErr.Code)
+			if apiErr.Status != http.StatusBadGateway || apiErr.Type != models.ErrTypeUpstream || apiErr.Code != "provider_400" {
+				t.Errorf("got status=%d type=%q code=%q, want 502 %q provider_400", apiErr.Status, apiErr.Type, apiErr.Code, models.ErrTypeUpstream)
+			}
+			if apiErr.UpstreamStatus != http.StatusBadRequest || apiErr.ProviderStatus != http.StatusBadRequest {
+				t.Errorf("got upstream=%d provider=%d, want 400", apiErr.UpstreamStatus, apiErr.ProviderStatus)
 			}
 		})
-	}
-	validBody, _ := json.Marshal(map[string]string{"code": "parameter_invalid", "message": "failed"})
-	if apiErr := parseError(http.StatusBadRequest, validBody); apiErr.Code != "parameter_invalid" {
-		t.Errorf("valid code = %q, want parameter_invalid", apiErr.Code)
 	}
 }
 

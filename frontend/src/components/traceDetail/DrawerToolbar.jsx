@@ -38,7 +38,7 @@ export const ToolbarPill = React.forwardRef(
         borderColor: "divider",
         borderRadius: "4px",
         bgcolor: "transparent",
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: 400,
         fontFamily: "'Inter', sans-serif",
         color: "text.primary",
@@ -51,7 +51,7 @@ export const ToolbarPill = React.forwardRef(
         ...sx,
       }}
     >
-      {icon && <Iconify icon={icon} width={14} />}
+      {icon && <Iconify icon={icon} width={13} />}
       {label && <span>{label}</span>}
     </ButtonBase>
   ),
@@ -107,14 +107,14 @@ const TabPill = ({
       {icon && (
         <Iconify
           icon={icon}
-          width={14}
+          width={13}
           color={isActive ? "primary.main" : "text.secondary"}
         />
       )}
       <Typography
         variant="body2"
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: isActive ? 600 : 400,
           color: isActive ? "primary.main" : "text.secondary",
           whiteSpace: "nowrap",
@@ -128,7 +128,7 @@ const TabPill = ({
       {!isDefault && onClose && (
         <Iconify
           icon="solar:close-linear"
-          width={12}
+          width={11}
           color="text.disabled"
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => {
@@ -246,6 +246,10 @@ const DrawerToolbar = ({
   const customTabs = effectiveTabs.filter((t) => !t.isDefault);
   const sortableIds = customTabs.map((t) => t.id);
 
+  // No close button on a tab this person may not close.
+  const closeHandler = (tab) =>
+    readOnly || tab.canClose === false ? null : () => onCloseTab?.(tab.id);
+
   const handleDragEnd = (event) => {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
@@ -360,7 +364,7 @@ const DrawerToolbar = ({
                       isActive={(activeTabId || "trace") === tab.id}
                       isDefault={false}
                       onClick={() => onTabChange?.(tab.id)}
-                      onClose={readOnly ? null : () => onCloseTab?.(tab.id)}
+                      onClose={closeHandler(tab)}
                       tooltip={readOnly ? readOnlyTabTooltip : undefined}
                     />
                   ))}
@@ -375,7 +379,7 @@ const DrawerToolbar = ({
                   isActive={(activeTabId || "trace") === tab.id}
                   isDefault={false}
                   onClick={() => onTabChange?.(tab.id)}
-                  onClose={readOnly ? null : () => onCloseTab?.(tab.id)}
+                  onClose={closeHandler(tab)}
                   tooltip={readOnly ? readOnlyTabTooltip : undefined}
                 />
               ))
@@ -413,7 +417,7 @@ const DrawerToolbar = ({
                 cursor: "not-allowed",
               }}
             >
-              <Iconify icon="solar:add-linear" width={14} />
+              <Iconify icon="solar:add-linear" width={13} />
             </ButtonBase>
           </CustomTooltip>
         )}
@@ -444,7 +448,7 @@ const DrawerToolbar = ({
                 "&:hover": { bgcolor: "action.hover", color: "text.secondary" },
               }}
             >
-              <Iconify icon="solar:add-linear" width={14} />
+              <Iconify icon="solar:add-linear" width={13} />
             </ButtonBase>
           </CustomTooltip>
         )}
@@ -486,8 +490,8 @@ const DrawerToolbar = ({
                     },
               }}
             >
-              <Iconify icon="solar:stars-minimalistic-linear" width={14} />
-              <Typography sx={{ fontSize: 12, fontWeight: 500, lineHeight: 1 }}>
+              <Iconify icon="solar:stars-minimalistic-linear" width={13} />
+              <Typography sx={{ fontSize: 11, fontWeight: 500, lineHeight: 1 }}>
                 Imagine
               </Typography>
             </ButtonBase>
@@ -563,6 +567,7 @@ DrawerToolbar.propTypes = {
       label: PropTypes.string.isRequired,
       icon: PropTypes.string,
       isDefault: PropTypes.bool,
+      canClose: PropTypes.bool,
     }),
   ),
   activeTabId: PropTypes.string,

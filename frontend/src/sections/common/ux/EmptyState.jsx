@@ -9,7 +9,7 @@ const ActionButton = ({ action, primary }) => {
     size: "small",
     variant: primary ? "contained" : "outlined",
     color: primary ? "primary" : "inherit",
-    startIcon: action.icon ? <Iconify icon={action.icon} width={16} /> : null,
+    startIcon: action.icon ? <Iconify icon={action.icon} width={14} /> : null,
     disabled: action.disabled,
     // A label that quotes the search ("Create dataset named …") can be wider
     // than a phone; let it wrap inside the button instead of being cut off.
@@ -74,7 +74,7 @@ export default function EmptyState({
           mb: 0.5,
         }}
       >
-        <Iconify icon={icon} width={22} />
+        <Iconify icon={icon} width={20} />
       </Box>
       <Typography
         typography="s1"

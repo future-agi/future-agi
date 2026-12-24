@@ -12,7 +12,11 @@ import { paths } from "src/routes/paths";
 import { fDateTime } from "src/utils/format-time";
 import { RouterLink } from "src/routes/components";
 
-import { GatewayDetailDrawer, GatewayStatusChip } from "../components/frame";
+import {
+  GatewayDetailDrawer,
+  GatewayStatusChip,
+  PageLink,
+} from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { modelPath } from "../models/modelLinks";
 import { orgModelPageId } from "../models/orgServed";
@@ -131,7 +135,7 @@ export default function ProviderDetailDrawer({
             <GatewayAdminOnly allowed={Boolean(canWrite)}>
               <Button
                 variant="outlined"
-                color="error"
+                color="inherit"
                 startIcon={<FaIcon name="delete" />}
                 onClick={() => onRemove(row)}
                 disabled={!canWrite}
@@ -172,16 +176,9 @@ export default function ProviderDetailDrawer({
           <DetailSection
             title="Last 24 hours"
             action={
-              <Link
-                component={RouterLink}
-                href={analyticsHref}
-                underline="hover"
-                typography="s2"
-                sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
-              >
+              <PageLink to={analyticsHref} typography="s2">
                 Open Analytics
-                <FaIcon name="open" size={14} />
-              </Link>
+              </PageLink>
             }
           >
             <Box
@@ -227,6 +224,7 @@ export default function ProviderDetailDrawer({
             {requestLinks && (
               <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2 }}>
                 <Link
+                  color="text.link"
                   component={RouterLink}
                   href={requestLinks.all}
                   onClick={onClose}
@@ -236,6 +234,7 @@ export default function ProviderDetailDrawer({
                   View provider requests
                 </Link>
                 <Link
+                  color="text.link"
                   component={RouterLink}
                   href={requestLinks.errors}
                   onClick={onClose}

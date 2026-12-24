@@ -434,18 +434,5 @@ async def embed_syn_data(data: InferModelRequest) -> dict[str, Any]:
 
 @router.get("/health")
 async def health_check():
-    """
-    ✅ NEW: Health check endpoint for monitoring.
-    """
-    try:
-        model_status = ModelLoader.get_model_status()
-        return {
-            "status": "healthy",
-            "models": {
-                "supported": SUPPORTED_MODELS,
-                "loaded": [name for name, loaded in model_status.items() if loaded],
-            },
-        }
-    except Exception as e:
-        logger.error(f"Health check failed: {e}")
-        raise HTTPException(status_code=503, detail="Service unhealthy") from e
+    """Health check endpoint for monitoring."""
+    return {"status": "healthy"}

@@ -83,6 +83,14 @@ func GeminiToolPolicyWarning(req *ChatCompletionRequest) (params, names []string
 		if err != nil {
 			return nil, nil
 		}
+	} else if named, ok := namedToolChoice(req.ToolChoice); ok {
+		filtered := make([]Tool, 0, 1)
+		for _, tool := range tools {
+			if tool.IsFunction() && tool.Function.Name == named {
+				filtered = append(filtered, tool)
+			}
+		}
+		tools = filtered
 	}
 	var parallel, callers bool
 	// parallel_tool_calls=false, or the same restriction on a provider-native
@@ -125,6 +133,42 @@ func GeminiToolPolicyWarning(req *ChatCompletionRequest) (params, names []string
 		params = append(params, "strict")
 	}
 	return params, names
+}
+
+// namedToolChoice returns the function name selected by an explicit single-tool
+// choice (OpenAI {"type":"function","function":{"name":"X"}} or
+// {"type":"function","name":"X"}, or Anthropic {"type":"tool","name":"X"}).
+func namedToolChoice(raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 {
+		return "", false
+	}
+	var obj struct {
+		Type     string `json:"type"`
+		Name     string `json:"name"`
+		Function struct {
+			Name string `json:"name"`
+		} `json:"function"`
+	}
+	if json.Unmarshal(raw, &obj) != nil {
+		return "", false
+	}
+	if obj.Name != "" && obj.Function.Name != "" && obj.Name != obj.Function.Name {
+		return "", false
+	}
+	switch obj.Type {
+	case "function":
+		if obj.Function.Name != "" {
+			return obj.Function.Name, true
+		}
+		if obj.Name != "" {
+			return obj.Name, true
+		}
+	case "tool":
+		if obj.Name != "" {
+			return obj.Name, true
+		}
+	}
+	return "", false
 }
 
 // toolChoiceIsNone reports "none" and the provider-native {"type":"none"}.

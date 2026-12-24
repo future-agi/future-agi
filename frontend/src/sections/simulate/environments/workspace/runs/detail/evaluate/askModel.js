@@ -254,7 +254,7 @@ export const KIND_LABEL = {
   world_state_end: "World at the end",
   agent_traces: "Agent traces",
 };
-const CAUSE_LABEL = {
+export const CAUSE_LABEL = {
   level_forbids: "not kept at this run's record level",
   not_uploaded: "never uploaded",
   no_record: "no record",
@@ -266,6 +266,35 @@ const CAUSE_LABEL = {
   too_large: "too large to read",
 };
 const words = (value) => String(value || "").replace(/_/g, " ");
+
+/**
+ * Explanation for a trial that was not read or left unread, built from the
+ * row's state and cause.
+ */
+export function whyOfUnreadRow(row) {
+  if (!row) return "";
+  if (leftUnreadRow(row)) {
+    return "Left unread: the ask stopped before this trial was read.";
+  }
+  const cause = row.cause;
+  if (row.state === "not_applicable") {
+    if (cause) {
+      const part = KIND_LABEL[cause] || words(cause);
+      return `${part} is not part of this kind of call.`;
+    }
+    return "Not part of this kind of call.";
+  }
+  if (cause === "too_large") return "Too large to read.";
+  if (cause === "calls_gone") return "This call was deleted.";
+  if (cause === "not_found") return "This call is no longer in this workspace.";
+  if (cause === "input_missing") {
+    return "An input the question reads is missing.";
+  }
+  if (cause && CAUSE_LABEL[cause]) {
+    return `Not captured: ${CAUSE_LABEL[cause]}.`;
+  }
+  return "This trial could not be read.";
+}
 
 /** Each part a check found missing: the part, why, and on how many trials. */
 export function missingPartsOf(checked) {

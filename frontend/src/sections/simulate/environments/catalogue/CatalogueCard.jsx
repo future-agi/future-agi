@@ -11,6 +11,7 @@ import {
   focusRing,
 } from "../buildDrawer/drawerStyles";
 import InterestAction from "./InterestAction";
+import LicenseBadge from "./LicenseBadge";
 import { formatCardMetaLine, labelForFilterValue } from "./catalogueParams";
 
 // The card follows the Build environment drawer's ReadyEnvironmentCard: name and
@@ -155,6 +156,16 @@ const CatalogueCard = forwardRef(function CatalogueCard(
           {entry.tagline}
         </Typography>
 
+        {entry.license_spdx && (
+          <Box component="span" sx={{ display: "block", mb: 1 }}>
+            <LicenseBadge
+              spdx={entry.license_spdx}
+              commercialUse={Boolean(entry.commercial_use)}
+              attribution={entry.attribution}
+            />
+          </Box>
+        )}
+
         <Box
           component="span"
           sx={{
@@ -205,7 +216,7 @@ const CatalogueCard = forwardRef(function CatalogueCard(
                 variant="outlined"
                 color="inherit"
                 endIcon={
-                  <Iconify icon="solar:arrow-right-up-linear" width={13} />
+                  <Iconify icon="solar:arrow-right-up-linear" width={12} />
                 }
                 sx={ACTION_BTN_SX}
               >
@@ -250,6 +261,15 @@ CatalogueCard.propTypes = {
     user_requested: PropTypes.bool,
     is_user_added: PropTypes.bool,
     release: PropTypes.object,
+    license_spdx: PropTypes.string,
+    license_label: PropTypes.string,
+    commercial_use: PropTypes.bool,
+    backed_task_count: PropTypes.number,
+    upstream_total_tasks: PropTypes.number,
+    evaluation_only: PropTypes.bool,
+    domain: PropTypes.string,
+    module: PropTypes.string,
+    attribution: PropTypes.string,
   }).isRequired,
   highlighted: PropTypes.bool,
   canEdit: PropTypes.bool,

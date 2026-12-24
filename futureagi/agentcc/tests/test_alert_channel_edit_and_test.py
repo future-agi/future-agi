@@ -431,6 +431,25 @@ def test_update_alert_channel_endpoint_refuses_without_saving(
 
 
 @pytest.mark.django_db
+def test_update_alert_channel_endpoint_works_beside_a_stored_unusable_window(
+    auth_client, organization, stored_alerting, public_dns
+):
+    stored_alerting.alerting["rules"][0]["window"] = "59ns"
+    stored_alerting.save(update_fields=["alerting"])
+    with patch(
+        "agentcc.views.gateway.AgentccGatewayViewSet._push_current_config",
+        return_value=True,
+    ):
+        resp = auth_client.post(
+            "/agentcc/gateways/default/update-alert-channel/",
+            {"name": "audit-log", "channel": {"name": "log", "type": "log"}},
+            format="json",
+        )
+    assert resp.status_code == 200, resp.content
+    assert _active(organization).alerting["channels"][1]["name"] == "log"
+
+
+@pytest.mark.django_db
 def test_update_alert_channel_endpoint_refuses_private_url(
     auth_client, organization, stored_alerting, monkeypatch
 ):

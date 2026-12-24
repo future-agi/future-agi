@@ -16,6 +16,7 @@ import {
   useLocation,
   useOutletContext,
   useParams,
+  useSearchParams,
 } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -33,6 +34,8 @@ const state = vi.hoisted(() => ({
   topics: {},
   // The project's Topics settings read (E01), for "How Topics counts".
   topicsConfig: { data: undefined, isLoading: true, isError: false },
+  // Whether the organization has Insights (useFeatureAllowed).
+  insightsAllowed: true,
 }));
 
 vi.mock("src/api/project/project-detail", () => ({
@@ -58,7 +61,7 @@ vi.mock("notistack", async (importOriginal) => ({
 }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
-  useFeatureAllowed: () => ({ allowed: true }),
+  useFeatureAllowed: () => ({ allowed: state.insightsAllowed }),
   useFeatureDenied: (feature) => state.denied.has(feature),
 }));
 vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
@@ -92,6 +95,29 @@ vi.mock(
     useTopicsConfig: () => state.topicsConfig,
   }),
 );
+// The project's prices (E38), unread: the popover's cost line waits for
+// them (HubFrame.test covers the line itself).
+vi.mock("src/sections/topics/explore/live/liveApi", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useLiveRead: () => ({ data: undefined, isLoading: true, isError: false }),
+}));
+// A link to one explanation starts its read early (whyPrefetch.test covers
+// what it starts).
+const prefetch = vi.hoisted(() => ({ link: vi.fn() }));
+vi.mock("src/sections/topics/why/whyPrefetch", () => ({
+  prefetchWhyLink: prefetch.link,
+}));
+// The Reports tab starts its reads early too (insightsPrefetch.test covers
+// what it starts).
+const reportsRead = vi.hoisted(() => vi.fn());
+vi.mock("src/sections/projects/Insights/insightsPrefetch", () => ({
+  useEarlyReportsRead: (...args) => reportsRead(...args),
+}));
+// And the Topics landing (earlyOverviewRead.test covers what it starts).
+const overviewRead = vi.hoisted(() => vi.fn());
+vi.mock("src/sections/topics/explore/live/earlyOverviewRead", () => ({
+  useEarlyOverviewRead: (...args) => overviewRead(...args),
+}));
 // Records each tooltip's title, then renders the real tooltip: the header's
 // ⓘ is an icon jsdom does not draw, so hovering it is not a reliable check.
 const tooltipSpy = vi.hoisted(() => vi.fn());
@@ -148,6 +174,33 @@ function HubReader() {
 function OutletReader() {
   const hub = useOutletContext();
   return <div>{`outlet project: ${hub?.project?.name}`}</div>;
+}
+
+// A stand-in Topics page: applies one filter as the page does, and shows
+// what a switch from another project carried here.
+const PROBE_ROW = {
+  field: "model",
+  fieldType: "string",
+  operator: "in",
+  value: ["x"],
+};
+function CohortProbe() {
+  const { liveCohorts } = useOutletContext();
+  const [, setParams] = useSearchParams();
+  const carried = liveCohorts.peekCarried();
+  const apply = () => setParams({ cohort: liveCohorts.save([PROBE_ROW]) });
+  return (
+    <>
+      <output data-testid="carried">
+        {carried
+          ? `${carried.rows.map((row) => row.field)} from ${carried.from}`
+          : "none"}
+      </output>
+      <button type="button" onClick={apply}>
+        Apply the probe filter
+      </button>
+    </>
+  );
 }
 
 function ReportsReader() {
@@ -324,6 +377,32 @@ describe("InsightsHubPage", () => {
     ).toHaveAttribute("href", "/dashboard/insights/reports");
   });
 
+  // A mistyped link: no retry can find it, so it is the unavailable page
+  // with its way back, and no Auto refresh for a project that isn't there.
+  it("shows a link whose id is no project id as unavailable, with no Auto refresh", () => {
+    setTopicsTabOverride(true);
+    try {
+      state.details["not-a-project"] = {
+        data: undefined,
+        error: { statusCode: 400, message: "Invalid project id" },
+        isError: true,
+        refetch: state.refetch,
+      };
+      renderHub("/dashboard/insights/not-a-project/ask");
+      expect(screen.getByText(PROJECT_GONE)).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "Back to Insights" }),
+      ).toHaveAttribute("href", "/dashboard/insights/ask");
+      expect(screen.queryByText("Could not load this project")).toBeNull();
+      expect(
+        screen.queryByRole("switch", { name: "Auto refresh (10s)" }),
+      ).toBeNull();
+      expect(state.mounted).toEqual([]);
+    } finally {
+      setTopicsTabOverride(null);
+    }
+  });
+
   it("offers a retry for a transient failure instead of the tab", () => {
     state.details.p1 = {
       data: undefined,
@@ -377,10 +456,92 @@ describe("InsightsHubPage", () => {
     },
   );
 
+  // Ask and Reports preview their own loading and error states (their
+  // rail's skeleton, their error panel), not the hub's.
+  it.each([
+    ["reports", "loading"],
+    ["reports", "error"],
+    ["ask", "loading"],
+    ["ask", "error"],
+  ])("leaves the %s tab's ?state=%s to the tab", (tab, preview) => {
+    renderHub(`/dashboard/insights/p1/${tab}?state=${preview}`);
+    expect(location()).toBe(`/dashboard/insights/p1/${tab}?state=${preview}`);
+    expect(state.mounted).toEqual([tab]);
+    expect(screen.queryByText("Could not load this project")).toBeNull();
+  });
+
+  // Reports' list, open report and run start beside the project check;
+  // a preview of the tab's states and other tabs read nothing.
+  it("starts the Reports tab's reads with the hub", () => {
+    reportsRead.mockClear();
+    renderHub("/dashboard/insights/p1/reports?report=r1");
+    expect(reportsRead).toHaveBeenCalledWith("p1", true, expect.anything());
+    expect(reportsRead.mock.calls.at(-1)[2].get("report")).toBe("r1");
+    // The Topics landing's reads start only on the Topics tab.
+    expect(overviewRead.mock.calls.every(([, open]) => !open)).toBe(true);
+  });
+
+  // The early reads are Insights data: an organization without Insights
+  // reads none of them, as the tabs' own gates read nothing.
+  it("starts no early Insights read for an organization without Insights", () => {
+    state.insightsAllowed = false;
+    try {
+      reportsRead.mockClear();
+      prefetch.link.mockClear();
+      renderHub("/dashboard/insights/p1/reports?report=r1");
+      expect(reportsRead).toHaveBeenCalled();
+      expect(reportsRead.mock.calls.every(([, open]) => !open)).toBe(true);
+      expect(prefetch.link).not.toHaveBeenCalled();
+    } finally {
+      state.insightsAllowed = true;
+    }
+  });
+
+  // A link to a deleted, mistyped or someone else's project shows the
+  // unavailable page and reads nothing of Reports: not while its check
+  // runs (the id is not one this browser opened), nor once it fails.
+  it("starts no early read for a project link it cannot show", () => {
+    reportsRead.mockClear();
+    prefetch.link.mockClear();
+    state.details.gone = {
+      data: undefined,
+      error: null,
+      isError: false,
+      refetch: state.refetch,
+    };
+    const { unmount } = renderHub("/dashboard/insights/gone/reports?report=r1");
+    expect(reportsRead.mock.calls.every(([, open]) => !open)).toBe(true);
+    unmount();
+    state.details.gone = {
+      data: undefined,
+      error: { statusCode: 404 },
+      isError: true,
+      refetch: state.refetch,
+    };
+    renderHub("/dashboard/insights/gone/reports?report=r1");
+    expect(screen.getByText(PROJECT_GONE)).toBeInTheDocument();
+    expect(reportsRead).toHaveBeenCalled();
+    expect(reportsRead.mock.calls.every(([, open]) => !open)).toBe(true);
+    cleanup();
+    renderHub("/dashboard/insights/gone/reports/why/e1");
+    expect(prefetch.link).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "/dashboard/insights/p1/reports?state=loading",
+    "/dashboard/insights/p1/ask",
+  ])("starts no Reports read for %s", (url) => {
+    reportsRead.mockClear();
+    renderHub(url);
+    expect(reportsRead).toHaveBeenCalled();
+    expect(reportsRead.mock.calls.every(([, open]) => !open)).toBe(true);
+  });
+
   it.each([
     ["loading", "loading"],
     ["error", "Could not load this project"],
-  ])("previews the %s state with ?state=", (preview, text) => {
+  ])("previews the hub's %s state while the project loads", (preview, text) => {
+    state.details.p1 = { data: undefined, isLoading: true, isError: false };
     renderHub(`/dashboard/insights/p1/reports?state=${preview}`);
     expect(screen.getByText(text)).toBeInTheDocument();
     expect(state.mounted).toEqual([]);
@@ -410,6 +571,48 @@ describe("InsightsHubPage", () => {
   it("hands a page below a tab the project it checked", () => {
     renderHub("/dashboard/insights/p1/reports/why/e1");
     expect(screen.getByText("outlet project: Alpha")).toBeInTheDocument();
+  });
+
+  it("starts an explanation's read while it checks the project", () => {
+    prefetch.link.mockClear();
+    // The project this browser last opened is still being read: the
+    // explanation's read starts anyway.
+    window.localStorage.setItem(LAST_PROJECT, "p1");
+    state.details.p1 = {
+      data: undefined,
+      error: null,
+      isError: false,
+      refetch: state.refetch,
+    };
+    renderHub("/dashboard/insights/p1/reports/why/e1");
+    expect(screen.queryByText("why page")).toBeNull();
+    expect(prefetch.link).toHaveBeenCalledWith(
+      undefined,
+      "/dashboard/insights/p1/reports/why/e1",
+    );
+    // A preview of the page's own states reads nothing.
+    cleanup();
+    prefetch.link.mockClear();
+    renderHub("/dashboard/insights/p1/reports/why/e1?state=error");
+    expect(prefetch.link).not.toHaveBeenCalled();
+  });
+
+  it("underlines Reports on an explanation opened from another tab", () => {
+    // The design: the explainer is a Reports page, "the tab underline is on
+    // Insights", whatever tab it was opened from (Ask here).
+    renderHub({
+      pathname: "/dashboard/insights/p1/reports/why/e1",
+      state: { from: "ask" },
+    });
+    const row = within(tabRow());
+    expect(row.getByRole("button", { name: "Reports" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(row.getByRole("button", { name: "Ask" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
   });
 
   it("goes back to Reports when its tab is clicked on a page below it", () => {
@@ -485,9 +688,10 @@ describe("InsightsHubPage", () => {
     pickProject("Beta");
     expect(location()).toBe("/dashboard/insights/p2/ask");
     expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
-    expect(enqueueSnackbar).toHaveBeenCalledWith("Showing Beta", {
-      variant: "info",
-    });
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Switched to Beta. Everything on this page now uses its data.",
+      { variant: "info" },
+    );
   });
 
   it("shows the open project in the picker and does nothing when it is picked again", () => {
@@ -525,9 +729,10 @@ describe("InsightsHubPage", () => {
     // The first match is highlighted, so Enter picks it.
     await user.keyboard("{Enter}");
     expect(location()).toBe("/dashboard/insights/p2/reports");
-    expect(enqueueSnackbar).toHaveBeenCalledWith("Showing Beta", {
-      variant: "info",
-    });
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Switched to Beta. Everything on this page now uses its data.",
+      { variant: "info" },
+    );
   });
 
   describe("a tab that fails to render", () => {
@@ -621,6 +826,19 @@ describe("InsightsHubPage with the topicsTab flag", () => {
     setTopicsTabOverride(null);
   });
 
+  it("carries the Topics filters to the project picked next, in memory", () => {
+    setTopicsTabOverride(true);
+    render(hubTree("/dashboard/insights/p1/topics", <CohortProbe />));
+    expect(screen.getByTestId("carried")).toHaveTextContent("none");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Apply the probe filter" }),
+    );
+    expect(location()).toMatch(/cohort=/);
+    pickProject("Beta");
+    expect(location()).toBe("/dashboard/insights/p2/topics");
+    expect(screen.getByTestId("carried")).toHaveTextContent("model from p1");
+  });
+
   it("adds Topics first and opens it for a link that names no tab", () => {
     setTopicsTabOverride(true);
     renderHub("/dashboard/insights/p1");
@@ -712,7 +930,7 @@ describe("InsightsHubPage with the topicsTab flag", () => {
     fireEvent.change(screen.getByRole("textbox", { name: FIND }), {
       target: { value: "Ship" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /^How it feels/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^How users feel/ }));
     expect(location()).toBe("/dashboard/insights/p2/topics?lens=feel");
     expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("Ship");
   });
@@ -908,19 +1126,21 @@ describe("the hub's How they fit together popover", () => {
       "page",
     );
     expect(
-      within(dialog).getByText("Checked on every row"),
+      within(dialog).getByText("Your yes/no question, every session"),
     ).toBeInTheDocument();
     const handOffs = within(
       within(dialog).getByRole("list", { name: "Hand-offs" }),
     ).getAllByRole("listitem");
     expect(handOffs).toHaveLength(3);
     expect(handOffs[0]).toHaveTextContent("Topics to Ask");
-    expect(handOffs[0]).toHaveTextContent("Check one thing");
+    expect(handOffs[0]).toHaveTextContent(
+      "check one thing in every session of this topic",
+    );
     expect(handOffs[1]).toHaveTextContent("Topics to Reports");
-    expect(handOffs[1]).toHaveTextContent("Explain a topic");
+    expect(handOffs[1]).toHaveTextContent("explain this topic");
     expect(handOffs[2]).toHaveTextContent("Ask / Reports to Topics");
-    expect(handOffs[2]).toHaveTextContent("Track as a topic");
-    // No cost line: those numbers are not measured for Topics.
+    expect(handOffs[2]).toHaveTextContent("track as a topic");
+    // No cost line while the project's prices are unread.
     expect(within(dialog).queryByText(/Credits/)).toBeNull();
     // How Topics counts is for the Topics tab only.
     expect(

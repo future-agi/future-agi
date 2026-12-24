@@ -87,7 +87,7 @@ const SessionCellRenderer = (params) => {
             icon={
               pass ? "solar:check-circle-linear" : "solar:close-circle-linear"
             }
-            width={14}
+            width={13}
           />
           {label}
         </Box>
@@ -127,7 +127,7 @@ const SessionCellRenderer = (params) => {
         <Box display="flex" alignItems="center" justifyContent={VALUE_JUSTIFY}>
           <Iconify
             icon="solar:clock-circle-linear"
-            width={14}
+            width={13}
             marginRight="7px"
             sx={{ flexShrink: 0 }}
           />
@@ -163,7 +163,7 @@ const SessionCellRenderer = (params) => {
           <SvgColor
             src="/assets/icons/ic_tokens.svg"
             color="text.primary"
-            sx={{ width: 16, height: 16, flexShrink: 0 }}
+            sx={{ width: 14, height: 14, flexShrink: 0 }}
           />
           {value}
         </Box>

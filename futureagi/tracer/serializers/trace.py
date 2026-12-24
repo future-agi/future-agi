@@ -642,11 +642,22 @@ class TraceSessionListResponseSerializer(serializers.Serializer):
     result = TraceSessionListResultSerializer()
 
 
+class TraceListAggregatesSerializer(serializers.Serializer):
+    """Trace-level aggregated cost, token, latency, and count metrics."""
+
+    total_traces = serializers.IntegerField()
+    total_cost = serializers.FloatField()
+    avg_cost = serializers.FloatField()
+    avg_tokens = serializers.FloatField()
+    avg_latency = serializers.FloatField()
+
+
 class TracePrototypeListResultSerializer(serializers.Serializer):
     """Prototype trace list wire shape (uses ``column_config``)."""
 
     column_config = TraceObserveColumnConfigSerializer(many=True)
     metadata = TraceObserveListMetadataSerializer()
+    aggregates = TraceListAggregatesSerializer(required=False, allow_null=True)
     table = serializers.ListField(
         child=serializers.DictField(child=JsonValueField(allow_null=True))
     )
@@ -806,6 +817,9 @@ class TraceVoiceCallListResponseSerializer(serializers.Serializer):
         r"^[0-9a-f]{64}$", required=False
     )
     query_applied_filter_count = serializers.IntegerField(required=False, min_value=0)
+    # Only with a ``topic``: the topic the calls are narrowed to, as
+    # ``metadata.topic_filter`` (tracer.serializers.topics_assignments).
+    metadata = JsonObjectField(required=False)
 
 
 _DETAIL_PROJECT_ID_HELP = (

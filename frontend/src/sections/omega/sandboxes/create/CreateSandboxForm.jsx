@@ -362,6 +362,7 @@ export default function CreateSandboxForm({
   errors,
   onChange,
   environments,
+  showRate = false,
 }) {
   const set = (key) => (event) => onChange({ [key]: event.target.value });
   const inRouter = useInRouterContext();
@@ -413,11 +414,13 @@ export default function CreateSandboxForm({
 
       <SizePicker caps={caps} form={form} errors={errors} onChange={onChange} />
 
-      <SandboxRateBadge
-        variant="create"
-        cpus={activeCpus}
-        memoryMb={activeMemoryMb}
-      />
+      {showRate && (
+        <SandboxRateBadge
+          variant="create"
+          cpus={activeCpus}
+          memoryMb={activeMemoryMb}
+        />
+      )}
 
       <Group label="Network" testId="create-network">
         <Box
@@ -605,4 +608,5 @@ CreateSandboxForm.propTypes = {
     isLoading: PropTypes.bool,
     error: PropTypes.object,
   }).isRequired,
+  showRate: PropTypes.bool,
 };

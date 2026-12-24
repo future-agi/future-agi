@@ -8,8 +8,8 @@ func TestRateLimitConfigResolutionAndPrecedence(t *testing.T) {
 		if nilCfg.HasAnyLimits() {
 			t.Fatal("nil config should report HasAnyLimits=false")
 		}
-		if got := nilCfg.EffectiveDefaultOutputTokens(); got != DefaultTPMOutputCap {
-			t.Fatalf("nil default output tokens = %d, want %d", got, DefaultTPMOutputCap)
+		if got := nilCfg.EffectiveDefaultOutputTokens(); got != 0 {
+			t.Fatalf("nil default output tokens = %d, want 0 (no output reserved)", got)
 		}
 
 		off := &RateLimitConfig{
@@ -86,6 +86,20 @@ func TestRateLimitConfigResolutionAndPrecedence(t *testing.T) {
 		cfg := &RateLimitConfig{Enabled: true, DefaultOutputTokens: 1500}
 		if got := cfg.EffectiveDefaultOutputTokens(); got != 1500 {
 			t.Fatalf("EffectiveDefaultOutputTokens = %d, want 1500", got)
+		}
+	})
+
+	// A config saved before default_output_tokens existed (or with it 0)
+	// reserves no output tokens, as token limits did before the field.
+	t.Run("default_output_tokens unset reserves no output", func(t *testing.T) {
+		for _, cfg := range []*RateLimitConfig{
+			{Enabled: true, GlobalTPM: 1000},
+			{Enabled: true, GlobalTPM: 1000, DefaultOutputTokens: 0},
+			{Enabled: true, PerKeyTPM: 1000, DefaultOutputTokens: -1},
+		} {
+			if got := cfg.EffectiveDefaultOutputTokens(); got != 0 {
+				t.Fatalf("EffectiveDefaultOutputTokens(%+v) = %d, want 0", cfg, got)
+			}
 		}
 	})
 }

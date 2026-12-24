@@ -149,6 +149,27 @@ def property_value_transport_source(source: str) -> str:
     return _LOGICAL_SOURCE_TO_TRANSPORT.get(normalized, normalized)
 
 
+def property_row_binding_source(
+    decoded: dict[str, str], source: str | None
+) -> str | None:
+    """Return the source one row of a page-level schema binds under.
+
+    Mirrors the frontend ``filterValueTransportSource``: on a session page
+    (``sessions``, or ``users``, kept to mirror it), custom attributes and
+    trace system attributes are read over the ``traces`` transport. Every
+    other row keeps the page source, so the mapping is one-way.
+    """
+
+    if source is None or property_value_transport_source(source) != "sessions":
+        return source
+    property_kind = decoded["property_kind"]
+    if property_kind == "custom_attribute" or (
+        property_kind == "system_attribute" and decoded["definition_source"] == "traces"
+    ):
+        return "traces"
+    return source
+
+
 def normalize_custom_attribute_source(
     source: str | None, *, allow_blank: bool = False
 ) -> str:

@@ -269,7 +269,7 @@ const SimulationDetailHeader = ({ onBack }) => {
               border: `1px solid ${theme.palette.divider}`,
             }}
           >
-            <Iconify icon="solar:arrow-left-linear" width={20} height={20} />
+            <Iconify icon="solar:arrow-left-linear" width={18} height={18} />
           </IconButton>
 
           <Tooltip
@@ -308,7 +308,7 @@ const SimulationDetailHeader = ({ onBack }) => {
               <Box display="flex" alignItems="center" gap={0.5}>
                 <Iconify
                   icon="solar:git-branch-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.secondary" }}
                 />
                 <Typography
@@ -335,7 +335,7 @@ const SimulationDetailHeader = ({ onBack }) => {
                 onClick={() => setScenarioPopoverOpen(true)}
                 startIcon={
                   <SvgColor
-                    width={16}
+                    width={14}
                     src="/assets/icons/navbar/ic_sessions.svg"
                   />
                 }
@@ -356,7 +356,7 @@ const SimulationDetailHeader = ({ onBack }) => {
                 size="small"
                 onClick={() => setOpenEvaluation(DRAWER_OPEN_ENUMS.EVALS)}
                 startIcon={
-                  <Iconify width={16} icon="solar:check-circle-linear" />
+                  <Iconify width={14} icon="solar:check-circle-linear" />
                 }
               >
                 Evals ({evals.length})
@@ -410,7 +410,7 @@ const SimulationDetailHeader = ({ onBack }) => {
                 <InputAdornment position="start">
                   <Iconify
                     icon="solar:magnifier-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.secondary" }}
                   />
                 </InputAdornment>
@@ -422,7 +422,7 @@ const SimulationDetailHeader = ({ onBack }) => {
                     onClick={() => setSearchQuery("")}
                     sx={{ p: 0.25 }}
                   >
-                    <Iconify icon="solar:close-linear" width={14} />
+                    <Iconify icon="solar:close-linear" width={13} />
                   </IconButton>
                 </InputAdornment>
               ),

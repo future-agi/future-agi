@@ -114,7 +114,7 @@ const ScopePane = ({ dock }) => {
             <CustomTooltip show title={help} size="small" placement="top" arrow>
               <Iconify
                 icon="solar:info-circle-linear"
-                width={16}
+                width={14}
                 aria-label={help}
                 sx={{ color: "text.disabled", cursor: "help" }}
               />

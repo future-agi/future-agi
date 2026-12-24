@@ -19,6 +19,7 @@ import {
   DialogTitle,
   IconButton,
   Link,
+  Skeleton,
   Stack,
   Tooltip,
   Typography,
@@ -265,7 +266,8 @@ function CallSummary({
   const link = toolCalls && call.call_id != null && (
     <Link
       component={RouterLink}
-      sx={{ color: "var(--ds-fg-link)" }}
+      color="text.link"
+      underline="hover"
       to={buildMcpCallLogsHref({ callId: call.call_id })}
     >
       See the full arguments in Tool calls
@@ -288,9 +290,9 @@ function CallSummary({
       data-testid="approval-call-summary"
       sx={{
         my: 1,
-        p: 1.5,
-        borderRadius: 1,
-        bgcolor: "background.neutral",
+        pt: 1.5,
+        borderTop: 1,
+        borderColor: "divider",
         overflowWrap: "anywhere",
       }}
     >
@@ -342,7 +344,12 @@ function UsedCall({ used, toolCalls = false }) {
         : "the tool answered with an error"}
       ). {detail && `${detail} `}
       {toolCalls && used.call_id != null && (
-        <Link component={RouterLink} to={href}>
+        <Link
+          color="text.link"
+          underline="hover"
+          component={RouterLink}
+          to={href}
+        >
           Open in Tool calls
         </Link>
       )}
@@ -487,7 +494,7 @@ export default function ApprovalsTab({ gatewayId }) {
   }, [keyLookupEnabled, keyLookupFailed, keys]);
   const { mutateAsync } = useApprovalDecision(gatewayId);
   const { pending: saving, timedOut, run, reset } = usePendingSave();
-  const { canEdit, disabledReason } = useGatewayAdmin();
+  const { canEdit } = useGatewayAdmin();
   const canConfirm =
     enabled && routesReady && Boolean(canEdit) && showApprovals;
   const [selection, setSelection] = useState(null);
@@ -672,6 +679,24 @@ export default function ApprovalsTab({ gatewayId }) {
   // their own group, greyed and without decision buttons.
   const active = rows.filter((row) => !isExpired(row));
   const expiredRows = rows.filter(isExpired);
+  const refreshApprovals = async () => {
+    const result = await query.refetch();
+    if (result?.isSuccess) {
+      setError(null);
+      setStaleNotice("");
+    }
+  };
+  const tryAgain = (
+    <Button
+      variant="outlined"
+      size="small"
+      color="inherit"
+      onClick={refreshApprovals}
+      disabled={query.isFetching}
+    >
+      Try again
+    </Button>
+  );
   const renderCard = (row) => {
     const hasConflict = row === conflictRow;
     const linked = Boolean(
@@ -793,7 +818,9 @@ export default function ApprovalsTab({ gatewayId }) {
             {endUser}
           </Typography>
         )}
-        {!reviewable(row) && (
+        {/* Another person's request comes without its fingerprint to a person
+            who cannot decide it, so only an Owner or Admin is told. */}
+        {canEdit && !reviewable(row) && (
           <Alert severity="warning">
             Request identity is incomplete. Refresh before deciding.
           </Alert>
@@ -836,8 +863,7 @@ export default function ApprovalsTab({ gatewayId }) {
           <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
             {argumentsShown(row) && (
               <Button
-                variant="contained"
-                color="primary"
+                variant="outlined"
                 disabled={disabled}
                 onClick={select("approve")}
               >
@@ -846,7 +872,6 @@ export default function ApprovalsTab({ gatewayId }) {
             )}
             <Button
               variant="outlined"
-              color="error"
               disabled={disabled}
               onClick={select("deny")}
             >
@@ -876,20 +901,14 @@ export default function ApprovalsTab({ gatewayId }) {
       >
         <Typography
           component="h2"
-          variant="subtitle1"
-          fontWeight="fontWeightBold"
+          typography="s1"
+          fontWeight="fontWeightMedium"
         >
           Tool approvals
         </Typography>
         <Button
           variant="outlined"
-          onClick={async () => {
-            const result = await query.refetch();
-            if (result?.isSuccess) {
-              setError(null);
-              setStaleNotice("");
-            }
-          }}
+          onClick={refreshApprovals}
           disabled={query.isFetching}
         >
           Refresh
@@ -899,9 +918,8 @@ export default function ApprovalsTab({ gatewayId }) {
         <>
           <Typography typography="s2" color="text.secondary">
             Decisions apply only to the original tool, arguments, requester, and
-            run. Approval does not run the tool; the agent must call it again.
+            run; the agent must call the tool again after approval.
           </Typography>
-          {!canEdit && <Alert severity="info">{disabledReason}</Alert>}
           {staleNotice && (
             <Alert ref={noticeRef} role="status" severity="info" tabIndex={-1}>
               {staleNotice}
@@ -921,9 +939,11 @@ export default function ApprovalsTab({ gatewayId }) {
       )}
       {query.isError &&
         (unavailable ? (
-          <Alert severity="error">{unavailable}</Alert>
+          <Alert severity="error" action={tryAgain}>
+            {unavailable}
+          </Alert>
         ) : (
-          <Alert severity="error">
+          <Alert severity="error" action={tryAgain}>
             Approval state could not be refreshed. Decisions are disabled until
             Refresh succeeds.
           </Alert>
@@ -934,7 +954,10 @@ export default function ApprovalsTab({ gatewayId }) {
         </Typography>
       )}
       {showApprovals && query.isLoading && (
-        <Typography role="status">Loading approvals</Typography>
+        <Stack role="status" aria-label="Loading approvals" spacing={2}>
+          <Skeleton variant="rounded" height={140} />
+          <Skeleton variant="rounded" height={140} />
+        </Stack>
       )}
       {showApprovals &&
         !query.isLoading &&
@@ -949,6 +972,7 @@ export default function ApprovalsTab({ gatewayId }) {
                 <Link
                   component={RouterLink}
                   color="text.link"
+                  underline="hover"
                   to={`${paths.dashboard.gateway.mcp}?tab=virtual`}
                 >
                   Virtual servers
@@ -968,8 +992,8 @@ export default function ApprovalsTab({ gatewayId }) {
           <Typography
             id={expiredHeadingId}
             component="h3"
-            variant="subtitle1"
-            fontWeight="fontWeightBold"
+            typography="s1"
+            fontWeight="fontWeightMedium"
           >
             {EXPIRED_HEADING}
           </Typography>

@@ -174,7 +174,7 @@ describe("AddCheckDialog", () => {
       name: "Lakera Guard",
     });
     expect(
-      within(configDialog).getByText("Provider credentials & settings"),
+      within(configDialog).getByText("Provider credentials and settings"),
     ).toBeInTheDocument();
     expect(
       within(configDialog).getByRole("button", { name: "Add check" }),

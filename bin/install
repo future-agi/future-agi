@@ -35,9 +35,12 @@
 #                                      # notify/download also supported; default off
 #                                      # apply: 6-hour checks, 02:00-06:00 UTC,
 #                                      # cold-backup downtime; host tools required
-#   ./bin/install --with-omega         # layer the matching Omega overlay and
-#                                      # enable profiles omega, omega-console-bundle,
-#                                      # and omega-ee in COMPOSE_FILE / COMPOSE_PROFILES
+#   ./bin/install --with-omega         # add Omega: checks first that its images
+#                                      # and key files are there (nothing changes
+#                                      # when one is missing), makes the keys, then
+#                                      # records the Omega overlay and its profiles
+#                                      # in COMPOSE_FILE / COMPOSE_PROFILES
+#                                      # (deploy/README.md)
 #   ./bin/install --no-telemetry       # turn deployment telemetry off
 #                                      # (FUTURE_AGI_TELEMETRY_DISABLED=true
 #                                      # in .env;
@@ -53,7 +56,11 @@
 # to install-*.log.
 # ============================================================================
 
+set +xv
 set -eEuo pipefail
+# Prevent command tracing (xtrace/verbose) from echoing .env values or
+# generated credentials in this shell or child bash processes.
+export -n SHELLOPTS 2>/dev/null || true
 
 # These standalone host-only actions precede logging, Docker probes and .env
 # handling. They never install/recreate a stack or modify an existing directory.
@@ -239,10 +246,16 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/bin/lib/build-local.sh"
 # shellcheck source=lib/images.sh
 . "$ROOT/bin/lib/images.sh"
+# shellcheck source=lib/omega.sh
+. "$ROOT/bin/lib/omega.sh"
 # shellcheck source=lib/sandbox-host.sh
 . "$ROOT/bin/lib/sandbox-host.sh"
 # shellcheck source=lib/sandbox-profile.sh
 . "$ROOT/bin/lib/sandbox-profile.sh"
+# shellcheck source=lib/startup.sh
+. "$ROOT/bin/lib/startup.sh"
+# Standalone legacy MinIO object-store check before starting the new release.
+. "$ROOT/bin/lib/object-store.sh"
 LOG_FILE="$ROOT/install-$(date +%Y%m%d-%H%M%S).log"
 exec 3>>"$LOG_FILE"
 printf "# Future AGI install log — %s\n# host: %s, uname: %s\n\n" \
@@ -287,6 +300,8 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
+# What was asked for: DISTRIBUTED also follows the install that is there.
+DISTRIBUTED_REQUESTED=$DISTRIBUTED
 
 if [[ -n "$AUTO_UPDATE_MODE" ]] && (( NO_UP == 1 || FROM_SOURCE == 1 || DISTRIBUTED == 1 )); then
   die "--auto-update requires a running published Standalone install; not --no-up, --from-source or --distributed"
@@ -355,11 +370,44 @@ preflight_fail() {
   fi
 }
 
+# The command that re-runs this install with the flags it was given.
+install_retry_command() {
+  local command=./bin/install
+  if (( DISTRIBUTED_REQUESTED == 1 )); then command+=" --distributed"; fi
+  if (( FROM_SOURCE == 1 )); then command+=" --from-source"; fi
+  if (( FORCE == 1 )); then command+=" --force"; fi
+  if (( SKIP_USER_FLAG == 1 )); then command+=" --skip-user-creation"; fi
+  if (( NO_UP == 1 )); then command+=" --no-up"; fi
+  if (( WIPE_VOLUMES_FLAG == 1 )); then command+=" --wipe-volumes"; fi
+  if (( NEW_INSTANCE_FLAG == 1 )); then command+=" --new-instance"; fi
+  if (( WITH_OMEGA == 1 )); then command+=" --with-omega"; fi
+  if (( NO_TELEMETRY == 1 )); then command+=" --no-telemetry"; fi
+  if [[ -n "$AUTO_UPDATE_MODE" ]]; then command+=" --auto-update $AUTO_UPDATE_MODE"; fi
+  if (( NON_INTERACTIVE_FLAG == 1 )); then command+=" -y"; fi
+  printf '%s' "$command"
+}
+
+# ---------------- Omega ----------------
+# Checked before .env is made or changed, so a run that cannot add Omega
+# leaves the install as it was. An install that has Omega already is checked
+# too: a plain re-run starts it again.
+if omega_is_selected; then omega_check; fi
+
 # ---------------- .env ----------------
 step "Configuring .env"
 
 if [[ ! -f .env.example ]]; then
   die ".env.example missing — are you running this from the repo root?"
+fi
+
+if [[ -d .env && ! -L .env ]]; then
+  die ".env is a directory, not a file; remove or rename it and re-run ./bin/install"
+fi
+if [[ -L .env && ! -e .env ]]; then
+  die ".env is a broken symlink; remove or fix it and re-run ./bin/install"
+fi
+if [[ -L .env && -d .env ]]; then
+  die ".env points to a directory, not a file; remove or fix it and re-run ./bin/install"
 fi
 
 if [[ ! -f .env ]]; then
@@ -379,10 +427,23 @@ else
       || die "FUTURE_AGI_TELEMETRY_DISABLED=true was not written to .env (the line above says why)."
   fi
   # Keep secrets private during merging and after atomic replacement. mktemp
-  # also avoids following a pre-existing .env.tmp symlink.
+  # also avoids following a pre-existing .env.tmp symlink, and the INT/TERM/HUP
+  # trap removes the temporary file if the merge is interrupted.
+  env_tmp=""
+  _cleanup_env_tmp() {
+    local sig="${1:-TERM}"
+    [[ -n "${env_tmp:-}" ]] && rm -f -- "$env_tmp"
+    trap - INT TERM HUP
+    kill -s "$sig" "$$"
+  }
+  trap '_cleanup_env_tmp INT' INT
+  trap '_cleanup_env_tmp TERM' TERM
+  trap '_cleanup_env_tmp HUP' HUP
   env_tmp=$(mktemp .env.tmp.XXXXXX)
   if ! env_with_example_keys > "$env_tmp"; then
     rm -f -- "$env_tmp"
+    env_tmp=""
+    trap - INT TERM HUP
     die "Could not merge .env.example; existing .env preserved"
   fi
   # cmp exits 1 when the files differ and 2 when it cannot read one of them,
@@ -392,15 +453,21 @@ else
   cmp -s -- "$env_tmp" .env || env_cmp=$?
   if (( env_cmp > 1 )); then
     rm -f -- "$env_tmp"
+    env_tmp=""
+    trap - INT TERM HUP
     die "Could not compare .env with the merged copy; existing .env preserved"
   elif (( env_cmp == 0 )); then
-    # Equal bytes, but the private copy still replaces .env (the rename never
-    # follows a symlink), so a .env that was readable by others is private
-    # again after any run.
+    # Equal bytes, but the private copy still replaces .env (mv never follows
+    # a symlink): a .env that was readable by others becomes mode 0600, and a
+    # symlinked .env is replaced with a private regular file.
     mv -- "$env_tmp" .env
+    env_tmp=""
+    trap - INT TERM HUP
     ok ".env already exists (existing values preserved)"
   else
     mv -- "$env_tmp" .env
+    env_tmp=""
+    trap - INT TERM HUP
     if (( ENV_EXAMPLE_ADDED > 0 )); then
       ok ".env exists — added ${ENV_EXAMPLE_ADDED} new key(s) from .env.example"
     else
@@ -422,23 +489,6 @@ fi
 if [[ "$(env_value OSS_RETURN_PASSWORD_RESET_LINK "" | tr '[:upper:]' '[:lower:]')" == true ]]; then
   warn "OSS_RETURN_PASSWORD_RESET_LINK=true hands password-reset links to anyone who can reach the API, so anyone can take over any account. Delete it from .env unless every user of this host is trusted (INSTALLATION.md › Reset a password)."
 fi
-
-# The command that re-runs this install with the flags it was given.
-install_retry_command() {
-  local command=./bin/install
-  if (( DISTRIBUTED_REQUESTED == 1 )); then command+=" --distributed"; fi
-  if (( FROM_SOURCE == 1 )); then command+=" --from-source"; fi
-  if (( FORCE == 1 )); then command+=" --force"; fi
-  if (( SKIP_USER_FLAG == 1 )); then command+=" --skip-user-creation"; fi
-  if (( NO_UP == 1 )); then command+=" --no-up"; fi
-  if (( WIPE_VOLUMES_FLAG == 1 )); then command+=" --wipe-volumes"; fi
-  if (( NEW_INSTANCE_FLAG == 1 )); then command+=" --new-instance"; fi
-  if (( WITH_OMEGA == 1 )); then command+=" --with-omega"; fi
-  if (( NO_TELEMETRY == 1 )); then command+=" --no-telemetry"; fi
-  if [[ -n "$AUTO_UPDATE_MODE" ]]; then command+=" --auto-update $AUTO_UPDATE_MODE"; fi
-  if (( NON_INTERACTIVE_FLAG == 1 )); then command+=" -y"; fi
-  printf '%s' "$command"
-}
 
 # The telemetry state of the configuration Compose will use, as the
 # telemetry notice found it: on, off or unknown.
@@ -681,21 +731,23 @@ fi
 # install never changes stack: the two keep workflows, stored files and the
 # Postgres → ClickHouse sync in different places, so its data would not carry
 # over. A refused switch leaves .env unchanged.
-DISTRIBUTED_REQUESTED=$DISTRIBUTED
 DISTRIBUTED_DETECTED=0
 compose_file_setting=$(env_value COMPOSE_FILE "")
+
+# What stands between two files in COMPOSE_FILE.
+compose_path_separator=$(compose_env_value COMPOSE_PATH_SEPARATOR ":")
 
 # COMPOSE_FILE with its docker-compose.yml entry swapped for
 # docker-compose.distributed.yml, other entries (overrides) kept. Prints nothing
 # when the setting lists no docker-compose.yml.
 swap_to_distributed_compose() {
-  local entry out="" found=0 IFS=':'
+  local entry out="" found=0 IFS="$compose_path_separator"
   for entry in $1; do
     if [[ "${entry##*/}" == docker-compose.yml ]]; then
       entry="${entry%docker-compose.yml}docker-compose.distributed.yml"
       found=1
     fi
-    out+="${out:+:}${entry}"
+    out+="${out:+$compose_path_separator}${entry}"
   done
   if (( found == 1 )); then printf '%s' "$out"; fi
 }
@@ -765,6 +817,8 @@ new_compose_setting=""
 new_profiles_setting=""
 new_omega_remote_setting=""
 record_mode() {
+  # First the settings the Omega overlay cannot be read without.
+  if omega_is_selected; then omega_record_settings; fi
   if [[ -n "$new_compose_setting" ]]; then
     set_env_var COMPOSE_FILE "$new_compose_setting"
     new_compose_setting=""
@@ -779,9 +833,22 @@ record_mode() {
   fi
 }
 
-# Append ENTRY to colon-separated LIST if not already present.
-append_colon_entry() { # LIST ENTRY
-  local list="$1" entry="$2" item IFS=':'
+# Succeeds when SETTING lists only compose files the installer writes there.
+compose_setting_is_ours() { # SETTING
+  local item IFS="$compose_path_separator"
+  for item in $1; do
+    case "$item" in
+      docker-compose.yml | docker-compose.distributed.yml) ;;
+      deploy/docker-compose.omega.standalone.yml | deploy/docker-compose.omega.distributed.yml) ;;
+      *) return 1 ;;
+    esac
+  done
+  return 0
+}
+
+# Append ENTRY to LIST, as COMPOSE_FILE lists files, if not already present.
+append_file_entry() { # LIST ENTRY
+  local list="$1" entry="$2" item IFS="$compose_path_separator"
   for item in $list; do
     if [[ "$item" == "$entry" ]]; then
       printf '%s' "$list"
@@ -789,7 +856,7 @@ append_colon_entry() { # LIST ENTRY
     fi
   done
   if [[ -n "$list" ]]; then
-    printf '%s:%s' "$list" "$entry"
+    printf '%s%s%s' "$list" "$compose_path_separator" "$entry"
   else
     printf '%s' "$entry"
   fi
@@ -815,9 +882,6 @@ if (( DISTRIBUTED == 1 )); then
   distributed_setting="$compose_file_setting"
   if [[ -z "$compose_file_setting" ]]; then
     distributed_setting=docker-compose.distributed.yml
-    # An explicit COMPOSE_FILE switches off Compose's automatic loading of
-    # docker-compose.override.yml, so carry an existing override along.
-    if [[ -f docker-compose.override.yml ]]; then distributed_setting+=":docker-compose.override.yml"; fi
     new_compose_setting="$distributed_setting"
   elif [[ "$compose_file_setting" != *docker-compose.distributed.yml* ]]; then
     distributed_setting=$(swap_to_distributed_compose "$compose_file_setting")
@@ -834,16 +898,9 @@ if (( WITH_OMEGA == 1 )); then
     omega_base_compose="${distributed_setting:-docker-compose.distributed.yml}"
   else
     omega_overlay="deploy/docker-compose.omega.standalone.yml"
-    if [[ -n "$compose_file_setting" ]]; then
-      omega_base_compose="$compose_file_setting"
-    else
-      omega_base_compose="docker-compose.yml"
-      if [[ -f docker-compose.override.yml ]]; then
-        omega_base_compose+=":docker-compose.override.yml"
-      fi
-    fi
+    omega_base_compose="${compose_file_setting:-docker-compose.yml}"
   fi
-  omega_compose_setting=$(append_colon_entry "$omega_base_compose" "$omega_overlay")
+  omega_compose_setting=$(append_file_entry "$omega_base_compose" "$omega_overlay")
   if [[ "$omega_compose_setting" != "$compose_file_setting" ]]; then
     new_compose_setting="$omega_compose_setting"
   fi
@@ -852,14 +909,41 @@ if (( WITH_OMEGA == 1 )); then
   fi
   existing_profiles=$(env_value COMPOSE_PROFILES "")
   merged_profiles="$existing_profiles"
-  for omega_profile in omega omega-console-bundle omega-ee; do
+  while IFS= read -r omega_profile; do
     merged_profiles=$(append_csv_entry "$merged_profiles" "$omega_profile")
-  done
+  done < <(omega_profiles)
   if [[ "$merged_profiles" != "$existing_profiles" ]]; then
     new_profiles_setting="$merged_profiles"
   fi
   if [[ -z "$(env_value OMEGA_REMOTE_BASE_URL "")" ]]; then
-    new_omega_remote_setting="http://omega-ee:8787"
+    new_omega_remote_setting="$OMEGA_BUNDLED_URL"
+  fi
+fi
+if omega_is_selected; then omega_prepare_keys; fi
+
+# Whether a COMPOSE_FILE setting lists the override file, however it writes it.
+lists_override_file() { # SETTING
+  local entry IFS="$compose_path_separator"
+  for entry in $1; do
+    if [[ "$entry" -ef docker-compose.override.yml ]]; then return 0; fi
+  done
+  return 1
+}
+
+# With COMPOSE_FILE set, Compose no longer loads docker-compose.override.yml by
+# itself. The first setting this installer writes takes an override file along,
+# last, as Compose loaded it until then. Where .env already had a setting
+# without that file, it stays out, and the run says that it is not used, unless
+# the shell's COMPOSE_FILE, which Compose takes over .env's, lists it.
+final_compose_setting="${new_compose_setting:-$compose_file_setting}"
+if [[ -n "$final_compose_setting" && -f docker-compose.override.yml ]] \
+   && ! lists_override_file "$final_compose_setting"; then
+  if [[ -z "$compose_file_setting" ]] && compose_setting_is_ours "$new_compose_setting"; then
+    new_compose_setting+="${compose_path_separator}docker-compose.override.yml"
+    if (( DISTRIBUTED == 1 )); then distributed_setting="$new_compose_setting"; fi
+    ok "docker-compose.override.yml goes into COMPOSE_FILE too"
+  elif ! lists_override_file "${COMPOSE_FILE:-}"; then
+    warn "docker-compose.override.yml is NOT used: COMPOSE_FILE in .env does not list it. To use it, set COMPOSE_FILE=${final_compose_setting}${compose_path_separator}docker-compose.override.yml in .env, then run $DC up -d."
   fi
 fi
 
@@ -1001,12 +1085,18 @@ fi
 FRESH_INSTALL=1
 if (( ${#STALE_VOLS[@]} > 0 && WIPE_VOLS == 0 )); then FRESH_INSTALL=0; fi
 write_secrets "$FRESH_INSTALL" "$DISTRIBUTED" "$project_name"
+# An upgraded install keeps the UI and LLM gateway on every interface when
+# they listen there now (bin/lib/ports.sh).
+if (( FRESH_INSTALL == 0 )); then
+  keep_wide_binds "$project_name"
+fi
 
 # ---------------- port preflight ----------------
 # Runs before the --no-up exit so port overrides land in .env even when
 # you're only bootstrapping.
 step "Checking host ports"
-check_host_ports "$DISTRIBUTED" "$project_name" "$NON_INTERACTIVE"
+check_host_ports "$DISTRIBUTED" "$project_name" "$NON_INTERACTIVE" \
+  "${new_profiles_setting:-$(env_value COMPOSE_PROFILES "")}"
 
 if [[ "$NO_UP" -eq 1 ]]; then
   record_mode
@@ -1414,10 +1504,31 @@ if [[ -n "$app_image" && -n "$VM_ARCH" ]]; then
   fi
 fi
 
+# An integer setting from .env (DEFAULT when unset) within [MIN,MAX]; anything
+# else stops the install, naming the setting. The result is in BOUNDED_ENV_INT.
+bounded_env_int() {
+  local var="$1" default="$2" min="$3" max="$4" value
+  value=$(env_value "$var" "$default")
+  if [[ ! "$value" =~ ^[0-9]+$ ]] || (( value < min || value > max )); then
+    die "$var must be an integer in [$min,$max] (got '$value')"
+  fi
+  BOUNDED_ENV_INT="$value"
+}
+
+# ---------------- legacy object store check ----------------
+if (( DISTRIBUTED == 0 )); then
+  check_standalone_legacy_object_store "$app_image" "$project_name" "$(install_retry_command)"
+fi
+
 # ---------------- bring up ----------------
 step "Starting the stack"
+start_failed=""
 
 if (( DISTRIBUTED == 1 )); then
+  # How long the schema migrations (postgres-schema-bootstrap) may run: an
+  # upgrade of a large database applies them for longer than any fixed wait.
+  bounded_env_int INSTALL_MIGRATION_TIMEOUT_SECONDS 14400 600 86400
+  migration_timeout="$BOUNDED_ENV_INT"
   # --build forces a rebuild of any service with `build:` set, so a stale
   # image tag from a previous worktree (or an outdated layer) doesn't carry
   # old source into a new install. Docker's layer cache makes this fast
@@ -1437,17 +1548,28 @@ if (( DISTRIBUTED == 1 )); then
   # One attempt, as in bin/e2e: replaying compose up can rerun an exited schema
   # or mirror job after an uncertain write. Inspect retained state before resuming.
   # Preserve services omitted by an upgrade; legacy retirement is an explicit step.
-  if ! $DC up -d "$build_flag" --wait --wait-timeout 1200; then
-    die "docker compose startup failed or timed out; partial state retained, no automatic retry. Inspect 'docker compose ps -a' and 'docker compose logs' before explicitly resuming."
+  # That one `up` runs in the background while bin/lib/startup.sh reports the
+  # schema migrations' progress: they may run INSTALL_MIGRATION_TIMEOUT_SECONDS,
+  # and the rest of the stack then has 1200 s to report running/healthy.
+  if ! start_distributed_stack "$build_flag" "$migration_timeout" 1200; then
+    start_failed="docker compose startup failed or timed out; partial state retained, no automatic retry. Inspect 'docker compose ps -a' and 'docker compose logs' before explicitly resuming."
+    # Compose waits for every service here, Omega's too. When only Omega
+    # failed, Future AGI runs and the install goes on: looked at below.
+    if ! omega_is_selected; then die "$start_failed"; fi
   fi
 else
+  # `up` builds the Omega gateway only when its image is absent, so an update
+  # of this checkout would keep the old one.
+  if omega_builds_gateway && ! $DC build omega-gateway; then
+    die "docker compose build omega-gateway failed; the output above names the error. Fix it, then re-run $(install_retry_command)."
+  fi
   # No --wait: the app's first boot runs the migrations, and the readiness
   # loop below reports their progress and fails fast on a crash loop.
   if ! $DC up -d; then
     die "docker compose up failed; partial state retained. Inspect 'docker compose ps -a' and 'docker compose logs app'."
   fi
 fi
-ok "Containers started"
+if [[ -z "$start_failed" ]]; then ok "Containers started"; fi
 
 # Services an upgrade dropped keep running until removed (`up` runs without
 # --remove-orphans on purpose). RabbitMQ left the distributed stack when Redis took
@@ -1464,15 +1586,6 @@ if (( DISTRIBUTED == 1 )); then
 else
   step "Waiting for the application to become ready"
 fi
-
-bounded_env_int() {
-  local var="$1" default="$2" min="$3" max="$4" value
-  value=$(env_value "$var" "$default")
-  if [[ ! "$value" =~ ^[0-9]+$ ]] || (( value < min || value > max )); then
-    die "$var must be an integer in [$min,$max] (got '$value')"
-  fi
-  BOUNDED_ENV_INT="$value"
-}
 
 compose_service_snapshot() {
   local service="$1" container_id snapshot
@@ -1703,6 +1816,11 @@ save_readiness_diagnostics() {
   fi
 }
 
+if [[ -n "$start_failed" ]]; then
+  if ! omega_is_all_that_failed 600; then die "$start_failed"; fi
+  warn "Future AGI runs; Omega does not. What is wrong with it follows at the end."
+fi
+
 bounded_env_int INSTALL_READY_TIMEOUT_SECONDS 600 60 1800
 ready_timeout="$BOUNDED_ENV_INT"
 bounded_env_int INSTALL_STABILITY_SECONDS 15 5 120
@@ -1928,20 +2046,40 @@ if [[ -n "$sql_wb_user" && -n "$sql_wb_pass" ]]; then
   fi
   ch_pass=$(env_value CH_PASSWORD "")
   ch_base_args=(clickhouse-client)
-  [[ -n "$ch_pass" ]] && ch_base_args+=(--password "$ch_pass")
-  existing_count=$($DC exec -T clickhouse "${ch_base_args[@]}" \
-    --param_u "$sql_wb_user" \
-    --query "SELECT count() FROM system.users WHERE name = {u:String}" 2>/dev/null | tr -d '[:space:]' || true)
-  if [[ "$existing_count" =~ ^[1-9][0-9]*$ ]]; then
+  # Empty when CH_PASSWORD is, so expand it as ${a[@]+"${a[@]}"}: with `set -u`,
+  # bash before 4.4 (macOS has 3.2) fails on "${a[@]}" of an empty array.
+  ch_env_args=()
+  if [[ -n "$ch_pass" ]]; then
+    ch_env_args=(-e "CLICKHOUSE_PASSWORD=${ch_pass}")
+  fi
+  ch_user_exists() {
+    local count=""
+    count=$($DC exec -T ${ch_env_args[@]+"${ch_env_args[@]}"} clickhouse "${ch_base_args[@]}" \
+      --param_u "$sql_wb_user" \
+      --query "SELECT count() FROM system.users WHERE name = {u:String}" 2>/dev/null | tr -d '[:space:]' || true)
+    [[ "$count" =~ ^[1-9][0-9]*$ ]]
+  }
+  if ch_user_exists; then
     ok "ClickHouse SQL Workbench principal ($sql_wb_user) already provisioned"
   else
-    sql_ddl=$($DC exec -T -e "SQL_WORKBENCH_CH_USER=${sql_wb_user}" -e "SQL_WORKBENCH_CH_PASSWORD=${sql_wb_pass}" \
+    # App startup / Django settings may log to stdout as well as stderr. Keep
+    # stderr out of the DDL stream and extract only the delimited SQL lines
+    # emitted by provision_sql_service so ClickHouse never receives log lines.
+    sql_ddl_raw=$($DC exec -T -e "SQL_WORKBENCH_CH_USER=${sql_wb_user}" -e "SQL_WORKBENCH_CH_PASSWORD=${sql_wb_pass}" \
       "$APP_SVC" python manage.py provision_sql_service \
-      --principal "$sql_wb_user" --client-cidr "$sql_client_cidr" 2>&1)
+      --principal "$sql_wb_user" --client-cidr "$sql_client_cidr" 2>/dev/null)
     sql_ddl_rc=$?
+    sql_ddl=$(printf '%s\n' "$sql_ddl_raw" | awk '
+      /^-- Application service principal only\./ { emit = 1; print; next }
+      emit && /;$/ { print }
+    ')
     if (( sql_ddl_rc == 0 )) && [[ -n "$sql_ddl" ]]; then
-      if sql_apply_out=$(printf '%s\n' "$sql_ddl" | $DC exec -T clickhouse "${ch_base_args[@]}" --multiquery 2>&1); then
-        ok "Provisioned ClickHouse SQL Workbench principal ($sql_wb_user)"
+      if sql_apply_out=$(printf '%s\n' "$sql_ddl" | $DC exec -T ${ch_env_args[@]+"${ch_env_args[@]}"} clickhouse "${ch_base_args[@]}" --multiquery 2>&1); then
+        if ch_user_exists; then
+          ok "Provisioned ClickHouse SQL Workbench principal ($sql_wb_user)"
+        else
+          warn "SQL Workbench ClickHouse provisioning ran without error, but principal ($sql_wb_user) was not found in system.users; SQL Workbench queries may require manual provisioning."
+        fi
       else
         warn "SQL Workbench ClickHouse provisioning returned non-zero (continuing): $(printf '%s' "$sql_apply_out" | tail -3)"
       fi
@@ -1949,6 +2087,7 @@ if [[ -n "$sql_wb_user" && -n "$sql_wb_pass" ]]; then
       warn "Could not generate SQL Workbench DDL (exit $sql_ddl_rc); SQL Workbench queries may require manual provisioning."
     fi
   fi
+  unset sql_ddl_raw sql_ddl sql_wb_pass ch_pass ch_env_args
   trap 'on_err $LINENO' ERR
   set -eE
 fi
@@ -1959,6 +2098,57 @@ fi
 if [[ "$TELEMETRY_RENDER_STATE" != on ]]; then
   telemetry_containers_notice "$project_name"
 fi
+
+# ---------------- harness versions backfill ----------------
+# Once, now that the stack is up: give existing environments their harness
+# versions. It runs as the one-shot operator command, like the bootstrap
+# (SERVICE_TYPE=bootstrap, STARTUP_DB_MUTATION_MODE=operator). Only the state
+# and counts of its last result line are printed. A failure warns and the
+# install goes on: the stack stays up, and the command can be run again.
+step "Backfilling harness versions"
+backfill_rerun="$DC exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator $APP_SVC python manage.py harness_versions_backfill --auto"
+backfill_out=""
+backfill_line=""
+backfill_state=""
+backfill_counts=""
+backfill_processed=""
+# As for create_user below: no errexit or ERR trap while it runs. Its stdin
+# is /dev/null, so it never reads input meant for the installer.
+set +eE
+trap - ERR
+if backfill_out=$($DC exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
+                    "$APP_SVC" python manage.py harness_versions_backfill --auto </dev/null 2>/dev/null); then
+  backfill_rc=0
+else
+  backfill_rc=$?
+fi
+backfill_line=$(printf '%s\n' "$backfill_out" | grep -a '^Harness versions backfill: state=' | tail -1)
+trap 'on_err $LINENO' ERR
+set -eE
+backfill_re='state=([a-z_]+)'
+if [[ "$backfill_line" =~ $backfill_re ]]; then
+  backfill_state="${BASH_REMATCH[1]}"
+fi
+for backfill_key in total processed succeeded failed skipped busy_organizations; do
+  backfill_re="[[:space:]]${backfill_key}=([0-9]+)[[:space:]]"
+  if [[ " $backfill_line " =~ $backfill_re ]]; then
+    backfill_counts+=" ${backfill_key}=${BASH_REMATCH[1]}"
+    if [[ "$backfill_key" == processed ]]; then backfill_processed="${BASH_REMATCH[1]}"; fi
+  fi
+done
+case "${backfill_rc}:${backfill_state}" in
+  0:complete) ok "Harness versions backfilled (${backfill_processed:-0} environments)" ;;
+  0:off) say "  Harness versioning is off (HARNESS_VERSIONING_ENABLED=false); no backfill" ;;
+  0:already_running) say "  A backfill is already running; check versioning status for progress." ;;
+  0:) warn "The harness versions backfill printed no result. Run it again with: $backfill_rerun" ;;
+  0:*) warn "The harness versions backfill ended with state=${backfill_state}${backfill_counts}. Run it again with: $backfill_rerun" ;;
+  *)
+    backfill_detail=""
+    if [[ -n "$backfill_state" ]]; then
+      backfill_detail=", state=${backfill_state}${backfill_counts}"
+    fi
+    warn "Harness versions backfill failed (exit ${backfill_rc}${backfill_detail}). The stack is up. It is a one-shot command in the ${APP_SVC} service; its service log: $DC logs ${APP_SVC}. Run it again with: $backfill_rerun" ;;
+esac
 
 # ---------------- create captured user ----------------
 if [[ -n "$USER_EMAIL" ]]; then
@@ -2031,8 +2221,11 @@ if [[ -n "$AUTO_UPDATE_MODE" ]]; then
   fi
 fi
 
+# ---------------- Omega's own readiness ----------------
+if omega_is_selected; then omega_wait_ready 180; fi
+
 # ---------------- done ----------------
 print_summary "$frontend_port" "$backend_port"
 
-[[ "$ACCOUNT_STATE" == "$ACCOUNT_FAILED" ]] && exit 1
+[[ "$ACCOUNT_STATE" == "$ACCOUNT_FAILED" || "$OMEGA_STATE" == down ]] && exit 1
 exit "$AUTO_UPDATE_RC"

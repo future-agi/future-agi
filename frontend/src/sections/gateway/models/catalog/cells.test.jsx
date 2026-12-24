@@ -52,10 +52,10 @@ describe("catalog cells", () => {
   });
 
   // One cell type size: only the model name (the row's title) is larger.
-  it("sets the access cell in the table's 12 px text, like the other cells", () => {
+  it("sets the access cell in the table's 10 px text, like the other cells", () => {
     renderCell(<AccessCell data={rowFor("openai/gpt-4o")} />);
     expect(screen.getByText("Future AGI credits + own key")).toHaveStyle({
-      fontSize: "0.6875rem",
+      fontSize: "0.625rem",
     });
   });
 });

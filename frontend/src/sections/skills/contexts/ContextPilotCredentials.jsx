@@ -111,7 +111,7 @@ function CredentialActions({ credential, status, onRevoke }) {
         aria-label={`Actions for credential ${credential.id.slice(0, 8)}`}
         onClick={(event) => setAnchor(event.currentTarget)}
       >
-        <Iconify icon="solar:menu-dots-bold" width={16} />
+        <Iconify icon="solar:menu-dots-bold" width={14} />
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -125,7 +125,7 @@ function CredentialActions({ credential, status, onRevoke }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:copy-linear" width={16} />
+            <Iconify icon="solar:copy-linear" width={14} />
           </ListItemIcon>
           Copy key ID
         </MenuItem>
@@ -137,7 +137,7 @@ function CredentialActions({ credential, status, onRevoke }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:forbidden-circle-linear" width={16} />
+            <Iconify icon="solar:forbidden-circle-linear" width={14} />
           </ListItemIcon>
           Revoke
         </MenuItem>

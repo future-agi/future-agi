@@ -39,7 +39,9 @@ export const stopLiveLineOf = (stop, { voice = false } = {}) => {
         ? `Stop not confirmed: we couldn't verify with ${P} that the calls ended. Finished calls are kept.`
         : `Stop not confirmed: ${P} still listed a call as open after ${stop.check_window_minutes} minutes. Finished calls are kept.`;
     case "cleanup_failed":
-      return `Cleanup failed: the stop wasn't confirmed after ${stop.cleanup_grace_minutes} minutes. Finished ${items} are kept.`;
+      return stop.kind === "provider"
+        ? `Cleanup failed: the stop wasn't confirmed after ${stop.cleanup_grace_minutes} minutes. A call may still be open on ${P}, and ${P} charges for it, so check your ${P} dashboard. Finished calls are kept.`
+        : `Cleanup failed: the stop wasn't confirmed after ${stop.cleanup_grace_minutes} minutes, so the agent may still be running. Finished ${items} are kept.`;
     default:
       return null;
   }

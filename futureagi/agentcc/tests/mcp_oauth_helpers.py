@@ -12,9 +12,9 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from agentcc.models.mcp_oauth import AgentccMCPOAuthClient
 from agentcc.models.org_config import AgentccOrgConfig
-from conftest import WorkspaceAwareAPIClient
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.tests.sign_in import sign_in as browser_sign_in
 
 ISSUER = "https://api.example.test/agentcc/mcp-oauth"
 GATEWAY = "https://gw.example.test"
@@ -99,10 +99,8 @@ def member(org, *, level=Level.MEMBER, name="Member"):
         organization_membership=membership,
         is_active=True,
     )
-    client = WorkspaceAwareAPIClient()
-    client.force_authenticate(user=person)
-    client.set_workspace(workspace)
-    return person, client
+    # A real sign-in: the consent request refuses a user forced in with no token.
+    return person, browser_sign_in(person, workspace=workspace)
 
 
 def new_org(name="Other Org"):

@@ -948,6 +948,40 @@ def test_the_sweep_forgets_the_keys_of_ended_runs_only(trainer, chat_agent, star
     assert rl_runs.policy_launch(live) == (POLICY["base_url"], KEY, "header")
 
 
+def test_sweep_queries_use_positive_active_state_filter_and_single_stop_runs_read(
+    trainer, chat_agent, started
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    live = HostedHarnessJob.no_workspace_objects.get(
+        id=_start(trainer, HTTP_IDEMPOTENCY_KEY="sweep-live").json()["run_id"]
+    )
+    assert live.state in rl_runs._ACTIVE_JOB_STATES
+
+    with CaptureQueriesContext(connection) as stop_queries:
+        stopped = rl_runs.stop_runs()
+    assert stopped == {"rl_unlocked": 0, "rl_key_revoked": 0}
+    job_queries = [
+        q["sql"]
+        for q in stop_queries.captured_queries
+        if "simulate_hosted_harness_job" in q["sql"]
+    ]
+    assert len(job_queries) == 1
+    assert "NOT (" not in job_queries[0]
+
+    with CaptureQueriesContext(connection) as forget_queries:
+        assert rl_runs.forget_ended_policy_keys() == 0
+    forget_job_queries = [
+        q["sql"]
+        for q in forget_queries.captured_queries
+        if "simulate_hosted_harness_job" in q["sql"]
+    ]
+    # All stored keys are in use by the live job, so no terminal-job scan runs.
+    assert len(forget_job_queries) == 1
+    assert "NOT (" not in forget_job_queries[0]
+
+
 @pytest.mark.parametrize(
     "body,code",
     [

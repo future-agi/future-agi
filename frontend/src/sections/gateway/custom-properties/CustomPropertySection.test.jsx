@@ -82,7 +82,7 @@ describe("CustomPropertySection", () => {
         <Actions data={grid.props.rowData[0]} context={grid.props.context} />,
       );
 
-      for (const name of ["Add property", "Edit priority", "Delete priority"]) {
+      for (const name of ["Add property", "Actions for priority"]) {
         const button = screen.getByRole("button", { name });
         if (canEdit) expect(button).toBeEnabled();
         else expect(button).toBeDisabled();

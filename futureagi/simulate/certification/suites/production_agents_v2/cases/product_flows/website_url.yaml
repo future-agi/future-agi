@@ -1,0 +1,21 @@
+case_key: website_url
+name: Website URL capture environment (example.com)
+tiers:
+- full
+source:
+  kind: website
+  website:
+    url: https://example.com
+    mode: auto
+    max_states: 10
+    capture_write_policy: block
+    authorization_attested: true
+agent:
+  connector: auto
+  credentials: []
+authorization: external
+expect:
+  outcome: completed
+known_issue:
+  url: https://github.com/future-agi/future-agi/issues/14912
+  reason: website_capture_internal_error

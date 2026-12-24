@@ -108,15 +108,15 @@ const EvaluationTest = ({ onClose, testingEvalData, testingEvalLoading }) => {
         }}
       >
         <Box>
-          <Typography fontWeight={600} fontSize={16} color={"text.primary"}>
+          <Typography fontWeight={600} fontSize={14} color={"text.primary"}>
             Test Eval
           </Typography>
-          <Typography fontWeight={400} fontSize={12} color={"text.secondary"}>
+          <Typography fontWeight={400} fontSize={11} color={"text.secondary"}>
             Test runs on the first 3 rows of a dataset
           </Typography>
         </Box>
         <IconButton onClick={onClose} sx={{ p: 0, color: "text.primary" }}>
-          <Iconify icon="solar:close-linear" width={24} height={24} />
+          <Iconify icon="solar:close-linear" width={22} height={22} />
         </IconButton>
       </Box>
 
@@ -166,7 +166,7 @@ const EvaluationTest = ({ onClose, testingEvalData, testingEvalLoading }) => {
               >
                 <Typography
                   fontWeight={500}
-                  fontSize={12}
+                  fontSize={11}
                   color={"text.primary"}
                 >
                   Result - row {row}

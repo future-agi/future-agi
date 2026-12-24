@@ -439,4 +439,42 @@ describe("upload completion lifecycle", () => {
     expect(mocks.close).not.toHaveBeenCalled();
     expect(mocks.navigate).not.toHaveBeenCalled();
   });
+
+  it("stops polling and surfaces a partial import without claiming full success", async () => {
+    progress = {
+      processing_status: "partial",
+      is_processing: false,
+      is_completed: false,
+      is_failed: false,
+      error_message: "2 of 10 rows failed validation",
+    };
+    await startUpload();
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "2 of 10 rows failed validation",
+      ),
+    );
+    expect(createdMessages()).toHaveLength(0);
+    expect(mocks.close).not.toHaveBeenCalled();
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("shows fallback copy when a partial import has no error_message", async () => {
+    progress = {
+      processing_status: "partial",
+      is_processing: false,
+      is_completed: false,
+      is_failed: false,
+    };
+    await startUpload();
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Dataset import completed partially. Some rows could not be saved.",
+      ),
+    );
+    expect(createdMessages()).toHaveLength(0);
+    expect(mocks.close).not.toHaveBeenCalled();
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
 });

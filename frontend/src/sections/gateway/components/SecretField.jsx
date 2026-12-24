@@ -66,7 +66,6 @@ const SecretField = ({
                 <Button
                   variant="outlined"
                   size="small"
-                  color="error"
                   onClick={() => onChange(null)}
                   disabled={disabled}
                   sx={{ py: 0 }}

@@ -25,13 +25,13 @@ const OFF = {
 // virtual server, never through the organization's access default, so the
 // drawer's Access control section says where, and whose approvals apply.
 const KEY_ACCESS =
-  "Keys reach this connector's tools through its own virtual server, which applies its approvals, and never through the organization default. Copy the endpoint from MCP > Virtual servers.";
+  "Keys reach this connector's tools only through its own virtual server, which applies its approvals. Copy the endpoint from MCP > Virtual servers.";
 // The connector's own virtual server was deleted, or edited to leave the
 // connector out. The line names it by its slug, which is the connector's
 // server id, as MCP > Virtual servers lists it, and says what restores it in
 // each case.
 const noOwnVirtualServer = (slug) =>
-  `This connector's own virtual server was deleted or no longer has it as a member, so its approvals no longer apply anywhere. If MCP > Virtual servers still lists ${slug}, add the connector back to it. If not, disconnect the connector and connect it again.`;
+  `This connector's own virtual server was deleted or no longer has it as a member, so its approvals no longer apply. If MCP > Virtual servers still lists ${slug}, add the connector back; otherwise disconnect and reconnect it.`;
 const NO_VIRTUAL_SERVERS =
   "Virtual servers are not available in this deployment, so no key can reach this connector's tools.";
 // A connector this release does not connect (Microsoft's hold, or a pilot the

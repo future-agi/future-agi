@@ -50,6 +50,8 @@ type wiringDeps struct {
 	creditsPlugin *creditsplugin.Plugin
 	// mcpCreditsDrain flushes pending MCP settlements before Redis closes on shutdown.
 	mcpCreditsDrain func(context.Context) (before, remaining int)
+	// capabilitySettlementsDrain flushes pending capability settlements before Redis closes on shutdown.
+	capabilitySettlementsDrain func(context.Context) (before, remaining int)
 	// spendGuard is the managed spend velocity/anomaly guard (spendguard).
 	spendGuard *spendguard.Guard
 	// keyScopeSpend tracks scoped-key spend budgets (keyscope).

@@ -150,3 +150,22 @@ describe("GatewayGrid remembered column state", () => {
     ).toEqual(STATE);
   });
 });
+
+describe("GatewayGrid no-rows overlay", () => {
+  afterEach(() => {
+    grid.props = null;
+  });
+
+  it("suppresses AG Grid's built-in No Rows To Show overlay by default", () => {
+    renderGrid({ rowData: undefined });
+    expect(grid.props.suppressNoRowsOverlay).toBe(true);
+
+    renderGrid({ rowData: [] });
+    expect(grid.props.suppressNoRowsOverlay).toBe(true);
+  });
+
+  it("allows callers to opt back in via suppressNoRowsOverlay={false}", () => {
+    renderGrid({ rowData: [], suppressNoRowsOverlay: false });
+    expect(grid.props.suppressNoRowsOverlay).toBe(false);
+  });
+});

@@ -515,7 +515,7 @@ class BackendVariants(unittest.TestCase):
         expected = {
             "IMAGE_VARIANT": "standard",
             "EXTRAS": STANDARD_EXTRAS,
-            "FFMPEG_FLAVOR": "debian",
+            "FFMPEG_FLAVOR": "minimal",
             "WITH_GIT": "true",
             "WITH_UV": "true",
             "SLIM_SITE_PACKAGES": "0",
@@ -525,6 +525,10 @@ class BackendVariants(unittest.TestCase):
         self.assertEqual(resolved(), expected)
         self.assertEqual(resolved(IMAGE_VARIANT=""), expected)
         self.assertEqual(resolved(IMAGE_VARIANT="standard"), expected)
+
+    def test_standard_can_still_select_debian_ffmpeg(self):
+        got = resolved(IMAGE_VARIANT="standard", FFMPEG_FLAVOR="debian")
+        self.assertEqual(got["FFMPEG_FLAVOR"], "debian")
 
     def test_slim_is_the_lean_build(self):
         self.assertEqual(
@@ -626,6 +630,26 @@ class BackendVariants(unittest.TestCase):
                 self.assertEqual(aliases[f"ffmpeg-{variant}"], f"ffmpeg-{flavor}")
         for flavor in ("minimal", "debian", "none"):
             self.assertIn(f"ffmpeg-{flavor}", aliases)
+
+    def test_release_and_handoff_checks_expect_the_variant_defaults(self):
+        variants = {v: resolved(IMAGE_VARIANT=v) for v in ("standard", "slim")}
+        flavors = {v: got["FFMPEG_FLAVOR"] for v, got in variants.items()}
+        workflow = (WORKFLOWS / "release-backend.yml").read_text(encoding="utf-8")
+        (expected,) = re.findall(r"^ +EXPECTED_FFMPEG_FLAVOR: (.+)$", workflow, re.M)
+        # One constant serves both variants, so they must share a flavor.
+        self.assertEqual(flavors["standard"], flavors["slim"])
+        self.assertEqual(expected, flavors["standard"])
+        # The E2E handoff proves the loaded image is standard, not slim.
+        handoff = (ROOT / ".github" / "scripts" / "image_handoff.py").read_text(
+            encoding="utf-8"
+        )
+        (marker,) = re.findall(r'ffmpeg-flavor\)" = (\w+);', handoff)
+        self.assertEqual(marker, flavors["standard"])
+        for tool, arg in (("uv", "WITH_UV"), ("git", "WITH_GIT")):
+            with self.subTest(tool=tool):
+                self.assertIn(f"command -v {tool} >/dev/null;", handoff)
+                self.assertEqual(variants["standard"][arg], "true")
+                self.assertEqual(variants["slim"][arg], "false")
 
     def test_variant_args_default_to_the_variant(self):
         steps = instructions(BACKEND)
@@ -1467,7 +1491,7 @@ if [ "$1" = run ] && [ "${10}" = -ec ]; then
         dec="$dec speex cinepak prores wavpack libaom_av1"
       fi
       case "$*" in
-        -version) echo "$tool version 7.1.5 Copyright"
+        -version) echo "$tool version 7.1.6 Copyright"
           q=$(printf "\047")
           echo "configuration: --disable-everything --enable-encoder=$q$(echo "$enc" | tr " " ,)$q --enable-decoder=$q$(echo "$dec" | tr " " ,)$q ${EXTRA_CONFIG:-}" ;;
         *-demuxers) echo " D   wav WAV"; if [ "${OLD_PAIR:-}" != yes ] &&
@@ -1504,12 +1528,16 @@ exit 0
                 "DOCKER_LOG": str(Path(tmp) / "log"),
                 "OSS_IMAGE": image,
                 "FAKE_VARIANT": "slim" if image.endswith("-slim") else "standard",
-                "FAKE_BIN": "/usr/local/bin" if image.endswith("-slim") else "/usr/bin",
                 "FAKE_VERSION": version,
                 "OLD_ENC": self.OLD_ENC,
                 "OLD_DEC": self.OLD_DEC,
                 **env,
             }
+            # Binaries sit where the flavor the verifier expects puts them.
+            flavor = self.expected_flavor(image, version, environment)
+            environment.setdefault(
+                "FAKE_BIN", "/usr/bin" if flavor == "debian" else "/usr/local/bin"
+            )
             proc = subprocess.run(
                 [
                     "bash",
@@ -1525,6 +1553,24 @@ exit 0
             log = Path(tmp) / "log"
             proc.docker_log = log.read_text(encoding="utf-8") if log.exists() else ""
             return proc
+
+    def expected_flavor(self, image: str, version: str, environment: dict) -> str:
+        proc = subprocess.run(
+            [
+                "python3",
+                "-I",
+                str(self.repo / "scripts" / "oss-media-contract.py"),
+                version,
+                image,
+                environment.get("OSS_VARIANT", ""),
+                environment.get("EXPECTED_FFMPEG_FLAVOR", ""),
+            ],
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return proc.stdout.split()[1] if proc.returncode == 0 else ""
 
     def test_empty_duplicate_codec_option_is_rejected(self):
         for option in ("--enable-encoder=", "--enable-decoder="):
@@ -1567,9 +1613,17 @@ exit 0
                 self.assertIn("FAIL: Active ffmpeg and ffprobe", proc.stdout)
 
     def test_replaced_debian_ffprobe(self):
-        proc = self.run_script(
-            "futureagi/future-agi:v1.59.1", BAD_CHECKSUM="usr/bin/ffprobe"
+        # A `--build-arg FFMPEG_FLAVOR=debian` build: dpkg md5sums are checked.
+        debian = dict(
+            OSS_VARIANT="standard", EXPECTED_FFMPEG_FLAVOR="debian", FAKE_BIN="/usr/bin"
         )
+        image = "futureagi/future-agi:local"
+        intact = self.run_script(image, **debian)
+        self.assertEqual(intact.returncode, 0, intact.stdout + intact.stderr)
+        self.assertIn(
+            "PASS: Active ffmpeg and ffprobe match expected debian", intact.stdout
+        )
+        proc = self.run_script(image, BAD_CHECKSUM="usr/bin/ffprobe", **debian)
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertIn("FAIL: Active ffmpeg and ffprobe", proc.stdout)
 
@@ -1640,7 +1694,7 @@ exit 0
     def test_historical_media_does_not_require_later_runtime_features(self):
         for tag, missing in [
             ("v1.42.0", {"FAKE_VERSION": ""}),
-            ("v1.56.1", {"MISSING_PII": "yes"}),
+            ("v1.56.1", {"MISSING_PII": "yes", "OLD_PAIR": "yes"}),
         ]:
             with self.subTest(tag=tag):
                 proc = self.run_script(
@@ -1718,7 +1772,7 @@ exit 0
         proc = self.run_script(
             "futureagi/future-agi:v2.0.0-slim",
             OSS_VARIANT="standard",
-            EXPECTED_FFMPEG_FLAVOR="debian",
+            EXPECTED_FFMPEG_FLAVOR="minimal",
         )
         self.assertEqual(proc.returncode, 1)
         self.assertIn("FAIL: Has uv", proc.stdout)
@@ -1729,11 +1783,11 @@ exit 0
 
     def test_wrong_flavor_fails_even_when_binaries_agree_with_each_other(self):
         proc = self.run_script(
-            "futureagi/future-agi:v2.0.0", version="v2.0.0", FAKE_BIN="/usr/local/bin"
+            "futureagi/future-agi:v2.0.0", version="v2.0.0", FAKE_BIN="/usr/bin"
         )
         self.assertEqual(proc.returncode, 1)
         self.assertIn(
-            "FAIL: Active ffmpeg and ffprobe match expected debian", proc.stdout
+            "FAIL: Active ffmpeg and ffprobe match expected minimal", proc.stdout
         )
 
     def test_digest_requires_independent_variant_and_flavor(self):
@@ -2750,11 +2804,23 @@ class NginxAccessLog(unittest.TestCase):
             self.assertIn("$futureagi_log_uri", formats[name])
         mapping = nginx_blocks(text, "map")
         self.assertEqual(len(mapping), 1)
-        for page in ("verify", "invitation/accept", "invitation/set-password"):
+        for page in (
+            "verify",
+            "invitation/accept",
+            "invitation/accept-existing",
+            "invitation/set-password",
+        ):
             self.assertIn(page, mapping[0])
         self.assertIn("/shared/", mapping[0])
-        self.assertEqual(mapping[0].count('"$1:token"'), 2)
+        self.assertEqual(mapping[0].count('"$1:token"'), 3)
         self.assertIn("default $uri;", mapping[0])
+        rules = re.findall(r'"~([^"]+)"\s+"\$1:token";', mapping[0])
+        sample = "/auth/jwt/invitation/accept-existing/secret-invite-token"
+        rewritten = next(
+            (re.sub(pattern, r"\1:token", sample) for pattern in rules if re.search(pattern, sample)),
+            sample,
+        )
+        self.assertEqual(rewritten, "/auth/jwt/invitation/accept-existing/:token")
 
 
 class NginxCaching(unittest.TestCase):
@@ -2872,6 +2938,7 @@ class Workflows(unittest.TestCase):
             "test_image_standards.py",
             "test_image_size_budget.py",
             "test_image_scan.py",
+            "test_image_release_backend_gate.py",
         ):
             self.assertIn(f"-p '{module}'", runs)
         self.assertIn("PyYAML", runs)

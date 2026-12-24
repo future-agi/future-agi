@@ -18,4 +18,5 @@
 /.github/workflows/backend-queue-gce.yml @nik13 @atharva-bhange @hadarishav @arjunfagi
 /.github/scripts/gce_route.py @nik13 @atharva-bhange @hadarishav @arjunfagi
 /.github/scripts/test_gce_route.py @nik13 @atharva-bhange @hadarishav @arjunfagi
+/scripts/openapi-v3/accepted-changes.json @nik13 @atharva-bhange @hadarishav @arjunfagi
 /.github/CODEOWNERS @nik13 @atharva-bhange @hadarishav @arjunfagi

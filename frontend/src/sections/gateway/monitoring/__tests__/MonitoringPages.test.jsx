@@ -1,9 +1,9 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider } from "@mui/material/styles";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import AlertingMonitoringSection from "../AlertingMonitoringSection";
@@ -174,6 +174,26 @@ const CONFIG = {
   },
 };
 
+// Row actions live in each row's ⋯ menu.
+async function deleteRow(user, name) {
+  await user.click(
+    screen.getByRole("button", { name: `Actions for ${name}`, hidden: true }),
+  );
+  await user.click(
+    within(screen.getAllByRole("menu").at(-1)).getByRole("menuitem", {
+      name: "Delete",
+    }),
+  );
+}
+
+// Shows where a metric took the user.
+function Location() {
+  const location = useLocation();
+  return (
+    <div data-testid="location">{location.pathname + location.search}</div>
+  );
+}
+
 function renderAt(url) {
   return render(
     <HelmetProvider>
@@ -188,6 +208,7 @@ function renderAt(url) {
               path="/dashboard/gateway/monitoring/:tab"
               element={<AlertingMonitoringSection />}
             />
+            <Route path="*" element={<Location />} />
           </Routes>
         </MemoryRouter>
       </ThemeProvider>
@@ -234,9 +255,6 @@ describe("Monitoring", () => {
       formatEventTime(new Date("2026-11-09T12:10:00Z")),
     );
     expect(screen.getByLabelText("Overview freshness")).toHaveTextContent(noon);
-    expect(
-      screen.getByText(/Provider reads refresh independently/),
-    ).toBeInTheDocument();
     expect(state.providerRefetch).toHaveBeenCalledOnce();
   });
 
@@ -252,22 +270,22 @@ describe("Monitoring", () => {
       );
       renderAt("/dashboard/gateway/monitoring");
       const metrics = within(
-        screen.getByRole("list", { name: "Last 24 hours" }),
+        screen.getByRole("group", { name: "Last 24 hours" }),
       );
       expect(
-        metrics.getByRole("link", { name: /Requests\s*603/ }),
+        metrics.getByRole("button", { name: /Requests\s*603/ }),
       ).toBeInTheDocument();
       expect(
-        metrics.getByRole("link", { name: /Error rate\s*12.6%/ }),
+        metrics.getByRole("button", { name: /Error rate\s*12.6%/ }),
       ).toBeInTheDocument();
       expect(
-        metrics.getByRole("link", { name: /P95 latency\s*837 ms/ }),
+        metrics.getByRole("button", { name: /P95 latency\s*837 ms/ }),
       ).toBeInTheDocument();
       expect(
-        metrics.getByRole("link", { name: /Cost\s*\$0\.087701$/ }),
+        metrics.getByRole("button", { name: /Cost\s*\$0\.087701$/ }),
       ).toBeInTheDocument();
       expect(
-        screen.getByText("Providers could not be loaded"),
+        screen.getByText(/Providers could not be loaded/),
       ).toBeInTheDocument();
       expect(screen.queryByText("No providers yet")).not.toBeInTheDocument();
       await userEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -284,7 +302,7 @@ describe("Monitoring", () => {
     renderAt("/dashboard/gateway/monitoring");
     expect(screen.queryByText("No providers yet")).not.toBeInTheDocument();
     expect(
-      screen.queryByText("Providers could not be loaded"),
+      screen.queryByText(/Providers could not be loaded/),
     ).not.toBeInTheDocument();
     expect(grid.props.loading).toBe(true);
   });
@@ -294,7 +312,7 @@ describe("Monitoring", () => {
     renderAt("/dashboard/gateway/monitoring");
     expect(screen.getByText("No providers yet")).toBeInTheDocument();
     expect(
-      screen.queryByText("Providers could not be loaded"),
+      screen.queryByText(/Providers could not be loaded/),
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Try again" }),
@@ -312,24 +330,34 @@ describe("Monitoring", () => {
   });
 
   it("shows the last 24 hours with each number opening its Analytics tab", () => {
-    renderAt("/dashboard/gateway/monitoring");
+    const first = renderAt("/dashboard/gateway/monitoring");
     expect(
       screen.getByRole("heading", { level: 1, name: "Monitoring" }),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Request Rate/i)).not.toBeInTheDocument();
-    const metrics = within(screen.getByRole("list", { name: "Last 24 hours" }));
-    const href = (name) =>
-      metrics.getByRole("link", { name }).getAttribute("href");
+    first.unmount();
     for (const [name, tab] of [
       [/Requests\s*603/, "usage"],
       [/Error rate\s*12.6%/, "errors"],
       [/P95 latency\s*837 ms/, "latency"],
       [/Cost\s*\$0\.087701$/, "cost"],
     ]) {
-      const link = new URL(href(name), window.location.origin);
+      const { unmount } = renderAt("/dashboard/gateway/monitoring");
+      const { start, end } = state.overviewArgs;
+      fireEvent.click(
+        within(screen.getByRole("group", { name: "Last 24 hours" })).getByRole(
+          "button",
+          { name },
+        ),
+      );
+      const link = new URL(
+        screen.getByTestId("location").textContent,
+        window.location.origin,
+      );
+      unmount();
       expect(link.pathname).toBe(`/dashboard/gateway/analytics/${tab}`);
-      expect(link.searchParams.get("start")).toBe(state.overviewArgs.start);
-      expect(link.searchParams.get("end")).toBe(state.overviewArgs.end);
+      expect(link.searchParams.get("start")).toBe(start);
+      expect(link.searchParams.get("end")).toBe(end);
       expect(link.searchParams.has("preset")).toBe(false);
     }
   });
@@ -394,8 +422,10 @@ describe("Monitoring", () => {
       cache_hit_rate: { value: 0, trend: -100 },
     };
     renderAt("/dashboard/gateway/monitoring");
-    const metrics = within(screen.getByRole("list", { name: "Last 24 hours" }));
-    const read = (name) => metrics.getByRole("link", { name }).textContent;
+    const metrics = within(
+      screen.getByRole("group", { name: "Last 24 hours" }),
+    );
+    const read = (name) => metrics.getByRole("button", { name }).textContent;
     expect(read(/^Requests/)).toBe("Requests0");
     expect(read(/^Cost/)).toBe("Cost$0.00");
     expect(read(/^Error rate/)).toBe("Error rate—");
@@ -411,8 +441,8 @@ describe("Monitoring", () => {
       total_cost: { value: "0", trend: null, unpriced_requests: 603 },
     };
     const { unmount } = renderAt("/dashboard/gateway/monitoring");
-    let metrics = within(screen.getByRole("list", { name: "Last 24 hours" }));
-    let cost = metrics.getByRole("link", { name: /^Cost/ });
+    let metrics = within(screen.getByRole("group", { name: "Last 24 hours" }));
+    let cost = metrics.getByRole("button", { name: /^Cost/ });
     expect(cost.textContent).toBe("Cost—");
     expect(within(cost).getByTitle("No price found")).toBeInTheDocument();
     unmount();
@@ -422,8 +452,8 @@ describe("Monitoring", () => {
       total_cost: { value: "0.087701", trend: null, unpriced_requests: 3 },
     };
     renderAt("/dashboard/gateway/monitoring");
-    metrics = within(screen.getByRole("list", { name: "Last 24 hours" }));
-    cost = metrics.getByRole("link", { name: /^Cost/ });
+    metrics = within(screen.getByRole("group", { name: "Last 24 hours" }));
+    cost = metrics.getByRole("button", { name: /^Cost/ });
     // This lower bound preserves its exact priced amount.
     expect(cost.textContent).toBe("Cost\u2265\u00a0$0.087701");
     expect(
@@ -474,8 +504,9 @@ describe("Alerts", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: "Alerts" }),
     ).toBeInTheDocument();
+    // The longer explanation sits behind an info tip.
     expect(
-      screen.getByText(/runs only on a gateway that enforces org alerting/),
+      screen.getByRole("button", { name: "About alert rules" }),
     ).toBeInTheDocument();
     const rows = within(screen.getByTestId("ag-grid"))
       .getAllByRole("row")
@@ -498,9 +529,7 @@ describe("Alerts", () => {
   it("asks before deleting a rule, naming it, and Cancel deletes nothing", async () => {
     const user = userEvent.setup();
     renderAt("/dashboard/gateway/monitoring/rules");
-    await user.click(
-      screen.getByRole("button", { name: "Delete rule high-error-rate" }),
-    );
+    await deleteRow(user, "high-error-rate");
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent("Delete rule high-error-rate?");
     expect(mutate).not.toHaveBeenCalled();
@@ -511,9 +540,7 @@ describe("Alerts", () => {
   it("warns, not congratulates, when a delete saved but did not reach the gateway", async () => {
     const user = userEvent.setup();
     renderAt("/dashboard/gateway/monitoring/rules");
-    await user.click(
-      screen.getByRole("button", { name: "Delete rule high-error-rate" }),
-    );
+    await deleteRow(user, "high-error-rate");
     await user.click(
       within(screen.getByRole("dialog")).getByRole("button", {
         name: "Delete rule",
@@ -549,9 +576,7 @@ describe("Alerts", () => {
     expect(
       screen.getByRole("button", { name: "Add channel" }),
     ).toBeInTheDocument();
-    await user.click(
-      screen.getByRole("button", { name: "Delete channel oncall" }),
-    );
+    await deleteRow(user, "oncall");
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent("Delete channel oncall?");
     expect(mutate).not.toHaveBeenCalled();

@@ -1,5 +1,6 @@
 import uuid
 
+from django.conf import settings
 from django.db import models, router
 
 from simulate.models.agent_optimiser import AgentOptimiser
@@ -52,6 +53,13 @@ class AgentPromptOptimiserRun(BaseModel):
     error_message = models.TextField(null=True, blank=True)
     configuration = models.JSONField(null=True)
     tenant_lineage = models.JSONField(null=True, editable=False)
+    started_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
 
     class Meta:
         db_table = "agent_prompt_optimiser_run"

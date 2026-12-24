@@ -95,6 +95,17 @@ def current() -> Calendar:
         return DEFAULT
 
 
+def is_open(moment: datetime, calendar: Calendar | None = None) -> bool:
+    """Whether `moment` falls inside the calendar's support hours."""
+    calendar = calendar or current()
+    local = moment.astimezone(calendar.zone)
+    return (
+        local.weekday() < 5
+        and local.date() not in calendar.holidays
+        and calendar.opens <= local.time() < calendar.closes
+    )
+
+
 def business_hours(
     start: datetime, end: datetime, calendar: Calendar | None = None
 ) -> float:

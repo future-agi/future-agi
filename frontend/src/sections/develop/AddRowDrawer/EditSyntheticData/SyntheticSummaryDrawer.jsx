@@ -15,7 +15,11 @@ import { useEditSyntheticDataStore } from "./state";
 import SvgColor from "../../../../components/svg-color";
 import PropTypes from "prop-types";
 import EachColumnSummary from "../CreateSyntheticData/Summary/EachColumnSummary";
-import { transformColumnPayload } from "../CreateSyntheticData/common";
+import {
+  getSyntheticActionErrorMessage,
+  sanitizeSyntheticConfigPayload,
+  transformColumnPayload,
+} from "../CreateSyntheticData/common";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { useNavigate, useParams } from "react-router";
@@ -130,7 +134,7 @@ const SyntheticSummary = ({ summaryData = {}, onClose, isLoading }) => {
         </Typography>
         <IconButton onClick={onClose}>
           <SvgColor
-            sx={{ height: 24, width: 24, color: "text.primary" }}
+            sx={{ height: 22, width: 22, color: "text.primary" }}
             src="/assets/icons/ic_close.svg"
           />
         </IconButton>
@@ -299,11 +303,23 @@ export default function SyntheticSummaryDrawer() {
         });
       }, 0);
     },
+    meta: { errorHandled: true },
+    onError: (error) => {
+      enqueueSnackbar(
+        getSyntheticActionErrorMessage(
+          error,
+          "Could not regenerate synthetic dataset. Please try again.",
+        ),
+        { variant: "error" },
+      );
+    },
   });
 
   const handleRegenerate = useCallback(() => {
     if (!dataset || !data) return;
-    updateSyntheticData({ ...data, regenerate: true });
+    updateSyntheticData(
+      sanitizeSyntheticConfigPayload(data, { regenerate: true }),
+    );
   }, [data, dataset, updateSyntheticData]);
 
   const _onEditSuccessCallback = useCallback(() => {
@@ -382,8 +398,8 @@ export default function SyntheticSummaryDrawer() {
                 startIcon={
                   <SvgColor
                     sx={{
-                      height: 16,
-                      width: 16,
+                      height: 14,
+                      width: 14,
                     }}
                     src="/assets/icons/ic_reload.svg"
                   />
@@ -408,7 +424,7 @@ export default function SyntheticSummaryDrawer() {
                 }
               }}
               startIcon={
-                <SvgColor width={16} src="/assets/icons/ic_edit.svg" />
+                <SvgColor width={14} src="/assets/icons/ic_edit.svg" />
               }
               size="small"
               color="primary"
@@ -436,8 +452,8 @@ export default function SyntheticSummaryDrawer() {
         actionStartIcon={
           <SvgColor
             sx={{
-              height: 16,
-              width: 16,
+              height: 14,
+              width: 14,
             }}
             src="/assets/icons/ic_edit.svg"
           />

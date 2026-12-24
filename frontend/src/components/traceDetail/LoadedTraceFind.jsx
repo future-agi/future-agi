@@ -59,7 +59,7 @@ export function TraceFindBar({ find }) {
           disabled={!find.count}
           onClick={find.prev}
         >
-          <Iconify icon="solar:alt-arrow-up-linear" width={16} />
+          <Iconify icon="solar:alt-arrow-up-linear" width={14} />
         </IconButton>
         <IconButton
           size="small"
@@ -67,10 +67,10 @@ export function TraceFindBar({ find }) {
           disabled={!find.count}
           onClick={find.next}
         >
-          <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+          <Iconify icon="solar:alt-arrow-down-linear" width={14} />
         </IconButton>
         <IconButton size="small" aria-label="Close find" onClick={find.close}>
-          <Iconify icon="solar:close-circle-linear" width={16} />
+          <Iconify icon="solar:close-circle-linear" width={14} />
         </IconButton>
       </Box>
       <Typography variant="s3" color="text.secondary">

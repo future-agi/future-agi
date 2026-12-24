@@ -165,7 +165,7 @@ function ActionsCellRenderer({ data, context }) {
             startIcon={
               <Iconify
                 icon={isRunning ? "svg-spinners:180-ring" : "solar:play-linear"}
-                width={16}
+                width={14}
               />
             }
             onClick={(e) => {
@@ -205,7 +205,7 @@ function ActionsCellRenderer({ data, context }) {
           context?.onDeleteConfirm(data);
         }}
       >
-        <Iconify icon="solar:close-linear" width={16} />
+        <Iconify icon="solar:close-linear" width={14} />
       </IconButton>
     </Box>
   );
@@ -366,7 +366,7 @@ export default function AutomationRulesTab({ queueId, queue }) {
         <Button
           variant="contained"
           color="primary"
-          startIcon={<Iconify icon="solar:add-linear" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={14} />}
           onClick={() => setCreateOpen(true)}
         >
           Add Rule

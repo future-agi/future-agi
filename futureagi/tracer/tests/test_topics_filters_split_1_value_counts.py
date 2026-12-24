@@ -192,6 +192,33 @@ def test_a_value_counted_before_comes_from_the_cache(
     assert counter.calls[-1][1][1]["filter_config"]["filter_value"] == ["claude"]
 
 
+def test_a_count_that_did_not_finish_is_left_out(
+    auth_client, observe_project, monkeypatch
+):
+    # A Users count can run out of time: its total is then a lower bound, 0
+    # included, which the response would show as "no rows match".
+    unfinished = {"gold": 0, "silver": 37}
+
+    def count_view(project_id, unit, filters, **_):
+        [value] = filters[-1]["filter_config"]["filter_value"]
+        if value in unfinished:
+            return rows_service.Population(unfinished[value], True, None, None, [])
+        return rows_service.Population(5, False, None, None, [])
+
+    monkeypatch.setattr(observe_filters.users_service, "count_view", count_view)
+    prop = {"attribute_key": "customer.tier", "type": "string"}
+    values = ["gold", "silver", "bronze"]
+
+    response = _post(auth_client, observe_project, prop, values, unit="users")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"] == {"counts": {"bronze": 5}}
+
+    # Asking again carries on: a value is shown once its count is exact.
+    del unfinished["gold"]
+    response = _post(auth_client, observe_project, prop, values, unit="users")
+    assert response.json()["result"] == {"counts": {"gold": 5, "bronze": 5}}
+
+
 def test_values_the_server_cant_count_say_so(auth_client, observe_project, monkeypatch):
     fake = Counter(
         error_at=0, error=rows_service.PopulationUnavailable("Can't count these.")

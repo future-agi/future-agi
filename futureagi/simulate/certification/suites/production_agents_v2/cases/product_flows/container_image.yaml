@@ -1,0 +1,15 @@
+case_key: container_image
+name: Container image world inspect, review, and build (sqlite_mcp fixture)
+enabled: false
+pending:
+- fixture_image_unpublished
+tiers:
+- full
+runner: image_world
+flow:
+  name: cert-sqlite-mcp-world
+  image_ref: ''
+  runtime: sqlite_mcp
+authorization: futureagi
+expect:
+  outcome: completed

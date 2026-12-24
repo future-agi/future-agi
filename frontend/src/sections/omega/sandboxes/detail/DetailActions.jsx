@@ -14,12 +14,15 @@ import { ClosableDialog } from "src/components/custom-dialog";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import {
-  newIdempotencyKey,
-  retryIdempotent,
-  useDeleteSandbox,
-  useSandboxMutation,
-} from "../api/queries";
+  isMade,
+  isUnanswered,
+  makeErrorText,
+  useMakeOnce,
+} from "../api/makeOnce";
+import { useDeleteSandbox, useSandboxMutation } from "../api/queries";
+import useLinkNotice from "../components/useLinkNotice";
 import SandboxIcon from "../components/SandboxIcon";
+import { useFileDrafts } from "../lib/fileDrafts";
 import { sandboxPath, sandboxesPath } from "../lib/links";
 import {
   PAUSE_HELPER,
@@ -31,6 +34,7 @@ import {
   resumeErrorText,
   sandboxErrorText,
 } from "../lib/offerCopy";
+import { mayResume, sandboxState } from "../lib/format";
 
 /**
  * Pause, Hibernate / Resume and Delete for a sandbox the caller owns. Pause
@@ -47,8 +51,18 @@ export default function DetailActions({ sandbox, onLeaving }) {
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
   const [confirming, setConfirming] = useState(false);
+  const notifyLink = useLinkNotice();
   const notifyError = (error) =>
     enqueueSnackbar(sandboxErrorText(error), { variant: "error" });
+  /** It may have worked all the same: say so, and lead to where it shows. */
+  const notifyNotMade = (error, { what, where, link, to }) =>
+    isUnanswered(error)
+      ? notifyLink(makeErrorText(error, { what, where }), {
+          link,
+          to,
+          variant: isMade(error) ? "info" : "warning",
+        })
+      : notifyError(error);
   const hibernate = useSandboxMutation((api) => api.hibernate(sandbox.id), {
     onError: notifyError,
   });
@@ -75,39 +89,58 @@ export default function DetailActions({ sandbox, onLeaving }) {
     onError: (error) =>
       enqueueSnackbar(resumeErrorText(error), { variant: "error" }),
   });
-  const fork = useSandboxMutation(
-    (client) =>
+  const fork = useMakeOnce(
+    (client, _, sent) =>
       client.fork(
         sandbox.id,
         { name: `${sandbox.name}-fork`.slice(0, 120) },
-        { idempotencyKey: newIdempotencyKey() },
+        sent,
       ),
     {
-      retry: retryIdempotent,
-      onSuccess: (created) => {
-        enqueueSnackbar(`Forked ${sandbox.name}`, { variant: "success" });
-        if (created?.id) navigate(sandboxPath(created.id));
+      subject: sandbox.id,
+      onMade: (created, here) => {
+        const done = `Forked ${sandbox.name}`;
+        if (!created?.id || here) {
+          enqueueSnackbar(done, { variant: "success" });
+          if (created?.id) navigate(sandboxPath(created.id));
+        } else
+          notifyLink(done, {
+            link: "Open the copy",
+            to: sandboxPath(created.id),
+            variant: "success",
+          });
       },
-      onError: notifyError,
+      onFailed: (error) =>
+        notifyNotMade(error, {
+          what: "The copy",
+          where: "the list of sandboxes",
+          link: "Open the list",
+          to: sandboxesPath(),
+        }),
     },
   );
-  const quickSnapshot = useSandboxMutation(
-    (client) =>
-      client.snapshot(sandbox.id, { idempotencyKey: newIdempotencyKey() }),
+  const quickSnapshot = useMakeOnce(
+    (client, _, sent) => client.snapshot(sandbox.id, sent),
     {
-      retry: retryIdempotent,
-      onSuccess: () => {
-        enqueueSnackbar("Snapshot taken", { variant: "success" });
-      },
-      onError: notifyError,
+      onMade: () => enqueueSnackbar("Snapshot taken", { variant: "success" }),
+      onFailed: (error) =>
+        notifyNotMade(error, {
+          what: "The snapshot",
+          where: "the Snapshots tab",
+          link: "Open the tab",
+          to: sandboxPath(sandbox.id, "snapshots"),
+        }),
     },
   );
+  const drafts = useFileDrafts(sandbox.id);
   const destroy = useDeleteSandbox(sandbox.id, {
     onError: (error) => {
       onLeaving?.(false);
       notifyError(error);
     },
     onDeleted: () => {
+      // Its files are gone, and so is anything typed over them.
+      drafts.clear();
       // Replace: Back must not land on the deleted sandbox's tab.
       navigate(sandboxesPath(), { replace: true });
       enqueueSnackbar(`Deleted ${sandbox.name}`, { variant: "success" });
@@ -122,8 +155,11 @@ export default function DetailActions({ sandbox, onLeaving }) {
     fork.isPending ||
     quickSnapshot.isPending ||
     destroy.isPending;
-  const paused = sandbox.state === "active" && Boolean(sandbox.pausedAt);
-  const canFork = typeof api.fork === "function";
+  const paused = sandboxState(sandbox) === "paused";
+  // The server forks only a running or a hibernated sandbox.
+  const canFork =
+    ["active", "hibernated"].includes(sandboxState(sandbox)) &&
+    typeof api.fork === "function";
   const canSnapshot =
     sandbox.state === "active" && !paused && typeof api.snapshot === "function";
 
@@ -136,7 +172,7 @@ export default function DetailActions({ sandbox, onLeaving }) {
           color="inherit"
           loading={quickSnapshot.isPending}
           disabled={busy}
-          onClick={() => quickSnapshot.mutate()}
+          onClick={() => quickSnapshot.press()}
           startIcon={<SandboxIcon name="camera" size={14} />}
           data-testid="sandbox-quick-snapshot"
         >
@@ -150,7 +186,7 @@ export default function DetailActions({ sandbox, onLeaving }) {
           color="inherit"
           loading={fork.isPending}
           disabled={busy}
-          onClick={() => fork.mutate()}
+          onClick={() => fork.press()}
           startIcon={<SandboxIcon name="fork" size={14} />}
           data-testid="sandbox-fork"
         >
@@ -217,7 +253,7 @@ export default function DetailActions({ sandbox, onLeaving }) {
       )}
       {/* The page's one Resume, in Hibernate's style: the Run and Files tabs
           point here instead of offering their own. */}
-      {(sandbox.state === "hibernated" || paused) && (
+      {mayResume(sandbox) && (
         <LoadingButton
           size="small"
           variant="outlined"

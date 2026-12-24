@@ -129,7 +129,7 @@ const CustomVideoPlayer = ({ videoSrc, thumbnail }) => {
               />
             ) : (
               <Box
-                style={{ color: theme.palette.common.white, fontSize: "12px" }}
+                style={{ color: theme.palette.common.white, fontSize: "11px" }}
               >
                 No thumbnail available
               </Box>
@@ -149,13 +149,13 @@ const CustomVideoPlayer = ({ videoSrc, thumbnail }) => {
                 alignItems: "center",
                 justifyContent: "center",
                 color: "common.white",
-                fontSize: "12px",
+                fontSize: "11px",
               }}
             >
               <Icon
                 icon={"solar:play-linear"}
-                width={15}
-                height={15}
+                width={14}
+                height={14}
                 color={theme.palette.text.primary}
                 style={{ pointerEvents: "none" }}
               />
@@ -186,7 +186,7 @@ const CustomVideoPlayer = ({ videoSrc, thumbnail }) => {
               >
                 {/* Time Display */}
                 <Box display="flex" justifyContent="space-between" px={1}>
-                  <Typography alignContent={"flex-end"} fontSize={20}>
+                  <Typography alignContent={"flex-end"} fontSize={18}>
                     {/* Name */}
                   </Typography>
                   <MediaTimeDisplay
@@ -228,8 +228,8 @@ const CustomVideoPlayer = ({ videoSrc, thumbnail }) => {
                     >
                       <Icon
                         icon={"solar:quit-full-screen-linear"}
-                        width={20}
-                        height={20}
+                        width={18}
+                        height={18}
                         color="white"
                       />
                     </IconButton>

@@ -2079,10 +2079,48 @@ def bulk_convert_otel_spans_to_observation_spans(
         ) from e
 
 
+# Go strconv.ParseFloat(strings.TrimSpace(s), 64) grammar for finite decimal
+# and hexadecimal float strings (matching fi-collector/pkg/adapter/adapter.go).
+_GO_DECIMAL_FLOAT_RE = re.compile(
+    r"^[+-]?(?:"
+    r"[0-9](?:_?[0-9])*(?:\.(?:[0-9](?:_?[0-9])*)?)?"
+    r"|\.[0-9](?:_?[0-9])*"
+    r")(?:[eE][+-]?[0-9](?:_?[0-9])*)?$"
+)
+_GO_HEX_FLOAT_RE = re.compile(
+    r"^[+-]?0[xX](?:"
+    r"_?[0-9a-fA-F](?:_?[0-9a-fA-F])*(?:\.(?:[0-9a-fA-F](?:_?[0-9a-fA-F])*)?)?"
+    r"|\.[0-9a-fA-F](?:_?[0-9a-fA-F])*"
+    r")[pP][+-]?[0-9](?:_?[0-9])*$"
+)
+
+
+def _parse_go_float_text(text: str) -> float | None:
+    """Parse a float string matching Go's ``strconv.ParseFloat(strings.TrimSpace(s), 64)``."""
+    stripped = text.strip()
+    if not stripped:
+        return None
+    if _GO_DECIMAL_FLOAT_RE.match(stripped):
+        try:
+            number = float(stripped.replace("_", ""))
+        except (ValueError, OverflowError):
+            return None
+        return number if math.isfinite(number) else None
+    if _GO_HEX_FLOAT_RE.match(stripped):
+        try:
+            number = float.fromhex(stripped.replace("_", ""))
+        except (ValueError, OverflowError):
+            return None
+        return number if math.isfinite(number) else None
+    return None
+
+
 def _finite_float(value) -> float | None:
     # A bool is not an amount: float(True) would read as a $1.00 charge.
     if isinstance(value, bool):
         return None
+    if isinstance(value, str):
+        return _parse_go_float_text(value)
     try:
         number = float(value)
     except (TypeError, ValueError, OverflowError):

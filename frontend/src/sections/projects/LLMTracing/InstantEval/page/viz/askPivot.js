@@ -108,7 +108,16 @@ function dayRows(cellDays, window, now) {
       all.push(dayKeyOf(cursor));
     if (all.length <= MAX_PADDED_DAYS) all.forEach((day) => days.add(day));
   }
-  return [...days].sort();
+  const sorted = [...days].sort();
+  // A window that starts or ends mid-day pads a day at its edge that may
+  // hold no row: only the days between the first and last with rows stay
+  // (a quiet day inside them still shows, empty).
+  const had = new Set(cellDays);
+  const first = sorted.findIndex((day) => had.has(day));
+  if (first < 0) return sorted;
+  let last = sorted.length - 1;
+  while (last > first && !had.has(sorted[last])) last -= 1;
+  return sorted.slice(first, last + 1);
 }
 
 /**

@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -111,5 +112,53 @@ func TestParallelPostPluginsSeeRequestContext(t *testing.T) {
 		if p.seen != rc {
 			t.Errorf("%s request context = %p, want %p", p.name, p.seen, rc)
 		}
+	}
+}
+
+// endingCheck ends the request's context while it runs, as a deadline that
+// passes during a slow check does.
+type endingCheck struct{ end func() }
+
+func (endingCheck) Name() string  { return "ending-check" }
+func (endingCheck) Priority() int { return 60 }
+func (p endingCheck) ProcessRequest(context.Context, *models.RequestContext) PluginResult {
+	p.end()
+	return ResultContinue()
+}
+func (endingCheck) ProcessResponse(context.Context, *models.RequestContext) PluginResult {
+	return ResultContinue()
+}
+
+// A request that ends before its provider call says who ended it: the
+// gateway's shutdown is its own 503, any other end stays a 408 timeout.
+func TestRequestEndedBeforeItsProviderCall(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		cause      error
+		wantStatus int
+		wantErrors int
+		timeout    bool
+	}{
+		{"shutdown", models.ErrServerShutdown, 503, 1, false},
+		{"client left", nil, 408, 0, true},
+		{"time limit", context.DeadlineExceeded, 408, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancelCause(context.Background())
+			post := &requestContextCapturePlugin{}
+			rc := models.AcquireRequestContext()
+			defer rc.Release()
+			err := NewEngine(post, endingCheck{func() { cancel(tc.cause) }}).Process(ctx, rc, func(context.Context, *models.RequestContext) error {
+				t.Error("the provider was called")
+				return nil
+			})
+			var apiErr *models.APIError
+			if !errors.As(err, &apiErr) || apiErr.Status != tc.wantStatus {
+				t.Fatalf("error = %v, want status %d", err, tc.wantStatus)
+			}
+			if len(rc.Errors) != tc.wantErrors || rc.Flags.Timeout != tc.timeout || post.postContext != rc {
+				t.Errorf("errors = %v, timeout = %t, post-plugins ran = %t", rc.Errors, rc.Flags.Timeout, post.postContext == rc)
+			}
+		})
 	}
 }

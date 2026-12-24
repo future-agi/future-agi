@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-// DefaultFailoverStatusCodes are HTTP status codes that trigger failover.
-var DefaultFailoverStatusCodes = []int{429, 500, 502, 503, 504}
+// DefaultFailoverStatusCodes are HTTP status codes that trigger failover. The
+// 401 to 404 are a provider that refuses the key, credit, access or model
+// (MatchesFailoverStatus): another provider or model can still answer.
+var DefaultFailoverStatusCodes = []int{401, 402, 403, 404, 429, 500, 502, 503, 504}
 
 // Failover handles automatic provider failover on errors.
 type Failover struct {
@@ -19,7 +22,6 @@ type Failover struct {
 	router            *Router
 	retryer           *Retryer
 	cbReg             *CircuitBreakerRegistry
-	codes             map[int]bool
 	useCircuitBreaker func(string) bool
 	// orgBreakers holds BYOK breakers keyed by (org, provider). breakerScope is
 	// the org a request-scoped copy records into; empty means no org breaker.
@@ -43,6 +45,11 @@ func exclusionOf(err error) *targetExclusion {
 		return policy
 	}
 	return nil
+}
+
+func isRateLimitExclusion(err error) bool {
+	var apiErr *models.APIError
+	return errors.As(err, &apiErr) && apiErr != nil && apiErr.Status == http.StatusTooManyRequests
 }
 
 // FailoverCallFunc is called for each failover attempt.
@@ -116,7 +123,7 @@ func (e *hopSkipped) Is(target error) bool { return target == ErrHopSkipped }
 func (e *hopSkipped) Unwrap() error        { return e.prev }
 
 // SkipHop is the error of a fallback hop refused for reason
-// (models.ReasonPolicy or models.ReasonSkippedInsufficientCredits) after
+// (models.ReasonPolicy, for one) after
 // prev, the previous attempt's error. A skip after a skip keeps the original
 // provider error.
 func SkipHop(prev error, reason string) error {
@@ -148,17 +155,11 @@ func NewFailover(cfg config.FailoverConfig, router *Router, retryer *Retryer, cb
 		cfg.MaxAttempts = 3
 	}
 
-	codes := make(map[int]bool, len(cfg.OnStatusCodes))
-	for _, c := range cfg.OnStatusCodes {
-		codes[c] = true
-	}
-
 	f := &Failover{
 		cfg:     cfg,
 		router:  router,
 		retryer: retryer,
 		cbReg:   cbReg,
-		codes:   codes,
 	}
 	if cbReg.IsEnabled() {
 		f.orgBreakers = cbReg.orgBreakers
@@ -268,15 +269,14 @@ func (f *Failover) IsEnabled() bool {
 }
 
 // ShouldFailover returns true if the error should trigger a failover
-// attempt: its status or its provider's own status is in the failover list,
-// or it is a provider timeout and on_timeout is set.
+// attempt: the failover list names its status (MatchesFailoverStatus), or it
+// is a provider timeout and on_timeout is set.
 func (f *Failover) ShouldFailover(err error) bool {
 	if err == nil || DispatchRejection(err) != nil || IsGatewayToolRefusal(err) {
 		return false
 	}
 
-	var apiErr *models.APIError
-	if errors.As(err, &apiErr) && matchesStatus(f.codes, apiErr) {
+	if MatchesFailoverStatus(f.cfg.OnStatusCodes, err) {
 		return true
 	}
 	return f.cfg.OnTimeout && isProviderTimeout(err)
@@ -303,9 +303,9 @@ func (f *Failover) ExecuteObserved(ctx context.Context, model string, call Failo
 func (f *Failover) executeObserved(ctx context.Context, model string, call FailoverCallFunc, onExclude func(models.Attempt), transfer bool) (*FailoverResult, *ProbeLease, error) {
 	excluded := make(map[string]bool)
 	res := &FailoverResult{}
-	var lastErr error     // the run's error: the latest provider failure
-	var prevErr error     // what triggered the next attempt, for its reason
-	var excludedErr error // first admission exclusion error if no target ran
+	var lastErr error       // the run's error: the latest provider failure
+	var prevErr error       // what triggered the next attempt, for its reason
+	var lastExclusion error // exhaustion error from ExcludeTarget if no candidate runs
 
 	preferred := PreferredProviderFromContext(ctx)
 	attempt, tried := 0, 0
@@ -331,8 +331,8 @@ func (f *Failover) executeObserved(ctx context.Context, model string, call Failo
 			if lastErr != nil {
 				return nil, nil, lastErr
 			}
-			if excludedErr != nil {
-				return nil, nil, excludedErr
+			if lastExclusion != nil {
+				return nil, nil, lastExclusion
 			}
 			var refusal *models.APIError
 			if errors.As(err, &refusal) {
@@ -362,10 +362,21 @@ func (f *Failover) executeObserved(ctx context.Context, model string, call Failo
 		if f.admit != nil {
 			lease, admitErr := f.admit(ctx, target.ProviderID, target.ModelOverride)
 			if admitErr != nil {
-				if ex := exclusionOf(admitErr); ex != nil || IsCircuitOpen(admitErr) {
-					if ex != nil && excludedErr == nil && ex.exhausted != nil {
-						excludedErr = ex.exhausted
+				if ex := exclusionOf(admitErr); ex != nil {
+					if ex.exhausted != nil {
+						if lastExclusion == nil || isRateLimitExclusion(ex.exhausted) || !isRateLimitExclusion(lastExclusion) {
+							lastExclusion = ex.exhausted
+						}
 					}
+					a := res.record(ctx, kind, AttemptReason(prevErr), target.ProviderID, targetModel, time.Now(), ErrCircuitOpen)
+					if onExclude != nil {
+						onExclude(a)
+					}
+					prevErr = ErrCircuitOpen
+					excluded[target.ProviderID] = true
+					continue
+				}
+				if IsCircuitOpen(admitErr) {
 					a := res.record(ctx, kind, AttemptReason(prevErr), target.ProviderID, targetModel, time.Now(), ErrCircuitOpen)
 					if onExclude != nil {
 						onExclude(a)
@@ -476,8 +487,13 @@ func (f *Failover) executeObserved(ctx context.Context, model string, call Failo
 		}
 	}
 
-	if lastErr == nil && errors.Is(prevErr, ErrCircuitOpen) {
-		return nil, nil, models.ErrServiceUnavailable(fmt.Sprintf("every provider tried for model %q has an open circuit", model))
+	if lastErr == nil {
+		if lastExclusion != nil {
+			return nil, nil, lastExclusion
+		}
+		if errors.Is(prevErr, ErrCircuitOpen) {
+			return nil, nil, models.ErrServiceUnavailable(fmt.Sprintf("every provider tried for model %q has an open circuit", model))
+		}
 	}
 	return nil, nil, lastErr
 }

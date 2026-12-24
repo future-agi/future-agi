@@ -237,7 +237,7 @@ export default function McpToolRunForm({
   return (
     <RunCardShell
       icon={
-        <Iconify icon="solar:toolbox-linear" width={16} sx={{ color: "text.secondary" }} />
+        <Iconify icon="solar:toolbox-linear" width={14} sx={{ color: "text.secondary" }} />
       }
       letters={letters}
       title={mcpRunName(m.server?.name, m.tool, envSecrets)}
@@ -471,7 +471,7 @@ export default function McpToolRunForm({
                 onClick={runTest}
                 disabled={busy === "test"}
                 data-testid="mcp-test"
-                startIcon={<Iconify icon="solar:play-linear" width={14} />}
+                startIcon={<Iconify icon="solar:play-linear" width={13} />}
               >
                 Test on one row
               </Button>

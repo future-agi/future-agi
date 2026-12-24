@@ -9,7 +9,11 @@ from ee.falcon_ai.serializers_connectors import (
     MCPConnectorListSerializer,
 )
 from ee.falcon_ai.serializers_memory import FalconMemorySerializer
-from ee.falcon_ai.serializers_skills import SkillDetailSerializer, SkillListSerializer
+from ee.falcon_ai.serializers_skills import (
+    MAX_SKILL_TOOL_NAMES,
+    SkillDetailSerializer,
+    SkillListSerializer,
+)
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tracer.serializers.filters import StrictInputSerializer
 
@@ -179,7 +183,11 @@ class SkillUpdateRequestSerializer(StrictInputSerializer):
     description = serializers.CharField(required=False, allow_blank=True)
     icon = serializers.CharField(required=False, max_length=50)
     instructions = serializers.CharField(required=False)
-    tool_names = serializers.ListField(child=serializers.CharField(), required=False)
+    tool_names = serializers.ListField(
+        child=serializers.CharField(),
+        max_length=MAX_SKILL_TOOL_NAMES,
+        required=False,
+    )
     trigger_phrases = serializers.ListField(
         child=serializers.CharField(), required=False
     )

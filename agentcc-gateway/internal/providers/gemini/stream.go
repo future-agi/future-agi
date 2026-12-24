@@ -14,10 +14,11 @@ type streamState struct {
 	model             string
 	chunkID           string
 	created           int64
-	toolCallIdx       int    // tracks incrementing index for tool calls across chunks
-	sawToolCall       bool   // any tool call emitted so far in this stream
-	sawPart           bool   // any usable candidate part emitted so far in this stream
-	pendingThoughtSig string // signature seen on a preceding non-call part
+	toolCallIdx       int                   // tracks incrementing index for tool calls across chunks
+	sawToolCall       bool                  // any tool call emitted so far in this stream
+	sawPart           bool                  // any usable candidate part emitted so far in this stream
+	pendingThoughtSig string                // signature seen on a preceding non-call part
+	media             *models.MediaEvidence // of every chunk so far
 }
 
 func newStreamState(model string) *streamState {
@@ -66,6 +67,12 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 	}
 
 	attachMedia(&chunk.Usage, &resp, true)
+	if chunk.Usage != nil {
+		// Each usage report speaks for the stream so far, as its counts do: a
+		// reader that keeps the last one alone still learns of an image.
+		s.media = models.MergeMediaEvidence(s.media, chunk.Usage.Media)
+		chunk.Usage.Media = s.media
+	}
 
 	if len(resp.Candidates) > 0 {
 		candidate := resp.Candidates[0]

@@ -479,20 +479,49 @@ local model_limit = tonumber(ARGV[5])
 local expire_ms = tonumber(ARGV[6])
 local now_ms = tonumber(ARGV[7])
 local meta_ttl = tonumber(ARGV[8])
+local admit_lone = ARGV[9] == '1'
 if not amount or amount <= 0 then
     return -1
 end
 ` + budgetHoldSweepLua + `
 local spent = tonumber(redis.call('HGET', key, 'total') or '0')
 local held_total = tonumber(redis.call('HGET', held_key, 'total') or '0')
-if limit > 0 and (spent + held_total + amount) > limit then
+-- What the id holds already is replaced: it does not count against its own
+-- request, and it stays as it is when the new amount is refused.
+local own = redis.call('HGET', holds_key, hold_id)
+local own_amt, own_field = 0, ''
+if own then
+    local sep = string.find(own, '|', 1, true)
+    own_amt = tonumber(sep and string.sub(own, 1, sep - 1) or own) or 0
+    own_field = sep and string.sub(own, sep + 1) or ''
+end
+held_total = math.max(held_total - own_amt, 0)
+-- admit_lone: with nothing else held, a call passes while the limit is not
+-- spent, even when its amount is more than what is left.
+local function refused(cap, used, held)
+    if admit_lone then
+        return used >= cap or (held > 0 and used + held + amount > cap)
+    end
+    return used + held + amount > cap
+end
+if limit > 0 and refused(limit, spent, held_total) then
     return -1
 end
 if model_field ~= '' and model_limit > 0 then
     local model_spent = tonumber(redis.call('HGET', key, model_field) or '0')
     local model_held = tonumber(redis.call('HGET', held_key, model_field) or '0')
-    if (model_spent + model_held + amount) > model_limit then
+    if own_field == model_field then
+        model_held = math.max(model_held - own_amt, 0)
+    end
+    if refused(model_limit, model_spent, model_held) then
         return -2
+    end
+end
+if own_amt > 0 then
+    redis.call('HSET', held_key, 'total', held_total)
+    if own_field ~= '' then
+        local own_held = tonumber(redis.call('HGET', held_key, own_field) or '0')
+        redis.call('HSET', held_key, own_field, math.max(own_held - own_amt, 0))
     end
 end
 redis.call('HSET', holds_key, hold_id, tostring(amount) .. '|' .. model_field)
@@ -501,10 +530,11 @@ redis.call('HINCRBY', held_key, 'total', amount)
 if model_field ~= '' then
     redis.call('HINCRBY', held_key, model_field, amount)
 end
-if meta_ttl > 0 then
-    redis.call('EXPIRE', holds_key, meta_ttl)
-    redis.call('EXPIRE', holdexp_key, meta_ttl)
-    redis.call('EXPIRE', held_key, meta_ttl)
+-- Only ever made longer: a longer call's hold is in the same keys.
+for _, k in ipairs({holds_key, holdexp_key, held_key}) do
+    if redis.call('TTL', k) < meta_ttl then
+        redis.call('EXPIRE', k, meta_ttl)
+    end
 end
 return spent + held_total + amount
 `)
@@ -547,7 +577,10 @@ func (s *BudgetStore) holdKeys(org, level, key, period string) (budgetKey, holds
 
 // ReserveHold atomically checks recorded spend + active cross-replica holds +
 // amount against limit and modelLimit, and records a bounded-TTL hold in Redis.
-func (s *BudgetStore) ReserveHold(org, level, key, period, model, holdID string, amount, limit, modelLimit float64, ttl time.Duration) (float64, bool, bool) {
+// admitLone lets a call through while nothing else is held and the limit is
+// not spent, though amount is more than what is left. A hold already placed
+// under holdID is replaced, and kept when the new one is refused.
+func (s *BudgetStore) ReserveHold(org, level, key, period, model, holdID string, amount, limit, modelLimit float64, ttl time.Duration, admitLone bool) (float64, bool, bool) {
 	if s.client == nil || !s.client.Available() || holdID == "" || amount <= 0 || math.IsNaN(amount) || math.IsInf(amount, 0) || limit < 0 || modelLimit < 0 || math.IsNaN(limit) || math.IsNaN(modelLimit) {
 		return -1, false, false
 	}
@@ -573,7 +606,7 @@ func (s *BudgetStore) ReserveHold(org, level, key, period, model, holdID string,
 		result, err = reserveBudgetHoldScript.Run(ctx, rdb,
 			[]string{bKey, holdsKey, holdExpKey, heldKey},
 			holdID, models.SpendMicros(amount), usdToMicros(limit), modelField, usdToMicros(modelLimit),
-			now.Add(ttl).UnixMilli(), now.UnixMilli(), metaTTL,
+			now.Add(ttl).UnixMilli(), now.UnixMilli(), metaTTL, admitLone,
 		).Int64()
 		return err
 	})
@@ -606,7 +639,7 @@ func (s *BudgetStore) ReleaseHold(org, level, key, period, model, holdID string)
 		).Err()
 	})
 	if err != nil {
-		slog.Debug("redis budget release-hold failed", "org", org, "level", level, "error", err)
+		slog.Warn("redis budget release-hold failed; the hold counts until it expires", "org", org, "level", level, "error", err)
 		return false
 	}
 	return true

@@ -4,7 +4,16 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import BaseNode from "../BaseNode";
-import { NODE_TYPES, PORT_DIRECTION } from "../../../utils/constants";
+import {
+  AGENT_NODE,
+  NODE_TYPES,
+  PORT_DIRECTION,
+} from "../../../utils/constants";
+import { useNodeTemplateStore } from "../../../nodeKit/templateStore";
+import {
+  ALL_TEMPLATES,
+  CONDITIONAL_TEMPLATE,
+} from "../../../nodeKit/__tests__/fixtures";
 import useBaseNodeState from "../hooks/useBaseNodeState";
 import useBaseNodeActions from "../hooks/useBaseNodeActions";
 
@@ -12,6 +21,18 @@ import useBaseNodeActions from "../hooks/useBaseNodeActions";
 vi.mock("@xyflow/react", () => ({
   Handle: ({ id, type }) => <div data-testid={`handle-${type}-${id}`} />,
   Position: { Left: "left", Right: "right" },
+}));
+
+vi.mock("src/components/iconify", () => ({
+  default: ({ icon, sx }) => (
+    <span data-testid="iconify" data-icon={icon} data-color={sx?.color} />
+  ),
+}));
+
+vi.mock("src/components/svg-color", () => ({
+  default: ({ src, sx }) => (
+    <span data-testid="svg" data-src={src} data-color={sx?.bgcolor} />
+  ),
 }));
 
 vi.mock("../hooks/useBaseNodeState", () => ({
@@ -78,6 +99,7 @@ function renderBaseNode(props = {}) {
 describe("Unit: BaseNode", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useNodeTemplateStore.setState({ templates: ALL_TEMPLATES, loaded: true });
     mockHandleDeleteClick.mockImplementation((event) =>
       event.stopPropagation(),
     );
@@ -167,5 +189,41 @@ describe("Unit: BaseNode", () => {
     expect(
       screen.queryByRole("button", { name: /delete canvas node/i }),
     ).not.toBeInTheDocument();
+  });
+
+  it("takes a template type's icon, colour and title from the served template", () => {
+    renderBaseNode({
+      type: CONDITIONAL_TEMPLATE.name,
+      data: { label: "", preview: false, ports: [] },
+    });
+
+    const icon = screen
+      .getAllByTestId("iconify")
+      .find((el) => el.dataset.icon === "solar:routing-2-linear");
+    expect(icon).toBeDefined();
+    expect(icon.dataset.color).toBe("status.info.fg");
+    expect(
+      screen.getByRole("button", {
+        name: `Delete canvas node: ${CONDITIONAL_TEMPLATE.display_name}`,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("takes a palette-only type's svg icon, colour and title from its palette entry", () => {
+    renderBaseNode({
+      type: NODE_TYPES.AGENT,
+      data: { label: "", preview: false, ports: [] },
+    });
+
+    const svg = screen
+      .getAllByTestId("svg")
+      .find((el) => el.dataset.src === AGENT_NODE.iconSrc);
+    expect(svg).toBeDefined();
+    expect(svg.dataset.color).toBe(AGENT_NODE.color);
+    expect(
+      screen.getByRole("button", {
+        name: `Delete canvas node: ${AGENT_NODE.title}`,
+      }),
+    ).toBeInTheDocument();
   });
 });

@@ -61,11 +61,12 @@ vi.mock("src/utils/axios", () => ({
   endpoints: { agentDefinitions: { fetchAssistantFromProvider: "/fetch" } },
 }));
 
-function Harness({ provider, agentKind = "source" }) {
+function Harness({ provider, agentKind = "source", inbound = true }) {
   const form = useForm({
     defaultValues: {
       agentType: "voice",
       provider,
+      inbound,
       apiKey: "key-1",
       assistantId: "asst-1",
       agentName: "Agent",
@@ -88,12 +89,13 @@ function Harness({ provider, agentKind = "source" }) {
 Harness.propTypes = {
   provider: PropTypes.string,
   agentKind: PropTypes.string,
+  inbound: PropTypes.bool,
 };
 
-const renderWith = (provider, agentKind) =>
+const renderWith = (provider, agentKind, inbound) =>
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <Harness provider={provider} agentKind={agentKind} />
+      <Harness provider={provider} agentKind={agentKind} inbound={inbound} />
     </QueryClientProvider>,
   );
 
@@ -164,6 +166,18 @@ describe("EditAgentDetails sync with provider", () => {
   it("is not offered to a LiveKit agent", () => {
     renderWith("livekit");
     expect(screen.queryByText("Sync with provider")).not.toBeInTheDocument();
+  });
+
+  it("renders after the API key input when keys are mandatory", () => {
+    renderWith("vapi", "existing", false);
+    const apiKeyInput = screen.getByLabelText("apiKey");
+    const syncButton = screen.getByRole("button", {
+      name: "Sync with provider",
+    });
+    expect(
+      apiKeyInput.compareDocumentPosition(syncButton) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });
 

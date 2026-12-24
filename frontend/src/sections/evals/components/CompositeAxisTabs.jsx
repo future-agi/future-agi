@@ -94,7 +94,7 @@ const CompositeAxisTabs = ({ value, onChange, disabled = false }) => {
             disabled={disabled}
             label={
               <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
-                <Iconify icon={t.icon} width={14} />
+                <Iconify icon={t.icon} width={13} />
                 {t.label}
               </Box>
             }

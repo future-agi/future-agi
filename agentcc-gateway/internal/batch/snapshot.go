@@ -19,12 +19,13 @@ type Snapshot struct {
 	MaxConc     int        `json:"max_concurrency"`
 	CreatedAt   time.Time  `json:"created_at"`
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 }
 
 func (b *Batch) Snapshot() Snapshot {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return Snapshot{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, Results: append([]*Result(nil), b.Results...), MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt}
+	return Snapshot{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, Results: append([]*Result(nil), b.Results...), MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, ExpiresAt: b.ExpiresAt}
 }
 func (b *Batch) MarshalJSON() ([]byte, error) { return json.Marshal(b.Snapshot()) }
 
@@ -50,6 +51,7 @@ type ListRow struct {
 	Counts      Counts     `json:"counts"`
 	CreatedAt   time.Time  `json:"created_at"`
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 }
 
 // Inventory is every org's batches this replica runs, sorted by id. The
@@ -99,6 +101,10 @@ func (b *Batch) rowIf(accept func() bool) (ListRow, bool) {
 	if b.CompletedAt != nil {
 		at := *b.CompletedAt
 		row.CompletedAt = &at
+	}
+	if b.ExpiresAt != nil {
+		at := *b.ExpiresAt
+		row.ExpiresAt = &at
 	}
 	b.mu.Unlock()
 	row.Counts = Counts{Completed: int(b.completed.Load()), Failed: int(b.failed.Load()), Cancelled: int(b.cancelled.Load())}

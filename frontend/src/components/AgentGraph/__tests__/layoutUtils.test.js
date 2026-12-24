@@ -142,6 +142,7 @@ describe("buildExecutionGraph", () => {
                 id: "inner-a",
                 name: "Inner A",
                 type: "atomic",
+                node_template_name: "llm_prompt",
                 nodeExecution: { id: "ne-ia", status: "success" },
               },
               {
@@ -180,6 +181,8 @@ describe("buildExecutionGraph", () => {
     const innerB = findNode(nodes, "sg1__inner-b");
     expect(innerB).toBeDefined();
     expect(innerB.parentId).toBe("sg1");
+    // No template name: shown as unknown, not as an llm_prompt step.
+    expect(innerB.data.frontendNodeType).toBe("unknown");
 
     // Inner edge should be prefixed
     const innerEdge = edges.find(
@@ -266,6 +269,7 @@ describe("buildExecutionGraph", () => {
                 id: "c1",
                 name: "Child",
                 type: "atomic",
+                node_template_name: "llm_prompt",
                 nodeExecution: { id: "ne-c1", status: "success" },
                 subGraph: { id: "nested", nodes: [{ id: "deep" }] },
               },
@@ -503,5 +507,17 @@ describe("buildExecutionGraph", () => {
       const end = findNode(rfNodes, END_ID);
       expect(end.position.y).toBeGreaterThan(maxNodeY);
     }
+  });
+
+  it("types each atomic node by its served template name", () => {
+    const { nodes } = buildExecutionGraph({
+      nodes: [
+        { ...makeApiNode("h"), node_template_name: "http_request" },
+        { ...makeApiNode("p"), node_template_name: "llm_prompt" },
+      ],
+      node_connections: [makeConnection("h", "p")],
+    });
+    expect(findNode(nodes, "h").data.frontendNodeType).toBe("http_request");
+    expect(findNode(nodes, "p").data.frontendNodeType).toBe("llm_prompt");
   });
 });

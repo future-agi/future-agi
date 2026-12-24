@@ -50,7 +50,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 	if !keepsModelMapProvider(ctx, rc) {
 		if fo, of, key := h.chatFailover(ctx, rc, orgCfg, effectiveFailover); fo != nil {
 			served, err := h.runNonStreamWithFailover(ctx, rc, fo, effectiveFailover, orgCfg, of, key)
-			h.recordAccountPoolOutcome(rc, err)
+			h.recordAccountPoolOutcome(ctx, rc, err)
 			return served, err
 		}
 	}
@@ -82,13 +82,23 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 		if err != nil && rc.Metadata != nil && rc.Metadata["account_pool_id"] != "" {
 			poolExcluded := make(map[string]bool)
 			for poolHops := 0; poolHops < 3 && err != nil; poolHops++ {
-				nextProv, ok := h.failoverAccountPoolAttempt(ctx, rc, orgID, rc.Model, poolExcluded, err)
+				nextProv, ok := h.failoverAccountPoolAttempt(ctx, rc, orgID, orgCfg, rc.Model, poolExcluded, err)
 				if !ok {
 					break
 				}
 				activeProvider = nextProv
 				servingProvider = nextProv
+				hold, rlErr := h.admitProviderRateLimit(ctx, rc, rc.Provider, true)
+				if rlErr != nil {
+					err = rlErr
+					break
+				}
 				resp, err = h.callChat(ctx, rc, activeProvider, rc.Provider, models.AttemptFailover, err)
+				if err != nil {
+					hold.Rollback()
+				} else {
+					hold.Attach(rc)
+				}
 			}
 		}
 		if err == nil {
@@ -104,13 +114,14 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 			return rejected
 		}
 		if len(modelChain) == 0 || !shouldTryModelFallback(effectiveFailover, rc, orgCfg, err) {
+			h.recordProviderRateLimitRejection(rc, err)
 			return err
 		}
 		// Record the pooled account's own failure (e.g. 401/500/502) before model
 		// fallback runs, so a succeeding fallback hop does not overwrite or hide
 		// the pooled account's outcome.
 		if rc.Metadata != nil && rc.Metadata["account_pool_id"] != "" {
-			h.recordAccountPoolOutcome(rc, err)
+			h.recordAccountPoolOutcome(ctx, rc, err)
 		}
 		if refusal := h.scheduledRequestedModelRefusal(ctx, rc); refusal != nil {
 			return refusal
@@ -146,9 +157,11 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 				var fbResp *models.ChatCompletionResponse
 				fbCallErr := h.retryRoutedCall(ctx, orgCfg, false, fallbackKind(rc), lastErr, func(kind models.AttemptKind, previous error) error {
 					return h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, fbProvider, func() error {
+						attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, resolvedModel)
+						defer attemptCancel()
 						var err error
-						fbResp, err = h.callChat(ctx, rc, fbProvider, fbProviderID, kind, previous)
-						return err
+						fbResp, err = h.callChat(attemptCtx, rc, fbProvider, fbProviderID, kind, previous)
+						return wrapAttemptTimeout(ctx, attemptCtx, err)
 					})
 				})
 				lastErr = fbCallErr
@@ -166,19 +179,21 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 				if isGatewayToolRequestError(fbCallErr) {
 					return fbCallErr
 				}
-				if !routing.IsCircuitOpen(fbCallErr) {
+				if !routing.IsCircuitOpen(fbCallErr) && !h.isProviderRateLimitErr(fbCallErr) {
 					break
 				}
 				excluded[fbProviderID] = true
 			}
 		}
 
-		return chainError(rc, skipsBefore, err, lastErr)
+		finalErr := chainError(rc, skipsBefore, err, lastErr)
+		h.recordProviderRateLimitRejection(rc, finalErr)
+		return finalErr
 	}
 
 	prepareTextInspection(ctx, rc, chatOperationFor(rc))
 	err := h.engine.Process(ctx, rc, providerCall)
-	h.recordAccountPoolOutcome(rc, err)
+	h.recordAccountPoolOutcome(ctx, rc, err)
 	return servingProvider, err
 }
 
@@ -443,7 +458,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 		if of != nil {
 			// A customer key over its org's own providers: target ids map to
 			// the org's instances, whose breakers are the org failover's.
-			foResult, err = fo.Execute(ctx, key, func(ctx context.Context, targetID string, modelOverride string) error {
+			foResult, err = h.executeOrgFailover(ctx, rc, fo, of, key, func(ctx context.Context, targetID string, modelOverride string) error {
 				model := modelFor(modelOverride)
 				p, providerID, err := of.target(h, targetID, model)
 				if err != nil {
@@ -461,6 +476,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 		}
 
 		if err != nil && of != nil && !shouldTryModelFallback(effective, rc, orgCfg, err) {
+			h.recordProviderRateLimitRejection(rc, err)
 			return err
 		}
 		if err != nil {
@@ -468,6 +484,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 				return err
 			}
 			if trigger, decided := requestFallbackDecision(rc, orgCfg, err); decided && !trigger {
+				h.recordProviderRateLimitRejection(rc, err)
 				return err
 			}
 			// Provider failover exhausted — try the model fallback plan. It is
@@ -515,9 +532,11 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 					}
 					var fbResp *models.ChatCompletionResponse
 					fbCallErr := h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, fbProvider, func() error {
+						attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, resolvedModel)
+						defer attemptCancel()
 						var err error
-						fbResp, err = h.callChat(ctx, rc, fbProvider, fbProviderID, fallbackKind(rc), lastErr)
-						return err
+						fbResp, err = h.callChat(attemptCtx, rc, fbProvider, fbProviderID, fallbackKind(rc), lastErr)
+						return wrapAttemptTimeout(ctx, attemptCtx, err)
 					})
 					lastErr = fbCallErr
 					if fbCallErr == nil {
@@ -534,14 +553,16 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 					if isGatewayToolRequestError(fbCallErr) {
 						return fbCallErr
 					}
-					if !routing.IsCircuitOpen(fbCallErr) {
+					if !routing.IsCircuitOpen(fbCallErr) && !h.isProviderRateLimitErr(fbCallErr) {
 						break
 					}
 					excluded[fbProviderID] = true
 				}
 			}
 
-			return chainError(rc, skipsBefore, err, lastErr)
+			finalErr := chainError(rc, skipsBefore, err, lastErr)
+			h.recordProviderRateLimitRejection(rc, finalErr)
+			return finalErr
 		}
 
 		// Record failover metadata.
@@ -561,7 +582,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 
 	prepareTextInspection(ctx, rc, chatOperationFor(rc))
 	err := h.engine.Process(ctx, rc, providerCall)
-	h.recordAccountPoolOutcome(rc, err)
+	h.recordAccountPoolOutcome(ctx, rc, err)
 	return servingProvider, err
 }
 

@@ -1052,6 +1052,42 @@ def test_the_transcript_read_is_bounded_to_two_traces():
     assert "created_at" not in query
 
 
+def test_the_transcript_read_selects_content_refs_only_while_pointers_are_projected():
+    plain, _ = sql.transcript_query("p1", DAY, NEXT_DAY, ["a-1", "b-1"])
+    refs, params = sql.transcript_query("p1", DAY, NEXT_DAY, ["a-1", "b-1"], refs=True)
+    pointers = (
+        "payload_encoding",
+        "payload_envelope",
+        "item_scope_id",
+        "input_item_hashes",
+        "output_item_hashes",
+        "tool_def_hashes",
+    )
+    # Dormant: the statement names no pointer column, as before the store.
+    assert not any(column in plain for column in pointers)
+    assert all(column in refs for column in pointers)
+    # Each ref wraps the same cut, so an inline span reads exactly as before.
+    assert "tuple(substringUTF8(input, 1, %(chars)s)" in refs
+    assert "tuple(substringUTF8(output, 1, %(chars)s)" in refs
+    assert params["chars"] == sql.MAX_TEXT_CHARS
+    for bound in ("AND trace_id IN %(trace_ids)s", "LIMIT %(spans)s BY trace_id"):
+        assert bound in refs
+
+
+def test_a_run_whose_turn_cannot_be_rebuilt_gives_no_example():
+    # The last reply's full text could not be rebuilt from its items.
+    lost = [dict(span) for span in TRANSCRIPTS]
+    lost[5] = {**lost[5], "output_text": "", "output_unavailable": True}
+    result, _ = summarise(PAIRED, PATHS, matched=MATCHED, transcripts=lost)
+    assert result["flips"] is not None
+    assert result["example_pair"] is None
+    # A side the run's turns do not read changes nothing.
+    unread = [dict(span) for span in TRANSCRIPTS]
+    unread[2] = {**unread[2], "input_text": "", "input_unavailable": True}
+    result, _ = summarise(PAIRED, PATHS, matched=MATCHED, transcripts=unread)
+    assert result["example_pair"] is not None
+
+
 def test_the_arrival_read_counts_every_stored_copy_of_the_two_traces():
     # A partial-hour window: every copy in the whole hours the transcript
     # read scans counts.
@@ -1126,7 +1162,10 @@ def test_only_an_overflowing_peer_list_marks_side_a_as_limited(
     candidate = PromptVersion.objects.create(
         original_template=template, template_version="1"
     )
-    for number, label in [(2, "Other versions"), (3, "Other versions (newest 1 only)")]:
+    for number, label in [
+        (2, "Earlier versions"),
+        (3, "Earlier versions (newest 1 only)"),
+    ]:
         peer = PromptVersion.objects.create(
             original_template=template, template_version=str(number)
         )

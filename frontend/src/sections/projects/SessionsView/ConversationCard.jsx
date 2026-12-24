@@ -193,8 +193,8 @@ const ConversationCard = ({ value, column, contentUnavailable = false }) => {
               <SvgColor
                 src={"/assets/icons/ic_copy.svg"}
                 sx={{
-                  height: "16px",
-                  width: "16px",
+                  height: "14px",
+                  width: "14px",
                 }}
               />
             </IconButton>
@@ -209,8 +209,8 @@ const ConversationCard = ({ value, column, contentUnavailable = false }) => {
           <SvgColor
             src={"/assets/icons/ic_copy.svg"}
             sx={{
-              height: "16px",
-              width: "16px",
+              height: "14px",
+              width: "14px",
             }}
           />
         </IconButton>

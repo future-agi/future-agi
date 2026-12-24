@@ -236,8 +236,8 @@ function LangfuseCredentials({ data, onUpdate, onNext, onBack }) {
             expandIcon={
               <Iconify
                 icon="solar:alt-arrow-down-linear"
-                width={20}
-                height={20}
+                width={18}
+                height={18}
                 sx={{ color: "text.disabled" }}
               />
             }
@@ -280,7 +280,7 @@ function LangfuseCredentials({ data, onUpdate, onNext, onBack }) {
             variant="outlined"
             onClick={onBack}
             startIcon={
-              <Iconify icon="solar:arrow-left-linear" width={16} height={16} />
+              <Iconify icon="solar:arrow-left-linear" width={14} height={14} />
             }
             sx={backButtonSx}
           >

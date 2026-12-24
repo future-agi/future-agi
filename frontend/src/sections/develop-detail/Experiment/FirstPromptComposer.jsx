@@ -146,7 +146,7 @@ const FirstPromptComposer = ({ onSaved, onCancel }) => {
       icon={
         <SvgColor
           src="/assets/icons/navbar/ic_prompt.svg"
-          sx={{ width: 16, height: 16, color: "text.secondary" }}
+          sx={{ width: 14, height: 14, color: "text.secondary" }}
         />
       }
       title="New prompt"

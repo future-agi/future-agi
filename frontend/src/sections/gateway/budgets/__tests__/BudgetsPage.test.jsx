@@ -1,7 +1,7 @@
 import React from "react";
 import { HelmetProvider } from "react-helmet-async";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "src/utils/test-utils";
+import { fireEvent, render, screen, within } from "src/utils/test-utils";
 
 import BudgetRBACSection from "../BudgetRBACSection";
 import { faTestTheme } from "../../__tests__/faTheme";
@@ -104,7 +104,7 @@ describe("Budgets page", () => {
   it("is one view: an 15 px title, the budgets grid and no tabs", () => {
     renderPage();
     const title = screen.getByRole("heading", { level: 1, name: "Budgets" });
-    expect(window.getComputedStyle(title).fontSize).toBe("0.9375rem");
+    expect(window.getComputedStyle(title).fontSize).toBe("14px");
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
     expect(screen.getByTestId("ag-grid")).toBeInTheDocument();
     expect(screen.queryByText(/Auth Enabled/i)).toBeNull();
@@ -184,7 +184,7 @@ describe("Budgets page", () => {
     expectAdminOnly(screen.getByRole("button", { name: "Set budget" }));
     expectAdminOnly(
       within(row("org_limit")).getByRole("button", {
-        name: "Remove budget org_limit",
+        name: "Actions for budget org_limit",
       }),
     );
   });
@@ -193,10 +193,13 @@ describe("Budgets page", () => {
     state.orgLevel = 8;
     renderPage();
     expectEditable(screen.getByRole("button", { name: "Set budget" }));
-    expectEditable(
-      within(row("org_limit")).getByRole("button", {
-        name: "Edit budget org_limit",
-      }),
-    );
+    const actions = within(row("org_limit")).getByRole("button", {
+      name: "Actions for budget org_limit",
+    });
+    expectEditable(actions);
+    fireEvent.click(actions);
+    expect(
+      screen.getByRole("menuitem", { name: "Edit budget org_limit" }),
+    ).not.toHaveAttribute("aria-disabled", "true");
   });
 });

@@ -38,7 +38,7 @@ export default function CandidateEvidence({ candidate, blind, traceUrl }) {
                   ? "solar:alt-arrow-down-linear"
                   : "solar:alt-arrow-right-linear"
               }
-              width={14}
+              width={13}
             />
             Eval reasons ({reasons.length})
             {reasons[0]?.trials > 1
@@ -87,9 +87,9 @@ export default function CandidateEvidence({ candidate, blind, traceUrl }) {
             gap: 0.5,
           }}
         >
-          <Iconify icon="solar:route-linear" width={14} />
+          <Iconify icon="solar:route-linear" width={13} />
           Open trace
-          <Iconify icon="solar:square-top-down-linear" width={12} />
+          <Iconify icon="solar:square-top-down-linear" width={11} />
         </Link>
       ) : null}
     </Stack>

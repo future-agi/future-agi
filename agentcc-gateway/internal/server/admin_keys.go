@@ -37,12 +37,26 @@ type keyRevocationCredentialPublisher interface {
 	PublishCredentialWithError(ctx context.Context, keyID, keyHash string) error
 }
 
+// keyRevocationUnheldPublisher records, durably and by ID, the revocation of a
+// key this replica does not hold (redisstate TombstoneUnheldKeyID).
+type keyRevocationUnheldPublisher interface {
+	TombstoneUnheldKeyID(ctx context.Context, keyID string) error
+}
+
+// SharedCreatedKeyStore replicates newly created key metadata across replicas
+// so a key minted on one replica can immediately authenticate on another.
+type SharedCreatedKeyStore interface {
+	Save(ctx context.Context, key *auth.APIKey) error
+	Delete(ctx context.Context, keyHash string) error
+}
+
 // KeyHandlers provides admin CRUD for API keys.
 type KeyHandlers struct {
 	keyStore            *auth.KeyStore
 	adminToken          string
 	adminAuth           adminBearerCheck
 	revocationPublisher KeyRevocationPublisher // nil = single-instance mode
+	sharedCreatedKeys   SharedCreatedKeyStore  // nil = single-instance mode
 	spend               *keyscope.Spend        // the keyscope plugin's; nil = budgets not wired
 	authoringMeterReady bool
 }
@@ -93,6 +107,12 @@ func (h *KeyHandlers) SetAdminAuth(check adminBearerCheck) {
 // SetRevocationPublisher attaches a pub/sub broadcaster for multi-replica revocation.
 func (h *KeyHandlers) SetRevocationPublisher(pub KeyRevocationPublisher) {
 	h.revocationPublisher = pub
+}
+
+// SetSharedCreatedKeyStore attaches a shared store for newly minted keys so
+// every replica can authenticate them immediately.
+func (h *KeyHandlers) SetSharedCreatedKeyStore(store SharedCreatedKeyStore) {
+	h.sharedCreatedKeys = store
 }
 
 func (h *KeyHandlers) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
@@ -146,6 +166,16 @@ func (h *KeyHandlers) ListKeys(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// validateAllowedIPs checks that every entry in raw is a valid IPv4, IPv6,
+// or CIDR address string.
+func validateAllowedIPs(raw []string) ([]string, *models.APIError) {
+	cleaned, err := auth.ValidateAllowedIPs(raw)
+	if err != nil {
+		return nil, models.ErrBadRequest("invalid_allowed_ips", err.Error())
+	}
+	return cleaned, nil
+}
+
 // CreateKey handles POST /-/keys.
 func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 	if !h.requireAdmin(w, r) {
@@ -195,15 +225,31 @@ func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, apiErr)
 		return
 	}
+	validatedAllowedIPs, ipErr := validateAllowedIPs(req.AllowedIps)
+	if ipErr != nil {
+		models.WriteError(w, ipErr)
+		return
+	}
 	key, rawKey := h.keyStore.CreateExpiring(req.Name, owner, req.Models, req.Providers, req.Metadata, mode, expiresAt)
 	if key == nil {
 		models.WriteError(w, models.ErrBadRequest("person_required", "org_id and user_id are required"))
 		return
 	}
+	if len(validatedAllowedIPs) > 0 {
+		if updated, err := h.keyStore.SetAllowedIPs(key.ID, validatedAllowedIPs); err == nil {
+			key = updated
+		}
+	}
+
+	key = h.keyStore.Snapshot(key)
+	if h.sharedCreatedKeys != nil {
+		if err := h.sharedCreatedKeys.Save(r.Context(), key); err != nil {
+			slog.Warn("shared created key save failed", "key_id", key.ID, "error", err)
+		}
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	key = h.keyStore.Snapshot(key)
 	resp := map[string]interface{}{
 		"id":                   key.ID,
 		"key":                  rawKey, // Full key shown only on creation.
@@ -214,6 +260,7 @@ func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 		"status":               key.Status,
 		"models":               key.AllowedModels,
 		"providers":            key.AllowedProviders,
+		"allowed_ips":          key.AllowedIPs,
 		"created_at":           key.CreatedAt,
 	}
 	if key.ExpiresAt != nil {
@@ -327,6 +374,9 @@ func (h *KeyHandlers) GetKey(w http.ResponseWriter, r *http.Request) {
 	if len(key.AllowedProviders) > 0 {
 		resp["allowed_providers"] = key.AllowedProviders
 	}
+	if len(key.AllowedIPs) > 0 {
+		resp["allowed_ips"] = key.AllowedIPs
+	}
 	if len(key.Metadata) > 0 {
 		resp["metadata"] = key.Metadata
 	}
@@ -354,6 +404,30 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	revoked, keyHash, prevHash := h.keyStore.RevokeWithIdentities(keyID)
+	if h.sharedCreatedKeys != nil {
+		if keyHash != "" {
+			_ = h.sharedCreatedKeys.Delete(r.Context(), keyHash)
+		}
+		if prevHash != "" {
+			_ = h.sharedCreatedKeys.Delete(r.Context(), prevHash)
+		}
+	}
+
+	// A replica that does not hold the key has no credential identity to persist.
+	// It writes the key ID to the durable ID tombstone set every replica reads at
+	// admission (only for IDs of the minted random form), then sends it by ID. Only
+	// when that write succeeded does it answer key_not_held_tombstoned; otherwise
+	// it answers as for any revocation not broadcast, below. The answer stays 503,
+	// so a caller that does not know the code keeps treating it as a failure. A
+	// replica that holds the key (revoked here, even on a retry) takes the path below.
+	if !revoked {
+		if pub, ok := h.revocationPublisher.(keyRevocationUnheldPublisher); ok &&
+			pub.TombstoneUnheldKeyID(r.Context(), keyID) == nil {
+			models.WriteError(w, &models.APIError{Status: http.StatusServiceUnavailable, Type: models.ErrTypeServer,
+				Code: "key_not_held_tombstoned", Message: "key not held here; revocation recorded for every replica"})
+			return
+		}
+	}
 
 	// Broadcast revocation to all other replicas via Redis pub/sub, even when
 	// this replica does not hold the key: the replica that created it may be
@@ -449,7 +523,21 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 		}
 		mode = *req.MetadataEnforcement
 	}
-	key, err := h.keyStore.UpdateVersioned(keyID, version, req.Name, req.Owner, req.Models, req.Providers, req.Metadata, mode)
+	var allowedIPsUpdate []string
+	if req.AllowedIps != nil {
+		validatedAllowedIPs, ipErr := validateAllowedIPs(req.AllowedIps)
+		if ipErr != nil {
+			models.WriteError(w, ipErr)
+			return
+		}
+		if len(validatedAllowedIPs) == 0 {
+			// Non-nil empty slice signals explicit clear to UpdateVersionedWithAllowedIPs.
+			allowedIPsUpdate = []string{}
+		} else {
+			allowedIPsUpdate = validatedAllowedIPs
+		}
+	}
+	key, err := h.keyStore.UpdateVersionedWithAllowedIPs(keyID, version, req.Name, req.Owner, req.Models, req.Providers, req.Metadata, allowedIPsUpdate, mode)
 	var reserved *auth.ReservedMetadataError
 	switch {
 	case errors.As(err, &reserved):
@@ -465,11 +553,18 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key = h.keyStore.Snapshot(key)
+	if h.sharedCreatedKeys != nil && key.KeyHash != "" {
+		if err := h.sharedCreatedKeys.Save(r.Context(), key); err != nil {
+			_ = h.sharedCreatedKeys.Delete(r.Context(), key.KeyHash)
+			slog.Warn("shared created key refresh failed", "key_id", key.ID, "error", err)
+		}
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	resp := map[string]interface{}{
 		"id":                   key.ID,
+		"allowed_ips":          key.AllowedIPs,
 		"key_prefix":           key.KeyPrefix,
 		"metadata_enforcement": key.MetadataEnforcement,
 		"name":                 key.Name,
@@ -490,6 +585,9 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(key.AllowedProviders) > 0 {
 		resp["allowed_providers"] = key.AllowedProviders
+	}
+	if len(key.AllowedIPs) > 0 {
+		resp["allowed_ips"] = key.AllowedIPs
 	}
 	if len(key.Metadata) > 0 {
 		resp["metadata"] = key.Metadata

@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from "react";
+import { visuallyHidden } from "@mui/utils";
 import PropTypes from "prop-types";
-import { Box, Typography } from "@mui/material";
+import { Box } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import Chart from "react-apexcharts";
 import { useAnalyticsUsage } from "./hooks/useAnalyticsUsage";
@@ -42,18 +43,10 @@ function buildRequestChartOptions(theme, time, colors) {
     colors,
     dataLabels: { enabled: false },
     stroke: { curve: "smooth", width: 2 },
-    fill: {
-      type: "gradient",
-      gradient: {
-        shadeIntensity: 1,
-        opacityFrom: 0.35,
-        opacityTo: 0.05,
-        stops: [0, 100],
-      },
-    },
+    fill: { type: "solid", opacity: 0.15 },
     xaxis: localTimeAxis({
       color: theme.palette.text.secondary,
-      fontSize: "12px",
+      fontSize: "11px",
       utc: time.utc,
     }),
     yaxis: {
@@ -61,7 +54,7 @@ function buildRequestChartOptions(theme, time, colors) {
       tickAmount: 5,
       forceNiceScale: true,
       labels: {
-        style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+        style: { colors: theme.palette.text.secondary, fontSize: "11px" },
         formatter: (val) => countAxisLabel(val),
       },
     },
@@ -103,18 +96,10 @@ function buildTokenChartOptions(theme, time, groupColors) {
     colors: groupColors || monoSeriesColors(theme),
     dataLabels: { enabled: false },
     stroke: { curve: "smooth", width: 2 },
-    fill: {
-      type: "gradient",
-      gradient: {
-        shadeIntensity: 1,
-        opacityFrom: 0.35,
-        opacityTo: 0.05,
-        stops: [0, 100],
-      },
-    },
+    fill: { type: "solid", opacity: 0.15 },
     xaxis: localTimeAxis({
       color: theme.palette.text.secondary,
-      fontSize: "12px",
+      fontSize: "11px",
       utc: time.utc,
     }),
     yaxis: {
@@ -122,7 +107,7 @@ function buildTokenChartOptions(theme, time, groupColors) {
       tickAmount: 5,
       forceNiceScale: true,
       labels: {
-        style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+        style: { colors: theme.palette.text.secondary, fontSize: "11px" },
         formatter: (val) => countAxisLabel(val),
       },
     },
@@ -278,9 +263,10 @@ const UsageCharts = ({
       onRetry={() => refetch()}
     >
       {(isFetching || isPlaceholderData) && (
-        <Typography role="status" typography="s2" color="text.secondary">
-          Updating Usage…
-        </Typography>
+        // Read out, not shown: the panel's figures say it is loading.
+        <Box role="status" sx={visuallyHidden}>
+          Updating usage…
+        </Box>
       )}
       <GroupByToggle
         value={groupBy}

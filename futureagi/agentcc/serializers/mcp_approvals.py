@@ -129,7 +129,9 @@ class MCPApprovalSerializer(serializers.Serializer):
     org_id = serializers.CharField()
     virtual_server_id = serializers.CharField()
     tool = serializers.CharField()
-    args_hash = serializers.CharField()
+    # Left out for another person's request, unless the reader is an Owner or
+    # Admin of the organization.
+    args_hash = serializers.CharField(required=False)
     agent_run_id = serializers.CharField(required=False)
     principal = MCPApprovalPrincipalSerializer()
     # Omitted when the gateway sends none (its JSON uses omitempty), so a row

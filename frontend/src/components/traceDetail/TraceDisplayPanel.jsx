@@ -47,7 +47,7 @@ export const DEFAULT_VIEW_CONFIG = {
 const SectionHeader = ({ children }) => (
   <Typography
     sx={{
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: 400,
       color: "text.secondary",
       letterSpacing: 0,
@@ -82,7 +82,7 @@ const MetricToggle = ({ label, checked, onChange, disabledReason }) => {
     >
       <Typography
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           fontFamily: "'IBM Plex Sans', sans-serif",
           color: disabledReason ? "text.disabled" : "text.primary",
           overflow: "hidden",
@@ -171,6 +171,7 @@ const TraceDisplayPanel = ({
   onResetView,
   onSetDefaultView,
   hideSetDefault = false,
+  onSaveAsNewView,
 }) => {
   const [spanTypeAnchor, setSpanTypeAnchor] = useState(null);
 
@@ -234,7 +235,7 @@ const TraceDisplayPanel = ({
           <Tab
             key={mode.key}
             value={mode.key}
-            icon={<Iconify icon={mode.icon} width={16} />}
+            icon={<Iconify icon={mode.icon} width={14} />}
             iconPosition="start"
             label={mode.label}
           />
@@ -255,7 +256,7 @@ const TraceDisplayPanel = ({
       >
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontFamily: "'IBM Plex Sans', sans-serif",
             color: "text.primary",
           }}
@@ -280,7 +281,7 @@ const TraceDisplayPanel = ({
           <Typography
             noWrap
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontFamily: "'IBM Plex Sans', sans-serif",
               color: "text.primary",
               flex: 1,
@@ -291,7 +292,7 @@ const TraceDisplayPanel = ({
           </Typography>
           <Iconify
             icon="solar:alt-arrow-down-linear"
-            width={16}
+            width={14}
             color="text.secondary"
           />
         </ButtonBase>
@@ -322,10 +323,10 @@ const TraceDisplayPanel = ({
               />
               <Iconify
                 icon={cfg.mdiIcon}
-                width={16}
+                width={14}
                 sx={{ color: cfg.color, flexShrink: 0 }}
               />
-              <Typography sx={{ fontSize: 12 }}>{st.label}</Typography>
+              <Typography sx={{ fontSize: 11 }}>{st.label}</Typography>
             </MenuItem>
           );
         })}
@@ -400,7 +401,7 @@ const TraceDisplayPanel = ({
             onClose();
           }}
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontFamily: "'IBM Plex Sans', sans-serif",
             color: "text.primary",
             py: 0.5,
@@ -408,14 +409,30 @@ const TraceDisplayPanel = ({
         >
           Reset
         </ButtonBase>
-        {!hideSetDefault && onSetDefaultView && (
+        {!hideSetDefault && onSaveAsNewView && (
+          <ButtonBase
+            onClick={() => {
+              onSaveAsNewView();
+              onClose();
+            }}
+            sx={{
+              fontSize: 11,
+              fontFamily: "'IBM Plex Sans', sans-serif",
+              color: "text.link",
+              py: 0.5,
+            }}
+          >
+            Save as new view…
+          </ButtonBase>
+        )}
+        {!hideSetDefault && !onSaveAsNewView && onSetDefaultView && (
           <ButtonBase
             onClick={() => {
               onSetDefaultView();
               onClose();
             }}
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontFamily: "'IBM Plex Sans', sans-serif",
               color: "text.link",
               py: 0.5,
@@ -427,7 +444,7 @@ const TraceDisplayPanel = ({
         {/* No handler (the drawer passes none, so it never shares): kept
             visible but disabled, with no click path, under the label the
             Observe views use. */}
-        {!hideSetDefault && !onSetDefaultView && (
+        {!hideSetDefault && !onSaveAsNewView && !onSetDefaultView && (
           <CustomTooltip
             show
             describeChild
@@ -440,7 +457,7 @@ const TraceDisplayPanel = ({
               aria-disabled
               disableRipple
               sx={{
-                fontSize: 13,
+                fontSize: 12,
                 fontFamily: "'IBM Plex Sans', sans-serif",
                 color: "text.disabled",
                 py: 0.5,
@@ -472,6 +489,7 @@ TraceDisplayPanel.propTypes = {
   onResetView: PropTypes.func,
   onSetDefaultView: PropTypes.func,
   hideSetDefault: PropTypes.bool,
+  onSaveAsNewView: PropTypes.func,
 };
 
 export default React.memo(TraceDisplayPanel);

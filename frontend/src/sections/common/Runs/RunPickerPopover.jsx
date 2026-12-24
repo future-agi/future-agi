@@ -84,7 +84,7 @@ function NotRunHereAction({ search, datasetId, datasetName, fallback }) {
             size="small"
             variant="outlined"
             disabled
-            startIcon={<Iconify icon="solar:add-linear" width={16} />}
+            startIcon={<Iconify icon="solar:add-linear" width={14} />}
           >
             {miss.action}
           </Button>
@@ -98,7 +98,7 @@ function NotRunHereAction({ search, datasetId, datasetName, fallback }) {
           variant="outlined"
           component={RouterLink}
           to={miss.href}
-          startIcon={<Iconify icon="solar:add-linear" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={14} />}
         >
           {miss.action}
         </Button>
@@ -381,7 +381,7 @@ const RunPickerPopover = ({
               aria-describedby={room === 0 ? describedBy : undefined}
               onClick={begin}
               disabled={room === 0}
-              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
               sx={{ px: 1.25, flexShrink: 0, whiteSpace: "nowrap" }}
             >
               <Typography typography="s1" fontWeight="fontWeightMedium">
@@ -443,7 +443,7 @@ const RunPickerPopover = ({
                 onClick={() => setFiltersOpen((o) => !o)}
                 aria-expanded={filtersOpen}
                 data-testid="picker-filters"
-                startIcon={<Iconify icon="solar:filter-linear" width={16} />}
+                startIcon={<Iconify icon="solar:filter-linear" width={14} />}
                 endIcon={
                   <Iconify
                     icon={
@@ -451,7 +451,7 @@ const RunPickerPopover = ({
                         ? "solar:alt-arrow-up-linear"
                         : "solar:alt-arrow-down-linear"
                     }
-                    width={16}
+                    width={14}
                   />
                 }
                 sx={{
@@ -570,7 +570,7 @@ const RunPickerPopover = ({
                           <Chip
                             size="small"
                             icon={
-                              <Iconify icon="solar:git-branch-linear" width={14} />
+                              <Iconify icon="solar:git-branch-linear" width={13} />
                             }
                             label={label}
                             variant={on ? "filled" : "outlined"}

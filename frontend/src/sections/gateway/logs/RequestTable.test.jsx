@@ -112,7 +112,7 @@ describe("RequestTable on the gateway grid", () => {
     render(<RequestTable {...baseProps} />);
     const first = within(rows()[0]);
     expect(first.getByText("gpt-4o-mini")).toBeInTheDocument();
-    expect(first.getByText("openai")).toBeInTheDocument();
+    expect(first.getByText("OpenAI")).toBeInTheDocument();
     expect(first.getByText("456 ms")).toBeInTheDocument();
     expect(first.getByText("10 / 12")).toBeInTheDocument();
     expect(first.getByText("session-1")).toBeInTheDocument();
@@ -176,7 +176,8 @@ describe("RequestTable on the gateway grid", () => {
       const [managed, own] = rows();
       expect(within(managed).getByText("Future AGI")).toBeInTheDocument();
       expect(within(managed).queryByText("openrouter")).toBeNull();
-      expect(within(own).getByText("openrouter")).toBeInTheDocument();
+      expect(within(managed).queryByText("OpenRouter")).toBeNull();
+      expect(within(own).getByText("OpenRouter")).toBeInTheDocument();
     } finally {
       mockState.data = saved;
     }

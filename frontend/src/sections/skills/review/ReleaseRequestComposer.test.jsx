@@ -172,4 +172,13 @@ describe('ReleaseRequestComposer', () => {
     for (const retired of RETIRED_TERMS) expect(text).not.toContain(retired);
     expect(text).not.toContain('Prepare review');
   });
+
+  it('keeps a typed skill name and its matches out of PostHog autocapture and replay', async () => {
+    render(<MemoryRouter><ReleaseRequestComposer scopeKey="scope" /></MemoryRouter>);
+    const name = screen.getByRole('combobox', { name: 'Name' });
+    expect(name.closest('.ph-no-capture')).not.toBeNull();
+    // The match list renders in a portal, outside the field.
+    fireEvent.keyDown(name, { key: 'ArrowDown' });
+    expect((await screen.findByText('No options')).closest('.ph-no-capture')).not.toBeNull();
+  });
 });

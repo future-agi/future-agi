@@ -28,6 +28,15 @@ export const CONSOLE_ROUTE_MODE = "hash";
 // Console's own 6 s wait.
 export const CONSOLE_NO_KEY_TIMEOUT_MS = 0;
 
+// How long the Console may take to confirm the key it was handed. While its
+// server restarts or is busy it asks again by itself for up to a minute, and
+// says so itself when it gives up; this bound is only for one that says nothing.
+export const CONSOLE_KEY_CHECK_TIMEOUT_MS = 65000;
+
+// After this the opening panel says that it takes longer than usual, and offers
+// to start over.
+export const CONSOLE_SLOW_AFTER_MS = 8000;
+
 // The frame's permissions. clipboard-write lets the Console's "Copy
 // reference" write the clipboard (omega-embed-1.additions.json, `frame`).
 // A Console served from this computer on another origin (a dev server) also
@@ -54,6 +63,12 @@ export const CONSOLE_FRAME_SANDBOX = [
 
 const LOOPBACK_HOST =
   /^(?:localhost|.+\.localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
+
+/** Is this another origin on this computer, such as a Console dev server? */
+export const isLoopbackOrigin = (target, origin = window.location.origin) =>
+  Boolean(target) &&
+  target !== origin &&
+  LOOPBACK_HOST.test(new URL(target).hostname);
 
 const cleanUrl = (value) => (typeof value === "string" ? value.trim() : "");
 
@@ -112,7 +127,7 @@ export function consoleFrameAttributes(src, origin = window.location.origin) {
   if (!crossOrigin) {
     return { allow: CONSOLE_FRAME_ALLOW, sandbox: undefined, crossOrigin };
   }
-  const local = LOOPBACK_HOST.test(new URL(target).hostname);
+  const local = isLoopbackOrigin(target, origin);
   return {
     allow: local ? LOCAL_CONSOLE_FRAME_ALLOW : CONSOLE_FRAME_ALLOW,
     sandbox: CONSOLE_FRAME_SANDBOX,

@@ -380,12 +380,12 @@ func TestWorstCaseCatalogueExport(t *testing.T) {
 						set.Verdict.Price = &card
 						rc.Billing.ReservePrice = set.Verdict.Price
 						rc.Billing.EndpointSet = holdEndpointRefs(set.Verdict, cat.ID())
-						micros, admitted := p.primaryEstimate(rc)
-						if !admitted {
+						est := p.primaryEstimate(rc)
+						if !est.Priced {
 							t.Fatalf("eligible token model refused: %s pin=%s", id, set.Only)
 						}
-						if best.Model == "" || micros > best.GoMicros {
-							best = holdRow{Model: id, Scenario: scenario, Input: billing.EstimateInputTokens(req), Output: billing.OutputCap(req, out), Price: *rc.Billing.ReservePrice, Markup: settings.markupBps(), N: 1, GoMicros: micros, ProviderOnly: set.Only, Endpoints: holdEndpointProofs(rc.Billing.EndpointSet)}
+						if best.Model == "" || est.Micros > best.GoMicros {
+							best = holdRow{Model: id, Scenario: scenario, Input: billing.EstimateInputTokens(req), Output: billing.OutputCap(req, out), Price: *rc.Billing.ReservePrice, Markup: settings.markupBps(), N: 1, GoMicros: est.Micros, ProviderOnly: set.Only, Endpoints: holdEndpointProofs(rc.Billing.EndpointSet)}
 						}
 					}
 					rows = append(rows, best)
@@ -420,10 +420,10 @@ func TestWorstCaseCatalogueExport(t *testing.T) {
 				low, high := 1, maxOutput
 				for low <= high {
 					out = low + (high-low)/2
-					micros, admitted := p.primaryEstimate(rc)
-					if admitted {
-						if best.Model == "" || micros > best.GoMicros || (micros == best.GoMicros && out > best.Output) {
-							best = holdRow{Model: id, Scenario: scenario, Input: input, Output: out, Price: card, Markup: settings.markupBps(), Inclusive: q, N: n, Images: images, GoMicros: micros, InputImages: images, Endpoints: holdEndpointProofs(rc.Billing.EndpointSet)}
+					est := p.primaryEstimate(rc)
+					if est.Priced {
+						if best.Model == "" || est.Micros > best.GoMicros || (est.Micros == best.GoMicros && out > best.Output) {
+							best = holdRow{Model: id, Scenario: scenario, Input: input, Output: out, Price: card, Markup: settings.markupBps(), Inclusive: q, N: n, Images: images, GoMicros: est.Micros, InputImages: images, Endpoints: holdEndpointProofs(rc.Billing.EndpointSet)}
 						}
 						low = out + 1
 					} else {

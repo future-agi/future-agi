@@ -1,7 +1,5 @@
 """Gateway admin calls for MCP, with org-scoped response validation."""
 
-from typing import cast
-
 import httpx
 from pydantic import ValidationError
 
@@ -13,7 +11,6 @@ STATUS_PATH = "/-/mcp/status"
 TOOLS_PATH = "/-/mcp/tools"
 RESOURCES_PATH = "/-/mcp/resources"
 PROMPTS_PATH = "/-/mcp/prompts"
-TEST_PATH = "/-/mcp/test"
 
 
 def get_status(org_id: str) -> dict[str, object]:
@@ -78,23 +75,6 @@ def list_prompts(org_id: str) -> list[dict[str, object]]:
     return _list(PROMPTS_PATH, org_id, "prompts")
 
 
-def run_tool_test(
-    org_id: str, name: str, arguments: dict[str, object], vs: str = ""
-) -> dict[str, object]:
-    """Execute one MCP tool test through the gateway admin playground."""
-    request: dict[str, object] = {
-        "org_id": org_id,
-        "name": name,
-        "arguments": arguments,
-    }
-    if vs:
-        request["vs"] = vs
-    body = _call("POST", TEST_PATH, json=request)
-    if not isinstance(body, dict):
-        raise GatewayClientError(f"{TEST_PATH} returned a {type(body).__name__}")
-    return cast("dict[str, object]", body)
-
-
 def _get(path: str, org_id: str) -> object:
     return _call("GET", path, params={"org_id": org_id})
 
@@ -109,6 +89,7 @@ def _call(
     client = GatewayClient(
         base_url=gateway_client.AGENTCC_GATEWAY_INTERNAL_URL,
         admin_token=gateway_client.AGENTCC_ADMIN_TOKEN,
+        admin_base_url=gateway_client.AGENTCC_ADMIN_URL or None,
     )
     try:
         return client._request(method, path, params=params, json_body=json)

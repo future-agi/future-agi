@@ -28,6 +28,9 @@ const DENIED = 'LICENSE_MISSING';
 // oss-upgrade-gate/constants.js titles, as OBS-E2E-053 and OBS-E2E-058 read them.
 const INSTANT_EVAL_TITLE = 'Upgrade to use Instant eval';
 const INSIGHTS_TITLE = 'Upgrade to use Insights';
+// The hub's Topics routes gate on Insights but show the Topics card
+// (routes/sections/dashboard.jsx, CapabilityGate preview="topics").
+const TOPICS_TITLE = 'Upgrade to use Topics';
 // HubFrame.jsx: the tab row, the picker and the tab names. FixedTab names a denied
 // tab "<label>, Enterprise feature".
 const TAB_ROW = 'Insights tabs';
@@ -39,9 +42,10 @@ const REPORTS_TAB = 'Reports, Enterprise feature';
 // capability-gate/EnterpriseMark.jsx ("Enterprise") when both hub features are denied.
 const NAV_ITEM = /^Insights/;
 const ENTERPRISE = 'Enterprise';
-// components/observe-tabs/ObserveTabBar.jsx: the project tab bar's link-out, and the
-// Observe Insights tab it sits beside (FixedTab names a denied tab "<label>, Enterprise feature").
-// The link-out opens Topics with the same entitlement as Reports.
+// components/observe-tabs/ObserveTabBar.jsx: the project tab bar's link-out. With the
+// hub on, the bar has no Insights tab of its own (FixedTab would name a denied one
+// "<label>, Enterprise feature"). The link-out opens Topics with the same entitlement
+// as Reports.
 const LINK_OUT = 'Open in Insights hub, Enterprise feature';
 const OBSERVE_INSIGHTS_TAB = 'Insights, Enterprise feature';
 // PickProject.jsx and ResourceUnavailable.jsx (resourceLabel "project").
@@ -125,12 +129,12 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     browserChecks: [
       'the OBSERVE nav item Insights links to /dashboard/insights and carries the Enterprise mark, since both hub features are denied',
       'with no remembered project the hub opens the Topics "pick a project" page',
-      'picking a project opens /dashboard/insights/:id/topics with the Insights upgrade page, and all three tabs carry the Enterprise mark',
+      'picking a project opens /dashboard/insights/:id/topics with the Topics upgrade page, Reports shows the Insights one, and all three tabs carry the Enterprise mark',
       'the Ask tab opens /dashboard/insights/:id/ask with the Instant eval upgrade page',
       'the picker keeps the Ask tab when it opens the second project',
       'opening the hub from the nav again lands on the second project',
-      'the project tab bar keeps its Insights tab, and its "Open in Insights hub" link-out, marked Enterprise like that tab, opens /dashboard/insights/:id/topics',
-      'a link to a missing project shows the not-found page and neither upgrade page',
+      'the project tab bar has no Insights tab of its own; its "Open in Insights hub" link-out, marked Enterprise, opens /dashboard/insights/:id/topics',
+      'a link to a missing project shows the not-found page and no upgrade page',
       'the browser never requests an Instant eval or Insights endpoint',
     ],
   }),
@@ -165,7 +169,7 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     await pickProject(page, first.name);
     expect((await read).status()).toBe(200);
     await ui(page).toHaveURL(new RegExp(`${HUB}/${first.id}/topics$`));
-    await expectUpgradePage(page, INSIGHTS_TITLE);
+    await expectUpgradePage(page, TOPICS_TITLE);
     const tabs = page.getByRole('navigation', { name: TAB_ROW });
     await ui(tabs.getByRole('button', { name: TOPICS_TAB, exact: true })).toHaveAttribute('aria-pressed', 'true');
     await ui(tabs.getByRole('button', { name: ASK_TAB, exact: true })).toBeVisible();
@@ -194,18 +198,19 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
   await test.step('UI: the nav item again lands on the last project', async () => {
     await openHubFromNav(page);
     await ui(page).toHaveURL(new RegExp(`${HUB}/${second.id}/topics$`));
-    await expectUpgradePage(page, INSIGHTS_TITLE);
+    await expectUpgradePage(page, TOPICS_TITLE);
   });
 
-  await test.step('UI: a project\'s Insights link-out opens it in the hub; its Insights tab stays', async () => {
+  await test.step('UI: a project\'s Insights link-out, its tab bar\'s only Insights entry, opens it in the hub', async () => {
     await page.goto(`/dashboard/observe/${first.id}/llm-tracing?tab=traces&selectedTab=trace`,
       { waitUntil: 'domcontentloaded' });
-    await ui(page.getByRole('button', { name: OBSERVE_INSIGHTS_TAB, exact: true })).toBeVisible();
     const linkOut = page.getByRole('link', { name: LINK_OUT, exact: true });
     await ui(linkOut).toHaveAttribute('href', `${HUB}/${first.id}/topics`);
+    // Read once the bar has rendered (the link-out is in it).
+    await expect(page.getByRole('button', { name: OBSERVE_INSIGHTS_TAB, exact: true })).toHaveCount(0);
     await linkOut.click();
     await ui(page).toHaveURL(new RegExp(`${HUB}/${first.id}/topics$`));
-    await expectUpgradePage(page, INSIGHTS_TITLE);
+    await expectUpgradePage(page, TOPICS_TITLE);
   });
 
   await test.step('UI + API: a link to a missing project shows the not-found page, not a tab', async () => {
@@ -216,6 +221,7 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     expect([400, 404]).toContain(response.status());
     await ui(page.getByText(PROJECT_GONE, { exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: INSIGHTS_TITLE, exact: true })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: TOPICS_TITLE, exact: true })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: INSTANT_EVAL_TITLE, exact: true })).toHaveCount(0);
   });
 

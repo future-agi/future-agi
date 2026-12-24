@@ -107,8 +107,8 @@ const DerivedDatasetsDrawer = ({
             >
               <ListItem sx={{ padding: 0 }}>
                 <Typography
-                  fontSize={12}
-                  lineHeight="20px"
+                  fontSize={11}
+                  lineHeight="18px"
                   color="text.primary"
                   fontWeight={"fontWeightMedium"}
                   sx={{
@@ -153,8 +153,8 @@ const DerivedDatasetsDrawer = ({
                       placement="bottom"
                     >
                       <Typography
-                        fontSize={12}
-                        lineHeight="20px"
+                        fontSize={11}
+                        lineHeight="18px"
                         color="text.primary"
                         fontWeight={"fontWeightRegular"}
                         noWrap
@@ -166,7 +166,7 @@ const DerivedDatasetsDrawer = ({
 
                     <Iconify
                       icon="solar:alt-arrow-right-linear"
-                      width={16}
+                      width={14}
                       sx={{ color: "text.tertiary" }}
                     />
                   </ListItem>

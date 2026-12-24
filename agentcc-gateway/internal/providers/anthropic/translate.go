@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
@@ -93,11 +92,25 @@ type anthropicResponse struct {
 type anthropicUsage struct {
 	// InputTokens counts only the input after the last cache breakpoint; the
 	// cache reads and writes are counted apart.
-	InputTokens              *int                 `json:"input_tokens"`
-	CacheReadInputTokens     int                  `json:"cache_read_input_tokens,omitempty"`
-	CacheCreationInputTokens int                  `json:"cache_creation_input_tokens,omitempty"`
-	OutputTokens             *int                 `json:"output_tokens"`
-	ServerToolUse            *anthropicServerTool `json:"server_tool_use,omitempty"`
+	InputTokens              *int `json:"input_tokens"`
+	CacheReadInputTokens     int  `json:"cache_read_input_tokens,omitempty"`
+	CacheCreationInputTokens int  `json:"cache_creation_input_tokens,omitempty"`
+	// CacheCreation splits the cache writes by lifetime. It is read apart, so
+	// a malformed split does not fail the answer.
+	CacheCreation json.RawMessage      `json:"cache_creation,omitempty"`
+	OutputTokens  *int                 `json:"output_tokens"`
+	ServerToolUse *anthropicServerTool `json:"server_tool_use,omitempty"`
+}
+
+// cacheSplit is the split of u's cache writes by lifetime: a 1-hour write
+// costs more than a 5-minute one. Nil means none was stated, or not a usable
+// one, and the writes are priced at the 5-minute rate.
+func (u *anthropicUsage) cacheSplit() *models.CacheCreation {
+	var split *models.CacheCreation
+	if json.Unmarshal(u.CacheCreation, &split) != nil {
+		return nil
+	}
+	return split
 }
 
 // toUsage maps Anthropic's usage to the OpenAI shape: prompt tokens count
@@ -113,6 +126,7 @@ func (u *anthropicUsage) toUsage() *models.Usage {
 	usage.ServerToolUse = serverToolUsage(u.ServerToolUse)
 	usage.PromptDetails.CachedTokens = u.CacheReadInputTokens
 	usage.PromptDetails.CacheWriteTokens = u.CacheCreationInputTokens
+	usage.CacheCreation = u.cacheSplit()
 	usage.MergeDetails()
 	return usage
 }
@@ -853,7 +867,7 @@ func parseAnthropicError(status int, body []byte, secrets ...string) *models.API
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
 		// An answer with no error type (an OpenAI-shaped body, say) is
 		// coded by its HTTP status: "provider_" alone names nothing.
-		code := "provider_" + privacy.RedactCredentials(errResp.Error.Type, common.ProviderRedacted)
+		code := "provider_" + common.RedactProviderText(errResp.Error.Type, secrets...)
 		if errResp.Error.Type == "" {
 			code = fmt.Sprintf("provider_%d", status)
 		}
@@ -861,7 +875,7 @@ func parseAnthropicError(status int, body []byte, secrets ...string) *models.API
 			Status:         mapAnthropicStatus(status, errResp.Error.Type),
 			Type:           mapAnthropicErrorType(errResp.Error.Type),
 			Code:           code,
-			Message:        privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
+			Message:        common.RedactProviderText(errResp.Error.Message, secrets...),
 			ProviderStatus: status,
 		}
 	}

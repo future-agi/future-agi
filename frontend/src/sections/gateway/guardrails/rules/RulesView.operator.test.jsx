@@ -23,7 +23,12 @@ vi.mock("../../providers/hooks/useGatewayConfig", () => ({
         fail_open: false,
         mode: "sequential",
         operator_checks: [
-          { name: "pii-detection", stage: "pre", action: "block", enabled: true },
+          {
+            name: "pii-detection",
+            stage: "pre",
+            action: "block",
+            enabled: true,
+          },
         ],
       },
     },
@@ -31,10 +36,18 @@ vi.mock("../../providers/hooks/useGatewayConfig", () => ({
   }),
 }));
 vi.mock("../hooks/useGuardrailKpis", () => ({
-  useGuardrailKpis: () => ({ overview: { isLoading: false }, rules: { isError: false, isLoading: false, data: [] }, items: [] }),
+  useGuardrailKpis: () => ({
+    overview: { isLoading: false },
+    rules: { isError: false, isLoading: false, data: [] },
+    items: [],
+  }),
 }));
 vi.mock("../hooks/useGuardrailFeedback", () => ({
-  useGuardrailFeedbackSummary: () => ({ data: null, isError: false, isLoading: false }),
+  useGuardrailFeedbackSummary: () => ({
+    data: null,
+    isError: false,
+    isLoading: false,
+  }),
 }));
 vi.mock("../hooks/useRuleActions", () => ({
   useRuleActions: () => ({
@@ -49,10 +62,12 @@ vi.mock("../hooks/useRuleActions", () => ({
 describe("RulesView operator guardrails", () => {
   it("renders node-level operator guardrails read-only and suppresses empty state", () => {
     render(<RulesView gatewayId="gw-1" />);
-    expect(screen.getByTestId("operator-guardrails-section")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("operator-guardrails-section"),
+    ).toBeInTheDocument();
     expect(screen.getByText("Set by the gateway operator")).toBeInTheDocument();
-    expect(screen.getByText("pii-detection")).toBeInTheDocument();
-    expect(screen.getByText("Operator-managed")).toBeInTheDocument();
+    expect(screen.getByText("PII detection")).toBeInTheDocument();
+    expect(screen.getByText(/Operator-managed/)).toBeInTheDocument();
     expect(screen.queryByText("No guardrails")).not.toBeInTheDocument();
   });
 
@@ -64,12 +79,18 @@ describe("RulesView operator guardrails", () => {
       refetch: vi.fn(),
     });
     const { rerender } = render(<RulesView gatewayId="gw-1" />);
-    expect(screen.getByText("Guardrails could not be loaded")).toBeInTheDocument();
+    expect(
+      screen.getByText("Guardrails could not be loaded"),
+    ).toBeInTheDocument();
 
     mockUseOrgConfig.mockReturnValue(okOrgConfig);
     rerender(<RulesView gatewayId="gw-1" />);
-    expect(screen.queryByText("Guardrails could not be loaded")).not.toBeInTheDocument();
-    expect(screen.getByTestId("operator-guardrails-section")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Guardrails could not be loaded"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("operator-guardrails-section"),
+    ).toBeInTheDocument();
 
     mockUseOrgConfig.mockReturnValue({
       data: undefined,
@@ -78,7 +99,9 @@ describe("RulesView operator guardrails", () => {
       refetch: vi.fn(),
     });
     rerender(<RulesView gatewayId="gw-1" />);
-    expect(screen.getByText("Guardrails could not be loaded")).toBeInTheDocument();
+    expect(
+      screen.getByText("Guardrails could not be loaded"),
+    ).toBeInTheDocument();
     mockUseOrgConfig.mockReturnValue(okOrgConfig);
   });
 });

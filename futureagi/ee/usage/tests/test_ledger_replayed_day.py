@@ -237,7 +237,10 @@ def _day(org, workspace, credential):
     ops.append(rating.rate_pending)
     expected = {
         "spends": spends,
-        "event_ids": {e["event_id"] for e in [*events, gateway_group, ee]},
+        "event_ids": {
+            usage_ingest.storage_event_id_for_event(e)
+            for e in [*events, gateway_group, ee]
+        },
         "platform_key_request": "req_platform_key_row",
         "guard_e": guard_e,
     }

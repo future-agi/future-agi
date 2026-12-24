@@ -1,0 +1,23 @@
+case_key: local_browser_cua
+name: Local Browser CUA archive agent
+tiers:
+- full
+source:
+  kind: archive
+  fixture: local-browser-cua
+  source_fingerprint: e37e031fdb3a856e0f62436435d885943bbdf826efbc6b24f82fe85b21fff62e
+  origin:
+    repository: future-agi/certification-agents
+    commit_sha: b1644fa9c1190b7f4f61c7871de3ad556f5ea69f
+    path: product_flows/local-browser-cua
+agent:
+  connector: auto
+  credentials:
+  - openai-agentcc
+  env_preset: agentcc-openai
+  hints:
+    surface_works_by: page
+    browser_local_world: true
+authorization: futureagi
+expect:
+  outcome: completed

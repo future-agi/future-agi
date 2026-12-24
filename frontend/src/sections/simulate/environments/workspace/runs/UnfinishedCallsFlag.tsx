@@ -88,7 +88,7 @@ export default function UnfinishedCallsFlag({
       >
         <Iconify
           icon="solar:danger-triangle-linear"
-          width={14}
+          width={13}
           sx={{ color: "status.warning.fg", flexShrink: 0 }}
         />
         <Typography
@@ -106,7 +106,7 @@ export default function UnfinishedCallsFlag({
           <Iconify
             key={item.reason}
             icon={unfinishedReasonMeta(item.reason).icon}
-            width={14}
+            width={13}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
         ))}

@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
@@ -18,11 +17,12 @@ import (
 // Anthropic documents for the error's type (502 for a type it does not
 // name), as the OpenAI adapter's stream error carries one: with neither
 // status set, the server would word the failure as a provider that "could
-// not be reached", and this one answered.
-func parseStreamError(data []byte) *models.APIError {
+// not be reached", and this one answered. secrets (the provider's own key)
+// are removed from its text.
+func parseStreamError(data []byte, secrets ...string) *models.APIError {
 	var errResp anthropicErrorResponse
 	if json.Unmarshal(data, &errResp) == nil && errResp.Error.Message != "" {
-		e := parseAnthropicError(http.StatusBadGateway, data)
+		e := parseAnthropicError(http.StatusBadGateway, data, secrets...)
 		e.ProviderStatus = 0
 		e.UpstreamStatus = streamErrorStatus(errResp.Error.Type)
 		e.ProviderRejected = true
@@ -30,7 +30,7 @@ func parseStreamError(data []byte) *models.APIError {
 	}
 	// Redact before the cut: a cut inside a URL or token can leave part of a
 	// credential that no longer reads as one.
-	msg := privacy.RedactCredentials(string(data), common.ProviderRedacted)
+	msg := common.RedactProviderText(string(data), secrets...)
 	if len(msg) > 500 {
 		msg = msg[:500] + "..."
 	}

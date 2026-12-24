@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/futureagi/agentcc-gateway/internal/credentials"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
@@ -135,7 +136,7 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 	wasComplete := rc.Inspection.IsComplete(models.InspectionInput, inspectionPayload(rc, StagePre))
 	// With no view of the body every check below would run on nil and several
 	// pass it. When a block check applies, refuse as key policies do instead.
-	if rc.EndpointType == "anthropic_messages" && rc.GuardrailInputUnsupported != "" && rc.Request == nil && rc.GuardrailRequest == nil && rc.PassThrough == nil && p.BlocksPreStage(rc) {
+	if rc.GuardrailInputUnsupported != "" && rc.Request == nil && rc.GuardrailRequest == nil && rc.PassThrough == nil && p.BlocksPreStage(rc) {
 		rc.Inspection.Require(models.InspectionInput)
 		rc.Flags.GuardrailTriggered = true
 		rc.Flags.GuardrailRefused = true
@@ -158,6 +159,14 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 			return pipeline.ResultError(err)
 		}
 		keyPolicy, reqPolicy = kp, rp
+	} else if reqPolicyStr := rc.Metadata["x-guardrail-policy"]; reqPolicyStr != "" {
+		if _, valid := policy.ParseRequestPolicy(reqPolicyStr); !valid {
+			rc.Flags.GuardrailRefused = true
+			return pipeline.ResultError(models.ErrBadRequest(
+				"invalid_policy",
+				fmt.Sprintf("invalid X-Guardrail-Policy value: %q (valid: log-only, disabled, strict)", reqPolicyStr),
+			))
+		}
 	}
 
 	// 0. Fail closed: a request the gateway cannot read, all or part of it
@@ -653,6 +662,7 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 		} else {
 			result = p.engine.RunPost(ctx, input, keyPolicy, reqPolicy)
 		}
+		sanitizePostDiagnostics(rc, result)
 
 		if result.Blocked {
 			rc.Flags.GuardrailTriggered = true
@@ -803,6 +813,9 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 			afterReq, _ := json.Marshal(in.Request.Messages)
 			cr.InputRewritten = cr.InputRewritten || !bytes.Equal(beforeReq, afterReq)
 		}
+		if cr != nil && cr.InputRewritten && in != nil && !in.InspectionOnly && rc.Request != nil && !rc.GuardrailInspectionOnly && in.Request == rc.Request {
+			cr.WireRewritten = true
+		}
 		outcomes[i] = cr
 		if orgCheckBlocks(c, cr) {
 			blockIdx = i
@@ -846,6 +859,9 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 			continue
 		}
 		p.recordOrgOutcome(result, orgID, rc, c, outcomes[i])
+	}
+	if stage == StagePost {
+		sanitizePostDiagnostics(rc, result)
 	}
 
 	if blockIdx >= 0 {
@@ -1560,7 +1576,9 @@ func withholdAnswer(rc *models.RequestContext, err *models.APIError) {
 	if rc.Response == nil {
 		return
 	}
-	rc.WithheldUsage = rc.Response.Usage
+	if !rc.Flags.CacheHit {
+		rc.WithheldUsage = rc.Response.Usage
+	}
 	rc.Response = nil
 	rc.Flags.AnswerRefused = true
 	rc.AddError(err)
@@ -1611,6 +1629,53 @@ func (p *GuardrailPlugin) buildBlockMessage(result *PipelineResult) string {
 	return "Request blocked by guardrail"
 }
 
+const maxGuardrailDiagnosticBytes = 512
+
+// sanitizePostDiagnostics scrubs secrets, control characters, and oversized raw
+// detail from post-stage guardrail messages and warnings before they are stored
+// on rc.GuardrailResults, copied to metadata, or returned in a block response.
+func sanitizePostDiagnostics(rc *models.RequestContext, result *PipelineResult) {
+	if result == nil {
+		return
+	}
+	for i := range result.Triggered {
+		result.Triggered[i].Message = sanitizeDiagnosticMessage(rc, result.Triggered[i].Message)
+	}
+	for i := range result.Warnings {
+		result.Warnings[i] = sanitizeDiagnosticMessage(rc, result.Warnings[i])
+	}
+}
+
+func sanitizeDiagnosticMessage(rc *models.RequestContext, msg string) string {
+	if msg == "" {
+		return ""
+	}
+	if rc != nil {
+		msg = rc.RedactForLog(msg)
+	} else {
+		msg = models.RedactSecrets(msg)
+	}
+	var b strings.Builder
+	b.Grow(min(len(msg), maxGuardrailDiagnosticBytes))
+	for _, r := range msg {
+		if r < 0x20 || r == 0x7f {
+			b.WriteByte(' ')
+			continue
+		}
+		b.WriteRune(r)
+	}
+	cleaned := strings.TrimSpace(b.String())
+	if len(cleaned) <= maxGuardrailDiagnosticBytes {
+		return cleaned
+	}
+	const ellipsis = "..."
+	limit := maxGuardrailDiagnosticBytes - len(ellipsis)
+	for limit > 0 && !utf8.RuneStart(cleaned[limit]) {
+		limit--
+	}
+	return strings.TrimRight(cleaned[:limit], " ") + ellipsis
+}
+
 // InvalidateDynamicCache is called after an org's config changes. It removes
 // the org's cached key-policy guardrails and reloads its org checks: every
 // check of the new config is built first, and only a complete build is
@@ -1628,7 +1693,7 @@ func (p *GuardrailPlugin) InvalidateDynamicCache(orgID string) {
 
 // BlocksPreStage reports whether any active pre-stage rule or org check can block rc.
 func (p *GuardrailPlugin) BlocksPreStage(rc *models.RequestContext) bool {
-	if p.engine.PreCount() > 0 {
+	if p.engine != nil && p.engine.PreCount() > 0 {
 		kp, rp, err := p.resolvePolicy(rc)
 		if err == nil && rp != policy.RequestPolicyDisabled {
 			for _, r := range p.engine.preGuardrails {

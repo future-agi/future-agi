@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/privacy"
 )
 
@@ -18,6 +19,10 @@ import (
 // for concurrent use.
 type Store struct {
 	initialSyncComplete atomic.Bool
+	orgConfigsLoaded    atomic.Bool // see OrgConfigsLoaded
+	syncMu              sync.Mutex  // one control-plane load at a time (SyncFromControlPlane)
+	syncOversize        bool        // the last load was above orgSyncWarnBytes; guarded by syncMu
+	syncMaxBytes        int         // the most bytes of one load (SetOrgSyncMaxBytes); guarded by syncMu
 	metadataWarnings    map[string]bool
 	mu                  sync.RWMutex
 	configs             map[string]*storedConfig
@@ -56,6 +61,7 @@ type Store struct {
 // NewStore creates a new empty tenant config store.
 func NewStore() *Store {
 	s := &Store{
+		syncMaxBytes:     config.DefaultOrgSyncMaxBytes,
 		configs:          make(map[string]*storedConfig),
 		metadataWarnings: make(map[string]bool),
 		configHash:       make(map[string][32]byte),
@@ -64,6 +70,15 @@ func NewStore() *Store {
 	}
 	s.self = s
 	return s
+}
+
+// SetOrgSyncMaxBytes sets the most bytes of org configs that one control-plane
+// load may read. NewStore sets config.DefaultOrgSyncMaxBytes; main sets
+// config's EffectiveOrgSyncMaxBytes.
+func (s *Store) SetOrgSyncMaxBytes(n int) {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	s.syncMaxBytes = n
 }
 
 // Generation is the number of the last push (Set, Delete or LoadBulk). A
@@ -109,12 +124,12 @@ func (s *Store) GetWithHash(orgID string) (*OrgConfig, [32]byte, bool) {
 	return s.configCopyLocked(orgID), s.configHash[orgID], true
 }
 
-// Set upserts the org config for the given org ID.
-// Updates the config hash so MergeBulk detects no false change on next sync.
-// isStaleConfigPush reports whether incoming is strictly older than existing
-// according to ConfigMeta.Version (and ConfigMeta.PushedAt as tie-breaker on
-// equal versions). Unversioned configs (Version <= 0 or missing Meta on either
-// side) are never treated as stale so mixed-version deploys stay compatible.
+// isStaleConfigPush reports whether incoming is older than existing. PushedAt,
+// when the control plane last saved or activated that version, decides first: a
+// rollback activates a lower version later than the one it replaces. The version
+// decides when the times are equal or one cannot be read. Unversioned configs
+// (Version <= 0 or missing Meta on either side) are never treated as stale so
+// mixed-version deploys stay compatible.
 func isStaleConfigPush(existing, incoming *OrgConfig) bool {
 	if existing == nil || existing.Meta == nil || existing.Meta.Version <= 0 {
 		return false
@@ -122,37 +137,38 @@ func isStaleConfigPush(existing, incoming *OrgConfig) bool {
 	if incoming == nil || incoming.Meta == nil || incoming.Meta.Version <= 0 {
 		return false
 	}
-	if incoming.Meta.Version < existing.Meta.Version {
-		return true
+	existingAt, errA := time.Parse(time.RFC3339Nano, existing.Meta.PushedAt)
+	incomingAt, errB := time.Parse(time.RFC3339Nano, incoming.Meta.PushedAt)
+	if errA == nil && errB == nil && !incomingAt.Equal(existingAt) {
+		return incomingAt.Before(existingAt)
 	}
-	if incoming.Meta.Version == existing.Meta.Version &&
-		existing.Meta.PushedAt != "" && incoming.Meta.PushedAt != "" {
-		existingAt, errA := time.Parse(time.RFC3339Nano, existing.Meta.PushedAt)
-		incomingAt, errB := time.Parse(time.RFC3339Nano, incoming.Meta.PushedAt)
-		if errA == nil && errB == nil && incomingAt.Before(existingAt) {
-			return true
-		}
-	}
-	return false
+	return incoming.Meta.Version < existing.Meta.Version
 }
 
 // Set updates the config for a single org, ignoring stale versioned pushes.
 func (s *Store) Set(orgID string, cfg *OrgConfig) error {
+	_, err := s.SetReturningApplied(orgID, cfg)
+	return err
+}
+
+// SetReturningApplied is Set that also reports whether cfg was stored: false
+// with a nil error means the store keeps a newer config of the org.
+// It updates the config hash so MergeBulk detects no false change on next sync.
+func (s *Store) SetReturningApplied(orgID string, cfg *OrgConfig) (bool, error) {
 	if life := s.mutationLifecycle(); life != nil {
 		return s.setNative(life, orgID, cfg)
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if cur, ok := s.configs[orgID]; ok && cur.present && isStaleConfigPush(cur.ordinary, cfg) {
-		s.mu.Unlock()
-		return nil
+		return false, nil
 	}
 	clear(s.metadataWarnings)
 	s.configs[orgID] = &storedConfig{present: true, ordinary: cfg}
 	s.configHash[orgID] = hashConfig(cfg)
 	delete(s.redactors, orgID)
 	s.pushed(orgID)
-	s.mu.Unlock()
-	return nil
+	return true, nil
 }
 
 // Delete removes the org config for the given org ID.
@@ -445,6 +461,9 @@ func (s *Store) Redactor(orgID string) *privacy.Redactor {
 		mode = privacy.ModePatterns
 	}
 	redactor := privacy.New(mode, patterns)
+	if redactor.Mode() != mode {
+		slog.Warn("privacy: an org redaction pattern does not compile, redacting all content", "org_id", orgID)
+	}
 	s.redactors[orgID] = redactor
 	return redactor
 }
@@ -484,6 +503,13 @@ func (s *Store) GetProviderConfig(orgID, providerName string) *ProviderConfig {
 // InitialSyncComplete is true only after a complete control-plane bulk read.
 // Pushes and partially parsed lists cannot establish hosted readiness.
 func (s *Store) InitialSyncComplete() bool { return s.initialSyncComplete.Load() }
+
+// OrgConfigsLoaded reports whether a control-plane load has been applied: from
+// then on the store holds the control plane's orgs. Unlike InitialSyncComplete
+// it does not wait for an org whose config could not be built or parsed, so
+// one broken org does not keep a gateway from serving the others. It stays
+// true once set. A nil store has no org configs to load.
+func (s *Store) OrgConfigsLoaded() bool { return s == nil || s.orgConfigsLoaded.Load() }
 
 // MetadataSchema returns only the org's synced schema; it never borrows another org's.
 func (s *Store) MetadataSchema(orgID string) *MetadataSchema {

@@ -174,8 +174,8 @@ export function StartFooter({
           color="primary"
           disabled={disabled}
           onClick={onClick}
-          startIcon={<Iconify icon={icon} width={14} />}
-          endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
+          startIcon={<Iconify icon={icon} width={13} />}
+          endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={13} />}
           sx={BTN_SX}
         >
           {label}
@@ -204,7 +204,7 @@ export function TagChip({ icon, label, tag, on, disabled, onClick }) {
       onClick={onClick}
       sx={{ ...chipSx(on), "&.Mui-focusVisible": focusRing }}
     >
-      {icon && <Iconify icon={icon} width={14} />}
+      {icon && <Iconify icon={icon} width={13} />}
       <Box
         component="span"
         sx={{ color: disabled ? "text.disabled" : "inherit" }}
@@ -254,7 +254,7 @@ export function CopyButton({ value, label = "Copy code", placement, sx }) {
       >
         <Iconify
           icon={copied ? "solar:check-read-linear" : "solar:copy-linear"}
-          width={16}
+          width={14}
         />
       </IconButton>
     </CustomTooltip>
@@ -329,8 +329,8 @@ export function CodeBlock({
             : {
                 p: 1.5,
                 pr: 5,
-                fontSize: 12,
-                lineHeight: "18px",
+                fontSize: 11,
+                lineHeight: "16px",
                 whiteSpace: wrap ? "pre-wrap" : "pre",
               }),
         }}

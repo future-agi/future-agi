@@ -99,6 +99,17 @@ def downloads_by_entry(days: int, sources=INSTALL_SOURCES, entry_ids=None) -> di
     }
 
 
+def downloads_by_publisher(days: int, entries) -> dict:
+    """Installs of these entries (a query set), added up per publisher."""
+    rows = DownloadDaily.objects.filter(
+        day__gte=_since(days),
+        source__in=INSTALL_SOURCES,
+        version__entry__in=entries.order_by().values("pk"),
+    )
+    publisher = "version__entry__publisher_id"
+    return dict(rows.values_list(publisher).annotate(n=Sum("count")))
+
+
 def likes_by_entry(days: int, entry_ids=None) -> dict:
     rows = Like.objects.filter(created_at__date__gte=_since(days))
     if entry_ids is not None:

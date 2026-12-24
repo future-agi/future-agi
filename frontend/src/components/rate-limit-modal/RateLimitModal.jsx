@@ -147,7 +147,7 @@ const UploadLimitNotification = () => {
                 <Typography
                   variant="subtitle1"
                   sx={{
-                    fontSize: "16px",
+                    fontSize: "14px",
                     fontWeight: "600",
                     color: "text.primary",
                   }}
@@ -177,7 +177,7 @@ const UploadLimitNotification = () => {
               <Typography
                 variant="body2"
                 sx={{
-                  fontSize: "12px",
+                  fontSize: "11px",
                   fontWeight: "400",
                   color: "text.primary",
                 }}

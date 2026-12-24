@@ -25,7 +25,9 @@ def test_standalone_supervisord_wires_billing_consumer_program():
     # Every program runs as the container's user (uid 10001); no section sets user=.
     assert "user" not in cfg
     assert cfg["directory"] == "/app/backend"
-    assert int(cfg["priority"]) > int(parser["program:api"]["priority"])
+    # after-bootstrap holds it, like the API, until the bootstrap is done: only
+    # the bootstrap has to come first.
+    assert int(cfg["priority"]) > int(parser["program:bootstrap"]["priority"])
     assert cfg["exitcodes"] == "0"
     assert cfg["autorestart"] == "unexpected"
     assert cfg["startsecs"] == "0"

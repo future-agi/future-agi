@@ -73,7 +73,7 @@ var rf4RespClaimedShapes = []rf2RespShape{
 			reRespJSONString(m) + "}\n\n"
 	}},
 	{"typed delta with a top-level message", func(m string) string {
-		return "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":2,\"delta\":\"hi\",\"message\":" + reRespJSONString(m) + "}\n\n"
+		return "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":2,\"delta\":\"hi\",\"message\":" + reRespJSONString(m) + "}\n\n" + rf2RespDone
 	}},
 }
 
@@ -136,9 +136,9 @@ func TestRedactFinal4RespStreamModelOutputKept(t *testing.T) {
 
 	escaped := `see https:\/\/docs.provider.invalid\/guide?key=MODELTEXTvalue and https:\u002f\u002fprovider.invalid\u002fv1`
 	outputs := []struct{ name, frames string }{
-		{"output_text delta", "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":2,\"item_id\":\"msg_re1\",\"output_index\":0,\"content_index\":0,\"delta\":\"" + escaped + "\"}\n\n"},
-		{"data-only output_text done", "data: {\"type\":\"response.output_text.done\",\"sequence_number\":2,\"item_id\":\"msg_re1\",\"output_index\":0,\"content_index\":0,\"text\":\"" + escaped + "\"}\n\n"},
-		{"function_call_arguments done", "event: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"sequence_number\":2,\"item_id\":\"fc_re1\",\"output_index\":0,\"arguments\":\"{\\\"url\\\":\\\"" + escaped + "\\\"}\"}\n\n"},
+		{"output_text delta", "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":2,\"item_id\":\"msg_re1\",\"output_index\":0,\"content_index\":0,\"delta\":\"" + escaped + "\"}\n\n" + rf2RespDone},
+		{"data-only output_text done", "data: {\"type\":\"response.output_text.done\",\"sequence_number\":2,\"item_id\":\"msg_re1\",\"output_index\":0,\"content_index\":0,\"text\":\"" + escaped + "\"}\n\n" + rf2RespDone},
+		{"function_call_arguments done", "event: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"sequence_number\":2,\"item_id\":\"fc_re1\",\"output_index\":0,\"arguments\":\"{\\\"url\\\":\\\"" + escaped + "\\\"}\"}\n\n" + rf2RespDone},
 		{"completed message", rf2RespCompleted(`{"id":"msg_re1","type":"message","role":"assistant","content":[{"type":"output_text","text":"` + escaped + `","annotations":[]}]}`)},
 	}
 	for _, mode := range rf2RespModes() {

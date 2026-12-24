@@ -24,7 +24,7 @@ import {
   referenceableSecrets,
   settingsProblems,
 } from "../lib/settingsForm";
-import { ID, detailView } from "./helpers";
+import { ID, TOKEN_OWNER, clearSignIn, detailView, signInAs } from "./helpers";
 
 const bundle = {
   archive: new Uint8Array([31, 139, 8, 0, 1, 2, 3]),
@@ -135,10 +135,9 @@ describe("deployments client", () => {
       enabled: true,
       captureContent: true,
     });
+    // EE wires the traces itself; the project gets only its own variables.
     expect(bodyWithTracing.env).toEqual({
       OMEGA_DOGFOOD_STAGE: "w18-canary-v1",
-      FI_TRACING_ENABLED: "true",
-      FI_SAMPLE_RATE: "0.1",
     });
   });
 
@@ -239,12 +238,15 @@ describe("deployments client", () => {
 describe("access tokens", () => {
   it("are taken out of the detail and held in memory only", () => {
     resetAccessTokensForTests();
-    const stripped = keepAccessToken({
-      ...detailView(),
-      accessToken: "t".repeat(43),
-    });
+    signInAs();
+    const stripped = keepAccessToken(
+      { ...detailView(), accessToken: "t".repeat(43) },
+      TOKEN_OWNER,
+    );
     expect(stripped).not.toHaveProperty("accessToken");
-    expect(heldAccessToken(ID)).toBe("t".repeat(43));
+    expect(heldAccessToken(ID, TOKEN_OWNER)).toBe("t".repeat(43));
+    resetAccessTokensForTests();
+    clearSignIn();
     expect(JSON.stringify(stripped)).not.toContain("t".repeat(43));
   });
 

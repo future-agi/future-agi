@@ -26,7 +26,7 @@ export default function RlTrainingButton({ envId, disabledReason = null }) {
           size="small"
           disabled={Boolean(disabledReason)}
           onClick={openRlSetup}
-          startIcon={<Iconify icon="solar:cpu-bolt-linear" width={16} />}
+          startIcon={<Iconify icon="solar:cpu-bolt-linear" width={14} />}
           endIcon={
             live ? (
               <Box

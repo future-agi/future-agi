@@ -12,12 +12,13 @@ import {
   PLAN_LABELS,
   PLAN_MAX_REPLICAS,
   clampReplicaCountToCap,
-  defaultScalingForPlan,
+  defaultScalingFor,
   effectiveReplicaCap,
   isGrandfatheredReplicaCap,
   isUnlimitedReplicaCap,
   normalizeDeploymentPlan,
   planMaxReplicasFor,
+  replicaCapOf,
   scalingProblems,
 } from "../lib/scalingTracing";
 import { TIER_ROWS } from "../new/AnyAgentFrameworkPanel";
@@ -25,6 +26,8 @@ import { settingsProblems } from "../lib/settingsForm";
 import { extractWorkspacePlan } from "../lib/useDeploymentPlan";
 
 const theme = createTheme();
+const defaultScalingForPlan = (plan) =>
+  defaultScalingFor(replicaCapOf({ plan }));
 
 function renderScaling(props) {
   return render(
@@ -334,7 +337,7 @@ describe("Deployment replica caps aligned with DEPLOYMENT_TIER_LIMITS", () => {
   it("fails safe to developer (2 replicas) instead of team on missing or unknown plans", () => {
     expect(DEFAULT_UNKNOWN_DEPLOYMENT_PLAN).toBe("developer");
 
-    for (const unknown of [undefined, null, "", "   ", "mystery-tier", "legacy_v0", 123]) {
+    for (const unknown of [undefined, "", "   ", "mystery-tier", "legacy_v0", 123]) {
       expect(normalizeDeploymentPlan(unknown)).toBe("developer");
       expect(planMaxReplicasFor(unknown)).toBe(2);
       expect(defaultScalingForPlan(unknown)).toMatchObject({

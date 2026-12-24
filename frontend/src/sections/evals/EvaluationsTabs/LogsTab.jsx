@@ -464,7 +464,7 @@ const CustomDevelopDetailColumn = (props) => {
     >
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
         {renderIcon()}
-        <Typography fontWeight={500} fontSize="11px" color={"text.secondary"}>
+        <Typography fontWeight={500} fontSize="10px" color={"text.secondary"}>
           {displayName}
         </Typography>
       </Box>
@@ -934,7 +934,7 @@ const LogsTab = ({ evalFilterOpen, setEvalFilterOpen }) => {
   }, [columnData]);
 
   const noRowsTemplate =
-    '<div style="padding: 10px;font-size:12px;font-family:"inherit""><span>No logs data found try running evaluations.</span></div>';
+    '<div style="padding: 10px;font-size:11px;font-family:"inherit""><span>No logs data found try running evaluations.</span></div>';
 
   return (
     <Box
@@ -993,7 +993,7 @@ const LogsTab = ({ evalFilterOpen, setEvalFilterOpen }) => {
           sx={{
             px: 1.5,
             py: 0.75,
-            fontSize: 12,
+            fontSize: 11,
             color: "status.warning.fg",
             bgcolor: "status.warning.bg",
             borderBottom: "1px solid",

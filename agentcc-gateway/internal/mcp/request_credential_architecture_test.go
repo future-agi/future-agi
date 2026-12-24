@@ -106,7 +106,8 @@ func r7Authorization(n ast.Node) bool {
 }
 
 // Count every selector named Do, RoundTrip, NewClient, NewHTTPTransport or
-// SetBasicAuth, whatever its receiver, with one exception: a Do call that
+// SetBasicAuth, whatever its receiver, and DoStream, which sends for its caller
+// (providers/common), with one exception: a Do call that
 // go/types resolves positively to sync.Once's own method is a run-once
 // callback, not a send (r7OnceDoCalls). Resolving types across build-tag
 // combinations has blind spots, so the exception fails closed: a call in a
@@ -121,7 +122,7 @@ func r7DispatchKind(n ast.Node, httpNames map[string]bool) string {
 	if !ok {
 		return ""
 	}
-	if id, ok := call.Fun.(*ast.Ident); ok && (id.Name == "NewClient" || id.Name == "NewHTTPTransport") {
+	if id, ok := call.Fun.(*ast.Ident); ok && (id.Name == "NewClient" || id.Name == "NewHTTPTransport" || id.Name == "DoStream") {
 		return id.Name
 	}
 	sel, ok := call.Fun.(*ast.SelectorExpr)
@@ -129,7 +130,7 @@ func r7DispatchKind(n ast.Node, httpNames map[string]bool) string {
 		return ""
 	}
 	switch sel.Sel.Name {
-	case "Do", "RoundTrip", "NewClient", "NewHTTPTransport", "SetBasicAuth":
+	case "Do", "DoStream", "RoundTrip", "NewClient", "NewHTTPTransport", "SetBasicAuth":
 		return sel.Sel.Name
 	case "Set", "Add":
 		if len(call.Args) > 0 && r7Authorization(call.Args[0]) {

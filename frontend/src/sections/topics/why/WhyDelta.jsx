@@ -22,7 +22,7 @@ export default function WhyDelta({ change, worse = null }) {
         fontVariantNumeric: "tabular-nums",
         whiteSpace: "nowrap",
         fontWeight: 500,
-        lineHeight: "20px",
+        lineHeight: "18px",
       }}
     >
       {change}

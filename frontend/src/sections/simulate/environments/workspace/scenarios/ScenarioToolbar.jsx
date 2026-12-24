@@ -88,7 +88,7 @@ export default function ScenarioToolbar({
                     color: "text.subtitle",
                   }}
                 >
-                  <Iconify icon="solar:magnifer-linear" width={14} />
+                  <Iconify icon="solar:magnifer-linear" width={13} />
                 </Box>
               ),
             }}
@@ -109,8 +109,8 @@ export default function ScenarioToolbar({
             variant="outlined"
             color="inherit"
             onClick={(e) => setFilterAnchor(e.currentTarget)}
-            startIcon={<Iconify icon="solar:filter-linear" width={14} />}
-            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={12} />}
+            startIcon={<Iconify icon="solar:filter-linear" width={13} />}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={11} />}
             sx={{
               ...scenarioToolbarButtonSx,
               [SCENARIO_TOOLBAR_COMPACT]: { px: 0.75 },
@@ -148,11 +148,11 @@ export default function ScenarioToolbar({
                 startIcon={
                   <Iconify
                     icon={groupingIcon(activeGrouping?.value)}
-                    width={14}
+                    width={13}
                   />
                 }
                 endIcon={
-                  <Iconify icon="solar:alt-arrow-down-linear" width={12} />
+                  <Iconify icon="solar:alt-arrow-down-linear" width={11} />
                 }
                 sx={{
                   ...scenarioToolbarButtonSx,
@@ -237,14 +237,14 @@ export default function ScenarioToolbar({
                       >
                         <Iconify
                           icon={groupingIcon(grouping.value)}
-                          width={16}
+                          width={14}
                         />
                       </ListItemIcon>
                       <ListItemText primary={label} />
                       {isSelected && (
                         <Iconify
                           icon="eva:checkmark-fill"
-                          width={15}
+                          width={14}
                           sx={{ color: "primary.main", flexShrink: 0, ml: 1 }}
                         />
                       )}
@@ -279,7 +279,7 @@ export default function ScenarioToolbar({
                   : { color: "text.secondary" }),
               }}
             >
-              <Iconify icon="solar:tuning-2-linear" width={15} />
+              <Iconify icon="solar:tuning-2-linear" width={14} />
             </Button>
           </Tooltip>
           <DisplayPanel

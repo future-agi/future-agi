@@ -1,15 +1,20 @@
 export const RERUN_OPERATION_BODY = "RerunOperationRequest";
+export const EXPRESSION_COLUMN_BODY = "ExpressionColumnRequest";
 export const EDIT_RUN_PROMPT_BODY = "EditRunPromptColumn";
 
 export const RERUN_EVERY_ROW_LINE = "Save re-runs every row.";
 
 /**
  * Edit request definitions whose live backend contract accepts a `scope` field.
- * Kept empty on dev until RerunOperationRequestSerializer / EditRunPromptColumn
- * declare `scope`, so editing an existing column never sends an unknown field
- * that triggers HTTP 400.
+ * RerunOperationRequestSerializer declares `scope` ("all" | "failed" | "failed_only");
+ * ExpressionColumnRequestSerializer declares `scope` ("all" | "changed" | "failed");
+ * EditRunPromptColumnSerializer declares `scope` ("all" | "changed" | "failed").
  */
-export const SUPPORTED_RERUN_SCOPE_DEFINITIONS = Object.freeze([]);
+export const SUPPORTED_RERUN_SCOPE_DEFINITIONS = Object.freeze([
+  RERUN_OPERATION_BODY,
+  EXPRESSION_COLUMN_BODY,
+  EDIT_RUN_PROMPT_BODY,
+]);
 
 /** Return true only when the server contract for `definition` accepts `scope`. */
 export const rerunScopeSupported = (

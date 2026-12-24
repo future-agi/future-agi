@@ -3,7 +3,7 @@
 // real hooks (useDeployment, useDeploymentMutation) and the real logout reset.
 import React from "react";
 import PropTypes from "prop-types";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -18,7 +18,11 @@ import {
   keepAccessToken,
   resetAccessTokensForTests,
 } from "../lib/accessTokens";
+import { TOKEN_OWNER, clearSignIn, signInAs } from "./helpers";
 
+vi.mock("src/auth/hooks/use-auth-context", () => ({
+  useSafeAuthContext: () => ({ user: { id: "user-1" }, authenticated: true }),
+}));
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({ currentWorkspaceId: "ws-1847" }),
 }));
@@ -49,8 +53,10 @@ function wrapperFor(api) {
   return { client, Wrapper };
 }
 
+beforeEach(() => signInAs());
 afterEach(() => {
   resetAccessTokensForTests();
+  clearSignIn();
 });
 
 describe("deployment access tokens and sign-out (OME-1847)", () => {
@@ -70,7 +76,7 @@ describe("deployment access tokens and sign-out (OME-1847)", () => {
     });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(heldAccessToken(ID)).toBeNull();
+    expect(heldAccessToken(ID, TOKEN_OWNER)).toBeNull();
     expect(result.current.data).not.toHaveProperty("accessToken");
     expect(result.current.data.id).toBe(ID);
   });
@@ -95,7 +101,7 @@ describe("deployment access tokens and sign-out (OME-1847)", () => {
       await pending;
     });
 
-    expect(heldAccessToken(ID)).toBeNull();
+    expect(heldAccessToken(ID, TOKEN_OWNER)).toBeNull();
     const data = await pending;
     expect(data).not.toHaveProperty("accessToken");
     // What onSuccess wrote to the query cache carries no token either.
@@ -125,7 +131,7 @@ describe("deployment access tokens and sign-out (OME-1847)", () => {
       await pending;
     });
 
-    expect(heldAccessToken(ID)).toBe(TOKEN);
+    expect(heldAccessToken(ID, TOKEN_OWNER)).toBe(TOKEN);
   });
 
   it("sign-out with nothing held still ends the session", () => {
@@ -135,10 +141,10 @@ describe("deployment access tokens and sign-out (OME-1847)", () => {
     forgetAllAccessTokens();
     const detail = keepAccessToken(
       { id: "dep-empty", accessToken: "test-late-token" },
-      undefined,
+      TOKEN_OWNER,
       session,
     );
     expect(detail).toEqual({ id: "dep-empty" });
-    expect(heldAccessToken("dep-empty")).toBeNull();
+    expect(heldAccessToken("dep-empty", TOKEN_OWNER)).toBeNull();
   });
 });

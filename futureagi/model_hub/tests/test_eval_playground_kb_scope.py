@@ -460,6 +460,58 @@ def test_eval_playground_feedback_recalculate_rejects_bare_uuid_kb(
     assert not Feedback.objects.filter(source_id=str(log.log_id)).exists()
 
 
+@pytest.mark.requires_ee
+@pytest.mark.parametrize("is_futureagi_eval", [True, None])
+def test_eval_playground_feedback_recalculate_reads_other_uuid_inputs_as_text(
+    auth_client,
+    organization,
+    workspace,
+    playground_kbs,
+    is_futureagi_eval,
+):
+    # Only a deterministic evaluator reads a bare id as a knowledge base; for
+    # any other template an order or trace id is plain input.
+    usage_models = pytest.importorskip(
+        "ee.usage.models.usage",
+        reason="requires ee/",
+    )
+    log_config: dict[str, object] = {
+        "required_keys": ["input"],
+        "mappings": {"input": str(uuid.uuid4())},
+        "input_data_types": {"input": "text"},
+        "model": "",
+    }
+    if is_futureagi_eval is not None:
+        log_config["is_futureagi_eval"] = is_futureagi_eval
+    log = usage_models.APICallLog.objects.create(
+        organization=organization,
+        workspace=workspace,
+        status=usage_models.APICallStatusChoices.SUCCESS.value,
+        cost=0,
+        source=SourceChoices.EVAL_PLAYGROUND.value,
+        source_id=str(playground_kbs.llm_template.id),
+        config=json.dumps(log_config),
+    )
+
+    queued = Mock()
+    with (
+        patch.object(playground, "EmbeddingManager", return_value=Mock()),
+        patch.object(playground.run_eval_func_task, "delay", queued),
+    ):
+        response = auth_client.post(
+            "/model-hub/eval-playground/feedback/",
+            {
+                "log_id": str(log.log_id),
+                "action_type": "recalculate",
+                "value": "failed",
+            },
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    queued.assert_called_once()
+
+
 def test_test_evaluation_template_rejects_bare_uuid_foreign_kb(
     auth_client,
     playground_kbs,

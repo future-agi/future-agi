@@ -105,6 +105,7 @@ describe("GWUX-02 shared confirmation labels", () => {
         onConfirm={onConfirm}
         cancelLabel="Keep running"
         confirmLabel="Cancel job"
+        confirmColor="error"
       />,
     );
     await userEvent.click(screen.getByRole("button", { name: "Keep running" }));

@@ -22,8 +22,23 @@ RECORDED_TRACE_METADATA_KEY = "recorded_trace"
 DEFAULT_RECORDED_SPAN_NAME = "native.prompt.trial"
 
 
+class _NotJoined(TraceDetailReadUnavailable):
+    """This attempt's trace is absent from the readable store, or its root does
+    not prove it belongs to the attempt. Retrying cannot change that, so the
+    attempt is left out like an attempt without a trace (``scored`` still
+    counts it, ``attempts`` does not), as the Traces tab lists it not joined.
+    Escaping the read, it still maps to the 503 of its base class."""
+
+    def __init__(self) -> None:
+        super().__init__("run_paths_not_joined")
+
+
 def _unavailable() -> NoReturn:
     raise TraceDetailReadUnavailable("run_paths_incomplete")
+
+
+def _not_joined() -> NoReturn:
+    raise _NotJoined()
 
 
 def _is_otel_enabled() -> bool:
@@ -177,7 +192,7 @@ def _reader(project_ids, deadline):
                 deadline_ms=remaining,
             )
         except TraceDetailNotFound:
-            _unavailable()
+            _not_joined()
         if str(detail.project_id) not in project_ids:
             _unavailable()
         return detail.spans
@@ -214,17 +229,17 @@ def _trace_steps(item, spans):
         else (roots[0] if len(roots) == 1 else None)
     )
     if root is None:
-        _unavailable()
+        _not_joined()
     attrs = _attributes(root)
     if str(attrs.get("fi.experiment.run_id")) != str(item.run_id):
-        _unavailable()
+        _not_joined()
     for key, wanted in (
         ("fi.experiment.example_id", item.example_id),
         ("fi.experiment.trial", item.trial_number),
     ):
         value = attrs.get(key)
         if value is not None and value != wanted and str(value) != str(wanted):
-            _unavailable()
+            _not_joined()
     root_id = str(root["id"])
 
     def belongs(span):
@@ -518,6 +533,8 @@ def run_paths(run, *, project_ids, deadline=None):
             if read is not None:
                 try:
                     spans = read(store_trace_id(item.trace_id))
+                except _NotJoined:
+                    spans = recorded_spans
                 except TraceDetailReadUnavailable:
                     if recorded_spans is not None:
                         spans = recorded_spans
@@ -527,10 +544,17 @@ def run_paths(run, *, project_ids, deadline=None):
                 spans = recorded_spans
             else:
                 _unavailable()
+        if spans is None:
+            continue  # Not in the readable store: left out, as on the Traces tab.
         total_spans += len(spans)
         if total_spans > MAX_SPANS:
             _unavailable()
-        tree, top = _trace_steps(item, spans)
+        try:
+            tree, top = _trace_steps(item, spans)
+        except _NotJoined:
+            if spans is recorded_spans:
+                raise  # Our own recorded metadata disagrees: fail closed.
+            continue  # Another run's or an unprovable root: never shown as ours.
         attempts.append((item, *outcome, tree, top))
     # Mixed instrumentation must not silently drop the span-only attempts.
     traced = [a for a in attempts if a[4] or any(s["graph_id"] for s in a[3])]

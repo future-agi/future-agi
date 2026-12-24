@@ -38,7 +38,7 @@ export default function ScenariosLine({ datasetId }) {
         data-scenarios-line=""
         sx={{ flexShrink: 0, color: "text.secondary", minWidth: 0 }}
       >
-        <Iconify icon="solar:phone-calling-linear" width={16} />
+        <Iconify icon="solar:phone-calling-linear" width={14} />
         <Typography typography="s2" color="text.secondary" noWrap>
           {counts ? `Scenarios · ${counts.text}` : "Scenarios"}
         </Typography>

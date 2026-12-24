@@ -33,7 +33,7 @@ type geminiRequest struct {
 
 type geminiContent struct {
 	Role  string       `json:"role,omitempty"`
-	Parts []geminiPart `json:"parts"`
+	Parts []geminiPart `json:"parts,omitempty"`
 }
 
 // The Proto* fields are read from requests only; responses never set them.
@@ -111,8 +111,11 @@ type geminiCodeExecutionResult struct {
 type geminiGenerationConfig struct {
 	Temperature             *float64        `json:"temperature,omitempty"`
 	TopP                    *float64        `json:"topP,omitempty"`
+	ProtoTopP               *float64        `json:"top_p,omitempty"`
 	TopK                    *float64        `json:"topK,omitempty"`
+	ProtoTopK               *float64        `json:"top_k,omitempty"`
 	MaxOutputTokens         *int            `json:"maxOutputTokens,omitempty"`
+	ProtoMaxOutputTokens    *int            `json:"max_output_tokens,omitempty"`
 	CandidateCount          *int            `json:"candidateCount,omitempty"`
 	StopSequences           []string        `json:"stopSequences,omitempty"`
 	ProtoStopSequences      []string        `json:"stop_sequences,omitempty"`
@@ -123,6 +126,7 @@ type geminiGenerationConfig struct {
 	ResponseJSONSchema      json.RawMessage `json:"responseJsonSchema,omitempty"`
 	ProtoResponseJSONSchema json.RawMessage `json:"response_json_schema,omitempty"`
 	ResponseModalities      []string        `json:"responseModalities,omitempty"`
+	ProtoResponseModalities []string        `json:"response_modalities,omitempty"`
 }
 
 type geminiFuncDecl struct {
@@ -196,6 +200,24 @@ func (r *geminiRequest) generationConfig() (*geminiGenerationConfig, error) {
 	if cfg == nil {
 		return nil, nil
 	}
+	if cfg.ProtoTopP != nil {
+		if cfg.TopP != nil {
+			return nil, fmt.Errorf("gemini inbound: duplicate topP")
+		}
+		cfg.TopP, cfg.ProtoTopP = cfg.ProtoTopP, nil
+	}
+	if cfg.ProtoTopK != nil {
+		if cfg.TopK != nil {
+			return nil, fmt.Errorf("gemini inbound: duplicate topK")
+		}
+		cfg.TopK, cfg.ProtoTopK = cfg.ProtoTopK, nil
+	}
+	if cfg.ProtoMaxOutputTokens != nil {
+		if cfg.MaxOutputTokens != nil {
+			return nil, fmt.Errorf("gemini inbound: duplicate maxOutputTokens")
+		}
+		cfg.MaxOutputTokens, cfg.ProtoMaxOutputTokens = cfg.ProtoMaxOutputTokens, nil
+	}
 	if cfg.ProtoStopSequences != nil {
 		if cfg.StopSequences != nil {
 			return nil, fmt.Errorf("gemini inbound: duplicate stopSequences")
@@ -219,6 +241,12 @@ func (r *geminiRequest) generationConfig() (*geminiGenerationConfig, error) {
 			return nil, fmt.Errorf("gemini inbound: duplicate responseJsonSchema")
 		}
 		cfg.ResponseJSONSchema, cfg.ProtoResponseJSONSchema = cfg.ProtoResponseJSONSchema, nil
+	}
+	if cfg.ProtoResponseModalities != nil {
+		if cfg.ResponseModalities != nil {
+			return nil, fmt.Errorf("gemini inbound: duplicate responseModalities")
+		}
+		cfg.ResponseModalities, cfg.ProtoResponseModalities = cfg.ProtoResponseModalities, nil
 	}
 	return cfg, nil
 }
@@ -338,7 +366,7 @@ func foldParts(parts []geminiPart, depth int) error {
 // ── Outbound response types ─────────────────────────────────────────────────
 
 type geminiResponse struct {
-	Candidates    []geminiCandidate    `json:"candidates"`
+	Candidates    []geminiCandidate    `json:"candidates,omitempty"`
 	UsageMetadata *geminiUsageMetadata `json:"usageMetadata,omitempty"`
 	ModelVersion  string               `json:"modelVersion,omitempty"`
 }

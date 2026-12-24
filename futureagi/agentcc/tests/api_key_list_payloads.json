@@ -13,6 +13,7 @@
         "status": "active",
         "allowed_models": [],
         "allowed_providers": [],
+        "allowed_ips": [],
         "metadata": {},
         "metadata_enforcement": "off",
         "last_used_at": null,
@@ -47,6 +48,7 @@
         "allowed_providers": [
           "provider-a"
         ],
+        "allowed_ips": [],
         "metadata": {
           "team": "test"
         },

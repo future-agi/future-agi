@@ -1,0 +1,21 @@
+case_key: mcp_agent_fastapi_ws
+name: MCP Agent FastAPI WebSocket (secret_in_repo refusal canary)
+tiers:
+- quick
+- full
+source:
+  kind: github
+  repository: lastmile-ai/mcp-agent
+  commit_sha: f62d849350816588b1c6294e7914bbe4d8b84072
+  subfolder: examples/usecases/fastapi_websocket
+agent:
+  connector: auto
+  credentials:
+  - openai-agentcc
+  env_preset: agentcc-openai
+  env:
+    COMPATIBLE_BASE_URL: https://gateway.futureagi.com/v1
+authorization: futureagi
+expect:
+  outcome: refused
+  code: secret_in_repo

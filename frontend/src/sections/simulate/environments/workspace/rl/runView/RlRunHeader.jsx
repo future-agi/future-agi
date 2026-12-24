@@ -108,7 +108,7 @@ export default function RlRunHeader({ env, run = null, onBack }) {
           aria-label={COPY.back}
           sx={{ flexShrink: 0 }}
         >
-          <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+          <Iconify icon="solar:alt-arrow-left-linear" width={18} />
         </IconButton>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           {run ? (

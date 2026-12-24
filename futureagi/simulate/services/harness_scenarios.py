@@ -470,6 +470,7 @@ def as_member(row: HostedHarnessScenario, content: Any) -> HostedHarnessScenario
     shown = copy.copy(row)
     for name, value in scenario_fields(content, row.scenario_key).items():
         setattr(shown, name, value)
+    shown._suite_doc = content  # type: ignore[attr-defined]
     return shown
 
 
@@ -1626,7 +1627,9 @@ def group_counts(
                 group_key, _label = batch_groups.get(key) or (UNBATCHED_GROUP_KEY, "")
                 totals_by_key[group_key] = totals_by_key.get(group_key, 0) + 1
             for section_key, section in batch_sections:
-                section["total"] = totals_by_key.get(section_key, section["count"])
+                section["total"] = max(
+                    totals_by_key.get(section_key, 0), section["count"]
+                )
         return [section for _, section in batch_sections]
 
     sections: list[dict[str, Any]] = []

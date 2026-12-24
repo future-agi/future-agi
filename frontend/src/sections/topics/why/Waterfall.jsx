@@ -1,9 +1,10 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Box, Link, Stack, Typography } from "@mui/material";
+import { Box, Link, Stack, Tooltip, Typography } from "@mui/material";
 import { causeRowOf } from "./ChangeMarkers";
 import {
   LANE_WORD,
+  STATE,
   STATE_WORD,
   changeDayWindows,
   formatAmount,
@@ -11,6 +12,7 @@ import {
   formatPart,
   formatPartSize,
   rolloutText,
+  stripSources,
 } from "./whyApi";
 
 // The change split by cause, as vertical steps: Before, one bar per
@@ -31,6 +33,7 @@ const BAR = 60;
  * "The 31-point drop, split by cause.", with how to reach a part's row when
  * a part names a change. "" with no model.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function waterfallCaption(model) {
   if (!model) return "";
   const { total, unit, digits } = model;
@@ -54,11 +57,23 @@ function windowsOf(explanation) {
 }
 
 // The cause row a part's bar goes to: the first of its changes the page
-// shows a row for.
-function openRow(column) {
-  const row = (column.eventIds ?? []).map((id) => causeRowOf(id)).find(Boolean);
+// shows a row for. The row opens as well as scrolling into view, as a strip
+// chip's double-click opens it (`onOpenRow`, with that change's id); with
+// no way to open it, the row is only scrolled to.
+function openRow(column, onOpenRow) {
+  const ids = column.eventIds ?? [];
+  const id = ids.find((eventId) => causeRowOf(eventId));
+  if (id && onOpenRow) {
+    onOpenRow(id);
+    return;
+  }
+  const row = id ? causeRowOf(id) : null;
   row?.scrollIntoView?.({ behavior: "smooth", block: "center" });
 }
+
+// How far the change reached, for the rolled-out note's tooltip.
+const rolloutTip = (share) =>
+  `${Math.round(share * 100)}% this week. How far the change reached, not how much it explains.`;
 
 // The colour of a part that pulls the way of the whole change follows
 // whether the change is for the worse; a part pulling the other way gets
@@ -96,19 +111,38 @@ const valueText = (column, model) =>
     ? formatLevel(column.shown, model.unit, model.digits)
     : formatPart(column.shown, model.unit, model.partDecimals, true);
 
-function LeadLink({ leads, onOpen }) {
+/**
+ * The lead link's tooltip, as the design writes it: each open source's
+ * strip words ("Default model: claude-sonnet-5-5, Dec 12, not checked"),
+ * joined by " · ", and "Click to check it." for sources not yet checked.
+ * The lane's own name stands in for a source with no words.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function leadTip(leads, result) {
+  const sources = stripSources(result);
+  const words = leads.lanes.map((lane) => {
+    const word = sources.find((source) => source.lane === lane)?.word;
+    return word || LANE_WORD[lane] || lane;
+  });
+  const check = leads.state === STATE.NOT_TESTED ? ". Click to check it." : "";
+  return `${words.join(" · ")}${check}`;
+}
+
+function LeadLink({ leads, onOpen, result = null }) {
   const words = leads.lanes.map((lane) => LANE_WORD[lane] ?? lane).join(", ");
   return (
-    <Link
-      component="button"
-      type="button"
-      variant="s3"
-      underline="hover"
-      data-testid="why-waterfall-lead"
-      onClick={(event) => onOpen?.(leads.lanes[0], event.currentTarget)}
-    >
-      {`${STATE_WORD[leads.state]}: ${words}`}
-    </Link>
+    <Tooltip title={leadTip(leads, result)} describeChild arrow>
+      <Link
+        component="button"
+        type="button"
+        variant="s3"
+        underline="hover"
+        data-testid="why-waterfall-lead"
+        onClick={(event) => onOpen?.(leads.lanes[0], event.currentTarget)}
+      >
+        {`${STATE_WORD[leads.state]}: ${words}`}
+      </Link>
+    </Tooltip>
   );
 }
 
@@ -118,12 +152,15 @@ LeadLink.propTypes = {
     lanes: PropTypes.arrayOf(PropTypes.string).isRequired,
   }).isRequired,
   onOpen: PropTypes.func,
+  /** The explanation's result, for the sources' words. */
+  result: PropTypes.object,
 };
 
 export default function Waterfall({
   model,
   worse = null,
   onOpenLead,
+  onOpenRow,
   explanation = null,
 }) {
   const { columns, delta, unit } = model;
@@ -171,7 +208,7 @@ export default function Waterfall({
                 key={column.key}
                 data-kind={column.kind}
                 data-head={column.head ? "true" : undefined}
-                onClick={linked ? () => openRow(column) : undefined}
+                onClick={linked ? () => openRow(column, onOpenRow) : undefined}
                 sx={{
                   flex: 1,
                   position: "relative",
@@ -278,16 +315,23 @@ export default function Waterfall({
                 </Typography>
               )}
               {typeof column.rollout === "number" && (
-                <Typography
-                  variant="s3"
-                  data-testid="why-waterfall-rollout"
-                  sx={{ color: "text.tertiary" }}
-                >
-                  {rolloutText(column.rollout)}
-                </Typography>
+                <Tooltip title={rolloutTip(column.rollout)} describeChild>
+                  <Typography
+                    variant="s3"
+                    tabIndex={0}
+                    data-testid="why-waterfall-rollout"
+                    sx={{ color: "text.tertiary", width: "fit-content" }}
+                  >
+                    {rolloutText(column.rollout)}
+                  </Typography>
+                </Tooltip>
               )}
               {column.leads && (
-                <LeadLink leads={column.leads} onOpen={onOpenLead} />
+                <LeadLink
+                  leads={column.leads}
+                  onOpen={onOpenLead}
+                  result={explanation?.result ?? null}
+                />
               )}
             </Stack>
           ))}
@@ -310,6 +354,8 @@ Waterfall.propTypes = {
   worse: PropTypes.bool,
   /** (lane, anchorElement) when an open lead is clicked. */
   onOpenLead: PropTypes.func,
+  /** (eventId) when a part's bar is clicked: open that change's row. */
+  onOpenRow: PropTypes.func,
   /**
    * The saved explanation, for the days under Before and After. Without it
    * the two end columns carry no days.

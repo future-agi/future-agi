@@ -336,13 +336,13 @@ def test_timed_out_falcon_dataset_append_reconciles_without_duplicate_rows(
 
     entered_commit = threading.Event()
     release_commit = threading.Event()
-    orig_create = Row.objects.create
+    orig_bulk_create = Row.objects.bulk_create
 
-    def gated_create(*args, **kwargs):
+    def gated_bulk_create(*args, **kwargs):
         if not entered_commit.is_set():
             entered_commit.set()
             release_commit.wait(timeout=10)
-        return orig_create(*args, **kwargs)
+        return orig_bulk_create(*args, **kwargs)
 
     agent = AgentLoop(
         tool_context=ToolContext(
@@ -363,7 +363,7 @@ def test_timed_out_falcon_dataset_append_reconciles_without_duplicate_rows(
                 "model_hub.views.develop_dataset.log_and_deduct_cost_for_resource_request",
                 return_value=MagicMock(status="created"),
             ),
-            patch.object(Row.objects, "create", side_effect=gated_create),
+            patch.object(Row.objects, "bulk_create", side_effect=gated_bulk_create),
         ):
             try:
                 content1, is_err1, _ = await agent._dispatch_builtin_tool(
@@ -382,6 +382,9 @@ def test_timed_out_falcon_dataset_append_reconciles_without_duplicate_rows(
                 assert pending is not None
                 release_commit.set()
                 await asyncio.wait_for(asyncio.shield(pending["task"]), timeout=10.0)
+                # The write must have gone through the gate, or the timeout above
+                # only depended on how fast the machine is.
+                assert entered_commit.is_set()
 
                 # Retry the same logical append with the returned operation_id
                 retry_args = {**args, "operation_id": op_id}

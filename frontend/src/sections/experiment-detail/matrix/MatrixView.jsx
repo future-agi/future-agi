@@ -186,7 +186,7 @@ function Notice({
     >
       <Iconify
         icon={icon}
-        width={18}
+        width={16}
         sx={{ color: `${tone}.main`, flexShrink: 0 }}
       />
       <Typography typography="s2" sx={{ flex: 1 }}>
@@ -1338,7 +1338,7 @@ const MatrixView = ({
       <Stack alignItems="center" spacing={1.25} sx={{ py: 8, px: 2 }}>
         <Iconify
           icon="solar:table-linear"
-          width={28}
+          width={25}
           sx={{ color: "text.disabled" }}
         />
         {emptyLine ? (
@@ -1552,7 +1552,7 @@ const MatrixView = ({
       <Button
         size="small"
         variant="outlined"
-        startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
+        startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={14} />}
         onClick={() =>
           navigate(
             `${taskCompareHref({
@@ -1695,13 +1695,13 @@ const MatrixView = ({
             size="small"
             variant="outlined"
             data-testid="matrix-versions-chip"
-            icon={<Iconify icon="solar:git-branch-linear" width={14} />}
+            icon={<Iconify icon="solar:git-branch-linear" width={13} />}
             label={
               <span>
                 Different dataset versions{" "}
                 <Iconify
                   icon="solar:info-circle-linear"
-                  width={13}
+                  width={12}
                   sx={{ verticalAlign: "-2px" }}
                 />
               </span>
@@ -1879,7 +1879,7 @@ const MatrixView = ({
           color="inherit"
           data-testid="cost-vs-quality"
           onClick={() => setParetoOpen(true)}
-          startIcon={<Iconify icon="solar:graph-linear" width={16} />}
+          startIcon={<Iconify icon="solar:graph-linear" width={14} />}
           sx={{
             typography: "s2",
             whiteSpace: "nowrap",
@@ -1939,7 +1939,7 @@ const MatrixView = ({
         aria-label={`Why: open the worst ${whyUnit}, show the ones that got worse, or explain`}
         data-testid="matrix-why"
         onClick={(e) => leadWhy.onClick(e)}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         sx={{
           typography: "s2",
           whiteSpace: "nowrap",
@@ -2147,7 +2147,7 @@ const MatrixView = ({
                   }}
                 >
                   <ListItemIcon>
-                    <Iconify icon="solar:transfer-horizontal-linear" width={18} />
+                    <Iconify icon="solar:transfer-horizontal-linear" width={16} />
                   </ListItemIcon>
                   <ListItemText
                     primary="Side by side with baseline"
@@ -2173,7 +2173,7 @@ const MatrixView = ({
                     }}
                   >
                     <ListItemIcon>
-                      <Iconify icon="solar:history-linear" width={18} />
+                      <Iconify icon="solar:history-linear" width={16} />
                     </ListItemIcon>
                     <ListItemText
                       primary={`Side by side with ${runsById[other]?.label ?? ""}`}
@@ -2196,7 +2196,7 @@ const MatrixView = ({
                 <ListItemIcon>
                   <Iconify
                     icon="solar:cursor-linear"
-                    width={18}
+                    width={16}
                   />
                 </ListItemIcon>
                 <ListItemText
@@ -2245,7 +2245,7 @@ const MatrixView = ({
                   }}
                 >
                   <ListItemIcon>
-                    <Iconify icon="solar:transfer-horizontal-linear" width={18} />
+                    <Iconify icon="solar:transfer-horizontal-linear" width={16} />
                   </ListItemIcon>
                   <ListItemText
                     primary={`Open the worst ${whyMenu.unit}${
@@ -2273,7 +2273,7 @@ const MatrixView = ({
                   }}
                 >
                   <ListItemIcon>
-                    <Iconify icon="solar:filter-linear" width={18} />
+                    <Iconify icon="solar:filter-linear" width={16} />
                   </ListItemIcon>
                   <ListItemText
                     primary={`Show the ${fmtCount(whyMenu.worse, whyMenu.unit)} that got worse`}
@@ -2290,7 +2290,7 @@ const MatrixView = ({
                 }}
               >
                 <ListItemIcon>
-                  <Iconify icon="solar:lightbulb-linear" width={18} />
+                  <Iconify icon="solar:lightbulb-linear" width={16} />
                 </ListItemIcon>
                 <ListItemText
                   primary="Explain"
@@ -2405,7 +2405,7 @@ const MatrixView = ({
               <Button
                 size="small"
                 variant="outlined"
-                startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
+                startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={14} />}
                 sx={{ alignSelf: "flex-start" }}
                 onClick={() => {
                   const row = firstWorse(why.runId);

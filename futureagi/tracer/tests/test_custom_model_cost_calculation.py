@@ -965,3 +965,47 @@ def test_legacy_pricing_cache_entries_are_never_read(
     assert not any(model in key for key in keys), keys
     for key in old_keys:
         assert cache.get(key) == rate
+
+
+@pytest.mark.django_db
+def test_cold_custom_model_pricing_does_not_decrypt_credentials(monkeypatch):
+    cache.clear()
+    org = Organization.objects.create(name="No Decrypt Pricing Org")
+    user = User.objects.create_user(
+        email=f"no-decrypt-{uuid.uuid4().hex[:8]}@example.com",
+        password="password123",
+    )
+    workspace = Workspace.objects.create(
+        name="No Decrypt Pricing Workspace",
+        organization=org,
+        created_by=user,
+    )
+    CustomAIModel.objects.create(
+        user_model_id="no-decrypt-custom-llm",
+        provider="openai",
+        input_token_cost=4.00,
+        output_token_cost=12.00,
+        organization=org,
+        workspace=workspace,
+        user=user,
+        key_config={"key": "synthetic-cred-value"},
+    )
+    cache.clear()
+
+    def _fail_decrypt(*args, **kwargs):
+        raise AssertionError("custom model pricing must not decrypt credentials")
+
+    monkeypatch.setattr(
+        "model_hub.models.custom_models.decrypt_credential_json", _fail_decrypt
+    )
+
+    cost = calculate_cost_from_tokens(
+        prompt_tokens=1_000_000,
+        completion_tokens=500_000,
+        model="no-decrypt-custom-llm",
+        organization_id=org.id,
+        workspace=workspace,
+        project_type="observe",
+    )
+
+    assert cost == pytest.approx(10.00)

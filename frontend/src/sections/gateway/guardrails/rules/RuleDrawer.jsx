@@ -4,7 +4,10 @@ import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Link from "@mui/material/Link";
+import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
+
+import MetricStrip from "src/components/metric-strip";
 
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
@@ -23,8 +26,8 @@ import { incompleteReason } from "../catalog/form-model";
 import CheckForm from "./CheckForm";
 import { isSavedButNotApplied } from "../../providers/hooks/useGatewayConfig";
 import { saveErrorMessage } from "../../hooks/useConfigPatch";
-import { GUARDRAILS_OFF_BANNER } from "../../utils/guardrailPipeline";
 import { exampleForCheck } from "../test/examples";
+import { EMPTY } from "../../utils/formatters";
 
 // Where the gateway runs the check. It never receives a stage saved with a
 // rule: an organization's check runs where its type runs.
@@ -32,7 +35,7 @@ const STAGE_SENTENCE = {
   request: "Reads the request, before the model is called.",
   // Blocking answer checks hold the stream until their checks complete.
   response:
-    "Reads the model's answer. A block refuses it with a 403. A streamed answer is held until a blocking check passes; a blocked stream carries none of the answer and ends with the guardrail's error.",
+    "Reads the model's answer. A block refuses it with a 403; streamed answers are held until blocking checks pass.",
 };
 // While the gateway runs no check, where it would run, and no refusal.
 const STAGE_SENTENCE_WHEN_OFF = {
@@ -40,20 +43,7 @@ const STAGE_SENTENCE_WHEN_OFF = {
   response: "Reads the model's answer.",
 };
 
-function Stat({ label, value }) {
-  return (
-    <Box sx={{ minWidth: 0 }}>
-      <Typography typography="s3" color="text.secondary">
-        {label}
-      </Typography>
-      <Typography typography="m3" color="text.primary">
-        {value}
-      </Typography>
-    </Box>
-  );
-}
-
-Stat.propTypes = { label: PropTypes.string, value: PropTypes.node };
+const loadingValue = <Skeleton width={40} aria-label="Loading" />;
 
 /**
  * One check's settings, opened from its row (`row`) or from the catalog
@@ -112,7 +102,7 @@ export default function RuleDrawer({
   // drawer session that initiated it so switching rules never closes another
   // rule's drawer or drops its draft.
   const finish = (action) => {
-    if (saving.current || !canEdit) return;
+    if (saving.current || readOnly) return;
     const session = sessionRef.current;
     saving.current = true;
     setBusy(true);
@@ -147,6 +137,12 @@ export default function RuleDrawer({
   const stage = row?.stage || meta?.stage || "request";
   const kind = row?.kind || meta?.kind || "custom";
   const stats = activity || row;
+  const policyOwner = row?.policyOwner || null;
+  const isPolicyOwned = Boolean(policyOwner);
+  const readOnly = !canEdit || isPolicyOwned;
+  const policyHref = policyOwner?.id
+    ? `${paths.dashboard.gateway.guardrails.policies}?policy=${encodeURIComponent(policyOwner.id)}`
+    : paths.dashboard.gateway.guardrails.policies;
 
   // One layer at a time (D4): the drawer steps aside while the confirm shows,
   // and comes back on Cancel. The confirm is a sibling, not inside the drawer.
@@ -169,70 +165,90 @@ export default function RuleDrawer({
             </Typography>
           </Box>
 
-          {!enforced && (
-            <Alert severity="warning">{GUARDRAILS_OFF_BANNER}</Alert>
-          )}
-
           {row && !draft && (
-            <Box
-              role="group"
-              aria-label="Rule activity, last 7 days"
-              sx={{
-                display: "grid",
-                gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-                gap: 1.5,
-                p: 1.5,
-                border: "1px solid",
-                borderColor: "divider",
-                borderRadius: 1,
-              }}
-            >
-              <Stat
-                label="Matches (7d)"
-                value={
-                  stats.statsState === "error"
-                    ? "Not available"
-                    : stats.statsState === "loading"
-                      ? "Loading…"
-                      : stats.triggers
-                }
+            <Box role="group" aria-label="Rule activity, last 7 days">
+              <MetricStrip
+                size="sm"
+                items={[
+                  {
+                    key: "matches",
+                    label: "Matches (7d)",
+                    value:
+                      stats.statsState === "error"
+                        ? EMPTY
+                        : stats.statsState === "loading"
+                          ? loadingValue
+                          : stats.triggers,
+                  },
+                  {
+                    key: "blocked",
+                    label: "Blocked",
+                    value:
+                      stats.statsState === "error"
+                        ? EMPTY
+                        : stats.statsState === "loading"
+                          ? loadingValue
+                          : stats.blocked,
+                  },
+                  {
+                    key: "accuracy",
+                    label: "Feedback accuracy",
+                    value:
+                      stats.feedbackState === "error"
+                        ? EMPTY
+                        : stats.feedbackState === "loading"
+                          ? loadingValue
+                          : stats.accuracy === null
+                            ? "No reviews"
+                            : `${Math.round(stats.accuracy)}%`,
+                  },
+                ]}
               />
-              <Stat
-                label="Blocked"
-                value={
-                  stats.statsState === "error"
-                    ? "Not available"
-                    : stats.statsState === "loading"
-                      ? "Loading…"
-                      : stats.blocked
-                }
-              />
-              <Stat
-                label="Feedback accuracy"
-                value={
-                  stats.feedbackState === "error"
-                    ? "Not available"
-                    : stats.feedbackState === "loading"
-                      ? "Loading…"
-                      : stats.accuracy === null
-                        ? "No reviews"
-                        : `${Math.round(stats.accuracy)}%`
-                }
-              />
-              {(stats.statsState === "error" ||
-                stats.feedbackState === "error") &&
-                onRetryStats && (
-                  <Box sx={{ gridColumn: "1 / -1" }}>
+            </Box>
+          )}
+          {row &&
+            !draft &&
+            (stats.statsState === "error" ||
+              stats.feedbackState === "error") && (
+              <Alert
+                severity="error"
+                action={
+                  onRetryStats ? (
                     <Button
                       variant="outlined"
+                      color="inherit"
                       size="small"
                       onClick={onRetryStats}
                     >
-                      Retry activity
+                      Try again
                     </Button>
-                  </Box>
-                )}
-            </Box>
+                  ) : undefined
+                }
+              >
+                Rule activity could not be loaded.
+              </Alert>
+            )}
+
+          {isPolicyOwned && (
+            <Alert severity="info" data-testid="policy-owned-guardrail-notice">
+              {policyOwner.name
+                ? `This guardrail is managed by policy "${policyOwner.name}" and is read-only here.`
+                : "This guardrail is managed by a policy and is read-only here."}
+              {canEdit && (
+                <>{" "}
+                  <Link
+                    color="text.link"
+                    underline="hover"
+                    component={RouterLink}
+                    href={policyHref}
+                  >
+                    {policyOwner.name
+                      ? `Edit ${policyOwner.name}`
+                      : "Edit owning policy"}
+                  </Link>
+                </>
+              )}
+            </Alert>
           )}
 
           {values && (
@@ -241,7 +257,7 @@ export default function RuleDrawer({
               checkName={row?.id || meta?.name}
               values={values}
               onChange={setValues}
-              disabled={busy || !canEdit}
+              disabled={busy || readOnly}
               enforced={enforced}
               check={row?.check || null}
             />
@@ -257,6 +273,8 @@ export default function RuleDrawer({
               }}
             >
               <Link
+                color="text.link"
+                underline="hover"
                 component={RouterLink}
                 href={`${paths.dashboard.gateway.guardrails.logs}?rule=${encodeURIComponent(row.id)}`}
                 typography="s2"
@@ -264,6 +282,8 @@ export default function RuleDrawer({
                 Requests it matched
               </Link>
               <Link
+                color="text.link"
+                underline="hover"
                 component={RouterLink}
                 href={paths.dashboard.gateway.guardrails.playground}
                 typography="s2"
@@ -294,17 +314,12 @@ export default function RuleDrawer({
               flexWrap: "wrap",
             }}
           >
-            {row && onRemove && (
+            {row && onRemove && !isPolicyOwned && (
               <GatewayAdminOnly allowed={canEdit}>
                 <Button
                   variant="outlined"
-                  color="error"
+                  color="inherit"
                   disabled={busy || !canEdit || !canRemove}
-                  title={
-                    !canRemove
-                      ? "Managed by a guardrail policy — remove from the Policies tab."
-                      : undefined
-                  }
                   onClick={() => setConfirmRemove(true)}
                 >
                   Remove
@@ -312,12 +327,12 @@ export default function RuleDrawer({
               </GatewayAdminOnly>
             )}
             <Box sx={{ flex: 1 }} />
-            {row && onRemove && !canRemove && (
+            {row && onRemove && !canRemove && !isPolicyOwned && (
               <Typography typography="s3" color="text.secondary">
                 Managed by a policy — remove from the Policies tab.
               </Typography>
             )}
-            {missing && (
+            {missing && !isPolicyOwned && (
               <Typography typography="s2" color="text.secondary" role="status">
                 {missing}
               </Typography>
@@ -325,19 +340,21 @@ export default function RuleDrawer({
             {
               <>
                 <Button onClick={handleClose} disabled={busy}>
-                  Cancel
+                  {isPolicyOwned ? "Close" : "Cancel"}
                 </Button>
-                <GatewayAdminOnly allowed={canEdit}>
-                  <Button
-                    variant="contained"
-                    color="primary"
-                    disabled={busy || !complete || !canEdit}
-                    onClick={() => finish(() => onSave(values))}
-                  >
-                    {draft ? "Apply" : isNew ? "Add check" : "Save"}
-                  </Button>
-                </GatewayAdminOnly>
-                {allowTry && !draft && hasSample && (
+                {!isPolicyOwned && (
+                  <GatewayAdminOnly allowed={canEdit}>
+                    <Button
+                      variant="contained"
+                      color="primary"
+                      disabled={busy || !complete || !canEdit}
+                      onClick={() => finish(() => onSave(values))}
+                    >
+                      {draft ? "Apply" : isNew ? "Add check" : "Save"}
+                    </Button>
+                  </GatewayAdminOnly>
+                )}
+                {!isPolicyOwned && allowTry && !draft && hasSample && (
                   <GatewayAdminOnly allowed={canEdit}>
                     <Button
                       variant="outlined"
@@ -360,6 +377,7 @@ export default function RuleDrawer({
         title="Remove rule?"
         message="Requests stop being checked by this rule once the gateway reloads."
         confirmLabel="Remove rule"
+        confirmColor="error"
         showClose
         isLoading={busy}
         onClose={() => setConfirmRemove(false)}

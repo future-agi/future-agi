@@ -116,6 +116,19 @@ it("requires a reviewable fingerprint and principal before enabling approval", (
   for (const button of screen.getAllByRole("button", { name: "Approve" }))
     expect(button).toBeDisabled();
 });
+it("tells only a person who can decide that a request's identity is incomplete", () => {
+  // The server leaves out the fingerprint of another person's request.
+  delete state.rows[0].args_hash;
+  const incomplete = "Request identity is incomplete. Refresh before deciding.";
+  const { unmount } = render(<ApprovalsTab gatewayId="gw" />);
+  expect(screen.getAllByText(incomplete)).toHaveLength(1);
+  unmount();
+
+  state.canEdit = false;
+  render(<ApprovalsTab gatewayId="gw" />);
+  expect(screen.getAllByRole("article")).toHaveLength(2);
+  expect(screen.queryByText(incomplete)).toBeNull();
+});
 it("does not approve a binding that changed while confirmation was open", async () => {
   let refresh;
   const Refreshable = () => {

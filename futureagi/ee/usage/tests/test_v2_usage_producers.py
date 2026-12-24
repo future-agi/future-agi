@@ -220,8 +220,9 @@ def test_usage_ingest_counts_one_request_once_per_period(organization):
 
     assert first.status == "accepted"
     assert duplicate.status == "duplicate"
-    logs = list(UsageEventLog.objects.filter(event_id=event["event_id"]))
-    records = list(UsageEventRecord.objects.filter(event_uuid=event["event_id"]))
+    stored_id = usage_ingest.storage_event_id_for_event(event)
+    logs = list(UsageEventLog.objects.filter(event_id=stored_id))
+    records = list(UsageEventRecord.objects.filter(event_uuid=stored_id))
     assert len(logs) == 1
     assert len(records) == 1
     assert logs[0].period == "2026-11"
@@ -812,8 +813,18 @@ def test_build_v1_ledger_event_ingests_and_deduplicates_once(organization, tmp_p
 
     assert [r.status for r in first_batch] == ["accepted", "accepted"]
     assert [r.status for r in replay_batch] == ["duplicate", "duplicate"]
-    assert UsageEventLog.objects.filter(event_id=kept_ev["event_id"]).count() == 1
-    assert UsageEventRecord.objects.filter(event_uuid=gpu_ev["event_id"]).count() == 1
+    assert (
+        UsageEventLog.objects.filter(
+            event_id=usage_ingest.storage_event_id_for_event(kept_ev)
+        ).count()
+        == 1
+    )
+    assert (
+        UsageEventRecord.objects.filter(
+            event_uuid=usage_ingest.storage_event_id_for_event(gpu_ev)
+        ).count()
+        == 1
+    )
 
 
 @pytest.mark.skipif(

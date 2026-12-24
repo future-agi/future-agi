@@ -51,7 +51,7 @@ export const WizardStepIconRoot = styled("div")(({ theme, ownerState }) => ({
   "& .WizardStepIcon-completedIcon": {
     color: theme.palette.success.main,
     zIndex: 1,
-    fontSize: 16,
+    fontSize: 14,
   },
   "& .WizardStepIcon-circle": {
     width: 8,
@@ -71,8 +71,8 @@ export function WizardStepIcon(props) {
         <Iconify
           icon="solar:check-linear"
           className="WizardStepIcon-completedIcon"
-          width={24}
-          height={24}
+          width={22}
+          height={22}
         />
       ) : (
         <div

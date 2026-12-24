@@ -1091,7 +1091,8 @@ class TestRecordingSpeakerTracks:
         call = MagicMock()
         call.provider_call_data = {PROVIDER_KEY: {"egress_id": "EG_1"}}
         call.asave = AsyncMock()
-        egress_info = MagicMock()
+        call.service_provider_call_id = "call_call-1"
+        egress_info = MagicMock(egress_id="EG_1", room_name="call_call-1")
         egress_info.status = EgressStatus.EGRESS_COMPLETE
         egress_info.file_results = [MagicMock(filename="raw/room.mp3")]
         cuts = {}
@@ -1100,10 +1101,10 @@ class TestRecordingSpeakerTracks:
             cuts[s3_key.rsplit("_", 2)[-2]] = ffargs
             return f"https://media/{s3_key}"
 
-        async def fake_merge(call_id, provider_key, updates, **_kwargs):
-            bucket = call.provider_call_data.setdefault(provider_key, {})
-            bucket.update(updates)
-            return True
+        async def update_fields(**changes):
+            for field, value in changes.items():
+                setattr(call, field, value)
+            return 1
 
         with (
             patch(
@@ -1111,9 +1112,8 @@ class TestRecordingSpeakerTracks:
                 return_value=MagicMock(aget=AsyncMock(return_value=call)),
             ),
             patch(
-                "simulate.repositories.call_execution.CallExecutionRepository.merge_provider_call_data",
-                new=AsyncMock(side_effect=fake_merge),
-            ) as mock_merge,
+                "simulate.models.test_execution.CallExecution.objects.filter"
+            ) as filtered,
             patch.object(livekit_service, "_create_api", return_value=AsyncMock()),
             patch(
                 "ee.voice.services.livekit.recording.poll_egress_completion",
@@ -1125,10 +1125,10 @@ class TestRecordingSpeakerTracks:
             ),
             patch("ee.voice.services.livekit.recording.delete_egress_recording"),
         ):
+            filtered.return_value.aupdate = AsyncMock(side_effect=update_fields)
             result = asyncio.run(
                 livekit_service.extract_and_persist_recordings("call-1")
             )
-            mock_merge.assert_awaited_once()
 
         assert cuts["customer"] == ["-filter_complex", "pan=mono|c0=c0"]
         assert cuts["assistant"] == ["-filter_complex", "pan=mono|c0=c1"]
@@ -1182,7 +1182,7 @@ class TestTranscriptNormalization:
 
         with (
             patch("simulate.models.test_execution.CallExecution.objects") as mock_qs,
-            patch("asgiref.sync.sync_to_async") as mock_s2a,
+            patch("ee.voice.services.livekit.service.sync_to_async") as mock_s2a,
         ):
             mock_qs.aget = AsyncMock(return_value=ce)
             mock_s2a.return_value = AsyncMock(return_value=transcripts)
@@ -1214,7 +1214,7 @@ class TestTranscriptNormalization:
 
         with (
             patch("simulate.models.test_execution.CallExecution.objects") as mock_qs,
-            patch("asgiref.sync.sync_to_async") as mock_s2a,
+            patch("ee.voice.services.livekit.service.sync_to_async") as mock_s2a,
         ):
             mock_qs.aget = AsyncMock(return_value=ce)
             mock_s2a.return_value = AsyncMock(return_value=transcripts)
@@ -1242,7 +1242,7 @@ class TestTranscriptNormalization:
 
         with (
             patch("simulate.models.test_execution.CallExecution.objects") as mock_qs,
-            patch("asgiref.sync.sync_to_async") as mock_s2a,
+            patch("ee.voice.services.livekit.service.sync_to_async") as mock_s2a,
         ):
             mock_qs.aget = AsyncMock(return_value=ce)
             mock_s2a.return_value = AsyncMock(return_value=transcripts)
@@ -1271,7 +1271,7 @@ class TestTranscriptNormalization:
 
         with (
             patch("simulate.models.test_execution.CallExecution.objects") as mock_qs,
-            patch("asgiref.sync.sync_to_async") as mock_s2a,
+            patch("ee.voice.services.livekit.service.sync_to_async") as mock_s2a,
         ):
             mock_qs.aget = AsyncMock(return_value=ce)
             mock_s2a.return_value = AsyncMock(return_value=transcripts)
@@ -1311,7 +1311,7 @@ class TestTranscriptNormalization:
 
         with (
             patch("simulate.models.test_execution.CallExecution.objects") as mock_qs,
-            patch("asgiref.sync.sync_to_async") as mock_s2a,
+            patch("ee.voice.services.livekit.service.sync_to_async") as mock_s2a,
         ):
             mock_qs.aget = AsyncMock(return_value=ce)
             mock_s2a.return_value = AsyncMock(return_value=transcripts)
@@ -1347,7 +1347,7 @@ class TestTranscriptNormalization:
 
         with (
             patch("simulate.models.test_execution.CallExecution.objects") as mock_qs,
-            patch("asgiref.sync.sync_to_async") as mock_s2a,
+            patch("ee.voice.services.livekit.service.sync_to_async") as mock_s2a,
         ):
             mock_qs.aget = AsyncMock(return_value=ce)
             mock_s2a.return_value = AsyncMock(return_value=transcripts)

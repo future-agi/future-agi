@@ -66,7 +66,7 @@ const UploadProgressNotification = ({ status, showReason, onClose }) => {
                 aria-label="Close"
                 onClick={onBannerDismiss}
               >
-                <Iconify icon="solar:close-linear" width={16} />
+                <Iconify icon="solar:close-linear" width={14} />
               </IconButton>
             </Stack>
           }

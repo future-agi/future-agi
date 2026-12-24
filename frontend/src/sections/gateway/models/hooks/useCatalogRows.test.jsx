@@ -1,7 +1,11 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  focusManager,
+} from "@tanstack/react-query";
 
 import { endpoints } from "src/utils/axios";
 import {
@@ -31,12 +35,10 @@ vi.mock("src/contexts/OrganizationContext", () => ({
 }));
 
 const gw = endpoints.gateway;
-const open = (overrides = {}) => {
+const open = (overrides = {}, queries = { retry: false }) => {
   const responses = demoResponses(endpoints, overrides);
   api.get.mockImplementation(answerFrom(responses));
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  const client = new QueryClient({ defaultOptions: { queries } });
   const hook = renderHook(() => useCatalogRows(), {
     wrapper: ({ children }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -57,6 +59,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  focusManager.setFocused(undefined);
   expect(await contractFailures(api)).toEqual([]);
   expect(api.post).not.toHaveBeenCalled();
 });
@@ -140,6 +143,21 @@ describe("catalog facts and independent provider access", () => {
     expect(next.result.current.providers.data).toBeUndefined();
     await waitFor(() => expect(next.result.current.status.error).toBeTruthy());
     expect(next.result.current.rows).toBeUndefined();
+  });
+
+  it("reports a failed status read in a background tab instead of loading until the tab is back", async () => {
+    focusManager.setFocused(false);
+    const { result } = open(
+      { [gw.managedModels]: new Error("Gateway unavailable") },
+      { retry: 1, retryDelay: 0 },
+    );
+    await waitFor(() =>
+      expect(result.current.status.error?.message).toBe("Gateway unavailable"),
+    );
+    expect(result.current.status.isLoading).toBe(false);
+    expect(
+      api.get.mock.calls.filter(([url]) => url === gw.managedModels),
+    ).toHaveLength(1);
   });
 
   it("retains validated facts after a malformed refresh, never treating it as an empty catalog", async () => {

@@ -13,7 +13,7 @@ const TrialCellRenderer = ({ value }) => {
         alignItems: "center",
         gap: 1,
         height: "100%",
-        lineHeight: "22px",
+        lineHeight: "20px",
       }}
     >
       <Typography typography="s1">{value?.title ?? "-"}</Typography>
@@ -37,7 +37,7 @@ const TrialCellRenderer = ({ value }) => {
         >
           <SvgColor
             src="/icons/datasets/choose_winner.svg"
-            sx={{ width: "18px", height: "18px" }}
+            sx={{ width: "16px", height: "16px" }}
             color="status.warning.fg"
           />
         </Box>

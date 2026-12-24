@@ -5,6 +5,7 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
+import { toggleButton } from "src/theme/overrides/components/toggle-button";
 
 import { analyticsReadLabel } from "./queryState";
 import AnalyticsReadLabel from "./AnalyticsReadLabel";
@@ -43,10 +44,15 @@ describe("analytics read label (A13)", () => {
   });
 });
 
-describe("analytics segmented controls (32px / r6)", () => {
-  it("range segments and group toggles are 32px with a 6px radius", () => {
-    wrap(
-      <>
+describe("analytics segmented controls (design system)", () => {
+  // The toggles take the theme's segmented control as is: 22px options on
+  // a muted track, the chosen one a surface pill with a hairline ring.
+  const base = createTheme({ palette: palette("light"), typography });
+  const dsTheme = createTheme(base, { components: toggleButton(base) });
+
+  it("range segments and group toggles keep the theme's 22px options", () => {
+    render(
+      <ThemeProvider theme={dsTheme}>
         <RangeToggle
           value="24h"
           options={[
@@ -63,19 +69,11 @@ describe("analytics segmented controls (32px / r6)", () => {
           ]}
           onChange={() => {}}
         />
-      </>,
+      </ThemeProvider>,
     );
-    for (const button of [
-      screen.getByRole("button", { name: "24h" }),
-      screen.getByRole("button", { name: "A" }),
-    ]) {
-      const style = getComputedStyle(button);
-      expect(style.height).toBe("32px");
-      expect(style.borderTopLeftRadius).toBe("6px");
+    for (const name of ["24h", "7d", "A", "B"]) {
+      const style = getComputedStyle(screen.getByRole("button", { name }));
+      expect(style.height).toBe("22px");
     }
-    expect(
-      getComputedStyle(screen.getByRole("button", { name: "7d" }))
-        .borderTopRightRadius,
-    ).toBe("6px");
   });
 });

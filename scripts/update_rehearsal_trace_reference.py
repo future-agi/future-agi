@@ -32,7 +32,9 @@ from pathlib import Path
 # By path, not as scripts.update_rehearsal_inventory: Backend CI runs this file
 # with runpy from futureagi/, where `scripts` is futureagi/scripts.
 _INVENTORY = runpy.run_path(str(Path(__file__).resolve().with_name('update_rehearsal_inventory.py')))
-shape_check, check_shapes = _INVENTORY['shape_check'], _INVENTORY['check_shapes']
+shape_check, check_shapes, check_written = (
+    _INVENTORY['shape_check'], _INVENTORY['check_shapes'], _INVENTORY['check_written'])
+insert_check = _INVENTORY['insert_check']
 
 
 TRACE_REFERENCE_MODELS = {
@@ -77,6 +79,32 @@ TRACE_REFERENCE_INVENTORY = check_shapes({
             'resource_attributes', 'semconv_source',
         ),
     },
+})
+
+# The fields every row the seed inserts carries (measured from the seed's own
+# inserts); every other field of the model must be nullable or defaulted.
+TRACE_REFERENCE_WRITTEN = check_written(TRACE_REFERENCE_INVENTORY, {
+    'Project': (
+        'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'organization', 'workspace',
+        'model_type', 'name', 'trace_type', 'metadata', 'config', 'session_config', 'user',
+        'source', 'tags', 'simulation_agent',
+    ),
+    'TraceSession': (
+        'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'project', 'bookmarked',
+        'name',
+    ),
+    'Trace': (
+        'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'project', 'project_version',
+        'name', 'metadata', 'input', 'output', 'error', 'session', 'external_id', 'tags',
+        'error_analysis_status',
+    ),
+    'ObservationSpan': (
+        'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'project', 'project_version',
+        'trace', 'parent_span_id', 'name', 'observation_type', 'operation_name', 'start_time',
+        'end_time', 'input', 'output', 'latency_ms', 'org_id', 'org_user_id', 'response_time',
+        'status', 'status_message', 'tags', 'metadata', 'span_events', 'span_attributes',
+        'resource_attributes', 'semconv_source',
+    ),
 })
 
 
@@ -155,7 +183,7 @@ def payloads(context,start,stop):
     return list(sessions.values()),traces,spans
 """
 
-COMMON = """
+COMMON = insert_check('trace', TRACE_REFERENCE_WRITTEN) + """
 from django.apps import apps
 from django.db import connection, transaction, models
 from django.db.models import Q, Exists, OuterRef
@@ -179,7 +207,7 @@ def subsets():
 def seeded_counts():
     return {query.model._meta.db_table:query.count() for query in subsets()}
 def expected_objects(model,rows):
-    return [model(**row) for row in rows]
+    return [build(model,**row) for row in rows]
 def matching(model,objects):
     # Compare every concrete field, including defaults/FKs/soft-delete state,
     # not only a chunk sentinel or a namespace count. Never hide conflicts.
@@ -192,7 +220,8 @@ def check_context(context):
     matching(Project,expected_objects(Project,project_payloads(context)))
 """
 
-SCHEMA_CHECK = shape_check('trace') + '\nINVENTORY = ' + repr(TRACE_REFERENCE_INVENTORY) + '\n' + """
+SCHEMA_CHECK = shape_check('trace') + '\nINVENTORY = ' + repr(TRACE_REFERENCE_INVENTORY) + (
+    '\nWRITTEN = ' + repr(TRACE_REFERENCE_WRITTEN) + '\n') + """
 # Each model must equal one reviewed shape exactly (TRACE_REFERENCE_INVENTORY).
 # Do not silently drop unknown required fields, accept missing tables, or weaken FKs.
 assert connection.vendor=='postgresql', 'trace_reference: PostgreSQL required'
@@ -201,7 +230,7 @@ project_unique=models.UniqueConstraint(fields=['name','trace_type','organization
     condition=Q(deleted=False),name='unique_project_per_org_type')
 for model in (Project,Session,Trace,Span):
     assert model._meta.managed and model._meta.db_table==expected_tables[model], 'trace_reference: table/managed drift'
-    inventory_shape(model,INVENTORY[model.__name__])
+    inventory_shape(model,INVENTORY[model.__name__],WRITTEN[model.__name__])
     assert model._meta.pk.get_internal_type()==('CharField' if model==Span else 'UUIDField'), 'trace_reference: pk type drift'
     if model==Span: assert model._meta.pk.max_length==255, 'trace_reference: span id drift'
     assert not model._meta.unique_together, 'trace_reference: uniqueness drift'

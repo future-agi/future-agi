@@ -60,7 +60,7 @@ describe("bindings editor keeps raw ids off the screen (R5, A6)", () => {
     const warnings = screen.getByTestId("admission-warnings");
     expect(warnings.textContent).not.toMatch(/uuid/);
     expect(warnings.textContent).toMatch(
-      /2 bound keys are not active keys of this organization/,
+      /2 bound keys aren't active keys of this organization/,
     );
     expect(
       within(warnings).getAllByRole("button", { name: /copy reference/i }),

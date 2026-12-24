@@ -6,12 +6,17 @@ import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import LiveMap from "../LiveMap";
 
-const reads = vi.hoisted(() => ({ meta: null, refetch: vi.fn() }));
+const reads = vi.hoisted(() => ({
+  meta: null,
+  refetch: vi.fn(),
+  loading: false,
+  failed: false,
+}));
 vi.mock("../liveApi", () => ({
   useLiveRead: () => ({
     data: { meta: reads.meta, points: [], clusters: [] },
-    isLoading: false,
-    isError: false,
+    isLoading: reads.loading,
+    isError: reads.failed,
     refetch: reads.refetch,
   }),
 }));
@@ -43,7 +48,36 @@ const setup = (onBack) =>
 
 beforeEach(() => {
   reads.meta = null;
+  reads.loading = false;
+  reads.failed = false;
   reads.refetch.mockReset();
+});
+
+describe("the map's loading, sorting and error states", () => {
+  it("says the map appears when its data loads", () => {
+    reads.loading = true;
+    setup(vi.fn());
+    expect(
+      screen.getByText("Map appears when the map data loads"),
+    ).toBeVisible();
+  });
+
+  it("says how far the grouping has got with sorting", () => {
+    reads.meta = { state: "sorting", sorting_pct: 0.41 };
+    setup(vi.fn());
+    expect(
+      screen.getByText("Map appears when this grouping finishes sorting · 41%"),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeVisible();
+  });
+
+  it("says the map could not be drawn, with Refresh", () => {
+    reads.failed = true;
+    setup(vi.fn());
+    expect(screen.getByText("The map could not be drawn.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(reads.refetch).toHaveBeenCalled();
+  });
 });
 
 describe("Map with nothing to draw", () => {

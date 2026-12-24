@@ -42,7 +42,7 @@ func newDeepgramAudioTestServer(t *testing.T, upstream http.HandlerFunc) *Server
 		BaseURL:      "http://deepgram.test",
 		APIKey:       "platform-deepgram-key",
 		APIFormat:    "deepgram",
-		Models:       []string{"nova-3", "aura-2"},
+		Models:       []string{"nova-3", "aura", "aura-2"},
 		AutoDiscover: &autoDiscoverOff,
 		DialContext:  fakeDeepgram.DialContext,
 	}
@@ -294,5 +294,38 @@ func TestDeepgramAudioTranslationReturnsNotImplemented(t *testing.T) {
 	}
 	if errResp.Error.Code != "not_supported" {
 		t.Errorf("error.code = %q, want %q", errResp.Error.Code, "not_supported")
+	}
+}
+
+func TestDeepgramAudioSpeechEmitsCharacterCostHeader(t *testing.T) {
+	srv := newDeepgramAudioTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("fake-mp3"))
+	})
+
+	input100 := strings.Repeat("a", 100)
+	for _, tc := range []struct {
+		model    string
+		voice    string
+		wantCost string
+	}{
+		{"deepgram/aura", "asteria-en", "0.001500"},
+		{"deepgram/aura-2", "thalia-en", "0.003000"},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			body := `{"model":"` + tc.model + `","voice":"` + tc.voice + `","input":"` + input100 + `"}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/audio/speech", strings.NewReader(body))
+			req.Header.Set("Authorization", "Bearer sk-deepgram-audio")
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+			}
+			if got := rec.Header().Get("x-agentcc-cost"); got != tc.wantCost {
+				t.Fatalf("x-agentcc-cost = %q, want %q", got, tc.wantCost)
+			}
+		})
 	}
 }

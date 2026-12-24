@@ -112,7 +112,7 @@ const TalkRatioBar = ({
               />
               <Typography
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.secondary",
                   textTransform: "capitalize",
                 }}
@@ -315,7 +315,7 @@ const TurnRow = React.forwardRef(
             <Typography
               sx={{
                 fontFamily: "monospace",
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.secondary",
                 px: 0.5,
                 borderRadius: "4px",
@@ -336,7 +336,7 @@ const TurnRow = React.forwardRef(
               <Typography
                 sx={{
                   fontFamily: "monospace",
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.disabled",
                 }}
               >
@@ -358,13 +358,13 @@ const TurnRow = React.forwardRef(
                   bgcolor: "status.danger.bg",
                   color: "status.danger.fg",
                   borderRadius: "4px",
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 600,
                   letterSpacing: "0.02em",
                   textTransform: "none",
                 }}
               >
-                <Iconify icon="solar:danger-circle-linear" width={12} />
+                <Iconify icon="solar:danger-circle-linear" width={11} />
                 interrupt
               </Box>
             </Tooltip>
@@ -414,7 +414,7 @@ const TurnRow = React.forwardRef(
                   onCopy?.(turn);
                 }}
               >
-                <Iconify icon="solar:copy-linear" width={12} />
+                <Iconify icon="solar:copy-linear" width={11} />
               </IconButton>
             </Tooltip>
             {onAnnotate && (
@@ -426,7 +426,7 @@ const TurnRow = React.forwardRef(
                     onAnnotate?.(turn);
                   }}
                 >
-                  <Iconify icon="solar:chat-round-line-linear" width={12} />
+                  <Iconify icon="solar:chat-round-line-linear" width={11} />
                 </IconButton>
               </Tooltip>
             )}
@@ -437,7 +437,7 @@ const TurnRow = React.forwardRef(
         <Box
           sx={{
             mt: 0.25,
-            fontSize: 12,
+            fontSize: 11,
             lineHeight: 1.45,
             color: "text.primary",
             "& p": { m: 0 },
@@ -458,7 +458,7 @@ const TurnRow = React.forwardRef(
             />
           ) : query ? (
             <Typography
-              sx={{ fontSize: 12, lineHeight: 1.45, whiteSpace: "pre-wrap" }}
+              sx={{ fontSize: 11, lineHeight: 1.45, whiteSpace: "pre-wrap" }}
             >
               {highlightMatches(turn.content, query)}
             </Typography>
@@ -480,7 +480,7 @@ const TurnRow = React.forwardRef(
               "&:hover": { textDecoration: "underline" },
             }}
           >
-            <Iconify icon="solar:danger-triangle-linear" width={12} />
+            <Iconify icon="solar:danger-triangle-linear" width={11} />
             Error in log
           </ButtonBase>
         )}
@@ -542,11 +542,11 @@ const SilenceGap = ({ seconds }) => (
   >
     <Iconify
       icon="solar:hourglass-linear"
-      width={12}
+      width={11}
       sx={{ color: "text.disabled" }}
     />
     <Typography
-      sx={{ fontSize: 12, color: "text.disabled", fontFamily: "monospace" }}
+      sx={{ fontSize: 11, color: "text.disabled", fontFamily: "monospace" }}
     >
       {seconds.toFixed(1)}s silence
     </Typography>
@@ -940,7 +940,7 @@ const TranscriptView = ({
         >
           <Iconify
             icon="solar:magnifier-linear"
-            width={14}
+            width={13}
             color="text.disabled"
           />
           <Box
@@ -954,7 +954,7 @@ const TranscriptView = ({
               border: "none",
               outline: "none",
               bgcolor: "transparent",
-              fontSize: 12,
+              fontSize: 11,
               color: "text.primary",
               fontFamily: "inherit",
               py: 0.25,
@@ -964,7 +964,7 @@ const TranscriptView = ({
           {query && (
             <Iconify
               icon="solar:close-linear"
-              width={12}
+              width={11}
               onClick={() => setQuery("")}
               sx={{
                 cursor: "pointer",
@@ -993,7 +993,7 @@ const TranscriptView = ({
               sx={{
                 px: 1,
                 py: 0.4,
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: activeFilter === f.id ? 600 : 400,
                 color:
                   activeFilter === f.id ? "text.primary" : "text.secondary",
@@ -1015,7 +1015,7 @@ const TranscriptView = ({
         <Tooltip title="Press J/K to navigate turns" arrow placement="top">
           <Iconify
             icon="solar:keyboard-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.disabled" }}
           />
         </Tooltip>
@@ -1047,7 +1047,7 @@ const TranscriptView = ({
               minHeight: 120,
             }}
           >
-            <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+            <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
               No matching turns
             </Typography>
           </Box>
@@ -1189,7 +1189,7 @@ const TranscriptView = ({
                 bgcolor: "primary.main",
                 color: "primary.contrastText",
                 borderRadius: "999px",
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
                 boxShadow: (theme) => theme.customShadows?.dropdown,
                 "&:hover": {
@@ -1197,7 +1197,7 @@ const TranscriptView = ({
                 },
               }}
             >
-              <Iconify icon="solar:target-linear" width={14} />
+              <Iconify icon="solar:target-linear" width={13} />
               Follow playback
             </ButtonBase>
           </Box>

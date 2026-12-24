@@ -169,4 +169,22 @@ describe("ToolDrawer", () => {
       screen.getByRole("button", { name: "Remove from the world" }),
     ).toBeDisabled();
   });
+
+  it("puts Edit beside Remove, named by the tool", () => {
+    const onEdit = vi.fn();
+    renderDrawer({ onRemove: vi.fn(), onEdit });
+    fireEvent.click(screen.getByRole("button", { name: "Edit issue_refund" }));
+    expect(onEdit).toHaveBeenCalledWith(refund);
+  });
+
+  it("disables Edit while it is blocked", () => {
+    renderDrawer({
+      onRemove: vi.fn(),
+      onEdit: vi.fn(),
+      blockedReason: "The builder is busy.",
+    });
+    expect(
+      screen.getByRole("button", { name: "Edit issue_refund" }),
+    ).toBeDisabled();
+  });
 });

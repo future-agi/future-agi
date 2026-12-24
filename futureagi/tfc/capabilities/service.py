@@ -154,6 +154,22 @@ def check(
     if feature.readiness_part is not None:
         return check_readiness_part(feature)
 
+    # 1.7 Rollout-flag gated features evaluate settings + org allowlist directly.
+    if feature.flag_setting is not None:
+        from django.conf import settings as django_settings
+
+        allowed = bool(getattr(django_settings, feature.flag_setting, False))
+        if not allowed and org_id is not None and feature.org_ids_setting is not None:
+            allowed_orgs: frozenset[str] = getattr(
+                django_settings, feature.org_ids_setting, frozenset()
+            )
+            allowed = str(org_id) in allowed_orgs
+        return CapabilityDecision(
+            allowed=allowed,
+            feature_id=feature_id,
+            requires_network=False,
+        )
+
     # 2. OSS baseline → allow (quota enforcement is separate)
     if feature.oss_baseline:
         return CapabilityDecision(allowed=True, feature_id=feature_id)

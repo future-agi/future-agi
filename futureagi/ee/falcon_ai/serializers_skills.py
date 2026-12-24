@@ -3,6 +3,8 @@ from rest_framework import serializers
 from ee.falcon_ai.models import Skill
 from tracer.serializers.filters import StrictInputSerializer
 
+MAX_SKILL_TOOL_NAMES = 40
+
 
 class SkillListSerializer(serializers.ModelSerializer):
     created_by_display = serializers.SerializerMethodField()
@@ -66,7 +68,11 @@ class SkillCreateSerializer(StrictInputSerializer):
     description = serializers.CharField(allow_blank=True, default="")
     icon = serializers.CharField(max_length=50, default="mdi:star")
     instructions = serializers.CharField()
-    tool_names = serializers.ListField(child=serializers.CharField(), default=list)
+    tool_names = serializers.ListField(
+        child=serializers.CharField(),
+        max_length=MAX_SKILL_TOOL_NAMES,
+        default=list,
+    )
     example_trajectories = serializers.ListField(
         child=serializers.DictField(), default=list, required=False
     )

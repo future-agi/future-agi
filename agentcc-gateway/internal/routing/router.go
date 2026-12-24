@@ -162,6 +162,9 @@ func (r *Router) Snapshot(model string) TargetSnapshot {
 // Len is the number of routing targets in s.
 func (s TargetSnapshot) Len() int { return len(s.targets) }
 
+// Targets are the routing targets in s, in target order.
+func (s TargetSnapshot) Targets() []RoutingTarget { return s.targets }
+
 // Pickable is PickableTargets judged from s instead of a fresh read.
 func (s TargetSnapshot) Pickable(requireExactModel bool, independent func(string) bool) []string {
 	exact := exactModelRequired(s.targets, s.model, requireExactModel)

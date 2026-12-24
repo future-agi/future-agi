@@ -14,6 +14,7 @@ on:
       - ".github/scripts/test_image_handoff.py"
       - ".github/workflows/e2e-ci.yml"
       - ".github/workflows/e2e-cache.yml"
+      - ".github/workflows/*.yml"
       - ".github/workflows/e2e-harness-selftest.yml"
       # Inputs read outside e2e/ by the coverage, host-update and CI-guidance self-tests.
       - ".github/PULL_REQUEST_TEMPLATE.md"
@@ -80,6 +81,7 @@ on:
       - ".github/scripts/test_image_handoff.py"
       - ".github/workflows/e2e-ci.yml"
       - ".github/workflows/e2e-cache.yml"
+      - ".github/workflows/*.yml"
       - ".github/workflows/e2e-harness-selftest.yml"
       - ".github/PULL_REQUEST_TEMPLATE.md"
       - "api_contracts/host-update/**"

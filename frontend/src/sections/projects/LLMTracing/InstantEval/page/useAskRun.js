@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { useInstantEvals } from "../useInstantEval";
+import { activeTime } from "./askFormat";
 
 // One Instant eval run as the Ask page reads it, at any size. The server
 // aggregates: one summary (progress, answer counts, the timeline and every
@@ -79,12 +80,33 @@ export const askRunKeys = {
   summary: (projectId, taskId, tz) => ["ask-summary", projectId, taskId, tz],
   records: (projectId, taskId, tz) => ["ask-records", projectId, taskId, tz],
   rows: (projectId, taskId) => ["ask-rows", projectId, taskId],
+  // Its answers split as its origin asks (useAskOrigin's useAskSplit).
+  split: (projectId, taskId, tz, split) => [
+    "ask-split",
+    projectId,
+    taskId,
+    tz,
+    split,
+  ],
 };
 
 /**
  * What the cache holds of one run (its summary, squares and rows), whichever
  * case its ids were written in: a filter for the query client.
  */
+// Runs being deleted from this page, by id (lower case). A run is marked
+// before its delete is sent: its summary is never read again (the server
+// would answer 404), whatever render or poll comes first. A delete that
+// fails is unmarked.
+const deletedRuns = new Set();
+const runMark = (taskId) => String(taskId ?? "").toLowerCase();
+
+/** Mark a run deleted (or, `deleted` false, no longer) for its reads. */
+export function markRunDeleted(taskId, deleted = true) {
+  if (deleted) deletedRuns.add(runMark(taskId));
+  else deletedRuns.delete(runMark(taskId));
+}
+
 export function runQueryFilter(projectId, taskId) {
   const kinds = new Set(Object.values(askRunKeys).map((key) => key()[0]));
   const same = (value, id) =>
@@ -213,6 +235,33 @@ export function summaryWindow(summary) {
 // Runs that ended and can be asked again.
 export const RERUNNABLE_STATES = new Set(["done", "cancelled", "failed"]);
 
+/**
+ * A live run whose every row has its answer (or couldn't be answered): its
+ * answers are final, though the server still closes the run after the last
+ * one lands (seconds, or a minute on a busy server). The page shows it
+ * finished at once, as the design does, and reads on until the server says
+ * so (its finish time, credits used, Read more). Only when every row it
+ * asked for is stored: just after Read more the rows already answered are
+ * all the server holds. A user question (its rows are users' sessions) waits
+ * for the server.
+ */
+export function allSettled(summary) {
+  if (!summary || !LIVE.has(summary.status) || summary.preparing) return false;
+  if (summary.unit === "users") return false;
+  const total = summary.total ?? 0;
+  const requested = summary.sample?.requested;
+  if (requested == null || total < requested) return false;
+  const settled = (summary.answered ?? 0) + (summary.failed ?? 0);
+  return total > 0 && !summary.pending && settled >= total;
+}
+
+/**
+ * A run the page shows finished whose task the server has yet to close:
+ * starting it again waits until it has.
+ */
+export const isClosing = (run) =>
+  run.status === "done" && LIVE.has(run.taskStatus);
+
 /** The page's status word for a summary. */
 export function runStatus(summary) {
   if (!summary) return "loading";
@@ -223,7 +272,11 @@ export function runStatus(summary) {
   if (summary.status === "pausing") return "pausing";
   if (summary.status === "paused") return "paused";
   if (LIVE.has(summary.status))
-    return summary.preparing ? "preparing" : "running";
+    return summary.preparing
+      ? "preparing"
+      : allSettled(summary)
+        ? "done"
+        : "running";
   return "done";
 }
 
@@ -310,6 +363,9 @@ export function useAskRun({
     queryKey: summaryKey,
     enabled: Boolean(projectId && taskId),
     queryFn: async ({ signal }) => {
+      // A run being deleted keeps what was read of it, and reads no more.
+      if (deletedRuns.has(runMark(taskId)))
+        return queryClient.getQueryData(summaryKey) ?? null;
       const started = Date.now();
       try {
         const read = await fetchSummary({
@@ -364,7 +420,8 @@ export function useAskRun({
     : !summary ||
         status === "running" ||
         status === "preparing" ||
-        status === "pausing"
+        status === "pausing" ||
+        allSettled(summary)
       ? livePollMs(pollMs.current)
       : status === "stalled"
         ? STALLED_POLL_MS
@@ -380,7 +437,11 @@ export function useAskRun({
   );
   // While answers land, the squares are read again every twentieth of the
   // run (50 answers of 1,000), not on every poll; once it ends, in full.
-  const runLive = status === "running" || status === "preparing";
+  // A run shown finished before the server closes it is still live here:
+  // its squares are read again once it has closed, and a later Retry that
+  // settles where this one did never finds them.
+  const runLive =
+    status === "running" || status === "preparing" || allSettled(summary);
   const recordsStep = Math.max(1, Math.ceil(total / 20));
   const recordsMark = runLive ? Math.floor(settled / recordsStep) : settled;
   const recordsQuery = useQuery({
@@ -437,6 +498,28 @@ export function useAskRun({
       )
     : null;
 
+  // The time it has answered ticks between the server's minute steps and
+  // never goes back: not below the wall time shown before the first read
+  // had it, nor below an earlier tick. It ticks from when the server's
+  // value last changed, not from each read (a read every 2 s brings the
+  // same value most of the time).
+  const shownTime = useRef(0);
+  const activeSeen = useRef({ value: null, at: 0 });
+  const activeS = summary?.active_s ?? null;
+  if (activeSeen.current.value !== activeS)
+    activeSeen.current = {
+      value: activeS,
+      at: summaryQuery.dataUpdatedAt || Date.now(),
+    };
+  const activeMs = activeTime({
+    activeS,
+    changedAt: activeSeen.current.at,
+    now,
+    live,
+    floor: shownTime.current,
+  });
+  if (live) shownTime.current = activeMs ?? elapsedMs ?? shownTime.current;
+
   const window = useMemo(() => summaryWindow(summary), [summary]);
 
   // Read the summary now, joining a read already in flight rather than
@@ -479,6 +562,7 @@ export function useAskRun({
     creditsUsed: summary?.credits_used ?? null,
     startedAt,
     elapsedMs,
+    activeMs,
     window,
     tz: zone,
     unit,

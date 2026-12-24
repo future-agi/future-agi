@@ -289,7 +289,7 @@ function ReadyRecording({
               >
                 <Iconify
                   icon={playing ? "solar:pause-linear" : "solar:play-linear"}
-                  width={20}
+                  width={18}
                 />
               </IconButton>
             ) : (

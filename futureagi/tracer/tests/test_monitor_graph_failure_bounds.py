@@ -1,4 +1,5 @@
 from contextlib import nullcontext
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -80,6 +81,46 @@ def test_static_graph_uses_the_remaining_capped_clickhouse_budget():
     assert 0 < timeout_ms <= monitor_graphs.MONITOR_GRAPH_CH_TIMEOUT_CAP_MS
 
 
+def test_every_graph_statement_stops_on_the_server_at_the_request_wall():
+    # The whole of what is left of the wall, not the shorter planning cap: a
+    # result that still arrives inside the wall is drawn as before.
+    monitor = _monitor(threshold_operator="greater_than", alert_frequency=60)
+    monitor.warning_threshold_value = monitor.critical_threshold_value = None
+    bucket = {"timestamp": datetime(2026, 8, 1, tzinfo=UTC), "value": 1.0}
+
+    for reader, results in (
+        (monitor_graphs.get_static_metric_graph_data, [[bucket]]),
+        (
+            monitor_graphs.get_percentage_change_metric_graph_data,
+            [[bucket], [{"mean": 1.0, "stddev": 0.0}]],
+        ),
+    ):
+        analytics = Mock()
+        analytics.execute_ch_query.side_effect = [
+            SimpleNamespace(data=data) for data in results
+        ]
+        builder = Mock(spec=["build_time_series_query", "build_historical_stats_query"])
+        builder.build_time_series_query.return_value = ("SELECT bounded", {})
+        builder.build_historical_stats_query.return_value = ("SELECT band", {})
+        with (
+            patch.object(
+                monitor_graphs, "AnalyticsQueryService", return_value=analytics
+            ),
+            patch.object(
+                monitor_graphs,
+                "_build_monitor_graph_ch_builder",
+                return_value=builder,
+            ),
+        ):
+            reader(monitor, deadline=ShrinkingDeadline(remaining_ms=20_000))
+
+        calls = analytics.execute_ch_query.call_args_list
+        assert len(calls) == len(results)
+        for call in calls:
+            cap_ms = call.kwargs["server_execution_cap_ms"]
+            assert monitor_graphs.MONITOR_GRAPH_CH_TIMEOUT_CAP_MS < cap_ms < 20_000
+
+
 @pytest.mark.parametrize(
     "reader",
     [
@@ -134,9 +175,11 @@ def test_expired_wall_after_clickhouse_failure_is_typed_unavailable():
         ),
     ):
         with pytest.raises(monitor_graphs.MonitorGraphUnavailable):
+            # Enough for the statement's two budgets, used up once it has failed.
             monitor_graphs.get_static_metric_graph_data(
-                _monitor(), deadline=ShrinkingDeadline(remaining_ms=150)
+                _monitor(), deadline=ShrinkingDeadline(remaining_ms=250)
             )
+    analytics.execute_ch_query.assert_called_once()
 
 
 def test_postgres_failures_are_unavailable_instead_of_success_empty():

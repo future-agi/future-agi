@@ -294,7 +294,7 @@ describe("LaunchFixDialog", () => {
     [
       "change the budget",
       "budget",
-      (user) => pickOption(user, "Budget", "5,000 credits"),
+      (user) => pickOption(user, "Budget", "50 credits"),
     ],
   ])("%s changes only its own field", async (_name, field, change) => {
     const user = userEvent.setup();
@@ -318,11 +318,11 @@ describe("LaunchFixDialog", () => {
     );
     await user.click(screen.getByTestId("launch-narrow-toggle"));
     await user.click(screen.getByTestId("narrow-surface-chip-tools"));
-    await pickOption(user, "Budget", "5,000 credits");
+    await pickOption(user, "Budget", "50 credits");
     await pickOption(user, "Time limit", "1 h");
     expect(
       screen.getByText(
-        "Fix 11 failing cases without breaking 6 must-pass cases, changing instructions only, up to 5,000 credits or 1 h.",
+        "Fix 11 failing cases without breaking 6 must-pass cases, changing instructions only, up to 50 credits or 1 h.",
       ),
     ).toBeInTheDocument();
   });
@@ -339,10 +339,10 @@ describe("LaunchFixDialog", () => {
     // "Agent's cost" is the agent's spend; the fix's own stop is not a second "Cost".
     expect(screen.queryByText("Cost")).not.toBeInTheDocument();
 
-    await pickOption(user, "Budget", "5,000 credits");
+    await pickOption(user, "Budget", "50 credits");
     await pickOption(user, "Time limit", "1 h");
     expect(
-      screen.getByText("5,000 credits or 1 h, whichever comes first."),
+      screen.getByText("50 credits or 1 h, whichever comes first."),
     ).toBeInTheDocument();
   });
 

@@ -118,7 +118,7 @@ const TimelineToolbar = ({
     <Stack direction="row" alignItems="center" justifyContent="space-between">
       <Typography
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: 600,
           color: "text.disabled",
           letterSpacing: "0.03em",
@@ -146,7 +146,7 @@ const TimelineToolbar = ({
                   ? "solar:chevrons-up-down-linear"
                   : "solar:chevrons-down-up-linear"
               }
-              width={14}
+              width={13}
               color="text.disabled"
             />
           </IconButton>
@@ -164,7 +164,7 @@ const TimelineToolbar = ({
               icon={
                 showMetrics ? "solar:eye-linear" : "solar:eye-closed-linear"
               }
-              width={14}
+              width={13}
               color="text.disabled"
             />
           </IconButton>
@@ -183,7 +183,7 @@ const TimelineToolbar = ({
         borderRadius: "4px",
       }}
     >
-      <Iconify icon="solar:magnifier-linear" width={12} color="text.disabled" />
+      <Iconify icon="solar:magnifier-linear" width={11} color="text.disabled" />
       <Box
         component="input"
         placeholder="Search spans"
@@ -193,7 +193,7 @@ const TimelineToolbar = ({
           border: "none",
           outline: "none",
           flex: 1,
-          fontSize: 12,
+          fontSize: 11,
           color: "text.primary",
           bgcolor: "transparent",
           fontFamily: "inherit",
@@ -369,7 +369,7 @@ const TimelineRow = ({
               >
                 <Iconify
                   icon="solar:alt-arrow-down-linear"
-                  width={12}
+                  width={11}
                   color="text.disabled"
                   sx={{
                     transform: isExpanded ? "rotate(0deg)" : "rotate(-90deg)",
@@ -383,8 +383,8 @@ const TimelineRow = ({
             <SvgColor
               src={cfg.icon}
               sx={{
-                width: 13,
-                height: 13,
+                width: 12,
+                height: 12,
                 color: cfg.color,
                 flexShrink: 0,
                 mr: 0.5,
@@ -403,7 +403,7 @@ const TimelineRow = ({
               <Typography
                 component="span"
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: isSelected ? 600 : 500,
                   color: "text.primary",
                   lineHeight: 1.4,
@@ -414,7 +414,7 @@ const TimelineRow = ({
               {modelName && (
                 <Typography
                   component="span"
-                  sx={{ fontSize: 12, color: "text.disabled" }}
+                  sx={{ fontSize: 11, color: "text.disabled" }}
                 >
                   {modelName}
                 </Typography>
@@ -425,7 +425,7 @@ const TimelineRow = ({
                     <Typography
                       component="span"
                       sx={{
-                        fontSize: 12,
+                        fontSize: 11,
                         color: getSpanLatencyColor({
                           latency: durationMs,
                           rootLatency,
@@ -446,7 +446,7 @@ const TimelineRow = ({
                     <Typography
                       component="span"
                       sx={{
-                        fontSize: 12,
+                        fontSize: 11,
                         color: "text.disabled",
                         display: "inline-flex",
                         alignItems: "center",
@@ -461,7 +461,7 @@ const TimelineRow = ({
                     <Typography
                       component="span"
                       sx={{
-                        fontSize: 12,
+                        fontSize: 11,
                         color: "text.disabled",
                         display: "inline-flex",
                         alignItems: "center",
@@ -483,7 +483,7 @@ const TimelineRow = ({
                     <Typography
                       component="span"
                       sx={{
-                        fontSize: 12,
+                        fontSize: 11,
                         color: "accent.fail",
                         fontWeight: 600,
                         display: "inline-flex",
@@ -510,7 +510,7 @@ const TimelineRow = ({
                         subtreeEvals.total,
                       )}
                       sx={{
-                        fontSize: 12,
+                        fontSize: 11,
                         // An errored eval did not pass: marked like a fail.
                         color:
                           subtreeEvals.fail + subtreeEvals.error > 0
@@ -562,7 +562,7 @@ const TimelineRow = ({
                             <Box sx={{ p: 0.25, minWidth: 120 }}>
                               <Typography
                                 sx={{
-                                  fontSize: 12,
+                                  fontSize: 11,
                                   color: "rgba(255,255,255,0.5)",
                                   mb: 0.25,
                                 }}
@@ -607,12 +607,12 @@ const TimelineRow = ({
                                             ? "solar:check-circle-linear"
                                             : "solar:danger-circle-linear"
                                       }
-                                      width={12}
+                                      width={11}
                                       sx={{ color: tone }}
                                     />
                                     <Typography
                                       sx={{
-                                        fontSize: 12,
+                                        fontSize: 11,
                                         color: "text.primary",
                                         flex: 1,
                                       }}
@@ -621,7 +621,7 @@ const TimelineRow = ({
                                     </Typography>
                                     <Typography
                                       sx={{
-                                        fontSize: 12,
+                                        fontSize: 11,
                                         color: tone,
                                         fontWeight: 600,
                                       }}
@@ -641,7 +641,7 @@ const TimelineRow = ({
                           <Typography
                             component="span"
                             sx={{
-                              fontSize: 12,
+                              fontSize: 11,
                               fontWeight: 600,
                               // SW5-31: verdicts that never ran are neither.
                               color:
@@ -721,7 +721,7 @@ const TimelineRow = ({
             {widthPct > 30 && (
               <Typography
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "common.white",
                   fontWeight: 600,
                   whiteSpace: "nowrap",
@@ -740,7 +740,7 @@ const TimelineRow = ({
                 left: `${Math.max(leftPct + widthPct + 0.5, 0)}%`,
                 top: "50%",
                 transform: "translateY(-50%)",
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.secondary",
                 whiteSpace: "nowrap",
                 fontWeight: 500,
@@ -953,7 +953,7 @@ const SpanTreeTimeline = ({
   if (!spans?.length) {
     return (
       <Box sx={{ p: 2, textAlign: "center" }}>
-        <Typography color="text.disabled" sx={{ fontSize: 12 }}>
+        <Typography color="text.disabled" sx={{ fontSize: 11 }}>
           No spans in this trace
         </Typography>
       </Box>
@@ -1055,7 +1055,7 @@ const SpanTreeTimeline = ({
                   left: `${tick.pct}%`,
                   top: "50%",
                   transform: "translate(-50%, -50%)",
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.disabled",
                   whiteSpace: "nowrap",
                   fontWeight: 500,

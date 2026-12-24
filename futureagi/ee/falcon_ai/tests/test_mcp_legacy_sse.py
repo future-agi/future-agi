@@ -614,3 +614,58 @@ def test_legacy_sse_async_before_send_respects_exchange_deadline(monkeypatch):
             )
     finally:
         gate.set()
+
+
+def test_iter_bounded_sse_lines_rejects_line_exceeding_line_cap(monkeypatch):
+    monkeypatch.setattr(outbound, "MAX_RESPONSE_BYTES", 4096)
+    proxy = MCPConnectorProxy()
+    monkeypatch.setattr(proxy, "MAX_SSE_LINE_BYTES", 32)
+
+    class _Stream:
+        headers = {"content-type": "text/event-stream"}
+
+        def __init__(self, chunks):
+            self._chunks = chunks
+
+        def iter_bytes(self):
+            return iter(self._chunks)
+
+    with pytest.raises(outbound.ResponseTooLarge):
+        list(
+            proxy._iter_bounded_sse_lines(
+                _Stream([b"data: " + b"x" * 40]), deadline=1e12
+            )
+        )
+
+    with pytest.raises(outbound.ResponseTooLarge):
+        list(
+            proxy._iter_bounded_sse_lines(
+                _Stream([b"data: " + b"x" * 40 + b"\n"]), deadline=1e12
+            )
+        )
+
+
+def test_legacy_sse_allows_explicit_default_port_and_rejects_other_ports(
+    legacy_server,
+):
+    proxy = MCPConnectorProxy()
+
+    legacy_server.endpoint = "https://mcp.example.com:443/messages?session_id=s1"
+    result = async_to_sync(proxy.execute_tool)(_connector(), "lookup", {"q": "x"})
+    assert result == {"content": REPLY, "is_error": False}
+
+    legacy_server.endpoint = "https://mcp.example.com:8443/messages?session_id=s1"
+    rejected = async_to_sync(proxy.execute_tool)(_connector(), "lookup", {"q": "x"})
+    assert rejected["is_error"] is True
+
+
+def test_legacy_sse_tool_call_allows_large_reply_over_256kib(
+    legacy_server, monkeypatch
+):
+    large_reply = "x" * 300_000
+    monkeypatch.setattr(f"{__name__}.REPLY", large_reply)
+    proxy = MCPConnectorProxy()
+
+    result = async_to_sync(proxy.execute_tool)(_connector(), "lookup", {"q": "x"})
+
+    assert result == {"content": large_reply, "is_error": False}

@@ -39,8 +39,16 @@ async function renderTrackedJob() {
   return user;
 }
 
-const cancelTrigger = () =>
-  within(screen.getByRole("table")).getByRole("button", { name: "Cancel" });
+// Cancel sits in the row's one actions menu; the helper opens it and
+// returns the menu item.
+const cancelTrigger = () => {
+  fireEvent.click(
+    within(screen.getByRole("table")).getByRole("button", {
+      name: "Actions for this batch job",
+    }),
+  );
+  return screen.getByRole("menuitem", { name: "Cancel job" });
+};
 
 beforeEach(() => {
   batch.cancel.mockClear();

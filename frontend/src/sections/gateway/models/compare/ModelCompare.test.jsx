@@ -127,6 +127,8 @@ describe("catalog model comparison", () => {
   it("uses catalog prices, reasons for missing facts, and a removable missing model", async () => {
     renderPage(`?compare=${ids[0]},${ids[1]},missing/model`);
     const dialog = await screen.findByRole("dialog", { name: "Compare models" });
+    // The catalog behind stays readable, as on the environment screens.
+    expect(document.querySelector(".MuiBackdrop-root").style.backgroundColor).toBe("transparent");
     await waitFor(() => expect(within(dialog).getByText("Example 1")).toBeInTheDocument());
     // One price per model: what credits are charged, never the provider's
     // quote ($2.00) or the margin beside it.

@@ -67,7 +67,7 @@ import { getInlineLoadErrorMessage } from "src/utils/errorUtils";
 //           padding: 2,
 //           textAlign: "center",
 //           color: "text.primary",
-//           fontSize: 12,
+//           fontSize: 11,
 //           fontWeight:400
 //         }}
 //       >
@@ -149,7 +149,7 @@ import { getInlineLoadErrorMessage } from "src/utils/errorUtils";
 //             display: "flex",
 //             alignItems: "center",
 //             justifyContent: "center",
-//             fontSize: 12,
+//             fontSize: 11,
 //             fontWeight: 600,
 //             color: text,
 //           }}
@@ -157,7 +157,7 @@ import { getInlineLoadErrorMessage } from "src/utils/errorUtils";
 //           {String.fromCharCode(65 + index)}
 //           {/* E{index} */}
 //         </Box>
-//         <Typography fontWeight={600} fontSize={12} color="text.primary">
+//         <Typography fontWeight={600} fontSize={11} color="text.primary">
 //           {col?.group?.name}
 //         </Typography>
 //       </Box>
@@ -194,7 +194,7 @@ import { getInlineLoadErrorMessage } from "src/utils/errorUtils";
 //                   width: "0px",
 //                 },
 //                 headerBackgroundColor: "background.paper",
-//                 fontSize:"12px"
+//                 fontSize:"11px"
 //               })}
 //               columnDefs={TabColumnDefs(setOpenDetailRow)}
 //               defaultColDef={defaultColDef}
@@ -229,7 +229,7 @@ import { getInlineLoadErrorMessage } from "src/utils/errorUtils";
 //               component={"img"}
 //               src="/assets/icons/ic_dragger.svg"
 //             />
-//             {/* <Iconify icon="solar:grip-vertical-linear" width={16} sx={{ color: "text.disabled" }} /> */}
+//             {/* <Iconify icon="solar:grip-vertical-linear" width={14} sx={{ color: "text.disabled" }} /> */}
 //           </Box>
 //         </Box>
 //         <Box
@@ -363,7 +363,7 @@ import { getInlineLoadErrorMessage } from "src/utils/errorUtils";
 //         overflow: "auto",
 //       }}
 //     >
-//       <Typography fontWeight={500} fontSize={16} color="text.primary">
+//       <Typography fontWeight={500} fontSize={14} color="text.primary">
 //         Experiments
 //       </Typography>
 //         <Box
@@ -840,6 +840,10 @@ const ExperimentDetailDrawer = ({
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
+          borderRadius: 0,
+          borderLeft: "1px solid",
+          borderColor: "divider",
+          boxShadow: (theme) => theme.customShadows?.z16 ?? theme.shadows[8],
           overflowX: "hidden",
         },
       }}

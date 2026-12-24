@@ -78,7 +78,7 @@ export function mcpVerdict({
       severity: "info",
       title: "MCP is turned off on this gateway",
       message:
-        "MCP is off on this gateway. Saved settings do not turn it on. The hosted profile requires MCP to remain off; self-hosted runtime configuration is managed separately.",
+        "Saved settings don't turn it on. Hosted gateways keep MCP off; self-hosted ones are configured separately.",
       reason,
     };
   }

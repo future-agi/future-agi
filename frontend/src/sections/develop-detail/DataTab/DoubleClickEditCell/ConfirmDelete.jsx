@@ -80,7 +80,7 @@ const DeleteMediaDialog = ({
               }}
               startIcon={
                 <SvgColor
-                  width={16}
+                  width={14}
                   src="/assets/icons/components/ic_delete.svg"
                   sx={{ color: theme.palette.background.paper }}
                 />

@@ -249,7 +249,7 @@ export default function ReadinessLine({
           >
             <Iconify
               icon="solar:alt-arrow-down-linear"
-              width={16}
+              width={14}
               sx={{
                 transition: (theme) => theme.transitions.create("transform"),
                 transform: open ? "rotate(180deg)" : "none",

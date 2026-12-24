@@ -13,6 +13,11 @@ import {
 import PropTypes from "prop-types";
 import React, { useMemo, useState } from "react";
 import Iconify from "src/components/iconify";
+import {
+  cellMetrics,
+  formatMetrics,
+  metricsTitle,
+} from "src/sections/experiment-detail-classic/ExperimentData/experimentRowModel";
 import ErrorLocalizeCard from "src/sections/common/ErrorLocalizeCard";
 import CompositeResultView from "src/sections/evals/components/CompositeResultView";
 import {
@@ -73,6 +78,9 @@ const ViewDetailsModal = ({
 
   const cellValue = evalData?.cell_value;
   const cellMetadata = evalData?.metadata?.cell_metadata;
+  // The judge's own latency · tokens · cost for this score.
+  const evalMetrics = cellMetrics(evalData);
+  const evalMetricsText = formatMetrics(evalMetrics);
   const errorAnalysis = cellMetadata?.error_analysis;
   const normalizedResult = normalizeEvalResult(cellValue);
   const input1 = Array.isArray(errorAnalysis?.input1)
@@ -147,14 +155,14 @@ const ViewDetailsModal = ({
             <Iconify icon="solar:close-linear" />
           </IconButton>
 
-          <Typography fontWeight={500} fontSize={16} color="text.primary">
+          <Typography fontWeight={500} fontSize={14} color="text.primary">
             {evalData?.group?.name}
           </Typography>
           <Box>
             <Typography
               sx={{
                 color: "text.primary",
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: 500,
                 marginBottom: 0.5,
               }}
@@ -202,11 +210,22 @@ const ViewDetailsModal = ({
                 }}
               />
             )}
+            {evalMetricsText && (
+              <Typography
+                data-testid="eval-detail-metrics"
+                typography="s3"
+                color="text.disabled"
+                title={metricsTitle(evalMetrics)}
+                sx={{ display: "block", mt: 0.5 }}
+              >
+                {evalMetricsText}
+              </Typography>
+            )}
           </Box>
           <Box>
             <Typography
               fontWeight={500}
-              fontSize={12}
+              fontSize={11}
               color="text.primary"
               marginBottom={0.5}
             >
@@ -230,7 +249,7 @@ const ViewDetailsModal = ({
                   }}
                 >
                   <Typography
-                    fontSize="12px"
+                    fontSize="11px"
                     fontWeight={400}
                     color="text.primary"
                   >
@@ -244,7 +263,7 @@ const ViewDetailsModal = ({
             <Box>
               <Typography
                 fontWeight={500}
-                fontSize={12}
+                fontSize={11}
                 color="text.primary"
                 marginBottom={0.5}
               >
@@ -266,7 +285,7 @@ const ViewDetailsModal = ({
             <Box>
               <Typography
                 fontWeight={500}
-                fontSize={12}
+                fontSize={11}
                 color="text.primary"
                 marginBottom={0.5}
               >
@@ -304,11 +323,11 @@ const ViewDetailsModal = ({
                       <Iconify
                         icon="solar:danger-triangle-linear"
                         color="status.danger.fg"
-                        width={20}
+                        width={18}
                       />
                       <Typography
                         color="status.danger.fg"
-                        fontSize={12}
+                        fontSize={11}
                         fontWeight={500}
                       >
                         Evaluation Failed
@@ -326,7 +345,7 @@ const ViewDetailsModal = ({
                       <Button
                         aria-label="fetch-error"
                         style={{
-                          fontSize: "12px",
+                          fontSize: "11px",
                           textDecoration: "underline",
                           padding: 0,
                           fontWeight: 500,
@@ -341,7 +360,7 @@ const ViewDetailsModal = ({
                   {evalData?.metadata?.reason && (
                     <Typography
                       color="status.danger.fg"
-                      fontSize={12}
+                      fontSize={11}
                       fontWeight={400}
                       sx={{
                         wordBreak: "break-word",
@@ -373,7 +392,7 @@ const ViewDetailsModal = ({
                   })}
                 </Box>
               ) : (
-                <Typography fontSize="12px" color="text.primary">
+                <Typography fontSize="11px" color="text.primary">
                   No errors found.
                 </Typography>
               )}

@@ -115,6 +115,7 @@ class HostedRunnerBlockerSerializer(serializers.Serializer):
 
 class AgentConnectAvailabilityResponseSerializer(serializers.Serializer):
     reading_enabled = serializers.BooleanField(read_only=True)
+    github_app_configured = serializers.BooleanField(read_only=True, required=False)
     hosted_runner_ready = serializers.BooleanField(read_only=True, required=False)
     hosted_runner_blockers = HostedRunnerBlockerSerializer(
         many=True, read_only=True, required=False

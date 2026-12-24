@@ -156,7 +156,7 @@ export default function GroupsBar({
             >
               <Iconify
                 icon="solar:folder-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.secondary", flexShrink: 0 }}
               />
               <Box component="span">{suite.name}</Box>
@@ -191,7 +191,7 @@ export default function GroupsBar({
           variant="outlined"
           color="inherit"
           onClick={handleOpenPopover}
-          startIcon={<Iconify icon="solar:add-linear" width={14} />}
+          startIcon={<Iconify icon="solar:add-linear" width={13} />}
           sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
         >
           {createButtonLabel}
@@ -237,7 +237,7 @@ export default function GroupsBar({
               color="inherit"
               disabled={readOnly || activeSuite.scenario_keys.length === 0}
               onClick={() => onRunSuite(activeSuite)}
-              startIcon={<Iconify icon="solar:play-bold" width={14} />}
+              startIcon={<Iconify icon="solar:play-bold" width={13} />}
               sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
             >
               {"Run " + activeSuite.name}

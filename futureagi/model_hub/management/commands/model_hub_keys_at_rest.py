@@ -3,10 +3,14 @@
 import base64
 
 from django.apps import apps
-from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from model_hub.services import key_at_rest
+from model_hub.services.key_at_rest import (
+    encode_legacy_salted,
+    has_encrypted_prefix,
+    legacy_candidate_salts,
+)
 
 KEY_TARGETS = (
     ("ApiKey", "key", "organization_id"),
@@ -16,41 +20,15 @@ KEY_TARGETS = (
 )
 
 
-def _legacy_salt() -> bytes:
-    from tfc.settings import settings as tfc_settings
-
-    secret = getattr(tfc_settings, "SECRET_KEY", None) or settings.SECRET_KEY
-    return str(secret)[:16].encode()
-
-
-def _legacy_salts() -> tuple[bytes, ...]:
-    from tfc.settings import settings as tfc_settings
-
-    salts = []
-    for candidate in (
-        getattr(tfc_settings, "SECRET_KEY", None),
-        getattr(settings, "SECRET_KEY", None),
-    ):
-        if candidate:
-            encoded = str(candidate)[:16].encode()
-            if encoded not in salts:
-                salts.append(encoded)
-    return tuple(salts)
-
-
 def _decode_legacy_base64(value):
     """Decode a legacy base64-stored secret, stripping the 16-byte SECRET_KEY salt when present."""
-    if (
-        not isinstance(value, str)
-        or not value
-        or value.startswith(key_at_rest.ENCRYPTED_PREFIX)
-    ):
+    if not isinstance(value, str) or not value or has_encrypted_prefix(value):
         return None
     try:
         raw = base64.b64decode(value.encode("utf-8"), validate=True)
     except Exception:  # noqa: BLE001
         return None
-    for salt in _legacy_salts():
+    for salt in legacy_candidate_salts():
         if raw.startswith(salt):
             raw = raw[len(salt) :]
             break
@@ -62,7 +40,7 @@ def _decode_legacy_base64(value):
 
 def _encode_legacy_secret(clear: str) -> str:
     """Encode a plaintext secret in the exact 16-byte salted base64 format read by ApiKey.decrypt_key."""
-    return base64.b64encode(_legacy_salt() + clear.encode("utf-8")).decode("utf-8")
+    return encode_legacy_salted(clear)
 
 
 def _unwrap_enc_token(value):
@@ -171,7 +149,7 @@ def _to_legacy_value(value):
     if isinstance(value, str):
         if value.startswith(key_at_rest.ENCRYPTED_PREFIX):
             status, clear = key_at_rest.read(value)
-            if status == key_at_rest.CIPHERTEXT:
+            if status == key_at_rest.CIPHERTEXT and clear is not None:
                 return _encode_legacy_secret(clear), True
         return value, False
     if isinstance(value, dict):

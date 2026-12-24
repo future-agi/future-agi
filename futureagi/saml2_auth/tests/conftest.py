@@ -305,10 +305,14 @@ def make_saml_token():
             values["origin_idp"] = idp
         if "origin_idp_generation" in fields:
             values["origin_idp_generation"] = getattr(idp, "security_generation", 1)
+        from accounts.authentication import access_token_cache_digest
+
         row = AuthToken.no_workspace_objects.create(**values)
         token = generate_encrypted_message({"user_id": str(user.id), "id": str(row.id)})
         cache.set(
-            f"access_token_{row.id}", {"token": token, "user": user}, timeout=3600
+            f"access_token_{row.id}",
+            {"token_digest": access_token_cache_digest(token), "user": user},
+            timeout=3600,
         )
         return row, token
 

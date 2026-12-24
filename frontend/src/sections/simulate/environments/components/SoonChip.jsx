@@ -2,7 +2,7 @@ import PropTypes from "prop-types";
 import { Box, Chip } from "@mui/material";
 import CustomTooltip from "src/components/tooltip";
 
-const TINY = { height: 18, fontSize: 11, "& .MuiChip-label": { px: 0.75 } };
+const TINY = { height: 18, fontSize: 10, "& .MuiChip-label": { px: 0.75 } };
 
 // Stands in for a field the API doesn't send yet. The chip names what's
 // coming ("Owner soon"), dashed so it never reads as data; the tooltip says

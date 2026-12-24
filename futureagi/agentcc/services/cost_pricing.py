@@ -21,6 +21,13 @@ UNPRICED_LOG_Q = (
 )
 PRICED_LOG_Q = ~UNPRICED_LOG_Q
 
+# The gateway had no price, and log ingestion priced the request from the
+# control plane's own catalogue. Its cost counts as spend but is an estimate:
+# gateway budgets did not see it.
+ESTIMATED_COST_LOG_Q = Q(metadata__contains={"cost_source": COST_SOURCE_UNPRICED}) & Q(
+    cost__gt=Decimal("0")
+)
+
 
 def log_cost_source(log: Any) -> str:
     """Return the recorded ``metadata["cost_source"]`` string, or ``""``."""
@@ -33,9 +40,13 @@ def log_cost_source(log: Any) -> str:
 
 def is_unpriced_log(log: Any) -> bool:
     """Return True when ``log`` is tagged unpriced with zero or missing cost."""
-    if log_cost_source(log) != COST_SOURCE_UNPRICED:
+    return is_unpriced(log_cost_source(log), getattr(log, "cost", None))
+
+
+def is_unpriced(cost_source: Any, cost: Any) -> bool:
+    """Return True when nothing priced a request: its cost is unknown, not 0."""
+    if cost_source != COST_SOURCE_UNPRICED:
         return False
-    cost = getattr(log, "cost", None)
     if cost is None or cost == "":
         return True
     try:

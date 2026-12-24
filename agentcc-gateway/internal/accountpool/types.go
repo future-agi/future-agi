@@ -2,6 +2,8 @@ package accountpool
 
 import (
 	"errors"
+	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -46,31 +48,35 @@ const (
 type AccountStatus string
 
 const (
-	StatusActive  AccountStatus = "active"
-	StatusPaused  AccountStatus = "paused"
-	StatusCooling AccountStatus = "cooling"
-	StatusCapped  AccountStatus = "capped"
+	StatusActive         AccountStatus = "active"
+	StatusPaused         AccountStatus = "paused"
+	StatusCooling        AccountStatus = "cooling"
+	StatusCapped         AccountStatus = "capped"
 	StatusExpired        AccountStatus = "expired"
 	StatusReauthRequired AccountStatus = "reauth_required"
 )
 
 var (
-	ErrUnauthenticated          = errors.New("authentication required")
-	ErrForbidden                = errors.New("forbidden: insufficient permissions for account")
-	ErrNotFound                 = errors.New("account not found")
-	ErrInvalidInput             = errors.New("invalid input")
-	ErrNoEligibleAccount        = errors.New("no eligible pooled account available")
-	ErrVaultTampered            = errors.New("encrypted credential authentication failed")
-	ErrUnsupportedProvider      = errors.New("unsupported oauth provider")
-	ErrInvalidOAuthState        = errors.New("invalid or expired oauth state")
-	ErrOAuthExchangeFailed      = errors.New("oauth token exchange failed")
-	ErrVaultMasterKeyRequired   = errors.New("GATEWAY_POOL_MASTER_KEY is required in production mode")
-	ErrVaultMasterKeyWeak       = errors.New("GATEWAY_POOL_MASTER_KEY must be at least 32 high-entropy bytes in production mode")
-	ErrQuotaExceeded            = errors.New("account pool limit exceeded")
-	ErrBodyTooLarge             = errors.New("request body exceeds maximum allowed size")
-	ErrOAuthClientNotConfigured = errors.New("oauth client_id is not configured for this provider")
-	ErrOAuthOnly                = errors.New("connected accounts only supports OAuth subscriptions; manage API keys on Gateway Providers")
-	ErrDurableStoreRequired     = errors.New("durable account pool store (Redis or GATEWAY_POOL_STORE_PATH) is required in hosted/cloud mode")
+	ErrUnauthenticated           = errors.New("authentication required")
+	ErrForbidden                 = errors.New("forbidden: insufficient permissions for account")
+	ErrNotFound                  = errors.New("account not found")
+	ErrInvalidInput              = errors.New("invalid input")
+	ErrNoEligibleAccount         = errors.New("no eligible pooled account available")
+	ErrVaultTampered             = errors.New("encrypted credential authentication failed")
+	ErrUnsupportedProvider       = errors.New("unsupported oauth provider")
+	ErrInvalidOAuthState         = errors.New("invalid or expired oauth state")
+	ErrOAuthExchangeFailed       = errors.New("oauth token exchange failed")
+	ErrVaultMasterKeyRequired    = errors.New("GATEWAY_POOL_MASTER_KEY is required in production mode")
+	ErrVaultMasterKeyWeak        = errors.New("GATEWAY_POOL_MASTER_KEY must be at least 32 high-entropy bytes in production mode")
+	ErrQuotaExceeded             = errors.New("account pool limit exceeded")
+	ErrBodyTooLarge              = errors.New("request body exceeds maximum allowed size")
+	ErrOAuthClientNotConfigured  = errors.New("oauth client_id is not configured for this provider")
+	ErrOAuthAuthorizationPending = errors.New("oauth authorization pending")
+	ErrOAuthSlowDown             = errors.New("oauth slow down")
+	ErrOAuthAccessDenied         = errors.New("oauth access denied")
+	ErrOAuthExpiredToken         = errors.New("oauth device code expired")
+	ErrOAuthOnly                 = errors.New("connected accounts only supports OAuth subscriptions; manage API keys on Gateway Providers")
+	ErrDurableStoreRequired      = errors.New("durable account pool store (Redis or GATEWAY_POOL_STORE_PATH) is required in hosted/cloud mode")
 )
 
 // Caller identifies the authenticated principal invoking the account pool API or router.
@@ -98,6 +104,7 @@ type CredentialMaterial struct {
 	ClientID         string            `json:"client_id,omitempty"`
 	ClientSecret     string            `json:"client_secret,omitempty"`
 	TokenURL         string            `json:"token_url,omitempty"`
+	ResourceURL      string            `json:"resource_url,omitempty"`
 	ChatGPTAccountID string            `json:"chatgpt_account_id,omitempty"`
 	PlanType         string            `json:"plan_type,omitempty"`
 	Email            string            `json:"email,omitempty"`
@@ -439,32 +446,21 @@ func NormalizeStrategy(s Strategy) (Strategy, error) {
 	}
 }
 
-// IsDisallowedOAuthProvider reports whether provider is barred from Connected
-// Accounts OAuth pooling. Anthropic is supported exclusively via API keys
-// configured in Gateway Providers, never via Claude subscription OAuth.
-func IsDisallowedOAuthProvider(provider string) bool {
-	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "anthropic", "anthropic-oauth", "claude", "claude-oauth":
-		return true
-	default:
-		return false
-	}
-}
-
-// IsDisallowedAnthropicOAuthToken reports whether a token has the Anthropic
-// subscription OAuth prefix (sk-ant-oat...) that must never be stored or routed.
-func IsDisallowedAnthropicOAuthToken(secret string) bool {
-	s := strings.ToLower(strings.TrimSpace(secret))
-	return strings.HasPrefix(s, "sk-ant-oat")
-}
-
-// OfficialProviderCatalog returns the supported OAuth provider entries with
+// OfficialProviderCatalog returns the 16 supported OAuth provider entries with
 // suggested default model IDs sourced from the maintained gateway model DB.
 // Connected Accounts itself is OAuth-only; live /models discovery replaces
-// unverified defaults when an account syncs. Anthropic is intentionally omitted
-// because it is reached only via API keys in Gateway Providers.
+// unverified defaults when an account syncs.
 func OfficialProviderCatalog() []ProviderCatalogEntry {
 	return []ProviderCatalogEntry{
+		{
+			ID:            "anthropic",
+			Name:          "Anthropic",
+			AuthModes:     []string{"oauth2"},
+			OAuthProvider: "anthropic-oauth",
+			DefaultBase:   "https://api.anthropic.com/v1",
+			Models:        DefaultModelsForProvider("anthropic"),
+			Category:      "frontier",
+		},
 		{
 			ID:            "openai",
 			Name:          "OpenAI / Codex",
@@ -507,7 +503,7 @@ func OfficialProviderCatalog() []ProviderCatalogEntry {
 			AuthModes:     []string{"oauth2"},
 			OAuthProvider: "kimi-oauth",
 			DefaultBase:   "https://api.moonshot.ai/v1",
-			Models:        []string{"kimi-k3.1-pro", "moonshot-v1-128k"},
+			Models:        []string{"kimi-for-coding", "kimi-k3.1-pro", "moonshot-v1-128k"},
 			Category:      "frontier",
 		},
 		{
@@ -619,7 +615,7 @@ func DefaultModelsForProvider(provider string) []string {
 	case "xai", "grok":
 		return []string{"grok-4.7", "grok-4.6", "grok-4.5"}
 	case "kimi", "moonshot":
-		return []string{"kimi-k3.1-pro", "moonshot-v1-128k"}
+		return []string{"kimi-for-coding", "kimi-k3.1-pro", "moonshot-v1-128k"}
 	case "meta", "llama":
 		return []string{"muse-ember", "muse-wonder-1.0", "llama-4-maverick", "llama-4-scout", "llama-3.3-70b-instruct"}
 	case "github-models", "github":
@@ -644,5 +640,175 @@ func DefaultModelsForProvider(provider string) []string {
 		return []string{"custom/default"}
 	default:
 		return nil
+	}
+}
+
+// OAuthInferenceConfig describes the upstream endpoint, wire format, auth mode,
+// and required headers for inference and model discovery on an OAuth account.
+type OAuthInferenceConfig struct {
+	BaseURL     string
+	APIFormat   string
+	Headers     map[string]string
+	OAuthBearer bool
+}
+
+func xaiClientVersion() string {
+	if v := strings.TrimSpace(os.Getenv("AGENTCC_XAI_CLIENT_VERSION")); v != "" {
+		return v
+	}
+	return "1.0.112"
+}
+
+func normalizeQwenResourceURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if !strings.Contains(trimmed, "://") {
+		trimmed = "https://" + strings.TrimLeft(trimmed, "/")
+	}
+	if !isAllowedQwenResourceURL(trimmed) {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	if !allowInsecureLoopbackForTest.Load() && !strings.EqualFold(u.Scheme, "https") {
+		return ""
+	}
+	if u.Path == "" || u.Path == "/" {
+		u.Path = "/v1"
+	} else {
+		u.Path = strings.TrimRight(u.Path, "/")
+	}
+	u.RawQuery = ""
+	u.Fragment = ""
+	return strings.TrimRight(u.String(), "/")
+}
+
+// IsGoogleOAuthAccount reports whether acct is a Google / Gemini OAuth account.
+func IsGoogleOAuthAccount(acct *Account) bool {
+	if acct == nil || !IsOAuthAuthType(acct.AuthType) {
+		return false
+	}
+	return canonicalCatalogProvider(acct.Provider) == "google" || NormalizeOAuthProviderID(acct.OAuthProvider) == "google-oauth"
+}
+
+// IsGitHubCopilotOAuthAccount reports whether acct is a GitHub OAuth account
+// that authenticates via the Copilot token exchange (with optional GitHub Models fallback).
+func IsGitHubCopilotOAuthAccount(acct *Account, _ CredentialMaterial) bool {
+	if acct == nil || !IsOAuthAuthType(acct.AuthType) {
+		return false
+	}
+	return canonicalCatalogProvider(acct.Provider) == "github-models" || NormalizeOAuthProviderID(acct.OAuthProvider) == "github-models"
+}
+
+// ResolveOAuthInferenceConfig returns the real upstream base URL, API format,
+// required headers, and OAuth bearer flag for a Connected Accounts OAuth credential.
+func ResolveOAuthInferenceConfig(acct *Account, creds CredentialMaterial) OAuthInferenceConfig {
+	prov := ""
+	oauthProv := ""
+	baseOverride := ""
+	if acct != nil {
+		prov = canonicalCatalogProvider(acct.Provider)
+		oauthProv = NormalizeOAuthProviderID(acct.OAuthProvider)
+		baseOverride = strings.TrimRight(strings.TrimSpace(acct.BaseURL), "/")
+	}
+	if prov == "" && oauthProv != "" {
+		if spec, ok := BuiltinOAuthProviders()[oauthProv]; ok {
+			prov = canonicalCatalogProvider(spec.TargetProvider)
+		}
+	}
+	if prov == "" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(creds.ActiveSecret())), "sk-ant-oat") {
+		prov = "anthropic"
+	}
+
+	switch prov {
+	case "anthropic":
+		return OAuthInferenceConfig{
+			BaseURL:     "https://api.anthropic.com",
+			APIFormat:   "anthropic",
+			OAuthBearer: true,
+		}
+	case "google":
+		return OAuthInferenceConfig{
+			BaseURL:     "https://generativelanguage.googleapis.com",
+			APIFormat:   "gemini",
+			OAuthBearer: true,
+		}
+	case "openrouter":
+		return OAuthInferenceConfig{
+			BaseURL:   "https://openrouter.ai/api/v1",
+			APIFormat: "openai",
+		}
+	case "xai":
+		ver := xaiClientVersion()
+		return OAuthInferenceConfig{
+			BaseURL:   "https://cli-chat-proxy.grok.com/v1",
+			APIFormat: "openai",
+			Headers: map[string]string{
+				"x-grok-client-version":    ver,
+				"x-grok-client-identifier": "grok-shell",
+				"User-Agent":               "xai-grok-workspace/" + ver,
+				"x-xai-token-auth":         "xai-grok-cli",
+			},
+		}
+	case "kimi":
+		return OAuthInferenceConfig{
+			BaseURL:   "https://api.kimi.com/coding/v1",
+			APIFormat: "openai",
+			Headers: map[string]string{
+				"x-msh-platform": "kimi_cli",
+				"x-msh-version":  "1.0.0",
+				"User-Agent":     "KimiCLI/1.0.0",
+			},
+		}
+	case "qwen":
+		baseURL := "https://portal.qwen.ai/v1"
+		if resolved := normalizeQwenResourceURL(creds.ResourceURL); resolved != "" {
+			baseURL = resolved
+		}
+		return OAuthInferenceConfig{
+			BaseURL:   baseURL,
+			APIFormat: "openai",
+		}
+	case "github-models":
+		return OAuthInferenceConfig{
+			BaseURL:   "https://models.inference.ai.azure.com",
+			APIFormat: "openai",
+		}
+	case "devin":
+		return OAuthInferenceConfig{
+			BaseURL:   "https://api.devin.ai/v1",
+			APIFormat: "openai",
+		}
+	case "meta":
+		return OAuthInferenceConfig{
+			BaseURL:   "https://api.llama.com/v1",
+			APIFormat: "openai",
+		}
+	case "azure":
+		baseURL := ""
+		if baseOverride != "" && IsAllowedProviderBaseURL("azure", AuthTypeOAuth2, "azure-entra", baseOverride) {
+			baseURL = baseOverride
+		}
+		return OAuthInferenceConfig{
+			BaseURL:   baseURL,
+			APIFormat: "openai",
+		}
+	case "custom":
+		baseURL := ""
+		if baseOverride != "" && isSafeOAuthURL(baseOverride) {
+			baseURL = baseOverride
+		}
+		return OAuthInferenceConfig{
+			BaseURL:   baseURL,
+			APIFormat: "openai",
+		}
+	default:
+		return OAuthInferenceConfig{
+			APIFormat: "openai",
+		}
 	}
 }

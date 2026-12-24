@@ -8,6 +8,7 @@ import { DATE_PRESETS, DEFAULT_WIDGET_HEIGHT } from "../constants";
 const h = vi.hoisted(() => ({
   deleteWidget: { mutate: vi.fn(), isPending: false },
   deleteDashboard: { mutate: vi.fn(), isPending: false },
+  exportDashboard: { mutateAsync: vi.fn(), isPending: false },
   widgets: [{ id: "w-1", name: "Tokens", position: 0, width: 12 }],
   dashboardData: {
     id: "dash-1",
@@ -17,6 +18,7 @@ const h = vi.hoisted(() => ({
   widgetChartProps: null,
   shareDialogProps: null,
   dashboardId: "dash-1",
+  navigate: vi.fn(),
   refetch: vi.fn(),
   // Permission state the useCanEditDashboard mock returns; per-test controllable
   // so we can drive both the writer and viewer (read-only) paths.
@@ -26,6 +28,7 @@ const h = vi.hoisted(() => ({
     canDelete: true,
     isReadOnly: false,
   },
+  role: "Admin",
 }));
 
 const WRITER = {
@@ -53,6 +56,7 @@ vi.mock("src/hooks/useDashboards", () => ({
   useUpdateWidget: () => ({ mutate: vi.fn() }),
   useDeleteWidget: () => h.deleteWidget,
   useDeleteDashboard: () => h.deleteDashboard,
+  useExportDashboard: () => h.exportDashboard,
   useReorderWidgets: () => ({ mutate: vi.fn() }),
   useDuplicateWidget: () => ({ mutate: vi.fn() }),
   useCreateWidget: () => ({ mutate: vi.fn() }),
@@ -61,11 +65,15 @@ vi.mock("src/hooks/useDashboards", () => ({
 vi.mock("react-router-dom", async (orig) => ({
   ...(await orig()),
   useParams: () => ({ dashboardId: h.dashboardId }),
-  useNavigate: () => vi.fn(),
+  useNavigate: () => h.navigate,
 }));
 
 vi.mock("../hooks/useCanEditDashboard", () => ({
   default: () => h.canEdit,
+}));
+
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({ role: h.role }),
 }));
 
 vi.mock("../WidgetChart", () => ({
@@ -73,6 +81,10 @@ vi.mock("../WidgetChart", () => ({
     h.widgetChartProps = props;
     return <div data-testid="widget-chart" />;
   },
+}));
+
+vi.mock("src/sections/projects/SQLQuery/SQLQueryWidget", () => ({
+  default: () => <div data-testid="sql-query-widget" />,
 }));
 
 vi.mock("src/components/snackbar", () => ({
@@ -94,6 +106,7 @@ const openWidgetDeleteDialog = () => {
 
 beforeEach(() => {
   h.dashboardId = "dash-1";
+  h.role = "Admin";
 });
 
 describe("DashboardDetailView — delete confirmation", () => {
@@ -182,6 +195,46 @@ describe("DashboardDetailView — time filter bar visibility", () => {
     render(<DashboardDetailView />);
     expect(screen.getByText(presetLabel)).toBeInTheDocument();
     expect(screen.queryByText(/no widgets yet/i)).not.toBeInTheDocument();
+  });
+
+  it("shows two side-by-side cards on an empty dashboard and navigates to widget/new on Add custom chart", () => {
+    h.widgets = [];
+    render(<DashboardDetailView />);
+
+    const customCard = screen.getByTestId("empty-dashboard-custom-chart-card");
+    const templateCard = screen.getByTestId("empty-dashboard-template-card");
+    expect(customCard).toHaveTextContent("Add custom chart");
+    expect(templateCard).toHaveTextContent("Use a template");
+    expect(templateCard).toHaveTextContent(/not available in this release/i);
+
+    fireEvent.click(templateCard);
+    expect(h.navigate).not.toHaveBeenCalled();
+
+    fireEvent.click(customCard);
+    expect(h.navigate).toHaveBeenCalledWith(
+      "/dashboard/dashboards/dash-1/widget/new",
+    );
+
+    // Accessible role="button" named "Add widget" + keyboard activation
+    h.navigate.mockClear();
+    const addWidgetBtn = screen.getByRole("button", { name: /^add widget$/i });
+    expect(addWidgetBtn).toBe(customCard);
+    fireEvent.keyDown(addWidgetBtn, { key: "Enter" });
+    expect(h.navigate).toHaveBeenCalledWith(
+      "/dashboard/dashboards/dash-1/widget/new",
+    );
+  });
+
+  it("disables Add custom chart navigation for read-only viewers", () => {
+    h.widgets = [];
+    h.canEdit = { ...VIEWER };
+    render(<DashboardDetailView />);
+
+    expect(
+      screen.queryByRole("button", { name: /^add widget$/i }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("empty-dashboard-custom-chart-card"));
+    expect(h.navigate).not.toHaveBeenCalled();
   });
 });
 
@@ -638,5 +691,97 @@ describe("DashboardDetailView — widget card height fills down to the chart", (
     for (const node of between.slice(0, -1)) {
       expect(node).toHaveStyle({ display: "flex", flexDirection: "column" });
     }
+  });
+});
+
+describe("DashboardDetailView — create alert from widget", () => {
+  const latencyWidget = {
+    id: "w-lat",
+    name: "Latency",
+    position: 0,
+    width: 12,
+    query_config: {
+      project_ids: ["proj-7"],
+      metrics: [{ id: "latency", type: "system_metric", aggregation: "avg" }],
+      filters: [
+        {
+          column_id: "observation_type",
+          filter_config: {
+            filter_type: "text",
+            filter_op: "equals",
+            filter_value: "llm",
+          },
+        },
+      ],
+    },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.canEdit = { ...WRITER };
+    h.role = "Admin";
+    h.widgets = [latencyWidget];
+    h.dashboardData = { id: "dash-1", name: "My Dash" };
+  });
+
+  it("navigates to pre-filled alert creation from the widget card header button", () => {
+    render(<DashboardDetailView />);
+    fireEvent.click(screen.getByRole("button", { name: "Create alert" }));
+
+    expect(h.navigate).toHaveBeenCalledTimes(1);
+    const targetUrl = h.navigate.mock.calls[0][0];
+    const parsed = new URL(targetUrl, "https://app.example.com");
+    expect(parsed.pathname).toBe("/dashboard/alerts");
+    expect(parsed.searchParams.get("create")).toBe("1");
+    expect(parsed.searchParams.get("metric_type")).toBe("span_response_time");
+    expect(parsed.searchParams.get("project")).toBe("proj-7");
+    expect(parsed.searchParams.get("name")).toBe("Latency alert");
+    expect(JSON.parse(parsed.searchParams.get("filters"))).toEqual({
+      observation_type: ["llm"],
+    });
+  });
+
+  it("navigates to pre-filled alert creation from the widget options menu", () => {
+    render(<DashboardDetailView />);
+    fireEvent.click(screen.getByRole("button", { name: /widget options/i }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Create alert" }));
+
+    expect(h.navigate).toHaveBeenCalledTimes(1);
+    const targetUrl = h.navigate.mock.calls[0][0];
+    expect(targetUrl).toContain("/dashboard/alerts?create=1");
+    expect(targetUrl).toContain("metric_type=span_response_time");
+    expect(targetUrl).toContain("project=proj-7");
+  });
+
+  it("hides Create alert for SQL widgets", () => {
+    h.widgets = [
+      {
+        id: "w-sql",
+        name: "Custom SQL",
+        position: 0,
+        width: 12,
+        query_config: {
+          source: "sql",
+          project_id: "proj-7",
+          saved_query_id: "sq-1",
+        },
+      },
+    ];
+    render(<DashboardDetailView />);
+    expect(
+      screen.queryByRole("button", { name: "Create alert" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("hides Create alert when the user lacks ADD_TASKS_ALERTS permission (viewer)", () => {
+    h.canEdit = { ...VIEWER };
+    h.role = "Viewer";
+    render(<DashboardDetailView />);
+    expect(
+      screen.queryByRole("button", { name: "Create alert" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /widget options/i }),
+    ).toBeNull();
   });
 });

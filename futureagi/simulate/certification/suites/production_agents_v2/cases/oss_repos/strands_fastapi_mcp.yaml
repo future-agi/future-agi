@@ -1,0 +1,21 @@
+case_key: strands_fastapi_mcp
+name: Strands FastAPI production starter (quick OSS canary)
+tiers:
+- quick
+- full
+source:
+  kind: github
+  repository: strands-agents/samples
+  commit_sha: 7f8564d5fcda40cc79d1438f5184c450bd9daf16
+  subfolder: python/05-technical-use-cases/fastapi-strands-production-starter
+agent:
+  connector: auto
+  credentials:
+  - openai-agentcc
+  env_preset: agentcc-openai
+  env:
+    MODEL_PROVIDER: openai
+    OPENAI_MODEL_ID: vertex_ai/gemini-3.7-flash
+authorization: futureagi
+expect:
+  outcome: completed

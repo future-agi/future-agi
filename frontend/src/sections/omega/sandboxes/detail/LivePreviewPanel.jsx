@@ -143,7 +143,7 @@ export default function LivePreviewPanel({ sandbox }) {
                       data-testid="live-preview-url"
                       sx={{
                         fontFamily: "monospace",
-                        fontSize: 12,
+                        fontSize: 11,
                         overflowWrap: "anywhere",
                       }}
                     >

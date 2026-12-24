@@ -1,14 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import {
-  Alert,
-  Button,
-  Paper,
-  Skeleton,
-  Stack,
-  Typography,
-} from "@mui/material";
+import { Alert, Box, Button, Skeleton, Stack, Typography } from "@mui/material";
+import { InfoHint } from "../../components/frame";
 import { useOrganization } from "src/contexts/OrganizationContext";
+import Section from "src/components/section";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import { isPendingSaveTimeout } from "../../hooks/usePendingSave";
 import ConfirmDialog from "../../components/ConfirmDialog";
@@ -75,6 +70,7 @@ DraftNavigationNotice.propTypes = {
 
 function ScopedEditor({
   organizationId,
+  gatewayId,
   canEdit,
   blocked,
   onApplied,
@@ -82,7 +78,13 @@ function ScopedEditor({
   onActivityChange,
   draftNoticeId,
 }) {
-  const policy = useAdmissionPolicy(organizationId, canEdit, onApplied, onRead);
+  const policy = useAdmissionPolicy(
+    organizationId,
+    canEdit,
+    onApplied,
+    onRead,
+    gatewayId,
+  );
   const [draft, setDraft] = useState(null);
   const draftOpen = Boolean(draft);
   const editButtonRef = useRef(null);
@@ -228,7 +230,7 @@ function ScopedEditor({
           ? draftOpen
             ? policy.error.message
             : "The server did not reply. Try again."
-          : "Couldn't load the admission policy for this organization. Check the organization you have selected, then try again."}
+          : "Couldn't load the admission policy. Check the selected organization and try again."}
     </Alert>
   );
   // One notice, beside the action blocked: Activate in an open draft, else
@@ -311,9 +313,6 @@ function ScopedEditor({
           aria-label="Loading admission policy"
         >
           <Skeleton height={80} />
-          <Typography variant="body2">
-            Loading current admission policy…
-          </Typography>
         </Stack>
       ) : policy.error ? (
         draftReloadFailed ? null : (
@@ -348,9 +347,8 @@ function ScopedEditor({
           )}
           {blocked && canEdit && (
             <Alert severity="warning">
-              Save or discard your changes to budgets or routing before
-              activating admission caps. No unsaved settings are included in
-              this activation.
+              Save or discard budget or routing changes before activating
+              admission caps; activation doesn&apos;t include unsaved settings.
             </Alert>
           )}
           {canEdit && !draft && !actionInTile && (
@@ -360,7 +358,6 @@ function ScopedEditor({
                 <Button
                   variant="outlined"
                   data-testid="admission-deactivate"
-                  color="error"
                   disabled={blocked || policy.saving}
                   onClick={() => setConfirm(true)}
                 >
@@ -372,10 +369,11 @@ function ScopedEditor({
           {canEdit && configured && (
             <Typography variant="body2" color="text.secondary">
               Turning off daily caps also removes the base per-run ceiling for
-              new runs. Existing runs keep their stored limits, and other
-              limits, including routing rollout ceilings, still apply. Spend and
-              first-activation records are not reset. The change uses the
-              displayed revision; a stale revision is refused.
+              new runs.
+              <InfoHint
+                label="About turning off daily caps"
+                title="Existing runs keep their stored limits, and other limits, including routing rollout ceilings, still apply. Spend and first-activation records are not reset. The change uses the displayed revision; a stale revision is refused."
+              />
             </Typography>
           )}
         </>
@@ -403,6 +401,7 @@ function ScopedEditor({
         isLoading={confirm && (policy.saving || blocked)}
         title={DEACTIVATE_TITLE}
         confirmLabel="Turn off daily caps"
+        confirmColor="error"
         showClose
         message={DEACTIVATE_MESSAGE}
       />
@@ -411,6 +410,7 @@ function ScopedEditor({
 }
 ScopedEditor.propTypes = {
   organizationId: PropTypes.string.isRequired,
+  gatewayId: PropTypes.string,
   canEdit: PropTypes.bool.isRequired,
   blocked: PropTypes.bool,
   onApplied: PropTypes.func,
@@ -423,39 +423,34 @@ export default function AdmissionCapEditor({ panelRef, headingRef, ...props }) {
   const { currentOrganizationId } = useOrganization();
   const { canEdit } = useGatewayAdmin();
   return (
-    <Paper
-      ref={panelRef}
-      variant="outlined"
-      sx={{ p: 2, mb: 3 }}
-      data-testid="admission-cap-policy"
-    >
-      <Typography
-        ref={headingRef}
-        tabIndex={-1}
-        component="h3"
-        variant="subtitle1"
-        fontWeight="600"
-        sx={{ mb: 0.5 }}
-      >
-        Admission cap activation
-      </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        Review admission caps for this organization. If this gateway may not
-        enforce budgets, a note at the top of this tab says so.
-      </Typography>
-      {currentOrganizationId ? (
-        <ScopedEditor
-          key={`${currentOrganizationId}:${canEdit}`}
-          organizationId={String(currentOrganizationId)}
-          canEdit={canEdit}
-          {...props}
-        />
-      ) : (
-        <Alert severity="info">
-          Select an organization to read its admission policy.
-        </Alert>
-      )}
-    </Paper>
+    <Box ref={panelRef} sx={{ mb: 3 }} data-testid="admission-cap-policy">
+      <Section variant="panel">
+        <Typography
+          ref={headingRef}
+          tabIndex={-1}
+          component="h3"
+          typography="m3"
+          sx={{ mb: 0.5 }}
+        >
+          Admission cap activation
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Review this organization&apos;s admission caps.
+        </Typography>
+        {currentOrganizationId ? (
+          <ScopedEditor
+            key={`${currentOrganizationId}:${canEdit}`}
+            organizationId={String(currentOrganizationId)}
+            canEdit={canEdit}
+            {...props}
+          />
+        ) : (
+          <Alert severity="info">
+            Select an organization to read its admission policy.
+          </Alert>
+        )}
+      </Section>
+    </Box>
   );
 }
 

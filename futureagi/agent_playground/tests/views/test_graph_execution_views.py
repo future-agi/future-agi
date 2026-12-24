@@ -710,6 +710,29 @@ class TestNodeExecutionDetail:
         assert result["inputs"][0]["port_direction"] == "input"
         assert result["outputs"][0]["port_direction"] == "output"
 
+    def test_names_template_and_ports_from_the_run(
+        self, authenticated_client, active_graph_version, node_template
+    ):
+        """The run carries the template name and port names; no canvas lookup."""
+        graph_exec, node_exec = self._create_execution_with_data(
+            active_graph_version, node_template
+        )
+
+        url = reverse(
+            "graph-node-execution-detail",
+            kwargs={
+                "execution_id": graph_exec.id,
+                "node_execution_id": node_exec.id,
+            },
+        )
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.data["result"]
+        assert result["node_template_name"] == "test_template"
+        assert result["inputs"][0]["port_display_name"] == "input1"
+        assert result["outputs"][0]["port_display_name"] == "output1"
+
     def test_duration_calculated(
         self, authenticated_client, active_graph_version, node_template
     ):

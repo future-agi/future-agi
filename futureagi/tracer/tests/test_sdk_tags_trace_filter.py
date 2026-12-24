@@ -46,6 +46,13 @@ def test_normalize_and_merge_sdk_tags():
         "prod",
         "canary",
     ]
+    # A tag saved from the UI keeps its shape and counts as its name.
+    saved = {"name": "vip", "color": "#7857FC"}
+    assert _merge_trace_tags([saved, "beta"], ["vip", "prod"]) == [
+        saved,
+        "beta",
+        "prod",
+    ]
 
 
 def test_prepare_trace_update_data_propagates_sdk_tags_from_root_and_child_spans():
@@ -123,6 +130,10 @@ def test_trace_writer_serializes_sdk_tags_for_clickhouse_traces_table():
         updated_at=now,
         deleted=False,
     )
+    row = dict(zip(_TRACE_COLUMNS, _trace_to_row(trace), strict=True))
+    assert json.loads(row["tags"]) == ["prod", "canary"]
+    # The tag filter matches strings, so a UI tag is written as its name.
+    trace.tags = [{"name": "prod", "color": "#7857FC"}, "canary"]
     row = dict(zip(_TRACE_COLUMNS, _trace_to_row(trace), strict=True))
     assert json.loads(row["tags"]) == ["prod", "canary"]
 

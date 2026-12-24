@@ -632,7 +632,7 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
           dashPage.getByPlaceholder('Untitled Dashboard').press('Enter'),
         ]);
         await receipt('dashboard-named', named);
-        await dashPage.getByRole('button', { name: /^add widget$/i }).first().click();
+        await dashPage.getByTestId('empty-dashboard-custom-chart-card').click();
         await dashPage.getByText('Untitled widget', { exact: true }).click();
         await dashPage.getByPlaceholder('Untitled widget').fill(widgetName);
         await dashPage.getByPlaceholder('Untitled widget').press('Enter');

@@ -21,6 +21,12 @@ vi.mock("src/api/agent-playground/agent-playground", () => ({
     fetchNextPage: mockFetchNextPage,
     hasNextPage: false,
   }),
+  useGetVersionDetail: () => ({
+    data: undefined,
+    isFetching: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
 }));
 
 vi.mock("src/hooks/use-scroll-end", () => ({

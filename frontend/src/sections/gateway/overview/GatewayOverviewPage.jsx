@@ -6,15 +6,18 @@ import { enqueueSnackbar } from "notistack";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Link from "@mui/material/Link";
 import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
+import ToggleButton from "@mui/material/ToggleButton";
+import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
-import { RouterLink } from "src/routes/components";
+import MetricStrip from "src/components/metric-strip";
+import Section from "src/components/section";
 import { paths } from "src/routes/paths";
+import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import axios, { endpoints } from "src/utils/axios";
 import {
   HEALTH_CHECK_TIMEOUT_MESSAGE,
@@ -32,6 +35,8 @@ import {
   GatewayEmptyState,
   GatewayGrid,
   GatewayPageFrame,
+  InfoHint,
+  PageLink,
 } from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
@@ -55,12 +60,7 @@ import GettingStarted from "../onboarding/GettingStarted";
 import { resolveGatewayRequestCounter } from "../onboarding/requestCounter";
 import { setupReadiness } from "../onboarding/setupReadiness";
 import { useRequestCount } from "../onboarding/useRequestCount";
-import {
-  CopyButton,
-  Figure,
-  GatewayHealthChip,
-  SettingsPanel,
-} from "../settings/ui";
+import { CopyButton, GatewayHealthChip, SettingsPanel } from "../settings/ui";
 import { isPermissionError } from "../settings/useSettingsWriteAccess";
 import CostTotal from "../components/CostTotal";
 import { overviewCost, val } from "../utils/analyticsHelpers";
@@ -207,8 +207,8 @@ const ERROR_RATE_LIMIT = 5;
 function errorRateHint(requests, errorRate) {
   if (!requests || errorRate == null) return null;
   return errorRate > ERROR_RATE_LIMIT
-    ? { text: "Above 5%", color: "status.danger.fg" }
-    : { text: "Under 5%", color: "status.success.fg" };
+    ? { text: "Above 5%", role: "danger" }
+    : { text: "Under 5%", role: "success" };
 }
 
 // Each figure opens the Analytics view it sums up.
@@ -217,98 +217,66 @@ const KPI_ANALYTICS = {
   cost: `${gw.analytics}/cost`,
   latency: `${gw.analytics}/latency`,
   errors: `${gw.analytics}/errors`,
-  cache: `${gw.providers}?tab=cache`,
-};
-
-function KpiLink({ href, children }) {
-  return (
-    <Link
-      component={RouterLink}
-      href={href}
-      color="inherit"
-      underline="hover"
-      sx={{ display: "block", minWidth: 0 }}
-    >
-      {children}
-    </Link>
-  );
-}
-
-KpiLink.propTypes = {
-  href: PropTypes.string.isRequired,
-  children: PropTypes.node.isRequired,
+  cache: `${gw.providers}/cache`,
 };
 
 function Kpis({ overview }) {
+  const navigate = useNavigate();
   const requests = num(val(overview?.total_requests));
   const latency = num(val(overview?.avg_latency_ms));
   const errorRate = num(val(overview?.error_rate));
   const cacheHitRate = num(val(overview?.cache_hit_rate));
   const cacheHits = num(val(overview?.cache_hits));
   const errorHint = errorRateHint(requests, errorRate);
+  const open = (key) => () => navigate(KPI_ANALYTICS[key]);
   return (
-    <Box
-      data-testid="overview-kpis"
-      sx={{
-        display: "grid",
-        gridTemplateColumns: {
-          xs: "1fr 1fr",
-          md: "repeat(3, minmax(0, 1fr))",
-          lg: "repeat(5, minmax(0, 1fr))",
-        },
-        gap: 2,
-      }}
-    >
-      <KpiLink href={KPI_ANALYTICS.requests}>
-        <Figure
-          label="Requests"
-          value={requests == null ? "—" : requests.toLocaleString()}
-        />
-      </KpiLink>
-      <KpiLink href={KPI_ANALYTICS.cost}>
-        <Figure
-          label="Cost"
-          value={overview ? <CostTotal {...overviewCost(overview)} /> : "—"}
-        />
-      </KpiLink>
-      <KpiLink href={KPI_ANALYTICS.latency}>
-        <Figure
-          label="Avg latency"
-          value={
-            latency == null || !requests ? "—" : `${Math.round(latency)} ms`
-          }
-        />
-      </KpiLink>
-      <KpiLink href={KPI_ANALYTICS.errors}>
-        <Figure
-          label="Error rate"
-          value={
-            errorRate == null || !requests ? "—" : `${errorRate.toFixed(1)}%`
-          }
-          caption={
-            errorHint && (
-              <Box component="span" sx={{ color: errorHint.color }}>
-                {errorHint.text}
-              </Box>
-            )
-          }
-        />
-      </KpiLink>
-      <KpiLink href={KPI_ANALYTICS.cache}>
-        <Figure
-          label="Cache hit rate"
-          value={
-            cacheHitRate == null || !requests
-              ? "—"
-              : `${cacheHitRate.toFixed(1)}%`
-          }
-          caption={
-            cacheHits != null && cacheHits > 0
-              ? `${cacheHits.toLocaleString()} cached`
-              : undefined
-          }
-        />
-      </KpiLink>
+    <Box data-testid="overview-kpis">
+      <MetricStrip
+        wrap
+        items={[
+          {
+            key: "requests",
+            label: "Requests",
+            value: requests == null ? "—" : requests.toLocaleString(),
+            onClick: open("requests"),
+          },
+          {
+            key: "cost",
+            label: "Cost",
+            value: overview ? <CostTotal {...overviewCost(overview)} /> : "—",
+            onClick: open("cost"),
+          },
+          {
+            key: "latency",
+            label: "Avg latency",
+            value:
+              latency == null || !requests ? "—" : `${Math.round(latency)} ms`,
+            onClick: open("latency"),
+          },
+          {
+            key: "errors",
+            label: "Error rate",
+            value:
+              errorRate == null || !requests ? "—" : `${errorRate.toFixed(1)}%`,
+            hint: errorHint?.text,
+            hintRole: errorHint?.role,
+            onClick: open("errors"),
+          },
+          {
+            key: "cache",
+            label: "Cache hit rate",
+            value:
+              cacheHitRate == null || !requests
+                ? "—"
+                : `${cacheHitRate.toFixed(1)}%`,
+            hint:
+              cacheHits != null && cacheHits > 0
+                ? `${cacheHits.toLocaleString()} cached`
+                : undefined,
+            onClick: open("cache"),
+          },
+        ]}
+      />
     </Box>
   );
 }
@@ -327,6 +295,7 @@ function ReadPanel({ query, label, children }) {
         severity="warning"
         action={
           <Button
+            variant="outlined"
             color="inherit"
             size="small"
             disabled={query.isFetching}
@@ -541,6 +510,13 @@ export default function GatewayOverviewPage() {
       ? CREDITS_ROUTE.API_KEY
       : CREDITS_ROUTE.NONE,
   );
+  // Credit-eligible models still loading, with nothing else to choose from.
+  const creditModelsLoading =
+    !candidates.length &&
+    managedOffered &&
+    readPending(catalogQuery) &&
+    !readFailed(providerQuery) &&
+    !readPending(providerQuery);
   const checkSetup = () =>
     Promise.allSettled(
       [providerQuery, keysQuery, managedStatus, requestQuery].map((query) =>
@@ -573,6 +549,7 @@ export default function GatewayOverviewPage() {
   if (error || !gateway) {
     return frame(
       <GatewayEmptyState
+        variant="error"
         icon="gateway"
         title="Couldn't reach the AI Gateway"
         description={
@@ -606,6 +583,7 @@ export default function GatewayOverviewPage() {
     <GatewayAdminOnly allowed={canEdit}>
       <Button
         size="small"
+        variant="outlined"
         color="inherit"
         onClick={() => healthCheck.mutate(gatewayId)}
         disabled={!canEdit || !gatewayId || healthCheck.isPending}
@@ -702,6 +680,7 @@ export default function GatewayOverviewPage() {
             action={
               !deploymentModeConfirmed && retryDeploymentMode ? (
                 <Button
+                  variant="outlined"
                   color="inherit"
                   size="small"
                   onClick={() => retryDeploymentMode()}
@@ -728,47 +707,24 @@ export default function GatewayOverviewPage() {
         )}
         {quickstartUrl ? (
           <Stack spacing={2} sx={{ minWidth: 0 }}>
-            <Typography
-              typography="s2"
-              color="text.secondary"
-              sx={{ maxWidth: "80ch" }}
-            >
-              Your gateway API key authenticates your application. A provider
-              key connects your provider account; requests through it are billed
-              by that provider. Do not put a provider key in these examples.
+            <Typography typography="s2" color="text.secondary">
+              Use your gateway API key here, never a provider key.
+              <InfoHint
+                label="About provider keys"
+                title="A provider key connects your provider account, and requests through it are billed by that provider."
+              />
             </Typography>
-            <Stack
-              direction="row"
-              gap={1}
-              sx={{ flexWrap: "wrap" }}
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              value={recipe}
+              onChange={(_, next) => next && setRecipe(next)}
               aria-label="Request recipes"
+              sx={{ alignSelf: "flex-start" }}
             >
-              <Button
-                size="small"
-                variant="outlined"
-                sx={{
-                  bgcolor: recipe === "request" ? "action.selected" : undefined,
-                }}
-                color={recipe === "request" ? "primary" : "inherit"}
-                aria-pressed={recipe === "request"}
-                onClick={() => setRecipe("request")}
-              >
-                First request
-              </Button>
-              <Button
-                size="small"
-                variant="outlined"
-                sx={{
-                  bgcolor:
-                    recipe === "discover" ? "action.selected" : undefined,
-                }}
-                color={recipe === "discover" ? "primary" : "inherit"}
-                aria-pressed={recipe === "discover"}
-                onClick={() => setRecipe("discover")}
-              >
-                Discover models
-              </Button>
-            </Stack>
+              <ToggleButton value="request">First request</ToggleButton>
+              <ToggleButton value="discover">Discover models</ToggleButton>
+            </ToggleButtonGroup>
             {recipe === "request" && (
               <>
                 {candidates.length > 0 && (
@@ -807,50 +763,41 @@ export default function GatewayOverviewPage() {
                   </Typography>
                 ) : (
                   <Stack spacing={1}>
-                    <Typography typography="s2" color="text.secondary">
-                      {readFailed(providerQuery) || readPending(providerQuery)
-                        ? "Configured models could not be confirmed yet. Try the Providers panel below again, or discover models with your gateway key."
-                        : candidates.length
-                          ? creditOnly
-                            ? "Choose a credit-eligible model to prepare a chat-shaped example on Future AGI credits. Selecting and copying do not send a request."
-                            : "Choose a configured model to prepare a chat-shaped example. Selecting and copying do not send a request."
-                          : managedOffered
-                            ? readPending(catalogQuery)
-                              ? "Loading credit-eligible models…"
-                              : "Credit-eligible models could not be listed. Browse models for API examples, or add and apply a provider."
-                            : "No usable configured model is selected. Add and apply a provider, or browse models for API examples."}
-                    </Typography>
-                    <Stack direction="row" gap={2} sx={{ flexWrap: "wrap" }}>
-                      <Link
-                        component={RouterLink}
-                        href={gw.providers}
-                        typography="s2"
-                      >
-                        Manage providers
-                      </Link>
-                      <Link
-                        component={RouterLink}
-                        href={gw.models}
-                        typography="s2"
-                      >
-                        Browse models
-                      </Link>
-                    </Stack>
+                    {creditModelsLoading ? (
+                      <Skeleton
+                        role="status"
+                        aria-label="Loading credit-eligible models…"
+                        variant="rounded"
+                        height={20}
+                        sx={{ maxWidth: 360 }}
+                      />
+                    ) : (
+                      <Typography typography="s2" color="text.secondary">
+                        {readFailed(providerQuery) || readPending(providerQuery)
+                          ? "Configured models could not be confirmed yet. Try the Providers panel below again, or discover models with your gateway key."
+                          : candidates.length
+                            ? creditOnly
+                              ? "Choose a credit-eligible model for a chat example on Future AGI credits. Copying sends nothing."
+                              : "Choose a configured model for a chat example. Copying sends nothing."
+                            : managedOffered
+                              ? "Credit-eligible models could not be listed. Browse models for API examples, or add and apply a provider."
+                              : "No usable configured model is selected. Add and apply a provider, or browse models for API examples."}
+                      </Typography>
+                    )}
+                    <PageLink to={gw.models} sx={{ alignSelf: "flex-start" }}>
+                      Browse models
+                    </PageLink>
                   </Stack>
                 )}
               </>
             )}
             {recipe === "discover" && (
-              <Typography
-                typography="s2"
-                color="text.secondary"
-                sx={{ maxWidth: "80ch" }}
-              >
-                List models with your gateway API key. Copy an exact returned
-                model ID, not its display name. The models visible to your key
-                can differ from the catalog. An auto entry does not guarantee
-                eligible routing candidates. Copying this recipe does not send a
-                request.
+              <Typography typography="s2" color="text.secondary">
+                List the models your key can use, then copy an exact model ID.
+                <InfoHint
+                  label="About discovered models"
+                  title="Use the returned ID, not the display name. Your key may see different models than the catalog, and an auto entry does not guarantee a routing candidate. Copying does not send a request."
+                />
               </Typography>
             )}
             <GatewaySnippetKey
@@ -871,14 +818,7 @@ export default function GatewayOverviewPage() {
             <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>
               AGENTCC_API_KEY
             </Box>{" "}
-            to one of your API keys.{" "}
-            <Link
-              component={RouterLink}
-              href={`${gw.keys}?create=1`}
-              underline="hover"
-            >
-              Create a key
-            </Link>
+            to one of your API keys.
           </Typography>
         )}
       </SettingsPanel>
@@ -889,14 +829,7 @@ export default function GatewayOverviewPage() {
             {creditGuidance(currentData(managedStatus), readiness.managed)}
           </Typography>
           {managedOffered && (
-            <Link
-              component={RouterLink}
-              href={gw.models}
-              typography="s2"
-              underline="hover"
-            >
-              Browse credit-eligible models
-            </Link>
+            <PageLink to={gw.models}>Browse credit-eligible models</PageLink>
           )}
         </Stack>
       </ReadPanel>
@@ -913,7 +846,7 @@ export default function GatewayOverviewPage() {
         tryItUnavailableReason={tryItUnavailableReason}
       />
 
-      <SettingsPanel
+      <Section
         title="Last 24 hours"
         description={
           requestCounter.loggingOff &&
@@ -922,29 +855,21 @@ export default function GatewayOverviewPage() {
             ? "Request logging is off; counts below reflect live gateway counters."
             : "Every request through this gateway, from the request logs."
         }
-        sx={PANEL_SX}
         actions={
           <Stack direction="row" spacing={2} alignItems="center">
-            {(requestCounter.effectiveRequestCount > 0 ||
-              requestCounter.hasKeyActivity) && (
-              <Typography
-                typography="s3"
-                color="text.secondary"
-                data-testid="gateway-request-counter"
-              >
-                {requestCounter.effectiveRequestCount > 0
-                  ? `${requestCounter.effectiveRequestCount.toLocaleString()} ${requestCounter.effectiveRequestCount === 1 ? "request" : "requests"} observed`
-                  : "API key activity detected"}
-              </Typography>
-            )}
-            <Link
-              component={RouterLink}
-              href={gw.analytics}
-              typography="s2"
-              underline="hover"
-            >
-              Open analytics
-            </Link>
+            {/* The Requests figure gives the count; with none counted, key
+                activity is still worth saying. */}
+            {!(requestCounter.effectiveRequestCount > 0) &&
+              requestCounter.hasKeyActivity && (
+                <Typography
+                  typography="s3"
+                  color="text.secondary"
+                  data-testid="gateway-request-counter"
+                >
+                  API key activity detected
+                </Typography>
+              )}
+            <PageLink to={gw.analytics}>Open analytics</PageLink>
           </Stack>
         }
       >
@@ -957,30 +882,15 @@ export default function GatewayOverviewPage() {
             </Typography>
           )}
         </ReadPanel>
-      </SettingsPanel>
+      </Section>
 
-      <SettingsPanel
+      <Section
         title="Providers"
         description="Where the gateway sends requests for your own keys. Live errors are in Monitoring."
-        sx={PANEL_SX}
         actions={
           <Stack direction="row" gap={2}>
-            <Link
-              component={RouterLink}
-              href={gw.monitoring}
-              typography="s2"
-              underline="hover"
-            >
-              Monitoring
-            </Link>
-            <Link
-              component={RouterLink}
-              href={gw.providers}
-              typography="s2"
-              underline="hover"
-            >
-              Manage providers
-            </Link>
+            <PageLink to={gw.monitoring}>Monitoring</PageLink>
+            <PageLink to={gw.providers}>Manage providers</PageLink>
           </Stack>
         }
       >
@@ -1015,7 +925,11 @@ export default function GatewayOverviewPage() {
                 columnDefs={PROVIDER_COLUMNS}
                 stateKey="gateway-overview-providers"
                 getRowId={(params) => String(params.data.id)}
-                height={Math.max(providerRows.length, 1) * 40 + 42}
+                height={
+                  Math.max(providerRows.length, 1) * ROW_HEIGHT.default +
+                  TABLE_HEADER_HEIGHT.default +
+                  2
+                }
                 tooltipShowDelay={300}
                 emptyState={{
                   icon: "providers",
@@ -1034,7 +948,7 @@ export default function GatewayOverviewPage() {
             </Typography>
           )}
         </ReadPanel>
-      </SettingsPanel>
+      </Section>
     </>,
   );
 }

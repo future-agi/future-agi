@@ -212,7 +212,7 @@ export default function SkillSourceBar({ source, sortNotApplied = false, linkUnr
   return (
     <Box role="region" aria-label={COPY.label} sx={barSx}>
       <Stack direction="row" spacing={1} alignItems="center" useFlexGap sx={{ flexWrap: "wrap", minWidth: 0 }}>
-        <Iconify icon="solar:book-bookmark-linear" width={16} sx={{ color: "text.secondary", flexShrink: 0 }} />
+        <Iconify icon="solar:book-bookmark-linear" width={14} sx={{ color: "text.secondary", flexShrink: 0 }} />
         {resolving ? (
           <Skeleton variant="text" width={240} aria-label={COPY.label} />
         ) : (
@@ -238,7 +238,7 @@ export default function SkillSourceBar({ source, sortNotApplied = false, linkUnr
             variant="text"
             component={RouterLink}
             to={backHref}
-            startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
+            startIcon={<Iconify icon="solar:arrow-left-linear" width={13} />}
           >
             {COPY.backTo(backName || (skillId ? OBSERVE_SKILL_COPY.fields["skill.id"].toLowerCase() : OBSERVE_SKILL_COPY.context.toLowerCase()))}
           </Button>

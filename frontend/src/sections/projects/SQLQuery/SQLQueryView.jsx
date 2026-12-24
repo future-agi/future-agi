@@ -20,6 +20,7 @@ import {
 } from "@mui/material";
 import { useDashboardList } from "src/hooks/useDashboards";
 import { useAuthContext } from "src/auth/hooks";
+import OpenTopicsButton from "src/sections/insights-hub/OpenTopicsButton";
 import { closeSnackbar, enqueueSnackbar } from "notistack";
 import { errorMessage, sqlApi } from "./api";
 import useSQLExecution from "./useSQLExecution";
@@ -336,13 +337,16 @@ export default function SQLQueryView() {
               Read-only ClickHouse SQL · Project scoped
             </Typography>
           </Box>
-          <MetaLine
-            role="group"
-            aria-label="Query limits"
-            icon="solar:info-circle-linear"
-            title="Each run stops after 30 seconds and returns at most 10,000 rows or 8 MB of results."
-            parts={["30 s timeout", "10,000-row limit", "8 MB result limit"]}
-          />
+          <Stack direction="row" alignItems="center" spacing={1.5}>
+            <MetaLine
+              role="group"
+              aria-label="Query limits"
+              icon="solar:info-circle-linear"
+              title="Each run stops after 30 seconds and returns at most 10,000 rows or 8 MB of results."
+              parts={["30 s timeout", "10,000-row limit", "8 MB result limit"]}
+            />
+            <OpenTopicsButton projectId={observeId} />
+          </Stack>
         </Stack>
         {catalog?.identity_semantics && (
           <Stack
@@ -360,7 +364,7 @@ export default function SQLQueryView() {
           >
             <Iconify
               icon="solar:info-circle-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.secondary", mt: "1px", flexShrink: 0 }}
             />
             <Typography sx={{ typography: "s2", color: "text.secondary" }}>
@@ -723,7 +727,7 @@ export default function SQLQueryView() {
               >
                 <Iconify
                   icon="solar:code-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.secondary", flexShrink: 0 }}
                 />
                 <Typography
@@ -742,7 +746,7 @@ export default function SQLQueryView() {
                     spacing={0.5}
                     sx={{ color: warningText }}
                   >
-                    <Iconify icon="solar:pen-linear" width={12} />
+                    <Iconify icon="solar:pen-linear" width={11} />
                     <Typography
                       component="span"
                       sx={{
@@ -791,7 +795,7 @@ export default function SQLQueryView() {
                   startAdornment: (
                     <Iconify
                       icon="solar:calendar-linear"
-                      width={16}
+                      width={14}
                       sx={{ color: "text.secondary", mr: 1, flexShrink: 0 }}
                     />
                   ),
@@ -820,7 +824,9 @@ export default function SQLQueryView() {
                 aria-keyshortcuts={
                   shortcut === "⌘" ? "Meta+Enter" : "Control+Enter"
                 }
-                disabled={busy || !catalog || executionUnavailable || !sql.trim()}
+                disabled={
+                  busy || !catalog || executionUnavailable || !sql.trim()
+                }
               >
                 Run query
               </Button>
@@ -858,7 +864,7 @@ export default function SQLQueryView() {
               onMount={mountEditor}
               options={{
                 minimap: { enabled: false },
-                fontSize: 14,
+                fontSize: 13,
                 lineHeight: SQL_EDITOR_LINE_HEIGHT,
                 padding: {
                   top: SQL_EDITOR_PADDING,
@@ -899,7 +905,7 @@ export default function SQLQueryView() {
               >
                 <Iconify
                   icon="solar:keyboard-linear"
-                  width={14}
+                  width={13}
                   sx={{ color: "text.disabled" }}
                 />
                 <Typography sx={{ typography: "s3", color: "text.secondary" }}>
@@ -1045,7 +1051,7 @@ export default function SQLQueryView() {
                     >
                       <Iconify
                         icon={icon}
-                        width={16}
+                        width={14}
                         sx={{ color: "text.secondary", flexShrink: 0 }}
                       />
                       <Box>

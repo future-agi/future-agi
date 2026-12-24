@@ -622,7 +622,7 @@ const LatestSelectionBar = () => {
       startIcon={
         <SvgColor
           src={`/assets/icons/action_buttons/ic_run_prompt.svg`}
-          sx={{ width: "18px", height: "18px", color: "text.secondary" }}
+          sx={{ width: "16px", height: "16px", color: "text.secondary" }}
         />
       }
       onClick={() => {
@@ -657,7 +657,7 @@ const LatestSelectionBar = () => {
       startIcon={
         <SvgColor
           src={`/assets/icons/components/ic_delete.svg`}
-          sx={{ width: "20px", height: "20px", color: "text.secondary" }}
+          sx={{ width: "18px", height: "18px", color: "text.secondary" }}
         />
       }
       onClick={() => {
@@ -720,7 +720,7 @@ const LatestSelectionBar = () => {
                         sx={{ color: "text.secondary" }}
                       />
                     }
-                    endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+                    endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
                     onClick={(e) => {
                       const anchorEl = e.currentTarget;
                       setSplitMenu({ anchorEl, rows: null });
@@ -773,8 +773,8 @@ const LatestSelectionBar = () => {
                       <SvgColor
                         src="/assets/icons/action_buttons/ic_experiment.svg"
                         sx={{
-                          width: 18,
-                          height: 18,
+                          width: 16,
+                          height: 16,
                           color: "text.secondary",
                         }}
                       />
@@ -792,7 +792,7 @@ const LatestSelectionBar = () => {
                       size="small"
                       disabled={!canUpdate || resolving}
                       startIcon={
-                        <Iconify icon="solar:magic-stick-3-linear" width={16} />
+                        <Iconify icon="solar:magic-stick-3-linear" width={14} />
                       }
                       onClick={() =>
                         withRows(
@@ -818,7 +818,7 @@ const LatestSelectionBar = () => {
                       size="small"
                       disabled={resolving}
                       startIcon={
-                        <Iconify icon="solar:download-linear" width={16} />
+                        <Iconify icon="solar:download-linear" width={14} />
                       }
                       onClick={() =>
                         withIds(
@@ -839,8 +839,8 @@ const LatestSelectionBar = () => {
                       variant="text"
                       size="small"
                       disabled={!canUpdate || resolving}
-                      startIcon={<Iconify icon="solar:checklist-linear" width={16} />}
-                      endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+                      startIcon={<Iconify icon="solar:checklist-linear" width={14} />}
+                      endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
                       onClick={(e) => setStatusAnchor(e.currentTarget)}
                       data-testid="selection-status"
                     >
@@ -860,7 +860,7 @@ const LatestSelectionBar = () => {
                         <ListItemIcon>
                           <Iconify
                             icon="solar:checklist-linear"
-                            width={16}
+                            width={14}
                           />
                         </ListItemIcon>
                         Approve
@@ -874,7 +874,7 @@ const LatestSelectionBar = () => {
                         <ListItemIcon>
                           <Iconify
                             icon="solar:history-linear"
-                            width={16}
+                            width={14}
                           />
                         </ListItemIcon>
                         Mark as needs review
@@ -888,7 +888,7 @@ const LatestSelectionBar = () => {
                         }}
                       >
                         <ListItemIcon>
-                          <Iconify icon="solar:archive-linear" width={16} />
+                          <Iconify icon="solar:archive-linear" width={14} />
                         </ListItemIcon>
                         Archive…
                       </MenuItem>
@@ -901,7 +901,7 @@ const LatestSelectionBar = () => {
                         }}
                       >
                         <ListItemIcon>
-                          <Iconify icon="solar:tag-linear" width={16} />
+                          <Iconify icon="solar:tag-linear" width={14} />
                         </ListItemIcon>
                         Tag…
                       </MenuItem>
@@ -914,7 +914,7 @@ const LatestSelectionBar = () => {
                         <ListItemIcon>
                           <Iconify
                             icon="solar:archive-up-bold"
-                            width={16}
+                            width={14}
                           />
                         </ListItemIcon>
                         Restore
@@ -962,7 +962,7 @@ const LatestSelectionBar = () => {
                     <StyledButton
                       variant="text"
                       size="small"
-                      endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+                      endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
                       onClick={(e) => setMoreAnchor(e.currentTarget)}
                     >
                       More
@@ -983,7 +983,7 @@ const LatestSelectionBar = () => {
                         <ListItemIcon>
                           <SvgColor
                             src="/assets/icons/action_buttons/ic_run_prompt.svg"
-                            sx={{ width: 16, height: 16 }}
+                            sx={{ width: 14, height: 14 }}
                           />
                         </ListItemIcon>
                         Run
@@ -997,7 +997,7 @@ const LatestSelectionBar = () => {
                         }}
                       >
                         <ListItemIcon>
-                          <Iconify icon="solar:copy-linear" width={16} />
+                          <Iconify icon="solar:copy-linear" width={14} />
                         </ListItemIcon>
                         Duplicate
                       </MenuItem>
@@ -1009,7 +1009,7 @@ const LatestSelectionBar = () => {
                         }}
                       >
                         <ListItemIcon>
-                          <Iconify icon="solar:test-tube-linear" width={16} />
+                          <Iconify icon="solar:test-tube-linear" width={14} />
                         </ListItemIcon>
                         {EVIDENCE_COPY.action}
                       </MenuItem>
@@ -1026,7 +1026,7 @@ const LatestSelectionBar = () => {
                         <ListItemIcon>
                           <SvgColor
                             src="/assets/icons/components/ic_delete.svg"
-                            sx={{ width: 16, height: 16 }}
+                            sx={{ width: 14, height: 14 }}
                           />
                         </ListItemIcon>
                         Delete
@@ -1256,7 +1256,7 @@ const AsOfSelectionBar = ({ asOfNumber, versionId }) => {
           variant="text"
           size="small"
           disabled={busy || !exportRows.length}
-          startIcon={<Iconify icon="solar:download-linear" width={16} />}
+          startIcon={<Iconify icon="solar:download-linear" width={14} />}
           onClick={() =>
             setExportFilter(
               datasetSelectionFilter(exportRows.map((r) => r.row_id)),
@@ -1271,7 +1271,7 @@ const AsOfSelectionBar = ({ asOfNumber, versionId }) => {
         <StyledButton
           variant="text"
           size="small"
-          startIcon={<Iconify icon="solar:restart-linear" width={16} />}
+          startIcon={<Iconify icon="solar:restart-linear" width={14} />}
           onClick={openRestore}
           data-testid="selection-restore-rows"
         >

@@ -151,6 +151,10 @@ def _get_client():
                 password=cfg["password"] or "",
                 database=cfg["database"],
                 send_receive_timeout=15,
+                # Shared by request, thread-pool and activity threads: a session
+                # id would make clickhouse-connect refuse a second in-flight
+                # insert, and the refused row has no PG source to restore it.
+                autogenerate_session_id=False,
             )
     return _client
 
@@ -326,9 +330,10 @@ def mirror_curated_dimensions_to_clickhouse(
                 "trace_sessions", rows, column_names=list(_TRACE_SESSION_COLUMNS)
             )
     except Exception as e:  # noqa: BLE001 — best-effort by design
+        # The class only: a ClickHouse error can quote user ids or metadata.
         log.warning(
             "curated_dual_write_failed",
-            err=str(e),
+            error_type=type(e).__name__,
             n_end_users=len(eu_list),
             n_sessions=len(s_list),
         )

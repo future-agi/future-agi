@@ -104,7 +104,10 @@ describe("Analytics window label", () => {
       `/dashboard/gateway/analytics?start=${start.toISOString()}&end=${end.toISOString()}`,
     );
     const label = await screen.findByText(/Refresh keeps these bounds/);
-    const times = label.querySelectorAll("time");
+    // The same line ends with the overview's last read time: leave it out.
+    const times = [...label.querySelectorAll("time")].filter(
+      (t) => !t.closest('[aria-label="Overview freshness"]'),
+    );
     expect(times).toHaveLength(2);
     const day = /^[A-Z][a-z]{2} \d{1,2}, (\d{4}, )?\d{2}:\d{2} [AP]M$/;
     times.forEach((t) => {
@@ -118,6 +121,16 @@ describe("Analytics window label", () => {
 });
 
 describe("Analytics load error", () => {
+  it("asks for a shorter time range when the query took too long", async () => {
+    const message = "This took too long. Choose a shorter time range.";
+    mockGet.mockImplementation(() =>
+      Promise.reject({ statusCode: 400, code: "query_timeout", message }),
+    );
+    renderAt("/dashboard/gateway/analytics");
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.queryByText(/did not answer/)).not.toBeInTheDocument();
+  });
+
   it("shows one error block with a plain reason and one Try again when the gateway cannot be reached", async () => {
     const user = userEvent.setup();
     mockGet.mockImplementation(networkError);
@@ -145,7 +158,7 @@ describe("Analytics load error", () => {
     mockGet.mockImplementation(answer);
     await user.click(screen.getByRole("button", { name: "Try again" }));
     const kpis = within(
-      await screen.findByRole("list", { name: "Key metrics" }),
+      await screen.findByRole("group", { name: "Key metrics" }),
     );
     expect(await kpis.findByText("603")).toBeInTheDocument();
     await waitFor(() =>

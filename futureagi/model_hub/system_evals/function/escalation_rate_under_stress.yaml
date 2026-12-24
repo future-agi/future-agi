@@ -1,0 +1,104 @@
+eval_id: 295
+name: escalation_rate_under_stress
+display_name: "Escalation Rate Under Stress"
+description: Computes stress resilience as 1 minus the escalation rate across stress simulation sessions (higher is better; 1.0 means zero escalations, 0.0 means all sessions escalated).
+criteria: Measures 1 - escalation_rate across stress-condition simulation sessions; lower escalation rates yield higher scores.
+eval_tags:
+- Simulation
+- Agent
+- Voice
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Simulation results JSON list (or injected via _simulation_results).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import re
+
+        def _parse_bool(value, field_name):
+            if isinstance(value, bool):
+                return value
+            if isinstance(value, (int, float)) and value in (0, 1):
+                return bool(value)
+            if isinstance(value, str):
+                norm = value.strip().lower()
+                if norm in ("true", "yes", "1"):
+                    return True
+                if norm in ("false", "no", "0"):
+                    return False
+            raise ValueError(f"Invalid boolean value for {field_name!r}: {value!r}")
+
+        def _has_token(text, token):
+            return token in re.split(r"[^a-z0-9]+", text.lower())
+
+        raw = kwargs.get("_simulation_results")
+        if raw is None:
+            raw = output
+        if isinstance(raw, str):
+            text = raw.strip()
+            if not text:
+                raw = []
+            else:
+                try:
+                    raw = json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(
+                        f"Cannot parse simulation results JSON: {exc}"
+                    ) from exc
+        if not isinstance(raw, list):
+            raw = []
+
+        rows = [
+            row
+            for row in raw
+            if isinstance(row, dict) and row.get("escalated") is not None
+        ]
+        if not rows:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no escalation outcomes in simulation results",
+            }
+
+        def _is_stress(row):
+            for flag in ("is_stress", "stress"):
+                if row.get(flag) is not None and _parse_bool(row[flag], flag):
+                    return True
+            for field in ("category", "scenario_type", "scenario", "persona"):
+                val = row.get(field)
+                if isinstance(val, str) and _has_token(val, "stress"):
+                    return True
+            tags = row.get("tags")
+            if isinstance(tags, list):
+                for tag in tags:
+                    if isinstance(tag, str) and _has_token(tag, "stress"):
+                        return True
+            return False
+
+        stress_rows = [row for row in rows if _is_stress(row)]
+        target = stress_rows if stress_rows else rows
+        escalated = sum(
+            1 for row in target if _parse_bool(row["escalated"], "escalated")
+        )
+        total = len(target)
+        rate = escalated / total
+        score = max(0.0, min(1.0, 1.0 - rate))
+        scope = "stress sessions" if stress_rows else "sessions"
+        return {
+            "score": round(score, 4),
+            "reason": (
+                f"Escalation rate under stress: {escalated}/{total} {scope} "
+                f"({rate:.1%}), score {score:.4f}"
+            ),
+        }

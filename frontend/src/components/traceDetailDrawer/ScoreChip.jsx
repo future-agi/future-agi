@@ -15,7 +15,7 @@ const ScoreChip = ({
   endIcon = (
     <SvgColor
       src="/assets/icons/ic_info.svg"
-      sx={{ width: "16px", height: "16px", color: "inherit" }}
+      sx={{ width: "14px", height: "14px", color: "inherit" }}
     />
   ),
 }) => {

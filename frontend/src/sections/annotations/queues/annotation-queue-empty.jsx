@@ -23,7 +23,7 @@ export default function AnnotationQueueEmpty({ onCreateClick }) {
             size="small"
             variant="contained"
             color="primary"
-            startIcon={<Iconify icon="solar:add-linear" width={16} />}
+            startIcon={<Iconify icon="solar:add-linear" width={14} />}
             onClick={onCreateClick}
           >
             Create queue

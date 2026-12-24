@@ -155,7 +155,7 @@ const EditDate = ({ params, onClose, onCellValueChanged }) => {
           >
             {/* Hour Display */}
             <Box onClick={handleHourClick} sx={{ cursor: "pointer" }}>
-              <Typography fontWeight={500} color="text.primary" fontSize="24px">
+              <Typography fontWeight={500} color="text.primary" fontSize="22px">
                 {String(formatHours(selectedDate.getHours())).padStart(2, "0")}
               </Typography>
             </Box>
@@ -171,21 +171,21 @@ const EditDate = ({ params, onClose, onCellValueChanged }) => {
               <IconButton onClick={increaseMinutes}>
                 <Iconify
                   icon="solar:alt-arrow-up-linear"
-                  width="30px"
+                  width="27px"
                   sx={{ color: "var(--text-primary)" }}
                 />
               </IconButton>
               <Typography
                 fontWeight={500}
                 color="text.disabled"
-                fontSize="24px"
+                fontSize="22px"
               >
                 {String(selectedDate.getMinutes()).padStart(2, "0")}
               </Typography>
               <IconButton onClick={decreaseMinutes}>
                 <Iconify
                   icon="solar:alt-arrow-down-linear"
-                  width="30px"
+                  width="27px"
                   sx={{ color: "var(--text-primary)" }}
                 />
               </IconButton>
@@ -207,7 +207,7 @@ const EditDate = ({ params, onClose, onCellValueChanged }) => {
               <Typography
                 fontWeight={400}
                 color="var(--text-disabled)"
-                fontSize="12px"
+                fontSize="11px"
                 marginLeft="10px"
               >
                 {ampm}
@@ -215,7 +215,7 @@ const EditDate = ({ params, onClose, onCellValueChanged }) => {
               <IconButton onClick={handleAmPmClick}>
                 <Iconify
                   icon="solar:alt-arrow-down-linear"
-                  width="24px"
+                  width="22px"
                   sx={{ color: "var(--text-muted)" }}
                 />
               </IconButton>

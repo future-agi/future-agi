@@ -57,6 +57,7 @@ func TestOutcomeClassifyEmptyAndFiltered(t *testing.T) {
 		"no completion tokens":           {chatResp("", "stop", zero), ClassEmpty, true},
 		"zero tokens but a tool call":    {chatResp("", "stop", zero, tool), ClassOK, true},
 		"zero tokens, stopped for tools": {chatResp("", "tool_calls", zero), ClassOK, true},
+		"zero tokens, a function call":   {chatResp("", "function_call", zero), ClassOK, true},
 		"content filter":                 {chatResp("", "content_filter", zero), ClassContentFilter, true},
 		"content filter with text":       {chatResp("partial", "content_filter", some), ClassContentFilter, true},
 		"stream without usage, no text":  {chatResp("", "stop", nil), ClassEmpty, true},
@@ -68,6 +69,11 @@ func TestOutcomeClassifyEmptyAndFiltered(t *testing.T) {
 		if got != c.want || ok != c.ok {
 			t.Errorf("%s: Classify = %q, %v; want %q, %v", name, got, ok, c.want, c.ok)
 		}
+	}
+	legacy := chatResp("", "stop", zero)
+	legacy.Choices[0].Message.FunctionCall = &models.FunctionCall{Name: "lookup", Arguments: "{}"}
+	if got, _ := Classify(legacy); got != ClassOK {
+		t.Errorf("zero tokens but a legacy function call: Classify = %q, want ok", got)
 	}
 	filteredSecond := chatResp("hi", "stop", some)
 	filteredSecond.Choices = append(filteredSecond.Choices, models.Choice{Index: 1, FinishReason: "content_filter"})

@@ -186,7 +186,7 @@ it("keeps the MCP-on bar order with Tool calls and MCP clients off", () => {
 });
 
 // The MCP-off bar (MCP_OFF_TABS) is unchanged: no Tool
-// calls, and Manage MCP clients only when client OAuth is on.
+// calls, and MCP clients only when client OAuth is on.
 it("leaves the MCP-off bar unchanged", () => {
   const offSlugs = [
     "overview",
@@ -203,7 +203,7 @@ it("leaves the MCP-off bar unchanged", () => {
   expect(slugs({ toolCallExplorer: true })).toEqual(offSlugs);
   const withClients = shownMCPTabs({ clientOAuth: true, runtimeOff: true });
   expect(withClients.map((tab) => tab.slug)).toEqual([...offSlugs, "clients"]);
-  expect(withClients.at(-1)).toMatchObject({ label: "Manage MCP clients" });
+  expect(withClients.at(-1)).toMatchObject({ label: "MCP clients" });
   expect(withClients.at(-1).disabled).toBeUndefined();
   expect(withClients.some((tab) => tab.offNotice)).toBe(false);
 });
@@ -347,7 +347,7 @@ describe("MCPManagementSection tab shell", () => {
     };
     renderShell("/dashboard/gateway/mcp");
     expect(screen.getByRole("tablist")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Manage MCP clients" }));
+    fireEvent.click(screen.getByRole("tab", { name: "MCP clients" }));
     expect(screen.getByText("clients tab")).toBeInTheDocument();
     expect(currentLocation.search).toBe("?tab=clients");
     expect(patchMutate).not.toHaveBeenCalled();
@@ -750,7 +750,7 @@ describe("MCP status", () => {
       );
     });
 
-    it("says on every tab that what is added is saved and connects when MCP is on", () => {
+    it("says MCP is off once on every tab: in the banner, with no per-tab line", () => {
       org.level = 8;
       const slugs = shownMCPTabs()
         .filter((tab) => !tab.disabled)
@@ -760,7 +760,7 @@ describe("MCP status", () => {
       );
       for (const slug of slugs) {
         const { unmount } = renderShell(`/dashboard/gateway/mcp?tab=${slug}`);
-        expect(screen.getAllByText(ORG_OFF_LINE)).toHaveLength(1);
+        expect(screen.queryByText(ORG_OFF_LINE)).toBeNull();
         expect(
           screen.getAllByText(/MCP is off for this organization/i),
         ).toHaveLength(1);
@@ -768,17 +768,12 @@ describe("MCP status", () => {
       }
     });
 
-    it("keeps the banner's Turn on MCP the first action; the line offers none", () => {
+    it("keeps the banner's Turn on MCP the only turn-on action", () => {
       org.level = 8;
       renderShell("/dashboard/gateway/mcp?tab=servers");
-      const line = screen.getByText(ORG_OFF_LINE);
-      expect(within(line).queryByRole("button")).toBeNull();
+      expect(screen.queryByText(ORG_OFF_LINE)).toBeNull();
       const turnOn = screen.getAllByRole("button", { name: "Turn on MCP" });
       expect(turnOn).toHaveLength(1);
-      expect(
-        turnOn[0].compareDocumentPosition(line) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
     });
 
     // The gateway lists and serves the org's tools only while MCP is on, so
@@ -801,7 +796,7 @@ describe("MCP status", () => {
         "Turn on MCP to test",
       );
       expect(screen.queryByText("playground tab")).toBeNull();
-      expect(screen.getByText(ORG_OFF_LINE)).toBeInTheDocument();
+      expect(screen.queryByText(ORG_OFF_LINE)).toBeNull();
       const calls = screen.getByRole("tab", { name: "Tool calls" });
       expect(calls).toBeEnabled();
       expect(calls).not.toHaveAttribute("aria-disabled");

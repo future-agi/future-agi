@@ -35,7 +35,7 @@ from pathlib import Path
 # By path, not as scripts.update_rehearsal_inventory: Backend CI runs this file
 # with runpy from futureagi/, where `scripts` is futureagi/scripts.
 _INVENTORY = runpy.run_path(str(Path(__file__).resolve().with_name('update_rehearsal_inventory.py')))
-shape_check, check_shapes, common_fields = _INVENTORY['shape_check'], _INVENTORY['check_shapes'], _INVENTORY['common_fields']
+shape_check, check_shapes, check_written = _INVENTORY['shape_check'], _INVENTORY['check_shapes'], _INVENTORY['check_written']
 
 
 EVAL_TASK_REFERENCE_MODELS = {('tracer', 'EvalTask'): 'tracer_eval_task'}
@@ -58,7 +58,9 @@ def eval_task_reference_plan(scale):
 # a model change adds a shape. EvalTask_evals is the auto-created through table
 # of EvalTask.evals; source AST cannot read it, so it keeps one fixed shape.
 def _checked(inventory):
-    check_shapes({model: {label: tuple(specs) for label, specs in shapes.items()}
+    # Each field with its spec, so a shape that keeps the names but changes a
+    # type, null or max_length is a new shape, not a duplicate.
+    check_shapes({model: {label: tuple(specs.items()) for label, specs in shapes.items()}
                   for model, shapes in inventory.items()})
     return inventory
 
@@ -254,7 +256,7 @@ EVAL_TASK_REFERENCE_INVENTORY = _checked({
 # The fields the payloads write and replay compares: a reviewed subset of the
 # fields every shape shares. Every other field of the matched shape must be
 # nullable or have a default; PREPARE checks it before inserting anything.
-EVAL_TASK_REFERENCE_WRITTEN = {
+EVAL_TASK_REFERENCE_WRITTEN = check_written(EVAL_TASK_REFERENCE_INVENTORY, {
     'EvalTask': (
         'created_at', 'updated_at', 'deleted', 'deleted_at', 'id', 'project', 'name', 'filters',
         'sampling_rate', 'last_run', 'spans_limit', 'run_type', 'status', 'start_time', 'end_time',
@@ -279,12 +281,7 @@ EVAL_TASK_REFERENCE_WRITTEN = {
     ),
     # Through-table ids are sequence-assigned, outside the preservation claim.
     'EvalTask_evals': ('evaltask', 'customevalconfig'),
-}
-if set(EVAL_TASK_REFERENCE_WRITTEN) != set(EVAL_TASK_REFERENCE_INVENTORY) or not all(
-        set(names) <= common_fields({label: tuple(specs) for label, specs in
-                                     EVAL_TASK_REFERENCE_INVENTORY[model].items()})
-        for model, names in EVAL_TASK_REFERENCE_WRITTEN.items()):
-    raise ValueError('eval_task_reference: a written field is not common to every reviewed shape')
+})
 
 ROWS = ('\nINVENTORY = ' + repr(EVAL_TASK_REFERENCE_INVENTORY)
         + '\nWRITTEN = ' + repr(EVAL_TASK_REFERENCE_WRITTEN) + '\n') + """
@@ -419,6 +416,14 @@ for model in (Project,Template,Config,Task,Membership):
     name=model._meta.object_name
     assert model._meta.managed and model._meta.db_table==expected_tables[model], 'eval_task_reference: table/managed drift'
     label=inventory_shape(model,{key:tuple(shape) for key,shape in INVENTORY[name].items()})
+    # Shapes can share names and differ in specs: check the one this model has,
+    # else the first by name, whose spec check below names the drifted field.
+    def spec(field):
+        remote=getattr(field,'remote_field',None)
+        target=remote.model._meta.label if remote is not None else None
+        return (field.get_internal_type(),field.null,field.max_length,target)
+    actual_specs={f.name:spec(f) for f in model._meta.concrete_fields}
+    label=next((key for key,shape in INVENTORY[name].items() if shape==actual_specs),label)
     specs=INVENTORY[name][label]
     for field in model._meta.concrete_fields:
         # Common fields the seed leaves to the model too: nullable, defaulted or sequence-assigned.

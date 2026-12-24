@@ -42,7 +42,16 @@ MISSING_SKIP = "missing"
 PLAN_TIMEOUT = timedelta(minutes=2)
 LENS_TIMEOUT = timedelta(minutes=30)
 HEARTBEAT_TIMEOUT = timedelta(minutes=2)
-FINISH_TIMEOUT = timedelta(minutes=2)
+# Finish stamps the refit and starts the layouts: quick, yet under load it
+# waits for a database connection, and two minutes cancelled every attempt.
+# It heartbeats while it runs, so a lost worker is still noticed in two.
+FINISH_TIMEOUT = timedelta(minutes=10)
+FINISH_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=5),
+    maximum_interval=timedelta(minutes=1),
+    maximum_attempts=5,
+    backoff_coefficient=2.0,
+)
 PLAN_RETRY = RetryPolicy(maximum_attempts=3)
 LENS_RETRY = RetryPolicy(
     initial_interval=timedelta(seconds=30),
@@ -357,7 +366,8 @@ class TopicRefitWorkflow:
                 "layout_lenses": list(planned.get("layout_lenses") or []),
             },
             start_to_close_timeout=FINISH_TIMEOUT,
-            retry_policy=PLAN_RETRY,
+            heartbeat_timeout=HEARTBEAT_TIMEOUT,
+            retry_policy=FINISH_RETRY,
         )
         return results
 

@@ -100,7 +100,7 @@ export default function ViewDetailsModal({
           </Typography>
           <Box>
             {evalDetail?.status === "error" ? (
-              <Box sx={{ color: theme.palette.error.main, fontSize: "12px" }}>
+              <Box sx={{ color: theme.palette.error.main, fontSize: "11px" }}>
                 Error
               </Box>
             ) : (

@@ -181,6 +181,9 @@ func TestModelPricesExactOffers(t *testing.T) {
 				continue
 			}
 			for _, e := range offerEndpoints(l, &v) {
+				if len(e.PriceTiers) != 0 || e.Prices.UnknownPrice {
+					continue // sold, but not at one fixed price
+				}
 				want = append(want, m.ID+"|"+e.ID+"|"+strconv.FormatFloat(e.Prices.Prompt, 'f', -1, 64))
 				cards[m.ID+"|"+e.ID] = e.Prices
 			}

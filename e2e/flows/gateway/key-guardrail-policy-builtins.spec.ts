@@ -77,7 +77,7 @@ test('GW-E2E-007: built-in PII, Content Moderation with threshold correction, an
           await expect(parentR4.getByText(new RegExp(`^${moderation.key.name} \\(`))).toBeVisible({ timeout: UI_READY });
           await parentR4.getByRole('button', { name: 'Configure Content Moderation', exact: true }).click();
           await expect.poll(async () => JSON.parse(await moderationJson.inputValue()), { timeout: UI_READY }).toEqual(moderation.stored.checks[0].config);
-          await expect(moderationEditor.getByText('Confidence Threshold: 0.80', { exact: true })).toBeVisible({ timeout: UI_READY });
+          await expect(moderationEditor.getByText('Confidence threshold: 0.80', { exact: true })).toBeVisible({ timeout: UI_READY });
         }, { timeout: UI_READY });
         await test.step('check 14: retain an unreachable count without writing', async () => {
           const rawDraft = `\n  ${JSON.stringify({ ...moderationConfig, category_threshold: 50 }, null, 2)}  \n`;
@@ -114,7 +114,7 @@ test('GW-E2E-007: built-in PII, Content Moderation with threshold correction, an
           await parentR4.getByRole('button', { name: 'Configure Content Moderation', exact: true }).click();
           await expect.poll(async () => JSON.parse(await moderationJson.inputValue()), { timeout: UI_READY }).toEqual(moderationConfig);
           await expect(moderationJson).not.toHaveAttribute('aria-invalid', 'true', { timeout: UI_READY });
-          await expect(moderationEditor.getByText('Confidence Threshold: 0.80', { exact: true })).toBeVisible({ timeout: UI_READY });
+          await expect(moderationEditor.getByText('Confidence threshold: 0.80', { exact: true })).toBeVisible({ timeout: UI_READY });
           expect(r4Writes).toEqual(['PATCH']);
           await capturePolicyScreenshot(page, testInfo, 'r4-moderation-saved-reopened');
         }, { timeout: UI_READY });

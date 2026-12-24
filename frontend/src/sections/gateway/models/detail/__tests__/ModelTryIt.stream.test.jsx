@@ -1,6 +1,12 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 
 import axios, { endpoints } from "src/utils/axios";
 import ModelTryIt, { SAMPLE_WEATHER_TOOL } from "../ModelTryIt";
@@ -190,6 +196,94 @@ describe("ModelTryIt unmocked streamGatewayTest SSE relay", () => {
     const telemetry = screen.getByTestId("try-telemetry-bar");
     expect(telemetry).toHaveTextContent(/TTFT\s*\d+ ms/);
     expect(telemetry).toHaveTextContent("12 in / 6 out");
+  });
+
+  const runPrompt = () => {
+    render(
+      <ModelTryIt
+        row={MODEL_ROW}
+        gatewayId="gw-1"
+        baseUrl="https://gateway.example.test/v1"
+        delegatedPlaygroundAvailable={true}
+      />,
+    );
+    fireEvent.change(screen.getByTestId("try-prompt-input"), {
+      target: { value: "Say hello" },
+    });
+    fireEvent.click(screen.getByTestId("try-run-btn"));
+  };
+  // A stream that stays open until the test ends it.
+  const openStream = () => {
+    const stream = { text: "" };
+    axios.post.mockImplementation(
+      (_url, _body, config) =>
+        new Promise((resolve, reject) => {
+          stream.send = (piece) => {
+            stream.text += piece;
+            config.onDownloadProgress({
+              event: { target: { responseText: stream.text } },
+            });
+          };
+          stream.end = () => resolve({ data: stream.text });
+          stream.fail = (error) => reject(error);
+        }),
+    );
+    return stream;
+  };
+
+  it("says that the model is thinking, and shows its thinking above the answer", async () => {
+    const stream = openStream();
+    runPrompt();
+    const pane = screen.getByTestId("try-pane-primary");
+    expect(pane).toHaveTextContent("Waiting for the model… 0 s");
+    await waitFor(() => expect(stream.send).toBeDefined());
+
+    act(() => stream.send(sseFrame("delta", { reasoning: "Step 1. " })));
+    act(() => stream.send(sseFrame("delta", { reasoning: "Step 2." })));
+    expect(pane).toHaveTextContent("The model is thinking… 0 s");
+    expect(screen.getByTestId("try-thinking")).toHaveTextContent(
+      "Step 1. Step 2.",
+    );
+    // The first piece of thinking is the first token.
+    expect(screen.getByTestId("try-telemetry-bar")).toHaveTextContent(
+      /TTFT\s*\d+ ms/,
+    );
+
+    act(() => stream.send(sseFrame("delta", { content: "Hello" })));
+    expect(pane).toHaveTextContent("Hello");
+    expect(pane).not.toHaveTextContent("The model is thinking");
+    await act(async () => stream.end());
+    expect(screen.getByTestId("try-thinking")).toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      "the gateway reports an error",
+      (stream) => {
+        stream.send(sseFrame("error", { message: "The model took too long." }));
+        stream.end();
+      },
+    ],
+    [
+      "the connection breaks",
+      (stream) => stream.fail(new Error("The model took too long.")),
+    ],
+  ])("keeps the text it has when %s", async (_name, breakStream) => {
+    const stream = openStream();
+    runPrompt();
+    await waitFor(() => expect(stream.send).toBeDefined());
+    act(() => stream.send(sseFrame("delta", { content: "Half an answer" })));
+    await act(async () => breakStream(stream));
+    const pane = screen.getByTestId("try-pane-primary");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The model took too long.",
+    );
+    expect(pane).toHaveTextContent("Half an answer");
+    expect(pane).not.toHaveTextContent("Waiting for the model");
+    // The text scrolls below the reason, so a long answer does not hide it.
+    const scrolled =
+      screen.getByText("Half an answer").parentElement.parentElement;
+    expect(scrolled.previousElementSibling).toBe(screen.getByRole("alert"));
   });
 
   afterEach(() => {

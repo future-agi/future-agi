@@ -86,8 +86,8 @@ export const FieldToColumnPicker = ({
                   >
                     <Iconify
                       icon="fluent:edit-16-regular"
-                      width={14}
-                      height={14}
+                      width={13}
+                      height={13}
                     />
                   </IconButton>
                 )}
@@ -602,8 +602,8 @@ const AddExistingDataset = ({
                                 >
                                   <Iconify
                                     icon="solar:arrow-left-down-linear"
-                                    width="12"
-                                    height="12"
+                                    width="11"
+                                    height="11"
                                   />
                                 </IconButton>
                               ),

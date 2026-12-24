@@ -41,8 +41,8 @@ function Steps({ steps }) {
               placeItems: "center",
               bgcolor: "background.muted",
               color: "text.secondary",
-              fontSize: 12,
-              lineHeight: "16px",
+              fontSize: 11,
+              lineHeight: "14px",
               fontWeight: 500,
               fontVariantNumeric: "tabular-nums",
             }}
@@ -51,15 +51,15 @@ function Steps({ steps }) {
           </Box>
           <Box sx={{ minWidth: 0 }}>
             <Typography
-              sx={{ fontSize: 13, lineHeight: "20px", fontWeight: 500 }}
+              sx={{ fontSize: 12, lineHeight: "18px", fontWeight: 500 }}
             >
               {step.title}
             </Typography>
             {step.description && (
               <Typography
                 sx={{
-                  fontSize: 13,
-                  lineHeight: "20px",
+                  fontSize: 12,
+                  lineHeight: "18px",
                   color: "text.tertiary",
                 }}
               >
@@ -116,7 +116,7 @@ function Quickstart({ quickstart }) {
         sx={{ px: 1.5, py: 1, borderBottom: 1, borderColor: "divider" }}
       >
         <Typography
-          sx={{ fontSize: 13, lineHeight: "20px", fontWeight: 500, mr: "auto" }}
+          sx={{ fontSize: 12, lineHeight: "18px", fontWeight: 500, mr: "auto" }}
         >
           {title}
         </Typography>
@@ -142,7 +142,7 @@ function Quickstart({ quickstart }) {
           >
             <Iconify
               icon={copied ? "solar:check-read-linear" : "solar:copy-linear"}
-              width={18}
+              width={16}
             />
           </IconButton>
         </Tooltip>
@@ -168,8 +168,8 @@ function Quickstart({ quickstart }) {
             py: 1.5,
             bgcolor: "background.muted",
             fontFamily: "monospace",
-            fontSize: 12,
-            lineHeight: "18px",
+            fontSize: 11,
+            lineHeight: "16px",
             color: "text.primary",
             // From md up, code is never wrapped (a wrapped token like
             // your-secret-key is not the token): long lines scroll sideways
@@ -241,8 +241,8 @@ function Quickstart({ quickstart }) {
           sx={{
             px: 1.5,
             py: 0.5,
-            fontSize: 12,
-            lineHeight: "16px",
+            fontSize: 11,
+            lineHeight: "14px",
             color: "text.secondary",
             textAlign: "right",
             borderTop: 1,
@@ -274,7 +274,7 @@ function Quickstart({ quickstart }) {
             }}
           />
           <Typography
-            sx={{ fontSize: 12, lineHeight: "16px", color: "text.secondary" }}
+            sx={{ fontSize: 11, lineHeight: "14px", color: "text.secondary" }}
           >
             {waiting}
           </Typography>
@@ -331,9 +331,9 @@ const EmptyLayout = ({
             }}
           >
             {icon ? (
-              <SvgColor src={icon} sx={{ width: 20, height: 20 }} />
+              <SvgColor src={icon} sx={{ width: 18, height: 18 }} />
             ) : (
-              <Iconify icon="solar:inbox-linear" width={20} />
+              <Iconify icon="solar:inbox-linear" width={18} />
             )}
           </Box>
         )}
@@ -341,8 +341,8 @@ const EmptyLayout = ({
           <Typography
             component={titleComponent}
             sx={{
-              fontSize: 13,
-              lineHeight: "20px",
+              fontSize: 12,
+              lineHeight: "18px",
               fontWeight: 600,
               color: "text.primary",
             }}
@@ -351,7 +351,7 @@ const EmptyLayout = ({
           </Typography>
           {description && (
             <Typography
-              sx={{ fontSize: 12, lineHeight: "18px", color: "text.tertiary" }}
+              sx={{ fontSize: 11, lineHeight: "16px", color: "text.tertiary" }}
             >
               {description}
             </Typography>
@@ -373,8 +373,8 @@ const EmptyLayout = ({
                 onClick={onLinkClick}
                 underline="hover"
                 sx={{
-                  fontSize: 13,
-                  lineHeight: "20px",
+                  fontSize: 12,
+                  lineHeight: "18px",
                   color: "text.secondary",
                   display: "inline-flex",
                   alignItems: "center",
@@ -382,14 +382,14 @@ const EmptyLayout = ({
                 }}
               >
                 {linkText}
-                <Iconify icon="solar:arrow-right-up-linear" width={14} />
+                <Iconify icon="solar:arrow-right-up-linear" width={13} />
               </Link>
             )}
           </Stack>
         )}
         {actionDisabledReason && (
           <Typography
-            sx={{ fontSize: 12, lineHeight: "18px", color: "text.secondary" }}
+            sx={{ fontSize: 11, lineHeight: "16px", color: "text.secondary" }}
           >
             {actionDisabledReason}
           </Typography>

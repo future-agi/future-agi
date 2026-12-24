@@ -17,7 +17,9 @@ These tests pin the invariant on both membership shapes:
     unique constraint and a second membership row is impossible, gets a
     provenance-only row (every target FK NULL) instead.
 
-ClickHouse is stubbed — the centroid store is not what's under test here.
+ClickHouse is stubbed for these — the centroid store is not what they test. The
+last test runs against a real one: the centroid reads must use the current
+version of a cluster's centroid.
 """
 
 from unittest.mock import MagicMock, patch
@@ -30,6 +32,7 @@ from tracer.models.trace_session import TraceSession
 from tracer.queries.eval_clustering import (
     assign_to_cluster,
     create_cluster,
+    find_nearest_centroid,
     get_unclustered_eval_results,
 )
 from tracer.types.eval_cluster_types import ClusterableEvalResult
@@ -170,3 +173,94 @@ def test_reassigning_the_same_eval_does_not_strand_it(
     assert _unclustered_ids(project) == set()
     cluster = TraceErrorGroup.objects.get(cluster_id=cluster_id, project_id=project.id)
     assert cluster.unique_traces == 1
+
+
+# ---------------------------------------------------------------------------
+# The centroid store keeps every version of a centroid until it merges.
+# ---------------------------------------------------------------------------
+
+
+class _LiveCentroidStore:
+    """``ClickHouseVectorDB`` over one native test connection, with the result
+    guard of its ``execute_read``."""
+
+    def __init__(self, driver):
+        self.client = driver
+
+    def _is_clustered(self):
+        return False
+
+    def execute_read(self, sql, params=None, *, max_result_rows=None):
+        return self.client.execute(
+            sql,
+            params,
+            settings={
+                "max_result_rows": max_result_rows,
+                "result_overflow_mode": "throw",
+            },
+        )
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def centroid_store():
+    """A real ``cluster_centroids`` table whose old versions are never merged."""
+    from conftest import _ch_test_native_client, _ch_test_owned_database
+    from tracer.services.clickhouse.clustering_tables import ensure_centroid_table
+
+    with (
+        _ch_test_owned_database("test_eval_centroids_") as database,
+        _ch_test_native_client(database=database) as driver,
+    ):
+        store = _LiveCentroidStore(driver)
+        ensure_centroid_table(store)
+        driver.execute("SYSTEM STOP MERGES cluster_centroids")
+        with (
+            patch(
+                "tracer.queries.eval_clustering.ClickHouseVectorDB",
+                return_value=store,
+            ),
+            patch("tracer.ee_boundary.generate_eval_cluster_meta", return_value=None),
+        ):
+            yield store
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_centroid_reads_use_the_current_version(
+    project, trace, observation_span, custom_eval_config, centroid_store
+):
+    """Each member adds a row, so the running mean needs the newest one (its
+    member_count is the weight), and only the newest may match a new failure."""
+    results = [
+        _result(
+            _failing_eval(custom_eval_config, trace=trace, span=observation_span),
+            trace=trace,
+        )
+        for _ in range(3)
+    ]
+    project_id, eval_name = str(project.id), results[0].eval_name
+
+    cluster_id = create_cluster(project_id, results[0], [1.0, 0.0])
+    for result in results[1:]:
+        assign_to_cluster(cluster_id, project_id, result, [0.0, 1.0])
+
+    versions = centroid_store.client.execute(
+        "SELECT member_count, centroid FROM cluster_centroids ORDER BY member_count"
+    )
+    assert [count for count, _ in versions] == [1, 2, 3]
+    assert versions[-1][1] == pytest.approx([1 / 3, 2 / 3])
+
+    # A second cluster of the same eval, far from both vectors below.
+    centroid_store.client.execute(
+        "INSERT INTO cluster_centroids "
+        "(cluster_id, project_id, centroid, member_count, family) VALUES",
+        [("E-FAR", project.id, [-1.0, 0.0], 1, f"eval:{eval_name}")],
+    )
+    current = find_nearest_centroid([1 / 3, 2 / 3], project_id, eval_name)
+    assert current is not None
+    assert current[0] == cluster_id
+    # [1, 0] is the cluster's first centroid, not its current one.
+    assert find_nearest_centroid([1.0, 0.0], project_id, eval_name) is None

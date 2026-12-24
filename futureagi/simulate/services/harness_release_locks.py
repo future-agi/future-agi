@@ -25,6 +25,7 @@ from simulate.models import (
 from simulate.services.hosted_harness import HostedHarnessError, canonical_digest
 
 SCHEMA = "futureagi.ready-release-lock.v1"
+CORPUS_SCHEMA = "futureagi.corpus-release-lock.v1"
 SPLIT_SCHEMA = "futureagi.ready-splits.v1"
 
 
@@ -115,12 +116,89 @@ def _verified_tasks(suite, files):
     return tasks
 
 
+def _lock_corpus_release(suite):
+    """Lock a verified system corpus release without materializing a splits map."""
+    from simulate.models.harness_versioning import TaskSplit
+    from simulate.services import rl_corpora
+    from simulate.services.harness_versioning.locked_versions import MIN_TEST_TASKS
+
+    existing = HarnessReleaseLock._base_manager.filter(suite=suite).first()
+    if existing:
+        return existing
+
+    _verified_files(suite.environment, "release.json")
+    files = _verified_files(suite, "suite.json")
+    for required_name in ("corpus.json", "blind.json", "proofs.json"):
+        if required_name not in files:
+            _refuse(f"The stored corpus release is missing {required_name}.")
+    try:
+        corpus_doc = json.loads(files["corpus.json"])
+        blind_raw = json.loads(files["blind.json"])
+        proofs_doc = json.loads(files["proofs.json"])
+    except ValueError:
+        _refuse("The stored corpus release contains invalid JSON.")
+
+    roster, _license_info = rl_corpora.validate_corpus_documents(
+        suite_manifest=suite.manifest,
+        corpus_doc=corpus_doc,
+        blind_raw=blind_raw,
+        proofs_doc=proofs_doc,
+        environment_digest=suite.environment.digest,
+        is_system_release=True,
+    )
+    counts = roster.counts()
+    train_count = counts.get(TaskSplit.TRAIN, 0)
+    test_count = counts.get(TaskSplit.TEST, 0)
+    if test_count < MIN_TEST_TASKS or (train_count < 1 and not roster.evaluation_only):
+        _refuse(
+            f"A locked corpus release needs at least {MIN_TEST_TASKS} blind test tasks "
+            "and one train task (or evaluation_only=true)."
+        )
+
+    corpus_meta = suite.manifest.get("corpus") or {}
+    namespace = f"{suite.environment.name}/{suite.name}"
+    with transaction.atomic():
+        key = int.from_bytes(
+            hashlib.sha256(namespace.encode()).digest()[:8], "big", signed=True
+        )
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(%s)", [key])
+        suite = HarnessSuiteRelease._base_manager.select_for_update().get(pk=suite.pk)
+        existing = HarnessReleaseLock._base_manager.filter(suite=suite).first()
+        if existing:
+            return existing
+        document = {
+            "schema_version": CORPUS_SCHEMA,
+            "environment": suite.environment.digest,
+            "suite": suite.digest,
+            "snapshot": corpus_meta["snapshot"],
+            "train": train_count,
+            "test": test_count,
+            "blind_digest": canonical_digest(roster.blind()),
+            "evaluation_only": roster.evaluation_only,
+            "scorer": {
+                "suite": suite.digest,
+                "verifier": corpus_meta.get("verifier_id")
+                or corpus_meta.get("verifier"),
+                "policy_profile": suite.manifest.get("policy_profile") or {},
+            },
+            "proof_sha256": hashlib.sha256(files["proofs.json"]).hexdigest(),
+        }
+        return HarnessReleaseLock._base_manager.create(
+            suite=suite,
+            digest=canonical_digest(document),
+            document=document,
+            locked_at=timezone.now(),
+        )
+
+
 def lock_release(suite, *, require_declared=False):
     """Operator publication, idempotent and serialized across revisions of a catalogue.
 
     Only system releases may be published here. A private customized copy must
     pass the existing workspace lock flow, or be explicitly published by an operator.
     """
+    from simulate.services import rl_corpora
     from simulate.services.harness_versioning.locked_versions import (
         MIN_TEST_TASKS,
         plan_splits,
@@ -135,6 +213,8 @@ def lock_release(suite, *, require_declared=False):
         )
     if suite.deleted or suite.environment.deleted:
         _refuse("A removed release cannot be published as locked.")
+    if rl_corpora.is_corpus_suite(suite):
+        return _lock_corpus_release(suite)
     existing = HarnessReleaseLock._base_manager.filter(suite=suite).first()
     if existing:
         if require_declared and existing.document.get("split_schema") != SPLIT_SCHEMA:
@@ -198,7 +278,9 @@ def lock_release(suite, *, require_declared=False):
             suite__environment__name=suite.environment.name,
             suite__name=suite.name,
         ).order_by("locked_at", "id"):
-            for scenario_key, split in record.document["splits"].items():
+            if record.document.get("schema_version") == CORPUS_SCHEMA:
+                continue
+            for scenario_key, split in (record.document.get("splits") or {}).items():
                 if scenario_key in previous and previous[scenario_key] != split:
                     _refuse("Earlier releases disagree about a scenario's split.")
                 previous[scenario_key] = split

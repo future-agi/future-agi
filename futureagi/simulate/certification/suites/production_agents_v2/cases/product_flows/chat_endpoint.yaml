@@ -1,0 +1,23 @@
+case_key: chat_endpoint
+name: Connected HTTP chat endpoint (cert-echo simulate canary)
+tiers:
+- quick
+- full
+source:
+  kind: provider
+agent:
+  connector: chat_endpoint
+  mode: connect_only
+  credentials: []
+  config:
+    url: ${PRODUCTION_CERTIFICATION_ECHO_BASE_URL}/v1/chat/completions
+    model: cert-echo-v1
+    target_system_prompt: You are a deterministic certification echo support assistant.
+verify: simulate
+simulate:
+  scenario_count: 2
+  require:
+  - transcript
+authorization: futureagi
+expect:
+  outcome: completed

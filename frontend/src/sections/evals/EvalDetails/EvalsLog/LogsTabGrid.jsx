@@ -715,7 +715,7 @@ const LogsTabGrid = ({
           sx={{
             px: 1.5,
             py: 0.75,
-            fontSize: 12,
+            fontSize: 11,
             color: "status.warning.fg",
             bgcolor: "status.warning.bg",
             borderBottom: "1px solid",

@@ -218,11 +218,15 @@ export function harnessDetailToEnvironment(detail) {
             : BUILD_STATUS.BUILDING,
     awaitingApproval: resolvedStatus === ENV_STATUS.AWAITING_APPROVAL,
     contractReady: Boolean(contract),
-    tools: derivedWorld.tools,
-    rules: derivedWorld.rules,
+    // Once the contract is read its lists are authoritative, so an emptied one stays empty over the job poll's.
+    tools: contract ? tools || [] : undefined,
+    rules: contract ? rules || [] : undefined,
+    // The contract's own objective; `description` falls back to the overview's.
+    objective: contract?.one_liner ?? null,
     seed: derivedWorld.seed,
     evalPreset: contract?.chosen_evals || undefined,
     testSubject: overview.agent ?? null,
+    agentVersion: overview.agent_version ?? null,
     agentPolicy: overview.agent_policy ?? null,
     platform: {
       runTestId: overview.run?.run_test_id,

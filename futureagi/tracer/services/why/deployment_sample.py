@@ -23,6 +23,9 @@ from tracer.services.topics.change_dimensions import (
 from tracer.services.why import events, lanes
 from tracer.services.why.collectors import eval as eval_lane
 
+# The traces one statement may name (``deployment_query``).
+TRACES_PER_READ = 500
+
 
 def sample(project, start, end, filters, limit):
     """Return at most limit rows. Callers check for overflow via limit + 1."""
@@ -103,13 +106,15 @@ def sample_eval(project, metric, start, end, limit):
     deadline = ReadDeadline.start(events.READ_CAP_MS)
     rows = events.connected_rows(*_eval_query(metric, start, end, limit))
     ids = sorted({str(r["trace_key"]) for r in rows if r.get("trace_key")})
-    if len(ids) > 500:
-        raise ValueError("Too many traces for one deployment comparison")
-    linked = {}
-    if ids:
-        linked = trace_batch(project.pk, ids, (start - TRACE_LOOKBACK, end), deadline)
-        if linked is None:
+    linked: dict = {}
+    window = (start - TRACE_LOOKBACK, end)
+    # Every batch shares the one deadline: read them all, or compare nothing.
+    for first in range(0, len(ids), TRACES_PER_READ):
+        batch = ids[first : first + TRACES_PER_READ]
+        found = trace_batch(project.pk, batch, window, deadline)
+        if found is None:
             raise ValueError("The deployment trace comparison was incomplete")
+        linked.update(found)
     result = []
     for row in rows:
         trace = linked.get(str(row.get("trace_key") or ""), {})

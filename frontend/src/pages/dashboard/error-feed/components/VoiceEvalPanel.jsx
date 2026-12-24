@@ -254,7 +254,7 @@ function useAudioPlayer({
           >
             <Iconify
               icon={playing ? "solar:pause-linear" : "solar:play-linear"}
-              width={16}
+              width={14}
             />
           </IconButton>
           <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -268,7 +268,7 @@ function useAudioPlayer({
             />
           </Box>
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight={600}
             color="text.secondary"
             sx={{
@@ -346,7 +346,7 @@ function Transcript({ lines, currentTime, onSeek, dense }) {
               }}
             >
               <Typography
-                fontSize="12px"
+                fontSize="11px"
                 color="text.disabled"
                 sx={{
                   fontFamily: "ui-monospace, SFMono-Regular, monospace",
@@ -359,7 +359,7 @@ function Transcript({ lines, currentTime, onSeek, dense }) {
               </Typography>
               <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Typography
-                  fontSize="12px"
+                  fontSize="11px"
                   fontWeight={600}
                   sx={{
                     color: isAgent ? "accent.brand" : "text.secondary",
@@ -371,7 +371,7 @@ function Transcript({ lines, currentTime, onSeek, dense }) {
                   {isAgent ? "Agent" : "Caller"}
                 </Typography>
                 <Typography
-                  fontSize="12px"
+                  fontSize="11px"
                   color="text.primary"
                   sx={{ lineHeight: 1.55 }}
                 >
@@ -407,11 +407,11 @@ function JudgeReasonCard({ reason, score }) {
       <Stack direction="row" alignItems="center" gap={0.75} sx={{ mb: 0.75 }}>
         <Iconify
           icon="solar:scale-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.secondary" }}
         />
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           fontWeight={600}
           color="text.secondary"
           sx={{ textTransform: "none", letterSpacing: 0 }}
@@ -430,7 +430,7 @@ function JudgeReasonCard({ reason, score }) {
           />
         )}
       </Stack>
-      <Typography fontSize="12px" color="text.primary" sx={{ lineHeight: 1.6 }}>
+      <Typography fontSize="11px" color="text.primary" sx={{ lineHeight: 1.6 }}>
         {reason}
       </Typography>
     </Box>
@@ -516,7 +516,7 @@ function CallColumn({
           }}
         />
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           fontWeight={600}
           sx={{
             color: accentColor,
@@ -536,7 +536,7 @@ function CallColumn({
           {call.recordingUrl ? (
             player.render
           ) : (
-            <Typography fontSize="12px" color="text.disabled">
+            <Typography fontSize="11px" color="text.disabled">
               No recording available — transcript only.
             </Typography>
           )}
@@ -621,10 +621,10 @@ export default function VoiceEvalPanel({
       >
         <Iconify
           icon="solar:end-call-linear"
-          width={20}
+          width={18}
           sx={{ color: "text.disabled" }}
         />
-        <Typography fontSize="12px" color="text.secondary">
+        <Typography fontSize="11px" color="text.secondary">
           No voice evidence found for this call.
         </Typography>
       </Stack>
@@ -647,7 +647,7 @@ export default function VoiceEvalPanel({
                     ? "solar:list-linear"
                     : "solar:transfer-horizontal-linear"
                 }
-                width={14}
+                width={13}
               />
             }
             onClick={() => setSplitView((v) => !v)}
@@ -666,7 +666,7 @@ export default function VoiceEvalPanel({
           {failCall.recordingUrl ? (
             singlePlayer.render
           ) : (
-            <Typography fontSize="12px" color="text.disabled">
+            <Typography fontSize="11px" color="text.disabled">
               No recording available — transcript only.
             </Typography>
           )}

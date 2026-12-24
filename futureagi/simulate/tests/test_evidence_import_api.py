@@ -232,6 +232,7 @@ class TestCreate:
                 "name",
                 "status",
                 "reason",
+                "simulated",
                 "source_available",
                 "scenario_key",
                 "scenario_name",
@@ -566,14 +567,15 @@ class TestBudget:
 
 
 def test_an_observe_sources_fingerprint_is_the_one_it_was_imported_with():
-    """Dataset rows added an expected outcome to the evidence. An Observe source,
-    which has none, keeps the fingerprint its import stored before that, so an
-    unchanged session never reads as changed after the upgrade."""
+    """Dataset rows added an expected outcome to the evidence, and call
+    provenance added ``simulated``. An Observe source keeps the fingerprint its
+    import stored before those fields existed, so an unchanged session or call
+    never reads as changed after the upgrade."""
     evidence = _evidence()
     before = {
         field: value
         for field, value in asdict(evidence).items()
-        if field not in ("expected", "expected_truncated")
+        if field not in ("expected", "expected_truncated", "simulated")
     }
     stored = hashlib.sha256(
         json.dumps(before, sort_keys=True, default=str).encode()
@@ -582,6 +584,38 @@ def test_an_observe_sources_fingerprint_is_the_one_it_was_imported_with():
     assert evidence_digest(evidence) == stored
     # An expected outcome is part of what a row holds: changing it is a change.
     assert evidence_digest(replace(evidence, expected="Refuse.")) != stored
+
+
+def test_evidence_digest_matches_literal_pre_14598_fingerprint_across_simulated_values():
+    """Pin the literal pre-#14598 SHA-256 digest so adding provenance metadata
+    (or any future non-content field) cannot silently drift stored fingerprints."""
+    trace = "00000000-0000-4000-8000-000000000002"
+    evidence = SourceEvidence(
+        source_id="00000000-0000-4000-8000-000000000001",
+        trace_ids=(trace,),
+        started_at=T0,
+        ended_at=T0 + timedelta(minutes=2),
+        turns=(
+            Turn(
+                "user", "Refund my order, I'm at jane.doe@example.com", False, trace, T0
+            ),
+            Turn("agent", "I've issued a second refund.", False, trace, T0),
+        ),
+        turns_truncated=False,
+        turns_omitted=0,
+        transcript_unreadable=False,
+        tool_calls=(),
+        tool_calls_truncated=False,
+        labels=(),
+    )
+    pre_14598_digest = (
+        "9b7824309fc610a56f1083addc87c231943a1a0244743a2778b8d1b0f5e9a933"
+    )
+
+    for simulated in (None, False, True):
+        assert evidence_digest(replace(evidence, simulated=simulated)) == (
+            pre_14598_digest
+        )
 
 
 class TestReread:

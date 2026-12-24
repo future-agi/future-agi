@@ -91,7 +91,7 @@ The steps below write each command as `topics_fault <arguments>`; pass those arg
 
 1. Open the landing (Past 7D).
 2. Run `topics_fault changes --seconds 120 --project <id>`.
-3. Pick Past 14D, a period not opened in this tab. The table loads, and Worth your attention shows "Couldn't read what changed." with Retry instead of a lead card. A period read before keeps its cards silently.
+3. Pick Past 30D, a period not opened in this tab. The table loads, and Worth your attention shows "Couldn't read what changed." with Retry instead of a lead card. A period read before keeps its cards silently.
 4. Run `topics_fault --clear changes`, then click Retry. The lead card returns.
 
 **An Explore view that could not be drawn**

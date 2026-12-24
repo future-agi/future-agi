@@ -135,6 +135,7 @@ it("carries edit context AND replacement bytes through the real hook to HTTP", a
   await waitFor(() =>
     expect(requests.some(({ body }) => body.saved_models_only)).toBe(true),
   );
+  await userEvent.click(screen.getByRole("button", { name: "Update key" }));
   await userEvent.type(screen.getByLabelText(/^API Key/i), replacement);
   await waitFor(
     () =>
@@ -156,7 +157,9 @@ it("carries edit context AND replacement bytes through the real hook to HTTP", a
     expect(JSON.stringify(responses)).not.toContain(value);
     expect(document.body.textContent).not.toContain(value);
   }
-  await userEvent.click(screen.getByRole("button", { name: "Select all" }));
+  await userEvent.click(
+    screen.getByRole("button", { name: /^Select all \d+$/ }),
+  );
   await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
   await waitFor(() =>
     expect(requests.some(({ url }) => url.endsWith("update-provider/"))).toBe(

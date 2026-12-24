@@ -270,7 +270,7 @@ const ColumnFromPathDialog = ({ datasetId: fallbackDatasetId }) => {
               >
                 <Iconify
                   icon={kindIcon(TYPE_KIND[summary.dataType])}
-                  width={14}
+                  width={13}
                 />
                 <Typography typography="s3" fontWeight={500}>
                   {typeLabel}

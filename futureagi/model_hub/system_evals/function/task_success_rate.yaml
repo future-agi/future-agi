@@ -1,0 +1,105 @@
+eval_id: 268
+name: task_success_rate
+display_name: "Task Success Rate"
+description: Computes the OSWorld programmatic verifier task success rate across one or more CUA task executions.
+criteria: Measures the fraction of computer-use tasks passing their programmatic verifier check.
+eval_tags:
+- CUA
+- Agent
+- Trajectory
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Verifier result dict or JSON list of task verifier results (or verifier_result kwarg).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+
+        def _parse_bool(val, label):
+            if isinstance(val, bool):
+                return val
+            if isinstance(val, (int, float)) and val in (0, 1):
+                return bool(val)
+            if isinstance(val, str):
+                norm = val.strip().lower()
+                if norm in ("true", "yes", "1"):
+                    return True
+                if norm in ("false", "no", "0"):
+                    return False
+            raise ValueError(f"Invalid boolean value for {label}: {val!r}")
+
+        def _parse_score(val, label):
+            if isinstance(val, bool):
+                return 1.0 if val else 0.0
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}") from exc
+            if not math.isfinite(num) or num < 0.0 or num > 1.0:
+                raise ValueError(f"Score for {label} must be finite in [0, 1]: {val!r}")
+            return num
+
+        def _load(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse JSON input: {exc}") from exc
+            return val
+
+        raw = kwargs.get("verifier_result")
+        if raw is None:
+            raw = output
+        raw = _load(raw)
+
+        if raw is None:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no verifier results provided",
+            }
+
+        items = raw if isinstance(raw, list) else [raw]
+        scores = []
+        for item in items:
+            if isinstance(item, bool):
+                scores.append(1.0 if item else 0.0)
+            elif isinstance(item, (int, float)):
+                scores.append(_parse_score(item, "verifier_result"))
+            elif isinstance(item, dict):
+                if "passed" in item and item["passed"] is not None:
+                    scores.append(1.0 if _parse_bool(item["passed"], "passed") else 0.0)
+                elif "success" in item and item["success"] is not None:
+                    scores.append(1.0 if _parse_bool(item["success"], "success") else 0.0)
+                elif "score" in item and item["score"] is not None:
+                    scores.append(_parse_score(item["score"], "score"))
+                elif "reward" in item and item["reward"] is not None:
+                    scores.append(_parse_score(item["reward"], "reward"))
+
+        if not scores:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no verifier outcomes found in input",
+            }
+
+        rate = sum(scores) / len(scores)
+        score = round(max(0.0, min(1.0, rate)), 4)
+        return {
+            "score": score,
+            "reason": f"Task success rate: {sum(scores):.2f}/{len(scores)} ({rate:.1%})",
+        }

@@ -25,7 +25,7 @@ export function MetaLine({ parts, icon, sx, ...other }) {
       {icon && (
         <Iconify
           icon={icon}
-          width={14}
+          width={13}
           sx={{ color: "text.subtitle", flexShrink: 0 }}
         />
       )}

@@ -1,0 +1,123 @@
+eval_id: 273
+name: visual_grounding_iou
+display_name: "Visual Grounding IoU"
+description: Computes mean Intersection-over-Union (IoU) between predicted and ground-truth UI bounding boxes.
+criteria: Measures spatial overlap (IoU) between predicted and target bounding boxes; 1.0 indicates exact alignment.
+eval_tags:
+- CUA
+- Agent
+- Trajectory
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Predicted bbox [x1, y1, x2, y2] or list of {pred_bbox, target_bbox} entries.
+    expected: Optional ground-truth bbox [x1, y1, x2, y2] (or list of bboxes).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+
+        def _num(val, label):
+            if isinstance(val, bool):
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}")
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}") from exc
+            if not math.isfinite(num):
+                raise ValueError(f"Non-finite numeric value for {label}: {val!r}")
+            return num
+
+        def _load(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse JSON input: {exc}") from exc
+            return val
+
+        def _parse_bbox(raw):
+            if isinstance(raw, (list, tuple)) and len(raw) == 4:
+                x1, y1, x2, y2 = (_num(v, "bbox") for v in raw)
+            elif isinstance(raw, dict):
+                if all(k in raw for k in ("x1", "y1", "x2", "y2")):
+                    x1, y1 = _num(raw["x1"], "x1"), _num(raw["y1"], "y1")
+                    x2, y2 = _num(raw["x2"], "x2"), _num(raw["y2"], "y2")
+                elif all(k in raw for k in ("x", "y", "width", "height")):
+                    x1, y1 = _num(raw["x"], "x"), _num(raw["y"], "y")
+                    w, h = _num(raw["width"], "width"), _num(raw["height"], "height")
+                    if w < 0 or h < 0:
+                        raise ValueError("Malformed bbox: width and height must be >= 0")
+                    x2, y2 = x1 + w, y1 + h
+                else:
+                    raise ValueError("Malformed bbox dict")
+            else:
+                raise ValueError("Malformed bbox: expected 4 numbers or dict")
+            if x2 < x1 or y2 < y1:
+                raise ValueError("Malformed bbox: require x2 >= x1 and y2 >= y1")
+            return (x1, y1, x2, y2)
+
+        def _iou(a, b):
+            ax1, ay1, ax2, ay2 = _parse_bbox(a)
+            bx1, by1, bx2, by2 = _parse_bbox(b)
+            iw = max(0.0, min(ax2, bx2) - max(ax1, bx1))
+            ih = max(0.0, min(ay2, by2) - max(ay1, by1))
+            inter = iw * ih
+            union = (ax2 - ax1) * (ay2 - ay1) + (bx2 - bx1) * (by2 - by1) - inter
+            if union <= 0.0:
+                return 0.0
+            return max(0.0, min(1.0, inter / union))
+
+        out_data = _load(output)
+        exp_data = _load(expected)
+
+        pairs = []
+        total = 0
+        if out_data is not None and exp_data is not None:
+            is_single = (
+                (isinstance(out_data, list) and len(out_data) == 4 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in out_data))
+                or isinstance(out_data, dict)
+            )
+            if is_single:
+                pairs.append((out_data, exp_data))
+                total = 1
+            elif isinstance(out_data, list) and isinstance(exp_data, list):
+                total = max(len(out_data), len(exp_data))
+                for a, b in zip(out_data, exp_data):
+                    pairs.append((a, b))
+        elif isinstance(out_data, list):
+            for row in out_data:
+                if not isinstance(row, dict):
+                    continue
+                pred_b = row.get("pred_bbox")
+                targ_b = row.get("target_bbox")
+                if pred_b is not None and targ_b is not None:
+                    pairs.append((pred_b, targ_b))
+            total = len(pairs)
+
+        if total == 0 or not pairs:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no predicted and target bboxes provided",
+            }
+
+        iou_sum = sum(_iou(a, b) for a, b in pairs)
+        score = round(iou_sum / total, 4)
+        return {
+            "score": score,
+            "reason": f"Visual grounding IoU: {score:.4f} mean across {total} box pair(s)",
+        }

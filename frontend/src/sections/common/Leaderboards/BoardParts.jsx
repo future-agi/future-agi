@@ -178,7 +178,7 @@ export function EditDatasetsButton({ onClick, to, ...rest }) {
       color="inherit"
       size="small"
       variant="outlined"
-      startIcon={<Iconify icon="solar:pen-linear" width={14} />}
+      startIcon={<Iconify icon="solar:pen-linear" width={13} />}
       {...(to ? { component: RouterLink, to } : { onClick })}
       sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
       {...rest}

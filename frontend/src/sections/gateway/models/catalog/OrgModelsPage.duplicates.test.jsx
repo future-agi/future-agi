@@ -156,7 +156,7 @@ describe("Your models: a model id more than one provider lists", () => {
     });
     expect(
       await screen.findByText(
-        /Your Model Map entry sends a plain "shared-model" to south\./,
+        /Your model map entry sends a plain "shared-model" to south\./,
       ),
     ).toBeInTheDocument();
   });

@@ -374,4 +374,131 @@ describe("EditImages", () => {
     expect(dndSpy.pointerDownSpy).toHaveBeenCalledTimes(1);
     expect(dndSpy.pointerDownSpy).toHaveBeenCalledWith(dndSpy.sortableItems[0]);
   });
+
+  it("preserves user-selected file order when FileReader resolves out of order", async () => {
+    const OriginalFileReader = global.FileReader;
+    const pendingReaders = [];
+
+    class DeferredFileReader {
+      readAsDataURL(file) {
+        pendingReaders.push({ reader: this, file });
+      }
+    }
+
+    global.FileReader = DeferredFileReader;
+    const onCellValueChanged = vi.fn();
+
+    try {
+      const { container } = render(
+        <EditImages
+          params={{ value: null }}
+          onClose={vi.fn()}
+          onCellValueChanged={onCellValueChanged}
+        />,
+      );
+
+      const fileInput = container.querySelector('input[type="file"]');
+      const files = [
+        new File(["first"], "first.png", { type: "image/png" }),
+        new File(["second"], "second.png", { type: "image/png" }),
+        new File(["third"], "third.png", { type: "image/png" }),
+      ];
+
+      fireEvent.change(fileInput, { target: { files } });
+      await waitFor(() => {
+        expect(pendingReaders).toHaveLength(3);
+      });
+
+      // Resolve out of order: third -> first -> second
+      act(() => {
+        pendingReaders[2].reader.result = "data:image/png;base64,THIRD";
+        pendingReaders[2].reader.onload?.();
+        pendingReaders[0].reader.result = "data:image/png;base64,FIRST";
+        pendingReaders[0].reader.onload?.();
+        pendingReaders[1].reader.result = "data:image/png;base64,SECOND";
+        pendingReaders[1].reader.onload?.();
+      });
+
+      await waitFor(() => {
+        expect(getRenderedImageSrcs()).toEqual([
+          "data:image/png;base64,FIRST",
+          "data:image/png;base64,SECOND",
+          "data:image/png;base64,THIRD",
+        ]);
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: /save/i }));
+      expect(onCellValueChanged.mock.calls[0][0].newValue).toBe(
+        JSON.stringify([
+          "data:image/png;base64,FIRST",
+          "data:image/png;base64,SECOND",
+          "data:image/png;base64,THIRD",
+        ]),
+      );
+    } finally {
+      global.FileReader = OriginalFileReader;
+    }
+  });
+
+  it("keeps relative order and omits failed reads without null entries", async () => {
+    const OriginalFileReader = global.FileReader;
+    const pendingReaders = [];
+
+    class DeferredFileReader {
+      readAsDataURL(file) {
+        pendingReaders.push({ reader: this, file });
+      }
+    }
+
+    global.FileReader = DeferredFileReader;
+    const onCellValueChanged = vi.fn();
+
+    try {
+      const { container } = render(
+        <EditImages
+          params={{ value: null }}
+          onClose={vi.fn()}
+          onCellValueChanged={onCellValueChanged}
+        />,
+      );
+
+      const fileInput = container.querySelector('input[type="file"]');
+      const files = [
+        new File(["first"], "first.png", { type: "image/png" }),
+        new File(["broken"], "broken.png", { type: "image/png" }),
+        new File(["third"], "third.png", { type: "image/png" }),
+      ];
+
+      fireEvent.change(fileInput, { target: { files } });
+      await waitFor(() => {
+        expect(pendingReaders).toHaveLength(3);
+      });
+
+      act(() => {
+        pendingReaders[2].reader.result = "data:image/png;base64,THIRD";
+        pendingReaders[2].reader.onload?.();
+        pendingReaders[1].reader.result = null;
+        pendingReaders[1].reader.onerror?.();
+        pendingReaders[0].reader.result = "data:image/png;base64,FIRST";
+        pendingReaders[0].reader.onload?.();
+      });
+
+      await waitFor(() => {
+        expect(getRenderedImageSrcs()).toEqual([
+          "data:image/png;base64,FIRST",
+          "data:image/png;base64,THIRD",
+        ]);
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: /save/i }));
+      expect(onCellValueChanged.mock.calls[0][0].newValue).toBe(
+        JSON.stringify([
+          "data:image/png;base64,FIRST",
+          "data:image/png;base64,THIRD",
+        ]),
+      );
+    } finally {
+      global.FileReader = OriginalFileReader;
+    }
+  });
 });

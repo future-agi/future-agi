@@ -72,8 +72,8 @@ export default function Upload({
         <Iconify
           color="secondary.main"
           icon="solar:download-minimalistic-bold"
-          height={24}
-          width={24}
+          height={22}
+          width={22}
         />
       )}
       {showIllustration && (
@@ -162,7 +162,7 @@ export default function Upload({
         },
       }}
     >
-      <Iconify icon="solar:close-linear" width={20} />
+      <Iconify icon="solar:close-linear" width={18} />
     </IconButton>
   );
 

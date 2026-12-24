@@ -95,7 +95,7 @@ const FilterItems = forwardRef(
         return (
           <SvgColor
             src={`/assets/icons/action_buttons/ic_run_prompt.svg`}
-            sx={{ width: 20, height: 20, color: "info.main" }}
+            sx={{ width: 18, height: 18, color: "info.main" }}
           />
         );
       } else if (originType === "evaluation") {
@@ -112,7 +112,7 @@ const FilterItems = forwardRef(
         return (
           <SvgColor
             src={`/assets/icons/action_buttons/ic_optimize.svg`}
-            sx={{ width: 20, height: 20, color: "primary.main" }}
+            sx={{ width: 18, height: 18, color: "primary.main" }}
           />
         );
       } else if (originType === "annotation_label") {
@@ -137,14 +137,14 @@ const FilterItems = forwardRef(
         return (
           <SvgColor
             src={`/assets/icons/action_buttons/ic_image.svg`}
-            sx={{ width: 20, height: 20, color: "text.secondary" }}
+            sx={{ width: 18, height: 18, color: "text.secondary" }}
           />
         );
       } else if (dataType === "audio") {
         return (
           <SvgColor
             src={`/assets/icons/action_buttons/ic_audio.svg`}
-            sx={{ width: 20, height: 20, color: "text.secondary" }}
+            sx={{ width: 18, height: 18, color: "text.secondary" }}
           />
         );
       }

@@ -52,14 +52,31 @@ GATEWAY_APPROVE_REFUSALS = {
 }
 
 
-def with_summaries(organization, rows):
+def with_summaries(request, rows):
     """Add each approval's readable summary; without one the console says the
-    arguments are not shown, so a lookup failure never hides the approval."""
+    arguments are not shown, so a lookup failure never hides the approval.
+
+    A summary holds the call's arguments and result, so only an Owner or Admin
+    gets them for other people's calls, as in the tool-call log
+    (views/mcp_tool_calls.py). The same holds for args_hash: a plain SHA-256
+    of the arguments confirms a guess of them. The gateway checks a decision
+    against its own copy.
+    """
+    rows = list(rows)
     try:
         with transaction.atomic():
-            return summarize(organization, rows)
+            rows = summarize(request.organization, rows)
     except (DatabaseError, ValueError, TypeError):
-        return list(rows)
+        pass  # The rows stay without summaries.
+    if is_gateway_admin(request):
+        return rows
+    own = str(request.user.pk)
+    for row in rows:
+        if (row.get("principal") or {}).get("user_id") != own:
+            row.pop("call", None)
+            row.pop("used_call", None)
+            row.pop("args_hash", None)
+    return rows
 
 
 class ApprovalView(APIView):
@@ -141,7 +158,7 @@ class MCPApprovalListView(ApprovalView):
         rows.sort(
             key=lambda row: (row["requested_at"], row["approval_id"]), reverse=True
         )
-        rows = with_summaries(request.organization, rows)
+        rows = with_summaries(request, rows)
         return Response({"result": MCPApprovalSerializer(rows, many=True).data})
 
 
@@ -166,7 +183,7 @@ class MCPApprovalDetailView(ApprovalView):
             row = project_approval(request.organization, row)
         except (GatewayClientError, ValueError, DatabaseError) as exc:
             return self.unavailable(exc)
-        row = with_summaries(request.organization, [row])[0]
+        row = with_summaries(request, [row])[0]
         return Response({"result": MCPApprovalSerializer(row).data})
 
 
@@ -231,5 +248,5 @@ class MCPApprovalDecisionView(ApprovalView):
             # Redis may have committed despite an audit/transport failure. A
             # second POST is not automatically retried; reconcile on refresh.
             return self.unavailable(exc)
-        row = with_summaries(request.organization, [row])[0]
+        row = with_summaries(request, [row])[0]
         return Response({"result": MCPApprovalSerializer(row).data})

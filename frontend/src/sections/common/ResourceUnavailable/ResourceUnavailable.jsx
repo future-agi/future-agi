@@ -42,7 +42,7 @@ export default function ResourceUnavailable({
           variant="outlined"
           color="inherit"
           size="small"
-          startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+          startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
         >
           {backLabel}
         </Button>

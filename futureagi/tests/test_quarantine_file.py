@@ -74,6 +74,14 @@ def test_expiry_window_is_capped():
         )
 
 
+def test_no_expired_entries_remain():
+    today = datetime.date.today().isoformat()
+    expired = [e["id"] for e in _entries() if e["expires"] < today]
+    assert not expired, (
+        f"Expired quarantine entries must be removed once tests pass: {expired}"
+    )
+
+
 def test_loader_drops_malformed_entries_without_raising(tmp_path, monkeypatch):
     """A hand-edited entry missing a key must not reach the marker code, which
     subscripts entries directly — a raise there is an INTERNALERROR that runs

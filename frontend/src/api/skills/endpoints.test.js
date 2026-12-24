@@ -6,6 +6,7 @@ import { RUNTIME_ROUTES, endpoints, runtimeEndpoint } from './endpoints';
 // Exercise the real generated registry, not the path-only stub used by transport tests.
 const routes = [
   ['list', '', [], ['get', 'post']],
+  ['search', 'search/', [], ['post']],
   ['templates', 'templates/', [], ['get']],
   ['limits', 'limits/', [], ['get']],
   ['checks', 'checks/', [], ['post']],

@@ -1,0 +1,171 @@
+eval_id: 288
+name: maintainability_index_delta
+display_name: "Maintainability Index Delta"
+description: Computes the Maintainability Index delta between code_before and code_after using pure-Python AST Halstead volume, cyclomatic complexity, and line count.
+criteria: Measures change in Maintainability Index (0-100 scale) before vs after an edit; unchanged code scores 0.5 and improvements score toward 1.0.
+eval_tags:
+- Code
+- Static Analysis
+- Security
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: JSON dict with code_before/code_after or mi_before/mi_after (or code_before/code_after kwargs).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import ast
+        import json
+        import math
+
+        def _num(val, label):
+            if isinstance(val, bool):
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}")
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}") from exc
+            if not math.isfinite(num):
+                raise ValueError(f"Non-finite numeric value for {label}: {val!r}")
+            return num
+
+        def _compute_mi(source):
+            try:
+                tree = ast.parse(source)
+            except SyntaxError as exc:
+                raise ValueError(f"Cannot parse Python code: {exc}") from exc
+            loc = max(
+                1,
+                sum(
+                    1
+                    for line in source.splitlines()
+                    if line.strip() and not line.strip().startswith("#")
+                ),
+            )
+            cc = 1
+            operators = set()
+            operands = set()
+            total_ops = 0
+            total_opnds = 0
+            for node in ast.walk(tree):
+                if isinstance(
+                    node,
+                    (
+                        ast.If,
+                        ast.IfExp,
+                        ast.For,
+                        ast.AsyncFor,
+                        ast.While,
+                        ast.ExceptHandler,
+                        ast.With,
+                        ast.AsyncWith,
+                        ast.comprehension,
+                    ),
+                ):
+                    cc += 1
+                elif isinstance(node, ast.BoolOp):
+                    cc += max(0, len(node.values) - 1)
+                if isinstance(
+                    node,
+                    (
+                        ast.Add,
+                        ast.Sub,
+                        ast.Mult,
+                        ast.Div,
+                        ast.FloorDiv,
+                        ast.Mod,
+                        ast.Pow,
+                        ast.And,
+                        ast.Or,
+                        ast.Not,
+                        ast.Eq,
+                        ast.NotEq,
+                        ast.Lt,
+                        ast.LtE,
+                        ast.Gt,
+                        ast.GtE,
+                        ast.In,
+                        ast.NotIn,
+                        ast.Is,
+                        ast.IsNot,
+                    ),
+                ):
+                    operators.add(type(node).__name__)
+                    total_ops += 1
+                elif isinstance(node, ast.Name):
+                    operands.add(node.id)
+                    total_opnds += 1
+                elif isinstance(node, ast.Constant):
+                    operands.add(repr(node.value))
+                    total_opnds += 1
+
+            vocab = max(2, len(operators) + len(operands))
+            length = max(1, total_ops + total_opnds)
+            volume = length * math.log2(vocab)
+            raw_mi = (
+                171.0
+                - 5.2 * math.log(max(volume, 1.0))
+                - 0.23 * cc
+                - 16.2 * math.log(loc)
+            )
+            return max(0.0, min(100.0, raw_mi * 100.0 / 171.0))
+
+        payload = output
+        if isinstance(payload, str):
+            stripped = payload.strip()
+            if stripped.startswith("{"):
+                try:
+                    payload = json.loads(stripped)
+                except (json.JSONDecodeError, ValueError):
+                    payload = output
+
+        code_before = kwargs.get("code_before")
+        code_after = kwargs.get("code_after")
+        mi_before = kwargs.get("mi_before")
+        mi_after = kwargs.get("mi_after")
+        if isinstance(payload, dict):
+            if code_before is None:
+                code_before = payload.get("code_before")
+            if code_after is None:
+                code_after = payload.get("code_after")
+            if mi_before is None:
+                mi_before = payload.get("mi_before")
+            if mi_after is None:
+                mi_after = payload.get("mi_after")
+
+        if mi_before is not None and mi_after is not None:
+            b_val = _num(mi_before, "mi_before")
+            a_val = _num(mi_after, "mi_after")
+        elif (
+            isinstance(code_before, str)
+            and code_before.strip()
+            and isinstance(code_after, str)
+            and code_after.strip()
+        ):
+            b_val = _compute_mi(code_before)
+            a_val = _compute_mi(code_after)
+        else:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): provide code_before/code_after or mi_before/mi_after",
+            }
+
+        delta = a_val - b_val
+        score = round(max(0.0, min(1.0, 0.5 + delta / 40.0)), 4)
+        return {
+            "score": score,
+            "reason": (
+                f"Maintainability index delta: {b_val:.2f} -> {a_val:.2f} "
+                f"(delta {delta:+.2f}, score {score:.4f})"
+            ),
+        }

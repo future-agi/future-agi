@@ -5,6 +5,7 @@ from datetime import timedelta
 from uuid import UUID, uuid4
 
 import pytest
+from cryptography.fernet import Fernet
 from django.utils import timezone
 
 from accounts.models.organization_membership import OrganizationMembership
@@ -16,6 +17,7 @@ from model_hub.models.skills_hub_r3 import (
 )
 from model_hub.models.skills_hub_v11 import HubSkillJob, HubSkillTestRun
 from model_hub.models.skills_hub_v12 import HubSkillContextBinding
+from model_hub.models.skills_hub_webhooks import HubSkillWebhookEvent
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.labels import set_label
 from model_hub.services.skills_hub.r3.human_review import (
@@ -27,6 +29,8 @@ from model_hub.services.skills_hub.r3.release_requests import (
     execute_release_request,
     get_release_request,
     preview_release_packet,
+    release_renewal_preview,
+    renew_release_request,
     submit_release_request,
 )
 from model_hub.services.skills_hub.r3.review_inbox import (
@@ -35,6 +39,7 @@ from model_hub.services.skills_hub.r3.review_inbox import (
 )
 from model_hub.services.skills_hub.v11.types import SkillPrincipal, SkillScope
 from model_hub.services.skills_hub.v12.credentials import canonical_digest
+from model_hub.tests.skills_hub.webhook_support import make_endpoint
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
@@ -603,3 +608,72 @@ def test_annotation_is_append_only_cas_and_machine_grades_unchanged(
         ]
         == 1
     )
+
+
+def test_release_webhooks_exclude_packet_and_comment(
+    actors, hub_skill, candidate, settings
+):
+    settings.INTEGRATION_ENCRYPTION_KEY = Fernet.generate_key().decode()
+    types = [
+        f"skill.release_request.{action}"
+        for action in ("submitted", "decided", "executed")
+    ]
+    make_endpoint(workspace=hub_skill.workspace, event_types=types)
+    author, reviewer = actors
+    review = preview(author, hub_skill, candidate[1])
+    request = submit(author, reviewer, review)
+    approve(reviewer, request, review)
+    key = uuid4()
+    for _ in range(2):
+        execute(reviewer, request, review, idempotency_key=key)
+    events = list(HubSkillWebhookEvent.objects.order_by("created_at"))
+    assert [row.event_type for row in events] == types
+    for event, status in zip(events, ("pending", "approved", "released"), strict=True):
+        payload = event.payload
+        assert payload["release_request"] == {
+            "id": request["id"],
+            "revision": 1,
+            "status": status,
+        }
+        assert payload["version"]["digest"] == candidate[1].digest
+        for private in (
+            "Reviewed exact files.",
+            "external_pipeline",
+            "evidence",
+            str(reviewer.user_id),
+        ):
+            assert private not in str(payload)
+
+
+def test_renewal_replay_and_supersession_track_immutable_revision(
+    actors, hub_skill, candidate, hub_actor, settings
+):
+    settings.INTEGRATION_ENCRYPTION_KEY = Fernet.generate_key().decode()
+    types = ["skill.release_request.renewed", "skill.release_request.superseded"]
+    make_endpoint(workspace=hub_skill.workspace, event_types=types)
+    author, reviewer = actors
+    request = submit(author, reviewer, preview(author, hub_skill, candidate[1]))
+    request_id = UUID(request["id"])
+    set_label(skill=hub_skill, actor=hub_actor, name="staging", version_number=1)
+    renewal = release_renewal_preview(principal=reviewer, request_id=request_id)
+    key = uuid4()
+    for _ in range(2):
+        renew_release_request(
+            principal=reviewer,
+            request_id=request_id,
+            revision=request["revision"],
+            expected_fingerprint=renewal["fingerprint"],
+            idempotency_key=key,
+        )
+    set_label(skill=hub_skill, actor=hub_actor, name="staging", version_number=2)
+    submit(author, reviewer, preview(author, hub_skill, candidate[1]))
+    events = list(HubSkillWebhookEvent.objects.order_by("created_at"))
+    assert [event.event_type for event in events] == types
+    packet = HubSkillReleasePacket.objects.get(request_id=request_id, revision=2)
+    for event, status in zip(events, ("pending", "superseded"), strict=True):
+        assert event.source_id == packet.pk
+        assert event.payload["release_request"] == {
+            "id": request["id"],
+            "revision": 2,
+            "status": status,
+        }

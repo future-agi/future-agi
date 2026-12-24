@@ -133,7 +133,9 @@ def _format_ch_time_series(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 # Visualization-only bucket adaptation. Alert evaluation continues to use the
-# monitor's configured alert_frequency via _get_frequency_seconds.
+# monitor's configured alert_frequency via _get_frequency_seconds. Only metrics
+# that average (rates, latency, eval scores) adapt; additive metrics keep one
+# bucket per evaluation window (see _ADDITIVE_GRAPH_METRICS).
 MONITOR_GRAPH_MAX_BUCKETS = 96
 MONITOR_GRAPH_BUCKET_STEPS: tuple[int, ...] = (
     5 * 60,  # 5m
@@ -148,10 +150,33 @@ MONITOR_GRAPH_BUCKET_STEPS: tuple[int, ...] = (
     7 * 24 * 60 * 60,  # 7d
 )
 
+# Metrics whose graph point is a sum or count over its bucket. A wider bucket
+# would add up several evaluation windows and draw it against a threshold set
+# for one window, so these always graph one bucket per evaluation window.
+_ADDITIVE_GRAPH_METRICS: tuple[str, ...] = (
+    MonitorMetricTypeChoices.COUNT_OF_ERRORS,
+    MonitorMetricTypeChoices.TOKEN_USAGE,
+    MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
+    MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT,
+    MonitorMetricTypeChoices.DAILY_COST,
+)
+
+
+def _as_aware(value: dt_datetime) -> dt_datetime:
+    """``value`` made timezone-aware (default timezone) when it is naive."""
+    return timezone.make_aware(value) if timezone.is_naive(value) else value
+
 
 def _get_frequency_seconds(monitor: UserAlertMonitor) -> int:
-    """Returns the frequency in seconds for a given monitor."""
-    if monitor.metric_type == MonitorMetricTypeChoices.DAILY_TOKENS_SPENT:
+    """Returns the frequency in seconds for a given monitor.
+
+    DAILY/MONTHLY metrics are evaluated over a trailing day/30 days whatever
+    the alert_frequency (``_get_metric_value``), so they graph per day/month.
+    """
+    if monitor.metric_type in (
+        MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
+        MonitorMetricTypeChoices.DAILY_COST,
+    ):
         frequency_seconds = 24 * 60 * 60  # 1 day
     elif monitor.metric_type == MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT:
         frequency_seconds = 30 * 24 * 60 * 60  # 30 days
@@ -169,12 +194,21 @@ def _get_graph_bucket_seconds(
     """Choose a range-appropriate visualization bucket size without altering
     the monitor's evaluation frequency. Never shrinks below the monitor's base
     frequency, and scales up cleanly for Today (24h), 7D, 30D, and longer views.
+
+    Additive metrics (counts, token and cost sums) always use the base
+    frequency, whatever the range or ``requested_bucket_seconds``, so each
+    point is one evaluation window's value (the alert window, or the trailing
+    day/month for DAILY/MONTHLY metrics), comparable with the monitor's
+    thresholds and with the evaluator's percentage-change band.
     """
     base_frequency = _get_frequency_seconds(monitor)
     if not base_frequency:
         return 0
+    if monitor.metric_type in _ADDITIVE_GRAPH_METRICS:
+        return base_frequency
 
-    span_seconds = max(0, int((end - start).total_seconds()))
+    # The views pass bounds as parsed (naive or aware) next to timezone.now().
+    span_seconds = max(0, int((_as_aware(end) - _as_aware(start)).total_seconds()))
     adapted = base_frequency
     if span_seconds > 0:
         min_bucket = (
@@ -273,6 +307,9 @@ def get_static_metric_graph_data(
             timeout_ms=deadline.remaining_ms(
                 MONITOR_GRAPH_CH_TIMEOUT_CAP_MS, floor_ms=1
             ),
+            # A result that arrives after the request wall is refused below, so
+            # the server stops reading there.
+            server_execution_cap_ms=deadline.remaining_ms(floor_ms=1),
             settings=MONITOR_CH_SETTINGS,
         )
         if hasattr(builder, "validate_result"):
@@ -443,6 +480,7 @@ def get_percentage_change_metric_graph_data(
             timeout_ms=deadline.remaining_ms(
                 MONITOR_GRAPH_CH_TIMEOUT_CAP_MS, floor_ms=1
             ),
+            server_execution_cap_ms=deadline.remaining_ms(floor_ms=1),
             settings=MONITOR_CH_SETTINGS,
         )
         deadline.remaining_ms(floor_ms=1)
@@ -524,6 +562,7 @@ def _evaluator_percentage_band(
         query,
         params,
         timeout_ms=deadline.remaining_ms(MONITOR_GRAPH_CH_TIMEOUT_CAP_MS, floor_ms=1),
+        server_execution_cap_ms=deadline.remaining_ms(floor_ms=1),
         settings=MONITOR_CH_SETTINGS,
     )
     deadline.remaining_ms(floor_ms=1)

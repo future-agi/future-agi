@@ -88,10 +88,10 @@ def test_native_mixed_batch_only_refuses_explicit_contract(
         if content_type == "application/json"
         else req.SerializeToString()
     )
+    org = SimpleNamespace(id="synthetic-org")
     request = SimpleNamespace(
-        user=SimpleNamespace(
-            id="synthetic-user", organization=SimpleNamespace(id="synthetic-org")
-        ),
+        organization=org,
+        user=SimpleNamespace(id="synthetic-user", organization=org),
         body=body,
         headers={"Content-Type": content_type},
         content_type=content_type,

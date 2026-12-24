@@ -378,11 +378,11 @@ export const DatasetColumnValuePicker = ({
               >
                 <Checkbox size="small" checked={selected} sx={{ p: 0 }} />
                 {isCustomOption ? (
-                  <Typography sx={{ fontSize: 12 }}>
+                  <Typography sx={{ fontSize: 11 }}>
                     + Specify: <strong>{customInputValue}</strong>
                   </Typography>
                 ) : (
-                  <Typography noWrap sx={{ fontSize: 12 }}>
+                  <Typography noWrap sx={{ fontSize: 11 }}>
                     {optionValue}
                   </Typography>
                 )}
@@ -396,7 +396,7 @@ export const DatasetColumnValuePicker = ({
                 label={option}
                 {...getTagProps({ index })}
                 key={option}
-                deleteIcon={<Iconify icon="solar:close-linear" width={12} />}
+                deleteIcon={<Iconify icon="solar:close-linear" width={11} />}
                 sx={{
                   maxWidth: 100,
                   "& .MuiChip-label": { px: 0.5 },
@@ -429,7 +429,7 @@ export const DatasetColumnValuePicker = ({
               onBlur={() => commitInputValue(inputValue)}
               InputProps={{
                 ...params.InputProps,
-                sx: { fontSize: 12, minHeight: 28, py: 0 },
+                sx: { fontSize: 11, minHeight: 28, py: 0 },
               }}
             />
           )}
@@ -493,12 +493,12 @@ export const DatasetColumnValuePicker = ({
             onBlur={commitTypedValue}
             InputProps={{
               ...params.InputProps,
-              sx: { fontSize: 12, height: 28 },
+              sx: { fontSize: 11, height: 28 },
               startAdornment: (
                 <InputAdornment position="start" sx={{ mr: 0.5 }}>
                   <Iconify
                     icon="solar:pen-linear"
-                    width={12}
+                    width={11}
                     sx={{ color: "text.disabled" }}
                   />
                 </InputAdornment>

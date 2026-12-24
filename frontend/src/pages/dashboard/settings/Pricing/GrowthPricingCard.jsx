@@ -34,8 +34,8 @@ const GrowthPricingCard = ({ currentPlan, redirect }) => {
             // @ts-ignore
             icon="solar:graph-up-linear"
             sx={{
-              width: 24,
-              height: 24,
+              width: 22,
+              height: 22,
               color: "text.primary",
             }}
           />
@@ -52,7 +52,7 @@ const GrowthPricingCard = ({ currentPlan, redirect }) => {
                 sx={{
                   borderRadius: "4px",
                   backgroundColor: "status.success.bg",
-                  fontSize: "12px",
+                  fontSize: "11px",
                   padding: 0.4,
                   paddingX: 1.5,
                   alignItems: "center",
@@ -87,7 +87,7 @@ const GrowthPricingCard = ({ currentPlan, redirect }) => {
                 <SvgColor
                   // @ts-ignore
                   src="/icons/settings/pricing-list.svg"
-                  sx={{ width: "20px", color: "status.success.fg" }}
+                  sx={{ width: "18px", color: "status.success.fg" }}
                 />
                 <Typography
                   color="text.primary"

@@ -188,7 +188,7 @@ const ResultGroupHeader = ({ group }) => {
       {!boardRun && (
         <Iconify
           icon={icon.icon}
-          width={18}
+          width={16}
           sx={{ color: icon.color, flexShrink: 0 }}
         />
       )}
@@ -210,10 +210,10 @@ const ResultGroupHeader = ({ group }) => {
       >
         <Typography
           fontWeight={600}
-          fontSize="13px"
+          fontSize="12px"
           color="text.secondary"
           sx={{
-            lineHeight: "16px",
+            lineHeight: "14px",
             ...(boardRun
               ? {
                   // Accessory controls get their own line instead of
@@ -352,7 +352,7 @@ const ResultGroupHeader = ({ group }) => {
           onClick={(e) => setAnchor(e.currentTarget)}
           sx={{ p: 0.25, color: "text.secondary" }}
         >
-          <Iconify icon="solar:menu-dots-vertical-linear" width={18} />
+          <Iconify icon="solar:menu-dots-vertical-linear" width={16} />
         </IconButton>
       )}
       <Menu
@@ -398,7 +398,7 @@ const ResultGroupHeader = ({ group }) => {
               }}
             >
               <ListItemIcon sx={{ minWidth: 28 }}>
-                {item.icon && <Iconify icon={item.icon} width={16} />}
+                {item.icon && <Iconify icon={item.icon} width={14} />}
               </ListItemIcon>
               <ListItemText
                 primary={item.label}
@@ -412,7 +412,7 @@ const ResultGroupHeader = ({ group }) => {
               {item.selected && (
                 <Iconify
                   icon="solar:check-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "primary.main", ml: 1 }}
                 />
               )}

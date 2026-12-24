@@ -1,6 +1,7 @@
 import React from "react";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -78,6 +79,7 @@ vi.mock("../whyApi", async (importOriginal) => ({
   },
   markExpected: vi.fn(),
   saveExplanation: vi.fn(),
+  guardNextVersion: vi.fn(),
 }));
 // Mark as expected reports through the app's snackbar module.
 vi.mock("src/components/snackbar", async (importOriginal) => ({
@@ -90,6 +92,14 @@ vi.mock("../releaseMarkers", async (importOriginal) => ({
     state.releaseCalls.push({ projectId, window, options });
     return state.releases;
   },
+}));
+// The project's two weeks of changes for "All changes (N)", which the
+// chart reads once an answer shows: none here, so no request leaves the
+// test and the chart lists the run's own changes (ChangeMarkers' tests
+// cover the two weeks).
+vi.mock("../whatChanged", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useRecentChanges: () => ({ events: null, range: null }),
 }));
 vi.mock(
   "src/sections/topics/explore/api/configApi",
@@ -114,7 +124,12 @@ import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { setTopicsTabOverride } from "../../topicsTabFlag";
 import { setWhyExplainerOverride } from "../whyExplainerFlag";
-import { countWords, markExpected, saveExplanation } from "../whyApi";
+import {
+  countWords,
+  guardNextVersion,
+  markExpected,
+  saveExplanation,
+} from "../whyApi";
 import {
   CONFIDENCE_MEANING,
   METHOD_STEPS,
@@ -123,12 +138,17 @@ import {
 import { plotBox } from "../ForkChart";
 import WhyPage from "../WhyPage";
 import {
+  AGENT_AFTER_EVENT,
+  AGENT_AFTER_SOURCE,
   ALL_STATES_SOURCES,
   BASELINE_SOURCE,
   PROMPT_EVENT,
+  breakdownExplanation,
   comparedExplanation,
   explanation,
+  rampDay,
   scopedExplanation,
+  serviceSplit,
 } from "./whyFixtures";
 import { behaviour } from "./whyBehaviourFixtures";
 
@@ -297,11 +317,16 @@ describe("The Checked strip", () => {
     });
   });
 
+  // The design puts "Connect" on each not-connected chip, with no word in
+  // front of the group.
   it("shows a lane with no data source as Connect, never as no change", () => {
     renderPage();
     const group = strip().querySelector('[data-state="not_connected"]');
-    expect(within(group).getByText("Connect")).toBeInTheDocument();
     expect(within(group).getAllByRole("button")).toHaveLength(6);
+    expect(within(group).getAllByTestId("why-connect-word")).toHaveLength(6);
+    expect(within(group).queryByTestId("why-group-label")).toBeNull();
+    expect(chipOf("kb")).toHaveTextContent("KBConnect");
+    expect(chipOf("prompt")).not.toHaveTextContent("Connect");
     expect(
       screen.getByRole("button", {
         name: "KB (Knowledge base), Not connected",
@@ -314,12 +339,13 @@ describe("The Checked strip", () => {
     ).toBeInTheDocument();
   });
 
-  it("does not put the link colour on Connect, which is not a control", () => {
+  // "Connect" sits inside the chip, which is the control that opens the way
+  // to connect the lane, so it takes the link colour as the design's does.
+  it("writes Connect in the link colour inside each not-connected chip", () => {
     renderPage();
-    const group = strip().querySelector('[data-state="not_connected"]');
-    const word = within(group).getByText("Connect");
-    expect(word).toHaveStyle({ color: theme.palette.text.tertiary });
-    expect(word).not.toHaveStyle({ color: theme.palette.text.link });
+    const word = within(chipOf("gateway")).getByTestId("why-connect-word");
+    expect(word).toHaveTextContent("Connect");
+    expect(word).toHaveStyle({ color: theme.palette.text.link });
   });
 
   it("names each chip starting with the word it shows", () => {
@@ -428,7 +454,7 @@ describe("The Checked strip", () => {
       "Came after",
       "Not checked",
       null,
-      "Connect",
+      null,
     ]);
   });
 
@@ -459,6 +485,49 @@ describe("The Checked strip", () => {
 });
 
 describe("The verdict", () => {
+  it("leads a run that found no cause with its verdict, not a rollout share", () => {
+    const base = explanation().result;
+    state.query = loaded(
+      explanation({
+        result: {
+          verdict: { kind: "timing", headline: "Not sure yet" },
+          cause_event_id: null,
+          comparisons: {},
+          waterfall: [],
+          // The change history saw the prompt version take most sessions.
+          change_journey: {
+            transitions: [
+              {
+                at: "2026-11-24T22:00:00+00:00",
+                kind: "regression",
+                changes: [
+                  {
+                    key: "prompt_version",
+                    before: { label: "v2.3", n: 9, total: 10 },
+                    after: { label: "v2.4", n: 8, total: 10 },
+                    from_share: 0,
+                    to_share: 0.848,
+                  },
+                ],
+                stable: [],
+              },
+            ],
+          },
+          events: base.events,
+        },
+      }),
+    );
+    renderPage();
+    const headline = screen.getByTestId("why-headline");
+    expect(headline).toHaveTextContent(/^Not sure yet · \d changes? fits? by/);
+    expect(headline).not.toHaveTextContent("of known values");
+    // The strip is at rest under the headline, not behind a toggle.
+    expect(strip()).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Attribution checks" }),
+    ).toBeNull();
+  });
+
   it("puts how sure only in the headline's ⓘ, not next to the headline", () => {
     renderPage();
     expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent(
@@ -481,13 +550,54 @@ describe("The verdict", () => {
     ).toBeInTheDocument();
   });
 
-  it("lists only the checks that ran, after the sentence", async () => {
+  it("lists only the checks that ran, after the sentence, each with its mark", async () => {
     renderPage();
     const tip = await howWeKnow();
     expect(tip).toHaveTextContent(/caused almost all of the drop/);
-    expect(tip).toHaveTextContent("Timing fits · Passed");
-    expect(tip).toHaveTextContent("Same days, side by side · Passed");
+    const rows = within(tip).getAllByTestId("why-check-row");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "Timing fits · Prompt v2.4 landed just before it moved.",
+      "Same-day check · With it 55 vs without 91, same days.",
+    ]);
+    for (const row of rows) {
+      expect(within(row).getByRole("img", { name: "Passed" })).toBeVisible();
+    }
+    // Replay is not available, so it is not listed.
     expect(tip).not.toHaveTextContent("Replay");
+    // How much the run read: the changes over the days the chart draws
+    // (its first point, Nov 23, to its last, Nov 26), and those near when
+    // it started.
+    expect(within(tip).getByTestId("why-checked-footer")).toHaveTextContent(
+      /sources? checked · 2 changes in 4 days · 1 near when it started\.$/,
+    );
+  });
+
+  it("marks a check that has not run with an empty circle, and a failed one with a cross", async () => {
+    const base = explanation().result;
+    state.query = loaded(
+      explanation({
+        result: {
+          checks: [
+            { ...base.checks[0], state: "fail", text: "Nothing landed." },
+            {
+              id: "same_days",
+              label: "Re-scored old sessions",
+              state: "not_run",
+              text: "Old sessions are not re-scored with the new version yet.",
+            },
+            base.checks[2],
+          ],
+        },
+      }),
+    );
+    renderPage();
+    const tip = await howWeKnow();
+    const [timing, rescored] = within(tip).getAllByTestId("why-check-row");
+    expect(within(timing).getByRole("img", { name: "Failed" })).toBeVisible();
+    expect(rescored).toHaveTextContent(/^Re-scored old sessions · /);
+    expect(
+      within(rescored).getByRole("img", { name: "Not run yet" }),
+    ).toBeVisible();
   });
 
   it("says Very likely only when every lane was checked", async () => {
@@ -600,10 +710,21 @@ describe("The verdict", () => {
         name: "Why did Task completion drop from 92% to 61%?",
       }),
     ).toBeInTheDocument();
-    expect(screen.getByTestId("why-delta")).toHaveTextContent("61%↓31 points");
+    // The chip is the points alone, as the design writes it: "61% ↓31".
+    expect(screen.getByTestId("why-delta")).toHaveTextContent(/^61%↓31$/);
     expect(
       screen.getByRole("link", { name: "What changed this week" }),
     ).toHaveAttribute("href", paths.dashboard.insightsHub.whyList("p1"));
+  });
+
+  it("reads the title's numbers over the last 7 days when Compare asks", () => {
+    renderPage(`${URL}?compare=previous`);
+    // Before Nov 23–24 (92, 91) against Nov 25–26 (64, 61): the same
+    // answer, the numbers of the two stretches.
+    expect(screen.getByTestId("why-delta")).toHaveTextContent(/^63%↓29$/);
+    expect(
+      screen.getByRole("button", { name: /^Compare Previous 7 days$/ }),
+    ).toBeInTheDocument();
   });
 
   it("says when its numbers are from, and when the change recovered", () => {
@@ -669,6 +790,19 @@ describe("The verdict", () => {
     renderPage();
     expect(screen.getByTestId("why-scope-compare")).toHaveTextContent(
       /^Compare Nov 18–Dec 1$/,
+    );
+  });
+
+  it("says Normal range when nothing moved and the last point was read against one", () => {
+    const quiet = noiseExplanation();
+    quiet.result.change = {
+      ...quiet.result.change,
+      normal_band: { lo: 85, hi: 87, method: "before_change" },
+    };
+    state.query = loaded(quiet);
+    renderPage();
+    expect(screen.getByTestId("why-scope-compare")).toHaveTextContent(
+      /^Compare Normal range$/,
     );
   });
 
@@ -833,8 +967,9 @@ describe("The number tiles", () => {
         name: "How we work out the chance of noise",
       }),
     );
+    // The method by name, then what the number means.
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "How often normal ups and downs alone would make a gap this big.",
+      /^Pair test: sessions with and without the change on the same days\./,
     );
     expect(
       within(tiles).getByRole("button", {
@@ -868,7 +1003,7 @@ describe("The fork chart", () => {
     const legend = screen.getByTestId("why-fork-legend");
     expect(within(legend).getByText("Prompt v2.4")).toBeInTheDocument();
     expect(within(legend).getByText("55%")).toBeInTheDocument();
-    expect(within(legend).getByText("Other versions")).toBeInTheDocument();
+    expect(within(legend).getByText("Earlier versions")).toBeInTheDocument();
     expect(within(legend).getByText("91%")).toBeInTheDocument();
   });
 
@@ -906,11 +1041,16 @@ describe("The fork chart", () => {
   });
 
   it.each([
-    ["hour", ["Overall64%", "Share on the new setting10%"]],
-    ["day", ["Overall64%"]],
+    [
+      "hour",
+      ["Overall64%", "Share on the new setting10%"],
+      "Nov 25, 00:00 UTC",
+    ],
+    // A daily point is its day, with no time of day.
+    ["day", ["Overall64%"], "Nov 25 ·"],
   ])(
     "reads the share measured at midnight for a %s point only when the points are hours",
-    (bucket, rows) => {
+    (bucket, rows, when) => {
       // The ramp measured midnight at 10%; a daily point holds that whole
       // day, so it is not paired with one hour's share.
       const base = explanation();
@@ -952,7 +1092,7 @@ describe("The fork chart", () => {
         clientX: (48 / 72) * 360,
       });
       const readout = screen.getByTestId("why-fork-readout");
-      expect(readout).toHaveTextContent("Nov 25, 00:00 UTC");
+      expect(readout).toHaveTextContent(when);
       expect(
         within(readout)
           .getAllByTestId("why-fork-readout-row")
@@ -1049,7 +1189,7 @@ describe("A chip's popover", () => {
     expect(
       screen.getByRole("dialog", { name: "Prompt v2.4 · Nov 24, 22:10 UTC" }),
     ).toContainElement(popover);
-    expect(within(popover).getByText("Other versions")).toBeInTheDocument();
+    expect(within(popover).getByText("Earlier versions")).toBeInTheDocument();
     expect(
       within(popover).queryByRole("button", { name: "Check it" }),
     ).toBeNull();
@@ -1086,6 +1226,92 @@ describe("A chip's popover", () => {
       screen.getByText("No data source is connected for this yet."),
     ).toBeInTheDocument();
   });
+
+  it("offers a way to connect a lane with no data source", () => {
+    renderPage();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Gateway, Not connected" }),
+    );
+    const connect = screen.getByTestId("why-chip-connect");
+    expect(connect).toHaveTextContent(/^Connect in Gateway$/);
+    expect(connect).toHaveAttribute("href", "/dashboard/gateway");
+  });
+
+  it("wraps a long change name so its time stays in view", () => {
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Prompts, Cause" }));
+    const title = screen.getByTestId("why-chip-title");
+    expect(title).toHaveTextContent("Nov 24, 22:10 UTC");
+    expect(title).not.toHaveStyle({ whiteSpace: "nowrap" });
+  });
+});
+
+describe("Guard next version", () => {
+  // The prompt cause ramped up on the spans, so its runs can be split.
+  const guarded = () => {
+    const base = explanation();
+    return explanation({
+      result: {
+        events: base.result.events.map((event) =>
+          event.id === PROMPT_EVENT
+            ? { ...event, ramp: rampDay("2026-11-25", 0.6) }
+            : event,
+        ),
+      },
+    });
+  };
+
+  it("saves the failing runs from the ⋯ menu and opens Simulate from the toast", async () => {
+    state.query = loaded(guarded());
+    vi.mocked(guardNextVersion).mockResolvedValue({
+      saved: 4,
+      existing: false,
+      simulate_url: "/dashboard/simulate/scenarios/s1",
+      dataset_url: "/dashboard/develop/d1?tab=data",
+    });
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Guard next version" }),
+    );
+    await waitFor(() => expect(guardNextVersion).toHaveBeenCalledWith("e1"));
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Saved 4 failing conversations as a dataset and a Simulate scenario. The next version is tested on them before release.",
+        expect.objectContaining({ variant: "success" }),
+      ),
+    );
+    const { action } = vi.mocked(enqueueSnackbar).mock.calls.at(-1)[1];
+    render(<MemoryRouter>{action()}</MemoryRouter>);
+    expect(
+      screen.getByRole("button", { name: "Open in Simulate" }),
+    ).toBeInTheDocument();
+  });
+
+  it("is not offered to a viewer, nor without a ramped prompt or model", () => {
+    state.query = loaded(guarded());
+    renderPage(URL, { role: "workspace_viewer" });
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(
+      screen.queryByRole("menuitem", { name: "Guard next version" }),
+    ).toBeNull();
+    cleanup();
+    const base = explanation();
+    state.query = loaded(
+      explanation({
+        result: {
+          events: base.result.events.map((event) =>
+            event.id === PROMPT_EVENT ? { ...event, ramp: null } : event,
+          ),
+        },
+      }),
+    );
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(
+      screen.queryByRole("menuitem", { name: "Guard next version" }),
+    ).toBeNull();
+  });
 });
 
 describe("Release markers", () => {
@@ -1094,20 +1320,21 @@ describe("Release markers", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Agent versions, Not connected" }),
     );
-    expect(
-      screen.getByRole("dialog", { name: "Add a release marker" }),
-    ).toBeInTheDocument();
+    const drawer = screen.getByRole("dialog", { name: "Mark a change" });
+    // Opened to connect the Agent lane, it starts with the CI call open.
+    expect(within(drawer).getByLabelText("Shell (curl)")).toBeInTheDocument();
     expect(screen.queryByTestId("why-chip-popover")).toBeNull();
   });
 
-  it("opens the drawer from the page's menu too", () => {
+  it("opens the drawer from the page's menu too, as Mark a change", () => {
     renderPage();
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: "Add a release marker" }),
-    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mark a change" }));
+    const drawer = screen.getByRole("dialog", { name: "Mark a change" });
+    // From the menu, the form comes first and the CI call is one click away.
+    expect(within(drawer).queryByLabelText("Shell (curl)")).toBeNull();
     expect(
-      screen.getByRole("dialog", { name: "Add a release marker" }),
+      within(drawer).getByRole("button", { name: "Send from CI" }),
     ).toBeInTheDocument();
   });
 
@@ -1139,11 +1366,9 @@ describe("Release markers", () => {
       </QueryClientProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: "Add a release marker" }),
-    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mark a change" }));
     expect(
-      screen.getByRole("dialog", { name: "Add a release marker" }),
+      screen.getByRole("dialog", { name: "Mark a change" }),
     ).toBeInTheDocument();
 
     state.query = loaded(explanation({ id: "e9", project_id: "p2" }));
@@ -1151,7 +1376,7 @@ describe("Release markers", () => {
     fireEvent.click(screen.getByText("go"));
     await waitFor(() =>
       expect(
-        screen.queryByRole("dialog", { name: "Add a release marker" }),
+        screen.queryByRole("dialog", { name: "Mark a change" }),
       ).toBeNull(),
     );
   });
@@ -1189,7 +1414,7 @@ describe("Release markers", () => {
       </QueryClientProvider>,
     );
     const drawer = () =>
-      screen.queryByRole("dialog", { name: "Add a release marker" });
+      screen.queryByRole("dialog", { name: "Mark a change" });
     // Away to another project's explanation, then Back to this one.
     const roundTrip = async () => {
       state.query = loaded(explanation({ id: "e9", project_id: "p2" }));
@@ -1209,9 +1434,7 @@ describe("Release markers", () => {
     };
 
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: "Add a release marker" }),
-    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mark a change" }));
     expect(drawer()).toBeInTheDocument();
     await roundTrip();
     expect(drawer()).toBeNull();
@@ -1359,6 +1582,19 @@ describe("The scope", () => {
     );
   });
 
+  it("names the Topics filter that stays on in the Unfiltered chip's tooltip", async () => {
+    // The design: "Your Topics filter (<filter>) stays on in Topics. This
+    // explanation uses every session in the scope."
+    renderPage({
+      ...FILTERED,
+      state: { ...FILTERED.state, filterWords: ["Status is ERROR"] },
+    });
+    fireEvent.mouseOver(screen.getByTestId("why-scope-unfiltered"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Your Topics filter (Status is ERROR) stays on in Topics. This explanation uses every session in the scope.",
+    );
+  });
+
   it("does not say Unfiltered when the explanation has its own filters", () => {
     state.query = loaded(scopedExplanation());
     renderPage(FILTERED);
@@ -1427,6 +1663,120 @@ const topicExplanation = (metric = {}) => {
   });
 };
 
+describe("A topic's filters and groups", () => {
+  // Asked inside one Topics filter: the server keeps only how many.
+  const filteredTopic = () => {
+    const base = topicExplanation();
+    return {
+      ...base,
+      request: {
+        ...base.request,
+        scope: { topic_id: "refund-status", filter_count: 1 },
+      },
+    };
+  };
+
+  it("names each filter for the person who started it from Topics", async () => {
+    state.query = loaded(filteredTopic());
+    renderPage({
+      pathname: URL,
+      state: {
+        from: "topics",
+        scopeId: "e1",
+        filterWords: ["Status is ERROR"],
+      },
+    });
+    const chip = screen.getByTestId("why-scope-filter-0");
+    expect(chip).toHaveTextContent(/^Status is ERROR$/);
+    fireEvent.mouseOver(chip);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Status is ERROR · only these sessions are counted",
+    );
+    expect(screen.queryByTestId("why-scope-unfiltered")).toBeNull();
+  });
+
+  it.each([
+    ["no words", URL],
+    [
+      "words for another explanation",
+      {
+        pathname: URL,
+        state: { scopeId: "e2", filterWords: ["Status is ERROR"] },
+      },
+    ],
+  ])("says how many filters it was asked inside with %s", (_label, entry) => {
+    state.query = loaded(filteredTopic());
+    renderPage(entry);
+    expect(screen.getByTestId("why-scope-filter-0")).toHaveTextContent(
+      /^1 Topics filter$/,
+    );
+    expect(screen.queryByText("Status is ERROR")).toBeNull();
+  });
+
+  it("splits a topic's change by another attribute the run kept, with no read", () => {
+    const base = topicExplanation();
+    const channel = serviceSplit({}, { segment_key: "attr:channel" });
+    const plan = serviceSplit({ even: true, worst: null });
+    state.query = loaded({
+      ...base,
+      result: {
+        ...base.result,
+        decompose: {
+          ...channel,
+          scored: [
+            { key: "attr:channel", score: 40, even: false },
+            { key: "attr:plan", score: 2, even: true },
+          ],
+          splits: { "attr:channel": channel.split, "attr:plan": plan.split },
+        },
+      },
+    });
+    renderPage();
+    const more = screen.getByTestId("why-where-more-even");
+    expect(more).toHaveTextContent(/^1 more split: even$/);
+    // It opens to name each even split, as the design's line does.
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("why-where-even-list")).toHaveTextContent(
+      "plan: even",
+    );
+    fireEvent.click(screen.getByTestId("why-where-kept-picker"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "plan" }));
+    expect(screen.getByTestId("why-where-answer")).toHaveTextContent(
+      "Even across plans · −31 overall",
+    );
+    expect(screen.getByTestId("why-where-kept-picker")).toHaveTextContent(
+      "Split by: plan",
+    );
+  });
+
+  it("counts a topic's groups in its own unit in the bars' tooltip", async () => {
+    // The prompt change measured as the cause, on a topic.
+    const base = breakdownExplanation();
+    const topic = {
+      type: "topic_measure",
+      id: "resolution_rate",
+      topic_id: "refund-status",
+      lens: "want",
+      name: "Refund status",
+      unit: "sessions",
+    };
+    state.query = loaded({
+      ...base,
+      metric: topic,
+      request: { ...base.request, metric: topic },
+    });
+    renderPage();
+    fireEvent.mouseOver(screen.getByTestId("why-paired-bars"));
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 3000 });
+    expect(tip).toHaveTextContent(
+      "Prompt v2.4: 55% · ±1.9 points · 1,200 sessions",
+    );
+    expect(tip).not.toHaveTextContent("traces");
+  });
+});
+
 const crumbs = () => {
   const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
   return within(nav)
@@ -1444,13 +1794,14 @@ const LIVE_TOPICS = {
 };
 
 describe("The breadcrumb", () => {
-  it("starts at Insights and names the project's changes, with the question under it", () => {
+  it("starts at Reports and names the project's changes, with the question under it", () => {
     renderPage();
     const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(crumbs()).toEqual(["Insights", "What changed this week"]);
-    expect(within(nav).getByRole("link", { name: "Insights" })).toHaveAttribute(
+    expect(crumbs()).toEqual(["Reports", "What changed this week"]);
+    // The tab the page sits under, as the design's first crumb.
+    expect(within(nav).getByRole("link", { name: "Reports" })).toHaveAttribute(
       "href",
-      paths.dashboard.insightsHub.overview("p1"),
+      paths.dashboard.insightsHub.tab("p1", "reports"),
     );
     const changes = within(nav).getByRole("link", {
       name: "What changed this week",
@@ -1475,7 +1826,7 @@ describe("The breadcrumb", () => {
   it("names a topic's explanation by its topic and opens the live topic over the same days", () => {
     state.query = loaded(topicExplanation());
     renderPage();
-    expect(crumbs()).toEqual(["Insights", "Refund status"]);
+    expect(crumbs()).toEqual(["Reports", "Refund status"]);
     // Asked of the topic, as its card and Share ask it.
     expect(
       screen.getByRole("heading", {
@@ -1515,7 +1866,7 @@ describe("The breadcrumb", () => {
     renderPage({ pathname: URL, state: { from: "weekly-changes" } });
     // The list first, then the number it explains, as its card names it.
     expect(crumbs()).toEqual(["What changed this week", "Task completion"]);
-    expect(screen.queryByRole("link", { name: "Insights" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Reports" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Task completion" })).toBeNull();
     expect(
       screen.getByRole("link", { name: "What changed this week" }),
@@ -1545,7 +1896,7 @@ describe("The breadcrumb", () => {
     expect(
       screen.getByRole("link", { name: "What changed this week" }),
     ).toHaveAttribute("href", paths.dashboard.insightsHub.whyList("p1"));
-    expect(screen.queryByRole("link", { name: "Insights" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Reports" })).toBeNull();
   });
 
   it("starts at the screen that opened it (ask)", () => {
@@ -1553,16 +1904,50 @@ describe("The breadcrumb", () => {
     expect(crumbs()).toEqual(["Ask", "What changed this week"]);
     const back = screen.getByRole("link", { name: "Ask" });
     expect(back).toHaveAttribute("href", "/dashboard/insights/p1/ask");
-    expect(screen.queryByRole("link", { name: "Insights" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Reports" })).toBeNull();
     fireEvent.click(back);
     expect(screen.getByText("ask tab page")).toBeInTheDocument();
   });
 
+  it("goes back to the Ask page that opened it, when it is this project's", () => {
+    renderPage({
+      pathname: URL,
+      state: { from: "ask", back: "/dashboard/insights/p1/ask/run-7" },
+    });
+    expect(screen.getByRole("link", { name: "Ask" })).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p1/ask/run-7",
+    );
+  });
+
+  it("goes back to the Ask run that opened it (?run=)", () => {
+    renderPage({
+      pathname: URL,
+      state: { from: "ask", back: "/dashboard/insights/p1/ask?run=t-9" },
+    });
+    expect(screen.getByRole("link", { name: "Ask" })).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p1/ask?run=t-9",
+    );
+  });
+
+  it.each([
+    "/dashboard/insights/p2/ask/run-7",
+    "/dashboard/observe",
+    "https://example.com/dashboard/insights/p1/ask",
+  ])("keeps the Ask tab as the way back for any other page (%s)", (back) => {
+    renderPage({ pathname: URL, state: { from: "ask", back } });
+    expect(screen.getByRole("link", { name: "Ask" })).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p1/ask",
+    );
+  });
+
   it.each(["list", "reports", "constructor"])(
-    "starts at Insights from a screen it has no crumb for (%s)",
+    "starts at Reports from a screen it has no crumb for (%s)",
     (from) => {
       renderPage({ pathname: URL, state: { from } });
-      expect(crumbs()).toEqual(["Insights", "What changed this week"]);
+      expect(crumbs()).toEqual(["Reports", "What changed this week"]);
       const changes = screen.getByRole("link", {
         name: "What changed this week",
       });
@@ -1591,6 +1976,19 @@ describe("The breadcrumb", () => {
     );
     fireEvent.click(back);
     expect(screen.getByText("topics overview")).toBeInTheDocument();
+  });
+
+  it("names All topics in the crumbs, opening its lens on Topics", () => {
+    state.topicsConfig = LIVE_TOPICS;
+    state.query = loaded(
+      topicExplanation({ topic_id: undefined, name: "All topics" }),
+    );
+    renderPage({ pathname: URL, state: { from: "topics" } });
+    expect(crumbs()).toEqual(["Topics", "What users want", "All topics"]);
+    expect(screen.getByRole("link", { name: "All topics" })).toHaveAttribute(
+      "href",
+      `${paths.dashboard.insightsHub.overview("p1")}?lens=want`,
+    );
   });
 
   it("names a report topic's lens by the built-in name without Topics settings", () => {
@@ -1657,12 +2055,12 @@ describe("The breadcrumb", () => {
     expect(back).toHaveAttribute("href", paths.dashboard.observe);
   });
 
-  it("starts at Insights when Observe's graph was for another project", () => {
+  it("starts at Reports when Observe's graph was for another project", () => {
     renderPage({
       pathname: URL,
       state: { from: "observe-graph", sourceProjectId: "p9" },
     });
-    expect(crumbs()).toEqual(["Insights", "What changed this week"]);
+    expect(crumbs()).toEqual(["Reports", "What changed this week"]);
     expect(screen.queryByRole("link", { name: "Back to Observe" })).toBeNull();
   });
 
@@ -1706,8 +2104,9 @@ describe("A topic's toolbar", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Before Nov 18–24 · After Nov 25–Dec 1",
     );
-    // A topic's own menus read Topics only once opened.
-    expect(state.liveReads).toEqual([]);
+    // Only the Scope's topics are read before a menu opens, so its list is
+    // there at once; the measures wait for Measure.
+    expect(state.liveReads.map((read) => read.kind)).not.toContain("measures");
   });
 
   it("names a topic's other measure by itself, and keeps the topic in the question", () => {
@@ -1767,8 +2166,15 @@ describe("A topic's toolbar", () => {
       within(menu)
         .getAllByRole("menuitem")
         .map((item) => item.textContent),
-    ).toEqual(["Resolution rate", "Escalation rate"]);
-    expect(state.liveReads[0]).toMatchObject({
+    ).toEqual([
+      "Resolution rate",
+      "Escalation rate",
+      // The lens has no eval measure: the Evals group says why.
+      "No evals score this topic yet",
+    ]);
+    expect(
+      state.liveReads.find((read) => read.kind === "measures"),
+    ).toMatchObject({
       kind: "measures",
       params: { project_id: "p1", lens: "want" },
     });
@@ -1963,35 +2369,26 @@ describe("The verdict's action", () => {
   it("has no button for normal ups and downs", () => {
     state.query = loaded(noiseExplanation());
     renderPage();
+    // This run read no normal range, so the server's words stay.
     expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent(
       "Not a real change",
     );
     expect(action()).toBeNull();
   });
 
-  it("opens the release marker drawer when changes landed together", () => {
+  it("keeps recording a release in the ⋯ menu when changes landed together", () => {
     state.query = loaded(overlapExplanation());
     renderPage();
-    const add = screen.getByRole("button", { name: "Add release marker" });
-    expect(countWords(add.textContent)).toBeLessThanOrEqual(3);
-    fireEvent.click(add);
+    // As in the design, never the primary button: the replay is.
+    expect(action()).toHaveTextContent("Test each change");
     expect(
-      screen.getByRole("dialog", { name: "Add a release marker" }),
+      screen.queryByRole("button", { name: "Add release marker" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mark a change" }));
+    expect(
+      screen.getByRole("dialog", { name: "Mark a change" }),
     ).toBeInTheDocument();
-    const clicks = vi
-      .mocked(trackEvent)
-      .mock.calls.filter(([name]) => name === Events.whyActionClicked);
-    expect(clicks).toEqual([
-      [
-        Events.whyActionClicked,
-        {
-          project_id: "p1",
-          explanation_id: "e1",
-          action: "add_marker",
-          verdict_kind: "overlap",
-        },
-      ],
-    ]);
   });
 
   it("shows only one primary button", () => {
@@ -2045,14 +2442,43 @@ describe("The verdict's action", () => {
     ).toHaveLength(markable ? 1 : 0);
   });
 
-  it("offers no replay before it is built, and records a release instead", () => {
+  // Changed with the replay request: as in the design, changes that landed
+  // together get "Test each change", which asks the server for the replay.
+  it("asks for the replay when changes landed together, and says why it cannot run yet", async () => {
+    const post = vi.spyOn(axios, "post").mockRejectedValue({
+      statusCode: 409,
+      status: false,
+      code: "replay_unavailable",
+      result: {
+        message: "Replays need Simulate to play back recorded tool replies.",
+        estimate: { minutes: 3, credits: 40 },
+      },
+    });
     state.query = loaded(overlapExplanation());
     renderPage();
-    expect(screen.queryByRole("button", { name: "Run replay" })).toBeNull();
-    expect(action()).toHaveAttribute("data-action", "add_marker");
+    expect(action()).toHaveTextContent("Test each change");
+    expect(action()).toHaveAttribute("data-action", "replay");
+    fireEvent.click(action());
+    await waitFor(() =>
+      expect(screen.getByTestId("why-replay-refused")).toBeInTheDocument(),
+    );
+    expect(post).toHaveBeenCalledWith(
+      expect.stringContaining("/tracer/why/replay/"),
+      { explanation_id: "e1", sample: 200 },
+    );
+    expect(action()).toBeDisabled();
+    expect(enqueueAppSnackbar).toHaveBeenCalledWith(
+      "Replays need Simulate to play back recorded tool replies. · 200 conversations · about 3 min · 40 credits",
+      { variant: "info" },
+    );
+    expect(trackEvent).toHaveBeenCalledWith(
+      Events.whyActionClicked,
+      expect.objectContaining({ action: "replay" }),
+    );
+    post.mockRestore();
   });
 
-  it("records a release when changes landed together, also on a rise", () => {
+  it("offers the replay when changes landed together, also on a rise", () => {
     const base = explanation().result.change;
     state.query = loaded(
       overlapExplanation({
@@ -2061,7 +2487,53 @@ describe("The verdict's action", () => {
       }),
     );
     renderPage();
-    expect(action()).toHaveAttribute("data-action", "add_marker");
+    expect(action()).toHaveTextContent("Test each change");
+  });
+
+  it("restores the release before an agent release that made it worse", () => {
+    // The project's newest releases, which the button reads for a recorded
+    // rollback: none yet. Other reads stay offline.
+    const reads = (path) =>
+      String(path).includes("/tracer/why/markers/")
+        ? Promise.resolve({ data: { result: { markers: [] } } })
+        : Promise.reject(new Error("offline"));
+    const get = vi.spyOn(axios, "get").mockImplementation(reads);
+    const base = explanation();
+    state.query = loaded(
+      explanation({
+        result: {
+          events: base.result.events.map((event) =>
+            event.id === PROMPT_EVENT
+              ? {
+                  ...event,
+                  kind: "agent",
+                  label: "Agent 1.9",
+                  origin: "from release markers",
+                  metadata: { current: "Agent 1.9", previous: "Agent 1.8" },
+                }
+              : event,
+          ),
+        },
+      }),
+    );
+    renderPage();
+    expect(action()).toHaveAttribute("data-action", "rollback_release");
+    expect(action()).toHaveTextContent("Restore Agent 1.8");
+    fireEvent.click(action());
+    expect(
+      screen.getByRole("dialog", { name: "Restore Agent 1.8" }),
+    ).toBeInTheDocument();
+    expect(trackEvent).toHaveBeenCalledWith(
+      Events.whyActionClicked,
+      expect.objectContaining({ action: "rollback_release" }),
+    );
+    get.mockRestore();
+  });
+
+  it("offers no replay to a Viewer, since a replay spends credits", () => {
+    state.query = loaded(overlapExplanation());
+    renderPage(URL, { role: "workspace_viewer" });
+    expect(action()).toBeNull();
   });
 });
 
@@ -2108,7 +2580,9 @@ describe("Restore", () => {
       renderPage();
       fireEvent.click(action());
       const drawer = screen.getByRole("dialog", { name: "Restore v2.3" });
-      expect(within(drawer).getByText("Prompts · Support")).toBeInTheDocument();
+      expect(
+        within(drawer).getByText("Lands in Prompts › Support"),
+      ).toBeInTheDocument();
       fireEvent.click(within(drawer).getByRole("button", { name: "Cancel" }));
       expect(post).not.toHaveBeenCalled();
     } finally {
@@ -2234,9 +2708,18 @@ describe("How we work this out", () => {
         .map((step) => step.textContent),
     ).toEqual([
       "When it started: the number's first move, or the release time.",
-      "What changed: every change from 3 days before it started.",
+      // The window the run reads changes in: 3 days before the start to
+      // the end of its hour or day, as the design's "to 1 day after".
+      "What changed: changes from 3 days before to just after it started.",
       "Timing fits: the change landed before it started.",
       "Same days: sessions with the change against those without.",
+      // The design's steps the page now runs: re-scoring old sessions when
+      // the eval itself changed (the ⋯ menu's "Re-score with v4"), and new
+      // kinds of request split from the rest over every topic.
+      "Eval or agent: re-score old sessions; if they move, the eval changed.",
+      "Different requests: over every topic, new kinds split from the rest.",
+      // The split by the attribute the change sits most unevenly across.
+      "Where: the group of sessions it moved most unevenly in.",
     ]);
     // Each "how sure" word with what it means.
     expect(
@@ -2286,10 +2769,16 @@ describe("Mark as expected", () => {
     });
   };
 
-  it("is not offered for a change for the worse in the agent, and a saved mark draws no note", () => {
+  it("is not offered for a change for the worse in the agent, yet a saved mark still shows on the chart", () => {
+    // Marked while the page offered it: the chart keeps saying so.
     state.query = loaded(explanation({ marked_expected: true }));
     renderPage();
     expect(markButton()).toBeNull();
+    expect(noteOnChart()).toHaveLength(1);
+    // Not marked: no note.
+    state.query = loaded(explanation());
+    cleanup();
+    renderPage();
     expect(noteOnChart()).toEqual([]);
   });
 
@@ -2325,9 +2814,12 @@ describe("Mark as expected", () => {
     const marked = await screen.findByRole("button", { name: "Marked" });
     expect(marked).toBeDisabled();
     expect(markButton()).toBeNull();
-    expect(enqueueAppSnackbar).toHaveBeenCalledWith("Marked as expected", {
-      variant: "success",
-    });
+    // Good news on an eval from an agent change: no alert skips it and only
+    // this page's chart notes it, so the toast says no more.
+    expect(enqueueAppSnackbar).toHaveBeenCalledWith(
+      "Marked as expected. The chart now notes this change as expected.",
+      { variant: "success" },
+    );
     const [note] = noteOnChart();
     expect(note.x).toBe(Date.parse("2026-11-24T22:00:00+00:00"));
     // The saved read is refreshed, so coming back shows it marked.
@@ -2483,7 +2975,7 @@ describe("States", () => {
     expect(screen.getByTestId("why-title-loading")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
     expect(screen.queryByText("Why did this number change?")).toBeNull();
-    expect(crumbs()).toEqual(["Insights", ""]);
+    expect(crumbs()).toEqual(["Reports", ""]);
     expect(screen.getByTestId("why-crumb-loading")).toBeInTheDocument();
   });
 
@@ -2506,7 +2998,7 @@ describe("States", () => {
     });
     // The first crumb is where it was opened from, so it never changes.
     expect(crumbs()).toEqual(["What changed this week", "Refund status"]);
-    expect(screen.queryByText("Insights")).toBeNull();
+    expect(screen.queryByText("Reports")).toBeNull();
     expect(screen.queryByTestId("why-crumb-loading")).toBeNull();
     // The page never guesses whether the number dropped or rose.
     expect(screen.getByTestId("why-title-loading")).toBeInTheDocument();
@@ -2649,11 +3141,16 @@ describe("States", () => {
         within(panel).getByText("This explanation is not in Acme support"),
       ).toBeInTheDocument();
       expect(
-        within(panel).getByRole("link", { name: "Open changes" }),
+        within(panel).getByRole("link", { name: "See what changed this week" }),
       ).toHaveAttribute("href", "/dashboard/insights/p1/reports/why");
       expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-      // A title and a button, no caption.
-      expect(wordsIn(panel)).toBeLessThanOrEqual(10);
+      // The design's title, its one line, and its button (whypage.js
+      // 2309-2318).
+      expect(
+        within(panel).getByText(
+          "It may belong to another project, or the sample data no longer has it.",
+        ),
+      ).toBeInTheDocument();
       // Not one of the generic error states.
       expect(
         screen.queryByText(/doesn't exist or you don't have access/),
@@ -2773,18 +3270,19 @@ describe("Share", () => {
     const [text] = vi.mocked(copyToClipboard).mock.calls[0];
     const lines = text.split("\n");
     expect(lines).toHaveLength(3);
-    // The question as the page titles it, and its headline as saved.
+    // The question as the page titles it, and its verdict sentence as
+    // saved, with how sure.
     expect(lines[0]).toBe("Why did Task completion drop from 92% to 61%?");
-    expect(lines[1]).toBe("Prompt v2.4 · 30.2 of 31 points · Likely");
+    expect(lines[1]).toBe(
+      "Prompt v2.4 caused almost all of the drop: it landed Nov 24, 22:10 UTC. Likely.",
+    );
     expect(lines[2]).toMatch(/\/dashboard\/insights\/p1\/reports\/why\/e1$/);
   });
 
   it("copies no session text", async () => {
-    const base = explanation().result;
     state.query = loaded(
       explanation({
         result: {
-          verdict: { ...base.verdict, sentence: SESSION },
           example_pair: {
             before: { label: "a", turns: [{ role: "user", text: SESSION }] },
             after: { label: "b", turns: [{ role: "agent", text: SESSION }] },
@@ -2816,5 +3314,411 @@ describe("Share", () => {
     state.query = loaded(explanation({ status: "running" }));
     renderPage();
     expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+  });
+});
+
+describe("A strip chip's way to its change", () => {
+  it("jumps to the change's row under the waterfall on a double click", () => {
+    state.query = loaded(breakdownExplanation());
+    renderPage();
+    const row = screen
+      .getAllByTestId("why-cause-row")
+      .find((item) => item.getAttribute("data-event") === PROMPT_EVENT);
+    expect(row).not.toHaveAttribute("data-open");
+    const chip = chipOf("prompt");
+    fireEvent.click(chip);
+    fireEvent.click(chip);
+    fireEvent.doubleClick(chip);
+    // The popover the clicks opened gives way to the row, which opens and
+    // is highlighted.
+    expect(screen.queryByTestId("why-chip-popover")).toBeNull();
+    expect(row).toHaveAttribute("data-open", "true");
+    expect(row).toHaveAttribute("data-flash", "true");
+    expect(within(row).getByTestId("why-cause-name")).toHaveFocus();
+  });
+
+  it("jumps there when the double click's second click lands on the open popover's backdrop", () => {
+    state.query = loaded(breakdownExplanation());
+    renderPage();
+    const row = screen
+      .getAllByTestId("why-cause-row")
+      .find((item) => item.getAttribute("data-event") === PROMPT_EVENT);
+    fireEvent.click(chipOf("prompt"));
+    expect(screen.getByTestId("why-chip-popover")).toBeInTheDocument();
+    // In a browser the popover's backdrop covers the chip, so the second
+    // click of a double click is the backdrop's (a click with detail 2).
+    const backdrop = document.querySelector(".MuiModal-backdrop");
+    fireEvent.click(backdrop, { detail: 2, clientX: 0, clientY: 0 });
+    expect(screen.queryByTestId("why-chip-popover")).toBeNull();
+    expect(row).toHaveAttribute("data-open", "true");
+  });
+
+  it("gives the keyboard the same jump from the popover", () => {
+    state.query = loaded(breakdownExplanation());
+    renderPage();
+    const row = screen
+      .getAllByTestId("why-cause-row")
+      .find((item) => item.getAttribute("data-event") === PROMPT_EVENT);
+    fireEvent.click(chipOf("prompt"));
+    fireEvent.click(screen.getByRole("button", { name: "Show its row" }));
+    expect(screen.queryByTestId("why-chip-popover")).toBeNull();
+    expect(row).toHaveAttribute("data-open", "true");
+    expect(within(row).getByTestId("why-cause-name")).toHaveFocus();
+  });
+
+  it("closes on a single click outside, jumping nowhere", () => {
+    state.query = loaded(breakdownExplanation());
+    renderPage();
+    const row = screen
+      .getAllByTestId("why-cause-row")
+      .find((item) => item.getAttribute("data-event") === PROMPT_EVENT);
+    fireEvent.click(chipOf("prompt"));
+    fireEvent.click(document.querySelector(".MuiModal-backdrop"), {
+      detail: 1,
+    });
+    expect(screen.queryByTestId("why-chip-popover")).toBeNull();
+    expect(row).not.toHaveAttribute("data-open");
+  });
+
+  it("opens the prompt version in Prompts from its popover", () => {
+    state.promptVersion = {
+      data: {
+        id: "3f1c9a52-0000-4000-8000-000000000024",
+        template_version: "v2.4",
+        original_template: "9a0b1c2d-0000-4000-8000-000000000007",
+      },
+      isPending: false,
+      isError: false,
+    };
+    renderPage();
+    fireEvent.click(chipOf("prompt"));
+    const popover = screen.getByTestId("why-chip-popover");
+    const open = within(popover).getByRole("link", { name: "Open in Prompts" });
+    expect(open).toHaveAttribute(
+      "href",
+      "/dashboard/workbench/create/9a0b1c2d-0000-4000-8000-000000000007",
+    );
+    fireEvent.click(open);
+    expect(
+      screen.getByText("prompt template 9a0b1c2d-0000-4000-8000-000000000007"),
+    ).toBeInTheDocument();
+  });
+
+  // As the design's lanes link: a model change is read from the spans
+  // Tracing lists.
+  it("opens a model change in Tracing", () => {
+    renderPage();
+    fireEvent.click(chipOf("model"));
+    const popover = screen.getByTestId("why-chip-popover");
+    expect(
+      within(popover).getByRole("link", { name: "Open in Tracing" }),
+    ).toHaveAttribute("href", "/dashboard/observe/p1/llm-tracing");
+  });
+
+  it("opens a release's notes where its marker links them", () => {
+    const base = explanation().result;
+    const release = {
+      ...AGENT_AFTER_EVENT,
+      metadata: { url: "https://ci.example.com/releases/42", commit: "abc" },
+    };
+    state.query = loaded(
+      explanation({
+        result: {
+          events: [...base.events, release],
+          sources: base.sources.map((row) =>
+            row.source === "agent" ? AGENT_AFTER_SOURCE : row,
+          ),
+        },
+      }),
+    );
+    renderPage();
+    fireEvent.click(chipOf("agent"));
+    const popover = screen.getByTestId("why-chip-popover");
+    const notes = within(popover).getByRole("link", {
+      name: "Open release notes",
+    });
+    expect(notes).toHaveAttribute("href", "https://ci.example.com/releases/42");
+    expect(notes).toHaveAttribute("target", "_blank");
+    expect(notes).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("shows what a release shipped in its chip's popover: its notes and tools", () => {
+    const base = explanation().result;
+    const release = {
+      ...AGENT_AFTER_EVENT,
+      metadata: {
+        summary: "New dependency resolver.",
+        tools_added: "code_search",
+        tools_removed: "docs_lookup",
+      },
+    };
+    state.query = loaded(
+      explanation({
+        result: {
+          events: [...base.events, release],
+          sources: base.sources.map((row) =>
+            row.source === "agent" ? AGENT_AFTER_SOURCE : row,
+          ),
+        },
+      }),
+    );
+    renderPage();
+    fireEvent.click(chipOf("agent"));
+    const popover = screen.getByTestId("why-chip-popover");
+    // The summary reads as prose, with no key name before it.
+    const releaseNotesShown = within(popover).getByTestId("why-release-notes");
+    expect(releaseNotesShown).toHaveTextContent("New dependency resolver.");
+    expect(releaseNotesShown).not.toHaveTextContent("summary");
+    const tools = within(popover).getByRole("list", { name: "Tools changed" });
+    expect(
+      within(tools)
+        .getAllByRole("listitem")
+        .map((chip) => chip.textContent),
+    ).toEqual(["− docs_lookup", "+ code_search"]);
+  });
+
+  it("offers no link to a change for a lane with none, only where to connect it", () => {
+    renderPage();
+    fireEvent.click(chipOf("kb"));
+    const popover = screen.getByTestId("why-chip-popover");
+    expect(within(popover).getAllByRole("link")).toEqual([
+      within(popover).getByRole("link", { name: "Connect in Knowledge base" }),
+    ]);
+  });
+});
+
+describe("Revert eval", () => {
+  const EVAL_EVENT = "eval:c1:v4";
+  // The eval itself changed how the number is measured: Tone v4 replaced
+  // its one earlier version.
+  const evalChanged = () => {
+    const base = explanation().result;
+    return explanation({
+      family: "measurement",
+      result: {
+        family: "measurement",
+        events: [
+          ...base.events,
+          {
+            id: EVAL_EVENT,
+            kind: "eval",
+            at: "2026-11-24T21:00:00+00:00",
+            label: "Tone v4",
+            ramp: null,
+            origin: "from Evals",
+            ref: "c1:v4",
+            diff: {
+              config_id: "c1",
+              old_version_id: "v3-id",
+              new_version_id: "v4-id",
+              version: 4,
+            },
+          },
+        ],
+        verdict: {
+          kind: "eval_changed",
+          headline: "Eval changed: Tone v4",
+          sentence: "Tone v4 landed Nov 24, 21:00 UTC.",
+        },
+        cause_event_id: EVAL_EVENT,
+      },
+    });
+  };
+
+  it("goes back to the earlier version from the ⋯ menu, saying where it lands", async () => {
+    const post = vi.spyOn(axios, "post").mockResolvedValue({
+      data: {
+        result: { eval_config_id: "c1", version: "v3", lands: "Evals › Tone" },
+      },
+    });
+    try {
+      state.query = loaded(evalChanged());
+      renderPage();
+      fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Revert eval" }));
+      const dialog = screen.getByRole("dialog", { name: "Revert Tone?" });
+      expect(dialog).toHaveTextContent(
+        "Lands in Evals › Tone. Scoring goes back to the earlier version from now on. Past scores stay as they are.",
+      );
+      fireEvent.click(within(dialog).getByRole("button", { name: "Revert" }));
+      await waitFor(() =>
+        expect(post).toHaveBeenCalledWith("/tracer/why/actions/revert-eval/", {
+          explanation_id: "e1",
+          confirm: true,
+        }),
+      );
+      await waitFor(() =>
+        expect(enqueueAppSnackbar).toHaveBeenCalledWith(
+          "Scoring went back to v3 in Evals › Tone. Past scores stay as they are.",
+          { variant: "success" },
+        ),
+      );
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  it("toggles a finished re-score's ruler from the ⋯ menu, as the design's re-score item", () => {
+    // Tone v4 re-scored the same traces: 91% under v3, 79% under v4.
+    const rescored = {
+      ...evalChanged(),
+      rescore: {
+        id: "r1",
+        status: "completed",
+        error: "",
+        unit: "traces",
+        old: { label: "Tone v3", version: 3 },
+        new: { label: "Tone v4", version: 4 },
+        rows: { before: 200, after: 200 },
+        answered: 400,
+        scores: {
+          before: { old: 91, new: 79, n: 200 },
+          after: { old: 91, new: 79, n: 200 },
+        },
+        days: [
+          { t: "2026-11-24T00:00:00+00:00", old: 91, new: 79, n: 120 },
+          { t: "2026-11-25T00:00:00+00:00", old: 91, new: 79, n: 130 },
+        ],
+        split: { eval: -12, rows: 0, reported: -12 },
+      },
+    };
+    state.query = loaded(rescored);
+    renderPage();
+    const legend = () => screen.getByTestId("why-rulers-legend");
+    expect(legend()).toHaveTextContent("Tone v4 (re-scored) 79%");
+    const item = () =>
+      screen.getByRole("menuitemcheckbox", { name: "Re-score with v4" });
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    // The re-scored ruler is drawn, so the item is checked; picking it goes
+    // back to the original scores instead of starting another re-score.
+    expect(item()).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(item());
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Showing the original scores again.",
+      { variant: "info" },
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(legend()).toHaveTextContent("Tone v4 79%");
+    expect(legend()).not.toHaveTextContent("(re-scored)");
+    // Picking it again draws the re-scored ruler again.
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(item()).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(item());
+    expect(legend()).toHaveTextContent("Tone v4 (re-scored) 79%");
+  });
+
+  it("names the version it goes back to when the change says which", () => {
+    const named = evalChanged();
+    const tone = named.result.events.find((event) => event.id === EVAL_EVENT);
+    tone.diff = { ...tone.diff, old_version: 3 };
+    state.query = loaded(named);
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(
+      screen.getByRole("menuitem", { name: "Revert to v3" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Revert eval" })).toBeNull();
+  });
+
+  it("is not offered for a change the eval did not make, or to a Viewer", async () => {
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.queryByRole("menuitem", { name: "Revert eval" })).toBeNull();
+    cleanup();
+    state.query = loaded(evalChanged());
+    renderPage(URL, { role: "workspace_viewer" });
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.queryByRole("menuitem", { name: "Revert eval" })).toBeNull();
+  });
+});
+
+describe("A group comparison", () => {
+  // Spanish sessions against English ones over the same days, as the
+  // engine saves one (groups.read): the onset is only the window's first
+  // point, and the model mix carries most of the gap.
+  const grouped = () => {
+    const base = explanation();
+    const first = base.result.series.points[0].t;
+    const english = base.result.series.points.map((point) => ({
+      ...point,
+      value: 92,
+    }));
+    return explanation({
+      request: {
+        ...base.request,
+        compare: { mode: "groups" },
+        split: { key: "attr:language", a: "Spanish", b: "English" },
+      },
+      result: {
+        cause_event_id: null,
+        verdict: {
+          kind: "cause",
+          headline: "Not the prompt. Spanish on Model m-new · 28 of 31 points",
+          sentence: "Not the prompt. Most Spanish sessions ran Model m-new.",
+        },
+        series: {
+          ...base.result.series,
+          reference: { label: "English", level: 92, points: english },
+        },
+        change: {
+          ...base.result.change,
+          onset: { t: first, direction: "down", delta: -31, p: 0.0001 },
+          segments: [
+            { start: first, end: first, mean: 92, n: 1200, group: "b" },
+            { start: first, end: first, mean: 61, n: 494, group: "a" },
+          ],
+          groups: {
+            key: "attr:language",
+            p: 0.0001,
+            buckets: null,
+            a: { value: "Spanish", level: 61, n: 494 },
+            b: { value: "English", level: 92, n: 1200 },
+          },
+        },
+        waterfall: [
+          { kind: "anchor", label: "English", value: 92, group: "b" },
+          {
+            kind: "step",
+            label: "Model m-new",
+            d: -28,
+            event_id: null,
+            source: "model",
+          },
+          { kind: "rest", label: "Not explained", d: -3, leads: null },
+          { kind: "anchor", label: "Spanish", value: 61, group: "a" },
+        ],
+      },
+    });
+  };
+
+  it("reads as one group against the other, never before and after", () => {
+    state.query = loaded(grouped());
+    renderPage();
+    expect(
+      screen.getByRole("heading", {
+        level: 2,
+        name: "Why is Task completion lower on Spanish than on English?",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Compare Spanish vs English" }),
+    ).toBeInTheDocument();
+    // The waterfall's ends are the groups, with the shared days under each.
+    const waterfall = screen.getByTestId("why-waterfall");
+    expect(within(waterfall).getByText("English")).toBeInTheDocument();
+    expect(within(waterfall).getByText("Spanish")).toBeInTheDocument();
+    expect(within(waterfall).queryByText("Before")).toBeNull();
+    expect(within(waterfall).queryByText("After")).toBeNull();
+    // The other group is the chart's reference line, from its own points,
+    // and the main line is the group asked about.
+    const drawsEnglish = (props) =>
+      (props.series ?? []).some((line) => line.name === "English");
+    const fork = [...state.apex].reverse().find(drawsEnglish);
+    const reference = fork.series.find((line) => line.name === "English");
+    expect(reference.data.every((point) => point.y === 92)).toBe(true);
+    expect(fork.series[0].name).toBe("Spanish");
+    // The window's first point is no change: no dashed onset line on it.
+    const { xaxis } = fork.options.annotations;
+    expect(xaxis.filter((line) => !line.x2)).toEqual([]);
   });
 });

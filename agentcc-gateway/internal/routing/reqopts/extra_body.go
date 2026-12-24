@@ -69,7 +69,7 @@ func hoistExtraBody(req *models.ChatCompletionRequest) *models.APIError {
 	}
 	var out models.ChatCompletionRequest
 	if err := json.Unmarshal(merged, &out); err != nil {
-		return fieldError(CodeInvalidExtraBody, extraBodyKey, "extra_body does not fit the request: "+err.Error())
+		return fieldError(CodeInvalidExtraBody, extraBodyKey, "extra_body does not fit the request: "+models.DescribeJSONError(err))
 	}
 	*req = out
 	return nil

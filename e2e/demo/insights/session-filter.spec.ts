@@ -58,6 +58,9 @@ test('One Observe session narrows the report, its map and its export', async ({
   const map = page.getByRole('region', { name: 'Conversation map' });
   await expect(map.getByRole('status')).toContainText('1 mapped');
   await page.screenshot({ path: info.outputPath('filtered-map.png') });
-  await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
+  // The applied filters show as chips under the toolbar; their Clear
+  // removes every one.
+  await page.getByTestId('topics-filter-chips')
+    .getByRole('button', { name: 'Clear', exact: true }).click();
   await expect(map.getByRole('status')).toContainText(`${seed.sessions} mapped`);
 });

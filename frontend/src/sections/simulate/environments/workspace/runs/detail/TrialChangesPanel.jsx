@@ -163,7 +163,7 @@ function WorldState({ trialState }) {
             flexShrink: 0,
           }}
         >
-          <Iconify icon="solar:download-minimalistic-linear" width={14} />
+          <Iconify icon="solar:download-minimalistic-linear" width={13} />
           {C.endState}
         </Link>
       )}

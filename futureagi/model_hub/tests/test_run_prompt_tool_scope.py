@@ -73,7 +73,7 @@ def test_resolver_scopes_query_and_accepts_the_complete_set(
     assert resolved == [tool]
 
 
-def test_resolver_retains_legacy_no_workspace_and_user_organization_fallback(
+def test_resolver_refuses_when_no_request_organization_is_bound(
     request_scope, tool_query
 ):
     request_scope.workspace = None
@@ -81,13 +81,9 @@ def test_resolver_retains_legacy_no_workspace_and_user_organization_fallback(
     tool = SimpleNamespace(id=uuid.uuid4())
     tool_query.return_value = [tool]
 
-    assert run_prompt._resolve_tools_for_request(request_scope, [tool.id]) == [tool]
-    tool_query.assert_called_once_with(
-        Q(),
-        id__in={tool.id},
-        organization=request_scope.user.organization,
-        deleted=False,
-    )
+    with pytest.raises(ValueError, match=ERROR):
+        run_prompt._resolve_tools_for_request(request_scope, [tool.id])
+    tool_query.assert_not_called()
 
 
 @pytest.mark.parametrize("returned_count", [0, 1])
@@ -183,6 +179,9 @@ def test_views_report_resolution_failure_before_mutation_or_execution(
     column_manager.filter.return_value.first.return_value = column
     row_manager = MagicMock()
     row_manager.filter.return_value.order_by.return_value.values_list.return_value = [0]
+    row_manager.filter.return_value.order_by.return_value.__iter__.return_value = iter(
+        [SimpleNamespace(id=uuid.uuid4(), order=0)]
+    )
     for name, manager in [
         ("Dataset", dataset_manager),
         ("Column", column_manager),

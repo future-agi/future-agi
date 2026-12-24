@@ -113,7 +113,10 @@ describe("buildTree", () => {
 describe("CodeCard", () => {
   it("lists the files, counts them and says what changed", () => {
     renderCard();
-    expect(screen.getByText("Files · 3 files · v2")).toBeInTheDocument();
+    expect(screen.getByText("Agent code · 3 files · v2")).toBeInTheDocument();
+    expect(
+      screen.getByText("The agent's own source files stored for this version."),
+    ).toBeInTheDocument();
     expect(screen.getByTestId("code-changed-count")).toHaveTextContent(
       "1 changed since the previous version",
     );
@@ -218,7 +221,7 @@ describe("CodeCard", () => {
     };
     renderCard("?diff=1");
 
-    expect(screen.getByText("Files · 3 files · v2")).toBeInTheDocument();
+    expect(screen.getByText("Agent code · 3 files · v2")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("file-agents/support/old_tools.py"));
 
     expect(screen.getByTestId("diff-original")).toHaveTextContent("TOOLS = []");

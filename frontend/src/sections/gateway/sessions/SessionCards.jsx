@@ -6,7 +6,6 @@ import StackedRowCards from "../components/StackedRowCards";
 import { GatewayStatusChip } from "../components/frame";
 import EventTime from "../components/EventTime";
 import { EMPTY } from "../utils/formatters";
-import CopyReference from "../logs/CopyReference";
 import { sessionStartedAt, sessionStatus, sessionTitle } from "./sessionStatus";
 
 // A moment as a <time> with the full timestamp as its title.
@@ -60,18 +59,13 @@ export default function SessionCards({ rows, onOpen, renderAction, costOf }) {
           s.idle_timeout_seconds,
         );
         return (
-          <>
-            <Box component="span" title={st.detail || undefined}>
-              <GatewayStatusChip
-                tone={st.tone}
-                label={st.label}
-                showIcon={false}
-              />
-            </Box>
-            {s.session_id ? (
-              <CopyReference value={s.session_id} noun="session" compact />
-            ) : null}
-          </>
+          <Box component="span" title={st.detail || undefined}>
+            <GatewayStatusChip
+              tone={st.tone}
+              label={st.label}
+              showIcon={false}
+            />
+          </Box>
         );
       }}
       renderAction={renderAction}

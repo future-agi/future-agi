@@ -125,7 +125,7 @@ function DatasetPickerDialog({ open, onClose, onPick }) {
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifer-linear"
-                  width={18}
+                  width={16}
                   sx={{ color: "text.disabled" }}
                 />
               </InputAdornment>
@@ -290,7 +290,7 @@ function RunOnRowsButtonInner({
         >
           {iconOnly ? (
             <IconButton size="small" aria-label={label} onClick={onClick}>
-              <Iconify icon="solar:play-circle-linear" width={18} />
+              <Iconify icon="solar:play-circle-linear" width={16} />
             </IconButton>
           ) : (
             <Button
@@ -300,7 +300,7 @@ function RunOnRowsButtonInner({
               onClick={onClick}
               startIcon={
                 toast ? undefined : (
-                  <Iconify icon="solar:play-circle-linear" width={16} />
+                  <Iconify icon="solar:play-circle-linear" width={14} />
                 )
               }
               sx={{

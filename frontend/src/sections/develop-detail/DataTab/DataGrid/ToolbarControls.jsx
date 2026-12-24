@@ -62,7 +62,7 @@ export const FailedOnlyChip = ({
   // A row may fail several selected evaluations; their counts cannot be summed.
   const shown = narrowed ? null : count;
   // IT-R5 G5 P8: off is an outlined neutral toggle; on uses a soft accent
-  // fill with a check (never a second contained purple next to Add rows,
+  // fill with a check (never a second filled purple next to Run eval task,
   // and the red count stays readable). Red is reserved for the count only.
   const border = on ? "primary.main" : "divider";
   const seg = {
@@ -118,7 +118,7 @@ export const FailedOnlyChip = ({
             {on ? null : (
               <Iconify
                 icon="solar:close-circle-linear"
-                width={16}
+                width={14}
                 sx={{ color: off ? "text.disabled" : "text.secondary" }}
               />
             )}
@@ -140,7 +140,7 @@ export const FailedOnlyChip = ({
             {on ? (
               <Iconify
                 icon="solar:check-linear"
-                width={14}
+                width={13}
                 aria-hidden
                 sx={{ ml: -0.25 }}
               />
@@ -164,7 +164,7 @@ export const FailedOnlyChip = ({
                 borderColor: border,
               }}
             >
-              <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+              <Iconify icon="solar:alt-arrow-down-linear" width={14} />
             </ButtonBase>
           </span>
         </CustomTooltip>
@@ -191,7 +191,7 @@ export const FailedOnlyChip = ({
           }}
         >
           <ListItemIcon sx={{ minWidth: 28 }}>
-            {on && !narrowed && <Iconify icon="solar:check-linear" width={16} />}
+            {on && !narrowed && <Iconify icon="solar:check-linear" width={14} />}
           </ListItemIcon>
           <ListItemText
             primary="Any eval"

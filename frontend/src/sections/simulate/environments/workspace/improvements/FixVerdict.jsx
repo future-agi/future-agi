@@ -91,7 +91,7 @@ function Caveats({ caveats }) {
         <Stack key={caveat} direction="row" spacing={1} alignItems="baseline">
           <Iconify
             icon="solar:danger-triangle-linear"
-            width={14}
+            width={13}
             sx={{
               color: "status.warning.fg",
               flexShrink: 0,
@@ -141,7 +141,7 @@ function CheckRow({ check, nested = false }) {
     >
       <Iconify
         icon={checkIcon(check)}
-        width={14}
+        width={13}
         sx={{
           mt: "2px",
           color:
@@ -199,7 +199,7 @@ function Notes({ caveats }) {
       >
         <Iconify
           icon="solar:danger-triangle-linear"
-          width={14}
+          width={13}
           sx={{ color: "status.warning.fg" }}
         />
         <Typography sx={{ typography: "s1", fontWeight: 600 }}>
@@ -242,7 +242,7 @@ function Checks({ tiers, caveats }) {
               ? "solar:close-circle-bold"
               : "solar:check-circle-linear"
           }
-          width={14}
+          width={13}
           sx={{
             color: failed.length ? "status.danger.fg" : "text.secondary",
             flexShrink: 0,
@@ -273,7 +273,7 @@ function Checks({ tiers, caveats }) {
             data-testid="verdict-caveat-count"
             sx={{ flexShrink: 0, color: "status.warning.fg" }}
           >
-            <Iconify icon="solar:danger-triangle-linear" width={14} />
+            <Iconify icon="solar:danger-triangle-linear" width={13} />
             <Typography noWrap sx={{ typography: "s1", fontWeight: 600 }}>
               {`${caveats.length} ${caveats.length === 1 ? "note" : "notes"}`}
             </Typography>
@@ -289,7 +289,7 @@ function Checks({ tiers, caveats }) {
                   ? "solar:alt-arrow-up-linear"
                   : "solar:alt-arrow-down-linear"
               }
-              width={12}
+              width={11}
             />
           }
           sx={{ color: "text.secondary", flexShrink: 0, minWidth: 0 }}
@@ -329,7 +329,7 @@ function EvalWarnings({ warnings }) {
       <Stack direction="row" spacing={1} alignItems="center">
         <Iconify
           icon="solar:danger-triangle-linear"
-          width={14}
+          width={13}
           sx={{ color: "status.warning.fg", flexShrink: 0 }}
         />
         <Typography sx={{ typography: "s1", fontWeight: 600 }}>

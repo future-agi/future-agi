@@ -15,8 +15,12 @@ import useWorkflowExecution from "../../hooks/useWorkflowExecution";
 import useCanEditAgent from "../../hooks/useCanEditAgent";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import ContentSkeleton from "src/components/content-skeleton";
+import PlaygroundInput from "src/components/PlaygroundInput/PlaygroundInput";
+import { IMAGE_URL_RE } from "../../utils/constants";
 
 function FormField({ label, value, onChange, readOnly }) {
+  const isImageUrl = IMAGE_URL_RE.test(value ?? "");
+
   return (
     <Stack
       direction={"column"}
@@ -43,23 +47,39 @@ function FormField({ label, value, onChange, readOnly }) {
           fontWeight={"fontWeightMedium"}
         >{`{{${label}}}`}</Typography>
       </Box>
-      <TextField
-        size="small"
-        variant="outlined"
-        sx={{
-          "& .MuiOutlinedInput-notchedOutline": {
-            border: "none",
-          },
-          ...(readOnly && {
-            "& .MuiInputBase-input": {
-              cursor: "default",
+      {isImageUrl ? (
+        <Box sx={{ p: 1, ...(readOnly && { pointerEvents: "none" }) }}>
+          <PlaygroundInput
+            fieldTitle=""
+            value={{ type: "image", value: "", url: value }}
+            onChange={(e) => {
+              if (!readOnly) {
+                onChange({ target: { value: e.url ?? "" } });
+              }
+            }}
+            inputType="image"
+            showTabs={false}
+          />
+        </Box>
+      ) : (
+        <TextField
+          size="small"
+          variant="outlined"
+          sx={{
+            "& .MuiOutlinedInput-notchedOutline": {
+              border: "none",
             },
-          }),
-        }}
-        value={value}
-        onChange={onChange}
-        InputProps={{ readOnly }}
-      />
+            ...(readOnly && {
+              "& .MuiInputBase-input": {
+                cursor: "default",
+              },
+            }),
+          }}
+          value={value}
+          onChange={onChange}
+          InputProps={{ readOnly }}
+        />
+      )}
     </Stack>
   );
 }

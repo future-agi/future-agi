@@ -43,11 +43,7 @@ const PoliciesSection = () => {
         title="Policies"
         subtitle="Who can call which models, what data may leave, and how policy changes roll out"
       />
-      <CustomTabs
-        value={tabIndex}
-        onChange={handleTabChange}
-        sx={{ mb: 3, borderBottom: 1, borderColor: "divider" }}
-      >
+      <CustomTabs value={tabIndex} onChange={handleTabChange} sx={{ mb: 3 }}>
         {TABS.map((tab) => (
           <Tab key={tab.slug} label={tab.label} />
         ))}

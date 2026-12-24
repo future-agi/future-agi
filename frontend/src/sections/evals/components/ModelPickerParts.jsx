@@ -27,8 +27,8 @@ export function PickerSectionLabel({ children, count, adornment }) {
       <Typography
         component="div"
         sx={{
-          fontSize: 11,
-          lineHeight: "16px",
+          fontSize: 10,
+          lineHeight: "14px",
           fontWeight: 500,
           color: "text.tertiary",
         }}
@@ -38,7 +38,7 @@ export function PickerSectionLabel({ children, count, adornment }) {
       {count ? (
         <Typography
           component="div"
-          sx={{ fontSize: 11, lineHeight: "16px", color: "text.tertiary" }}
+          sx={{ fontSize: 10, lineHeight: "14px", color: "text.tertiary" }}
         >
           {count}
         </Typography>
@@ -66,7 +66,7 @@ export function FagiMark() {
   return (
     <SvgColor
       src="/favicon/logo.svg"
-      sx={{ width: 16, height: 16, color: "text.secondary", flexShrink: 0 }}
+      sx={{ width: 14, height: 14, color: "text.secondary", flexShrink: 0 }}
     />
   );
 }
@@ -88,7 +88,7 @@ export function PickerRow({
     typeof icon === "string" ? (
       <Iconify
         icon={icon}
-        width={16}
+        width={14}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
     ) : (
@@ -139,8 +139,8 @@ export function PickerRow({
               <Typography
                 noWrap
                 sx={{
-                  fontSize: 12,
-                  lineHeight: "18px",
+                  fontSize: 11,
+                  lineHeight: "16px",
                   fontWeight: selected ? 500 : 400,
                   color: disabled ? "text.disabled" : "text.primary",
                 }}
@@ -152,8 +152,8 @@ export function PickerRow({
                   component="span"
                   noWrap
                   sx={{
-                    fontSize: 11,
-                    lineHeight: "16px",
+                    fontSize: 10,
+                    lineHeight: "14px",
                     color: disabled ? "text.disabled" : "text.tertiary",
                     flexShrink: 0,
                   }}
@@ -166,8 +166,8 @@ export function PickerRow({
               <Typography
                 noWrap
                 sx={{
-                  fontSize: 11,
-                  lineHeight: "16px",
+                  fontSize: 10,
+                  lineHeight: "14px",
                   color: disabled ? "text.disabled" : "text.tertiary",
                 }}
               >
@@ -177,8 +177,8 @@ export function PickerRow({
             {status ? (
               <Typography
                 sx={{
-                  fontSize: 11,
-                  lineHeight: "16px",
+                  fontSize: 10,
+                  lineHeight: "14px",
                   color: disabled ? "text.disabled" : "text.tertiary",
                 }}
               >
@@ -190,7 +190,7 @@ export function PickerRow({
             <Box sx={{ display: "flex", alignItems: "center", height: 18 }}>
               <Iconify
                 icon={TRAILING_ICONS[trailing]}
-                width={16}
+                width={14}
                 sx={{
                   color:
                     trailing === "check" ? "text.primary" : "text.disabled",

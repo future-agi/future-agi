@@ -21,7 +21,7 @@ import DagNodeCard from "./DagNodeCard";
 import DagTestPanel from "./DagTestPanel";
 import { newNode } from "./dagEditorModel";
 
-const fieldSx = { "& .MuiInputBase-root": { fontSize: "13px" } };
+const fieldSx = { "& .MuiInputBase-root": { fontSize: "12px" } };
 
 export default function DagDefinitionEditor({
   dag,
@@ -121,7 +121,7 @@ export default function DagDefinitionEditor({
                 size="small"
                 variant="outlined"
                 sx={{ typography: "caption" }}
-                startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                startIcon={<Iconify icon="solar:add-linear" width={13} />}
                 onClick={() =>
                   onChange({
                     ...dag,

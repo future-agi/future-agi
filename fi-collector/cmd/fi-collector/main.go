@@ -14,7 +14,8 @@
 //     FI_INGEST_BUDGET_MIB, FI_OTLP_MAX_BODY_MIB, FI_GRPC_MAX_RECV_MIB,
 //     FI_OTLP_MAX_CONNECTIONS, FI_INGEST_MAX_WAIT, FI_INSERT_CONCURRENCY,
 //     FI_INGEST_BATCH_SIZE, FI_SHUTDOWN_DRAIN_TIMEOUT, FI_DEAD_LETTER_FILE,
-//     FI_ADMIN_ADDR, FI_PII_SCRUB, ID_TOKEN_SECRET, FI_REQUIRE_ID_TOKEN_SECRET, ...)
+//     FI_ADMIN_ADDR, FI_PII_SCRUB, FI_PII_PHONE_MATCHER, ID_TOKEN_SECRET,
+//     FI_REQUIRE_ID_TOKEN_SECRET, ...)
 //
 // Health surfaces (admin listener, default :9464):
 //   - /healthz (HTTP 200 unless writer dead-letter rate > threshold)
@@ -168,7 +169,15 @@ func main() {
 	if pricer != nil {
 		opts = append(opts, server.WithPricer(pricer))
 	}
-	opts = append(opts, trajectoryOptions(ctx, log, cfg.Trajectory, writer, rdb, authenticator)...)
+	seenRdb, err := seenRedisFrom(cfg.Trajectory, os.Getenv)
+	if err != nil {
+		log.Error("invalid trajectory seen-store Redis configuration", "err", err)
+		os.Exit(1)
+	}
+	if seenRdb != nil {
+		defer seenRdb.Close()
+	}
+	opts = append(opts, trajectoryOptions(ctx, log, cfg.Trajectory, writer, rdb, seenRdb, authenticator)...)
 	var replayDone chan struct{}
 	var finalReplay func(context.Context) (int, error)
 	if cfg.Observed.Mode != "disabled" {

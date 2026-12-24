@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"testing"
 
@@ -157,7 +158,7 @@ func TestAccountPoolReauthOnlyOnOwnUpstream401(t *testing.T) {
 				noteAccountPoolAttempt(rc, p)
 			}
 			rc.ServedBy = tc.served
-			h.recordAccountPoolStatusOutcome(rc, tc.status, tc.err)
+			h.recordAccountPoolStatusOutcome(context.Background(), rc, tc.status, tc.err)
 			if got := reauthAttrFlagged(t, mgr, caller); got != tc.want {
 				t.Fatalf("reauth_required = %v, want %v", got, tc.want)
 			}
@@ -172,7 +173,7 @@ func TestAccountPoolCooldownOnlyOnOwnUpstreamStatus(t *testing.T) {
 	rc := reauthAttrRC()
 	noteAccountPoolAttempt(rc, reauthAttrPoolInstance())
 	noteAccountPoolAttempt(rc, &scriptedChatProvider{id: "anthropic"})
-	h.recordAccountPoolOutcome(rc, providerStatusError(http.StatusTooManyRequests))
+	h.recordAccountPoolOutcome(context.Background(), rc, providerStatusError(http.StatusTooManyRequests))
 	if mgr.Quota().IsCooling(reauthAttrAccount) {
 		t.Fatalf("pooled account cooling after a fallback provider's 429")
 	}
@@ -180,7 +181,7 @@ func TestAccountPoolCooldownOnlyOnOwnUpstreamStatus(t *testing.T) {
 	h, mgr, _ = newReauthAttributionHarness(t)
 	rc = reauthAttrRC()
 	noteAccountPoolAttempt(rc, reauthAttrPoolInstance())
-	h.recordAccountPoolOutcome(rc, providerStatusError(http.StatusTooManyRequests))
+	h.recordAccountPoolOutcome(context.Background(), rc, providerStatusError(http.StatusTooManyRequests))
 	if !mgr.Quota().IsCooling(reauthAttrAccount) {
 		t.Fatalf("pooled account not cooling after its own 429")
 	}
@@ -199,7 +200,7 @@ func TestAccountPoolUsageOnlyForOwnAnswer(t *testing.T) {
 	rc := reauthAttrRC()
 	noteAccountPoolAttempt(rc, reauthAttrPoolInstance())
 	served(rc, &scriptedChatProvider{id: "anthropic"})
-	h.recordAccountPoolOutcome(rc, nil)
+	h.recordAccountPoolOutcome(context.Background(), rc, nil)
 	view, err := mgr.GetAccount(caller, reauthAttrAccount)
 	if err != nil {
 		t.Fatalf("GetAccount: %v", err)
@@ -211,7 +212,7 @@ func TestAccountPoolUsageOnlyForOwnAnswer(t *testing.T) {
 	h, mgr, caller = newReauthAttributionHarness(t)
 	rc = reauthAttrRC()
 	served(rc, reauthAttrPoolInstance())
-	h.recordAccountPoolOutcome(rc, nil)
+	h.recordAccountPoolOutcome(context.Background(), rc, nil)
 	view, err = mgr.GetAccount(caller, reauthAttrAccount)
 	if err != nil {
 		t.Fatalf("GetAccount: %v", err)

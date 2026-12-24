@@ -150,10 +150,12 @@ def test_rate_limit_cache_warning_omits_request_identity(rf, fallback):
     for value in _BOUND_IDENTITY.values():
         assert value not in str(record)
     # Positive control: the context was bound and the scrub is scoped. The
-    # chain drops user_email from every logger, so it is not checked here.
+    # chain drops personal fields (user_email, client_ip, ip) from every
+    # logger, while non-personal request keys like http_path stay.
     (control,) = [e for e in logs if e["event"] == "control"]
-    for key in ("client_ip", "ip", "http_path"):
-        assert control[key] == _BOUND_IDENTITY[key]
+    assert control["http_path"] == _BOUND_IDENTITY["http_path"]
+    for key in ("client_ip", "ip"):
+        assert key not in control
 
 
 @pytest.mark.unit
@@ -190,5 +192,6 @@ def test_signup_admission_outage_log_omits_request_identity(rf, settings):
     for value in _BOUND_IDENTITY.values():
         assert value not in str(record)
     (control,) = [e for e in logs if e["event"] == "control"]
-    for key in ("client_ip", "ip", "http_path"):
-        assert control[key] == _BOUND_IDENTITY[key]
+    assert control["http_path"] == _BOUND_IDENTITY["http_path"]
+    for key in ("client_ip", "ip"):
+        assert key not in control

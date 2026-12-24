@@ -79,7 +79,7 @@ function EvalStepRow({ step, onOpenTrace }) {
       >
         <Iconify
           icon={ICON[step.kind]}
-          width={14}
+          width={13}
           sx={{ color: TONE[step.kind], flexShrink: 0 }}
         />
         <Typography
@@ -92,7 +92,7 @@ function EvalStepRow({ step, onOpenTrace }) {
         </Typography>
         <Iconify
           icon={open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"}
-          width={16}
+          width={14}
           sx={{ color: "text.disabled", flexShrink: 0 }}
         />
       </Stack>
@@ -127,7 +127,7 @@ function EvalStepRow({ step, onOpenTrace }) {
                 size="small"
                 color="inherit"
                 onClick={() => onOpenTrace(step.evalTraceId)}
-                endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
+                endIcon={<Iconify icon="solar:arrow-right-up-linear" width={13} />}
                 sx={{ typography: "s2", px: 0.75 }}
                 data-testid="eval-step-open"
               >

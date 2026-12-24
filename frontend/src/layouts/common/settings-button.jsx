@@ -50,7 +50,7 @@ export default function SettingsButton({ sx }) {
             width: 40,
           }}
         >
-          <Iconify icon="solar:settings-bold-duotone" width={24} />
+          <Iconify icon="solar:settings-bold-duotone" width={22} />
         </IconButton>
       </Box>
     </Badge>

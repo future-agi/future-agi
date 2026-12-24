@@ -9,6 +9,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { InfoHint } from "../../components/frame";
 import AdmissionBindingsEditor from "./AdmissionBindingsEditor";
 import AdmissionKeyReference from "./AdmissionKeyReference";
 import { draftKeyLabeler } from "./keyLabels";
@@ -84,8 +85,8 @@ export default function AdmissionPolicyForm({
       </Typography>
       {navigationNotice}
       <Alert severity="info">
-        Activate draft turns on budgets and applies these caps immediately. It
-        does not save other changes in this editor.
+        Activate draft turns on budgets and applies these caps immediately;
+        other changes in this editor aren&apos;t saved.
       </Alert>
       <Box
         component="fieldset"
@@ -168,7 +169,7 @@ export default function AdmissionPolicyForm({
                         })
                       }
                     >
-                      <Icon icon="solar:trash-bin-trash-linear" width={16} />
+                      <Icon icon="solar:trash-bin-trash-linear" width={14} />
                     </IconButton>
                   </Box>
                   <AmountCaption
@@ -224,9 +225,12 @@ export default function AdmissionPolicyForm({
             )}
           </Stack>
           <Typography variant="body2" color="text.secondary">
-            The gateway blocks requests if it cannot price them or check an
-            applicable cap. If a request has no output limit, the gateway sets
-            one. Check your existing budgets before activating.
+            Check your existing budgets first: the gateway blocks requests it
+            can&apos;t price or check against a cap.
+            <InfoHint
+              label="About blocked requests"
+              title="If a request has no output limit, the gateway sets one."
+            />
           </Typography>
         </Stack>
       </Box>

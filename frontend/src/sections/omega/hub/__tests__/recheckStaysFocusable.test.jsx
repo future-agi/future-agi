@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -58,13 +58,14 @@ const reviewRow = (status) => ({
 });
 
 function serveReview(status, parts, extra = []) {
+  // The first route that matches answers, so `extra` can replace one.
   respond([
+    ...extra,
     ["get", CAPABILITIES, capabilitiesAnswer({ parts })],
     ["get", "/omega-hub/v1/me", meMaintainer],
     ["get", "/omega-hub/v1/rules", rules],
     ["get", REVIEW, reviewRow(status)],
     ["get", `${REVIEW}/diff`, { diff: null }],
-    ...extra,
   ]);
 }
 
@@ -78,6 +79,8 @@ const findRecheck = () =>
   screen.findByRole("button", { name: "Run the checks again" });
 
 const posts = () => calls.filter((call) => call.method === "post");
+
+const NOT_REFRESHED = /^Could not refresh this submission\./;
 
 // Long enough for a request a press would send to go out.
 const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
@@ -96,7 +99,10 @@ async function tabTo(user, target) {
 }
 
 beforeEach(() => vi.stubEnv("VITE_OMEGA_CONSOLE", "1"));
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
 
 describe("Review page with no Hub checker running", () => {
   it.each(["in_review", "check_error"])(
@@ -124,6 +130,139 @@ describe("Review page with no Hub checker running", () => {
       expect(button).toHaveAttribute("aria-disabled", "true");
     },
   );
+});
+
+describe("Review page while the Hub checker this server is set up for is silent", () => {
+  it.each([
+    ["when the server does not answer for a while", 503],
+    ["when a later read does not find the submission", 404],
+  ])("keeps a half-written decision %s, and says so", async (_, failure) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let down = false;
+    serveReview("in_review", CHECKER, [
+      [
+        "get",
+        REVIEW,
+        () => {
+          if (down) throw { statusCode: failure };
+          return { ...reviewRow("in_review"), checkerRunning: false };
+        },
+      ],
+    ]);
+    openReview();
+    fireEvent.click(await screen.findByTestId("hub-decision-changes-tab"));
+    const text = "The README names a file that is missing.";
+    fireEvent.change(await screen.findByTestId("hub-decision-reason-input"), {
+      target: { value: text },
+    });
+    const reads = () =>
+      calls.filter((c) => c.method === "get" && c.path === REVIEW).length;
+    const before = reads();
+    down = true;
+    await act(() => vi.advanceTimersByTimeAsync(40000));
+    expect(reads()).toBeGreaterThan(before);
+    expect(screen.getByTestId("hub-decision-reason-input")).toHaveValue(text);
+    expect(screen.getByText(NOT_REFRESHED)).toBeInTheDocument();
+    down = false;
+    await act(() => vi.advanceTimersByTimeAsync(40000));
+    expect(screen.getByTestId("hub-decision-reason-input")).toHaveValue(text);
+    expect(screen.queryByText(NOT_REFRESHED)).toBeNull();
+    expect(screen.getByTestId("hub-decision-changes-tab")).toBeChecked();
+  });
+
+  it("'Run the checks again' is off, says why and sends nothing, and comes on once a checker runs", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let checkerRunning = false;
+    serveReview("in_review", CHECKER, [
+      ["get", REVIEW, () => ({ ...reviewRow("in_review"), checkerRunning })],
+    ]);
+    openReview();
+    expect(await screen.findByText(RECHECK_LINE)).toBeInTheDocument();
+    const button = await findRecheck();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveAccessibleDescription(RECHECK_LINE);
+    fireEvent.click(button);
+    await settle();
+    expect(posts()).toEqual([]);
+    checkerRunning = true;
+    await act(() => vi.advanceTimersByTimeAsync(30000));
+    await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled"));
+    expect(button).toBeEnabled();
+    expect(screen.queryByText(RECHECK_LINE)).toBeNull();
+  });
+
+  it("goes off when the checker went silent after the page was read", async () => {
+    let checkerRunning = true;
+    serveReview("in_review", CHECKER, [
+      ["get", REVIEW, () => ({ ...reviewRow("in_review"), checkerRunning })],
+      [
+        "post",
+        RECHECK,
+        { error: { code: "OMEGA_HUB_CHECKER_NOT_RUNNING", message: "No." } },
+        503,
+      ],
+    ]);
+    openReview();
+    const button = await findRecheck();
+    await waitFor(() => expect(button).toBeEnabled());
+    checkerRunning = false;
+    fireEvent.click(button);
+    expect(await screen.findByText(RECHECK_LINE)).toBeInTheDocument();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it.each([
+    ["in_review", true],
+    ["published", false],
+  ])(
+    "the page of a submission that is %s reads it again on its own: %s",
+    async (status, again) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      serveReview(status, CHECKER, [
+        ["get", REVIEW, { ...reviewRow(status), checkerRunning: false }],
+      ]);
+      openReview();
+      const reads = () =>
+        calls.filter((c) => c.method === "get" && c.path === REVIEW).length;
+      await waitFor(() => expect(reads()).toBe(1));
+      await act(() => vi.advanceTimersByTimeAsync(40000));
+      expect(reads() > 1).toBe(again);
+    },
+  );
+
+  it("keeps a half-written decision when nothing answers as the maintainer comes back to the tab", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let down = false;
+    const unless = (body) => () => {
+      if (down) throw { statusCode: 503 };
+      return body;
+    };
+    serveReview("in_review", CHECKER, [
+      ["get", "/omega-hub/v1/me", unless(meMaintainer)],
+      [
+        "get",
+        REVIEW,
+        unless({ ...reviewRow("in_review"), checkerRunning: true }),
+      ],
+    ]);
+    openReview();
+    fireEvent.click(await screen.findByTestId("hub-decision-changes-tab"));
+    const text = "The README names a file that is missing.";
+    fireEvent.change(await screen.findByTestId("hub-decision-reason-input"), {
+      target: { value: text },
+    });
+    await act(() => vi.advanceTimersByTimeAsync(70000));
+    const asked = () =>
+      calls.filter((c) => c.path === "/omega-hub/v1/me").length;
+    const before = asked();
+    down = true;
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(asked()).toBeGreaterThan(before);
+    expect(screen.getByTestId("hub-decision-reason-input")).toHaveValue(text);
+  });
 });
 
 describe("With a Hub checker running", () => {

@@ -10,7 +10,9 @@ import userEvent from "@testing-library/user-event";
 import GatewaySettingsSection from "../GatewaySettingsSection";
 import SiemExportPanel from "../SiemExportPanel";
 
-const status = vi.hoisted(() => ({ value: { data: undefined, isLoading: false } }));
+const status = vi.hoisted(() => ({
+  value: { data: undefined, isLoading: false },
+}));
 const tabState = vi.hoisted(() => ({ tab: "" }));
 
 vi.mock("react-router-dom", async () => {
@@ -69,15 +71,20 @@ vi.mock("../../context/useGatewayContext", () => ({
     },
   }),
 }));
-vi.mock("../OrgConfigSection", () => ({ default: () => <div>Org config section</div> }));
-vi.mock("../EmailAlertsCard", () => ({ default: () => <div>Email alerts card</div> }));
+vi.mock("../OrgConfigSection", () => ({
+  default: () => <div>Org config section</div>,
+}));
+vi.mock("../EmailAlertsCard", () => ({
+  default: () => <div>Email alerts card</div>,
+}));
 vi.mock("../hooks/useBatchJobs", () => ({
   useSubmitBatch: () => ({ mutate: vi.fn(), isPending: false }),
   useBatchStatus: () => ({ data: [], isLoading: false }),
   useCancelBatch: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
-const renderPanel = (props = {}) => render(<SiemExportPanel gatewayId="gw-1" {...props} />);
+const renderPanel = (props = {}) =>
+  render(<SiemExportPanel gatewayId="gw-1" {...props} />);
 const panel = () => screen.getByTestId("gateway-siem-export");
 
 describe("Settings > General: SIEM export", () => {
@@ -89,26 +96,42 @@ describe("Settings > General: SIEM export", () => {
   it("shows Checking while the status query is loading", () => {
     status.value = { data: undefined, isLoading: true };
     renderPanel();
-    expect(within(panel()).getByText("Checking...")).toBeInTheDocument();
+    expect(
+      within(panel()).getByRole("status", {
+        name: "Checking SIEM export status",
+      }),
+    ).toBeInTheDocument();
     expect(panel()).not.toHaveTextContent("AGENTCC_SIEM_EXPORT_ENABLED");
   });
 
   it("says On when the deployment switch is on", () => {
-    status.value = { data: { features: { siem_export: true } }, isLoading: false };
+    status.value = {
+      data: { features: { siem_export: true } },
+      isLoading: false,
+    };
     renderPanel();
     expect(within(panel()).getByText("On")).toBeInTheDocument();
+    expect(panel()).toHaveTextContent(
+      "Add a destination under Connectors & MCP when MCP is enabled",
+    );
     expect(panel()).not.toHaveTextContent("AGENTCC_SIEM_EXPORT_ENABLED");
   });
 
   it("says Off and names the switch on self-hosted gateways", () => {
-    status.value = { data: { features: { siem_export: false } }, isLoading: false };
+    status.value = {
+      data: { features: { siem_export: false } },
+      isLoading: false,
+    };
     renderPanel({ hosted: false });
     expect(within(panel()).getByText("Off")).toBeInTheDocument();
     expect(panel()).toHaveTextContent("AGENTCC_SIEM_EXPORT_ENABLED");
   });
 
   it("says Off with hosted copy when running on a hosted gateway", () => {
-    status.value = { data: { features: { siem_export: false } }, isLoading: false };
+    status.value = {
+      data: { features: { siem_export: false } },
+      isLoading: false,
+    };
     renderPanel({ hosted: true });
     expect(within(panel()).getByText("Off")).toBeInTheDocument();
     expect(panel()).not.toHaveTextContent("AGENTCC_SIEM_EXPORT_ENABLED");
@@ -117,7 +140,6 @@ describe("Settings > General: SIEM export", () => {
 
   it("uses neutral copy without enable instructions when the status is unknown", () => {
     renderPanel();
-    expect(panel()).toHaveTextContent("Could not be checked");
     expect(within(panel()).queryByText("On")).toBeNull();
     expect(within(panel()).queryByText("Off")).toBeNull();
     expect(panel()).not.toHaveTextContent("AGENTCC_SIEM_EXPORT_ENABLED");
@@ -127,9 +149,15 @@ describe("Settings > General: SIEM export", () => {
   it("renders the SIEM export card on the General tab of GatewaySettingsSection and hides it on another tab", async () => {
     const user = userEvent.setup();
     const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
     });
-    status.value = { data: { features: { siem_export: true } }, isLoading: false };
+    status.value = {
+      data: { features: { siem_export: true } },
+      isLoading: false,
+    };
     const { rerender } = render(
       <QueryClientProvider client={queryClient}>
         <HelmetProvider>

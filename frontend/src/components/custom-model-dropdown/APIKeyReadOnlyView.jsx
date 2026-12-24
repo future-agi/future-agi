@@ -39,7 +39,7 @@ const APIKeyReadOnlyView = ({
   const readOnlyKeyTextStyles = {
     wordBreak: "break-all",
     color: "text.primary",
-    fontSize: "12px",
+    fontSize: "11px",
   };
 
   const jsonReadOnlyBoxStyles = {
@@ -51,7 +51,7 @@ const APIKeyReadOnlyView = ({
     backgroundColor: "background.default",
     maxHeight: "250px",
     overflow: "auto",
-    fontSize: "12px",
+    fontSize: "11px",
   };
 
   const copyButtonStyles = {

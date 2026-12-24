@@ -13,6 +13,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import struct
 import time
 import uuid
@@ -35,6 +36,10 @@ from agentcc.services import mcp_upstream_oauth as connect
 from agentcc.services.mcp_credentials import SERVER_ID
 
 PROTOCOL = "signed-webhook-v1"
+TENANT_ASSERTION_HEADER = "X-Omega-Tenant-Assertion"
+TENANT_ASSERTION_SCHEMA_VERSION = "omega-tenant-assertion/v1"
+TENANT_ASSERTION_TOLERANCE_SECONDS = 300
+_TENANT_ASSERTION_RE = re.compile(r"^t=(\d{1,12}),v1=([0-9a-f]{64})$")
 MAX_BODY_BYTES = 1 << 20
 MAX_ID_CHARS = 256
 MAX_CLOCK_SKEW_SECONDS = 300
@@ -98,6 +103,90 @@ def _omega_ee_internal_token() -> str:
         or configured_internal
         or ""
     ).strip()
+
+
+def _omega_trigger_assertion_secret(fallback_token: str) -> str:
+    configured_secret = (
+        getattr(settings, "OMEGA_TRIGGER_ASSERTION_SECRET", "")
+        if getattr(settings, "configured", False)
+        else ""
+    )
+    return (
+        os.getenv("OMEGA_TRIGGER_ASSERTION_SECRET")
+        or configured_secret
+        or fallback_token
+    ).strip()
+
+
+def _valid_tenant_assertion_org_id(org_id: str | None) -> bool:
+    return (
+        isinstance(org_id, str)
+        and 0 < len(org_id) <= MAX_ID_CHARS
+        and org_id == org_id.strip()
+        and "\n" not in org_id
+        and "\r" not in org_id
+        and "\x00" not in org_id
+    )
+
+
+def sign_tenant_assertion(
+    secret: str | bytes,
+    org_id: str,
+    raw_body: bytes,
+    *,
+    timestamp: int | None = None,
+) -> str:
+    """Sign ``(org_id, timestamp, sha256(raw_body))`` for ``X-Omega-Tenant-Assertion``."""
+    secret_bytes = secret.encode("utf-8") if isinstance(secret, str) else bytes(secret)
+    if not secret_bytes:
+        raise ValueError("Tenant assertion secret must not be empty.")
+    if not _valid_tenant_assertion_org_id(org_id):
+        raise ValueError("Tenant assertion org_id must be a non-empty single-line id.")
+    ts = int(time.time()) if timestamp is None else timestamp
+    if type(ts) is not int or ts < 0:
+        raise ValueError("Tenant assertion timestamp must be a non-negative integer.")
+    body_sha256 = hashlib.sha256(raw_body).hexdigest()
+    canonical = (
+        f"{TENANT_ASSERTION_SCHEMA_VERSION}\n{org_id}\n{ts}\n{body_sha256}"
+    ).encode()
+    digest = hmac.new(secret_bytes, canonical, hashlib.sha256).hexdigest()
+    return f"t={ts},v1={digest}"
+
+
+def verify_tenant_assertion(
+    header: str | None,
+    org_id: str | None,
+    raw_body: bytes,
+    secret: str | bytes,
+    *,
+    now: int | None = None,
+    tolerance_seconds: int = TENANT_ASSERTION_TOLERANCE_SECONDS,
+) -> tuple[bool, str]:
+    """Verify ``X-Omega-Tenant-Assertion`` matching Omega EE's constant-time contract."""
+    if not isinstance(header, str) or not header.strip():
+        return False, "tenant_assertion_required"
+    if not _valid_tenant_assertion_org_id(org_id):
+        return False, "tenant_assertion_invalid"
+    secret_bytes = secret.encode("utf-8") if isinstance(secret, str) else bytes(secret)
+    if not secret_bytes:
+        return False, "tenant_assertion_invalid"
+    match = _TENANT_ASSERTION_RE.fullmatch(header.strip())
+    if match is None:
+        return False, "tenant_assertion_invalid"
+    ts = int(match.group(1))
+    given_hex = match.group(2)
+    body_sha256 = hashlib.sha256(raw_body).hexdigest()
+    canonical = (
+        f"{TENANT_ASSERTION_SCHEMA_VERSION}\n{org_id}\n{ts}\n{body_sha256}"
+    ).encode()
+    expected_hex = hmac.new(secret_bytes, canonical, hashlib.sha256).hexdigest()
+    # Compare MAC before clock check so forged assertions learn nothing from error codes.
+    if not hmac.compare_digest(given_hex, expected_hex):
+        return False, "tenant_assertion_invalid"
+    now_ts = int(time.time()) if now is None else now
+    if abs(now_ts - ts) > tolerance_seconds:
+        return False, "tenant_assertion_expired"
+    return True, "ok"
 
 
 def _valid_dispatch_base_url(url: str) -> bool:
@@ -165,6 +254,17 @@ def dispatch_delivery_to_omega_ee(delivery: ConnectorTriggerDelivery) -> str:
             },
         },
     }
+    raw_body = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    assertion_secret = _omega_trigger_assertion_secret(token)
+    tenant_assertion = sign_tenant_assertion(
+        assertion_secret,
+        delivery.org_id,
+        raw_body,
+    )
     headers = {
         "Accept": "application/json",
         "Content-Type": "application/json",
@@ -172,6 +272,7 @@ def dispatch_delivery_to_omega_ee(delivery: ConnectorTriggerDelivery) -> str:
         "X-Omega-Api-Key": token,
         "Idempotency-Key": correlation_id,
         "X-Omega-Org": delivery.org_id,
+        TENANT_ASSERTION_HEADER: tenant_assertion,
     }
     ca_file = (os.getenv("OMEGA_HOST_EVENTS_CA_FILE") or "").strip()
     verify_tls: bool | str = ca_file if ca_file else True
@@ -180,7 +281,7 @@ def dispatch_delivery_to_omega_ee(delivery: ConnectorTriggerDelivery) -> str:
     try:
         resp = requests.post(
             target_url,
-            json=payload,
+            data=raw_body,
             headers=headers,
             timeout=DISPATCH_TIMEOUT_SECONDS,
             allow_redirects=False,

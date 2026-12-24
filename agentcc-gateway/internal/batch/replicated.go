@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 var (
 	ErrIdempotencyKeyReused  = errors.New("idempotency key already used with different request")
 	ErrIdempotencyKeyExpired = errors.New("idempotency key expired")
+	ErrCallerRefused         = errors.New("batch submitter is not eligible to resume this batch")
 )
 
 const (
@@ -47,6 +49,11 @@ const (
 	// reached its maximum age. The item had been sent, so its outcome is unknown;
 	// it is never sent again.
 	timeoutMessage = "timeout: the batch reached its maximum age while this item was running; its outcome is unknown and it was not retried"
+
+	// cancelledRunningMessage is the result of an item that was running when the
+	// batch was cancelled. The item had been sent, so the provider may have
+	// answered and charged for it.
+	cancelledRunningMessage = "cancelled: the batch was cancelled while this item was running; its outcome and charge are unknown"
 
 	// callerUnavailableMessage is the result of an item of a batch whose
 	// submitter the replica running it does not hold: a batch taken over from
@@ -275,6 +282,67 @@ func (p *Processor) SubmitWithKeyAs(ctx context.Context, caller Caller, key, tra
 		owner = caller.KeyID
 	}
 	return p.submitWithKey(ctx, owner, key, runAs{caller: caller, traceID: traceID}, requests, maxConc)
+}
+
+// ResumeAs attaches the verified submitter's caller to an unfinished replicated
+// batch on this replica (for example after the replica that originally accepted
+// it stopped) and attempts to claim and run its remaining unstarted items.
+//
+// Only the original submitter (matching owner, key id, and caller kind) whose
+// credentials are currently active may resume the batch. A different submitter,
+// mismatched caller kind, unaccepted record, or unknown batch returns
+// ErrNotFound. A batch is never run without its submitter's identity.
+func (p *Processor) ResumeAs(ctx context.Context, caller Caller, batchID, traceID string) (*Batch, error) {
+	if p.replicated == nil {
+		return nil, ErrNotFound
+	}
+	kind := caller.storedKind()
+	if kind == callerKindInternal || caller.KeyID == "" {
+		return nil, ErrNotFound
+	}
+	owner := keyOwner(caller.OrgID, caller.KeyID)
+	if owner == "" {
+		return nil, ErrNotFound
+	}
+	if !p.beginWork() {
+		return nil, errors.New("batch processor is stopping")
+	}
+	defer p.work.Done()
+
+	m, err := p.replicated.Meta(ctx, batchID)
+	if err != nil {
+		return nil, err
+	}
+	if !m.Accepted || m.Owner != owner || m.KeyID != caller.KeyID || m.CallerKind == "" || m.CallerKind != kind {
+		return nil, ErrNotFound
+	}
+	if reason := p.callerRejection(withCaller(ctx, caller)); reason != "" {
+		return nil, fmt.Errorf("%w: %s", ErrCallerRefused, reason)
+	}
+	if m.CompletedAt != nil || m.CancelRequested {
+		results, err := p.replicated.Results(ctx, batchID)
+		if err != nil {
+			return nil, err
+		}
+		return p.snapshot(m, results), nil
+	}
+
+	as := runAs{
+		caller:    caller,
+		traceID:   traceID,
+		accepted:  time.Now(),
+		createdNs: m.CreatedAt.UnixNano(),
+	}
+	p.callers.Store(m.ID, as)
+	p.unheldSince.Delete(m.ID)
+	if lease, err := p.replicated.Claim(ctx, m.ID, p.replicaID, p.leaseTTL); err == nil {
+		p.work.Go(func() { p.runShared(lease) })
+	}
+	results, err := p.replicated.Results(ctx, batchID)
+	if err != nil {
+		return nil, err
+	}
+	return p.snapshot(m, results), nil
 }
 
 func (p *Processor) submitWithKey(ctx context.Context, owner, key string, as runAs, requests []*models.ChatCompletionRequest, maxConc int) (*Batch, error) {
@@ -557,7 +625,15 @@ func (p *Processor) CancelByID(ctx context.Context, owner, id string) (*Batch, e
 	if cancel, ok := p.local.Load(id); ok {
 		cancel.(context.CancelFunc)()
 	}
-	return p.snapshot(m, nil), nil
+	var results map[int]*Result
+	if m.Status == "completed" {
+		// It had finished already. Whether it failed is read from its results, as
+		// Lookup reads it.
+		if results, err = p.replicated.Results(ctx, id); err != nil {
+			return nil, err
+		}
+	}
+	return p.snapshot(m, results), nil
 }
 
 // snapshot builds a read-only Batch from shared state. Counters follow the
@@ -574,6 +650,7 @@ func (p *Processor) snapshot(m *Meta, results map[int]*Result) *Batch {
 		MaxConc:     m.MaxConc,
 		CreatedAt:   m.CreatedAt,
 		CompletedAt: m.CompletedAt,
+		ExpiresAt:   m.ExpiresAt,
 		Results:     make([]*Result, m.Total),
 	}
 	var completed, failed, cancelled int32
@@ -967,7 +1044,7 @@ func (p *Processor) runItem(ctx context.Context, cancel context.CancelFunc, l Le
 		result.Error = timeoutMessage
 	} else if err != nil {
 		result.Status = "error"
-		result.Error = err.Error()
+		result.Error = itemErrorMessage(ctx, err, result.CostKnown, cancelledRunningMessage)
 	} else {
 		result.Status = "success"
 		result.Response = resp
@@ -981,6 +1058,19 @@ func (p *Processor) runItem(ctx context.Context, cancel context.CancelFunc, l Le
 	}
 	// Written even when halted: the lease is still held and the write is fenced.
 	p.writeResult(l, idx, result, lost, halt)
+}
+
+// itemErrorMessage is the message of an item whose call failed with err. A
+// call that the end of its batch cut off fails as if the provider could not be
+// reached, so it gets the batch's reason, stopped, instead. A provider's own
+// answer and a failure with a known charge (a refusal before the call) are kept.
+func itemErrorMessage(batchCtx context.Context, err error, chargeKnown bool, stopped string) string {
+	var apiErr *models.APIError
+	answered := errors.As(err, &apiErr) && apiErr.ProviderStatus > 0
+	if errors.Is(batchCtx.Err(), context.Canceled) && !answered && !chargeKnown {
+		return stopped
+	}
+	return err.Error()
 }
 
 // callWithinDeadline runs the item's call with a context that ends at the

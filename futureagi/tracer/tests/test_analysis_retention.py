@@ -1178,6 +1178,32 @@ def test_a_deleted_session_retires_every_explanation_holding_an_example_pair(
     assert list(live.values_list("pk", flat=True)) == [unpaired.pk]
 
 
+def test_session_tree_delete_retires_every_explanation_holding_an_example_pair(
+    observe_project,
+):
+    """Deleting a Postgres session via _soft_delete_trace_session_tree must
+    mark TraceSession deleted before retiring analysis sources so every
+    explanation holding an example pair is retired."""
+    from tracer.models.trace_session import TraceSession
+    from tracer.models.why import WhyExplanation
+    from tracer.views.trace_session import _soft_delete_trace_session_tree
+
+    session = TraceSession.objects.create(project=observe_project)
+    paired = [
+        explanation(observe_project, (str(uuid.uuid4()), str(uuid.uuid4())))
+        for _ in range(2)
+    ]
+    unpaired = explanation(observe_project)
+
+    _soft_delete_trace_session_tree([session])
+
+    assert TraceSession._base_manager.get(pk=session.pk).deleted is True
+    for item in paired:
+        assert WhyExplanation._base_manager.get(pk=item.pk).deleted is True
+    live = WhyExplanation.no_workspace_objects.filter(project=observe_project)
+    assert list(live.values_list("pk", flat=True)) == [unpaired.pk]
+
+
 def test_sessions_that_cannot_be_checked_retire_every_explanation_holding_a_pair(
     observe_project, monkeypatch
 ):

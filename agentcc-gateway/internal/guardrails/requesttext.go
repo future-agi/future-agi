@@ -73,15 +73,16 @@ func ContentText(raw json.RawMessage) (string, bool) {
 // text.
 func MessageText(ctx context.Context, m *models.Message) (string, bool) {
 	text, ok := ContentText(m.Content)
-	if len(m.ToolCalls) == 0 {
+	calls := m.FunctionCalls()
+	if len(calls) == 0 {
 		return text, ok
 	}
-	parts := make([]string, 0, 1+len(m.ToolCalls))
+	parts := make([]string, 0, 1+len(calls))
 	if ok && text != "" {
 		parts = append(parts, text)
 	}
-	for _, tc := range m.ToolCalls {
-		if args := ArgumentsText(ctx, tc.Function.Arguments); args != "" {
+	for _, call := range calls {
+		if args := ArgumentsText(ctx, call.Arguments); args != "" {
 			parts = append(parts, args)
 		}
 	}
@@ -211,8 +212,8 @@ func UnreadableArguments(ctx context.Context, req *models.ChatCompletionRequest)
 		return ""
 	}
 	for i := range req.Messages {
-		for _, tc := range req.Messages[i].ToolCalls {
-			if p := argumentsFor(ctx, tc.Function.Arguments); p != nil && p.kind == argumentsTooDeep {
+		for _, call := range req.Messages[i].FunctionCalls() {
+			if p := argumentsFor(ctx, call.Arguments); p != nil && p.kind == argumentsTooDeep {
 				// The depth is checked before the arguments are known to be
 				// JSON, so free text that begins with more brackets than that
 				// is refused the same way, and the message says so.
@@ -230,8 +231,8 @@ func makesToolCalls(req *models.ChatCompletionRequest) bool {
 		return false
 	}
 	for i := range req.Messages {
-		for _, tc := range req.Messages[i].ToolCalls {
-			if tc.Function.Arguments != "" {
+		for _, call := range req.Messages[i].FunctionCalls() {
+			if call.Arguments != "" {
 				return true
 			}
 		}

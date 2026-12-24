@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/batch"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
@@ -139,7 +140,19 @@ func TestCallerBatchIdempotencyKey(t *testing.T) {
 		t.Fatalf("no-org key retry: %d %q, want 202 and %q", code, id, noOrgID)
 	}
 
-	for _, bad := range []string{strings.Repeat("x", 129), "bad key", "bad\tkey"} {
+	for _, good := range []string{"nightly/2026-12-22 run", strings.Repeat("x", 200)} {
+		if code, _ := callerIdemSubmit(t, srv, rawA1, callerIdemBody, good); code != http.StatusAccepted {
+			t.Errorf("Idempotency-Key %q: %d, want 202", good, code)
+		}
+	}
+	// A batch that does not exist answers the /v1 error object.
+	for path, method := range map[string]string{"/v1/batches/none": http.MethodGet, "/v1/batches/none/cancel": http.MethodPost} {
+		w := callerAPIReq(t, srv, method, path, rawA1, nil)
+		if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"code":"batch_not_found"`) {
+			t.Errorf("%s %s: %d %s, want 404 batch_not_found", method, path, w.Code, w.Body.String())
+		}
+	}
+	for _, bad := range []string{strings.Repeat("x", batch.IdempotencyKeyMaxLen+1), "bad\tkey"} {
 		if code, _ := callerIdemSubmit(t, srv, rawA1, callerIdemBody, bad); code != http.StatusBadRequest {
 			t.Fatalf("malformed Idempotency-Key %q: %d, want 400", bad, code)
 		}
@@ -270,5 +283,57 @@ func TestCallerBatchIdempotencyKeyReplicated(t *testing.T) {
 	}
 	if n := callsNow() - before; n != 2 {
 		t.Fatalf("the retry ran %d more upstream calls, want none", n-2)
+	}
+
+	// Idempotent Redis batches must appear in both GET /v1/batches (scoped to
+	// caller key) and GET /-/batches (cluster admin inventory).
+	listKeyW := callerAPIReq(t, srv, http.MethodGet, "/v1/batches", rawA1, nil)
+	if listKeyW.Code != http.StatusOK {
+		t.Fatalf("GET /v1/batches = %d %s, want 200", listKeyW.Code, listKeyW.Body.String())
+	}
+	var listKeyResp struct {
+		Batches []struct {
+			ID     string `json:"batch_id"`
+			Status string `json:"status"`
+			KeyID  string `json:"key_id"`
+		} `json:"batches"`
+	}
+	if err := json.Unmarshal(listKeyW.Body.Bytes(), &listKeyResp); err != nil {
+		t.Fatalf("decode GET /v1/batches: %v", err)
+	}
+	foundA1 := map[string]bool{}
+	for _, b := range listKeyResp.Batches {
+		foundA1[b.ID] = true
+		if b.KeyID != keyA1.ID {
+			t.Errorf("GET /v1/batches leaked another key's batch: %+v", b)
+		}
+	}
+	if !foundA1[first] || !foundA1[runID] || foundA1[otherID] {
+		t.Fatalf("GET /v1/batches for keyA1 = %v; want %s and %s, without %s", foundA1, first, runID, otherID)
+	}
+
+	adminReq := httptest.NewRequest(http.MethodGet, "/-/batches", nil)
+	adminReq.Header.Set("Authorization", "Bearer "+cfg.Admin.Token)
+	adminW := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(adminW, adminReq)
+	if adminW.Code != http.StatusOK {
+		t.Fatalf("GET /-/batches = %d %s, want 200", adminW.Code, adminW.Body.String())
+	}
+	var adminResp struct {
+		Batches []struct {
+			ID string `json:"batch_id"`
+		} `json:"batches"`
+	}
+	if err := json.Unmarshal(adminW.Body.Bytes(), &adminResp); err != nil {
+		t.Fatalf("decode GET /-/batches: %v", err)
+	}
+	foundAdmin := map[string]bool{}
+	for _, b := range adminResp.Batches {
+		foundAdmin[b.ID] = true
+	}
+	for _, wantID := range []string{first, otherID, runID} {
+		if !foundAdmin[wantID] {
+			t.Errorf("GET /-/batches missing idempotent batch %s (got %v)", wantID, foundAdmin)
+		}
 	}
 }

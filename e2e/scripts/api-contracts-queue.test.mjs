@@ -351,6 +351,29 @@ test('the final check accepts only successful work or an intentional skip', () =
   }
 });
 
+test('both generated and committed Swagger go through the public API gate on dev', () => {
+  for (const name of ['backend-contracts', 'fork-openapi']) {
+    const { steps } = jobs[name];
+    const check = steps.findIndex(step => step.run?.includes('check-changes.sh'));
+    const generate = steps.findIndex(step => step.run?.includes('node generate.mjs'));
+    assert.ok(generate >= 0 && check > generate, name);
+    assert.match(steps[check].if, /github.base_ref == 'dev'/);
+    assert.match(steps[check].env.DEV_SHA, /pull_request.base.sha/);
+    if (name === 'backend-contracts') {
+      assert.match(steps[check].run, /base="\$DEV_SHA"/);
+      assert.match(steps[check].run, /git rev-parse HEAD\^1/);
+      assert.match(steps[check].run.trimEnd(), /check-changes\.sh "\$base"$/);
+    } else {
+      assert.match(steps[check].run.trimEnd(), /check-changes\.sh "\$DEV_SHA"$/);
+    }
+    assert.ok(!steps[check]['continue-on-error']);
+  }
+  const fork = jobs['fork-openapi'].steps;
+  const head = fork.find(step => step.with?.ref === '${{ github.event.pull_request.head.sha }}');
+  assert.equal(head.with['fetch-depth'], 0);
+  assert.equal(head.with['persist-credentials'], false);
+});
+
 test('fork validation is read-only and a failed client build blocks the aggregate', () => {
   const fork = jobs['fork-openapi'];
   assert.equal(fork.permissions.contents, 'read');

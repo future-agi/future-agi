@@ -7,10 +7,14 @@ import axios, { endpoints } from "src/utils/axios";
  *   its own error, so the app-wide error toast stays quiet
  * @returns {Object} mutation object with mutate function that accepts (id, options)
  */
-export const useCancelExecution = ({ errorHandled = false } = {}) => {
+export const useCancelExecution = ({
+  errorHandled = false,
+  onSuccess,
+} = {}) => {
   return useMutation({
     mutationFn: (id) =>
-      axios.post(endpoints.testExecutions.cancelExecution(id),{}),
+      axios.post(endpoints.testExecutions.cancelExecution(id), {}),
+    ...(onSuccess && { onSuccess }),
     ...(errorHandled && { meta: { errorHandled: true } }),
   });
 };

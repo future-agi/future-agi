@@ -2,14 +2,13 @@ import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Link from "@mui/material/Link";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
-import SvgColor from "src/components/svg-color";
+import Iconify from "src/components/iconify";
 import { useOrganization } from "src/contexts/OrganizationContext";
-import { RouterLink } from "src/routes/components";
 
+import { PageLink } from "../components/frame";
 import { isGatewayAdminLevel } from "../hooks/useGatewayAdmin";
 import { SettingsPanel } from "../settings/ui";
 import { onboardingSteps } from "./steps";
@@ -54,19 +53,12 @@ function StepMark({ done, index }) {
         typography: "s3",
         fontWeight: 600,
         border: 1,
-        borderColor: done ? "success.main" : "divider",
-        bgcolor: done ? "success.main" : "transparent",
-        color: done ? "common.white" : "text.secondary",
+        borderColor: done ? "status.success.fg" : "divider",
+        bgcolor: done ? "status.success.bg" : "transparent",
+        color: done ? "status.success.fg" : "text.secondary",
       }}
     >
-      {done ? (
-        <SvgColor
-          src="/assets/icons/ic_check.svg"
-          sx={{ width: 14, height: 14, color: "common.white" }}
-        />
-      ) : (
-        index + 1
-      )}
+      {done ? <Iconify icon="solar:check-linear" width={14} /> : index + 1}
     </Box>
   );
 }
@@ -74,15 +66,9 @@ StepMark.propTypes = { done: PropTypes.bool, index: PropTypes.number };
 
 function StepLink({ href, children }) {
   return (
-    <Link
-      component={RouterLink}
-      href={href}
-      typography="s2"
-      fontWeight={500}
-      underline="hover"
-    >
+    <PageLink to={href} typography="s2">
       {children}
-    </Link>
+    </PageLink>
   );
 }
 StepLink.propTypes = { href: PropTypes.string, children: PropTypes.node };
@@ -95,10 +81,9 @@ function DisabledStepAction({ cta, reason, reasonId }) {
     <Stack alignItems="flex-end" spacing={0.25}>
       <Button
         size="small"
-        variant="text"
+        variant="outlined"
         disabled
         aria-describedby={reasonId}
-        sx={{ p: 0, minWidth: 0, typography: "s2" }}
       >
         {cta}
       </Button>
@@ -162,7 +147,7 @@ export default function GettingStarted({
       <Box>
         <Button
           size="small"
-          color="inherit"
+          variant="outlined"
           onClick={() => setDismissed(false)}
         >
           Show setup
@@ -179,7 +164,12 @@ export default function GettingStarted({
       description={`${doneCount} of ${steps.length} done`}
       testId="overview-getting-started"
       actions={
-        <Button size="small" color="inherit" onClick={() => setDismissed(true)}>
+        <Button
+          size="small"
+          variant="outlined"
+          color="inherit"
+          onClick={() => setDismissed(true)}
+        >
           Dismiss
         </Button>
       }
@@ -246,7 +236,12 @@ export default function GettingStarted({
       </Stack>
       {onCheckAgain && (
         <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 2 }}>
-          <Button size="small" onClick={onCheckAgain} disabled={checking}>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={onCheckAgain}
+            disabled={checking}
+          >
             {checking ? "Checking…" : "Check again"}
           </Button>
           <Typography typography="s2" color="text.secondary" role="status">

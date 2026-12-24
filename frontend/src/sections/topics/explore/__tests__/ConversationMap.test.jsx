@@ -10,7 +10,7 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
-import ConversationMap from "../ConversationMap";
+import ConversationMap, { MapView } from "../ConversationMap";
 import TopicDetailSummary from "../TopicDetailSummary";
 import {
   buildClusters,
@@ -32,8 +32,16 @@ import {
 } from "../mapEvidence";
 import { detailMarker, detailTrend, priorCategory } from "../topicDetailData";
 
-const state = vi.hoisted(() => ({ query: {} }));
+const state = vi.hoisted(() => ({ query: {}, releases: [], releaseReads: [] }));
 vi.mock("../useRunUnits", () => ({ useRunUnits: () => state.query }));
+// The project's releases, as the explainer's charts read them.
+vi.mock("src/sections/topics/why/releaseMarkers", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useReleaseMarkers: (projectId, window) => {
+    state.releaseReads.push({ projectId, window });
+    return state.releases;
+  },
+}));
 
 const topics = [
   { id: "returns", name: "Returns", sessions: 2 },
@@ -348,6 +356,52 @@ describe("conversation map", () => {
     fireEvent.change(screen.getByRole("slider"), { target: { value: "0" } });
     expect(screen.getByText(/1 mapped/)).toBeInTheDocument();
     expect(screen.queryByText("Orders")).toBeNull();
+  });
+
+  it("draws the project's recorded releases on the scrubber, and jumps to one", () => {
+    state.releases = [
+      { id: "m1", name: "Prompt v2.4", t: Date.parse("2026-11-01T08:00:00Z") },
+    ];
+    state.releaseReads = [];
+    const releasesOf = {
+      projectId: "p1",
+      start: "2026-10-21T00:00:00.000Z",
+      end: "2026-11-04T00:00:00.000Z",
+    };
+    render(
+      <ThemeProvider theme={theme}>
+        <MapView
+          model={buildClusters(topics, categories, units)}
+          shown={topics}
+          onOpenTopic={onOpenTopic}
+          releasesOf={releasesOf}
+        />
+      </ThemeProvider>,
+    );
+    // Read over the map's own days.
+    expect(state.releaseReads.at(-1)).toEqual({
+      projectId: "p1",
+      window: { start: releasesOf.start, end: releasesOf.end },
+    });
+    const ticks = screen.getByTestId("map-release-ticks");
+    const tick = within(ticks).getByText("Prompt v2.4 · Nov 1");
+    const slider = screen.getByRole("slider", {
+      name: "Include sessions through",
+    });
+    expect(slider).toHaveAttribute("aria-valuetext", "Nov 3");
+    fireEvent.click(tick);
+    // The scrubber moves to the release's day.
+    expect(slider).toHaveAttribute("aria-valuetext", "Nov 1");
+    state.releases = [];
+  });
+
+  it("draws no release ticks for a map with no project", () => {
+    state.releases = [
+      { id: "m1", name: "Prompt v2.4", t: Date.parse("2026-11-01T08:00:00Z") },
+    ];
+    render(map());
+    expect(screen.queryByTestId("map-release-ticks")).toBeNull();
+    state.releases = [];
   });
 
   it("does not expose cached sessions in loading or error states", () => {

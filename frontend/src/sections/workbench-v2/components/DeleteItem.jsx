@@ -119,11 +119,11 @@ export const DeleteItem = ({
         </Box>
 
         <Box sx={{ flex: 1 }}>
-          <Typography fontSize={"16px"} fontWeight={500}>
+          <Typography fontSize={"14px"} fontWeight={500}>
             {name}
           </Typography>
           {createdBy && (
-            <Typography fontSize={"12px"} fontWeight={400}>
+            <Typography fontSize={"11px"} fontWeight={400}>
               {`Created by ${createdBy}`}
             </Typography>
           )}

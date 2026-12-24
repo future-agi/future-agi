@@ -36,7 +36,7 @@ def test_latest_state_subquery_handles_empty_packed_columns(monkeypatch):
 @pytest.mark.integration
 @pytest.mark.django_db
 def test_list_spans_observe_with_minimal_payload_returns_200_and_rows(
-    api_client, user, organization, workspace, caplog
+    auth_client, organization, workspace, caplog
 ):
     from tracer.tests._ch_seed import seed_ch_span
 
@@ -65,9 +65,8 @@ def test_list_spans_observe_with_minimal_payload_returns_200_and_rows(
     )
     seed_ch_span(span)
 
-    api_client.force_authenticate(user=user)
     with caplog.at_level(logging.ERROR):
-        response = api_client.post(
+        response = auth_client.post(
             "/tracer/observation-span/list_spans_observe/",
             {"project_id": str(project.id), "page_size": 10},
             format="json",

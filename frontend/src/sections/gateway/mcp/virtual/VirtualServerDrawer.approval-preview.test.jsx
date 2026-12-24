@@ -92,10 +92,10 @@ const STATUS_ON = {
   features: { virtual_servers: true, approvals: true },
 };
 
-function serveTools(tools) {
+function serveTools(tools, mcp = MCP) {
   api.get.mockImplementation(async (url) => {
     if (url === "/agentcc/gateways/gw-1/config/") {
-      return { data: { result: { mcp: MCP } } };
+      return { data: { result: { mcp } } };
     }
     if (url === "/agentcc/gateways/gw-1/mcp-tools/") {
       return { data: { result: tools } };
@@ -169,6 +169,41 @@ describe("the virtual server drawer previews each tool's approval before save", 
     ).toHaveTextContent(
       "Destructive tools, and every tool on an unreviewed server",
     );
+  });
+
+  it("shows and keeps a stored write policy while another field is edited", async () => {
+    const { research } = MCP.virtual_servers;
+    serveTools(TOOLS, {
+      ...MCP,
+      virtual_servers: {
+        research: {
+          ...research,
+          approval: { require: "write", validity: "once", ttl_seconds: 300 },
+        },
+      },
+    });
+    const drawer = await openResearch();
+    const preview = await within(drawer).findByTestId("approval-preview");
+
+    expect(
+      within(drawer).getByRole("combobox", { name: "Require approval" }),
+    ).toHaveTextContent(
+      "Write and destructive tools, and every tool on an unreviewed server",
+    );
+    expect(decisionOf(preview, "docs/update_page")).toBe(
+      "Needs approval (write)",
+    );
+
+    fireEvent.change(
+      within(drawer).getByRole("textbox", {
+        name: "Approval expiry (seconds)",
+      }),
+      { target: { value: "600" } },
+    );
+    expect(
+      within(drawer).queryByText("Choose when approval is required."),
+    ).toBeNull();
+    expect(api.post).not.toHaveBeenCalled();
   });
 
   it("follows the policy being edited, before save", async () => {

@@ -34,8 +34,8 @@ const InputSection = ({ children, label, icon, tooltipText, sx }) => {
           >
             <SvgColor
               sx={{
-                height: "16px",
-                width: "16px",
+                height: "14px",
+                width: "14px",
               }}
               src="/assets/icons/ic_info.svg"
             />

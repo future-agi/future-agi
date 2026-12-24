@@ -1,0 +1,26 @@
+{
+  "schema_version": "futureagi.harness-failure.v1",
+  "exit_code": 78,
+  "guest": {
+    "cause": "unknown",
+    "reason_code": "repair_exhausted"
+  },
+  "failure": {
+    "domain": "environment",
+    "stage": "validating_environment",
+    "code": "authoring_runtime_validation_failed",
+    "cause": "unknown",
+    "reason_code": "repair_exhausted",
+    "message": "We couldn't run this agent version in its environment: BundleAuthorError: compose_interpolation_unsupported: agent.PATH",
+    "details": {
+      "harness_failure": {
+        "code": null,
+        "phase": "runtime",
+        "stage": null,
+        "domain": "agent",
+        "message": "BundleAuthorError: compose_interpolation_unsupported: agent.PATH",
+        "process": null
+      }
+    }
+  }
+}

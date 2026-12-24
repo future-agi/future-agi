@@ -13,6 +13,7 @@ build* methods with minimal valid input.
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -138,6 +139,55 @@ def test_trace_list_v2_build_no_legacy():
 def test_trace_list_v2_count_no_legacy():
     sql, _ = _trace_list_builder().build_count_query()
     _assert_no_legacy(sql, "TraceList.build_count_query")
+
+
+COUNT_START = datetime(2026, 11, 1, 10, 37)
+COUNT_END = datetime(2026, 11, 2, 9, 12)
+
+
+def _created(op, *bounds):
+    return {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": op,
+            "filter_value": [bound.isoformat() for bound in bounds],
+        },
+    }
+
+
+def _windowed_count(*filters, **options):
+    builder = TraceListQueryBuilderV2(
+        project_id=PROJECT_ID,
+        filters=[_created("between", COUNT_START, COUNT_END), *filters],
+    )
+    return builder.build_count_query(**options)
+
+
+def test_trace_list_v2_quick_count_reads_the_part_hours_from_root_spans():
+    sql, params = _windowed_count()
+    _assert_no_legacy(sql, "TraceList.build_count_query")
+    # Whole hours from the rollup, the hours the window starts and ends in
+    # from the root spans inside it.
+    assert "FROM trace_count_rollup" in sql and "FROM spans" in sql
+    assert "toIntervalSecond(3599)" in sql and "INTERVAL 1 HOUR" not in sql
+    assert params["project_id"] == PROJECT_ID
+    assert (params["start_date"], params["end_date"]) == (COUNT_START, COUNT_END)
+
+
+def test_trace_list_v2_exact_count_never_reads_the_rollup():
+    sql, params = _windowed_count(exact=True)
+    assert "trace_count_rollup" not in sql
+    assert "uniqExact(trace_id)" in sql and "is_deleted = 0" in sql
+    assert (params["start_date"], params["end_date"]) == (COUNT_START, COUNT_END)
+
+
+def test_trace_list_v2_count_applies_a_date_exclusion():
+    hole = (COUNT_START + timedelta(hours=3), COUNT_START + timedelta(hours=5))
+    sql, params = _windowed_count(_created("not_between", *hole))
+    assert "trace_count_rollup" not in sql
+    assert "trace_count_time_exclusion_0_start" in params
+    assert "%(trace_count_time_exclusion_0_end)s" in sql
 
 
 def test_trace_list_v2_content_no_legacy():

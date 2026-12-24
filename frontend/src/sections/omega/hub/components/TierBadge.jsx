@@ -55,7 +55,7 @@ export default function TierBadge({
                 color: "text.secondary",
                 typography: "s2",
                 fontWeight: 500,
-                lineHeight: "18px",
+                lineHeight: "16px",
                 whiteSpace: "nowrap",
                 "& svg": { color: tone.color },
               }
@@ -71,7 +71,7 @@ export default function TierBadge({
                 color: tone.color,
                 typography: "s3",
                 fontWeight: 600,
-                lineHeight: "18px",
+                lineHeight: "16px",
                 whiteSpace: "nowrap",
                 bgcolor: "background.paper",
               }

@@ -182,7 +182,7 @@ export default function VersionBar({
             >
               <Iconify
                 icon="solar:box-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.subtitle", verticalAlign: "-2px", mr: 0.75 }}
               />
               <HistoryLink kind="agent" onHistory={agentV && onHistory}>
@@ -240,7 +240,7 @@ export default function VersionBar({
             >
               <Iconify
                 icon="solar:cpu-bolt-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.subtitle" }}
               />
               <Typography
@@ -289,7 +289,7 @@ export default function VersionBar({
         <Stack direction="row" alignItems="center" sx={{ minWidth: 0 }}>
           <Iconify
             icon="solar:cpu-bolt-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.subtitle", flexShrink: 0, mr: 0.75 }}
           />
           <Typography
@@ -390,7 +390,7 @@ function DesignPairing({ env, action }) {
       >
         <Iconify
           icon="solar:box-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.subtitle", verticalAlign: "-2px", mr: 0.75 }}
         />
         {agent ? (

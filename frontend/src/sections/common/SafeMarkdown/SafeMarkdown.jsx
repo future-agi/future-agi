@@ -47,7 +47,7 @@ export function MarkdownBody({ text }) {
     <Box
       data-testid="safe-markdown"
       sx={{
-        fontSize: 13,
+        fontSize: 12,
         lineHeight: 1.55,
         wordBreak: "break-word",
         "& p": { m: 0, mb: 0.75 },
@@ -55,7 +55,7 @@ export function MarkdownBody({ text }) {
         "& ul, & ol": { my: 0.5, pl: 2.5 },
         "& code": {
           fontFamily: "monospace",
-          fontSize: 12,
+          fontSize: 11,
           bgcolor: "action.hover",
           px: 0.5,
           borderRadius: 0.5,
@@ -109,7 +109,7 @@ export default function SafeMarkdown({
           sx={{
             float: "right",
             ml: 1,
-            lineHeight: "18px",
+            lineHeight: "16px",
           }}
         >
           Raw
@@ -122,7 +122,7 @@ export default function SafeMarkdown({
           sx={{
             m: 0,
             fontFamily: "inherit",
-            fontSize: 13,
+            fontSize: 12,
             whiteSpace: "pre-wrap",
             wordBreak: "break-word",
           }}

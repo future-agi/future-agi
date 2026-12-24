@@ -6,9 +6,12 @@ organization/workspace by the ViewSet mixin) plus time range parameters,
 and returns a plain Python dictionary ready for JSON serialization.
 """
 
+from bisect import bisect_left
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from itertools import accumulate
+from math import ceil
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.db.models import (
@@ -40,11 +43,15 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from agentcc.models.request_log import RequestLogTag
+from agentcc.services.attribution_enrichment import resolve_api_keys
 from agentcc.services.cost_pricing import (
+    ESTIMATED_COST_LOG_Q,
     PRICED_LOG_Q,
     UNPRICED_LOG_Q,
     priced_total_or_none,
 )
+from agentcc.services.percentile import OrderedPercentile
+from agentcc.services.provider_label import billing_mode_label_expression
 
 # ---------------------------------------------------------------------------
 # Time range utilities
@@ -68,8 +75,6 @@ GRANULARITY_DELTA = {
 
 ALLOWED_GRANULARITIES = set(TRUNC_MAP.keys())
 
-MAX_PERCENTILE_SAMPLE = 50_000
-
 # Client-cancelled requests (HTTP 499) are not server/gateway failures and must
 # not inflate error-rate KPIs or error breakdowns.
 _ANALYTICS_ERROR_Q = Q(is_error=True) & ~Q(status_code=499)
@@ -80,6 +85,9 @@ OTHER_GROUP = "Other"
 TAG_GROUPS = {tag.value for tag in RequestLogTag}
 # Caller-set tags are unbounded; grouped usage keeps the busiest series.
 MAX_USAGE_TAG_GROUPS = 10
+# Logged model names are not a fixed set either; the limit is higher because API
+# callers read them per model.
+MAX_USAGE_MODEL_GROUPS = 50
 USAGE_SUMMED_FIELDS = (
     "request_count",
     "priced_request_count",
@@ -136,16 +144,29 @@ def get_trunc_class(granularity):
 # ---------------------------------------------------------------------------
 
 
-def _compute_percentiles(values_list, percentiles=(0.50, 0.90, 0.95, 0.99)):
-    """Compute percentiles from a sorted list of numeric values."""
-    if not values_list:
-        return dict.fromkeys(percentiles, 0.0)
-    n = len(values_list)
-    result = {}
-    for p in percentiles:
-        idx = min(int(p * n), n - 1)
-        result[p] = float(values_list[idx])
-    return result
+def _percentiles_of_counts(counts, fractions):
+    """PERCENTILE_DISC of (latency, requests) pairs sorted by latency."""
+    if not counts:
+        return dict.fromkeys(fractions)
+    ends = list(accumulate(requests for _, requests in counts))
+    return {
+        fraction: float(counts[bisect_left(ends, ceil(fraction * ends[-1]))][0])
+        for fraction in fractions
+    }
+
+
+def latency_percentiles(queryset, fractions):
+    """Latency percentiles over every row of the queryset; None without rows.
+
+    The database counts the requests per latency value. PostgreSQL can run that
+    in parallel, which it cannot do for PERCENTILE_DISC.
+    """
+    counts = (
+        queryset.values_list("latency_ms")
+        .annotate(requests=Count("id"))
+        .order_by("latency_ms")
+    )
+    return _percentiles_of_counts(list(counts), fractions)
 
 
 def _compute_trend(current, previous):
@@ -176,21 +197,17 @@ def _format_priced_avg(
 
 def _fill_empty_buckets(series, period_start, period_end, granularity, zero_row_fn):
     """Fill missing time buckets with zero-valued rows."""
-    delta = GRANULARITY_DELTA.get(granularity, timedelta(hours=1))
-
     # Pre-index series by bucket for O(1) lookup instead of O(n) scan
     series_by_bucket = defaultdict(list)
     for row in series:
         series_by_bucket[row["bucket"]].append(row)
 
     filled = []
-    current = _truncate_dt(period_start, granularity)
-    while current <= period_end:
+    for current in _iter_volume_buckets(period_start, period_end, granularity, UTC):
         if current in series_by_bucket:
             filled.extend(series_by_bucket[current])
         else:
             filled.append({"bucket": current, **zero_row_fn()})
-        current += delta
 
     return filled
 
@@ -210,6 +227,33 @@ def _annotate_tag_group(queryset, group_by):
     )
 
 
+def _prepare_group_field(queryset, group_by):
+    """Return ``(annotated_queryset, group_field_name)`` for analytics grouping.
+
+    Supports metadata tags, ``billing_mode`` (rendered via
+    ``billing_mode_label_expression``), and ``error_category`` (column with
+    metadata fallback).
+    """
+    if group_by == "billing_mode":
+        return (
+            queryset.annotate(_billing_mode_group=billing_mode_label_expression()),
+            "_billing_mode_group",
+        )
+    if group_by == "error_category":
+        return (
+            queryset.annotate(
+                _error_category_group=Coalesce(
+                    NullIf("error_category", Value("")),
+                    NullIf(KeyTextTransform("error_category", "metadata"), Value("")),
+                    Value(UNKNOWN_GROUP),
+                    output_field=TextField(),
+                )
+            ),
+            "_error_category_group",
+        )
+    return _annotate_tag_group(queryset, group_by), group_by
+
+
 def _group_name(row, group_by):
     """Display name of a grouped row; a missing value reads as unknown."""
     return str(row[group_by] or UNKNOWN_GROUP)
@@ -222,17 +266,16 @@ def _folds_into_other(name):
 
 
 def _fold_small_usage_groups(rows, group_by):
-    """Keep the MAX_USAGE_TAG_GROUPS busiest groups; sum the rest per bucket."""
+    """Keep the busiest groups of the dimension; sum the rest per bucket."""
+    limit = MAX_USAGE_TAG_GROUPS if group_by in TAG_GROUPS else MAX_USAGE_MODEL_GROUPS
     totals = defaultdict(int)
     for row in rows:
         totals[row[group_by]] += row["request_count"]
-    if len(totals) <= MAX_USAGE_TAG_GROUPS:
+    if len(totals) <= limit:
         return rows
 
     ranked = sorted(totals, key=totals.get, reverse=True)
-    kept = set(
-        [name for name in ranked if not _folds_into_other(name)][:MAX_USAGE_TAG_GROUPS]
-    )
+    kept = set([name for name in ranked if not _folds_into_other(name)][:limit])
     folded, other = [], {}
     for row in rows:
         if row[group_by] in kept:
@@ -255,24 +298,6 @@ def _fold_small_usage_groups(rows, group_by):
         if acc["request_count"]:
             acc["avg_latency_ms"] /= acc["request_count"]
     return folded + list(other.values())
-
-
-def _truncate_dt(dt, granularity):
-    """Truncate a datetime to the start of its bucket."""
-    if granularity == "minute":
-        return dt.replace(second=0, microsecond=0)
-    elif granularity == "hour":
-        return dt.replace(minute=0, second=0, microsecond=0)
-    elif granularity == "day":
-        return dt.replace(hour=0, minute=0, second=0, microsecond=0)
-    elif granularity == "week":
-        # Monday-aligned
-        days_since_monday = dt.weekday()
-        start = dt - timedelta(days=days_since_monday)
-        return start.replace(hour=0, minute=0, second=0, microsecond=0)
-    elif granularity == "month":
-        return dt.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    return dt
 
 
 # ---------------------------------------------------------------------------
@@ -333,7 +358,7 @@ def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
 
     ``metric_buckets`` holds the counters of requests whose log is not stored
     (Gateway log storage off). They add to every count, sum and average here.
-    P95 latency is read from stored rows only.
+    P95 latency and ``estimated_cost_requests`` are read from stored rows only.
     """
     current_qs = queryset.filter(
         started_at__gte=period_start, started_at__lte=period_end
@@ -344,6 +369,7 @@ def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
         total_requests=Count("id"),
         priced_requests=Count("id", filter=PRICED_LOG_Q),
         unpriced_requests=Count("id", filter=UNPRICED_LOG_Q),
+        estimated_cost_requests=Count("id", filter=ESTIMATED_COST_LOG_Q),
         total_tokens=Coalesce(
             Sum("total_tokens"), Value(0), output_field=IntegerField()
         ),
@@ -369,14 +395,10 @@ def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
         else 0.0
     )
 
-    # P95 latency (Python-side)
-    latency_values = list(
-        current_qs.order_by("latency_ms").values_list("latency_ms", flat=True)[
-            :MAX_PERCENTILE_SAMPLE
-        ]
-    )
-    percentiles = _compute_percentiles(latency_values, (0.95,))
-    p95_latency = percentiles[0.95]
+    # P95 latency (read from stored rows only).
+    p95_latency = latency_percentiles(current_qs, (0.95,))[0.95]
+    if p95_latency is None and total_requests == 0:
+        p95_latency = 0.0
 
     # Active models
     if current_unstored and current_unstored["models"]:
@@ -420,13 +442,9 @@ def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
         (prev["cache_hit_count"] / prev_total * 100) if prev_total > 0 else 0.0
     )
 
-    prev_latency_values = list(
-        prev_qs.order_by("latency_ms").values_list("latency_ms", flat=True)[
-            :MAX_PERCENTILE_SAMPLE
-        ]
-    )
-    prev_percentiles = _compute_percentiles(prev_latency_values, (0.95,))
-    prev_p95 = prev_percentiles[0.95]
+    prev_p95 = latency_percentiles(prev_qs, (0.95,))[0.95]
+    if prev_p95 is None and prev_total == 0:
+        prev_p95 = 0.0
 
     if prev_unstored and prev_unstored["models"]:
         prev_active_models = len(
@@ -466,6 +484,7 @@ def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
             "trend": cost_trend,
             "priced_requests": current["priced_requests"],
             "unpriced_requests": current["unpriced_requests"],
+            "estimated_cost_requests": current["estimated_cost_requests"],
         },
         "avg_latency_ms": {
             "value": round(current["avg_latency_ms"], 2),
@@ -480,8 +499,12 @@ def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
             "trend": _compute_trend(cache_hit_rate, prev_cache_hit_rate),
         },
         "p95_latency_ms": {
-            "value": round(p95_latency, 2),
-            "trend": _compute_trend(p95_latency, prev_p95),
+            "value": round(p95_latency, 2) if p95_latency is not None else None,
+            "trend": (
+                None
+                if p95_latency is None or prev_p95 is None
+                else _compute_trend(p95_latency, prev_p95)
+            ),
         },
         "active_models": {
             "value": active_models,
@@ -543,8 +566,10 @@ def _unstored_usage_rows(
         row["priced_request_count"] = (
             row["request_count"] - row["unpriced_request_count"]
         )
-        if group_by in TAG_GROUPS:
+        if group_by in TAG_GROUPS or group_by == "billing_mode":
             row[group_by] = UNKNOWN_GROUP
+        elif group_by in ("model", "provider"):
+            row[group_by] = str(row.get(group_by) or UNKNOWN_GROUP)
     return [row for row in rows if row["request_count"]]
 
 
@@ -553,10 +578,17 @@ def _merge_usage_rows(rows, unstored_rows, group_by):
     if not unstored_rows:
         return rows
     by_key = {
-        (row["bucket"], row.get(group_by) if group_by else None): row for row in rows
+        (
+            row["bucket"],
+            str(row.get(group_by) or UNKNOWN_GROUP) if group_by else None,
+        ): row
+        for row in rows
     }
     for extra in unstored_rows:
-        key = (extra["bucket"], extra.get(group_by) if group_by else None)
+        key = (
+            extra["bucket"],
+            str(extra.get(group_by) or UNKNOWN_GROUP) if group_by else None,
+        )
         latency_sum = extra.pop("latency_ms_sum")
         row = by_key.get(key)
         if row is None:
@@ -586,6 +618,7 @@ def get_usage_timeseries(
     ``metric_buckets`` holds the counters of requests whose log is not stored
     (Gateway log storage off); they add to the same buckets.
     """
+    _check_chart_window(period_start, period_end, granularity)
     TruncClass = get_trunc_class(granularity)
 
     filtered_qs = queryset.filter(
@@ -616,20 +649,27 @@ def get_usage_timeseries(
         ),
     }
 
-    allowed_groups = {"model", "provider", *TAG_GROUPS}
+    allowed_groups = {"model", "provider", "billing_mode", *TAG_GROUPS}
     if group_by and group_by in allowed_groups:
-        values_fields = ["bucket", group_by]
+        grouped_qs, group_field = _prepare_group_field(filtered_qs, group_by)
+        values_fields = ["bucket", group_field]
     else:
         group_by = None
+        group_field = None
+        grouped_qs = filtered_qs
         values_fields = ["bucket"]
 
-    annotated = _annotate_tag_group(filtered_qs, group_by).annotate(
-        bucket=TruncClass("started_at")
-    )
+    annotated = grouped_qs.annotate(bucket=TruncClass("started_at"))
 
     rows = list(
         annotated.values(*values_fields).annotate(**base_annotate).order_by("bucket")
     )
+    if group_by and group_field != group_by:
+        for row in rows:
+            row[group_by] = row.pop(group_field, UNKNOWN_GROUP)
+    if group_by:
+        for row in rows:
+            row[group_by] = str(row.get(group_by) or UNKNOWN_GROUP)
     rows = _merge_usage_rows(
         rows,
         _unstored_usage_rows(
@@ -637,7 +677,7 @@ def get_usage_timeseries(
         ),
         group_by,
     )
-    if group_by in TAG_GROUPS:
+    if group_by is not None:
         rows = _fold_small_usage_groups(rows, group_by)
 
     # Format decimal values
@@ -671,7 +711,7 @@ def get_usage_timeseries(
     else:
         groups = defaultdict(list)
         for row in rows:
-            key = row.pop(group_by, UNKNOWN_GROUP)
+            key = str(row.pop(group_by, None) or UNKNOWN_GROUP)
             groups[key].append(row)
 
         # Fill each group
@@ -692,11 +732,19 @@ def get_usage_timeseries(
 # ---------------------------------------------------------------------------
 
 
-def get_cost_breakdown(queryset, period_start, period_end, group_by="model", top_n=10):
+def get_cost_breakdown(
+    queryset,
+    period_start,
+    period_end,
+    group_by="model",
+    top_n=10,
+    organization_id=None,
+):
     """Return cost breakdown by a categorical dimension."""
     allowed_groups = {
         "model",
         "provider",
+        "billing_mode",
         "api_key_id",
         "user_id",
         "routing_strategy",
@@ -718,6 +766,7 @@ def get_cost_breakdown(queryset, period_start, period_end, group_by="model", top
         ),
         priced_request_count=Count("id", filter=PRICED_LOG_Q),
         unpriced_request_count=Count("id", filter=UNPRICED_LOG_Q),
+        estimated_cost_requests=Count("id", filter=ESTIMATED_COST_LOG_Q),
     )
     grand_total = grand_total_agg["grand_total"]
     grand_priced = grand_total_agg["priced_request_count"]
@@ -725,9 +774,9 @@ def get_cost_breakdown(queryset, period_start, period_end, group_by="model", top
     grand_total_value = priced_total_or_none(grand_total, grand_priced, grand_unpriced)
 
     # Group and aggregate
+    grouped_qs, group_field = _prepare_group_field(filtered_qs, group_by)
     all_rows = list(
-        _annotate_tag_group(filtered_qs, group_by)
-        .values(group_by)
+        grouped_qs.values(group_field)
         .annotate(
             total_cost=Coalesce(
                 Sum("cost", filter=PRICED_LOG_Q),
@@ -738,6 +787,7 @@ def get_cost_breakdown(queryset, period_start, period_end, group_by="model", top
             request_count=Count("id"),
             priced_request_count=Count("id", filter=PRICED_LOG_Q),
             unpriced_request_count=Count("id", filter=UNPRICED_LOG_Q),
+            estimated_cost_requests=Count("id", filter=ESTIMATED_COST_LOG_Q),
             total_tokens=Coalesce(
                 Sum("total_tokens"), Value(0), output_field=IntegerField()
             ),
@@ -748,9 +798,23 @@ def get_cost_breakdown(queryset, period_start, period_end, group_by="model", top
     top_rows, remaining_rows = [], []
     for row in all_rows:
         keeps_own_row = len(top_rows) < top_n and not _folds_into_other(
-            _group_name(row, group_by)
+            _group_name(row, group_field)
         )
         (top_rows if keeps_own_row else remaining_rows).append(row)
+
+    resolved_api_keys = {}
+    if group_by == "api_key_id" and top_rows:
+        org_id = organization_id
+        if org_id is None:
+            org_ids = list(
+                filtered_qs.values_list("organization_id", flat=True).distinct()[:2]
+            )
+            if len(org_ids) == 1:
+                org_id = org_ids[0]
+        if org_id is not None:
+            resolved_api_keys = resolve_api_keys(
+                org_id, [r.get(group_field) for r in top_rows if r.get(group_field)]
+            )
 
     breakdown = []
     for row in top_rows:
@@ -768,15 +832,23 @@ def get_cost_breakdown(queryset, period_start, period_end, group_by="model", top
             cost, priced_count, unpriced_count, empty_value="0.000000"
         )
 
+        raw_name = _group_name(row, group_field)
+        display_name = raw_name
+        if group_by == "api_key_id":
+            raw_key_id = row.get(group_field) or ""
+            if raw_key_id and raw_key_id in resolved_api_keys:
+                display_name = resolved_api_keys[raw_key_id]["key_name"]
+
         breakdown.append(
             {
-                "name": _group_name(row, group_by),
+                "name": display_name,
                 "total_cost": str(row_cost) if row_cost is not None else None,
                 "percentage": round(pct, 2),
                 "request_count": count,
                 "priced_request_count": priced_count,
                 "unpriced_request_count": unpriced_count,
                 "unpriced_requests": unpriced_count,
+                "estimated_cost_requests": row["estimated_cost_requests"],
                 "total_tokens": row["total_tokens"],
                 "avg_cost_per_request": avg_cost,
             }
@@ -808,6 +880,9 @@ def get_cost_breakdown(queryset, period_start, period_end, group_by="model", top
                 "priced_request_count": other_priced,
                 "unpriced_request_count": other_unpriced,
                 "unpriced_requests": other_unpriced,
+                "estimated_cost_requests": sum(
+                    r["estimated_cost_requests"] for r in remaining_rows
+                ),
                 "total_tokens": sum(r["total_tokens"] for r in remaining_rows),
                 "avg_cost_per_request": other_avg,
             }
@@ -822,6 +897,7 @@ def get_cost_breakdown(queryset, period_start, period_end, group_by="model", top
         "priced_request_count": grand_priced,
         "unpriced_request_count": grand_unpriced,
         "unpriced_requests": grand_unpriced,
+        "estimated_cost_requests": grand_total_agg["estimated_cost_requests"],
         "breakdown": breakdown,
     }
 
@@ -833,6 +909,7 @@ def get_cost_breakdown(queryset, period_start, period_end, group_by="model", top
 
 def get_latency_stats(queryset, period_start, period_end, granularity, group_by=None):
     """Return latency stats with percentiles and timeseries."""
+    _check_chart_window(period_start, period_end, granularity)
     TruncClass = get_trunc_class(granularity)
 
     filtered_qs = queryset.filter(
@@ -847,22 +924,17 @@ def get_latency_stats(queryset, period_start, period_end, granularity, group_by=
         total_requests=Count("id"),
     )
 
-    # Overall percentiles (Python-side)
-    latency_values = list(
-        filtered_qs.order_by("latency_ms").values_list("latency_ms", flat=True)[
-            :MAX_PERCENTILE_SAMPLE
-        ]
-    )
-    pcts = _compute_percentiles(latency_values, (0.50, 0.90, 0.95, 0.99))
+    # Overall percentiles
+    pcts = latency_percentiles(filtered_qs, (0.50, 0.90, 0.95, 0.99))
 
     summary = {
         "avg_ms": round(summary_agg["avg_ms"], 2),
         "min_ms": summary_agg["min_ms"],
         "max_ms": summary_agg["max_ms"],
-        "p50_ms": round(pcts[0.50], 2),
-        "p90_ms": round(pcts[0.90], 2),
-        "p95_ms": round(pcts[0.95], 2),
-        "p99_ms": round(pcts[0.99], 2),
+        "p50_ms": pcts[0.50] or 0.0,
+        "p90_ms": pcts[0.90] or 0.0,
+        "p95_ms": pcts[0.95] or 0.0,
+        "p99_ms": pcts[0.99] or 0.0,
         "total_requests": summary_agg["total_requests"],
     }
 
@@ -875,28 +947,15 @@ def get_latency_stats(queryset, period_start, period_end, granularity, group_by=
             min_ms=Coalesce(Min("latency_ms"), Value(0), output_field=IntegerField()),
             max_ms=Coalesce(Max("latency_ms"), Value(0), output_field=IntegerField()),
             request_count=Count("id"),
+            # In the database: hours times latencies are too many pairs to load.
+            p50_ms=OrderedPercentile("PERCENTILE_DISC", 0.50, "latency_ms"),
+            p95_ms=OrderedPercentile("PERCENTILE_DISC", 0.95, "latency_ms"),
+            p99_ms=OrderedPercentile("PERCENTILE_DISC", 0.99, "latency_ms"),
         )
         .order_by("bucket")
     )
 
-    # Per-bucket percentiles (Python-side)
-    raw_bucket_data = list(
-        filtered_qs.annotate(bucket=TruncClass("started_at"))
-        .values("bucket", "latency_ms")
-        .order_by("bucket", "latency_ms")[:100_000]
-    )
-
-    bucket_latencies = defaultdict(list)
-    for row in raw_bucket_data:
-        bucket_latencies[row["bucket"]].append(row["latency_ms"])
-
     for ts_row in ts_rows:
-        b = ts_row["bucket"]
-        vals = bucket_latencies.get(b, [])
-        bpcts = _compute_percentiles(vals, (0.50, 0.95, 0.99))
-        ts_row["p50_ms"] = round(bpcts[0.50], 2)
-        ts_row["p95_ms"] = round(bpcts[0.95], 2)
-        ts_row["p99_ms"] = round(bpcts[0.99], 2)
         ts_row["avg_ms"] = round(ts_row["avg_ms"], 2)
 
     def _zero_latency():
@@ -935,9 +994,18 @@ def get_error_breakdown(
     top_n=10,
 ):
     """Return error analysis with breakdown and timeseries."""
+    _check_chart_window(period_start, period_end, granularity)
     TruncClass = get_trunc_class(granularity)
 
-    allowed_groups = {"status_code", "model", "provider", "error_message", *TAG_GROUPS}
+    allowed_groups = {
+        "status_code",
+        "error_category",
+        "model",
+        "provider",
+        "billing_mode",
+        "error_message",
+        *TAG_GROUPS,
+    }
     if group_by not in allowed_groups:
         group_by = "status_code"
 
@@ -957,13 +1025,15 @@ def get_error_breakdown(
     )
 
     # Breakdown
-    error_qs = _annotate_tag_group(filtered_qs.filter(_ANALYTICS_ERROR_Q), group_by)
-
     if group_by == "error_message":
+        error_qs = filtered_qs.filter(_ANALYTICS_ERROR_Q).annotate(
+            error_truncated=Substr("error_message", 1, 100)
+        )
         group_field = "error_truncated"
-        error_qs = error_qs.annotate(error_truncated=Substr("error_message", 1, 100))
     else:
-        group_field = group_by
+        error_qs, group_field = _prepare_group_field(
+            filtered_qs.filter(_ANALYTICS_ERROR_Q), group_by
+        )
 
     breakdown_rows = list(
         error_qs.values(group_field)
@@ -1067,6 +1137,7 @@ def get_model_comparison(queryset, period_start, period_end, models_list=None):
             request_count=Count("id"),
             priced_request_count=Count("id", filter=PRICED_LOG_Q),
             unpriced_request_count=Count("id", filter=UNPRICED_LOG_Q),
+            estimated_cost_requests=Count("id", filter=ESTIMATED_COST_LOG_Q),
             total_tokens=Coalesce(
                 Sum("total_tokens"), Value(0), output_field=IntegerField()
             ),
@@ -1087,6 +1158,10 @@ def get_model_comparison(queryset, period_start, period_end, models_list=None):
             error_count=Count("id", filter=_ANALYTICS_ERROR_Q),
             cache_hit_count=Count("id", filter=Q(cache_hit=True)),
             guardrail_trigger_count=Count("id", filter=Q(guardrail_triggered=True)),
+            # In the database: models times latencies are too many pairs to load.
+            p50_latency_ms=OrderedPercentile("PERCENTILE_DISC", 0.50, "latency_ms"),
+            p95_latency_ms=OrderedPercentile("PERCENTILE_DISC", 0.95, "latency_ms"),
+            p99_latency_ms=OrderedPercentile("PERCENTILE_DISC", 0.99, "latency_ms"),
         )
         .order_by("-request_count")
     )
@@ -1103,26 +1178,12 @@ def get_model_comparison(queryset, period_start, period_end, models_list=None):
         if pc["model"] not in dominant_provider:
             dominant_provider[pc["model"]] = pc["provider"]
 
-    # Pre-fetch all latency values grouped by model in a single query
-    all_latencies = list(
-        filtered_qs.values("model", "latency_ms").order_by("model", "latency_ms")[
-            :MAX_PERCENTILE_SAMPLE
-        ]
-    )
-    model_latencies = defaultdict(list)
-    for row in all_latencies:
-        model_latencies[row["model"]].append(row["latency_ms"])
-
     models = []
     for row in model_rows:
         model_name = row["model"]
         request_count = row["request_count"]
 
         provider = dominant_provider.get(model_name, "unknown")
-
-        # Per-model percentiles from pre-fetched data
-        latency_values = model_latencies.get(model_name, [])
-        pcts = _compute_percentiles(latency_values, (0.50, 0.95, 0.99))
 
         # Derived fields
         priced_count = row["priced_request_count"]
@@ -1162,15 +1223,16 @@ def get_model_comparison(queryset, period_start, period_end, models_list=None):
                 "priced_request_count": priced_count,
                 "unpriced_request_count": unpriced_count,
                 "unpriced_requests": unpriced_count,
+                "estimated_cost_requests": row["estimated_cost_requests"],
                 "total_tokens": row["total_tokens"],
                 "avg_input_tokens": round(row["avg_input_tokens"], 1),
                 "avg_output_tokens": round(row["avg_output_tokens"], 1),
                 "total_cost": str(model_cost) if model_cost is not None else None,
                 "avg_cost_per_request": avg_cost,
                 "avg_latency_ms": round(row["avg_latency_ms"], 2),
-                "p50_latency_ms": round(pcts[0.50], 2),
-                "p95_latency_ms": round(pcts[0.95], 2),
-                "p99_latency_ms": round(pcts[0.99], 2),
+                "p50_latency_ms": row["p50_latency_ms"],
+                "p95_latency_ms": row["p95_latency_ms"],
+                "p99_latency_ms": row["p99_latency_ms"],
                 "error_count": row["error_count"],
                 "error_rate": round(error_rate, 2),
                 "cache_hit_rate": round(cache_hit_rate, 2),
@@ -1233,7 +1295,7 @@ def get_guardrail_overview(queryset, start, end):
                 latency_count += 1
 
     top_rule = max(rule_counts, key=rule_counts.get) if rule_counts else None
-    avg_latency = round(total_latency / latency_count, 2) if latency_count > 0 else 0.0
+    avg_latency = round(total_latency / latency_count, 2) if latency_count > 0 else None
 
     return {
         "total_requests": total,
@@ -1302,7 +1364,7 @@ def get_guardrail_rules(queryset, start, end):
         avg_lat = (
             round(data["total_latency_ms"] / data["latency_samples"], 2)
             if data["latency_samples"] > 0
-            else 0.0
+            else None
         )
         result_list.append(
             {
@@ -1326,6 +1388,7 @@ def get_guardrail_trends(queryset, start, end, granularity="hour"):
     """Time-bucketed guardrail trigger counts."""
     if granularity not in ALLOWED_GRANULARITIES:
         granularity = "hour"
+    _check_chart_window(start, end, granularity)
     trunc_cls = get_trunc_class(granularity)
 
     qs = queryset.filter(
@@ -1344,19 +1407,16 @@ def get_guardrail_trends(queryset, start, end, granularity="hour"):
     )
 
     # Fill empty buckets
-    delta = GRANULARITY_DELTA.get(granularity, timedelta(hours=1))
     bucket_map = {row["bucket"]: row["trigger_count"] for row in buckets}
 
     series = []
-    current = _truncate_dt(start, granularity)
-    while current <= end:
+    for current in _iter_volume_buckets(start, end, granularity, UTC):
         series.append(
             {
                 "timestamp": current.isoformat(),
                 "trigger_count": bucket_map.get(current, 0),
             }
         )
-        current += delta
 
     return {
         "granularity": granularity,
@@ -1456,6 +1516,17 @@ def _volume_bucket_count(period_start, period_end, granularity, zone):
     return int((period_end - period_start) / delta) + 1
 
 
+def _check_chart_window(period_start, period_end, granularity, zone=UTC):
+    """Refuse a window whose filled series would pass MAX_CHART_BUCKETS."""
+    buckets = _volume_bucket_count(period_start, period_end, granularity, zone)
+    if buckets > MAX_CHART_BUCKETS:
+        raise ChartWindowTooLarge(
+            f"This window has {buckets:,} {granularity} buckets; a chart takes "
+            f"at most {MAX_CHART_BUCKETS:,}. Choose a shorter window or a "
+            "larger bucket size."
+        )
+
+
 def _iter_volume_buckets(period_start, period_end, granularity, zone):
     if granularity in CALENDAR_GRANULARITIES:
         current_date = _calendar_bucket_date(period_start, granularity, zone)
@@ -1477,13 +1548,7 @@ def get_request_volume(queryset, period_start, period_end, granularity, zone=UTC
     """Requests, errors and refusals per time bucket over ``queryset``."""
     if granularity not in ALLOWED_GRANULARITIES:
         raise InvalidGranularity(f"Unsupported granularity: {granularity}")
-    buckets = _volume_bucket_count(period_start, period_end, granularity, zone)
-    if buckets > MAX_CHART_BUCKETS:
-        raise ChartWindowTooLarge(
-            f"This window has {buckets:,} {granularity} buckets; a chart takes "
-            f"at most {MAX_CHART_BUCKETS:,}. Choose a shorter window or a "
-            "larger bucket size."
-        )
+    _check_chart_window(period_start, period_end, granularity, zone)
 
     trunc_cls = TRUNC_MAP[granularity]
     trunc_expr = (
@@ -1491,19 +1556,21 @@ def get_request_volume(queryset, period_start, period_end, granularity, zone=UTC
         if granularity in CALENDAR_GRANULARITIES
         else trunc_cls("started_at", tzinfo=UTC)
     )
-    has_error_category = any(
-        f.name == "error_category" for f in queryset.model._meta.get_fields()
-    )
-    if has_error_category:
-        refused = Q(error_category__in=REFUSED_CATEGORIES)
-        not_refused = ~refused | Q(error_category__isnull=True)
-    else:
-        refused = Q(metadata__error_category__in=REFUSED_CATEGORIES)
-        not_refused = ~refused | Q(metadata__error_category__isnull=True)
+    # Rows stored before the error_category column existed carry the category
+    # in metadata only; a row with neither is not a refusal.
+    refused = Q(refusal_category__in=REFUSED_CATEGORIES)
+    not_refused = Q(refusal_category__isnull=True) | ~refused
 
     rows = list(
         queryset.filter(started_at__gte=period_start, started_at__lte=period_end)
-        .annotate(bucket=trunc_expr)
+        .annotate(
+            bucket=trunc_expr,
+            refusal_category=Coalesce(
+                "error_category",
+                KeyTextTransform("error_category", "metadata"),
+                output_field=TextField(),
+            ),
+        )
         .values("bucket")
         .annotate(
             request_count=Count("id"),

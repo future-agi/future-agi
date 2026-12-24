@@ -87,10 +87,12 @@ def transport(failure=False):
     http = Mock()
     http.status_code = 200
     http.json.return_value = {"ok": True, "revoked": True}
+    http.__enter__ = Mock(return_value=http)
+    http.__exit__ = Mock(return_value=False)
     client = Mock()
     client.__enter__ = Mock(return_value=client)
     client.__exit__ = Mock(return_value=False)
-    client.post.return_value = http
+    client.stream.return_value = http
     with (
         patch("tfc.utils.ssrf_guard.guarded_httpx_client", return_value=client),
         patch(
@@ -100,9 +102,9 @@ def transport(failure=False):
         if failure:
             # Deliberately toxic exception text must never reach a log/response.
             problem = RuntimeError(failure)
-            client.post.side_effect = problem
+            client.stream.side_effect = problem
             slack.side_effect = problem
-        yield client.post, slack
+        yield client.stream, slack
 
 
 def expected_call(platform, values, posts):
@@ -110,7 +112,11 @@ def expected_call(platform, values, posts):
     if platform == "mcp_oauth":
         check(mcp.call_count == 1 and not slack.called, "MCP revocation count")
         args, kwargs = mcp.call_args
-        check(args == (ENDPOINT,), "wrong RFC 7009 endpoint")
+        check(args == ("POST", ENDPOINT), "wrong RFC 7009 method or endpoint")
+        check(
+            kwargs["headers"] == {"Accept-Encoding": "identity"},
+            "missing identity Accept-Encoding header",
+        )
         check(kwargs["data"]["token"] == values["oauth_refresh_token"], "wrong token")
         check(kwargs["data"]["token_type_hint"] == "refresh_token", "wrong hint")
         check(
@@ -271,3 +277,72 @@ def test_repeat_delete_does_not_revoke_twice(
             obj.delete()
         expected_call(platform, values, posts)
         cleared(obj)
+
+
+@pytest.mark.parametrize(
+    ("status_code", "expected_outcome", "auth_methods"),
+    [
+        (200, "REVOCATION_SUCCEEDED", None),
+        (500, "REVOCATION_FAILED", ["client_secret_basic"]),
+    ],
+)
+def test_mcp_revocation_streams_without_buffering_body(
+    user, workspace, status_code, expected_outcome, auth_methods
+):
+    from ee.falcon_ai.disconnect import capture_mcp_revocation
+
+    refresh_token = secrets.token_urlsafe(32)
+    client_secret = secrets.token_urlsafe(32)
+    metadata = {"revocation_endpoint": ENDPOINT}
+    if auth_methods is not None:
+        metadata["revocation_endpoint_auth_methods_supported"] = auth_methods
+
+    connector = MCPConnector.no_workspace_objects.create(
+        organization=user.organization,
+        workspace=workspace,
+        name="disconnect-stream-" + secrets.token_hex(8),
+        server_url="https://mcp.example.invalid/mcp",
+        auth_type="oauth",
+        oauth_client_id="stream-client",
+        oauth_client_secret=encrypt_token(client_secret),
+        oauth_refresh_token=encrypt_token(refresh_token),
+        oauth_server_metadata=metadata,
+    )
+
+    provider, revoke = capture_mcp_revocation(connector)
+    check(provider == "mcp", "wrong provider name")
+
+    response = Mock()
+    response.status_code = status_code
+    response.__enter__ = Mock(return_value=response)
+    response.__exit__ = Mock(return_value=False)
+    client = Mock()
+    client.__enter__ = Mock(return_value=client)
+    client.__exit__ = Mock(return_value=False)
+    client.stream.return_value = response
+
+    with patch("tfc.utils.ssrf_guard.guarded_httpx_client", return_value=client):
+        outcome = revoke()
+
+    check(outcome == expected_outcome, "wrong streamed revocation outcome")
+    check(not client.post.called, "revocation must stream instead of calling post")
+    check(client.stream.call_count == 1, "expected one streamed revocation call")
+    args, kwargs = client.stream.call_args
+    check(args == ("POST", ENDPOINT), "wrong method or endpoint")
+    check(
+        kwargs["headers"] == {"Accept-Encoding": "identity"},
+        "revocation must disable compression",
+    )
+    if auth_methods == ["client_secret_basic"]:
+        check(kwargs["auth"] == ("stream-client", client_secret), "wrong basic auth")
+        check("client_secret" not in kwargs["data"], "secret duplicated in form data")
+    else:
+        check("auth" not in kwargs, "unexpected basic auth")
+        check(
+            kwargs["data"]["client_secret"] == client_secret,
+            "missing form client secret",
+        )
+    check(not response.read.called, "revocation buffered response body")
+    check(not response.iter_bytes.called, "revocation iterated response bytes")
+    check(not response.iter_raw.called, "revocation iterated raw response bytes")
+    check(not response.json.called, "revocation parsed response body")

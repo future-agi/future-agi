@@ -231,6 +231,14 @@ describe("Logs request volume strip", () => {
     expect(usage.calls.at(-1).options.meta).toEqual({ errorHandled: true });
   });
 
+  it("asks for a shorter time range when the query took too long", () => {
+    const message = "This took too long. Choose a shorter time range.";
+    const error = { code: "query_timeout", message };
+    usage.result = { isLoading: false, isError: true, error, data: undefined };
+    render(<RequestVolumeStrip filters={{}} />);
+    expect(screen.getByText(message)).toBeInTheDocument();
+  });
+
   it("says so when the window has no requests", () => {
     usage.result = {
       isLoading: false,

@@ -7,13 +7,16 @@ import {
   CONFIDENCE,
   CONFIDENCE_WORD,
   OPEN_STATUSES,
+  formatWhen,
   metricLabel,
   questionOf,
   shouldRetry,
   shownConfidence,
   snapshotNotes,
   timeOf,
+  verdictSentence,
 } from "./whyApi";
+import { rescoredResult } from "./whyRescore";
 
 // A project's saved change explanations: the list read, the start of a new
 // one, and the pure readers that sort the list into the page's groups. A
@@ -173,14 +176,18 @@ export function subjectHint(row) {
 
 export const GROUP = Object.freeze({
   MOVED: "moved",
+  NO_EFFECT: "no_effect",
   UNEXPLAINED: "unexplained",
   NOISE: "noise",
   UNFINISHED: "unfinished",
   HISTORY: "history",
 });
 
+// The changes in "No effect found" were checked against a number that
+// moved and ruled out; those in "Not explained" no explanation names yet.
 export const GROUP_ORDER = [
   GROUP.MOVED,
+  GROUP.NO_EFFECT,
   GROUP.UNEXPLAINED,
   GROUP.NOISE,
   GROUP.UNFINISHED,
@@ -189,11 +196,30 @@ export const GROUP_ORDER = [
 
 export const GROUP_TITLE = {
   [GROUP.MOVED]: "Moved your numbers",
+  [GROUP.NO_EFFECT]: "No effect found",
   [GROUP.UNEXPLAINED]: "Not explained",
-  [GROUP.NOISE]: "Normal ups and downs",
+  [GROUP.NOISE]: "Not a real change",
   [GROUP.UNFINISHED]: "In progress or failed",
   [GROUP.HISTORY]: "Saved history",
 };
+
+/** A group title's tooltip, where the design gives one. */
+export const GROUP_TIP = {
+  [GROUP.NOISE]: "Moves inside the normal range",
+};
+
+/** The empty list's title when the week had no change. */
+export const NO_CHANGES = "No changes found this week";
+
+/** Where changes come from, under "No changes found", as the design says. */
+export const CHANGES_COME_FROM =
+  "Changes come from Prompts, span attributes and markers you send from CI.";
+
+/** "No changes found in Support bot this week", or without a name. */
+export function noChangesTitle(projectName) {
+  const name = typeof projectName === "string" ? projectName.trim() : "";
+  return name ? `No changes found in ${name} this week` : NO_CHANGES;
+}
 
 // The headline the server gives a noise verdict; the noise group's title
 // says it already, no other group's does.
@@ -216,49 +242,247 @@ function movedAt(row, snapshot) {
   return timeOf(snapshot?.request?.window?.end ?? row?.window?.end);
 }
 
+const isFiniteNumber = (value) =>
+  typeof value === "number" && Number.isFinite(value);
+
+// The strip's states that name a change as what moved the number.
+const NAMING_STATES = new Set(["cause", "partly"]);
+
+/**
+ * Whether a snapshot read a number moving: a change with a size and the
+ * level before it, not normal ups and downs, or a change it named as the
+ * cause or a part of one. A run that found no readings, too few to
+ * compare, or no span inside its filters read none.
+ */
+export function readMove(snapshot) {
+  const result = snapshot?.result;
+  const change = result?.change;
+  if (change && !change.is_noise) {
+    if (
+      isFiniteNumber(change.onset?.delta) &&
+      isFiniteNumber(change.segments?.[0]?.mean)
+    ) {
+      return true;
+    }
+  }
+  // A run that named a cause, or a part of one, found a number that moved.
+  if (isText(result?.cause_event_id)) return true;
+  return (Array.isArray(result?.sources) ? result.sources : []).some((row) =>
+    NAMING_STATES.has(row?.state),
+  );
+}
+
 /**
  * The list's rows by group, each in the list's order (newest first):
  * - "Saved history": completed, with its number moving before `since` (the
  *   week's start), by the onset of its snapshot in `snapshots` (by id)
  *   when read, else the end of its window;
- * - "Normal ups and downs": completed this week, with no real change;
+ * - "Not a real change": completed this week, with no real change;
  * - "Moved your numbers": every other completed one, also one whose cause
- *   was not found (the number still moved);
- * - "In progress or failed": still working, or failed;
+ *   was not found (the number still moved), once its snapshot is read only
+ *   when it read a number moving (readMove);
+ * - "In progress or failed": still working, failed, or completed with no
+ *   number read to explain ("No topic readings"), which has no number to
+ *   show among the moves;
  * - "Not explained" holds the week's changes no explanation names. The
  *   list holds explanations, not changes, so nothing is put there: the
  *   page fills it from the change events.
- * Rows without an id are left out.
+ * Rows without an id are left out. "Moved your numbers" holds one card a
+ * move (numberKey): runs of the same measure and scope whose onsets are a
+ * day apart or less, or that name the same cause, show once, the one saved
+ * to the project's changes if any, else one that named a cause, else the
+ * newest.
+ * The line's "M moved your numbers" is the size of that group, as the
+ * server's changes summary counts it for the pill.
  */
 export function groupExplanations(rows, since = null, snapshots = null) {
   const from = timeOf(since);
   const groups = Object.fromEntries(GROUP_ORDER.map((group) => [group, []]));
+  const moved = [];
   (Array.isArray(rows) ? rows : []).filter(hasId).forEach((row) => {
     if (row.status !== "completed") {
       groups[GROUP.UNFINISHED].push(row);
       return;
     }
-    const at = movedAt(row, snapshots?.get?.(String(row.id)));
+    const snapshot = snapshots?.get?.(String(row.id));
+    const at = movedAt(row, snapshot);
     if (from !== null && at !== null && at < from) {
       groups[GROUP.HISTORY].push(row);
     } else if (row.family === "noise") {
       groups[GROUP.NOISE].push(row);
+    } else if (snapshot && !readMove(snapshot)) {
+      groups[GROUP.UNFINISHED].push(row);
     } else {
-      groups[GROUP.MOVED].push(row);
+      const cause = causeName(snapshot);
+      moved.push({
+        row,
+        key: numberKey(row, snapshot),
+        day: moveDay(at),
+        cause,
+        rank: (row.saved_at ? 2 : 0) + (cause || row.family ? 1 : 0),
+      });
     }
   });
+  groups[GROUP.NOISE] = oneNoiseCard(groups[GROUP.NOISE], snapshots);
+  // One card a move: runs of one number whose onsets are a day apart or
+  // less, or that name the same change as the cause, read the same move.
+  // The card shows the saved run, else one that named a cause (a newer
+  // "Not sure yet" does not hide it), else the first (newest) one.
+  const cards = new Map();
+  moved.forEach(({ row, key, day, cause, rank }, index) => {
+    const held = cards.get(key) ?? [];
+    const near = (one) =>
+      (cause !== null && one.causes.has(cause)) ||
+      (day !== null &&
+        [...one.days].some((other) => Math.abs(day - other) <= SAME_MOVE));
+    // A run can join two cards (one by its day, one by its cause): they
+    // are one move.
+    const joined = held.filter(near);
+    const card = {
+      row,
+      rank,
+      index,
+      days: new Set(day === null ? [] : [day]),
+      causes: new Set(cause === null ? [] : [cause]),
+    };
+    joined.forEach((one) => {
+      one.days.forEach((other) => card.days.add(other));
+      one.causes.forEach((other) => card.causes.add(other));
+      const better =
+        one.rank > card.rank ||
+        (one.rank === card.rank && one.index < card.index);
+      if (better) {
+        Object.assign(card, { row: one.row, rank: one.rank, index: one.index });
+      }
+    });
+    cards.set(key, [...held.filter((one) => !joined.includes(one)), card]);
+  });
+  const shown = new Set(
+    [...cards.values()].flatMap((held) => held.map((card) => card.row)),
+  );
+  groups[GROUP.MOVED] = moved
+    .map(({ row }) => row)
+    .filter((row) => shown.has(row));
   return groups;
 }
 
-/** The family as the hero's eyebrow says it; noise is its own group. */
+// The change a run named as its cause, by its kind and name ("prompt ·
+// Prompt v2.4"): a change's id carries the hour it was read at, so two
+// runs that split the days apart name the same change by different ids.
+// Null with no cause.
+function causeName(snapshot) {
+  const result = snapshot?.result;
+  const id = result?.cause_event_id;
+  if (!isText(id)) return null;
+  const events = Array.isArray(result?.events) ? result.events : [];
+  const event = events.find((one) => one?.id === id);
+  return isText(event?.label) ? `${event.kind} · ${event.label.trim()}` : id;
+}
+
+// "Not a real change": runs of one number over days that end within a day
+// of each other found the same normal range, and show once, as a move's
+// card does: the one saved to the project's changes, else the newest (the
+// list's first). The list keeps its order.
+function oneNoiseCard(rows, snapshots) {
+  const cards = new Map();
+  const shown = new Set();
+  rows.forEach((row) => {
+    const snapshot = snapshots?.get?.(String(row.id));
+    const end = timeOf(snapshot?.request?.window?.end ?? row?.window?.end);
+    const key = numberOf(row, snapshot);
+    const day = moveDay(end);
+    if (day === null) {
+      shown.add(row);
+      return;
+    }
+    const held = cards.get(key) ?? [];
+    const card = held.find((one) =>
+      one.days.some((d) => Math.abs(d - day) <= SAME_MOVE),
+    );
+    if (!card) {
+      cards.set(key, [...held, { row, days: [day] }]);
+      shown.add(row);
+      return;
+    }
+    if (row.saved_at && !card.row.saved_at) {
+      shown.delete(card.row);
+      card.row = row;
+      shown.add(row);
+    }
+  });
+  return rows.filter((row) => shown.has(row));
+}
+
+// A run's measure, as the same number's runs share it: its kind, id,
+// topic and lens (and a saved report's run).
+const METRIC_KEYS = ["type", "id", "topic_id", "lens", "run_id"];
+const DAY_MS = 24 * 60 * 60 * 1000;
+// Runs of one number whose onsets are this many days apart, or fewer, read
+// the same move (one found the drop at Dec 13, another at Dec 14), as the
+// server's changes summary counts them.
+const SAME_MOVE = 1;
+
+/**
+ * The day, as a whole number of days since 1970, of the UTC midnight
+ * nearest a move's time: a run around a release shipped at 23:59 and one
+ * that found the break at the next midnight read the same day. Null with
+ * no time.
+ */
+function moveDay(at) {
+  return at === null ? null : Math.round(at / DAY_MS);
+}
+
+/**
+ * Which number a completed run explained, so runs of the same one share a
+ * card when their moves are close (groupExplanations): its measure and
+ * its scope and filters (from its snapshot's request, once read). A run
+ * with no time known is its own number.
+ */
+export function numberKey(row, snapshot = null) {
+  const at = movedAt(row, snapshot);
+  if (at === null) return JSON.stringify(["run", String(row?.id ?? "")]);
+  return numberOf(row, snapshot);
+}
+
+// The number itself: its measure, scope and filters.
+function numberOf(row, snapshot) {
+  const metric = snapshot?.request?.metric ?? row?.metric ?? {};
+  const request = snapshot?.request ?? {};
+  return JSON.stringify([
+    METRIC_KEYS.map((key) => metric?.[key] ?? null),
+    request.scope ?? null,
+    request.topic_filters ?? null,
+  ]);
+}
+
+/**
+ * The family as the hero's eyebrow says it; a noise card's grey eyebrow
+ * reads "Normal ups and downs", under the group "Not a real change", as the
+ * design has it.
+ */
 export const FAMILY_WORD = {
   agent: "Your agent changed",
   users: "Your users changed",
   measurement: "How it's measured changed",
+  noise: "Normal ups and downs",
 };
 
-/** A row's eyebrow: what kind of change it found, or "". */
-export const familyWord = (row) => FAMILY_WORD[row?.family] ?? "";
+// A run that named no cause and found no family: what it found is only
+// timing, or nothing yet.
+const UNSURE_KINDS = new Set(["unknown", "timing"]);
+export const UNSURE_WORD = "Not sure yet";
+
+/**
+ * A row's eyebrow: what kind of change it found, or "". With no family,
+ * a snapshot whose verdict found no cause ("unknown" or only "timing")
+ * reads "Not sure yet", as the design's card does.
+ */
+export const familyWord = (row, snapshot = null) =>
+  FAMILY_WORD[row?.family] ??
+  (UNSURE_KINDS.has(snapshot?.result?.verdict?.kind) ? UNSURE_WORD : "");
+
+// A noise card's footer: the move stayed inside its normal range.
+export const NOISE_LINE = "Inside the normal range";
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 const oneLine = (value) => value.replace(/\s+/g, " ").trim();
@@ -289,15 +513,16 @@ function firstWords(line, most) {
 
 /**
  * A row's answer line: the server's headline, at most ten words, e.g.
- * "Prompt v2.4 · 30 of 31 points". A noise row's "Not a real change"
- * repeats its group's title, so it is left out there. "" with none.
+ * "Prompt v2.4 · 30 of 31 points". A noise card's "Not a real change"
+ * repeats its group's title, so there its line says what the card found,
+ * "Inside the normal range", as the design's grey card does. "" with none.
  */
 export function rowLine(row, group = null) {
-  if (!isText(row?.headline)) return "";
+  if (!isText(row?.headline)) return group === GROUP.NOISE ? NOISE_LINE : "";
   const headline = oneLine(row.headline);
-  if (group === GROUP.NOISE && headline === NOISE_HEADLINE) {
-    return "";
-  }
+  // Only a card whose number stayed inside its range says so; "Not a
+  // lasting change" (its last point outside) keeps its own words.
+  if (group === GROUP.NOISE && headline === NOISE_HEADLINE) return NOISE_LINE;
   return firstWords(headline, LINE_WORDS);
 }
 
@@ -306,9 +531,17 @@ export function rowLine(row, group = null) {
  * the headline already says it ("Can't separate yet: 2 changes…"). Null
  * with nothing to add.
  */
-export function rowChip(row) {
-  const word = CONFIDENCE_WORD[row?.confidence];
-  if (!word || row.confidence === CONFIDENCE.VERY_LIKELY) return null;
+export function rowChip(row, snapshot = null) {
+  // A finished re-score that backs an eval change makes its page say
+  // "Likely" (rescoredResult), so its card says the same word, not the
+  // saved "Only timing so far".
+  const rescored = snapshot?.result ? rescoredResult(snapshot) : null;
+  const confidence =
+    rescored && rescored !== snapshot.result
+      ? rescored.confidence
+      : row?.confidence;
+  const word = CONFIDENCE_WORD[confidence];
+  if (!word || confidence === CONFIDENCE.VERY_LIKELY) return null;
   return saysAlready(row.headline, word) ? null : word;
 }
 
@@ -338,6 +571,22 @@ export function runBadge(row) {
   return null;
 }
 
+// ---------------------------------------------------------------- save
+
+// The Save button's words, as it says them.
+export const SAVE_TIP = "Keep in What changed this week";
+// Once saved, the tooltip says what a click does now.
+export const SAVED_TIP = "Saved in What changed this week. Click to remove it.";
+export const VIEWER_CANT_SAVE = "Viewers can read this but can't save it.";
+
+/** The toast once saved: where it went, and when its numbers are from. */
+export function savedToast(explanation) {
+  const asOf = formatWhen(explanation?.snapshot_at);
+  return asOf
+    ? `Saved to What changed this week. Numbers as of ${asOf}.`
+    : "Saved to What changed this week.";
+}
+
 // ---------------------------------------------------------------- share
 
 const hasSnapshot = (result) =>
@@ -346,21 +595,37 @@ const hasSnapshot = (result) =>
   Object.keys(result).length > 0;
 
 /**
- * The three lines Share copies: the question, the headline with how sure,
- * and the link. Only the question, the templated headline and the
- * confidence go in: no verdict sentence, example, behaviour or other text
- * that can quote a session.
+ * The three lines Share copies: the question, the verdict with how sure,
+ * and the link. The verdict is the server's templated sentence (changes,
+ * times and the measure, never session text), then what restoring the
+ * version before the cause should bring it to, then how sure: "Prompt v2.4
+ * caused almost all of the drop: … Restoring v2.3 should bring it near
+ * 91%. Likely." Without a sentence it is the templated headline with how
+ * sure. No example, behaviour, check or other text that can quote a
+ * session goes in.
  */
 export function shareLines(explanation, link) {
   const result = explanation?.result;
-  // With the snapshot at hand, what the page shows: its headline, and its
-  // own cap on how sure it says it is. Else the list row's summary.
+  // With the snapshot at hand, what the page shows: its sentence or
+  // headline, and its own cap on how sure it says it is. Else the list
+  // row's summary.
   const snapshot = hasSnapshot(result);
   const headline = snapshot ? result.verdict?.headline : explanation?.headline;
+  // A finished re-score that backs an eval change says "Likely" on the
+  // page (rescoredResult); Share copies the word the page shows.
   const confidence = snapshot
-    ? shownConfidence(result)
+    ? shownConfidence(rescoredResult(explanation) ?? result)
     : explanation?.confidence;
   const word = CONFIDENCE_WORD[confidence] ?? "";
+  const sentence = snapshot ? verdictSentence(explanation) : "";
+  if (sentence) {
+    const sure = word && !saysAlready(sentence, word) ? ` ${word}.` : "";
+    return [
+      questionOf(explanation),
+      `${oneLine(sentence)}${sure}`,
+      String(link ?? ""),
+    ];
+  }
   const verdict = [
     isText(headline) ? oneLine(headline) : "No verdict",
     // "Can't separate yet: 2 changes landed together" says it already.

@@ -46,3 +46,26 @@ func (h *Handlers) retryRoutedCall(ctx context.Context, org *tenant.OrgConfig, m
 	})
 	return err
 }
+
+// retryLeasedCall is retryRoutedCall for one provider whose circuit lease
+// covers all its tries; it completes the lease when they fail. A retry the
+// gateway refused to send carries an error as its reason only: the circuit
+// counts the failure of the try that was sent, and nothing when none was.
+func (h *Handlers) retryLeasedCall(ctx context.Context, org *tenant.OrgConfig, messagesDefault bool, kind models.AttemptKind, previous error, lease *routing.ProbeLease, call func(models.AttemptKind, error) error) error {
+	var sent error
+	err := h.retryRoutedCall(ctx, org, messagesDefault, kind, previous, func(kind models.AttemptKind, previous error) error {
+		err := call(kind, previous)
+		if err != nil && !routing.IsHopSkipped(err) {
+			sent = err
+		}
+		return err
+	})
+	if err == nil {
+		return nil
+	}
+	if sent == nil {
+		sent = err
+	}
+	lease.Complete(ctx, sent)
+	return err
+}

@@ -43,13 +43,14 @@ describe("Wave-2/Wave-4 LiveResizePanel authenticated API wiring & GPU pricing",
       screen.getByText(new RegExp(`\\$${expectedHourly}/h \\(Unchanged\\)`)),
     ).toBeTruthy();
 
+    fireEvent.mouseDown(screen.getByLabelText("Memory"));
+    fireEvent.click(screen.getByRole("option", { name: "8 GiB" }));
     fireEvent.click(screen.getByTestId("resize-apply-button"));
 
-    // omit unchanged gpu so CPU/RAM resize does not trigger EE 501.
+    // Only what was picked: an unchanged gpu would make the server refuse it.
     await waitFor(() => {
       expect(resize).toHaveBeenCalledWith("sbx_gpu_a10g_01", {
-        cpu: 2,
-        memoryMb: 4096,
+        memoryMb: 8192,
       });
     });
     expect(fetchSpy).not.toHaveBeenCalled();

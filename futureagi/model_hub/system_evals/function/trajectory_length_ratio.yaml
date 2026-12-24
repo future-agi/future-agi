@@ -1,0 +1,102 @@
+eval_id: 279
+name: trajectory_length_ratio
+display_name: "Trajectory Length Ratio"
+description: Computes the ratio of agent steps to human baseline steps and scores step efficiency in [0, 1] where ratios <= 1.0 score 1.0.
+criteria: Measures agent step count relative to the human baseline; lower agent-to-human step ratios yield higher scores.
+eval_tags:
+- CUA
+- Agent
+- Trajectory
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  function_params_schema:
+    max_ratio:
+      type: number
+      default: 3.0
+      minimum: 1.1
+  config_params_desc:
+    output: Agent trajectory list or dict/list of {agent_steps, human_steps} records.
+    expected: Optional human baseline trajectory list (when output is an agent step list).
+    max_ratio: Agent-to-human step ratio at or above which score reaches 0.0 (default 3.0).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+
+        def _num(val, label):
+            if isinstance(val, bool):
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}")
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}") from exc
+            if not math.isfinite(num):
+                raise ValueError(f"Non-finite numeric value for {label}: {val!r}")
+            return num
+
+        def _load(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse JSON input: {exc}") from exc
+            return val
+
+        max_ratio = _num(kwargs.get("max_ratio", 3.0), "max_ratio")
+        if max_ratio <= 1.0:
+            raise ValueError("max_ratio must be greater than 1.0")
+
+        out_data = _load(output)
+        exp_data = _load(expected)
+
+        ratios = []
+        if isinstance(out_data, list) and isinstance(exp_data, list) and exp_data:
+            ratios.append(len(out_data) / len(exp_data))
+        elif out_data is not None:
+            rows = out_data if isinstance(out_data, list) else [out_data]
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                if row.get("agent_steps") is None or row.get("human_steps") is None:
+                    continue
+                a_steps = _num(row["agent_steps"], "agent_steps")
+                h_steps = _num(row["human_steps"], "human_steps")
+                if a_steps < 0 or h_steps <= 0:
+                    raise ValueError("Require agent_steps >= 0 and human_steps > 0")
+                ratios.append(a_steps / h_steps)
+
+        if not ratios:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no agent and human step counts provided",
+            }
+
+        mean_ratio = sum(ratios) / len(ratios)
+        if mean_ratio <= 1.0:
+            score = 1.0
+        elif mean_ratio >= max_ratio:
+            score = 0.0
+        else:
+            score = 1.0 - (mean_ratio - 1.0) / (max_ratio - 1.0)
+        score = round(max(0.0, min(1.0, score)), 4)
+        return {
+            "score": score,
+            "reason": (
+                f"Trajectory length ratio: {mean_ratio:.2f}x human baseline "
+                f"across {len(ratios)} task(s) (max_ratio {max_ratio:g}, score {score:.4f})"
+            ),
+        }

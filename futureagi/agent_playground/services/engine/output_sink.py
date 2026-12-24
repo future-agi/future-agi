@@ -31,6 +31,7 @@ from typing import Any
 from uuid import UUID
 
 import structlog
+from django.db import transaction
 
 logger = structlog.get_logger(__name__)
 
@@ -157,6 +158,7 @@ def clear_sinks() -> None:
 def call_sinks(
     sink_configs: list[dict[str, Any]],
     context_kwargs: dict[str, Any],
+    savepoint: bool = False,
 ) -> list[dict[str, Any]]:
     """
     Resolve and call output sinks. Catches all errors — sink failures
@@ -170,6 +172,10 @@ def call_sinks(
             (minus "config", which comes from each sink_config).
             Must include: node_id, node_name, template_name, inputs, outputs, status.
             Optional: metadata.
+        savepoint: Run each sink in its own database savepoint, so a database
+            error a sink raises does not leave the caller's transaction
+            unusable.  Only for callers that are synchronous and in a
+            transaction; it needs a database connection.
 
     Returns:
         List of result dicts, one per sink_config:
@@ -190,7 +196,11 @@ def call_sinks(
                 **context_kwargs,
             )
 
-            sink.store(context)
+            if savepoint:
+                with transaction.atomic():
+                    sink.store(context)
+            else:
+                sink.store(context)
             results.append({"sink": name, "status": "SUCCESS"})
 
         except Exception as e:

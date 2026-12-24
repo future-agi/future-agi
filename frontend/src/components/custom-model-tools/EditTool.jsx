@@ -222,7 +222,7 @@ const EditTool = ({ onCancel, editTool }) => {
                 <SvgColor
                   src="/assets/icons/ic_copy.svg"
                   alt="Copy"
-                  sx={{ width: "12px", height: "12px" }}
+                  sx={{ width: "11px", height: "11px" }}
                 />
               }
             />
@@ -241,7 +241,7 @@ const EditTool = ({ onCancel, editTool }) => {
                 <SvgColor
                   src="/assets/icons/ic_copy.svg"
                   alt="Copy"
-                  sx={{ width: "12px", height: "12px" }}
+                  sx={{ width: "11px", height: "11px" }}
                 />
               }
             />

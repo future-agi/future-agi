@@ -522,7 +522,7 @@ function ImportBenchmarkDialogContent({
             onClick={requestClose}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           >
-            <Iconify icon="solar:close-linear" width={18} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         </Stack>
 
@@ -573,7 +573,7 @@ function ImportBenchmarkDialogContent({
                   }}
                 >
                   {completed ? (
-                    <Iconify icon="solar:check-read-linear" width={12} />
+                    <Iconify icon="solar:check-read-linear" width={11} />
                   ) : (
                     step.number
                   )}
@@ -688,7 +688,7 @@ function ImportBenchmarkDialogContent({
             disabled={!primaryValid || mutationPending}
             startIcon={
               stepIndex === CHECK_STEP ? (
-                <Iconify icon="solar:lock-keyhole-linear" width={14} />
+                <Iconify icon="solar:lock-keyhole-linear" width={13} />
               ) : undefined
             }
           >

@@ -40,6 +40,14 @@ class GraphVersion(BaseModel):
     )
     tags = models.JSONField(default=list)
     commit_message = models.TextField(null=True, blank=True)
+    base_version = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="derived_versions",
+        help_text="Version this one was created from; the diff baseline",
+    )
 
     class Meta:
         db_table = "agent_playground_graph_version"
@@ -61,6 +69,7 @@ class GraphVersion(BaseModel):
         """Validate that unconnected output ports have unique display_names across the version."""
         from agent_playground.models.edge import Edge
         from agent_playground.models.port import Port
+        from agent_playground.templates.conditional import is_conditional_node
         from agent_playground.utils.reference_locks import port_reference_unusable
 
         output_ports = list(
@@ -71,6 +80,7 @@ class GraphVersion(BaseModel):
                 "node__graph_version__graph",
                 "node__ref_graph_version__graph",
                 "ref_port__node",
+                "node__node_template",
             )
         )
         if not output_ports:
@@ -85,7 +95,8 @@ class GraphVersion(BaseModel):
         seen: dict[str, Port] = {}  # display_name -> first port with it
         checks: dict = {}
         for port in output_ports:
-            if port.id in connected_output_port_ids:
+            # Unconnected branch ports of an If/Else are not graph outputs.
+            if port.id in connected_output_port_ids or is_conditional_node(port.node):
                 continue
             first = seen.get(port.display_name)
             if first is None:
@@ -113,6 +124,12 @@ class GraphVersion(BaseModel):
         )
         if existing:
             raise ValidationError("Only one active version allowed per graph")
+
+    def _validate_base_version_same_graph(self) -> None:
+        """Validate that the base version belongs to the same graph."""
+        base = self.base_version
+        if base is not None and base.graph_id != self.graph_id:
+            raise ValidationError("Base version must belong to the same graph.")
 
     def _validate_template_port_completeness(self) -> None:
         """Validate that STRICT and EXTENSIBLE mode nodes have all required template keys."""
@@ -153,6 +170,7 @@ class GraphVersion(BaseModel):
 
     def clean(self):
         super().clean()
+        self._validate_base_version_same_graph()
 
         self._validate_unique_exposed_port_display_names()
 

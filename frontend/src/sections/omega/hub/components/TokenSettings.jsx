@@ -73,7 +73,7 @@ function Code({ children }) {
   return (
     <Box
       component="code"
-      sx={{ fontFamily: "monospace", fontSize: 12, color: "text.primary" }}
+      sx={{ fontFamily: "monospace", fontSize: 11, color: "text.primary" }}
     >
       {children}
     </Box>
@@ -161,7 +161,7 @@ function PrefixCopy({ token }) {
         component="code"
         sx={{
           fontFamily: "monospace",
-          fontSize: 12,
+          fontSize: 11,
           color: "text.primary",
           overflowWrap: "anywhere",
         }}

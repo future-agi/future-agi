@@ -177,8 +177,11 @@ func (s *Server) checkOrgGuardPre(cc *CallContext) *Denial {
 	serverID := cc.Upstream.ServerID
 	exposed := cc.Tool.ExposedName
 	upstream := cc.Tool.UpstreamName
+	if len(og.AllowedServers) > 0 {
+		cc.Guardrail.add(GuardVerdict{Checked: []string{CheckAllowedServers}})
+	}
 	if !orgAllowsServer(og, serverID) {
-		reason := fmt.Sprintf("server %q not in allowed list", serverID)
+		reason := cc.Guardrail.add(GuardVerdict{Blocked: CheckAllowedServers, Reason: fmt.Sprintf("server %q not in allowed list", serverID)})
 		slog.Warn("mcp tool call blocked by org guardrails (allowed_servers)",
 			"tool", exposed,
 			"server", serverID,
@@ -186,8 +189,11 @@ func (s *Server) checkOrgGuardPre(cc *CallContext) *Denial {
 		)
 		return rpcDenial(ErrCodeInvalidRequest, "tool_call_blocked", "guardrail: "+reason)
 	}
+	if len(og.BlockedTools) > 0 {
+		cc.Guardrail.add(GuardVerdict{Checked: []string{CheckBlockedTools}})
+	}
 	if orgBlocksTool(og, s.toolSeparator(), exposed, serverID, upstream) {
-		reason := fmt.Sprintf("tool %q is blocked", exposed)
+		reason := cc.Guardrail.add(GuardVerdict{Blocked: CheckBlockedTools, Reason: fmt.Sprintf("tool %q is blocked", exposed)})
 		slog.Warn("mcp tool call blocked by org guardrails (blocked_tools)",
 			"tool", exposed,
 			"server", serverID,
@@ -209,7 +215,7 @@ func (s *Server) checkOrgGuardPre(cc *CallContext) *Denial {
 	if og.ValidateInputs && s.orgGuardFactory != nil && len(cc.legacy.arguments) > 0 {
 		guard := s.orgGuardFactory(og, s.toolSeparator())
 		if guard != nil {
-			if errMsg := guard.CheckPre(exposed, serverID, cc.legacy.arguments); errMsg != "" {
+			if errMsg := cc.guardPre(guard); errMsg != "" {
 				slog.Warn("mcp tool call blocked by org guardrails (validate_inputs)",
 					"tool", exposed,
 					"server", serverID,
@@ -233,7 +239,7 @@ func (s *Server) checkOrgGuardPost(cc *CallContext, result *ToolCallResult) *Den
 	if guard == nil {
 		return nil
 	}
-	if errMsg := guard.CheckPost(cc.Tool.ExposedName, cc.Upstream.ServerID, result); errMsg != "" {
+	if errMsg := cc.guardPost(guard, result); errMsg != "" {
 		slog.Warn("mcp tool call blocked by org guardrails (validate_outputs)",
 			"tool", cc.Tool.ExposedName,
 			"server", cc.Upstream.ServerID,

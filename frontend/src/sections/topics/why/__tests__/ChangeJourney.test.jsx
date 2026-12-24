@@ -114,11 +114,149 @@ describe("Failure and recovery", () => {
     expect(screen.getByText("abcdef03")).toBeVisible();
     expect(screen.getByText(/Rechecked on later/)).toBeVisible();
   });
+  it("shows no return read from buckets that held no rows", () => {
+    const empty = { ...recovered, value: 0, n: 0 };
+    view([loss, step("recovery", incident, empty, b, c)], {
+      truth_status: "still_true",
+    });
+    expect(screen.queryByText("Recovery")).toBeNull();
+    expect(screen.queryByText(/returned after this snapshot/)).toBeNull();
+    expect(screen.queryByText("What changed at recovery")).toBeNull();
+    expect(screen.getByText("Regression")).toBeVisible();
+  });
   it("reports incomplete data rather than guessing a cause", () => {
     view([{ ...loss, changes: [], stable: [], quality: "too_large" }]);
     expect(screen.getByText(/Too many records/)).toBeVisible();
     expect(screen.queryByText("What changed at recovery")).toBeNull();
   });
+  it("does not doubt a cause the same-days check compared", () => {
+    // The verdict's cause passed the same-days check; the journey's own
+    // record counts were too many to read.
+    view([{ ...loss, changes: [], stable: [], quality: "too_large" }], {
+      result: {
+        series: { unit: "%" },
+        verdict: { kind: "cause" },
+        checks: [{ id: "same_days", state: "pass" }],
+        change_journey: {
+          transitions: [{ ...loss, changes: [], quality: "too_large" }],
+        },
+      },
+    });
+    const panel = screen.getByRole("region", { name: "Failure and recovery" });
+    expect(panel).not.toHaveTextContent("cannot establish cause");
+    expect(panel).not.toHaveTextContent("Too many records");
+    expect(panel).not.toHaveTextContent("No verified version difference");
+    expect(panel).toHaveTextContent("Compared on the same days");
+    expect(panel).toHaveTextContent(
+      "compared with the sessions on the same days that did not have it",
+    );
+  });
+
+  it("does not doubt a new kind of request split by topic", () => {
+    const none = { ...loss, changes: [], stable: [], quality: "too_large" };
+    view([none], {
+      result: {
+        series: { unit: "%" },
+        verdict: { kind: "mix" },
+        checks: [{ id: "same_days", state: "pass" }],
+        change_journey: { transitions: [none] },
+      },
+    });
+    const panel = screen.getByRole("region", { name: "Failure and recovery" });
+    expect(panel).not.toHaveTextContent("cannot establish cause");
+    expect(panel).not.toHaveTextContent("No verified version difference");
+    expect(panel).toHaveTextContent("Split by kind of request");
+    expect(panel).toHaveTextContent(
+      "The cause above is a new kind of request, split from the same requests by topic.",
+    );
+  });
+
+  it("does not doubt an eval change its re-score backs, and does before", () => {
+    const none = { ...loss, changes: [], stable: [], quality: "too_large" };
+    const result = {
+      series: { unit: "%" },
+      verdict: { kind: "eval_changed" },
+      confidence: "timing_only",
+      checks: [
+        { id: "timing", state: "pass" },
+        {
+          id: "same_days",
+          label: "Re-scored old sessions",
+          state: "not_run",
+        },
+      ],
+      change_journey: { transitions: [none] },
+    };
+    const rescore = {
+      id: "r1",
+      status: "completed",
+      old: { label: "Tone v3" },
+      new: { label: "Tone v4" },
+      scores: {
+        before: { old: 92, new: 84, n: 400 },
+        after: { old: 91, new: 77, n: 400 },
+      },
+      split: { eval: -14, rows: -1.5, reported: -16 },
+    };
+    const { unmount } = view([none], { result });
+    const before = screen.getByRole("region", { name: "Failure and recovery" });
+    expect(before).toHaveTextContent("No verified version difference");
+    unmount();
+    const second = view([none], { result, rescore });
+    const panel = screen.getByRole("region", { name: "Failure and recovery" });
+    expect(panel).not.toHaveTextContent("cannot establish cause");
+    expect(panel).not.toHaveTextContent("Too many records");
+    expect(panel).toHaveTextContent("Re-scored on the same sessions");
+    expect(panel).toHaveTextContent(
+      "checked by scoring the same sessions with both versions of the eval",
+    );
+    second.unmount();
+    // A re-score of the project's traces says traces, as its grid does.
+    view([none], { result, rescore: { ...rescore, unit: "traces" } });
+    expect(
+      screen.getByRole("region", { name: "Failure and recovery" }),
+    ).toHaveTextContent("Re-scored on the same traces");
+  });
+
+  it("says the cause was compared beside one observed version change", () => {
+    const one = { ...loss, changes: [loss.changes[0]] };
+    view([one], {
+      result: {
+        series: { unit: "%" },
+        verdict: { kind: "cause" },
+        checks: [{ id: "same_days", state: "pass" }],
+        change_journey: { transitions: [one] },
+      },
+    });
+    const panel = screen.getByRole("region", { name: "Failure and recovery" });
+    expect(panel).not.toHaveTextContent("cannot establish cause");
+    expect(panel).toHaveTextContent(
+      "compared with the sessions on the same days that did not have it",
+    );
+    // Its own row still shows.
+    expect(panel).toHaveTextContent("Code revision changed");
+  });
+
+  it("keeps the caveat at recovery, which the comparison does not cover", () => {
+    const one = { ...loss, changes: [loss.changes[0]] };
+    const back = { ...gain, changes: [gain.changes[0]] };
+    view([one, back], {
+      result: {
+        series: { unit: "%" },
+        verdict: { kind: "cause" },
+        checks: [{ id: "same_days", state: "pass" }],
+        change_journey: { transitions: [one, back] },
+      },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "What changed at recovery" }),
+    );
+    const panel = screen.getByRole("region", { name: "Failure and recovery" });
+    expect(panel).toHaveTextContent(
+      "Timing and release notes alone cannot establish cause.",
+    );
+  });
+
   it("keeps numeric changes neutral when higher does not mean better", () => {
     view([{ ...loss, kind: "movement" }]);
     expect(screen.getByText("Change history")).toBeVisible();

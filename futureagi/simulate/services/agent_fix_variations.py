@@ -77,6 +77,7 @@ logger = structlog.get_logger(__name__)
 
 # What the builder message is from, in the platform's part of its payload.
 FIX_ORIGIN = "fix"
+FIX_VARIATIONS_COMMAND_KIND = "fix_variations"
 # A variation's key as the builder is asked to write it, compared as a token. A builder
 # that finds the key taken writes it with a suffix ("-var1-2").
 _VARIATION_TOKEN = re.compile(r"(?P<parent>.+)_var(?P<number>[0-9]+)(?:_[0-9]+)?")
@@ -171,7 +172,12 @@ def _without_variations(
 
 def is_fix_command(command: HostedHarnessConversationMessage | None) -> bool:
     """Whether a builder turn was a fix's request for variations."""
-    return command is not None and (command.payload or {}).get("_origin") == FIX_ORIGIN
+    if command is None or not isinstance(command.payload, Mapping):
+        return False
+    return (
+        command.payload.get("command_kind") == FIX_VARIATIONS_COMMAND_KIND
+        or command.payload.get("_origin") == FIX_ORIGIN
+    )
 
 
 def _source_run(fix_run: AgentFixRun) -> HostedHarnessJob:
@@ -261,6 +267,11 @@ def _advance(fix_run_id: str, *, segment: int | None = None) -> VariationsStep:
             AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
                 step=FixStep.VARIATIONS, updated_at=timezone.now()
             )
+            from simulate.selectors.live_epoch import (
+                invalidate_live_snapshots_for_fix_run,
+            )
+
+            invalidate_live_snapshots_for_fix_run(fix_run.id)
             fix_run.step = FixStep.VARIATIONS.value
             schedule_epoch_update(fix_run, event="stage_changed")
     if fix_run.suite_version_id is None:
@@ -348,7 +359,8 @@ def _write(fix_run: AgentFixRun, *, segment: int | None = None) -> VariationsSte
                 moved.message,
                 expected_segment=segment,
             )
-        _ask_builder(fix_run)
+        if not _ask_builder(fix_run):
+            return VariationsStep.ENDED
         return VariationsStep.WRITING
     turn = HostedHarnessConversationEvent.no_workspace_objects.filter(
         conversation_id=command.conversation_id,
@@ -381,7 +393,7 @@ def _client_request_id(fix_run: AgentFixRun) -> str:
     return f"fix-{fix_run.id}-variations"
 
 
-def _ask_builder(fix_run: AgentFixRun) -> None:
+def _ask_builder(fix_run: AgentFixRun) -> bool:
     """Send the environment's builder the cases to vary. The platform sends it, so the
     builder asks nobody to confirm a change and changes no existing scenario."""
     from simulate.tasks.hosted_harness_conversation import (
@@ -392,19 +404,34 @@ def _ask_builder(fix_run: AgentFixRun) -> None:
     base_url = _public_base_url(None)
     targets = failing_targets(fix_run)
     per_case = FixRequest.model_validate(fix_run.request).variations_per_case
-    conversation, _command, created = enqueue_message(
-        fix_run.environment,
-        content=_message(
-            targets,
-            documents=_parent_documents(fix_run),
-            per_case=per_case,
-        ),
-        client_request_id=_client_request_id(fix_run),
-        payload={"from_platform": True, "land_on_turn_complete": True},
-        server_payload={"_origin": FIX_ORIGIN, "_fix_run_id": str(fix_run.id)},
+    content = _message(
+        targets,
+        documents=_parent_documents(fix_run),
+        per_case=per_case,
     )
-    if not created:
-        return
+    with transaction.atomic():
+        locked = (
+            AgentFixRun.no_workspace_objects.select_for_update()
+            .filter(id=fix_run.id)
+            .first()
+        )
+        if locked is None or locked.state != AgentFixRun.State.RUNNING:
+            return False
+        conversation, _command, created = enqueue_message(
+            fix_run.environment,
+            content=content,
+            client_request_id=_client_request_id(fix_run),
+            kind=FIX_VARIATIONS_COMMAND_KIND,
+            payload={"from_platform": True, "land_on_turn_complete": True},
+            server_payload={"_origin": FIX_ORIGIN, "_fix_run_id": str(fix_run.id)},
+        )
+        locked.refresh_from_db(fields=["state", "suite_version_id", "engine_notes"])
+        if locked.state != AgentFixRun.State.RUNNING:
+            if created:
+                stop_writing(locked)
+            return False
+        if not created:
+            return True
     try:
         schedule_conversation_runtime(str(conversation.id), base_url)
     except Exception:  # noqa: BLE001 - the queued message waits for chat recovery
@@ -413,6 +440,7 @@ def _ask_builder(fix_run: AgentFixRun) -> None:
             fix_run=str(fix_run.id),
             conversation=str(conversation.id),
         )
+    return True
 
 
 def _parent_json(value: Any) -> str:
@@ -1200,7 +1228,17 @@ def stop_writing(fix_run: AgentFixRun) -> None:
                 )
             )
         if running:
-            transaction.on_commit(partial(_hand_back, str(fix_run.environment_id)))
+            invocation_id = (
+                getattr(command.conversation, "active_invocation_id", None) or None
+            )
+            transaction.on_commit(
+                partial(
+                    _hand_back,
+                    str(fix_run.environment_id),
+                    command_id=str(command.id),
+                    invocation_id=invocation_id,
+                )
+            )
     except Exception:
         logger.exception("agent_fix_variations_turn_kept", fix_run=str(fix_run.id))
 
@@ -1296,7 +1334,12 @@ def sweep_pending_workspace_outdates(limit: int = 100) -> int:
     return retried
 
 
-def _hand_back(environment_id: str) -> None:
+def _hand_back(
+    environment_id: str,
+    *,
+    command_id: str | None = None,
+    invocation_id: str | None = None,
+) -> None:
     """Stop the builder's sandbox that ran the withdrawn turn, and start one for the
     messages that wait behind it."""
     from simulate.services.chat_sandbox_cleanup import retain_pending_sandbox_stop
@@ -1306,7 +1349,11 @@ def _hand_back(environment_id: str) -> None:
     )
 
     try:
-        handed = hand_back_chat(environment_id)
+        handed = hand_back_chat(
+            environment_id,
+            command_id=command_id,
+            invocation_id=invocation_id,
+        )
         if handed is None:
             return
         conversation_id, ref, waiting = handed

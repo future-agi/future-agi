@@ -6,7 +6,6 @@ minimum scale, with the arguments seed_eval_task_reference passes.
 
 import json
 import runpy
-import sys
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -22,14 +21,10 @@ ROWS = 100000
 
 
 def _load_programs():
-    # The script imports scripts.update_rehearsal_inventory from the repo root.
-    sys.path.insert(0, str(ROOT))
-    try:
-        return runpy.run_path(
-            str(ROOT / "scripts" / "update_rehearsal_eval_task_reference.py")
-        )
-    finally:
-        sys.path.remove(str(ROOT))
+    # The script loads update_rehearsal_inventory.py beside it by path.
+    return runpy.run_path(
+        str(ROOT / "scripts" / "update_rehearsal_eval_task_reference.py")
+    )
 
 
 def _exec_program(programs, name, args):

@@ -831,5 +831,33 @@ describe("AgentVersionsTab", () => {
         expect(axios.post).toHaveBeenCalledWith(`${base}/retry/`, {}),
       );
     });
+
+    it("shows a fallback reason when a failed check has no check_failure detail", async () => {
+      renderTab();
+      const [, oldest] = await screen.findAllByTestId("version-entry");
+      expect(within(oldest).getByTestId("version-check-failure")).toHaveTextContent(
+        "Check failed without returning a detail. Try Retry to check again.",
+      );
+    });
+
+    it("shows the structured check_failure reason instead of the fallback when present", async () => {
+      const withReason = {
+        ...V1,
+        preflight_status: "failed",
+        check_failure: {
+          code: "credentials_missing",
+          message: "Missing credentials: OPENAI_API_KEY",
+          retryable: false,
+        },
+      };
+      servePages([[withReason]]);
+      renderTab();
+      const [entry] = await screen.findAllByTestId("version-entry");
+      const reason = within(entry).getByTestId("version-check-failure");
+      expect(reason).toHaveTextContent("Missing credentials: OPENAI_API_KEY");
+      expect(reason).not.toHaveTextContent(
+        "Check failed without returning a detail.",
+      );
+    });
   });
 });

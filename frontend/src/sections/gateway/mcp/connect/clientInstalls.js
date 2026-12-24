@@ -40,7 +40,7 @@ export function clientInstalls(baseUrl, slug, { clientOAuth = true } = {}) {
   const cursor = { url: endpoint, headers };
   const vscode = { type: "http", url: endpoint, headers };
   const oauthDisabledNote =
-    "Client OAuth is disabled on this gateway. Ask an administrator to enable MCP client OAuth (mcp.client_oauth_enabled) on the gateway, or use a scoped API key with Claude Code, Cursor, VS Code, Codex, or Omega CLI.";
+    "Client OAuth is off on this gateway. Ask an administrator to turn on mcp.client_oauth_enabled, or use a scoped API key with Claude Code, Cursor, VS Code, Codex or Omega CLI.";
   const oauthAvailable = clientOAuth !== false;
   return [
     {
@@ -52,7 +52,7 @@ export function clientInstalls(baseUrl, slug, { clientOAuth = true } = {}) {
       oauthUnavailable: !oauthAvailable,
       snippet: oauthAvailable ? endpoint : "",
       note: oauthAvailable
-        ? "Add a custom connector in Settings > Connectors. Remote connectors use OAuth sign-in, not a pasted gateway key. Requires accepted client sign-in and a publicly reachable gateway."
+        ? "Add a custom connector in Settings > Connectors; it signs in with OAuth, not a gateway key. Needs client sign-in and a publicly reachable gateway."
         : oauthDisabledNote,
       docs: "https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp",
     },
@@ -62,7 +62,7 @@ export function clientInstalls(baseUrl, slug, { clientOAuth = true } = {}) {
       endpoint,
       format: "shell",
       snippet: `claude mcp add --transport http futureagi '${endpoint.replaceAll("'", "'\\''")}' --header "Authorization: Bearer $FUTUREAGI_KEY"`,
-      note: "Export FUTUREAGI_KEY in your shell first. The CLI may persist the resolved header locally; protect your client configuration.",
+      note: "Export FUTUREAGI_KEY first. The CLI may save the resolved header locally, so protect your client config.",
       docs: "https://code.claude.com/docs/en/mcp",
     },
     {
@@ -150,7 +150,7 @@ export function clientInstalls(baseUrl, slug, { clientOAuth = true } = {}) {
       // object, and `--url` alone registers an http server.
       format: "shell",
       snippet: `omega mcp add futureagi --url '${endpoint.replaceAll("'", "'\\''")}' --auth-token-env AGENTCC_API_KEY && omega mcp test futureagi`,
-      note: "Export AGENTCC_API_KEY in your shell first, then run the command. Omega CLI reads the key from the environment when it connects; the key is not stored in the server entry.",
+      note: "Export AGENTCC_API_KEY first, then run the command. Omega CLI reads it from the environment and doesn't store it.",
       docs: null,
     },
     {

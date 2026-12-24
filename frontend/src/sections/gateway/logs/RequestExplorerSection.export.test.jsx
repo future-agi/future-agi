@@ -97,6 +97,9 @@ describe("RequestExplorerSection export", () => {
     await user.click(screen.getByRole("button", { name: "Export" }));
     await user.click(screen.getByRole("menuitem", { name: "Export CSV" }));
     await screen.findByText("1 request will be exported.");
+    expect(
+      screen.getByText(/every column the table can show, hidden ones too/),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Download" }));
 
     await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));

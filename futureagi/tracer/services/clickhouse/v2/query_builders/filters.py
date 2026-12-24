@@ -483,7 +483,10 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
             # The scope has no item: the stored column is the content, but a
             # compacted row the gate could not see fails rather than match.
             return trajectory_sql.inline_scope_guard_sql(
-                side, plain, project_sql=self._project_scope_predicate()
+                side,
+                plain,
+                project_sql=self._project_scope_predicate(),
+                compiled=True,
             )
         if message:
             from tracer.services.clickhouse.v2.trajectory_hydration import (
@@ -544,6 +547,7 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
             trajectory_sql.CONTENT_SIDES[col_id],
             inner,
             project_sql=self._project_scope_predicate(),
+            compiled=True,
         )
 
     # Environment and release read the stored column when it holds a value and
@@ -923,14 +927,14 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
             "AND start_time < %(end_date)s + INTERVAL 1 DAY"
         )
 
-    def translate(self, filters):  # type: ignore[override]
+    def translate(self, filters, *, strict: bool = False):  # type: ignore[override]
         # `translate` returns a WHERE fragment that gets stitched into a larger
         # SELECT statement by callers. Do NOT append SETTINGS here — that
         # happens at the full-SELECT boundary in the per-builder `build()`
         # methods (SpanListQueryBuilderV2.build, TraceListQueryBuilderV2.build,
         # etc.). Otherwise we'd end up with `WHERE ... SETTINGS ... AND ...`
         # which is a syntax error.
-        sql, params = super().translate(filters)
+        sql, params = super().translate(filters, strict=strict)
         return self._rewrite_filter_fragment(sql), params
 
     def translate_sort(self, sort_params, *args, **kwargs):  # type: ignore[override]

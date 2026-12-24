@@ -4,7 +4,7 @@
 Building a plan never changes anything: it reads the env file, the resolved
 Compose model (and the service model: every profile's services and the
 version key each image follows), container and image metadata, the update
-history and the checkout's files.
+history, the checkout's files and the AppArmor profiles the host has loaded.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 from typing import (
     Any,
@@ -93,6 +94,15 @@ _GIT_LOCATION_VARIABLES = (
 )
 # How many paths a drift reason names before it points at the git command that lists them all.
 _NAMED_PATHS = 8
+# Where the kernel lists the AppArmor profiles it has loaded, one directory with a name file each, readable by any
+# user (bin/lib/sandbox-host.sh reads the same list). AppArmor is Linux-only: elsewhere Docker runs in a VM.
+APPARMOR_POLICY = Path("/sys/kernel/security/apparmor/policy/profiles")
+APPARMOR_HOST = sys.platform.startswith("linux")
+# The service Compose starts under a named AppArmor profile, and the profile bin/lib/sandbox-profile.sh loads.
+EXECUTOR_SERVICE = "code-executor"
+EXECUTOR_PROFILE = "fa-code-executor"
+# A security_opt entry naming an AppArmor profile: `apparmor:NAME` or `apparmor=NAME`.
+_APPARMOR_OPTION_RE = re.compile(r"^apparmor[:=](.+)$")
 
 
 def unfinished(
@@ -813,6 +823,106 @@ def execution_files(manifest, authorization=None, raw_manifest=None):
     return authorization.execution_deployment["files"]
 
 
+def _layout_default_services(
+    mode: str, *, layout_path: Optional[Path] = None
+) -> Set[str]:
+    """Default (non-profiled) services declared by this release's layout."""
+
+    if mode != "standalone":
+        return set()
+    path = layout_path or Path(__file__).with_name("automatic-layout.json")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    services = data.get("services")
+    if not isinstance(services, Mapping):
+        return set()
+    return {
+        str(name)
+        for name, spec in services.items()
+        if isinstance(spec, Mapping) and not (spec.get("profiles") or [])
+    }
+
+
+def missing_default_services(
+    mode: str,
+    active_services: Mapping[str, Any],
+    *,
+    layout_path: Optional[Path] = None,
+) -> List[str]:
+    """Default services of this release's layout that `active_services` omits."""
+
+    return sorted(
+        _layout_default_services(mode, layout_path=layout_path) - set(active_services)
+    )
+
+
+def _missing_default_services_reason(
+    missing_services: Sequence[str],
+    target: str,
+) -> str:
+    """Why an install whose compose file omits newly added default service(s) needs a manual update."""
+
+    one = len(missing_services) == 1
+    named = _join(missing_services)
+    return (
+        f"release {target} adds {named} as {'a default service' if one else 'default services'}, "
+        "which this install's compose file does not run: a newly added default service is a layout change "
+        "that needs a manual update (changing only the image version is not supported). "
+        f"Update the checkout's compose files to {target} and update manually ({INSTALL_UPGRADE_DOC})"
+    )
+
+
+def loaded_apparmor_profiles() -> Optional[Set[str]]:
+    """The AppArmor profiles this host has loaded, or None when it cannot tell.
+
+    None off Linux, without AppArmor and when the kernel's list cannot be read:
+    as in bin/lib/sandbox-host.sh, only a profile visibly missing from a readable
+    list counts as not loaded.
+    """
+
+    if not APPARMOR_HOST:
+        return None
+    try:
+        entries = sorted(APPARMOR_POLICY.iterdir())
+    except OSError:
+        return None
+    names: Set[str] = set()
+    for entry in entries:
+        try:
+            names.add((entry / "name").read_text(encoding="utf-8").strip())
+        except (OSError, UnicodeDecodeError):
+            continue
+    return names
+
+
+def unloaded_executor_profile(active_services: Mapping[str, Any]) -> Optional[str]:
+    """The AppArmor profile code-executor starts under, when this host has visibly not loaded it.
+
+    Docker refuses to start a container under a profile the host has not
+    loaded, so a restart would leave code evals without their executor. None
+    when the service is not active, names no profile or `unconfined`, or the
+    host cannot tell.
+    """
+
+    service = active_services.get(EXECUTOR_SERVICE)
+    if not isinstance(service, Mapping):
+        return None
+    options = service.get("security_opt")
+    profile = ""
+    for option in options if isinstance(options, list) else []:
+        match = _APPARMOR_OPTION_RE.match(str(option).strip())
+        if match:
+            profile = match.group(1).strip()
+    if not profile or profile == "unconfined":
+        return None
+    loaded = loaded_apparmor_profiles()
+    if loaded is None or profile in loaded:
+        return None
+    return profile
+
+
 def build_plan(
     manifest: Mapping[str, Any],
     verification: Verification,
@@ -1347,6 +1457,23 @@ def build_plan(
                         "",
                     ),
                 )
+            elif not info["configured"]:
+                # The env key is unset or empty, so the version tag came from the compose file's default
+                # (${VAR:-vX.Y.Z}), not from an operator editing the env file without restarting. Use the
+                # running container's version label when present; still refuse mixed running versions.
+                if len(labels) == 1:
+                    current, source = (
+                        labels[0],
+                        f"running image ({info['variable']} unset in {env_name})",
+                    )
+                elif len(labels) > 1:
+                    current, source = None, ""
+                    if info["variable"] not in dropped_keys and not stack_reasons:
+                        reasons.append(
+                            f"{name} containers run different versions ({', '.join(labels)})"
+                        )
+                else:
+                    source = f"compose default ({info['variable']} unset in {env_name})"
             elif labels and info["variable"] not in dropped_keys and not stack_reasons:
                 # (With the stack reasons, the env file may be another stack's: their remedy comes first.)
                 _env_mismatch(
@@ -1640,6 +1767,26 @@ def build_plan(
     if drift and not ahead:
         reasons.append(_drift_reason(installation, drift, target, newer_release))
 
+    target_files = (manifest.get("deployment") or {}).get("files") or {}
+    compose_kept = deployment_authorization is not None and files.get(
+        "docker-compose.yml"
+    ) != target_files.get("docker-compose.yml")
+    if (
+        installation.mode == "standalone"
+        and components
+        and not ahead
+        and not stack_reasons
+    ):
+        missing_default = missing_default_services(installation.mode, active_services)
+        if missing_default and (
+            compose_kept
+            or (
+                "docker-compose.yml" in drift
+                and {"app", "postgres", "clickhouse"} <= set(active_services)
+            )
+        ):
+            reasons.append(_missing_default_services_reason(missing_default, target))
+
     # The example names the release's settings only once the checkout matches the release. With the stack reasons
     # the env file may be another stack's (a production install checked without --production, say): their remedy
     # comes alone, never ./bin/install's, which would write that file.
@@ -1753,6 +1900,29 @@ def build_plan(
                 f"{env_name}: {exc}. bin/update waits for the app with it as bin/install does; fix it, "
                 "then check again"
             )
+    # Only ./bin/install loads the code-executor's AppArmor profile. Without it Docker would not start the
+    # executor after the restart: refuse before anything changes, so code evals keep running on this release.
+    unloaded_profile = (
+        unloaded_executor_profile(active_services) if something_to_do else None
+    )
+    if unloaded_profile:
+        if unloaded_profile == EXECUTOR_PROFILE:
+            remedy = (
+                f"Load it first with `{cd_prefix(installation)}sudo bash bin/lib/sandbox-profile.sh --no-recreate`, "
+                "or opt out in "
+                f"{env_name} with CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed (after loading "
+                "deploy/apparmor/fa-code-executor-relaxed on the host) or CODE_EXECUTOR_APPARMOR_PROFILE=unconfined"
+            )
+        else:
+            remedy = (
+                f"Load it on the Docker host first, or set CODE_EXECUTOR_APPARMOR_PROFILE in {env_name} to a "
+                "profile the host has loaded or to unconfined"
+            )
+        reasons.append(
+            f"{EXECUTOR_SERVICE} runs under the AppArmor profile {unloaded_profile}, which this host has not "
+            "loaded, so Docker would not start it after the restart and code evals would stop working. "
+            f"{remedy} (INSTALLATION.md › Code evals and the sandbox), then check again"
+        )
 
     next_command: Optional[str] = None
     before_next_command: Optional[str] = None

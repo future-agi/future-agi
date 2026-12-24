@@ -8,6 +8,7 @@ import {
   hubTabsFor,
   isHubTab,
   projectKindLabel,
+  projectUnitWord,
   topicsTabSearch,
 } from "../insightsHubLinks";
 
@@ -81,8 +82,22 @@ describe("Insights hub links", () => {
     expect(topicsTabSearch("short", "?days=30&start=x&end=y")).toBe(
       "lens=short&days=30",
     );
+    // Past 3M goes back too.
+    expect(topicsTabSearch("want", "?days=90")).toBe("lens=want&days=90");
     expect(topicsTabSearch("short", "")).toBe("lens=short");
     expect(topicsTabSearch("short")).toBe("lens=short");
+  });
+
+  it("hands Today and Yesterday back by name", () => {
+    const now = Date.parse("2026-12-17T09:30:00Z");
+    const today =
+      "?start=2026-12-17T00:00:00.000Z&end=2026-12-17T09:30:00.000Z";
+    expect(topicsTabSearch("want", today, now)).toBe("lens=want&days=today");
+    const yesterday =
+      "?start=2026-12-16T00:00:00.000Z&end=2026-12-17T00:00:00.000Z";
+    expect(topicsTabSearch("want", yesterday, now)).toBe(
+      "lens=want&days=yesterday",
+    );
   });
 
   it("leaves out a period the Topics tab does not offer", () => {
@@ -102,6 +117,14 @@ describe("Insights hub links", () => {
     expect(topicsTabSearch("want", "?start=bad&end=2026-12-08")).toBe(
       "lens=want",
     );
+  });
+
+  it("calls a voice project's units calls, an agent's runs, and others sessions", () => {
+    expect(projectUnitWord("voice", "simulator")).toBe("call");
+    expect(projectUnitWord(null, "simulator")).toBe("call");
+    expect(projectUnitWord("agent", "observe")).toBe("run");
+    expect(projectUnitWord("chat", "observe")).toBe("session");
+    expect(projectUnitWord(undefined, undefined)).toBe("session");
   });
 
   it("names each kind the server gives", () => {

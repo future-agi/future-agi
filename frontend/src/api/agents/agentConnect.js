@@ -130,8 +130,9 @@ export function useConnectedAgent(query) {
   });
 }
 
-export function useConnectAvailability() {
+export function useConnectAvailability({ enabled = true } = {}) {
   return useQuery({
+    ...(!enabled && { enabled: false }),
     queryKey: ["agents", "connect", "availability"],
     queryFn: async () =>
       unwrap(
@@ -139,6 +140,10 @@ export function useConnectAvailability() {
       ),
     select: (raw) => ({
       readingEnabled: raw?.reading_enabled === true,
+      githubAppConfigured:
+        raw?.github_app_configured === undefined
+          ? true
+          : raw.github_app_configured === true,
       hostedRunnerReady:
         raw?.hosted_runner_ready === undefined
           ? true

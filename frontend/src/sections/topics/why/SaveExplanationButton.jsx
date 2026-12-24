@@ -1,36 +1,28 @@
 import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
+import { useNavigate } from "react-router-dom";
 import { Box, Button, Tooltip } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
-import { enqueueSnackbar } from "src/components/snackbar";
+import { closeSnackbar, enqueueSnackbar } from "src/components/snackbar";
+import { paths } from "src/routes/paths";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { saveExplanation, unsaveExplanation, whyKeys } from "./whyApi";
 import {
-  formatWhen,
-  saveExplanation,
-  unsaveExplanation,
-  whyKeys,
-} from "./whyApi";
-import { whyListKeys } from "./whyList";
+  SAVED_TIP,
+  SAVE_TIP,
+  VIEWER_CANT_SAVE,
+  savedToast,
+  whyListKeys,
+} from "./whyList";
 
 // Save: keeps a completed explanation in What changed this week, past the
 // newest ones, with a Saved mark on its card. Clicking "Saved" stops
-// keeping it there. Saving changes nothing in the explanation itself.
-
-export const SAVE_TIP = "Keep in What changed this week";
-// Once saved, the tooltip says what a click does now.
-export const SAVED_TIP = "Saved in What changed this week. Click to remove it.";
-export const VIEWER_CANT_SAVE = "Viewers can read this but can't save it.";
-
-/** The toast once saved: where it went, and when its numbers are from. */
-export function savedToast(explanation) {
-  const asOf = formatWhen(explanation?.snapshot_at);
-  return asOf
-    ? `Saved to What changed this week. Numbers as of ${asOf}.`
-    : "Saved to What changed this week.";
-}
+// keeping it there. Saving changes nothing in the explanation itself. The
+// toast after a save has "Open", which goes to that list. Its words live in
+// whyList.js, so this file exports only the button.
 
 export default function SaveExplanationButton({
   explanation,
@@ -38,6 +30,7 @@ export default function SaveExplanationButton({
   onChanged,
 }) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const canSave = useCanStartRuns();
   const [busy, setBusy] = useState(false);
   // What this page last made it, until the read says so too.
@@ -79,10 +72,35 @@ export default function SaveExplanationButton({
       }
       onChanged?.();
       setSavedHere(!saved);
-      const said = saved
-        ? "Removed from What changed this week."
-        : savedToast(explanation);
-      enqueueSnackbar(said, { variant: "success" });
+      if (saved) {
+        enqueueSnackbar("Removed from What changed this week.", {
+          variant: "success",
+        });
+        return;
+      }
+      const list = projectId
+        ? paths.dashboard.insightsHub.whyList(projectId)
+        : null;
+      enqueueSnackbar(savedToast(explanation), {
+        variant: "success",
+        // "Open" goes to where it was kept.
+        ...(list
+          ? {
+              action: (key) => (
+                <Button
+                  size="small"
+                  color="inherit"
+                  onClick={() => {
+                    closeSnackbar(key);
+                    navigate(list);
+                  }}
+                >
+                  Open
+                </Button>
+              ),
+            }
+          : {}),
+      });
     } catch (err) {
       if (!mountedRef.current) return;
       enqueueSnackbar(
@@ -113,7 +131,7 @@ export default function SaveExplanationButton({
           disabled={!canSave || busy}
           aria-pressed={saved}
           data-testid="why-save"
-          startIcon={<Iconify icon={icon} width={16} />}
+          startIcon={<Iconify icon={icon} width={14} />}
           onClick={toggle}
         >
           {saved ? "Saved" : "Save"}

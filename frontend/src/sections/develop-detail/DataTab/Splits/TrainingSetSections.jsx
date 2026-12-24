@@ -109,7 +109,7 @@ function Check({ text, detail, action, applied, onToggle, testId }) {
     >
       <Iconify
         icon={applied ? "solar:check-circle-linear" : "solar:danger-triangle-linear"}
-        width={18}
+        width={16}
         sx={{ color: applied ? "success.main" : "warning.main", flexShrink: 0 }}
       />
       <Typography typography="s2" title={detail} sx={{ flex: 1, minWidth: 0 }}>
@@ -385,7 +385,7 @@ export function SavedFiles({ saved, testName, note, onLeave }) {
           >
             <Iconify
               icon="solar:document-text-linear"
-              width={18}
+              width={16}
               sx={{ color: "text.secondary" }}
             />
             <Typography
@@ -404,7 +404,7 @@ export function SavedFiles({ saved, testName, note, onLeave }) {
               aria-label={`Save ${f.name} again`}
               onClick={() => saveFile(f)}
             >
-              <Iconify icon="solar:download-minimalistic-linear" width={18} />
+              <Iconify icon="solar:download-minimalistic-linear" width={16} />
             </IconButton>
           </Stack>
         ))}

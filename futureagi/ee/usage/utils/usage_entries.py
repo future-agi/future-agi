@@ -2417,6 +2417,27 @@ def check_if_dataset_creation_is_allowed(organization, config=None):
         )
 
 
+def _row_limit_tier(organization_subscription):
+    """The tier whose row limit an organization gets.
+
+    Buying a plan does not change the older subscription tier, so a paying
+    organization can still carry the free one. The free row limit is only for
+    the free plan: contract plans get the custom tier's rows, every other plan
+    the business tier's. A paid tier that is already set stays as it is.
+    """
+    tier = organization_subscription.subscription_tier
+    plan = organization_subscription.plan
+    if plan == PlanChoices.FREE.value:
+        return tier
+    if tier.name != SubscriptionTierChoices.FREE.value:
+        return tier
+    if plan in (PlanChoices.ENTERPRISE.value, PlanChoices.CUSTOM.value):
+        paid_tier = SubscriptionTierChoices.CUSTOM.value
+    else:
+        paid_tier = SubscriptionTierChoices.BUSINESS.value
+    return SubscriptionTier.objects.filter(name=paid_tier).first() or tier
+
+
 def check_if_row_limit_reached(organization, row_count):
     # Self-hosted (OSS/EE) installs do not enforce SaaS Free-tier row caps
     # (matching Entitlements.can_create and check_if_dataset_creation_is_allowed).
@@ -2432,17 +2453,16 @@ def check_if_row_limit_reached(organization, row_count):
             name=ResourceTypeChoices.ROWS.value
         ).first()
 
+        subscription_tier = _row_limit_tier(organization_subscription)
+
         resource_limit_instance = None
-        if (
-            organization_subscription.subscription_tier.name
-            == SubscriptionTierChoices.CUSTOM.value
-        ):
+        if subscription_tier.name == SubscriptionTierChoices.CUSTOM.value:
             resource_limit_instance = ResourceLimits.objects.filter(
                 organization=organization, resource_type=resource_type
             ).first()
         if resource_limit_instance is None:
             resource_limit_instance = ResourceLimits.objects.filter(
-                subscription_tier=organization_subscription.subscription_tier,
+                subscription_tier=subscription_tier,
                 resource_type=resource_type,
                 organization=None,
             ).first()

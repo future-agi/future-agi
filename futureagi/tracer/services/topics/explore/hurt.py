@@ -32,9 +32,9 @@ from typing import cast
 
 import structlog
 from django.core.cache import cache
-from django.db.models import Case, CharField, Count, FloatField, Func, When
-from django.db.models.fields.json import KeyTextTransform, KeyTransform
-from django.db.models.functions import Cast
+from django.db import connections
+from django.db.models import CharField, F, Func
+from django.db.models.fields.json import HasKey, KeyTextTransform, KeyTransform
 
 from tracer.models.topics import Topic
 from tracer.services.topics import measures, split, stats, store
@@ -72,6 +72,8 @@ Q = 0.1
 # Falls-short: called out from 1.5x as often; ranked above 1.05x.
 RATIO_CLEAR = 1.5
 RATIO_MIN = 1.05
+# The smallest gap on a rate a row is listed for (explore.js gapPts >= 5).
+MIN_GAP_POINTS = 0.05
 DEFAULT_MAX = 16
 CHECK_MAX = 24
 # Seconds of split work, after the units are read, before the view answers
@@ -132,7 +134,7 @@ FRIENDLY_SUFFIX = {
 
 WEAK_NOTE = "No group is clearly worse than the rest this week."
 NONE_TEXT = "No group clearly worse this week"
-SHORT_SCOPE = "Where it falls short · How often it happens"
+SHORT_SCOPE = "Where AI falls short · How often it happens"
 ANNOTATION = "annotation."
 EVAL = "eval:"
 
@@ -320,11 +322,14 @@ def split_prop(raw, catalog_by: dict) -> dict | None:
     key = str(raw["key"])
     ckey = f"{EVAL}{key}" if raw.get("type") == "eval" else key
     base = prop_for(ckey, catalog_by)
+    # The catalog's name wins: a split picked from Suggested may carry the
+    # raw key as its label ("language"), the list names it "Language".
+    known = (catalog_by.get(ckey) or {}).get("label")
     return {
         "key": key,
         "type": raw.get("type") or base["type"],
         "value_type": raw.get("value_type") or base["value_type"],
-        "label": raw.get("label") or base["label"],
+        "label": known or raw.get("label") or base["label"],
     }
 
 
@@ -335,6 +340,21 @@ def split_prop(raw, catalog_by: dict) -> dict | None:
 
 def _text(value) -> str:
     return vkey(value) or ""
+
+
+# Values whose case is not a capital first letter.
+DISPLAY_V = {"ios": "iOS", "macos": "macOS", "ipados": "iPadOS"}
+
+
+def _display(text: str) -> str:
+    """A stored value as people write it: its own case when it has a
+    capital past the first letter ("iOS"), a known spelling, else with a
+    capital first letter ("Business")."""
+    if text.lower() in DISPLAY_V:
+        return DISPLAY_V[text.lower()]
+    if any(c.isupper() for c in text[1:]):
+        return text.replace("_", " ").strip()
+    return humanise(text)
 
 
 def friendly(prop: dict, v, label: str, unset: bool = False) -> str:
@@ -348,7 +368,7 @@ def friendly(prop: dict, v, label: str, unset: bool = False) -> str:
         return FRIENDLY_V[key][text]
     last = key.split(".")[-1]
     if last in FRIENDLY_SUFFIX:
-        return humanise(text) + FRIENDLY_SUFFIX[last]
+        return _display(text) + FRIENDLY_SUFFIX[last]
     if "prompt" in label.lower() and re.match(r"^v?\d", text):
         return f"Prompt {text}"
     if text and text[0] in "<>≤≥":
@@ -586,7 +606,22 @@ def rank(
     qs = stats.bh([c["p"] for c in candidates])
     best: dict = {}
     for c, q in zip(candidates, qs, strict=True):
-        if q is None or q >= Q:
+        # Locked to Split by's attribute, the card flags what Split view
+        # flags (8 points, or 1.5x, on 30+ units), so the two never disagree;
+        # otherwise a gap must pass the test across every group checked.
+        split_rule = locked and (
+            (c.get("ratio") or 0) >= RATIO_CLEAR - 1e-9
+            if short
+            else c["mag"] >= WORSE_POINTS - 1e-9
+        )
+        if not split_rule and (q is None or q >= Q):
+            continue
+        # A significant gap still has to be big enough to be "hit hardest":
+        # 5 points on a rate, 1.5x as often on falls short, however many
+        # attributes were checked.
+        if short and (c.get("ratio") or 0) < RATIO_CLEAR - 1e-9:
+            continue
+        if not short and c["mag"] < MIN_GAP_POINTS - 1e-9:
             continue
         pair = (c["topic_id"], c["property"]["key"])
         score = c["ratio"] if short else c["mag"]
@@ -617,6 +652,31 @@ def rank(
     return out
 
 
+WEAK_ROWS = 3
+
+
+def weak_rows(candidates: list[dict], *, short: bool = False) -> list[dict]:
+    """When no group is clearly worse: the biggest gaps there are (at most
+    WEAK_ROWS, one per topic and attribute), marked ``weak`` and never
+    ``clear``, so the card draws them in neutral ink."""
+    best: dict = {}
+    for c in candidates:
+        pair = (c["topic_id"], c["property"]["key"])
+        score = (c.get("ratio") or 0) if short else c["mag"]
+        if pair not in best or score > best[pair][0]:
+            best[pair] = (score, c)
+    out = []
+    for _score, c in sorted(best.values(), key=lambda sc: -sc[0])[:WEAK_ROWS]:
+        item = {k: v for k, v in c.items() if k not in ("p", "mag")}
+        for key in ("value", "rest", "gap"):
+            item[key] = round(item[key], 4)
+        item["ci95"] = [round(x, 4) for x in item["ci95"]]
+        item["clear"] = False
+        item["weak"] = True
+        out.append(item)
+    return out
+
+
 def _pct(x: float) -> str:
     return f"{math.floor(x * 100 + 0.5)}%"
 
@@ -628,21 +688,20 @@ def answer_for(items: list[dict], *, short: bool = False) -> dict:
     first = next((i for i in items if i.get("clear")), None)
     if first is None:
         return {"text": NONE_TEXT, "value": None, "tone": "neutral"}
-    tail = (
-        f"{first['ratio']:.1f}x"
-        if short
-        else f"{_pct(first['value'])} vs {_pct(first['rest'])}"
-    )
     label = first["v_label"]
+    if short:
+        # "Said it was done but the tool failed · Prompt v2.4: 1.8x as often"
+        return {
+            "text": f"{first['name']} · {label}: {first['ratio']:.1f}x as often",
+            "value": first["ratio"],
+            "tone": "bad",
+        }
+    tail = f"{_pct(first['value'])} vs {_pct(first['rest'])}"
     if len(f"{label} {first['name']}".split()) > 6:
         head = label
     else:
         head = f"{label} in {first['name']}"
-    return {
-        "text": f"{head} · {tail}",
-        "value": first["ratio"] if short else first["gap"],
-        "tone": "bad",
-    }
+    return {"text": f"{head} · {tail}", "value": first["gap"], "tone": "bad"}
 
 
 def cut_text(text: str, size: int) -> str:
@@ -697,13 +756,18 @@ def _unit(config) -> str:
 
 
 def load_topics(project, row_lens: str, topic_id: str | None) -> dict:
-    """{topic id: name} of the active topics of the lens, without expected
-    hand-offs (explore.js:1064)."""
+    """{topic id: name} of the lens's active top-level topics, the rows its
+    list shows, without expected hand-offs (explore.js:1064). A sub-topic's
+    units count under its topic, as in Split view, so a sub-topic (one of a
+    hand-off topic's included) never ranks as a topic of its own. A topic
+    page's read keeps the one topic it asks for."""
     qs = Topic.objects.filter(
         project=project, lens=row_lens, status="active", expected_handoff=False
     )
     if topic_id:
         qs = qs.filter(id=topic_id)
+    else:
+        qs = qs.filter(parent__isnull=True)
     return {str(t["id"]): t["name"] for t in qs.values("id", "name")}
 
 
@@ -730,70 +794,105 @@ def count_units(project, config, window, unit_ids) -> int:
     return count
 
 
-def value_totals(project, config, window, unit_ids, prop, res) -> tuple[dict, int]:
+def value_counts(project, config, window, unit_ids, keys) -> tuple[dict, int]:
+    """For each key, the window's units by the text stored under it (as
+    ``->>`` reads it), the numbers among them and the units without the key;
+    and every unit in the window. One read of the facts for every key: each
+    unit is counted once per key (``value_totals`` reads these).
+
+    Each grouped text is read as split reads it, without skill file-read
+    evidence (``stored_attribute_value``): texts that read the same add up,
+    and one that reads empty counts with the units without the key. A key
+    whose values are never read back (``reserved_value_key``) is not read and
+    has no values."""
+    facts = store.facts(project, unit=_unit(config), window=window, unit_ids=unit_ids)
+    keys = list(dict.fromkeys(keys))
+    found: dict = {
+        key: {"text": Counter(), "numbers": Counter(), "unset": 0} for key in keys
+    }
+    keys = [key for key in keys if not reserved_value_key(key)]
+    if not keys:
+        return found, facts.count()
+    columns: dict = {}
+    for i, key in enumerate(keys):
+        columns[f"t{i}"] = KeyTextTransform(key, "attrs")
+        columns[f"y{i}"] = Func(
+            KeyTransform(key, "attrs"),
+            function="jsonb_typeof",
+            output_field=CharField(),
+        )
+        columns[f"h{i}"] = HasKey(F("attrs"), key)
+    inner = facts.order_by().values(**columns)
+    inner_sql, params = store.sql_of(inner)
+    values_sql = ", ".join(
+        f'({i}, u."t{i}", u."y{i}", u."h{i}")' for i in range(len(keys))
+    )
+    sql = (
+        f"SELECT kv.i, kv.t, kv.y, kv.h, COUNT(*) FROM ({inner_sql}) AS u "
+        f"CROSS JOIN LATERAL (VALUES {values_sql}) AS kv(i, t, y, h) "
+        "GROUP BY 1, 2, 3, 4"
+    )
+    with connections[inner.db].cursor() as cursor:
+        cursor.execute(sql, params)
+        rows = cursor.fetchall()
+    total = 0
+    for i, text, kind, has, n in rows:
+        key = keys[i]
+        entry = found[key]
+        if i == 0:
+            total += n
+        if not has:
+            entry["unset"] += n
+        if text is None:
+            continue
+        # One check per grouped text, never per unit.
+        value = stored_attribute_value(text, key=key)
+        if not value:
+            entry["unset"] += n
+            continue
+        entry["text"][value] += n
+        if kind == "number":
+            # The float ::double precision reads from the same text.
+            entry["numbers"][float(text)] += n
+    return found, total
+
+
+def value_totals(
+    project, config, window, unit_ids, prop, res, counts=None
+) -> tuple[dict, int]:
     """Units per group across every topic, for the falls-short ratio: a
     grouped count on the attribute; number groups count their cut. Other is
     what is left after the listed groups and the unset ones. A key whose
     values are never read back (``reserved_value_key``) has no groups, and a
     value that reads empty without skill file-read evidence is not set, as
-    split reads it."""
-    facts = store.facts(project, unit=_unit(config), window=window, unit_ids=unit_ids)
-    total = facts.count()
+    split reads it (``value_counts``). ``counts``: ``value_counts`` already
+    read for the key."""
     key = prop["key"]
+    if counts is None:
+        counts = value_counts(project, config, window, unit_ids, [key])
+    found, total = counts
     if reserved_value_key(key):
         return {}, total
+    entry = found[key]
     values = res.get("values") or []
     totals: dict = {}
-    emptied = 0
     bucketed = (res.get("property") or {}).get("kind") == "buckets"
     if bucketed:
-        typed = facts.annotate(
-            hurt_type=Func(
-                KeyTransform(key, "attrs"),
-                function="jsonb_typeof",
-                output_field=CharField(),
-            )
-        ).annotate(
-            hurt_num=Case(
-                When(
-                    hurt_type="number",
-                    then=Cast(KeyTextTransform(key, "attrs"), FloatField()),
-                ),
-                default=None,
-                output_field=FloatField(),
-            )
-        )
         for val in values:
             cut = val.get("cut") or {}
             if val.get("is_other") or val.get("is_unset") or not cut:
                 continue
-            group = typed.filter(hurt_num__isnull=False)
-            if cut.get("lo") is not None:
-                group = group.filter(hurt_num__gte=cut["lo"])
-            if cut.get("hi") is not None:
-                group = group.filter(hurt_num__lt=cut["hi"])
-            totals[vkey(val.get("v"))] = group.count()
+            lo, hi = cut.get("lo"), cut.get("hi")
+            totals[vkey(val.get("v"))] = sum(
+                n
+                for number, n in entry["numbers"].items()
+                if (lo is None or number >= lo) and (hi is None or number < hi)
+            )
     else:
-        counts: dict[str | None, int] = {}
-        rows = (
-            facts.order_by()
-            .annotate(hurt_val=KeyTextTransform(key, "attrs"))
-            .values("hurt_val")
-        )
-        for row in rows.annotate(n=Count("id")):
-            if row["hurt_val"] is not None:
-                # A value is grouped as split reads it, without skill
-                # file-read evidence; values that read the same add up, and
-                # one that reads empty is not set (split's _norm).
-                text = stored_attribute_value(str(row["hurt_val"]), key=key)
-                if not text:
-                    emptied += row["n"]
-                    continue
-                counts[text] = counts.get(text, 0) + row["n"]
         for val in values:
             if not (val.get("is_other") or val.get("is_unset")):
-                totals[vkey(val.get("v"))] = counts.get(vkey(val.get("v")), 0)
-    unset = facts.exclude(attrs__has_key=key).count() + emptied
+                totals[vkey(val.get("v"))] = entry["text"].get(vkey(val.get("v")), 0)
+    unset = entry["unset"]
     listed = sum(totals.values())
     for val in values:
         if val.get("is_unset"):
@@ -1050,6 +1149,7 @@ def _compute(
         )
 
     candidates: list[dict] = []
+    pending: list[tuple[dict, dict]] = []
     results: dict = {}
     checked = 0
     # One read of the units for every attribute; each is then grouped in
@@ -1123,12 +1223,27 @@ def _compute(
             if not (v.get("is_other") or v.get("is_unset"))
         )
         if short:
-            totals, total = value_totals(project, config, window, unit_ids, prop, res)
-            candidates.extend(short_candidates(res, prop, names, totals, total))
+            # Each group's units across every topic are counted once for all
+            # of them, below.
+            pending.append((prop, res))
         else:
             candidates.extend(want_candidates(res, prop, names, hib=hib))
+    if pending:
+        counts = value_counts(
+            project, config, window, unit_ids, [prop["key"] for prop, _ in pending]
+        )
+        for prop, res in pending:
+            totals, total = value_totals(
+                project, config, window, unit_ids, prop, res, counts=counts
+            )
+            candidates.extend(short_candidates(res, prop, names, totals, total))
 
     items = rank(candidates, locked=locked, short=short)
+    weak = not items
+    if weak:
+        # Nothing clearly worse: the chart still draws what there is, the
+        # biggest gaps in neutral ink, under the answer that says so.
+        items = weak_rows(candidates, short=short)
     if params.get("grid"):
         extra["grid"] = call_grid(
             project,
@@ -1141,9 +1256,10 @@ def _compute(
             measure_id=m,
         )
     note = f"Checked {checked} of {len(props)} attributes" if extra["partial"] else None
-    if not items:
+    if weak:
+        # The answer already says no group is clearly worse; the note would
+        # say it again.
         state = "weak"
-        note = note or WEAK_NOTE
     return envelope(
         title=title,
         scope_tag=scope_tag,

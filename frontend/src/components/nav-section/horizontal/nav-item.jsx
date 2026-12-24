@@ -93,7 +93,7 @@ const NavItem = forwardRef(
         {caption && (
           <Tooltip title={caption} arrow>
             <Iconify
-              width={16}
+              width={14}
               icon="solar:info-circle-linear"
               className="caption"
             />
@@ -108,7 +108,7 @@ const NavItem = forwardRef(
 
         {hasChild && (
           <Iconify
-            width={16}
+            width={14}
             className="arrow"
             icon={
               subItem

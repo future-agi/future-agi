@@ -362,13 +362,13 @@ func TestTruthF8_OAuthStartRequiresConfiguredClientID(t *testing.T) {
 
 	// Built-in provider without a default or workspace client_id MUST return 400 oauth_client_not_configured.
 	body, _ := json.Marshal(OAuthStartRequest{
-		Provider: "xai-oauth",
+		Provider: "google-oauth",
 		Scope:    ScopeWorkspacePool,
 	})
 	rec := httptest.NewRecorder()
 	h.StartOAuth(rec, httptest.NewRequest(http.MethodPost, "/v1/account-pools/oauth/start", bytes.NewReader(body)))
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "oauth_client_not_configured") {
-		t.Fatalf("StartOAuth xai-oauth without client_id got HTTP %d body=%s, want 400 oauth_client_not_configured", rec.Code, rec.Body.String())
+		t.Fatalf("StartOAuth google-oauth without client_id got HTTP %d body=%s, want 400 oauth_client_not_configured", rec.Code, rec.Body.String())
 	}
 
 	// OpenRouter PKCE does not use client_id and still works.
@@ -383,16 +383,16 @@ func TestTruthF8_OAuthStartRequiresConfiguredClientID(t *testing.T) {
 		t.Fatalf("StartOAuth openrouter-oauth got HTTP %d body=%s, want 200", recOR.Code, recOR.Body.String())
 	}
 
-	// Once client_id is configured, xai-oauth succeeds.
+	// Once client_id is configured, google-oauth succeeds.
 	okBody, _ := json.Marshal(OAuthStartRequest{
-		Provider:    "xai-oauth",
+		Provider:    "google-oauth",
 		Scope:       ScopeWorkspacePool,
-		ClientID:    "xai-client-123",
+		ClientID:    "google-client-123",
 		RedirectURI: "https://app.example.com/callback",
 	})
 	recOK := httptest.NewRecorder()
 	h.StartOAuth(recOK, httptest.NewRequest(http.MethodPost, "/v1/account-pools/oauth/start", bytes.NewReader(okBody)))
 	if recOK.Code != http.StatusOK {
-		t.Fatalf("StartOAuth xai-oauth with client_id got HTTP %d body=%s, want 200", recOK.Code, recOK.Body.String())
+		t.Fatalf("StartOAuth google-oauth with client_id got HTTP %d body=%s, want 200", recOK.Code, recOK.Body.String())
 	}
 }

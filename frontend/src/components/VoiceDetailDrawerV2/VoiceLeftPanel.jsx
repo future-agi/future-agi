@@ -192,7 +192,7 @@ const VoiceLeftPanel = ({
                   >
                     <Typography
                       sx={{
-                        fontSize: 12,
+                        fontSize: 11,
                         fontWeight: 600,
                         color: "text.secondary",
                         textTransform: "none",

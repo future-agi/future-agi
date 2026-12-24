@@ -110,7 +110,7 @@ function GroupHeaderRow({
                   ? "solar:alt-arrow-down-linear"
                   : "solar:alt-arrow-right-linear"
               }
-              width={12}
+              width={11}
               sx={{ color: "text.tertiary", flexShrink: 0 }}
             />
           </IconButton>
@@ -185,7 +185,7 @@ function EpochRow({
             {icon && (
               <Iconify
                 icon={icon}
-                width={14}
+                width={13}
                 sx={{ color: "text.subtitle", flexShrink: 0 }}
               />
             )}

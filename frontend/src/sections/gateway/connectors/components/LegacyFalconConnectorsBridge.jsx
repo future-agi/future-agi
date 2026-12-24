@@ -83,6 +83,7 @@ function LegacyFalconConnectorsBridgeContent() {
         variant="outlined"
         action={
           <Button
+            variant="outlined"
             color="inherit"
             size="small"
             onClick={() => setExpanded((prev) => !prev)}

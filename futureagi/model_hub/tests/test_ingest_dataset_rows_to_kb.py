@@ -207,6 +207,57 @@ class TestIngestDatasetRowsToKb:
         assert kb.status == StatusType.PARTIAL_COMPLETED.value
         assert kb.last_error == "1 row(s) failed to index. boom"
 
+    def test_each_attempt_clears_only_this_datasets_chunks(
+        self, mocker, organization, kb
+    ):
+        """A Temporal retry starts again from the first row. Files can have been
+        added to the KB by then, so the clear is by dataset, never KB-wide."""
+        dataset, columns = _dataset_with_rows(organization, [{"body": "only"}])
+        indexer = mocker.patch(f"{MODULE}.KBIndexer").return_value
+
+        for _attempt in range(2):
+            ingest_dataset_rows_to_kb(
+                str(dataset.id),
+                [str(columns["body"].id)],
+                str(kb.id),
+                str(organization.id),
+            )
+
+        names = [
+            name
+            for name, _args, _kwargs in indexer.mock_calls
+            if name in ("remove_dataset_chunks_from_kb", "process_content")
+        ]
+        assert names == [
+            "remove_dataset_chunks_from_kb",
+            "process_content",
+            "remove_dataset_chunks_from_kb",
+            "process_content",
+        ]
+        indexer.remove_dataset_chunks_from_kb.assert_called_with(
+            str(dataset.id), str(kb.id), str(organization.id)
+        )
+        indexer.remove_all_chunks_from_kb.assert_not_called()
+        # The clear finds chunks by the dataset id they were stored with.
+        for call in indexer.process_content.call_args_list:
+            assert call.kwargs["source_dataset_id"] == str(dataset.id)
+
+    def test_a_failed_clear_still_indexes_the_rows(self, mocker, organization, kb):
+        dataset, columns = _dataset_with_rows(organization, [{"body": "only"}])
+        indexer = mocker.patch(f"{MODULE}.KBIndexer").return_value
+        indexer.remove_dataset_chunks_from_kb.side_effect = RuntimeError("ch down")
+
+        result = ingest_dataset_rows_to_kb(
+            str(dataset.id),
+            [str(columns["body"].id)],
+            str(kb.id),
+            str(organization.id),
+        )
+
+        assert result == {"indexed": 1, "errors": 0}
+        kb.refresh_from_db()
+        assert kb.status == StatusType.COMPLETED.value
+
 
 @pytest.mark.integration
 class TestDeleteDatasetSourcedKb:

@@ -1,0 +1,26 @@
+case_key: local_desktop_cua
+name: Local Desktop CUA archive agent
+tiers:
+- full
+source:
+  kind: archive
+  fixture: local-desktop-cua
+  source_fingerprint: fc7564cb89e7e204f051c3e58dd012d5244fd6c8824b4909568117f97df13c4e
+  origin:
+    repository: future-agi/certification-agents
+    commit_sha: b1644fa9c1190b7f4f61c7871de3ad556f5ea69f
+    path: product_flows/local-desktop-cua
+agent:
+  connector: auto
+  credentials:
+  - openai-agentcc
+  env_preset: agentcc-openai
+  hints:
+    surface_works_by: screen
+    desktop_environment: true
+authorization: futureagi
+expect:
+  outcome: completed
+known_issue:
+  url: https://github.com/future-agi/future-agi/issues/14910
+  reason: validate_timeout_local_desktop_cua

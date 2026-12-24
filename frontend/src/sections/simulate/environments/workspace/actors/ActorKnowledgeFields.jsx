@@ -57,7 +57,7 @@ function KnowChip({ tag, label, onRemove, danger }) {
         onClick={onRemove}
         sx={{ p: 0.25 }}
       >
-        <Iconify icon="solar:close-linear" width={12} />
+        <Iconify icon="solar:close-linear" width={11} />
       </IconButton>
     </Stack>
   );
@@ -74,7 +74,7 @@ function AddButton({ icon = "solar:add-circle-linear", children, ...rest }) {
     <Button
       variant="outlined"
       size="small"
-      startIcon={<Iconify icon={icon} width={14} />}
+      startIcon={<Iconify icon={icon} width={13} />}
       sx={{ color: "text.secondary" }}
       {...rest}
     >
@@ -121,7 +121,7 @@ function SourceRow({ label, on, disabled, note, onClick }) {
           </Typography>
         )}
       </Box>
-      {on && <Iconify icon="solar:check-read-linear" width={16} />}
+      {on && <Iconify icon="solar:check-read-linear" width={14} />}
     </ButtonBase>
   );
 }
@@ -245,7 +245,7 @@ export default function ActorKnowledgeFields({
             sx={{
               typography: "s2",
               color: "text.secondary",
-              lineHeight: "26px",
+              lineHeight: "23px",
             }}
           >
             {F.knowsNothing}

@@ -294,6 +294,7 @@ func pricesOf(info *ModelInfo, providerID string) (Prices, bool) {
 		Qualified:    providerID != "" && strings.HasPrefix(info.ID, providerID+"/"),
 	}
 	p.Card.InputImage = p.Card.Image > 0 && !info.Pricing.outputPerImageSet && info.Pricing.OutputPerImage == 0
+	p.Card.AlsoInputImage = p.Card.Image > 0 && !p.Card.InputImage && firstPositive(info.Pricing.InputPerImage, ext.PerImage) > 0
 	c := p.Card
 	priced := c.Prompt > 0 || c.Completion > 0 || c.Request > 0 || c.Image > 0 ||
 		p.PerCharacter > 0 || p.PerSecond > 0 || p.PerQuery > 0

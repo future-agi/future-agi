@@ -12,13 +12,20 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub/recognize"
 )
 
-// Each exception is exactly one additional phone token in place of a literal
-// byte range. Pin its bounds in the INPUT, not the rendered text: this lets
-// the test prove that no Python replacement was removed or relabelled.
-var goldenExtraPhones = map[string]struct {
+// goldenPhoneMatchers are the phone recognizers every golden test runs with:
+// the default superset and the parity matcher behind FI_PII_PHONE_MATCHER.
+var goldenPhoneMatchers = [...]PhoneMatcher{PhoneSuperset, PhoneParity}
+
+type goldenRange struct {
 	from, to int
 	reason   string
-}{
+}
+
+// goldenExtraPhones are the superset matcher's exceptions. Each exception is
+// exactly one additional phone token in place of a literal byte range. Pin
+// its bounds in the INPUT, not the rendered text: this lets the test prove
+// that no Python replacement was removed or relabelled.
+var goldenExtraPhones = map[string]goldenRange{
 	"cc-lookahead-01": {0, 13, "The excluded card prefix is still a 13-digit phone shape."},
 	"cc-sep-01":       {0, 20, "Space-separated groups contain overlapping phone shapes."},
 	"cc-trailing-01":  {19, 23, "The phone window extends past the card into the trailing digit group."},
@@ -44,6 +51,20 @@ var goldenExtraPhones = map[string]struct {
 	"ipv4-nomatch-03":           {5, 16, "The dotted groups form a phone shape, not a valid IPv4 address."},
 	"phone-negative-dotted-01":  {17, 20, "The dotted phone shape extends past the address into the last digit group."},
 	"phone-negative-version-01": {19, 30, "A version label does not exclude a dotted phone shape."},
+}
+
+// goldenParityExtraPhones are the parity matcher's exceptions: phone-metadata
+// divergences, numbers that Go's library metadata (nyaruka/phonenumbers
+// v1.5.0) accepts and Python's phonenumbers 9.0.26 does not, in the same
+// pinned form. Every other case, phone numbers included, must match the
+// reference exactly; none is listed today (see DIVERGENCES.md).
+var goldenParityExtraPhones = map[string]goldenRange{}
+
+func goldenExtraPhonesFor(phone PhoneMatcher) map[string]goldenRange {
+	if phone == PhoneParity {
+		return goldenParityExtraPhones
+	}
+	return goldenExtraPhones
 }
 
 type goldenInputs struct {
@@ -78,13 +99,14 @@ func goldenLoad(t *testing.T, name string, v any) {
 	}
 }
 
-// Non-phone analyzer spans must still match in both directions. A Python
-// phone finding can instead be covered by a different winning replacement
-// (the email local part in mixed-contained-01). Check original byte ranges,
-// independently of the byte-exact check on the final tokens and literal text.
-func goldenCheckFindings(t *testing.T, text string, expected []goldenFinding) []recognize.Finding {
+// Superset: non-phone analyzer spans must still match in both directions. A
+// Python phone finding can instead be covered by a different winning
+// replacement (the email local part in mixed-contained-01). Check original
+// byte ranges, independently of the byte-exact check on the final tokens and
+// literal text.
+func goldenCheckSupersetFindings(t *testing.T, text string, expected []goldenFinding) []recognize.Finding {
 	t.Helper()
-	found := recognize.Analyze(text)
+	found := recognize.AnalyzeWith(text, PhoneSuperset)
 	sort.Slice(found, func(i, j int) bool { return found[i].Start < found[j].Start })
 	var nonPhone []goldenFinding
 	for _, f := range found {
@@ -121,7 +143,48 @@ func goldenCheckFindings(t *testing.T, text string, expected []goldenFinding) []
 	return found
 }
 
+// Parity: analyzer spans must match the reference in both directions, phone
+// numbers included: the parity matcher runs the same matcher at the same
+// leniency over the same regions. A listed divergence permits exactly one
+// additional Go phone finding at its pinned range. Check original byte
+// ranges, independently of the byte-exact check on the final tokens and
+// literal text.
+func goldenCheckParityFindings(t *testing.T, text string, expected []goldenFinding, extra *goldenRange) []recognize.Finding {
+	t.Helper()
+	found := recognize.AnalyzeWith(text, PhoneParity)
+	sort.Slice(found, func(i, j int) bool { return found[i].Start < found[j].Start })
+	var got []goldenFinding
+	for _, f := range found {
+		got = append(got, goldenFinding{f.Entity, f.Start, f.End})
+	}
+	for _, f := range expected {
+		if f.ByteStart < 0 || f.ByteStart >= f.ByteEnd || f.ByteEnd > len(text) {
+			t.Fatal("invalid reference finding range")
+		}
+		i := slices.Index(got, f)
+		if i < 0 {
+			t.Fatalf("missing %s finding at reference byte offsets", f.EntityType)
+		}
+		got = slices.Delete(got, i, i+1)
+	}
+	if extra != nil {
+		if i := slices.Index(got, goldenFinding{recognize.EntityPhone, extra.from, extra.to}); i >= 0 {
+			got = slices.Delete(got, i, i+1)
+		}
+	}
+	if len(got) != 0 {
+		t.Fatalf("unexpected %s finding", got[0].EntityType)
+	}
+	return found
+}
+
 func TestGoldenStrings(t *testing.T) {
+	for _, phone := range goldenPhoneMatchers {
+		t.Run(phone.String(), func(t *testing.T) { goldenStrings(t, phone) })
+	}
+}
+
+func goldenStrings(t *testing.T, phone PhoneMatcher) {
 	var inputs goldenInputs
 	var expected goldenExpected
 	goldenLoad(t, "inputs.json", &inputs)
@@ -129,6 +192,7 @@ func TestGoldenStrings(t *testing.T) {
 	if len(inputs.Strings) == 0 || len(inputs.Strings) != len(expected.Strings) {
 		t.Fatal("inconsistent strings corpus size")
 	}
+	extras := goldenExtraPhonesFor(phone)
 	seen := make(map[string]bool)
 	for _, in := range inputs.Strings {
 		if seen[in.ID] {
@@ -140,12 +204,21 @@ func TestGoldenStrings(t *testing.T) {
 			if !ok || exp.Scrubbed == nil || exp.Raises != "" {
 				t.Fatal("missing reference output")
 			}
-			got, err := NewCache().ScanText(in.Text, true)
+			got, err := NewCacheWithPhoneMatcher(nil, phone).ScanText(in.Text, true)
 			if err != nil {
 				t.Fatal("strict scan failed")
 			}
-			found := goldenCheckFindings(t, in.Text, exp.Findings)
-			extra, listed := goldenExtraPhones[in.ID]
+			extra, listed := extras[in.ID]
+			var found []recognize.Finding
+			if phone == PhoneParity {
+				var pinned *goldenRange
+				if listed {
+					pinned = &extra
+				}
+				found = goldenCheckParityFindings(t, in.Text, exp.Findings, pinned)
+			} else {
+				found = goldenCheckSupersetFindings(t, in.Text, exp.Findings)
+			}
 			if !listed {
 				if got != *exp.Scrubbed {
 					t.Fatal("output differs from the reference")
@@ -182,7 +255,7 @@ func TestGoldenStrings(t *testing.T) {
 			}
 		})
 	}
-	for id := range goldenExtraPhones {
+	for id := range extras {
 		if !seen[id] {
 			t.Errorf("missing allowlisted case %s", id)
 		}
@@ -194,22 +267,24 @@ func TestGoldenStrings(t *testing.T) {
 func TestGoldenUnicodeTokens(t *testing.T) {
 	var inputs goldenInputs
 	goldenLoad(t, "inputs.json", &inputs)
-	for id, token := range map[string]string{
-		"cc-fullwidth-01":  "<CREDIT_CARD>",
-		"email-unicode-01": "<EMAIL_ADDRESS>",
-		"email-unicode-02": "<EMAIL_ADDRESS>",
-	} {
-		t.Run(id, func(t *testing.T) {
-			for _, in := range inputs.Strings {
-				if in.ID == id {
-					got, err := NewCache().ScanText(in.Text, true)
-					if err != nil || got != token {
-						t.Fatal("expected a single token covering the entire input")
+	for _, phone := range goldenPhoneMatchers {
+		for id, token := range map[string]string{
+			"cc-fullwidth-01":  "<CREDIT_CARD>",
+			"email-unicode-01": "<EMAIL_ADDRESS>",
+			"email-unicode-02": "<EMAIL_ADDRESS>",
+		} {
+			t.Run(phone.String()+"/"+id, func(t *testing.T) {
+				for _, in := range inputs.Strings {
+					if in.ID == id {
+						got, err := NewCacheWithPhoneMatcher(nil, phone).ScanText(in.Text, true)
+						if err != nil || got != token {
+							t.Fatal("expected a single token covering the entire input")
+						}
+						return
 					}
-					return
 				}
-			}
-			t.Fatal("missing Unicode fixture")
-		})
+				t.Fatal("missing Unicode fixture")
+			})
+		}
 	}
 }

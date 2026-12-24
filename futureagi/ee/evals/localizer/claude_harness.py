@@ -17,6 +17,7 @@ from ee.evals.localizer.agentcc_transport import (
 )
 from ee.evals.localizer.error_localizer import (
     ErrorLocalizer,
+    LocalizerCost,
     LocalizerResult,
     _attach_whole_org,
     _chunk,
@@ -562,12 +563,16 @@ class ClaudeAgentLocalizer(ErrorLocalizer):
                 calculate_total_cost,
             )
 
-            self.cost = {
-                **calculate_total_cost(MODEL, transport.usage),
-                "model": MODEL,
-                "token_usage": transport.usage,
-                "requests": transport.request_count,
-            }
+            priced = calculate_total_cost(MODEL, transport.usage)
+            self.cost = LocalizerCost(
+                total_cost=priced.get("total_cost"),
+                prompt_cost=priced.get("prompt_cost"),
+                completion_cost=priced.get("completion_cost"),
+                pricing_source=priced.get("pricing_source", ""),
+                model=MODEL,
+                token_usage=transport.usage,
+                requests=transport.request_count,
+            )
         return replace(case.result, cost=self.cost)
 
 

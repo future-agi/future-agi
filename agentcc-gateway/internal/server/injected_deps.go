@@ -98,6 +98,39 @@ func ModelDBPriceLookup(db func() *modeldb.ModelDB) models.PriceLookup {
 	}
 }
 
+// OwnKeyPrice is Deps().Prices for a call on an own key. A model whose listing
+// has a price beyond text (PriceCard.BeyondText) is priced from the gateway's
+// own table, when that has the model.
+func (h *Handlers) OwnKeyPrice(providerID, model, endpointID string) (models.PriceCard, bool) {
+	card, ok := h.Deps().Prices(providerID, model, endpointID)
+	if card.BeyondText() {
+		if text, found := h.tablePrice(providerID, model, endpointID); found {
+			card, ok = text, true
+		}
+	}
+	card.OwnKey = true
+	return card, ok
+}
+
+// OwnKeyHoldPrice is OwnKeyPrice for a hold that refuses no model: a listed
+// card no estimate can be made from, for its price per image, gives way to the
+// text prices of the gateway's own table too.
+func (h *Handlers) OwnKeyHoldPrice(providerID, model, endpointID string) (models.PriceCard, bool) {
+	card, ok := h.OwnKeyPrice(providerID, model, endpointID)
+	if ok && (!card.Billable() || card.Inclusive != nil) { // an inclusive card is always billable
+		if text, found := h.tablePrice(providerID, model, endpointID); found {
+			return text.WithoutImage(), true
+		}
+	}
+	return card, ok
+}
+
+// tablePrice is a model's price in the gateway's own table.
+func (h *Handlers) tablePrice(providerID, model, endpointID string) (models.PriceCard, bool) {
+	table := func() *modeldb.ModelDB { return h.ModelDB().WithoutManaged() }
+	return ModelDBPriceLookup(table)(providerID, model, endpointID)
+}
+
 // ModelDBPriced reports whether the model database db returns at call time
 // can price model. It knows no per-endpoint prices, so endpoint is not
 // consulted.

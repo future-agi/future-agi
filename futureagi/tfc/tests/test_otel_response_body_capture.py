@@ -823,3 +823,37 @@ def test_trace_and_span_tag_routes_omit_request_and_response_bodies(
     assert "http.response.body" not in attributes
     assert marker not in str(attributes)
     assert "data" not in _sentry_request(method, path)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/model-hub/skills/search/",
+        "/model-hub/skills/search",
+    ],
+)
+def test_skills_search_route_omits_bodies_and_scrubs_query(settings, monkeypatch, path):
+    """Skills POST search never records request/response bodies or query text."""
+    from tfc.logging.middleware import CallbackRequestMiddleware
+    from tfc.telemetry.naming import _scrub_library_url
+
+    settings.OTEL_CAPTURE_REQUEST_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = True
+    marker = "SYNTHETIC_SKILL_SEARCH_PHRASE"
+    attributes, _ = _captured_exchange("POST", path, marker)
+    assert "http.request.body" not in attributes
+    assert "http.response.body" not in attributes
+    assert marker not in str(attributes)
+    assert "data" not in _sentry_request("POST", path)
+
+    request = RequestFactory().post(f"{path}?content_search={marker}")
+    assert marker not in CallbackRequestMiddleware.format_request(request)
+
+    span = MagicMock()
+    _scrub_library_url(span, request)
+    set_attrs = {
+        call.args[0]: call.args[1] for call in span.set_attribute.call_args_list
+    }
+    assert set_attrs["url.query"] == "[REDACTED]"
+    assert marker not in str(set_attrs)

@@ -10,7 +10,7 @@
     "fullNamePlaceholder": "Jane Cooper",
     "emailLabel": "Correo electrónico",
     "emailPlaceholder": "tu@empresa.com",
-    "emailPasswordHelp": "Te enviaremos una contraseña por correo para completar el registro.",
+    "emailPasswordHelp": "Te enviaremos por correo un enlace para establecer tu contraseña.",
     "passwordLabel": "Contraseña",
     "passwordPlaceholder": "Ingresa tu contraseña",
     "setPasswordLabel": "Establecer contraseña",

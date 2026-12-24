@@ -258,3 +258,23 @@ def insights_spend_type() -> type | None:
     except ImportError:
         return None
     return Spend
+
+
+def insights_setup_refusal() -> dict | None:
+    """Why no Insights report can run on this install until an administrator
+    changes its setup, as a run's first step would fail with it: ``{code,
+    message}`` (Future AGI's managed models with no license key), or None
+    when a run can start or ee is absent. The agent engine reads on its own
+    models, so only the built-in engine's are asked about. Never asks the
+    managed service."""
+    try:
+        from ee.agenthub.insights import agent
+        from ee.agenthub.insights.llm import setup_refusal
+    except ImportError:
+        return None
+    if agent.enabled():
+        return None
+    refused = setup_refusal()
+    if refused is None:
+        return None
+    return {"code": refused.code, "message": str(refused)}

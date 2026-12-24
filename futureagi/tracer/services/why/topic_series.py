@@ -46,6 +46,8 @@ MAX_GROUPS = 4
 MIN_GROUP = 5
 MAX_REPORT = 1000
 MAX_FILTERED = 50_000
+# The name of a measure over every topic of a lens.
+ALL_TOPICS = "All topics"
 
 
 def _resolve_eval(project, metric):
@@ -164,8 +166,40 @@ def _value(code, row):
     return measures.from_aggregates(code, row)
 
 
+def is_all_topics(metric) -> bool:
+    """A topic measure over every session of the project rather than one
+    topic's: a lens and no topic, and no saved report. Its change can be
+    split by the lens's topics (``topic_mix``)."""
+    return (
+        isinstance(metric, dict)
+        and metric.get("type", TYPE) == TYPE
+        and not metric.get("topic_id")
+        and not metric.get("run_id")
+        and bool(metric.get("lens"))
+    )
+
+
+def _live_config(project):
+    """The project's Topics config while it is live (or paused for credits),
+    else None."""
+    config = store.config_for(project)
+    if (
+        not config
+        or not config.enabled
+        or config.status
+        not in (
+            TopicConfigStatus.LIVE,
+            TopicConfigStatus.PAUSED_CREDITS,
+        )
+    ):
+        return None
+    return config
+
+
 def resolve(project, metric):
-    """Validate the subject and take its label and direction from owned data."""
+    """Validate the subject and take its label and direction from owned data.
+    With a lens and no topic, the subject is every topic of that lens: the
+    whole project's sessions (``is_all_topics``)."""
     code = metric["id"]
     is_eval = isinstance(code, str) and code.startswith(measures.EVAL_PREFIX)
     if not is_eval and (code not in measures.BUILTIN or code == "thumbs_down_rate"):
@@ -204,21 +238,21 @@ def resolve(project, metric):
             return None
         name = category.get("name") or "Topic"
         unit = "sessions"
+    elif is_all_topics(metric):
+        # Every session of the project, split by the topics of one lens.
+        if metric.get("lens") not in LENS.values():
+            return None
+        config = _live_config(project)
+        if not config:
+            return None
+        name, lens, unit = ALL_TOPICS, metric["lens"], config.unit
     else:
         try:
-            topic_id = UUID(str(metric["topic_id"]))
+            topic_id = UUID(str(metric.get("topic_id")))
         except (ValueError, TypeError):
             return None
-        config = store.config_for(project)
-        if (
-            not config
-            or not config.enabled
-            or config.status
-            not in (
-                TopicConfigStatus.LIVE,
-                TopicConfigStatus.PAUSED_CREDITS,
-            )
-        ):
+        config = _live_config(project)
+        if not config:
             return None
         topic = Topic.no_workspace_objects.filter(
             id=topic_id,
@@ -279,6 +313,16 @@ def _facts(project, metric, start, end):
         )
         if unit_ids is None or len(unit_ids) > MAX_FILTERED:
             raise ValueError("Cannot resolve the full filtered topic for this window.")
+    facts = store.facts(project, unit=metric["unit"], window=window, unit_ids=unit_ids)
+    # One group of a group comparison (``groups.side_metric``): the sessions
+    # whose attribute holds the group's value.
+    group = metric.get("group")
+    if group:
+        facts = facts.filter(attrs__contains={group["key"]: group["value"]})
+    if is_all_topics(metric):
+        # Every session, as the project's own number on Topics reads it,
+        # whatever topic it went to.
+        return facts.order_by()
     assigned = store.assignments(
         project,
         metric["lens"],
@@ -286,11 +330,7 @@ def _facts(project, metric, start, end):
         topic_ids=[metric["topic_id"]],
         include_other=False,
     )
-    return (
-        store.facts(project, unit=metric["unit"], window=window, unit_ids=unit_ids)
-        .filter(pk__in=assigned.order_by().values("fact_id"))
-        .order_by()
-    )
+    return facts.filter(pk__in=assigned.order_by().values("fact_id")).order_by()
 
 
 def _saved(project, metric, start, end):

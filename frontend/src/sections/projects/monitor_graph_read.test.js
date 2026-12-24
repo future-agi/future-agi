@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { INTERACTIVE_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
 
 import {
+  keepPreviousGraphDataForMonitor,
   keepPreviousMonitorGraphData,
   MONITOR_GRAPH_CLIENT_TIMEOUT_MS,
   monitorGraphDisplayState,
@@ -112,5 +113,23 @@ describe("monitor graph bounded reads", () => {
       showError: true,
       showGraph: false,
     });
+  });
+
+  it("keeps previous placeholder data only for the same monitor id", () => {
+    const previous = { result: [{ timestamp: "2026-11-11T12:00:00Z", value: 1000 }] };
+    const placeholderForB = keepPreviousGraphDataForMonitor("alert-b");
+
+    expect(
+      placeholderForB(previous, { queryKey: ["alert-graph", "alert-b", "24h"] }),
+    ).toBe(previous);
+    expect(
+      placeholderForB(previous, { queryKey: ["alert-graph", "alert-a", "24h"] }),
+    ).toBeUndefined();
+    expect(placeholderForB(previous, undefined)).toBeUndefined();
+    expect(
+      keepPreviousGraphDataForMonitor(null)(previous, {
+        queryKey: ["alert-graph", null, "24h"],
+      }),
+    ).toBeUndefined();
   });
 });

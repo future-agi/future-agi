@@ -85,7 +85,7 @@ function StopControl({ fix }) {
         size="small"
         variant="outlined"
         onClick={() => setAsking(true)}
-        startIcon={<Iconify icon="solar:stop-circle-linear" width={16} />}
+        startIcon={<Iconify icon="solar:stop-circle-linear" width={14} />}
       >
         Stop
       </Button>
@@ -239,7 +239,7 @@ export default function FixHeader({ fix, runTestId, actions, onOpenLogs }) {
       >
         <Iconify
           icon="solar:alt-arrow-left-linear"
-          width={18}
+          width={16}
           sx={{ color: "text.subtitle" }}
         />
       </IconButton>

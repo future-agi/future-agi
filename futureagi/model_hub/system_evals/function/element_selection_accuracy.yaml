@@ -1,0 +1,116 @@
+eval_id: 270
+name: element_selection_accuracy
+display_name: "Element Selection Accuracy"
+description: Computes Mind2Web Element Accuracy (Ele.Acc) comparing predicted UI element selections against ground-truth target elements.
+criteria: Measures the fraction of CUA steps where the agent selected the correct target UI element.
+eval_tags:
+- CUA
+- Agent
+- Trajectory
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Predicted steps JSON list (with element/element_id or paired predicted_element/expected_element).
+    expected: Optional ground-truth steps JSON list with target element IDs.
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+
+        def _load(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse JSON input: {exc}") from exc
+            return val
+
+        def _norm(val):
+            return "" if val is None else str(val).strip().lower()
+
+        def _matches_target(pred_val, target_val):
+            p = _norm(pred_val)
+            if not p:
+                return False
+            if isinstance(target_val, list):
+                targets = {_norm(x) for x in target_val if _norm(x)}
+                return p in targets
+            t = _norm(target_val)
+            return bool(t) and p == t
+
+        out_data = _load(output)
+        exp_data = _load(expected)
+
+        pairs = []
+        if isinstance(out_data, list) and isinstance(exp_data, list) and exp_data:
+            total = max(len(out_data), len(exp_data))
+            hits = 0
+            for p_item, e_item in zip(out_data, exp_data):
+                p_el = (
+                    p_item.get("element") or p_item.get("element_id")
+                    if isinstance(p_item, dict)
+                    else p_item
+                )
+                e_el = (
+                    e_item.get("element")
+                    or e_item.get("element_id")
+                    or e_item.get("target_element")
+                    if isinstance(e_item, dict)
+                    else e_item
+                )
+                if _matches_target(p_el, e_el):
+                    hits += 1
+            if total == 0:
+                return {
+                    "score": None,
+                    "status": "skipped",
+                    "reason": "Skipped (N/A): empty element lists",
+                }
+            rate = hits / total
+            return {
+                "score": round(rate, 4),
+                "reason": (
+                    f"Element selection accuracy (Ele.Acc): {hits}/{total} ({rate:.1%})"
+                ),
+            }
+
+        if isinstance(out_data, list):
+            for row in out_data:
+                if not isinstance(row, dict):
+                    continue
+                p_el = row.get("predicted_element")
+                if p_el is None:
+                    p_el = row.get("element") or row.get("element_id")
+                e_el = row.get("expected_element")
+                if e_el is None:
+                    e_el = row.get("target_element")
+                if e_el is not None:
+                    pairs.append((p_el, e_el))
+
+        if not pairs:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no predicted and target elements provided",
+            }
+
+        hits = sum(1 for p_el, e_el in pairs if _matches_target(p_el, e_el))
+        rate = hits / len(pairs)
+        return {
+            "score": round(rate, 4),
+            "reason": (
+                f"Element selection accuracy (Ele.Acc): {hits}/{len(pairs)} ({rate:.1%})"
+            ),
+        }

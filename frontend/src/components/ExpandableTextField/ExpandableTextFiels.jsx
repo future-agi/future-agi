@@ -115,8 +115,8 @@ const ExpandableTextField = ({
             >
               <SvgColor
                 sx={{
-                  height: "16px",
-                  width: "16px",
+                  height: "14px",
+                  width: "14px",
                   bgcolor: "text.primary",
                 }}
                 src="/assets/icons/ic_maximize.svg"
@@ -155,8 +155,8 @@ const ExpandableTextField = ({
             <SvgColor
               src="/assets/icons/ic_close.svg"
               sx={{
-                height: 24,
-                width: 24,
+                height: 22,
+                width: 22,
                 bgcolor: "text.primary",
               }}
             />

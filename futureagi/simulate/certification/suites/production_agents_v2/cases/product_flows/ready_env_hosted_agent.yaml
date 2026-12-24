@@ -1,0 +1,13 @@
+case_key: ready_env_hosted_agent
+name: Hosted agent composition on prebuilt system release
+tiers:
+- full
+runner: hosted_agent
+flow:
+  name: cert-hosted-agent-banking
+  instructions: You are a helpful banking customer support agent. Verify customer identity before making
+    any account changes and follow bank policy.
+  model: vertex_ai/gemini-3.7-flash
+authorization: futureagi
+expect:
+  outcome: completed

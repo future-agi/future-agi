@@ -32,6 +32,7 @@ import {
 } from "src/sections/common/ux/oneview/headerMenuItems";
 import { isMenuKey } from "src/sections/common/ux/oneview/HeaderMenu";
 import { keyOfColId } from "./resultsColumns";
+import { isCellControl } from "./rowClickGuard";
 import { PHONE_LINE_QUERY, phoneRowHeight } from "./phoneResultLine";
 import {
   suppressGridTyping,
@@ -366,8 +367,7 @@ const ResultsGridContent = forwardRef(function ResultsGridContent(
     (e) => {
       if (e.column?.getColId?.() === "ag-Grid-SelectionColumn") return;
       const target = e.event?.target;
-      if (target?.closest?.("button, a, [role='button'], .MuiChip-root"))
-        return;
+      if (isCellControl(target)) return;
       onOpenRow?.(e.data, runOfColumn(e.column?.getColId?.()));
     },
     [onOpenRow],
@@ -456,8 +456,10 @@ const ResultsGridContent = forwardRef(function ResultsGridContent(
                 inset: 0,
                 pointerEvents: "none",
                 zIndex: 2,
-                borderTop: (t) => `1px solid ${t.palette.border?.strong ?? t.palette.text.secondary}`,
-                borderBottom: (t) => `1px solid ${t.palette.border?.strong ?? t.palette.text.secondary}`,
+                borderTop: (t) =>
+                  `1px solid ${t.palette.border?.strong ?? t.palette.text.secondary}`,
+                borderBottom: (t) =>
+                  `1px solid ${t.palette.border?.strong ?? t.palette.text.secondary}`,
               },
             }
           : {
@@ -471,8 +473,10 @@ const ResultsGridContent = forwardRef(function ResultsGridContent(
                 inset: 0,
                 pointerEvents: "none",
                 zIndex: 2,
-                borderTop: (t) => `1px solid ${t.palette.border?.strong ?? t.palette.text.secondary}`,
-                borderBottom: (t) => `1px solid ${t.palette.border?.strong ?? t.palette.text.secondary}`,
+                borderTop: (t) =>
+                  `1px solid ${t.palette.border?.strong ?? t.palette.text.secondary}`,
+                borderBottom: (t) =>
+                  `1px solid ${t.palette.border?.strong ?? t.palette.text.secondary}`,
               },
             }),
         "& .ag-cell-focus:not(.ag-cell-range-selected):focus-within, & .ag-cell-focus:not(.ag-cell-range-selected)":

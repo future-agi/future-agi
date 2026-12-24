@@ -472,6 +472,9 @@ func TestOwnKeyPrefixedModelReachesTheHostAsItsOwnID(t *testing.T) {
 			if !strings.Contains(creds[0], "org-"+c.host) && !strings.Contains(creds[0], "AKIAORGOWNKEY") {
 				t.Errorf("%s was called with %q, want the org's own credential", c.host, creds[0])
 			}
+			if got := w.Header().Values("x-agentcc-billing-mode"); len(got) != 1 || got[0] != billingBYOK {
+				t.Errorf("x-agentcc-billing-mode = %q, want %s", got, billingBYOK)
+			}
 			for id, h := range g.hosts {
 				if id == c.host {
 					continue

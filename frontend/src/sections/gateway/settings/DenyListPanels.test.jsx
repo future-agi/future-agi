@@ -55,16 +55,14 @@ const STORED = {
   },
 };
 
-const renderPanels = (props = {}) =>
-  render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <DenyListPanels {...props} />
-    </QueryClientProvider>,
-  );
+const panels = (props = {}) => (
+  <QueryClientProvider
+    client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+  >
+    <DenyListPanels {...props} />
+  </QueryClientProvider>
+);
+const renderPanels = (props) => render(panels(props));
 
 const panel = (key) => screen.getByTestId(`deny-list-${key}`);
 
@@ -120,8 +118,11 @@ describe("Deny list panels", () => {
     h.error = new Error("boom");
     renderPanels();
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Couldn't read the deny lists. Try again in a moment.",
+      "Couldn't read the deny lists.",
     );
+    expect(
+      screen.getByRole("button", { name: "Try again" }),
+    ).toBeInTheDocument();
   });
 
   it("adds a tool with a merge patch of the tool_policy deny list only", async () => {
@@ -287,6 +288,178 @@ describe("Deny list panels", () => {
     expect(
       screen.getByTestId("deny-chip-tool_policy.deny-shell"),
     ).not.toHaveAttribute("data-highlighted");
+  });
+
+  describe("when someone else changes the list during an edit", () => {
+    const listed = (version, deny) => ({
+      ...STORED,
+      version,
+      tool_policy: { ...STORED.tool_policy, deny },
+    });
+    const tools = () => within(panel("tool_policy.deny"));
+    const chips = () =>
+      tools()
+        .queryAllByTestId(/^deny-chip-/)
+        .map((chip) => chip.textContent);
+    const type = async (user, entry, text) => {
+      await user.click(tools().getByRole("button", { name: `Edit ${entry}` }));
+      const field = tools().getByLabelText(/^Edit tool/);
+      await user.clear(field);
+      await user.type(field, text);
+    };
+    const sent = () => axios.post.mock.lastCall[1];
+
+    beforeEach(() => {
+      h.config = listed(3, ["shell", "fs_write", "send_mail"]);
+    });
+
+    it("saves an edit against the list it was opened on", async () => {
+      const user = userEvent.setup();
+      renderPanels();
+      await user.click(tools().getByRole("button", { name: "Edit fs_write" }));
+      h.config = listed(4, ["fs_write", "send_mail"]);
+      await user.type(tools().getByLabelText(/^Edit tool/), "_all");
+      await user.click(tools().getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+      expect(sent()).toEqual({
+        tool_policy: { deny: ["shell", "fs_write_all", "send_mail"] },
+        expected_version: 3,
+      });
+    });
+
+    it("saves a removal against the list it was opened on", async () => {
+      const user = userEvent.setup();
+      const { rerender } = renderPanels();
+      await user.click(
+        tools().getByRole("button", { name: "Remove fs_write" }),
+      );
+      h.config = listed(4, ["fs_write", "send_mail", "delete_row"]);
+      rerender(panels());
+      await user.click(screen.getByRole("button", { name: "Remove" }));
+
+      await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+      expect(sent()).toEqual({
+        tool_policy: { deny: ["shell", "send_mail"] },
+        expected_version: 3,
+      });
+    });
+
+    it("closes a refused edit, and a second try changes the right entry", async () => {
+      const user = userEvent.setup();
+      renderPanels();
+      axios.post.mockImplementationOnce(async () => {
+        h.config = listed(4, ["fs_write", "send_mail"]);
+        throw Object.assign(new Error("refused"), { statusCode: 409 });
+      });
+      await type(user, "fs_write", "fs_all");
+      await user.click(tools().getByRole("button", { name: "Save" }));
+      await waitFor(() =>
+        expect(tools().queryByLabelText(/^Edit tool/)).toBeNull(),
+      );
+      expect(chips()).toEqual(["fs_write", "send_mail"]);
+
+      await type(user, "fs_write", "fs_all");
+      await user.click(tools().getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2));
+      expect(sent()).toEqual({
+        tool_policy: { deny: ["fs_all", "send_mail"] },
+        expected_version: 4,
+      });
+    });
+
+    it("locks the other entries of the section until the edit is closed", async () => {
+      const user = userEvent.setup();
+      const { rerender } = renderPanels();
+      await user.click(tools().getByRole("button", { name: "Edit fs_write" }));
+      h.config = listed(4, ["fs_write", "send_mail"]);
+      rerender(panels());
+
+      // The list on screen is the one the edit was opened on: an entry's place
+      // in it is another entry in the newer list.
+      expect(chips()).toEqual(["shell", "send_mail"]);
+      ["Edit shell", "Remove shell", "Edit send_mail", "Add"].forEach((name) =>
+        expect(tools().getByRole("button", { name })).toBeDisabled(),
+      );
+      await user.type(tools().getByLabelText("Add a tool name"), "x{Enter}");
+      expect(
+        tools().getByText("Save or cancel the open edit first."),
+      ).toBeInTheDocument();
+      expect(axios.post).not.toHaveBeenCalled();
+
+      await user.click(tools().getByRole("button", { name: "Cancel" }));
+      expect(chips()).toEqual(["fs_write", "send_mail"]);
+      await type(user, "send_mail", "send_all");
+      await user.click(tools().getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+      expect(sent()).toEqual({
+        tool_policy: { deny: ["fs_write", "send_all"] },
+        expected_version: 4,
+      });
+    });
+
+    it("locks the vendors during an edit of a model, and not the tools", async () => {
+      const user = userEvent.setup();
+      renderPanels();
+      await user.click(screen.getByRole("button", { name: "Edit gpt-4o" }));
+
+      expect(
+        screen.getByRole("button", { name: "Remove acme" }),
+      ).toBeDisabled();
+      expect(
+        within(panel("managed_models.deny_vendors")).getByRole("button", {
+          name: "Add",
+        }),
+      ).toBeDisabled();
+      expect(tools().getByRole("button", { name: "Edit shell" })).toBeEnabled();
+      expect(tools().getByRole("button", { name: "Add" })).toBeEnabled();
+    });
+
+    it("sends an edit once when Enter is pressed again during the save", async () => {
+      const user = userEvent.setup();
+      renderPanels();
+      let finish;
+      axios.post.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      await type(user, "fs_write", "fs_all{Enter}");
+      const save = tools().getByRole("button", { name: "Save" });
+      await waitFor(() => expect(save).toBeDisabled());
+      await user.type(tools().getByLabelText(/^Edit tool/), "{Enter}");
+      expect(axios.post).toHaveBeenCalledTimes(1);
+
+      finish({ data: { result: { gateway_synced: true } } });
+      await waitFor(() =>
+        expect(tools().queryByLabelText(/^Edit tool/)).toBeNull(),
+      );
+      expect(axios.post).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends an added entry once when Enter is pressed again during the save", async () => {
+      const user = userEvent.setup();
+      renderPanels();
+      axios.post.mockImplementationOnce(() => new Promise(() => {}));
+      const field = tools().getByLabelText("Add a tool name");
+      await user.type(field, "net_fetch{Enter}");
+      await waitFor(() =>
+        expect(tools().getByRole("button", { name: "Add" })).toBeDisabled(),
+      );
+      await user.type(field, "{Enter}");
+      expect(axios.post).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps an edit open when the save failed for another reason", async () => {
+      const user = userEvent.setup();
+      renderPanels();
+      axios.post.mockRejectedValueOnce({ statusCode: 400, result: "Bad" });
+      await type(user, "fs_write", "fs_all");
+      await user.click(tools().getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+      expect(tools().getByLabelText(/^Edit tool/)).toHaveValue("fs_all");
+    });
   });
 
   it("scrolls the highlighted list into view", () => {

@@ -29,19 +29,19 @@ func TestStdioDispatchNoticeOnlyAfterTheWrite(t *testing.T) {
 		return err
 	}
 
-	if err := send(noticed, "1", "echo", map[string]interface{}{"text": "hi"}, 5*time.Second); err != nil {
+	if err := send(noticed, "1", "echo", map[string]interface{}{"text": "hi"}, raceSlowdown*5*time.Second); err != nil {
 		t.Fatalf("echo: %v", err)
 	}
 	if n := notices.Load(); n != 1 {
 		t.Fatalf("a written request: %d notices, want 1", n)
 	}
-	if err := send(context.Background(), "2", "echo", map[string]interface{}{"text": "hi"}, 5*time.Second); err != nil {
+	if err := send(context.Background(), "2", "echo", map[string]interface{}{"text": "hi"}, raceSlowdown*5*time.Second); err != nil {
 		t.Fatalf("echo without a notice: %v", err)
 	}
 
 	// The child stops reading stdin: a 4 MiB write is cut short and never
 	// completes, so the request was not dispatched.
-	if err := send(noticed, "3", "stop_reading", nil, 5*time.Second); err != nil {
+	if err := send(noticed, "3", "stop_reading", nil, raceSlowdown*5*time.Second); err != nil {
 		t.Fatalf("stop_reading: %v", err)
 	}
 	if n := notices.Load(); n != 2 {

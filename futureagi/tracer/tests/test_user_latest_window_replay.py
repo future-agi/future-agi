@@ -189,6 +189,30 @@ def test_typed_attribute_membership_preserves_microsecond_window(workspace):
     assert "GROUP BY end_user_id, attribute_key" in sql
 
 
+def test_user_detail_metrics_replay_every_version_before_window():
+    detail = UserListQueryBuilder(
+        organization_id=PROJECT,
+        project_id=PROJECT,
+        end_user_id=USER,
+        filters=builder().filters,
+    )
+    sql, params = detail.build()
+    latest = cte(sql, "latest_candidate_spans")
+    scan = latest.split("PREWHERE", 1)[1].split("GROUP BY", 1)[0]
+    assert "start_time >=" not in scan
+    assert "start_time <" not in scan
+    assert (
+        "(project_id, observation_type, service_name, toStartOfHour(start_time), "
+        "trace_id, id) IN ("
+    ) in scan
+    assert "argMax(start_time, _version) AS latest_start_time" in latest
+    resolved = cte(sql, "resolved_candidate_spans")
+    assert "latest_is_deleted = 0" in resolved
+    assert "latest_start_time >= %(start_date)s" in resolved
+    assert "latest_start_time < %(end_date)s" in resolved
+    assert set(re.findall(r"%\((\w+)\)s", sql)) <= params.keys()
+
+
 def test_unwindowed_attribute_read_does_not_invent_window():
     sql, params = _users_attr_enrichment_query(
         project_id=PROJECT, attribute_keys=["key"]

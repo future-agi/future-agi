@@ -28,7 +28,4 @@ module.exports = [
   "src/sections/omega/sandboxes/create/CreateBlockedPanel.jsx",
   "src/sections/omega/sandboxes/create/CreateSandboxDrawer.jsx",
   "src/sections/omega/sandboxes/SandboxesListPage.jsx",
-  "src/sections/settings/PricingV3/PricingPage.jsx",
-  "src/sections/simulate/environments/workspace/BuildStoppedStrip.jsx",
-  "src/sections/simulate/environments/workspace/runs/summary/RunsSummary.jsx",
 ];

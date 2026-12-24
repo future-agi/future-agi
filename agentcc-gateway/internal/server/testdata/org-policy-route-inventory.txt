@@ -1,0 +1,160 @@
+# How the organization's provider lock and data policy hold on each route a
+# caller can execute. New or stale rows fail TestEveryProviderRouteIsHeldToTheOrgRules.
+
+# The org's provider lock and data policy are checked before the provider is called.
+checked GET /cartesia/stt/turns/websocket
+checked GET /cartesia/stt/websocket
+checked GET /cartesia/tts/websocket
+checked GET /deepgram/v1/listen
+checked GET /deepgram/v1/speak
+checked GET /v1/assistants
+checked GET /v1/assistants/{assistant_id}
+checked GET /v1/threads/{thread_id}
+checked GET /v1/threads/{thread_id}/messages
+checked GET /v1/threads/{thread_id}/messages/{message_id}
+checked GET /v1/threads/{thread_id}/runs
+checked GET /v1/threads/{thread_id}/runs/{run_id}
+checked GET /v1/threads/{thread_id}/runs/{run_id}/steps
+checked GET /v1/threads/{thread_id}/runs/{run_id}/steps/{step_id}
+checked GET /v1/vector_stores
+checked GET /v1/vector_stores/{vector_store_id}
+checked GET /v1/vector_stores/{vector_store_id}/files
+checked POST /v1/assistants
+checked POST /v1/assistants/{assistant_id}
+checked POST /v1/audio/speech
+checked POST /v1/audio/speech/stream
+checked POST /v1/audio/transcriptions
+checked POST /v1/audio/translations
+checked POST /v1/chat/completions
+checked POST /v1/completions
+checked POST /v1/decisions
+checked POST /v1/embeddings
+checked POST /v1/images/generations
+checked POST /v1/messages
+checked POST /v1/messages/count_tokens
+checked POST /v1/ocr
+checked POST /v1/rerank
+checked POST /v1/responses
+checked POST /v1/search
+checked POST /v1/systemone
+checked POST /v1/threads
+checked POST /v1/threads/runs
+checked POST /v1/threads/{thread_id}
+checked POST /v1/threads/{thread_id}/messages
+checked POST /v1/threads/{thread_id}/messages/{message_id}
+checked POST /v1/threads/{thread_id}/runs
+checked POST /v1/threads/{thread_id}/runs/{run_id}
+checked POST /v1/threads/{thread_id}/runs/{run_id}/submit_tool_outputs
+checked POST /v1/vector_stores
+checked POST /v1/vector_stores/{vector_store_id}
+checked POST /v1/vector_stores/{vector_store_id}/file_batches
+checked POST /v1/vector_stores/{vector_store_id}/files
+checked POST /v1/vector_stores/{vector_store_id}/search
+checked POST /v1/videos
+checked POST /v1beta/models/{model_action}
+checked POST /v1beta/models/{provider}/{model_action}
+
+# Only removes an object that the provider keeps, or stops a run (removingOperations).
+# The org's rules let it pass. The key's own limits hold.
+only-removes DELETE /v1/assistants/{assistant_id}
+only-removes DELETE /v1/threads/{thread_id}
+only-removes DELETE /v1/threads/{thread_id}/messages/{message_id}
+only-removes DELETE /v1/vector_stores/{vector_store_id}
+only-removes DELETE /v1/vector_stores/{vector_store_id}/files/{file_id}
+only-removes POST /v1/threads/{thread_id}/runs/{run_id}/cancel
+
+# Runs its model calls through a checked route: chat (batches, scheduled jobs,
+# A2A, delegated chat) or embeddings (MCP tool search).
+inherits POST /-/batches
+inherits POST /-/delegated/v1/chat/completions
+inherits POST /a2a
+inherits POST /cap-mcp
+inherits POST /cap-mcp/v/{vs_id}
+inherits POST /v1/a2a
+inherits POST /v1/batches
+inherits POST /v1/scheduled
+
+# Open to internal and licence keys only.
+internal-keys GET /v1/realtime
+
+# Starts no model call: stored objects, files, tools, account settings, feedback.
+# A video job keeps the provider it was accepted for, which the submit checked.
+no-model-call DELETE /cap-mcp
+no-model-call DELETE /cap-mcp/v/{vs_id}
+no-model-call DELETE /v1/async/{job_id}
+no-model-call DELETE /v1/files/{file_id}
+no-model-call DELETE /v1/responses/{id}
+no-model-call DELETE /v1/scheduled/{job_id}
+no-model-call DELETE /v1/videos/{video_id}
+no-model-call GET /cap-mcp
+no-model-call GET /cap-mcp/approvals/{approval_id}
+no-model-call GET /cap-mcp/v/{vs_id}
+no-model-call GET /cap-mcp/v/{vs_id}/approvals/{approval_id}
+no-model-call GET /v1/async/{job_id}
+no-model-call GET /v1/batches
+no-model-call GET /v1/batches/{batch_id}
+no-model-call GET /v1/capabilities
+no-model-call GET /v1/decisions/models
+no-model-call GET /v1/files
+no-model-call GET /v1/files/{file_id}
+no-model-call GET /v1/files/{file_id}/content
+no-model-call GET /v1/models/{model...}
+no-model-call GET /v1/responses/{id}
+no-model-call GET /v1/scheduled
+no-model-call GET /v1/scheduled/{job_id}
+no-model-call GET /v1/videos
+no-model-call GET /v1/videos/{video_id}
+no-model-call GET /v1/videos/{video_id}/content
+no-model-call POST /-/admin/providers/{id}/rotate/promote
+no-model-call POST /-/admin/video/jobs/{id}/attach
+no-model-call POST /-/catalog/refresh
+no-model-call POST /-/mcp/probe
+no-model-call POST /-/mcp/prompts/get
+no-model-call POST /-/mcp/resources/read
+no-model-call POST /-/mcp/test
+no-model-call POST /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/test
+no-model-call POST /-/orgs/{org_id}/alerting/channels/test
+no-model-call POST /v1/batches/{batch_id}/cancel
+no-model-call POST /v1/capabilities/echo
+no-model-call POST /v1/connectors/triggers/{endpointId}
+no-model-call POST /v1/connectors/{serverId}/proxy
+no-model-call POST /v1/count_tokens
+no-model-call POST /v1/feedback
+no-model-call POST /v1/files
+no-model-call POST /v1/tools/execute
+no-model-call POST /v1/tools/search
+no-model-call POST /v1/videos/{video_id}/cancel
+no-model-call DELETE /agentcc/account-pools/{id}
+no-model-call GET /agentcc/account-pools
+no-model-call GET /agentcc/account-pools/health
+no-model-call GET /agentcc/account-pools/models
+no-model-call GET /agentcc/account-pools/oauth/callback
+no-model-call GET /agentcc/account-pools/oauth/client-config
+no-model-call GET /agentcc/account-pools/policy
+no-model-call PATCH /agentcc/account-pools/{id}
+no-model-call POST /agentcc/account-pools
+no-model-call POST /agentcc/account-pools/models/refresh
+no-model-call POST /agentcc/account-pools/oauth/client-config
+no-model-call PUT /agentcc/account-pools/oauth/client-config
+no-model-call POST /agentcc/account-pools/oauth/exchange
+no-model-call POST /agentcc/account-pools/oauth/start
+no-model-call POST /agentcc/account-pools/policy
+no-model-call POST /agentcc/account-pools/test
+no-model-call POST /agentcc/account-pools/{id}/oauth/refresh
+no-model-call DELETE /v1/account-pools/{id}
+no-model-call GET /v1/account-pools
+no-model-call GET /v1/account-pools/health
+no-model-call GET /v1/account-pools/models
+no-model-call GET /v1/account-pools/oauth/callback
+no-model-call GET /v1/account-pools/oauth/client-config
+no-model-call GET /v1/account-pools/policy
+no-model-call PATCH /v1/account-pools/{id}
+no-model-call POST /v1/account-pools
+no-model-call POST /v1/account-pools/models/refresh
+no-model-call POST /v1/account-pools/oauth/client-config
+no-model-call PUT /v1/account-pools/oauth/client-config
+no-model-call POST /v1/account-pools/oauth/exchange
+no-model-call POST /v1/account-pools/oauth/start
+no-model-call POST /v1/account-pools/policy
+no-model-call POST /v1/account-pools/test
+no-model-call POST /v1/account-pools/{id}/oauth/refresh

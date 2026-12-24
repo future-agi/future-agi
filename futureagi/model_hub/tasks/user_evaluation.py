@@ -7,6 +7,7 @@ import structlog
 from accounts.models import workspace
 from accounts.models.workspace import Workspace
 from agentic_eval.core.utils.functions import detect_input_type
+from agentic_eval.core_evals.fi_utils.token_count_helper import usage_cost
 from django.db import (
     InterfaceError,
     OperationalError,
@@ -82,6 +83,159 @@ try:
 except ImportError:
     log_and_deduct_cost_for_api_request = None
     refund_cost_for_api_call = None
+
+
+_EVAL_EXECUTION_FAILED_MESSAGE = (
+    "Evaluation failed before completing. Please rerun this cell."
+)
+_RUNNING_CELL_STATUSES = (CellStatus.RUNNING.value, StatusType.RUNNING.value)
+
+
+def _fail_running_eval_cells(
+    user_eval_metric, message: str = _EVAL_EXECUTION_FAILED_MESSAGE
+) -> int:
+    """Flip still-running cells for ``user_eval_metric`` to ERROR and mark a
+    still-running metric as FAILED so unhandled errors do not leave cells loading."""
+    updated = 0
+    try:
+        from model_hub.models.experiments import ExperimentsTable
+        from model_hub.utils.eval_cell_status import mark_eval_cells_stopped
+
+        metric_id = getattr(user_eval_metric, "id", None)
+        dataset_id = getattr(user_eval_metric, "dataset_id", None)
+        org_id = getattr(user_eval_metric, "organization_id", None)
+        if metric_id is not None and dataset_id is not None:
+            updated += mark_eval_cells_stopped(user_eval_metric, reason=message)
+            if org_id is not None:
+                target_dataset_ids = {dataset_id}
+                source_id = getattr(user_eval_metric, "source_id", None)
+                if source_id:
+                    experiments = ExperimentsTable.objects.filter(
+                        user_eval_template_ids=user_eval_metric,
+                        dataset_id=dataset_id,
+                        dataset__organization_id=org_id,
+                        snapshot_dataset__organization_id=org_id,
+                        snapshot_dataset__deleted=False,
+                        deleted=False,
+                    ).values_list("id", "snapshot_dataset_id")
+                    for exp_id, snapshot_id in experiments:
+                        if str(exp_id) == str(source_id) and snapshot_id is not None:
+                            target_dataset_ids.add(snapshot_id)
+                col_ids = list(
+                    Column.objects.filter(
+                        Q(
+                            source=SourceChoices.EVALUATION.value,
+                            source_id=str(metric_id),
+                        )
+                        | Q(
+                            source__in=[
+                                SourceChoices.EXPERIMENT_EVALUATION.value,
+                                SourceChoices.OPTIMISATION_EVALUATION.value,
+                            ],
+                            source_id__endswith=f"-sourceid-{metric_id}",
+                        )
+                        | Q(
+                            source=SourceChoices.EVALUATION_REASON.value,
+                            source_id__endswith=f"-sourceid-{metric_id}",
+                        ),
+                        dataset_id__in=target_dataset_ids,
+                        dataset__organization_id=org_id,
+                        deleted=False,
+                    ).values_list("id", flat=True)
+                )
+                if col_ids:
+                    updated += Cell.objects.filter(
+                        column_id__in=col_ids,
+                        status__in=_RUNNING_CELL_STATUSES,
+                        deleted=False,
+                    ).update(
+                        status=CellStatus.ERROR.value,
+                        value=message,
+                        value_infos={"reason": message},
+                    )
+        if metric_id is not None:
+            UserEvalMetric.objects.filter(
+                id=metric_id, status=StatusType.RUNNING.value
+            ).update(status=StatusType.FAILED.value)
+    except Exception as exc:  # noqa: BLE001 - best-effort cleanup on failure path
+        logger.warning(
+            "fail_running_eval_cells_error",
+            eval_metric_id=str(getattr(user_eval_metric, "id", "")),
+            error_type=type(exc).__name__,
+        )
+    return updated
+
+
+def _fail_running_batch_cells(
+    column_id,
+    row_ids,
+    runner_params=None,
+    message: str = _EVAL_EXECUTION_FAILED_MESSAGE,
+) -> int:
+    """Flip still-running eval and reason cells for a failed eval batch to ERROR.
+
+    ``column_id`` passed to ``process_eval_batch_async_task`` is the experiment
+    output column (``source=experiment``), not the evaluation column. Resolve the
+    corresponding eval and paired reason columns from ``runner_params`` so we
+    never overwrite experiment output cells and actually clear stuck eval cells.
+    """
+    params = runner_params or {}
+    metric_id = params.get("user_eval_metric_id")
+    if not metric_id or not row_ids:
+        return 0
+    try:
+        from model_hub.services.experiment_utils import is_user_eval_stopped
+
+        if is_user_eval_stopped(metric_id):
+            return 0
+
+        exp_dataset_id = params.get("experiment_dataset_id")
+        if exp_dataset_id and column_id:
+            eval_col_ids = list(
+                Column.objects.filter(
+                    source=SourceChoices.EXPERIMENT_EVALUATION.value,
+                    source_id=f"{exp_dataset_id}-{column_id}-sourceid-{metric_id}",
+                    deleted=False,
+                ).values_list("id", flat=True)
+            )
+        else:
+            eval_col_ids = list(
+                Column.objects.filter(
+                    source=SourceChoices.EVALUATION.value,
+                    source_id=str(metric_id),
+                    deleted=False,
+                ).values_list("id", flat=True)
+            )
+        if not eval_col_ids:
+            return 0
+
+        reason_col_ids = list(
+            Column.objects.filter(
+                source=SourceChoices.EVALUATION_REASON.value,
+                source_id__in=[
+                    f"{col_id}-sourceid-{metric_id}" for col_id in eval_col_ids
+                ],
+                deleted=False,
+            ).values_list("id", flat=True)
+        )
+        target_col_ids = eval_col_ids + reason_col_ids
+        return Cell.objects.filter(
+            column_id__in=target_col_ids,
+            row_id__in=row_ids,
+            status__in=_RUNNING_CELL_STATUSES,
+            deleted=False,
+        ).update(
+            status=CellStatus.ERROR.value,
+            value=message,
+            value_infos={"reason": message},
+        )
+    except Exception as exc:  # noqa: BLE001 - best-effort cleanup on failure path
+        logger.warning(
+            "fail_running_batch_cells_error",
+            column_id=str(column_id),
+            error_type=type(exc).__name__,
+        )
+        return 0
 
 
 def _mark_cells_usage_limit_error(user_eval_metric, usage_check):
@@ -195,6 +349,44 @@ def _mark_cells_usage_limit_error(user_eval_metric, usage_check):
             eval_id=str(user_eval_metric.id),
             error=str(exc),
         )
+
+
+_IN_PROGRESS_RUN_PROMPT_STATUSES = (
+    StatusType.QUEUED.value,
+    StatusType.RUNNING.value,
+    StatusType.PROCESSING.value,
+    StatusType.EDITING.value,
+    StatusType.PARTIAL_RUN.value,
+)
+
+
+def _has_in_progress_run_prompt_dependency(dataset, columns_used, row_ids=None) -> bool:
+    """Return True if any referenced RUN_PROMPT column has an active RunPrompter.
+
+    Checks the RunPrompter lifecycle status (covering queued, running,
+    processing, editing, and partial-run states) in a single batched ``id__in``
+    query. ``NotStarted`` runners and orphan ``CellStatus.RUNNING`` cells on
+    already-settled runners are intentionally excluded so dependent evaluations
+    are never deferred indefinitely.
+    """
+    prompt_columns = [
+        column
+        for column in columns_used
+        if column.source == SourceChoices.RUN_PROMPT.value
+    ]
+    if not prompt_columns:
+        return False
+
+    prompt_source_ids = [
+        column.source_id for column in prompt_columns if column.source_id
+    ]
+    if not prompt_source_ids:
+        return False
+
+    return RunPrompter.objects.filter(
+        id__in=prompt_source_ids,
+        status__in=_IN_PROGRESS_RUN_PROMPT_STATUSES,
+    ).exists()
 
 
 def process_single_evaluation(user_eval_metric):
@@ -363,20 +555,14 @@ def process_single_evaluation(user_eval_metric):
     )
 
     try:
-        skip_process = False
-        for column in columns_used:
-            if column.source == SourceChoices.RUN_PROMPT.value:
-                if RunPrompter.objects.filter(
-                    id=column.source_id,
-                    status__in=[
-                        StatusType.RUNNING.value,
-                        StatusType.EDITING.value,
-                        StatusType.PARTIAL_RUN.value,
-                    ],
-                ).exists():
-                    logger.info(f"{user_eval_metric.id} depends on a running prompt")
-                    skip_process = True
-                    break
+        skip_process = _has_in_progress_run_prompt_dependency(
+            user_eval_metric.dataset, columns_used
+        )
+        if skip_process:
+            logger.info(
+                "process_single_evaluation_waiting_on_prompt",
+                eval_id=str(user_eval_metric.id),
+            )
 
         if not skip_process:
             # Inject distributed cancel checker into runner if it supports it
@@ -411,6 +597,7 @@ def process_single_evaluation(user_eval_metric):
             error_type=type(e).__name__,
             exception_traceback=sanitized_exception_traceback(e),
         )
+        _fail_running_eval_cells(user_eval_metric)
         raise
     finally:
         # Always mark as completed and clear any cancel flags
@@ -541,6 +728,7 @@ def process_experiment_evaluation(user_eval_metric):
             error_type=type(e).__name__,
             exception_traceback=sanitized_exception_traceback(e),
         )
+        _fail_running_eval_cells(user_eval_metric)
         raise
     finally:
         # Always mark as completed and clear any cancel flags
@@ -809,6 +997,7 @@ def process_eval_batch_async_task(column_id, row_ids, runner_params):
             error_type=type(e).__name__,
             exception_traceback=sanitized_exception_traceback(e),
         )
+        _fail_running_batch_cells(column_id, row_ids, runner_params)
     finally:
         close_old_connections()
 
@@ -1693,13 +1882,10 @@ def process_single_error_localization(task_id):
             except ImportError:
                 llm_usage_properties = lambda obj: {}
 
-            actual_cost = getattr(localizer, "cost", {}).get("total_cost") or 0
-            if not actual_cost and hasattr(localizer, "llm"):
-                actual_cost = getattr(localizer.llm, "cost", {}).get("total_cost") or 0
-            if not actual_cost:
-                error_agent = getattr(localizer, "error_agent", None)
-                error_llm = getattr(error_agent, "llm", None)
-                actual_cost = getattr(error_llm, "cost", {}).get("total_cost") or 0
+            # An unknown model price bills a model cost of 0 and flags the event.
+            actual_cost, cost_flag = usage_cost(
+                getattr(localizer, "cost", None), source="error_localizer"
+            )
             if BillingConfig is not None:
                 credits = BillingConfig.get().calculate_ai_credits(actual_cost)
 
@@ -1721,6 +1907,7 @@ def process_single_error_localization(task_id):
                             "source": "error_localizer",
                             "source_id": str(task.id),
                             "raw_cost_usd": str(actual_cost),
+                            **cost_flag,
                             **llm_usage_properties(
                                 getattr(localizer, "error_agent", None)
                             ),

@@ -204,3 +204,80 @@ describe("Restore", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 });
+
+describe("Open the new kind of request", () => {
+  const TOPIC_ACTION = {
+    id: ACTION.OPEN_TOPIC,
+    label: "Open Cancel subscription",
+    tip: "Opens the topic in Topics, where its fix plan is",
+    topic: { lens: "want", topicId: "t9" },
+  };
+  // The topic is read as its page reads it (no retries here).
+  const renderTopic = (projectId) => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    return render(
+      <ThemeProvider theme={theme}>
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/why"]}>
+            <Routes>
+              <Route
+                path="/why"
+                element={
+                  <VerdictAction action={TOPIC_ACTION} projectId={projectId} />
+                }
+              />
+              <Route
+                path="/dashboard/insights/:id/topics/:lens/:topic"
+                element={<div>topic page</div>}
+              />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </ThemeProvider>,
+    );
+  };
+
+  beforeEach(() => {
+    vi.mocked(axios.get).mockReset();
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { topic: { id: "t9" } } },
+    });
+  });
+
+  it("opens its topic in Topics", () => {
+    renderTopic("p1");
+    const link = screen.getByRole("link", { name: "Open Cancel subscription" });
+    // The live topic page: a new kind of request may have no report.
+    expect(link).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p1/topics/want/t9?source=live",
+    );
+    expect(link).toHaveAttribute("data-action", ACTION.OPEN_TOPIC);
+    fireEvent.click(link);
+    expect(screen.getByText("topic page")).toBeInTheDocument();
+  });
+
+  it("shows nothing without the project", () => {
+    renderTopic(null);
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("reads the topic it opens, as the topic page reads it", async () => {
+    renderTopic("p1");
+    await waitFor(() => expect(axios.get).toHaveBeenCalled());
+    const [url, config] = vi.mocked(axios.get).mock.calls[0];
+    expect(url).toContain("/tracer/topics/t9/");
+    expect(config.params.project_id).toBe("p1");
+  });
+
+  it("shows nothing once the topic is gone", async () => {
+    vi.mocked(axios.get).mockRejectedValue({ statusCode: 404 });
+    renderTopic("p1");
+    const name = "Open Cancel subscription";
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name })).toBeNull(),
+    );
+  });
+});

@@ -208,8 +208,8 @@ test('DASH-E2E-017: a saved custom-formula metric persists a correct value, rend
 
     const sessions = await test.step('backendCheck 1: exact source identities, values and project scope', async () => {
       await expect.poll(async () => Number((await probe.ch<{ n: string }>(
-        'SELECT count() AS n FROM spans FINAL WHERE trace_id IN ({a:String}, {b:String})',
-        { a: traces[0].traceId, b: traces[1].traceId }))[0].n), POLL.SPAN_VISIBLE).toBe(EXPECTED_SOURCE_SPANS);
+        'SELECT count() AS n FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id IN ({a:String}, {b:String})',
+        { p: projectId, a: traces[0].traceId, b: traces[1].traceId }))[0].n), POLL.SPAN_VISIBLE).toBe(EXPECTED_SOURCE_SPANS);
       const [projects, rows] = await Promise.all([
         probe.pg<{ id: string }>(
           // project_workspace_scope_q includes null-workspace legacy projects
@@ -219,8 +219,8 @@ test('DASH-E2E-017: a saved custom-formula metric persists a correct value, rend
         probe.ch<Span>(`SELECT id, trace_id, project_id, toString(trace_session_id) AS trace_session_id,
           mapContains(attrs_number, 'resolved') AS has_resolved, mapContains(attrs_number, 'escalated') AS has_escalated,
           attrs_number['resolved'] AS resolved, attrs_number['escalated'] AS escalated
-          FROM spans FINAL WHERE trace_id IN ({a:String}, {b:String})`,
-        { a: traces[0].traceId, b: traces[1].traceId }),
+          FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id IN ({a:String}, {b:String})`,
+        { p: projectId, a: traces[0].traceId, b: traces[1].traceId }),
       ]);
       expect(projects).toHaveLength(1);
       expect(projects[0].id).toBe(projectId);
@@ -281,8 +281,8 @@ test('DASH-E2E-017: a saved custom-formula metric persists a correct value, rend
     // The product's last arrival is never earlier than the newest stored span
     // (settle.py: the committed arrival is a floor).
     const lastArrivalMs = Number((await probe.ch<{ ms: string }>(
-      'SELECT toUnixTimestamp64Milli(max(updated_at)) AS ms FROM spans FINAL WHERE trace_id IN ({a:String}, {b:String})',
-      { a: traces[0].traceId, b: traces[1].traceId }))[0].ms);
+      'SELECT toUnixTimestamp64Milli(max(updated_at)) AS ms FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id IN ({a:String}, {b:String})',
+      { p: projectId, a: traces[0].traceId, b: traces[1].traceId }))[0].ms);
     expect(lastArrivalMs).toBeGreaterThan(Date.now() - 10 * 60_000);
 
     await test.step('backendCheck 3: the settled conversations publish an exact, final value', async () => {

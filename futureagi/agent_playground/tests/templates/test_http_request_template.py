@@ -17,6 +17,7 @@ REQUIRED_FIELDS = {
     "input_mode",
     "output_mode",
     "config_schema",
+    "ui",
 }
 
 
@@ -24,6 +25,10 @@ REQUIRED_FIELDS = {
 class TestHttpRequestDefinitionStructure:
     def test_has_all_required_fields(self):
         assert set(HTTP_REQUEST_TEMPLATE.keys()) == REQUIRED_FIELDS
+
+    def test_palette_copy(self):
+        assert HTTP_REQUEST_TEMPLATE["display_name"] == "API Node"
+        assert HTTP_REQUEST_TEMPLATE["description"] == "Call external APIs as a step"
 
     def test_registered_in_registry(self):
         templates = get_all_templates()

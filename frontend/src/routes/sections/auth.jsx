@@ -3,7 +3,7 @@
 import React from "react";
 import { Suspense } from "react";
 import lazyWithRetry from "src/utils/lazyWithRetry";
-import { Navigate, Outlet } from "react-router-dom";
+import { Navigate, Outlet, useLocation } from "react-router-dom";
 
 import {
   AuthGuard,
@@ -28,7 +28,8 @@ const JwtRegisterPage = lazyWithRetry(loadJwtRegisterPage);
 // bootstrap so cold loads do not wait serially for the route chunk after boot.
 export const preloadAuthRouteForPath = (pathname) => {
   if (pathname === "/auth/jwt/login") return loadJwtLoginPage();
-  if (pathname === "/auth/jwt/register") return loadJwtRegisterPage();
+  if (pathname === "/auth/jwt/register" || pathname === "/auth/signup")
+    return loadJwtRegisterPage();
   if (pathname === "/auth/jwt/setup-org" || pathname === "/setup-org")
     return loadSetupOrgPage();
   return null;
@@ -56,6 +57,9 @@ const TwoFactorPage = lazyWithRetry(
 );
 const InviteAccepted = lazyWithRetry(
   () => import("src/sections/auth/jwt/invite-accepted"),
+);
+const InviteAcceptExisting = lazyWithRetry(
+  () => import("src/sections/auth/jwt/invite-accept-existing"),
 );
 
 // ----------------------------------------------------------------------
@@ -90,6 +94,10 @@ const authJwt = {
           <JwtLoginPage />
         </AuthClassicLayout>
       ),
+    },
+    {
+      path: "invitation/accept-existing/:token",
+      element: <InviteAcceptExisting />,
     },
     {
       path: "invitation/set-password/:uuid/:token",
@@ -178,9 +186,20 @@ const authJwt = {
   ],
 };
 
+function SignupRedirect() {
+  const { search, hash } = useLocation();
+  return <Navigate to={`/auth/jwt/register${search}${hash}`} replace />;
+}
+
 export const authRoutes = [
   {
     path: "auth",
-    children: [authJwt],
+    children: [
+      authJwt,
+      {
+        path: "signup",
+        element: <SignupRedirect />,
+      },
+    ],
   },
 ];

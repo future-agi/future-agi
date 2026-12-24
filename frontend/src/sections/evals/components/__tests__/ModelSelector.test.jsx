@@ -293,7 +293,16 @@ describe("ModelSelector — Jev models (bring your own key)", () => {
     ]);
   });
 
-  it("orders Turing, Jev pinned/latest, then Your Models without duplicate Jev rows", async () => {
+  it("hides models listed in excludeModels from the Future AGI section", async () => {
+    renderSelector({ excludeModels: ["turing_small", "turing_flash"] });
+    await userEvent.click(screen.getByText("Select model"));
+    await screen.findByText("local-model");
+    expect(screen.getByText("Turing Large")).toBeInTheDocument();
+    expect(screen.queryByText("Turing Small")).not.toBeInTheDocument();
+    expect(screen.queryByText("Turing Flash")).not.toBeInTheDocument();
+  });
+
+    it("orders Turing, Jev pinned/latest, then Your Models without duplicate Jev rows", async () => {
     renderSelector();
     await userEvent.click(screen.getByText("Select model"));
     await screen.findByText("local-model");

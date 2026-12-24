@@ -46,7 +46,7 @@ export default function LogsDrawer({
             aria-label={backLabel}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           >
-            <Iconify icon="solar:alt-arrow-left-linear" width={18} />
+            <Iconify icon="solar:alt-arrow-left-linear" width={16} />
           </IconButton>
           <Box flex={1} minWidth={0}>
             <Typography sx={{ typography: "m3", fontWeight: 600 }}>
@@ -64,7 +64,7 @@ export default function LogsDrawer({
             aria-label="Close logs"
             sx={{ color: "text.secondary", flexShrink: 0 }}
           >
-            <Iconify icon="solar:close-linear" width={18} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         </Stack>
         <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>

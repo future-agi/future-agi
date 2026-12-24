@@ -92,6 +92,34 @@ def test_nothing_configured_keeps_the_previous_defaults():
     assert connection["CH25_PASSWORD"] == ""
 
 
+@pytest.mark.parametrize(
+    "env,expected",
+    [
+        ({"CH25_DROP_LEGACY_CDC_CHAIN": "true"}, "all"),
+        ({"CH25_DROP_LEGACY_CDC_CHAIN": " On "}, "all"),
+        ({"CH25_DROP_LEGACY_CDC_CHAIN": "1", "CH25_QUERY_TYPES_V2_ONLY": ""}, "all"),
+        ({"CH25_DROP_LEGACY_CDC_CHAIN": "false"}, "none"),
+        ({}, "none"),
+    ],
+)
+def test_query_types_default_to_v2_where_the_legacy_chain_is_dropped(env, expected):
+    from tracer.services.clickhouse.v2.dispatch import _REGISTRY
+
+    routed = settings_module._ch25_query_types_v2_only(env)
+    types = {name for name in routed.split(",") if name}
+    assert types == (
+        {name.lower() for name in _REGISTRY} if expected == "all" else set()
+    )
+
+
+def test_an_explicit_query_type_list_wins():
+    env = {
+        "CH25_DROP_LEGACY_CDC_CHAIN": "true",
+        "CH25_QUERY_TYPES_V2_ONLY": "dashboard",
+    }
+    assert settings_module._ch25_query_types_v2_only(env) == "dashboard"
+
+
 def test_v2_client_config_connects_with_ch_password():
     v2 = settings_module._clickhouse_v2_connection(
         {**CHART_ENV, "CH25_PASSWORD": ""}, LEGACY

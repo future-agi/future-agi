@@ -115,7 +115,7 @@ export default function ExperimentEvalsCard({
             variant="contained"
             color="primary"
             onClick={onAddEvals}
-            startIcon={<Iconify icon="solar:add-linear" width={16} />}
+            startIcon={<Iconify icon="solar:add-linear" width={14} />}
             data-testid="add-eval-to-dataset"
           >
             Add eval to dataset
@@ -147,7 +147,7 @@ export default function ExperimentEvalsCard({
             startIcon={
               <Iconify
                 icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
-                width={16}
+                width={14}
               />
             }
             sx={{ typography: "s1", px: 0.5 }}

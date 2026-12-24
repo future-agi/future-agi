@@ -149,6 +149,32 @@ def test_no_fix_is_null(fix):
     assert kept["fix"] is None
 
 
+def test_a_crisp_question_and_its_track_names_are_kept_whole():
+    question = "Did the agent say a refund was done while the tool said pending?"
+    kept = root_cause.validate(
+        {
+            "text": "Cause.",
+            "question": question,
+            "track": ["said done while pending", "status reported correctly"],
+        },
+        SUMMARIES,
+    )
+    assert kept["question"] == question
+    assert kept["track"] == ["said done while pending", "status reported correctly"]
+
+    # Not a question, or too long to ask whole: none, and no names without it.
+    for asked in ("The agent said done.", "Did " + "it " * 80 + "?", 7):
+        kept = root_cause.validate(
+            {"text": "Cause.", "question": asked, "track": ["a", "b"]}, SUMMARIES
+        )
+        assert "question" not in kept and "track" not in kept
+    # One name only: the question stays, with no names.
+    kept = root_cause.validate(
+        {"text": "Cause.", "question": question, "track": ["a"]}, SUMMARIES
+    )
+    assert kept["question"] == question and "track" not in kept
+
+
 @pytest.mark.parametrize("reply", [{"text": ""}, {"text": "   "}, {}, None, "text"])
 def test_a_reply_with_no_cause_is_empty(reply):
     assert root_cause.validate(reply, SUMMARIES) == {}

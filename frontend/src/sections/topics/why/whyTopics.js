@@ -38,10 +38,15 @@ export function topicScopeText(explanation) {
   const metric = explanation?.request?.metric ?? explanation?.metric;
   if (isText(metric?.run_id)) return "Topic · report sample";
   const count = Number(explanation?.request?.scope?.filter_count) || 0;
+  // All topics: a lens and no topic.
+  const what =
+    metric?.type === "topic_measure" && !isText(metric?.topic_id)
+      ? "Every topic's sessions"
+      : "Live topic";
   if (count > 0) {
-    return `Live topic · ${count} active filter${count === 1 ? "" : "s"}`;
+    return `${what} · ${count} active filter${count === 1 ? "" : "s"}`;
   }
-  return "Live topic";
+  return what;
 }
 
 /**

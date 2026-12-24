@@ -1,0 +1,103 @@
+// What a deployment's tracing does right now, from the server's `observe`
+// answer ({enabled, link, projectId, linkError}). Turned on and traces
+// arriving are two facts: a deployment can be traced while its link to Observe
+// is still being made, is broken, or was never set up on this server.
+
+import { isBusy } from "./format";
+import { holdOf } from "./holdState";
+import { observeLinkState } from "./runMetrics";
+
+export const TRACING = Object.freeze({
+  /** The server says nothing about tracing. */
+  UNKNOWN: "unknown",
+  OFF: "off",
+  ON: "on",
+  /** On, and the link to Observe is being made. */
+  LINKING: "linking",
+  /** On, but traces do not reach Observe. */
+  FAILING: "failing",
+  /** On, but this server sends nothing to Observe. */
+  NOT_LINKED: "not-linked",
+});
+
+const LINK_STATES = {
+  linked: TRACING.ON,
+  pending: TRACING.LINKING,
+  failing: TRACING.FAILING,
+};
+
+/** The setting the server holds, or null when it does not trace deployments. */
+export function tracingSettingOf(deployment) {
+  const observe = deployment?.observe;
+  if (typeof observe?.enabled !== "boolean") return null;
+  return {
+    enabled: observe.enabled,
+    captureContent: observe.enabled && observe.captureContent !== false,
+  };
+}
+
+/**
+ * The revision a change is made on. A stopped or paused deployment has one
+ * too, though it serves nothing: the server takes a change there as well.
+ */
+export function tracedRevision(deployment) {
+  const revision = deployment?.liveRevision;
+  return Number.isSafeInteger(revision) && revision >= 1 ? revision : null;
+}
+
+/**
+ * The revision a saved change starts with, while the live one still runs with
+ * the setting it started with; null when nothing is waiting.
+ */
+function pendingRevisionOf(deployment) {
+  const from = deployment?.observe?.appliesFromRevision;
+  const live = tracedRevision(deployment);
+  return Number.isSafeInteger(from) && live !== null && from > live
+    ? from
+    : null;
+}
+
+/**
+ * What is waiting, in a sentence, or null. Every deploy sends the setting
+ * again, so "on" is often no change at all, and the sentence does not call it
+ * one. A new version is no advice while the server refuses it.
+ */
+export function pendingTracingText(deployment) {
+  const from = pendingRevisionOf(deployment);
+  if (from === null) return null;
+  const live = tracedRevision(deployment);
+  const canDeploy = !holdOf(deployment) && !isBusy(deployment.status);
+  if (deployment.observe.enabled)
+    return `Tracing is on for revision ${from} and later. Revision ${live} runs with the setting it started with.`;
+  return `Saved: tracing is off from revision ${from}. Revision ${live} keeps the setting it started with.${canDeploy ? " Deploy a new version to use the change now." : ""}`;
+}
+
+/** Where this deployment's traces go: the setting alone sends none. */
+export function traceTargetText(deployment) {
+  const { kind, reason } = observeLinkState(deployment);
+  if (kind === "linked")
+    return "When it is on, every run sends a trace to this deployment's own Observe project.";
+  if (kind === "pending")
+    return "This deployment is being linked to its own Observe project. Traces arrive there once it is.";
+  if (kind === "failing")
+    return `Traces do not reach Observe now: ${reason || "the link failed."}`;
+  return "This server sends no traces to Observe, so this setting has no effect until an administrator connects it.";
+}
+
+/** -> {state, projectId, projectName, reason} */
+export function tracingStateOf(deployment) {
+  const observe = deployment?.observe;
+  const link = observeLinkState(deployment);
+  const state = !observe
+    ? TRACING.UNKNOWN
+    : observe.enabled === false
+      ? TRACING.OFF
+      : LINK_STATES[link.kind] ||
+        (observe.enabled === true ? TRACING.NOT_LINKED : TRACING.UNKNOWN);
+  return {
+    state,
+    projectId: link.projectId || null,
+    projectName: observe?.projectName || null,
+    reason: link.reason || null,
+  };
+}

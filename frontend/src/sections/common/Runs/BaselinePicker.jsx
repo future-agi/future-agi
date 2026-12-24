@@ -181,7 +181,7 @@ const BaselinePicker = ({
           variant="outlined"
           size="small"
           onClick={() => setOpen(true)}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           aria-haspopup="dialog"
           aria-label={`Baseline ${triggerLabel}. Change baseline`}
           sx={{
@@ -357,7 +357,7 @@ const BaselinePicker = ({
                   {value === NO_BASELINE && (
                     <Iconify
                       icon="solar:check-linear"
-                      width={16}
+                      width={14}
                       sx={{ color: "primary.main" }}
                     />
                   )}
@@ -392,7 +392,7 @@ const BaselinePicker = ({
             >
               <Iconify
                 icon={canUnpin ? "solar:flag-bold" : "solar:flag-linear"}
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary" }}
               />
               <Typography typography="s1">

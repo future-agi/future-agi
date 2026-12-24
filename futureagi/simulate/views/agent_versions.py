@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
+from model_hub.utils.workspace_scope import request_organization
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.serializers.requests.agent_version import (
     AgentVersionChangeRequestSerializer,
@@ -65,8 +66,7 @@ class _AgentVersionView(APIView):
         agents = limit_without_workspace(AgentDefinition.objects.all(), request)
         agent = agents.filter(
             id=agent_id,
-            organization=getattr(request, "organization", None)
-            or request.user.organization,
+            organization=request_organization(request),
             deleted=False,
         ).first()
         if agent is None:
@@ -222,9 +222,10 @@ class AgentVersionRetryView(_AgentVersionView):
     )
     def post(self, request, agent_id, version_id, *args, **kwargs):
         agent = self._agent(request, agent_id)
-        agent_versions.retry_version(self._version(agent, version_id))
+        settled = agent_versions.retry_version(self._version(agent, version_id))
+        message = "Connector settled" if settled else "Check queued"
         return Response(
-            AgentVersionActionResponseSerializer({"message": "Check queued"}).data,
+            AgentVersionActionResponseSerializer({"message": message}).data,
             status=status.HTTP_202_ACCEPTED,
         )
 

@@ -160,8 +160,8 @@ const ReplaySessions = ({ isCollapsed, setIsCollapsed, gridApi }) => {
               // @ts-ignore
               src={"/assets/icons/custom/lucide--chevron-right.svg"}
               sx={{
-                width: "16px",
-                height: "16px",
+                width: "14px",
+                height: "14px",
                 color: "text.disabled",
                 transform: !isCollapsed ? "rotate(0deg)" : "rotate(180deg)",
                 transition: "transform 200ms ease-in-out",

@@ -238,7 +238,7 @@ const FewShotExamplesEditor = ({
           variant="outlined"
           disabled={disabled || list.length >= maxExamples}
           onClick={handleAdd}
-          startIcon={<Iconify icon="solar:add-linear" width={14} />}
+          startIcon={<Iconify icon="solar:add-linear" width={13} />}
         >
           Add example
         </Button>
@@ -303,7 +303,7 @@ const FewShotExamplesEditor = ({
                       aria-label={`Mark example ${num} positive`}
                       color={isPositive ? "success" : "default"}
                       variant={isPositive ? "filled" : "outlined"}
-                      icon={<Iconify icon="solar:check-circle-bold" width={14} />}
+                      icon={<Iconify icon="solar:check-circle-bold" width={13} />}
                       label="Positive (Pass)"
                       onClick={() => !disabled && handleToggleLabel(idx, "positive")}
                     />
@@ -315,7 +315,7 @@ const FewShotExamplesEditor = ({
                       aria-label={`Mark example ${num} negative`}
                       color={!isPositive ? "error" : "default"}
                       variant={!isPositive ? "filled" : "outlined"}
-                      icon={<Iconify icon="solar:danger-circle-linear" width={14} />}
+                      icon={<Iconify icon="solar:danger-circle-linear" width={13} />}
                       label="Negative (Fail)"
                       onClick={() => !disabled && handleToggleLabel(idx, "negative")}
                     />
@@ -354,7 +354,7 @@ const FewShotExamplesEditor = ({
                       disabled={disabled}
                       onClick={() => handleRemove(idx)}
                     >
-                      <Iconify icon="solar:trash-bin-trash-bold" width={16} />
+                      <Iconify icon="solar:trash-bin-trash-bold" width={14} />
                     </IconButton>
                   </Stack>
                 </Stack>

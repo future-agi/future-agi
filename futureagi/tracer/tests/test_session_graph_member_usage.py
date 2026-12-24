@@ -1065,3 +1065,106 @@ def test_an_unstarted_refresh_never_reads(monkeypatch, start, expected):
 
     assert published == []
     assert finished == expected
+
+
+def test_busy_retry_backoff_grows_caps_and_defers_reschedule(monkeypatch):
+    from django.core.cache import cache
+
+    from tracer.services import exact_aggregation_cache as cache_mod
+
+    cache.clear()
+    now = [1000.0]
+    monkeypatch.setattr(cache_mod.time, "time", lambda: now[0])
+    namespace = "observe-session-system-graph"
+    identity = {"project_id": PROJECT, "metric_id": "total_cost"}
+
+    delays = [
+        cache_mod.record_exact_refresh_busy(namespace, identity) for _ in range(6)
+    ]
+    assert delays == [5, 10, 20, 40, 60, 60]
+
+    # While cooling down, polls stay pending/running without enqueueing a workflow.
+    enqueued = []
+    monkeypatch.setattr(
+        cache_mod, "_configured_exact_aggregation_task_queue", lambda: "exact"
+    )
+    monkeypatch.setattr(cache_mod, "exact_refresh_workers_ready", lambda _ns: True)
+    monkeypatch.setattr(
+        cache_mod,
+        "_enqueue_exact_refresh",
+        lambda *args: enqueued.append(args) or True,
+    )
+
+    cooling = cache_mod.read_or_schedule_exact_snapshot(
+        namespace,
+        identity,
+        refresh=False,
+        pending_payload={"data": []},
+    )
+    assert cooling["query_refreshing"] is True
+    assert enqueued == []
+
+    # Once the backoff window elapses, the next poll schedules a refresh again.
+    now[0] += 61.0
+    resumed = cache_mod.read_or_schedule_exact_snapshot(
+        namespace,
+        identity,
+        refresh=False,
+        pending_payload={"data": []},
+    )
+    assert resumed["query_refreshing"] is True
+    assert len(enqueued) == 1
+    cache.clear()
+
+
+def test_busy_retry_backoff_resets_after_publish(monkeypatch):
+    from django.core.cache import cache
+
+    from tracer.services import exact_aggregation_cache as cache_mod
+
+    cache.clear()
+    namespace = "observe-session-system-graph"
+    identity = {"project_id": PROJECT, "metric_id": "total_tokens"}
+
+    assert cache_mod.record_exact_refresh_busy(namespace, identity) == 5
+    assert cache_mod.record_exact_refresh_busy(namespace, identity) == 10
+
+    monkeypatch.setattr(cache_mod, "_publish_fenced_snapshot", lambda *_a: True)
+    published = cache_mod.publish_exact_snapshot_for_refresh(
+        namespace,
+        identity,
+        {
+            "data": [],
+            "query_complete": True,
+            "query_status": "complete",
+            "query_sampled": False,
+        },
+        "token-1",
+    )
+    assert published is not None
+    assert cache_mod.record_exact_refresh_busy(namespace, identity) == 5
+    cache.clear()
+
+
+def test_busy_worker_records_backoff_interval(monkeypatch):
+    from tracer.tasks import exact_aggregation
+
+    recorded = []
+    monkeypatch.setattr(
+        exact_aggregation,
+        "record_exact_refresh_busy",
+        lambda ns, ident: recorded.append((ns, ident)) or 5,
+    )
+    worker, finished, published = _run_worker(
+        monkeypatch, ExactRefreshBusy("session member usage read already running")
+    )
+
+    worker(
+        namespace="observe-session-system-graph",
+        identity={"project_id": PROJECT},
+        refresh_token="token",
+    )
+
+    assert recorded == [("observe-session-system-graph", {"project_id": PROJECT})]
+    assert published == []
+    assert finished == [True]

@@ -700,3 +700,73 @@ def test_eval_only_keeps_the_same_attempt_and_diagnosis(
     assert not errors and ids == [str(call.pk)]
     assert before and auth_client.get(url).json()["findings"] == before
     assert _jobs(execution) == jobs
+
+
+def test_start_check_uses_force_primary_and_exists_and_one_call_set(
+    organization, workspace, monkeypatch
+):
+    from contextlib import contextmanager
+
+    import tfc.routers
+    from tracer.services import simulation_investigation
+
+    execution = _eligible_run(
+        organization, workspace, TestExecution.ExecutionStatus.COMPLETED
+    )
+    entered = []
+    seen_call_ids = []
+
+    @contextmanager
+    def _track_primary():
+        entered.append(True)
+        yield
+
+    orig_refusal = simulation_investigation.debug_failures_refusal
+
+    def _spy_refusal(exc, *, call_ids=None):
+        assert entered, "debug_failures_refusal must run inside force_primary()"
+        seen_call_ids.append(call_ids)
+        return orig_refusal(exc, call_ids=call_ids)
+
+    monkeypatch.setattr(tfc.routers, "force_primary", _track_primary)
+    monkeypatch.setattr(
+        simulation_investigation, "debug_failures_refusal", _spy_refusal
+    )
+    # _has_failing_call uses .exists(), so failing_call_count should not be called.
+    jobs = ensure_simulation_investigation(execution)
+    assert entered == [True]
+    assert len(seen_call_ids) == 1
+    assert seen_call_ids[0] is not None
+    assert {job.call_execution_id for job in jobs} <= set(seen_call_ids[0])
+
+
+def test_run_results_v3_avoids_per_request_connected_call_recount(
+    auth_client, organization, workspace, monkeypatch
+):
+    from django.core.cache import cache
+
+    from simulate.views import run_results_v3
+
+    cache.clear()
+    execution = _eligible_run(
+        organization, workspace, TestExecution.ExecutionStatus.COMPLETED
+    )
+    calls = []
+    orig = run_results_v3.connected_call_count
+
+    def _spy(exc):
+        calls.append(exc.id)
+        return orig(exc)
+
+    monkeypatch.setattr(run_results_v3, "connected_call_count", _spy)
+    url = f"/simulate/v3/test-executions/{execution.id}/calls/"
+    first = auth_client.get(url)
+    second = auth_client.get(url)
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.json()["execution"]["connected_calls"] >= 15
+    assert (
+        second.json()["execution"]["connected_calls"]
+        == first.json()["execution"]["connected_calls"]
+    )
+    assert calls == [execution.id]

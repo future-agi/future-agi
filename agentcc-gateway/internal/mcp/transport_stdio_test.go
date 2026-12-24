@@ -456,7 +456,7 @@ func TestStdioTransportHandlesLargeResponses(t *testing.T) {
 	command, args := stdioHelperCommand()
 	transport := NewStdioTransport(command, args)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), raceSlowdown*5*time.Second)
 	defer cancel()
 	if err := transport.Start(ctx); err != nil {
 		t.Fatalf("start stdio transport: %v", err)
@@ -581,7 +581,7 @@ func TestStdioFramingLimit(t *testing.T) {
 	line, _ := json.Marshal(resp)
 	call := func(tr *StdioTransport) (*Message, error) {
 		params, _ := json.Marshal(ToolCallParams{Name: "big", Arguments: map[string]interface{}{"bytes": text}})
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), raceSlowdown*5*time.Second)
 		defer cancel()
 		return tr.Send(ctx, &Message{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: MethodToolsCall, Params: params})
 	}

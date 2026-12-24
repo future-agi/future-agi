@@ -27,6 +27,7 @@ import {
   canDiscard,
   canPromote,
   canRetry,
+  CHECK_FAILED_FALLBACK,
   checkLabel,
   noCodeChangesLabel,
   environmentsLabel,
@@ -203,10 +204,17 @@ export default function AgentVersionsTab() {
     retry.mutate(
       { versionId: v.id },
       {
-        onSuccess: () =>
-          enqueueSnackbar(`${v.label} is being checked again`, {
-            variant: "info",
-          }),
+        onSuccess: (response) => {
+          const settled = response?.data?.message === "Connector settled";
+          enqueueSnackbar(
+            settled
+              ? `${v.label} connector updated`
+              : `${v.label} is being checked again`,
+            {
+              variant: settled ? "success" : "info",
+            },
+          );
+        },
         onError: (e) =>
           enqueueSnackbar(errorMessage(e), {
             variant: "error",
@@ -420,7 +428,7 @@ export default function AgentVersionsTab() {
                       {v.commitMessage}
                     </Typography>
                   )}
-                  {v.check === "failed" && v.checkFailure && (
+                  {v.check === "failed" && (
                     <Typography
                       data-testid="version-check-failure"
                       sx={{
@@ -429,7 +437,7 @@ export default function AgentVersionsTab() {
                         mt: 0.375,
                       }}
                     >
-                      {failureText(v.checkFailure)}
+                      {failureText(v.checkFailure) || CHECK_FAILED_FALLBACK}
                     </Typography>
                   )}
                   {(v.createdAt || ORIGIN_LABEL[v.origin]) && (

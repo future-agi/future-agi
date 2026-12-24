@@ -45,7 +45,7 @@ const VoiceActionsDropdown = ({ onAction, actions = VOICE_ACTIONS }) => {
           borderColor: "divider",
           borderRadius: "4px",
           bgcolor: "background.paper",
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: 500,
           fontFamily: "'Inter', sans-serif",
           color: "text.primary",
@@ -57,9 +57,9 @@ const VoiceActionsDropdown = ({ onAction, actions = VOICE_ACTIONS }) => {
           },
         }}
       >
-        <Iconify icon="solar:bolt-linear" width={14} />
+        <Iconify icon="solar:bolt-linear" width={13} />
         <span>Actions</span>
-        <Iconify icon="solar:alt-arrow-down-linear" width={12} />
+        <Iconify icon="solar:alt-arrow-down-linear" width={11} />
       </ButtonBase>
 
       <Menu
@@ -74,7 +74,7 @@ const VoiceActionsDropdown = ({ onAction, actions = VOICE_ACTIONS }) => {
               minWidth: 240,
               mt: 0.5,
               borderRadius: "8px",
-              "& .MuiMenuItem-root": { fontSize: 12, py: 0.75, px: 1.25 },
+              "& .MuiMenuItem-root": { fontSize: 11, py: 0.75, px: 1.25 },
             },
           },
         }}
@@ -89,10 +89,10 @@ const VoiceActionsDropdown = ({ onAction, actions = VOICE_ACTIONS }) => {
             dense
           >
             <ListItemIcon>
-              <Iconify icon={a.icon} width={16} />
+              <Iconify icon={a.icon} width={14} />
             </ListItemIcon>
             <ListItemText
-              primaryTypographyProps={{ fontSize: 12, fontWeight: 500 }}
+              primaryTypographyProps={{ fontSize: 11, fontWeight: 500 }}
             >
               {a.label}
             </ListItemText>

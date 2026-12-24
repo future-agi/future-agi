@@ -87,7 +87,7 @@ export default function AccountPopover({ variant }) {
       <Avatar
         src={user?.photoURL}
         alt={user?.name}
-        sx={{ width: 24, height: 24, fontSize: 11, fontWeight: 600 }}
+        sx={{ width: 24, height: 24, fontSize: 10, fontWeight: 600 }}
       >
         {user?.name?.charAt(0).toUpperCase()}
       </Avatar>
@@ -95,8 +95,8 @@ export default function AccountPopover({ variant }) {
         <Typography
           noWrap
           sx={{
-            fontSize: 12,
-            lineHeight: "16px",
+            fontSize: 11,
+            lineHeight: "14px",
             fontWeight: 500,
             color: "text.primary",
           }}
@@ -105,14 +105,14 @@ export default function AccountPopover({ variant }) {
         </Typography>
         <Typography
           noWrap
-          sx={{ fontSize: 12, lineHeight: "16px", color: "text.tertiary" }}
+          sx={{ fontSize: 11, lineHeight: "14px", color: "text.tertiary" }}
         >
           {user?.email}
         </Typography>
       </Box>
       <Iconify
         icon="solar:alt-arrow-up-linear"
-        width={14}
+        width={13}
         sx={{ color: "text.disabled", flexShrink: 0 }}
       />
     </Box>

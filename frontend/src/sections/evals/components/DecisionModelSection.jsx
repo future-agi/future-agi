@@ -58,7 +58,7 @@ export default function DecisionModelSection({
       {error && (
         <Box sx={{ px: 1.5, pb: 0.75 }} role="status">
           <Typography
-            sx={{ fontSize: 11, lineHeight: "16px", color: "text.disabled" }}
+            sx={{ fontSize: 10, lineHeight: "14px", color: "text.disabled" }}
           >
             {hasCatalog
               ? "Couldn’t refresh the catalog, showing previously loaded models."
@@ -171,8 +171,8 @@ export default function DecisionModelSection({
               >
                 <Typography
                   sx={{
-                    fontSize: 11,
-                    lineHeight: "16px",
+                    fontSize: 10,
+                    lineHeight: "14px",
                     color: "text.disabled",
                   }}
                 >
@@ -199,7 +199,7 @@ export default function DecisionModelSection({
                       });
                   }}
                   sx={{
-                    fontSize: 11,
+                    fontSize: 10,
                     maxWidth: "100%",
                     "& select": { py: 0.25 },
                     "&::before": { borderColor: "divider" },
@@ -228,8 +228,8 @@ export default function DecisionModelSection({
                   pl: 4.5,
                   pr: 1.5,
                   pb: 0.75,
-                  fontSize: 11,
-                  lineHeight: "16px",
+                  fontSize: 10,
+                  lineHeight: "14px",
                   color: "text.disabled",
                 }}
               >
@@ -244,8 +244,8 @@ export default function DecisionModelSection({
                   pl: 4.5,
                   pr: 1.5,
                   pb: 0.75,
-                  fontSize: 11,
-                  lineHeight: "16px",
+                  fontSize: 10,
+                  lineHeight: "14px",
                   color: "text.disabled",
                 }}
               >

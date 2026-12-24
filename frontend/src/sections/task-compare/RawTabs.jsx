@@ -247,7 +247,7 @@ function Transcript({ lines }) {
       >
         <Iconify
           icon="solar:magnifier-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.disabled" }}
         />
         <InputBase
@@ -294,7 +294,7 @@ function Transcript({ lines }) {
             </Box>
             <Iconify
               icon={KIND_ICON[x.kind] ?? "solar:circle-linear"}
-              width={13}
+              width={12}
               sx={{
                 flexShrink: 0,
                 mt: "2px",
@@ -463,7 +463,7 @@ export function WorkspaceTab({ lanes, onSteps }) {
                                       ? "solar:check-circle-linear"
                                       : "solar:minus-linear"
                                 }
-                                width={14}
+                                width={13}
                               />
                             </Box>
                           </CustomTooltip>
@@ -564,7 +564,7 @@ export function ScoresTab({ lanes, rowChecks = [] }) {
                               ? "solar:check-circle-linear"
                               : "solar:minus-linear"
                         }
-                        width={14}
+                        width={13}
                       />
                     </Box>
                     <Typography typography="s2" fontWeight={600}>
@@ -637,7 +637,7 @@ export function JsonTab({ lanes, onOpenTrace }) {
                 size="small"
                 disabled={!l.trial?.trace_id}
                 onClick={() => onOpenTrace(l.id)}
-                endIcon={<Iconify icon="solar:square-top-down-linear" width={14} />}
+                endIcon={<Iconify icon="solar:square-top-down-linear" width={13} />}
               >
                 Open full trace
               </Button>

@@ -1,7 +1,7 @@
 .prompt-editor-card .ql-container {
   border: none !important;
   padding: 0;
-  font-size: 16px;
+  font-size: 14px;
   color: var(--text-primary);
   font-family: "Inter", sans-serif;
   background-color: transparent;
@@ -16,8 +16,8 @@
   border: none !important;
   padding: 0;
   /* Design system: reading text and inputs are 13/20. */
-  font-size: 12px;
-  line-height: 20px;
+  font-size: 11px;
+  line-height: 18px;
   color: var(--text-primary);
   background-color: transparent;
 }
@@ -55,12 +55,12 @@
   left: 14px;
   background: var(--bg-paper);
   padding: 0 2px;
-  font-size: 11px;
+  font-size: 10px;
   color: var(--text-primary);
   pointer-events: none;
   z-index: 100;
   font-weight: 500;
-  line-height: 16px;
+  line-height: 14px;
   text-transform: capitalize;
 }
 

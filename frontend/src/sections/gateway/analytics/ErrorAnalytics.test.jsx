@@ -46,6 +46,25 @@ describe("ErrorAnalytics", () => {
     });
   });
 
+  it.each([
+    [
+      { code: "query_timeout", message: "Choose a shorter time range." },
+      "Choose a shorter time range.",
+    ],
+    [
+      { code: "bad_request", message: "column x does not exist" },
+      "Try again to load this time range.",
+    ],
+  ])("words a failed load for %o", (error, words) => {
+    mockUseAnalyticsErrors.mockReturnValue({ isLoading: false, error });
+    render(
+      <ThemeProvider theme={createTheme({ palette: palette("light") })}>
+        <ErrorAnalytics start="2026-01-01" end="2026-01-02" />
+      </ThemeProvider>,
+    );
+    expect(screen.getByText(words)).toBeInTheDocument();
+  });
+
   it.each(["light", "dark"])(
     "uses only design-system palette.data series colors for breakdown bars in %s mode",
     (mode) => {
@@ -68,9 +87,9 @@ describe("ErrorAnalytics", () => {
       expect(barCall).toBeDefined();
       const { colors } = barCall.options;
       expect(colors).toEqual(monoSeriesColors(theme).slice(0, colors.length));
-      expect(colors.every((color) => theme.palette.dataMono.includes(color))).toBe(
-        true,
-      );
+      expect(
+        colors.every((color) => theme.palette.dataMono.includes(color)),
+      ).toBe(true);
       expect(colors[0]).not.toBe(theme.palette.error.main);
     },
   );
@@ -99,7 +118,9 @@ describe("ErrorAnalytics", () => {
       .find((props) => props.type === "bar");
 
     expect(barCall).toBeDefined();
-    expect(barCall.options.colors).toEqual(monoSeriesColors(theme).slice(0, barCall.options.colors.length));
+    expect(barCall.options.colors).toEqual(
+      monoSeriesColors(theme).slice(0, barCall.options.colors.length),
+    );
     expect(
       barCall.options.colors.every((color) =>
         theme.palette.dataMono.includes(color),

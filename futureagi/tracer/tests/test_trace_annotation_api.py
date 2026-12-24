@@ -616,6 +616,194 @@ class TestTraceAnnotationAPI:
         assert annotations[0]["annotation_label_id"] == str(star_label.id)
         assert annotations[0]["annotation_value"] == 4.0
 
+    def test_get_annotation_values_span_excludes_trace_level_scores(
+        self, auth_client, user, organization, workspace, project, observation_span
+    ):
+        from tracer.tests._ch_seed import seed_ch_score
+        from tracer.views.annotation import TraceAnnotationView
+
+        trace_label = AnnotationsLabels.objects.create(
+            name=f"Trace Score {uuid.uuid4().hex[:8]}",
+            type=AnnotationTypeChoices.NUMERIC.value,
+            settings={"min": 0, "max": 10, "step_size": 1, "display_type": "slider"},
+            organization=organization,
+            workspace=workspace,
+            project=project,
+        )
+        span_label = AnnotationsLabels.objects.create(
+            name=f"Span Score {uuid.uuid4().hex[:8]}",
+            type=AnnotationTypeChoices.NUMERIC.value,
+            settings={"min": 0, "max": 10, "step_size": 1, "display_type": "slider"},
+            organization=organization,
+            workspace=workspace,
+            project=project,
+        )
+        trace_score = Score.objects.create(
+            trace=observation_span.trace,
+            observation_span=None,
+            label=trace_label,
+            annotator=user,
+            source_type="trace",
+            value={"value": 5.0},
+            score_source="human",
+            organization=organization,
+            workspace=workspace,
+            tracer_project_id=project.id,
+        )
+        span_score = Score.objects.create(
+            trace=observation_span.trace,
+            observation_span=observation_span,
+            label=span_label,
+            annotator=user,
+            source_type="observation_span",
+            value={"value": 7.0},
+            score_source="human",
+            organization=organization,
+            workspace=workspace,
+            tracer_project_id=project.id,
+        )
+        seed_ch_score(trace_score)
+        seed_ch_score(span_score)
+
+        with mock.patch.object(
+            TraceAnnotationView,
+            "_get_annotations_from_postgres",
+            side_effect=TraceAnnotationView._get_annotations_from_postgres,
+            autospec=True,
+        ) as pg_spy:
+            ch_response = auth_client.get(
+                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+                {"observation_span_id": observation_span.id},
+            )
+
+        assert ch_response.status_code == status.HTTP_200_OK, ch_response.data
+        pg_spy.assert_not_called()
+        ch_annotations = ch_response.data["result"]["annotations"]
+        assert [(a["id"], a["annotation_value"]) for a in ch_annotations] == [
+            (str(span_score.id), 7.0)
+        ]
+
+        with mock.patch.object(
+            TraceAnnotationView, "_get_annotations_from_clickhouse", return_value=[]
+        ):
+            pg_response = auth_client.get(
+                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+                {"observation_span_id": observation_span.id},
+            )
+
+        assert pg_response.status_code == status.HTTP_200_OK, pg_response.data
+        pg_annotations = pg_response.data["result"]["annotations"]
+        assert [(a["id"], a["annotation_value"]) for a in pg_annotations] == [
+            (str(span_score.id), 7.0)
+        ]
+
+    def test_get_annotation_values_trace_returns_root_span_scores_only(
+        self, auth_client, user, organization, workspace, project, observation_span
+    ):
+        from tracer.tests._ch_seed import seed_ch_score
+        from tracer.views.annotation import TraceAnnotationView
+
+        root_span = observation_span
+        child_span = ObservationSpan.objects.create(
+            id=f"child_{uuid.uuid4().hex[:16]}",
+            project=project,
+            trace=root_span.trace,
+            parent_span_id=root_span.id,
+            name=f"Child Span {uuid.uuid4().hex[:8]}",
+            observation_type="llm",
+            start_time=timezone.now(),
+            end_time=timezone.now(),
+            status="OK",
+        )
+        score_label = AnnotationsLabels.objects.create(
+            name=f"Root Only {uuid.uuid4().hex[:8]}",
+            type=AnnotationTypeChoices.NUMERIC.value,
+            settings={"min": 0, "max": 10, "step_size": 1, "display_type": "slider"},
+            organization=organization,
+            workspace=workspace,
+            project=project,
+        )
+        legacy_label = AnnotationsLabels.objects.create(
+            name=f"Legacy Root {uuid.uuid4().hex[:8]}",
+            type=AnnotationTypeChoices.NUMERIC.value,
+            settings={"min": 0, "max": 10, "step_size": 1, "display_type": "slider"},
+            organization=organization,
+            workspace=workspace,
+            project=project,
+        )
+        child_score = Score.objects.create(
+            trace=root_span.trace,
+            observation_span=child_span,
+            label=score_label,
+            annotator=user,
+            source_type="observation_span",
+            value={"value": 3.0},
+            score_source="human",
+            organization=organization,
+            workspace=workspace,
+            tracer_project_id=project.id,
+        )
+        root_score = Score.objects.create(
+            trace=root_span.trace,
+            observation_span=root_span,
+            label=score_label,
+            annotator=user,
+            source_type="observation_span",
+            value={"value": 6.0},
+            score_source="human",
+            organization=organization,
+            workspace=workspace,
+            tracer_project_id=project.id,
+        )
+        legacy_root_score = Score.objects.create(
+            trace=None,
+            observation_span=root_span,
+            label=legacy_label,
+            annotator=user,
+            source_type="observation_span",
+            value={"value": 9.0},
+            score_source="human",
+            organization=organization,
+            workspace=workspace,
+            tracer_project_id=project.id,
+        )
+        seed_ch_score(child_score)
+        seed_ch_score(root_score)
+        seed_ch_score(legacy_root_score)
+
+        expected = {
+            (str(root_score.id), 6.0),
+            (str(legacy_root_score.id), 9.0),
+        }
+
+        with mock.patch.object(
+            TraceAnnotationView,
+            "_get_annotations_from_postgres",
+            side_effect=TraceAnnotationView._get_annotations_from_postgres,
+            autospec=True,
+        ) as pg_spy:
+            ch_response = auth_client.get(
+                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+                {"trace_id": str(root_span.trace_id)},
+            )
+
+        assert ch_response.status_code == status.HTTP_200_OK, ch_response.data
+        pg_spy.assert_not_called()
+        ch_annotations = ch_response.data["result"]["annotations"]
+        assert {(a["id"], a["annotation_value"]) for a in ch_annotations} == expected
+
+        with mock.patch.object(
+            TraceAnnotationView, "_get_annotations_from_clickhouse", return_value=[]
+        ):
+            pg_response = auth_client.get(
+                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+                {"trace_id": str(root_span.trace_id)},
+            )
+
+        assert pg_response.status_code == status.HTTP_200_OK, pg_response.data
+        pg_annotations = pg_response.data["result"]["annotations"]
+        assert {(a["id"], a["annotation_value"]) for a in pg_annotations} == expected
+
     def test_get_annotation_values_excludes_other_workspace_scores(
         self, auth_client, user, organization
     ):

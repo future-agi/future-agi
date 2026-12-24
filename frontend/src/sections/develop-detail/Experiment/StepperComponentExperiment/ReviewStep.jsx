@@ -819,7 +819,7 @@ const ReviewStep = ({ control, setValue, isEditing = false }) => {
                 <Box sx={{ flex: 1 }} />
                 <Button
                   size="small"
-                  startIcon={<Iconify icon="solar:add-linear" width={16} />}
+                  startIcon={<Iconify icon="solar:add-linear" width={14} />}
                   onClick={() => append({ key: "", value: "" })}
                   disabled={metadataLocked}
                 >
@@ -851,7 +851,7 @@ const ReviewStep = ({ control, setValue, isEditing = false }) => {
                       disabled={metadataLocked}
                       onClick={() => remove(i)}
                     >
-                      <Iconify icon="solar:close-linear" width={16} />
+                      <Iconify icon="solar:close-linear" width={14} />
                     </IconButton>
                   </Box>
                 ))}

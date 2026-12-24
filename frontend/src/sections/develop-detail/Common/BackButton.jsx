@@ -23,8 +23,8 @@ const BackButton = ({ text = "", onBack }) => {
         startIcon={
           <Iconify
             icon="solar:arrow-left-linear"
-            width={16}
-            height={16}
+            width={14}
+            height={14}
             color={"text.primary"}
           />
         }

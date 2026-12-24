@@ -112,9 +112,9 @@ describe("UniversalMcpModal", () => {
         password: true,
       }),
     ]);
-    expect(
-      parsedVscode.servers["future-agi-mcp"].headers.Authorization,
-    ).toBe("Bearer ${input:agentccApiKey}");
+    expect(parsedVscode.servers["future-agi-mcp"].headers.Authorization).toBe(
+      "Bearer ${input:agentccApiKey}",
+    );
 
     fireEvent.click(screen.getByTestId("universal-mcp-client-codex"));
     const codexSnippet = screen.getByTestId(
@@ -588,7 +588,7 @@ describe("Universal MCP search-mode, filtered, unknown, and Omega CLI exposure",
     );
     expect(screen.queryByTestId("universal-mcp-auth-oauth")).toBeNull();
     expect(screen.getByTestId("universal-mcp-auth-token")).toHaveTextContent(
-      "API Key / Scoped Token (Recommended)",
+      "API key or scoped token (recommended)",
     );
   });
 
@@ -604,7 +604,7 @@ describe("Universal MCP search-mode, filtered, unknown, and Omega CLI exposure",
       />,
     );
     const oauthOption = screen.getByTestId("universal-mcp-auth-oauth");
-    expect(oauthOption).toHaveTextContent("Sign in with OAuth (Recommended)");
+    expect(oauthOption).toHaveTextContent("Sign in with OAuth (recommended)");
     expect(oauthOption.querySelector("input[type='radio']")).toBeChecked();
   });
 
@@ -751,10 +751,20 @@ describe("Universal MCP Omega CLI OAuth command", () => {
           },
         }}
         gatewayKeys={[
-          { id: "raw-id-key-1", name: "Raw ID Key", keyPrefix: "sk-raw", status: "active" },
+          {
+            id: "raw-id-key-1",
+            name: "Raw ID Key",
+            keyPrefix: "sk-raw",
+            status: "active",
+          },
         ]}
         connectedApps={[
-          { id: "linear", name: "Linear", serverIds: ["linear"], tool_count: 3 },
+          {
+            id: "linear",
+            name: "Linear",
+            serverIds: ["linear"],
+            tool_count: 3,
+          },
         ]}
       />,
     );

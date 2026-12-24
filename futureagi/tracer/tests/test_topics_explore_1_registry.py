@@ -121,7 +121,7 @@ def test_the_scope_tag_follows_the_rows_lens_and_the_measure(
     fake_view(monkeypatch, "trends")
 
     short = run(observe_project, "moved", lens="short", measure="ended_badly")
-    assert short["scope_tag"] == "Where it falls short · Ended badly"
+    assert short["scope_tag"] == "Where AI falls short · Ended badly"
     # A view that ignores the measure names only the rows' grouping.
     trends = run(observe_project, "trends", lens="feel")
     assert trends["scope_tag"] == "What users want"
@@ -231,6 +231,34 @@ def test_filtered_items_without_sessions_drop_out(monkeypatch, observe_project):
 
     assert [item["topic_id"] for item in unfiltered["items"]] == ["a", "b", "c", "d"]
     assert [item["topic_id"] for item in filtered["items"]] == ["a", "d"]
+
+
+@pytest.mark.parametrize("view", explore.VIEWS)
+def test_filters_that_keep_nothing_say_so_without_reading(
+    monkeypatch, observe_project, view
+):
+    # A filter no unit matches (an attribute nothing carries) is an empty
+    # filter, not a card that could not be drawn.
+    module = fake_view(monkeypatch, view, raises=AssertionError("read"))
+
+    result = run(observe_project, view, unit_ids=set(), params={"unit": "sessions"})
+
+    assert module.calls == []
+    assert result["state"] == "ok"
+    assert result["items"] == []
+    assert result["answer"] is None
+    assert result["note"] == "No sessions match these filters"
+    assert result["title"] == explore.VIEW_TITLES[view]
+
+
+def test_an_empty_filter_names_the_projects_units(observe_project):
+    voice = types.SimpleNamespace(source="simulator")
+    calls = explore.no_match_note(voice, {"unit": "sessions"})
+    runs = explore.no_match_note(observe_project, {"unit": "traces"})
+    sessions = explore.no_match_note(observe_project, None)
+    assert calls == "No calls match these filters"
+    assert runs == "No runs match these filters"
+    assert sessions == "No sessions match these filters"
 
 
 def test_a_custom_lens_without_a_version_is_sorting(monkeypatch, observe_project):

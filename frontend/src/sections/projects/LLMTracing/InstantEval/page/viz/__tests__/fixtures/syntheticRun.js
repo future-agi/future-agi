@@ -44,14 +44,20 @@ export const OUTAGE_COUNT = 9;
 export const OUTAGE_ERRORS = 6;
 export const REPEAT_USER = "cust_noah_131";
 
+// An outage large enough for the hub's What stands out to list it: 30 rows
+// or more (askStats SURE_ROWS).
+export const SURE_OUTAGE_COUNT = 36;
+
 /**
  * {records, questions, window, outage: {day, ids}}; `answered` is the share
- * of rows with answers (the rest are being read or not reached yet).
+ * of rows with answers (the rest are being read or not reached yet), and
+ * `outage` how many sessions the outage holds (OUTAGE_COUNT unless said).
  */
 export function syntheticRun({
   now = new Date(2026, 9, 15, 18, 0),
   seed = 7,
   answered = 1,
+  outage = OUTAGE_COUNT,
 } = {}) {
   const random = seeded(seed);
   const pick = (list) => list[Math.floor(random() * list.length)];
@@ -137,13 +143,14 @@ export function syntheticRun({
   }
   // The outage: order lookups failed and every session ended unresolved.
   const outageIds = [];
-  for (let i = 0; i < OUTAGE_COUNT; i += 1) {
+  for (let i = 0; i < outage; i += 1) {
+    // Within 2–5 PM however many there are (the first nine as always).
     const time = new Date(
       outageDay.getFullYear(),
       outageDay.getMonth(),
       outageDay.getDate(),
-      14 + Math.floor((i * 3) / OUTAGE_COUNT),
-      5 + i * 6,
+      14 + Math.floor((i * 3) / outage),
+      5 + ((i * 6) % 50),
     );
     add({
       time,

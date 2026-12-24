@@ -77,6 +77,7 @@ def serialize_evaluator_config(
     organization: Optional[Any] = None,
     workspace: Optional[Any] = None,
     eval_source: str = "fix_your_agent",
+    actor_user_id: str | None = None,
 ) -> Dict[str, Any]:
     """Serialize evaluator configuration for Temporal activities."""
     serialized_configs = [serialize_eval_config(ec) for ec in (eval_configs or [])]
@@ -95,6 +96,7 @@ def serialize_evaluator_config(
         "initial_agent_prompt": initial_agent_prompt,
         "organization_id": str(organization.id) if organization else None,
         "workspace_id": str(workspace.id) if workspace else None,
+        "actor_user_id": str(actor_user_id) if actor_user_id is not None else None,
         "eval_source": eval_source,
     }
 
@@ -198,6 +200,7 @@ def _reconstruct_evaluator(config: Dict[str, Any]):
         workspace=workspace,
         eval_source=config.get("eval_source", "fix_your_agent"),
         use_temporal_evaluation=False,  # Prevent recursive Temporal calls
+        actor_user_id=config.get("actor_user_id"),
     )
 
 

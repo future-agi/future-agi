@@ -656,13 +656,20 @@ def prepare_context_test_plan(
             raise SkillsHubError(
                 "resource_not_found", "Parent run not found.", status=404
             )
+    # One read of the pricing clock prices both connections; the attempts
+    # resolve them again at this instant, as a skill test's do.
+    from agentic_eval.core_evals.run_prompt.model_pricing import pricing_now
+
+    priced_at = pricing_now()
     connections = {
         "task": resolve_test_connection(
-            scope=principal.scope, model_id=config["model"]["model_id"]
+            scope=principal.scope, model_id=config["model"]["model_id"], at=priced_at
         ),
         "judge": (
             resolve_test_connection(
-                scope=principal.scope, model_id=config["judge"]["model_id"]
+                scope=principal.scope,
+                model_id=config["judge"]["model_id"],
+                at=priced_at,
             )
             if config["judge"]
             else None
@@ -717,6 +724,9 @@ def prepare_context_test_plan(
         }
     )
     snapshot["plan_fingerprint"] = plan
+    # Kept out of the fingerprint: create plans again at its own instant and
+    # must match the preview while the prices are the same.
+    snapshot["priced_at"] = priced_at.isoformat()
     snapshot["outbound_findings"] = bind_findings(inventory["outbound_findings"], plan)
     snapshot["schedule"] = sorted(
         [

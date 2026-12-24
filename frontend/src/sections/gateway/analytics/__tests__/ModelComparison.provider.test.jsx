@@ -166,10 +166,11 @@ describe("Model comparison: Provider follows the billing mode", () => {
     const [managed, ownKey, plain] = bodyRows();
     expect(managed).toHaveTextContent("Future AGI");
     expect(managed).not.toHaveTextContent("openrouter");
+    expect(managed).not.toHaveTextContent("OpenRouter");
     // The org's own OpenRouter key is a provider of its own.
-    expect(ownKey).toHaveTextContent("openrouter");
+    expect(ownKey).toHaveTextContent("OpenRouter");
     expect(ownKey).not.toHaveTextContent("Future AGI");
-    expect(plain).toHaveTextContent("openai");
+    expect(plain).toHaveTextContent("OpenAI");
   });
 
   it("filters on the provider the column shows", async () => {
@@ -193,7 +194,7 @@ describe("Model comparison: Provider follows the billing mode", () => {
       (c) => c.headerName === "Provider",
     );
     expect(provider.valueGetter({ data: MODELS[0] })).toBe("Future AGI");
-    expect(provider.valueGetter({ data: MODELS[1] })).toBe("openrouter");
+    expect(provider.valueGetter({ data: MODELS[1] })).toBe("OpenRouter");
   });
 
   // A row per model and billing mode (group_by=billing_mode) can repeat a

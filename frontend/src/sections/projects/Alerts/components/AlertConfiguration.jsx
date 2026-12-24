@@ -34,6 +34,7 @@ import { getDefaultAlertConfigValues } from "./validation";
 import { useAlertSheetView } from "../store/useAlertSheetView";
 import { useAlertStore } from "../store/useAlertStore";
 import {
+  keepPreviousGraphDataForMonitor,
   keepPreviousMonitorGraphData,
   MONITOR_GRAPH_ERROR_MESSAGE,
   monitorGraphDisplayState,
@@ -101,7 +102,7 @@ export default function AlertConfiguration({
     enabled: Boolean(
       openSheetView && !isFormDirty && !isAnomalyPreviewUnsupported,
     ),
-    placeholderData: keepPreviousMonitorGraphData,
+    placeholderData: keepPreviousGraphDataForMonitor(openSheetView),
     retry: false,
   });
 
@@ -320,7 +321,7 @@ export default function AlertConfiguration({
             ...xAxisRange,
             labels: {
               datetimeUTC: false,
-              style: { fontSize: "12px", colors: theme.palette.text.tertiary },
+              style: { fontSize: "11px", colors: theme.palette.text.tertiary },
             },
           },
           tooltip: { ...options.tooltip, x: { format: "dd MMM HH:mm" } },

@@ -7,7 +7,10 @@ import structlog
 
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
-from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    cost_is_unknown,
+    known_total_cost,
+)
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
@@ -158,13 +161,17 @@ def _log_and_deduct_cost_for_standalone_eval(
     runtime_config=None,
     *,
     organization=None,
+    reference_id: str | None = None,
+    source: str = "standalone_v2",
 ):
+    if reference_id is None:
+        reference_id = str(user.id)
     log_config = {
-        "reference_id": str(user.id),
+        "reference_id": reference_id,
         "is_futureagi_eval": is_futureagi_eval,
         "mappings": run_params,
         "required_keys": list(run_params.keys()),
-        "source": "standalone_v2",
+        "source": source,
         "error_localizer": False,
     }
 
@@ -204,7 +211,7 @@ def _log_and_deduct_cost_for_standalone_eval(
         api_call_log_row = log_and_deduct_cost_for_api_request(
             organization=organization,
             api_call_type=api_call_type,
-            source="standalone_v2",
+            source=source,
             source_id=eval_template.id,
             config=log_config,
             workspace=workspace,
@@ -293,6 +300,35 @@ def _run_evaluation(run_params, eval_model, eval_instance, runner):
     return response
 
 
+def _metadata_with_ran_on_model(result):
+    """The evaluator's metadata for the stored evaluation, with the model an
+    agent evaluator's client ran on added under ``ran_on_model``.
+
+    An agent evaluator's metadata is a JSON object string, and no SDK response
+    returns the stored metadata. Any other evaluator's metadata is kept as is.
+    """
+    ran_on_model = getattr(getattr(result, "evaluator", None), "ran_on_model", None)
+    if not isinstance(ran_on_model, str) or not ran_on_model:
+        return result.metadata
+    return json.dumps({**json.loads(result.metadata), "ran_on_model": ran_on_model})
+
+
+def stored_ran_on_model(metadata: object) -> str | None:
+    """The model a stored evaluation's metadata says its agent ran on, or None.
+
+    The metadata is a JSON object string, a dict, or anything else an older
+    evaluator stored; whatever it is, reading it never raises, and only a
+    model name comes back.
+    """
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except ValueError:
+            return None
+    value = metadata.get("ran_on_model") if isinstance(metadata, dict) else None
+    return value if isinstance(value, str) else None
+
+
 def _run_composite_eval(
     eval_template,
     inputs,
@@ -302,6 +338,7 @@ def _run_composite_eval(
     eval_config=None,
     *,
     organization=None,
+    reference_id: str | None = None,
 ):
     """Execute a composite eval template via the shared synchronous composite runner.
 
@@ -316,6 +353,8 @@ def _run_composite_eval(
     )
 
     organization = _evaluation_organization(user, organization)
+    if reference_id is None:
+        reference_id = str(user.id)
     child_links = list(
         CompositeEvalChild.objects.filter(parent_id=eval_template.id, deleted=False)
         .select_related("child", "pinned_version")
@@ -361,7 +400,7 @@ def _run_composite_eval(
     except Exception as e:
         logger.error(
             "standalone_composite_eval_failed",
-            user_id=str(user.id),
+            reference=reference_id,
             error_type=type(e).__name__,
             exception_traceback=sanitized_exception_traceback(e),
         )
@@ -392,7 +431,7 @@ def _run_composite_eval(
     if jury_report is not None:
         data["jury"] = jury_report
 
-    logger.info("standalone_composite_eval_completed", user_id=str(user.id))
+    logger.info("standalone_composite_eval_completed", reference=reference_id)
     return {
         "data": data,
         "failure": failure,
@@ -530,19 +569,25 @@ def _validate_protect_standalone_template(
     return prepared
 
 
-def _run_eval(
-    eval_template,
-    inputs,
-    model,
-    user,
-    workspace,
-    eval_config=None,
+def run_billed_eval(
+    eval_template: Any,
+    inputs: dict[str, Any] | None,
+    model: str | None,
+    organization: Any,
+    workspace: Any,
+    eval_config: dict[str, Any] | None = None,
     *,
-    organization=None,
+    reference_id: str,
+    source: str = "standalone_v2",
+    version_number: int | None = None,
+    user: Any = None,
     evaluation_id: str | None = None,
-):
+) -> dict[str, Any]:
+    """Run one eval through the engine, billed to `organization` as a standalone eval."""
     logger.info(
-        f"Standalone Eval | Start: user: {user.id}, template: {eval_template.name}"
+        "Standalone Eval | Start",
+        reference=reference_id,
+        template=eval_template.name,
     )
     from evaluations.constants import FUTUREAGI_EVAL_TYPES
     from evaluations.engine import EvalRequest, run_eval
@@ -553,7 +598,7 @@ def _run_eval(
 
     organization = _evaluation_organization(user, organization)
     if getattr(eval_template, "template_type", None) == "composite":
-        return _run_composite_eval(
+        composite_result: dict[str, Any] = _run_composite_eval(
             eval_template,
             inputs,
             model,
@@ -561,10 +606,12 @@ def _run_eval(
             workspace,
             eval_config=eval_config,
             organization=organization,
+            reference_id=reference_id,
         )
+        return composite_result
     if build_from_version_enabled():
         resolved_version = eval_instance_module.resolve_version(
-            eval_template, organization=organization
+            eval_template, version_number=version_number, organization=organization
         )
         eval_template = template_as_of_version(eval_template, resolved_version)
 
@@ -597,6 +644,7 @@ def _run_eval(
     # input in ``params``. Lift any non-schema keys from ``params`` to the
     # top level so multi-KB (``knowledge_bases``) and other runtime overrides
     # work over the SDK as well.
+    _engine_runtime_config: dict[str, Any] | None
     if isinstance(_params, dict) and _params:
         _engine_runtime_config = {
             **(eval_config or {}),
@@ -678,6 +726,8 @@ def _run_eval(
             workspace=workspace,
             runtime_config=_engine_runtime_config,
             organization=organization,
+            reference_id=reference_id,
+            source=source,
         )
         if should_charge
         else None
@@ -694,6 +744,8 @@ def _run_eval(
                 runtime_config=_engine_runtime_config,
                 organization_id=str(organization.id),
                 workspace_id=str(workspace.id) if workspace else None,
+                version_number=version_number,
+                actor_user_id=str(user.id) if user is not None else None,
             )
         )
     except Exception as e:  # noqa: BLE001 - re-raised as StandaloneEvaluationError; class only
@@ -704,19 +756,19 @@ def _run_eval(
         if refusal is not None:
             logger.warning(
                 "Standalone Eval | Refused: input too large to grade",
-                user_id=str(user.id),
+                reference=reference_id,
                 error_code=INPUT_TOO_LARGE_NOT_SENT,
             )
         elif unsupported_protect:
             logger.warning(
                 "sdk_protect_rule_unsupported",
-                user_id=str(user.id),
+                reference=reference_id,
             )
         else:
             # The judge's text can quote a provider's reply: log the class only.
             logger.error(
                 "Standalone Eval | Failed",
-                user_id=str(user.id),
+                reference=reference_id,
                 error_type=type(e).__name__,
                 exception_traceback=sanitized_exception_traceback(e),
             )
@@ -744,7 +796,7 @@ def _run_eval(
             "runtime": result.runtime,
             "model": result.model_used,
             "metrics": result.metrics,
-            "metadata": result.metadata,
+            "metadata": _metadata_with_ran_on_model(result),
             "output": result.output_type,
             "value": result.value,
         }
@@ -772,7 +824,7 @@ def _run_eval(
     except Exception as e:
         logger.error(
             "standalone_eval_result_record_failed",
-            user_id=str(user.id),
+            reference=reference_id,
             error_type=type(e).__name__,
             exception_traceback=sanitized_exception_traceback(e),
         )
@@ -809,18 +861,18 @@ def _run_eval(
         if billing_config is not None and should_charge:
             eval_cost = result.cost or {}
             token_usage = result.token_usage or {}
-            raw_llm_cost = eval_cost.get("total_cost")
             llm_cost = known_total_cost(eval_cost, model=model, source="standalone_v2")
-            cost_unknown = (
-                raw_llm_cost is None and eval_cost.get("pricing_source") == "unknown"
-            )
+            cost_unknown = cost_is_unknown(eval_cost)
             per_run_fee = billing_config.get_eval_per_run_fee()
             actual_cost = llm_cost + per_run_fee
             credits = billing_config.calculate_ai_credits(actual_cost)
 
             # Can only remove the Jev label from what the caller's model gives.
             api_call_type = _without_unconfigured_jev_label(
-                _get_api_call_type(model), model, eval_template, _engine_runtime_config
+                _get_api_call_type(model or ""),
+                model,
+                eval_template,
+                _engine_runtime_config,
             )
             evaluator = getattr(result, "evaluator", None)
             api_call_type = _reconcile_turing_api_call_type(
@@ -855,7 +907,7 @@ def _run_eval(
                     eval_template=eval_template,
                 )
                 event_props = {
-                    "source": "standalone_v2",
+                    "source": source,
                     "source_id": str(eval_template.id),
                     "log_id": str(api_call_log_row.log_id)
                     if api_call_log_row
@@ -880,9 +932,33 @@ def _run_eval(
     except Exception:
         pass  # Metering failure must not break the action
 
-    logger.info(f"Standalone Eval | Completed: user: {user.id}")
+    logger.info("Standalone Eval | Completed", reference=reference_id)
 
     return eval_result
+
+
+def _run_eval(
+    eval_template,
+    inputs,
+    model,
+    user,
+    workspace,
+    eval_config=None,
+    *,
+    organization=None,
+    evaluation_id: str | None = None,
+):
+    return run_billed_eval(
+        eval_template,
+        inputs,
+        model,
+        _evaluation_organization(user, organization),
+        workspace,
+        eval_config,
+        reference_id=str(user.id),
+        user=user,
+        evaluation_id=evaluation_id,
+    )
 
 
 SKIPPED_STEP_KEY = "skipped_step"
@@ -1269,6 +1345,7 @@ def _run_protect(
                     protect_runtime=True,
                     organization_id=str(organization.id),
                     workspace_id=str(workspace.id) if workspace else None,
+                    actor_user_id=str(user.id),
                 )
             )
         except Exception as e:  # noqa: BLE001 - re-raised as StandaloneEvaluationError; class only
@@ -1389,10 +1466,7 @@ def _run_protect(
                 cost_info = calculate_total_cost(protect_model, token_usage) or {}
                 raw_llm_cost = cost_info.get("total_cost")
                 llm_cost = raw_llm_cost or 0
-                cost_unknown = (
-                    raw_llm_cost is None
-                    and cost_info.get("pricing_source") == "unknown"
-                )
+                cost_unknown = cost_is_unknown(cost_info)
                 if cost_unknown:
                     logger.warning(
                         "protect_unknown_model_pricing",

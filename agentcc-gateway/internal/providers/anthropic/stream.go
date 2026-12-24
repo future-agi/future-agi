@@ -19,6 +19,8 @@ type streamState struct {
 	// and writes, which inputTokens does not count.
 	cacheReadTokens  int
 	cacheWriteTokens int
+	// cacheSplit is message_start's split of the cache writes by lifetime.
+	cacheSplit *models.CacheCreation
 
 	// toolCallIndex tracks the current tool call index for streaming tool calls.
 	// Each content_block_start of type "tool_use" increments this.
@@ -28,10 +30,13 @@ type streamState struct {
 	blockIsToolUse bool
 	// currentBlockIndex records the Anthropic content block index for the active block.
 	currentBlockIndex int
+	// secrets are the provider's own keys, removed exactly from a stream
+	// error's text.
+	secrets []string
 }
 
-func newStreamState() *streamState {
-	return &streamState{created: time.Now().Unix()}
+func newStreamState(secrets ...string) *streamState {
+	return &streamState{created: time.Now().Unix(), secrets: secrets}
 }
 
 // Anthropic stream event types.
@@ -102,7 +107,7 @@ func (s *streamState) parseSSELine(eventType, data string) (*models.StreamChunk,
 		// The upstream failed mid-stream. Returned as an APIError so the read
 		// loop ends the stream with it; skipped, the stream would read as a
 		// finished one.
-		return nil, false, parseStreamError([]byte(data))
+		return nil, false, parseStreamError([]byte(data), s.secrets...)
 	}
 
 	return nil, false, nil
@@ -125,6 +130,7 @@ func (s *streamState) handleMessageStart(event streamEvent) (*models.StreamChunk
 		s.inputTokens = msg.Usage.InputTokens
 		s.cacheReadTokens = msg.Usage.CacheReadInputTokens
 		s.cacheWriteTokens = msg.Usage.CacheCreationInputTokens
+		s.cacheSplit = msg.Usage.cacheSplit()
 		inputOnly := *msg.Usage
 		inputOnly.OutputTokens = nil // message_start is not the final output count.
 		startUsage = inputOnly.toUsage()
@@ -307,9 +313,20 @@ func (s *streamState) handleMessageDelta(event streamEvent) (*models.StreamChunk
 			OutputTokens:             event.Usage.OutputTokens,
 		}
 		chunk.Usage = u.toUsage()
+		chunk.Usage.CacheCreation = largerSplit(s.cacheSplit, event.Usage.cacheSplit())
 	}
 
 	return chunk, false, nil
+}
+
+// largerSplit is the split that covers more cache writes: the counts are
+// cumulative, like the others of a stream. Writes that a stream adds without
+// a split are priced as 5-minute writes.
+func largerSplit(start, end *models.CacheCreation) *models.CacheCreation {
+	if end == nil || (start != nil && start.FiveMinuteTokens+start.OneHourTokens > end.FiveMinuteTokens+end.OneHourTokens) {
+		return start
+	}
+	return end
 }
 
 // parseSSELines processes raw SSE lines from the stream.

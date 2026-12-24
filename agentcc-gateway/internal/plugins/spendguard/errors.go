@@ -25,31 +25,31 @@ const (
 // errRequestExceedsMinuteCap carries no amounts, identifiers or reset time:
 // a smaller request is required, so there is deliberately no Retry-After.
 func errRequestExceedsMinuteCap() *models.APIError {
-	return &models.APIError{
+	return (&models.APIError{
 		Status: http.StatusTooManyRequests, Type: models.ErrTypeRateLimit, Code: codeVelocity,
 		Message:  "This request's worst-case cost exceeds the per-minute spending limit. Lower max_tokens to fit within the limit.",
 		Metadata: map[string]any{"reason": "request_exceeds_minute_cap"},
-	}
+	}).MarkLimitRefusal()
 }
 
 // errRequestExceedsHourCap is likewise not a retryable window-full refusal.
 func errRequestExceedsHourCap() *models.APIError {
-	return &models.APIError{
+	return (&models.APIError{
 		Status: http.StatusTooManyRequests, Type: models.ErrTypeRateLimit, Code: codeVelocity,
 		Message:  "This request's worst-case cost exceeds the per-hour spending limit. Lower max_tokens to fit within the limit.",
 		Metadata: map[string]any{"reason": "request_exceeds_hour_cap"},
-	}
+	}).MarkLimitRefusal()
 }
 
 // errNewOrgDailyCap discloses the first-week spending policy without amounts,
 // identifiers or account state. Waiting is not a remedy for a request larger
 // than the whole daily cap, so do not promise success with Retry-After.
 func errNewOrgDailyCap() *models.APIError {
-	return &models.APIError{
+	return (&models.APIError{
 		Status: http.StatusTooManyRequests, Type: models.ErrTypeRateLimit, Code: codeVelocity,
 		Message:  "New organizations have a daily spending limit for Future AGI credits. This request would exceed the remaining daily allowance. Contact support to raise the limit.",
 		Metadata: map[string]any{"reason": "new_org_daily_cap"},
-	}
+	}).MarkLimitRefusal()
 }
 
 // errVelocity is the 429 for a velocity window: it names the scope that
@@ -66,7 +66,7 @@ func errVelocity(v redisstate.SpendGuardVerdict, keyID string, now time.Time) *m
 	capUSD, counted := billing.MicrosToUSD(v.CapMicros), billing.MicrosToUSD(v.CountedMicros)
 	msg := fmt.Sprintf("%s managed spend is at its $%.6f per-%s cap ($%.6f counted, including requests in flight). "+
 		"Retry after %s, or use your own provider keys.", who, capUSD, v.Window, counted, resets.Format(time.RFC3339))
-	return models.ErrLimit(http.StatusTooManyRequests, models.ErrTypeRateLimit, codeVelocity, msg, meta)
+	return models.ErrLimit(http.StatusTooManyRequests, models.ErrTypeRateLimit, codeVelocity, msg, meta).MarkLimitRefusal()
 }
 
 // pauseCause is who paused the org's managed spend.
@@ -92,5 +92,5 @@ func errPaused(cause pauseCause) *models.APIError {
 		msg = "Managed models are paused for your organization after unusual spend. " +
 			"An admin can resume them; your own provider keys still work."
 	}
-	return models.ErrPaymentRequired(models.ErrTypePaymentRequired, codePaused, msg, meta)
+	return models.ErrPaymentRequired(models.ErrTypePaymentRequired, codePaused, msg, meta).MarkLimitRefusal()
 }

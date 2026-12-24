@@ -196,7 +196,7 @@ function ChangeCell({ change }) {
       >
         <Iconify
           icon={icon}
-          width={13}
+          width={12}
           sx={{
             color: strong
               ? theme.palette.text.primary
@@ -261,7 +261,7 @@ function cellValue(column, category, ctx) {
             >
               <Iconify
                 icon="solar:user-block-linear"
-                width={15}
+                width={14}
                 sx={{ color: "status.warning.fg" }}
                 aria-label="Mostly one user"
               />
@@ -328,7 +328,7 @@ function RowMenu({ category, run, reportId, tracking }) {
         aria-expanded={Boolean(anchor)}
         onClick={(event) => setAnchor(event.currentTarget)}
       >
-        <Iconify icon="solar:menu-dots-bold" width={18} />
+        <Iconify icon="solar:menu-dots-bold" width={16} />
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -442,7 +442,7 @@ function CategoryRow({
                   ? "solar:alt-arrow-down-linear"
                   : "solar:alt-arrow-right-linear"
               }
-              width={18}
+              width={16}
             />
           </IconButton>
         )}
@@ -510,7 +510,7 @@ function CategoryRow({
           <Iconify
             className="open-hint"
             icon="solar:arrow-right-up-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.disabled", opacity: 0, flexShrink: 0 }}
           />
         </Stack>
@@ -570,7 +570,7 @@ function ColumnsMenu({ columns, prefs, onChange }) {
         size="small"
         variant="outlined"
         color="inherit"
-        startIcon={<Iconify icon="solar:columns-3-linear" width={16} />}
+        startIcon={<Iconify icon="solar:columns-3-linear" width={14} />}
         onClick={(event) => setAnchor(event.currentTarget)}
         aria-haspopup="menu"
       >
@@ -599,9 +599,11 @@ function ColumnsMenu({ columns, prefs, onChange }) {
             key={column.key}
             role="menuitemcheckbox"
             aria-checked={shown.has(column.key)}
-            disabled={column.disabled}
+            disabled={column.disabled || column.locked}
+            // A locked column (Share) stays checked and on, as Category.
+            sx={column.locked ? { opacity: "1 !important" } : undefined}
             onClick={
-              column.disabled
+              column.disabled || column.locked
                 ? undefined
                 : () => onChange(toggleColumn(columns, prefs, column.key))
             }
@@ -613,7 +615,7 @@ function ColumnsMenu({ columns, prefs, onChange }) {
             <Checkbox
               size="small"
               checked={shown.has(column.key)}
-              disabled={column.disabled}
+              disabled={column.disabled || column.locked}
               tabIndex={-1}
               sx={{ p: 0.5, mr: 1 }}
             />
@@ -690,6 +692,7 @@ export default function CategoryTable({
   const allOpen =
     expandable.length > 0 && expandable.every((id) => expanded.has(id));
   const plural = (UNITS[unit] || UNITS.traces).plural;
+  const hint = `Click a category to explore its ${plural}`;
 
   // Open the picked category (or the parent of a subcategory), then flash it.
   useEffect(() => {
@@ -904,9 +907,26 @@ export default function CategoryTable({
         >
           Categories
         </Typography>
-        <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
-          Click a category to explore its {plural}
-        </Typography>
+        {inHub ? (
+          // The hub keeps its hints in an ⓘ beside the title, not a caption.
+          <Box sx={{ flex: 1, display: "flex" }}>
+            <Tooltip title={hint} arrow>
+              <Iconify
+                icon="solar:info-circle-linear"
+                width={13}
+                role="img"
+                tabIndex={0}
+                aria-label={hint}
+                data-testid="categories-hint"
+                sx={{ color: "text.tertiary" }}
+              />
+            </Tooltip>
+          </Box>
+        ) : (
+          <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
+            {hint}
+          </Typography>
+        )}
         {expandable.length > 0 && (
           <Button
             size="small"

@@ -562,7 +562,7 @@ finish() {
     cat "$RUN_DIR/summary.txt" >&2
     log "Logs: $RUN_DIR"
   fi
-  rmdir "$BASE/.lock" 2>/dev/null
+  rm -f "$BASE/.lock" 2>/dev/null
   if ((FAILS > 0)); then exit 1; fi
   exit "$code"
 }
@@ -575,7 +575,7 @@ esac
 [[ "$BASE" == /* ]] || { echo "REHEARSAL_BASE must be absolute" >&2; exit 2; }
 mkdir -p "$RUN_DIR" "$SECRETS" "$KEYS" "$BACKUPS" || exit 2
 chmod 700 "$SECRETS" "$KEYS" "$BACKUPS"
-if ! mkdir "$BASE/.lock" 2>/dev/null; then
+if ! (set -C; : >"$BASE/.lock") 2>/dev/null; then
   echo "another rehearsal holds $BASE/.lock (remove it if none runs)" >&2
   exit 2
 fi

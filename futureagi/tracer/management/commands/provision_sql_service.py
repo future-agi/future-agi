@@ -18,6 +18,11 @@ class Command(BaseCommand):
             action="store_true",
             help="Provision a separate advisory principal with one slot and a five-second ceiling.",
         )
+        parser.add_argument(
+            "--output",
+            default="",
+            help="Write the generated DDL to this file path (mode 0600) instead of stdout.",
+        )
 
     def handle(self, *args, **options):
         try:
@@ -44,8 +49,16 @@ class Command(BaseCommand):
             )
         except ValueError as exc:
             raise CommandError(str(exc)) from exc
-        self.stdout.write(
-            "-- Application service principal only. Never distribute to notebooks or BI clients."
+        header = "-- Application service principal only. Never distribute to notebooks or BI clients."
+        body = (
+            "\n".join([header, *(statement + ";" for statement in statements)]) + "\n"
         )
+        output_path = options.get("output") or ""
+        if output_path:
+            fd = os.open(output_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(body)
+            return
+        self.stdout.write(header)
         for statement in statements:
             self.stdout.write(statement + ";")

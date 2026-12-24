@@ -10,7 +10,7 @@ export function approvalForm(policy) {
 }
 
 export function approvalPatch(form) {
-  if (!["none", "listed", "destructive"].includes(form.require)) {
+  if (!["none", "listed", "write", "destructive"].includes(form.require)) {
     throw new Error("Choose when approval is required.");
   }
   if (form.require === "none") return { require: "none" };

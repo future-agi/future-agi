@@ -16,6 +16,7 @@ from django.db.models import Q
 
 from agentcc.models import AgentccAPIKey
 from agentcc.services.auth_bridge import revoke_keys_with_readback
+from agentcc.services.deployment_grants import lock_grant_of
 
 
 class GatewayRetirementAdapter(Protocol):
@@ -82,6 +83,8 @@ def retire_selected_keys(adapter: GatewayRetirementAdapter, *, dry_run=False):
         if dry_run:
             continue
         with transaction.atomic():
+            # A grant's row before its key's row (deployment_grants, lock order).
+            lock_grant_of(AgentccAPIKey._base_manager.get(pk=key_id))
             key = AgentccAPIKey._base_manager.select_for_update().get(pk=key_id)
             prior = {
                 "status": key.status,

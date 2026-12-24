@@ -7,6 +7,11 @@
 // UTF-8 byte offsets. Every known difference from the Python engine is listed
 // in ../DIVERGENCES.md.
 //
+// There are two phone recognizers (see PhoneMatcher). The default,
+// PhoneSuperset, masks a region-free superset of phone shapes. PhoneParity
+// ports python-phonenumbers' matcher onto github.com/nyaruka/phonenumbers and
+// runs only when an operator selects it.
+//
 // Python's regex engine backtracks and has lookarounds and Unicode-aware \b,
 // \w and \d; Go's regexp has none of these. Each pattern is therefore
 // rewritten so that it consumes exactly one rune of context before and after
@@ -48,9 +53,15 @@ type Finding struct {
 // Analyze returns the entities found in text, de-duplicated the way the
 // analyzer de-duplicates them. The order is highest score first, then by
 // start, then longest first, then by entity name. This inspection API has no
-// refusal result; ingest uses FindingBudget.Redact, not Analyze.
+// refusal result; ingest uses FindingBudget.Redact, not Analyze. It uses the
+// default phone recognizer.
 func Analyze(text string) []Finding {
-	return removeDuplicates(findCandidates(text))
+	return AnalyzeWith(text, PhoneSuperset)
+}
+
+// AnalyzeWith is Analyze with the given phone recognizer.
+func AnalyzeWith(text string, phone PhoneMatcher) []Finding {
+	return removeDuplicates(findCandidates(text, phone))
 }
 
 const maxValueFindings = 10_000
@@ -191,9 +202,14 @@ func (purpose scanPurpose) id() bool { return purpose == idScan || purpose == id
 
 // Redact analyzes valid, length-checked text. Refusal discards the entire
 // partial result, even in best-effort mode. The exact-limit case succeeds if
-// there is no further candidate.
+// there is no further candidate. It uses the default phone recognizer.
 func (b *FindingBudget) Redact(text string) (string, Limit) {
-	return b.redactContent(text, contentScan)
+	return b.RedactWith(text, PhoneSuperset)
+}
+
+// RedactWith is Redact with the given phone recognizer.
+func (b *FindingBudget) RedactWith(text string, phone PhoneMatcher) (string, Limit) {
+	return b.redactContent(text, contentScan, phone)
 }
 
 // RedactWithoutPhones is Redact without the phone recognizer. Every other
@@ -201,7 +217,7 @@ func (b *FindingBudget) Redact(text string) (string, Limit) {
 // values such as dated model ids, whose date digits form a phone shape that
 // the reference matcher rejects as an invalid number.
 func (b *FindingBudget) RedactWithoutPhones(text string) (string, Limit) {
-	return b.redactContent(text, identifierScan)
+	return b.redactContent(text, identifierScan, PhoneSuperset)
 }
 
 // RedactMetadataName is Redact for the suffix of a flattened metadata
@@ -209,11 +225,16 @@ func (b *FindingBudget) RedactWithoutPhones(text string) (string, Limit) {
 // followed by more name segments ends at a '.' segment boundary
 // (metadataEmailEnd) instead of being rejected whole.
 func (b *FindingBudget) RedactMetadataName(text string) (string, Limit) {
-	return b.redactContent(text, metadataName)
+	return b.RedactMetadataNameWith(text, PhoneSuperset)
 }
 
-func (b *FindingBudget) redactContent(text string, purpose scanPurpose) (string, Limit) {
-	found, reason := b.findings(text, purpose)
+// RedactMetadataNameWith is RedactMetadataName with the given phone recognizer.
+func (b *FindingBudget) RedactMetadataNameWith(text string, phone PhoneMatcher) (string, Limit) {
+	return b.redactContent(text, metadataName, phone)
+}
+
+func (b *FindingBudget) redactContent(text string, purpose scanPurpose, phone PhoneMatcher) (string, Limit) {
+	found, reason := b.findings(text, purpose, phone)
 	if reason != WithinLimits {
 		return UnscannableValue, reason
 	}
@@ -234,17 +255,17 @@ func (b *FindingBudget) RedactIDWithContentPhones(text string, sign func(string)
 }
 
 func (b *FindingBudget) redactID(text string, sign func(string) string, purpose scanPurpose) (string, Limit) {
-	found, reason := b.findings(text, purpose)
+	found, reason := b.findings(text, purpose, PhoneSuperset)
 	if reason != WithinLimits {
 		return UnscannableValue, reason
 	}
 	return anonymizeID(text, found, sign), WithinLimits
 }
 
-func (b *FindingBudget) findings(text string, purpose scanPurpose) ([]Finding, Limit) {
+func (b *FindingBudget) findings(text string, purpose scanPurpose, phone PhoneMatcher) ([]Finding, Limit) {
 	work := 0
 	var reason Limit
-	found, ok := purpose.collectCandidates(text, func() bool {
+	found, ok := purpose.collectCandidatesWith(text, phone, func() bool {
 		reason = b.admit(work)
 		if reason != WithinLimits {
 			return false
@@ -253,12 +274,19 @@ func (b *FindingBudget) findings(text string, purpose scanPurpose) ([]Finding, L
 		return true
 	})
 	if !ok {
+		if reason == WithinLimits {
+			// No admit refused, so the parity phone matcher ran out of tries
+			// (phone.go). That depends only on the text, like the per-value
+			// cap, so report it as one: callers then count and cache the mask.
+			// The superset refuses only through admit and never gets here.
+			reason = ValueLimit
+		}
 		return nil, reason
 	}
 	return removeDuplicates(found), WithinLimits
 }
 
-func findCandidates(text string) []Finding {
+func findCandidates(text string, phone PhoneMatcher) []Finding {
 	if text == "" {
 		return nil
 	}
@@ -271,13 +299,23 @@ func findCandidates(text string) []Finding {
 	found = findIBANs(w, found)
 	found = findCrypto(text, found)
 	found = findAPIKeys(w, found)
-	return findPhones(text, found)
+	return phone.find(text, found)
 }
 
-// collectCandidates is the streaming ingest path. Unlike Analyze, it must
+// collectCandidates is collectCandidatesWith for the default phone recognizer.
+func collectCandidates(text string, admit func() bool) ([]Finding, bool) {
+	return collectCandidatesWith(text, PhoneSuperset, admit)
+}
+
+// collectCandidatesWith runs the streaming content scan with the chosen phone recognizer.
+func collectCandidatesWith(text string, phone PhoneMatcher, admit func() bool) ([]Finding, bool) {
+	return contentScan.collectCandidatesWith(text, phone, admit)
+}
+
+// collectCandidatesWith is the streaming ingest path. Unlike Analyze, it must
 // be able to stop *before* checking a candidate or growing a result slice.
 // Use the same patterns, validators, match order and body offsets as Analyze.
-func (purpose scanPurpose) collectCandidates(text string, admit func() bool) ([]Finding, bool) {
+func (purpose scanPurpose) collectCandidatesWith(text string, phone PhoneMatcher, admit func() bool) ([]Finding, bool) {
 	if text == "" {
 		return nil, true
 	}
@@ -420,7 +458,15 @@ func (purpose scanPurpose) collectCandidates(text string, admit func() bool) ([]
 	if purpose == identifierScan {
 		return out, true
 	}
+	if phone == PhoneParity && !purpose.id() {
+		return phone.collect(text, out, admit)
+	}
 	return purpose.collectPhones(text, out, admit)
+}
+
+// collectPhones runs the default superset content phone collector.
+func collectPhones(text string, other []Finding, admit func() bool) ([]Finding, bool) {
+	return contentScan.collectPhones(text, other, admit)
 }
 
 // collectPhones streams the union of qualifying windows. At each digit group

@@ -4,6 +4,8 @@
 // (an empty blocklist, no allowed scripts, no topics), so the console asks
 // for those settings before it turns the check on.
 
+import { PII_REMEDIATION_FIELD } from "../../settings/guardrailChecks";
+
 const SCRIPTS = [
   "latin",
   "cyrillic",
@@ -83,6 +85,7 @@ export const BUILT_IN_CHECKS = [
         options: PII_ENTITIES,
         helperText: "Leave empty to detect all default PII entity types.",
       },
+      PII_REMEDIATION_FIELD,
     ],
   },
   {

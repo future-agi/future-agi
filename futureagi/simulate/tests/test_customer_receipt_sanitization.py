@@ -291,6 +291,10 @@ def test_serialize_job_sanitizes_receipts_even_when_attribution_disabled():
             "simulate.services.harness_versioning.read.versioning_flags",
             return_value={},
         ),
+        patch(
+            "simulate.services.harness_versioning.upgrade_state.backfill_state",
+            return_value={},
+        ),
     ):
         customer_payload = serialize_job(
             fake_job, audience="customer", source_review=None

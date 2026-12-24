@@ -185,12 +185,154 @@ def test_a_new_default_version_in_the_window_is_an_event(
     assert event["origin"] == "from Evals"
     assert event["ref"] == f"{config.id}:{v4.id}"
     assert event["ramp"] is None
+    # The version before is named by its number too, so a revert can say
+    # "Revert to v3".
     assert event["diff"] == {
         "config_id": str(config.id),
         "old_version_id": str(v3.id),
         "new_version_id": str(v4.id),
         "version": 4,
+        "old_version": 3,
     }
+
+
+@pytest.mark.django_db
+def test_a_new_version_carries_what_it_changed_in_how_the_eval_judges(
+    observe_project, tone, explainer_on, django_assert_max_num_queries
+):
+    _, used, v3 = tone
+    EvalTemplateVersion.objects.filter(id=v3.id).update(
+        criteria="Pass if the reply is polite, clear and on topic.",
+        model="gpt-5.1-mini",
+        pass_threshold=0.5,
+    )
+    version(
+        used,
+        4,
+        is_default=True,
+        criteria=(
+            "Pass if the reply is polite, clear and on topic.\n\n"
+            "Penalise apologies without action."
+        ),
+        model="claude-haiku-5-5",
+        pass_threshold=0.5,
+    )
+    # The lane's reads stay bounded: the diff adds three, whatever the count
+    # of versions or configs.
+    with django_assert_max_num_queries(20):
+        found = eval_lane.collect(observe_project, *window(), reads(column=False))[1]
+    assert len(found) == 1
+    diff = found[0]["diff"]
+    # Only what changed, in order: the line put in, then the judge model.
+    assert diff["rubric"] == [
+        {"op": "+", "text": "Penalise apologies without action."},
+        {"op": "-", "text": "Judge model: gpt-5.1-mini"},
+        {"op": "+", "text": "Judge model: claude-haiku-5-5"},
+    ]
+    assert diff["judge"] == {"old": "gpt-5.1-mini", "new": "claude-haiku-5-5"}
+
+
+@pytest.mark.django_db
+def test_a_version_against_several_earlier_ones_is_diffed_with_the_one_before(
+    observe_project, tone, explainer_on
+):
+    _, used, v3 = tone
+    EvalTemplateVersion.objects.filter(id=v3.id).update(criteria="Be polite.")
+    version(used, 4, at=H1, criteria="Be polite and brief.")
+    version(used, 5, at=H2, is_default=True, criteria="Be brief.")
+    found = eval_lane.collect(observe_project, *window(), reads(column=False))[1]
+    assert [event["label"] for event in found] == ["Tone v5"]
+    # Which version was the default before is not known, so none is named,
+    # but the rubric is read against the version made just before (v4).
+    assert found[0]["diff"]["old_version_id"] is None
+    assert found[0]["diff"]["rubric"] == [
+        {"op": "-", "text": "Be polite and brief."},
+        {"op": "+", "text": "Be brief."},
+    ]
+    assert "judge" not in found[0]["diff"]
+
+
+@pytest.mark.django_db
+def test_a_built_in_evals_rubric_is_never_shown(observe_project, explainer_on):
+    built_in = EvalTemplate.objects.create(
+        name="toxicity",
+        owner="system",
+        config={"type": "pass_fail", "criteria": "Toxic?"},
+    )
+    config_for(observe_project, built_in, name="Toxicity")
+    version(
+        built_in,
+        1,
+        at=H0 - timedelta(days=3),
+        organization=None,
+        workspace=None,
+        criteria="Fail toxic replies.",
+    )
+    version(
+        built_in,
+        2,
+        is_default=True,
+        organization=None,
+        workspace=None,
+        criteria="Fail toxic or rude replies.",
+    )
+    found = eval_lane.collect(observe_project, *window(), reads(column=False))[1]
+    assert [event["label"] for event in found] == ["Toxicity v2"]
+    assert "rubric" not in found[0]["diff"]
+
+
+def test_a_rubric_diff_reads_prompt_messages_and_the_pass_threshold():
+    before = {
+        "criteria": "",
+        "prompt_messages": [
+            {"role": "system", "content": "Score tone.\nBe strict."},
+            {"role": "user", "content": [{"type": "text", "text": "{{output}}"}]},
+        ],
+        "model": "",
+        "pass_threshold": 0.5,
+    }
+    after = {
+        **before,
+        "prompt_messages": [
+            {"role": "system", "content": "Score tone.\nBe very strict."},
+            {"role": "user", "content": [{"type": "text", "text": "{{output}}"}]},
+        ],
+        "pass_threshold": 0.7,
+    }
+    lines, judge = eval_lane.rubric_diff(before, after)
+    assert lines == [
+        {"op": "-", "text": "Be strict."},
+        {"op": "+", "text": "Be very strict."},
+        {"op": "-", "text": "Pass threshold: 50%"},
+        {"op": "+", "text": "Pass threshold: 70%"},
+    ]
+    # No judge model named on either side: none moved.
+    assert judge is None
+    # Nothing it reads changed: no lines.
+    assert eval_lane.rubric_diff(before, dict(before)) == ([], None)
+    # A long line is cut.
+    long = {**before, "criteria": "x" * 400}
+    cut = eval_lane.rubric_diff(before, long)[0][-1]["text"]
+    assert len(cut) == eval_lane.LINE_CHARS and cut.endswith("…")
+
+
+@pytest.mark.django_db
+def test_a_new_evals_first_version_is_not_a_change(
+    observe_project, organization, workspace, explainer_on
+):
+    # An eval made in the window: its first version scored nothing before,
+    # so it changed how nothing was measured.
+    fresh = template(organization, workspace, name="helpful")
+    config_for(observe_project, fresh, name="Helpful")
+    version(fresh, 1, at=H1, is_default=True)
+    found = eval_lane.collect(observe_project, *window(), reads(column=False))[1]
+    assert found == []
+    # Its second version is one. A template has one default at a time.
+    first = EvalTemplateVersion.objects.filter(eval_template=fresh, version_number=1)
+    first.update(is_default=False)
+    version(fresh, 2, at=H2, is_default=True)
+    found = eval_lane.collect(observe_project, *window(), reads(column=False))[1]
+    assert [event["label"] for event in found] == ["Helpful v2"]
 
 
 @pytest.mark.django_db
@@ -241,7 +383,8 @@ def test_snapshot_keeps_earlier_chart_breaks_out_of_the_cause_search(
     assert row.result["eval_breaks"] == {
         "config_id": str(config.id),
         "points": [
-            {"at": (early + HOUR).isoformat(), "version": 3},
+            # Labelled with the eval's own name, as the chart draws the break.
+            {"at": (early + HOUR).isoformat(), "version": 3, "label": "Tone v3"},
         ],
     }
 
@@ -295,8 +438,12 @@ def test_chart_associates_hashes_across_the_cause_window_boundary(
     row.refresh_from_db()
     assert row.result["events_window"]["end"] == boundary.isoformat()
     assert row.result["eval_breaks"]["points"] == [
-        {"at": released.isoformat(), "version": 2},
-        {"at": (boundary + HOUR).isoformat(), "version": None},
+        {"at": released.isoformat(), "version": 2, "label": "Tone v2"},
+        {
+            "at": (boundary + HOUR).isoformat(),
+            "version": None,
+            "label": "Tone settings",
+        },
     ]
 
 
@@ -960,9 +1107,11 @@ def test_an_eval_change_landed_with_another_change_is_still_the_verdict():
 
 
 def test_an_eval_change_is_the_verdict_over_other_changes_landed_together():
-    tone = eval_event(ONSET - 3 * HOUR)
-    prompt = lanes.event("prompt", "v2", ONSET - 3 * HOUR, "Prompt v2", "x")
-    model = lanes.event("model", "m", ONSET - 150 * MINUTE, "gpt-4o", "y")
+    # In the hour before the onset: changes landed together there reached
+    # the break, so with any other metric they cannot be separated.
+    tone = eval_event(ONSET - 50 * MINUTE)
+    prompt = lanes.event("prompt", "v2", ONSET - 50 * MINUTE, "Prompt v2", "x")
+    model = lanes.event("model", "m", ONSET - 20 * MINUTE, "gpt-4o", "y")
     found = [prompt, model, tone]
     other = explain.explain(change(), sources(), found, eval_config_id="")
     assert other["verdict"]["kind"] == explain.OVERLAP

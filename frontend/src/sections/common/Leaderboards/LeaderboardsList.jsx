@@ -300,7 +300,7 @@ function BoardRowMenu({ board, onEdit, onDelete }) {
           setAnchor(e.currentTarget);
         }}
       >
-        <Iconify icon="solar:menu-dots-bold" width={18} />
+        <Iconify icon="solar:menu-dots-bold" width={16} />
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -317,7 +317,7 @@ function BoardRowMenu({ board, onEdit, onDelete }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:arrow-right-up-linear" width={16} />
+            <Iconify icon="solar:arrow-right-up-linear" width={14} />
           </ListItemIcon>
           <ListItemText>Open</ListItemText>
         </MenuItem>
@@ -333,7 +333,7 @@ function BoardRowMenu({ board, onEdit, onDelete }) {
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:pen-linear" width={16} />
+              <Iconify icon="solar:pen-linear" width={14} />
             </ListItemIcon>
             <ListItemText>Edit</ListItemText>
           </MenuItem>
@@ -350,7 +350,7 @@ function BoardRowMenu({ board, onEdit, onDelete }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:link-linear" width={16} />
+            <Iconify icon="solar:link-linear" width={14} />
           </ListItemIcon>
           <ListItemText>Copy link</ListItemText>
         </MenuItem>
@@ -363,7 +363,7 @@ function BoardRowMenu({ board, onEdit, onDelete }) {
           }}
         >
           <ListItemIcon sx={{ color: "error.main" }}>
-            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+            <Iconify icon="solar:trash-bin-trash-linear" width={14} />
           </ListItemIcon>
           <ListItemText primaryTypographyProps={{ color: "error.main" }}>
             Delete
@@ -533,7 +533,7 @@ function GroupByMenu({ options, value, onChange }) {
         aria-expanded={Boolean(anchor)}
         onClick={(e) => setAnchor(e.currentTarget)}
         startIcon={
-          <Iconify icon="solar:layers-minimalistic-linear" width={16} />
+          <Iconify icon="solar:layers-minimalistic-linear" width={14} />
         }
         sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
       >
@@ -588,7 +588,7 @@ function ListViewButton({ layout }) {
         aria-haspopup="dialog"
         aria-expanded={Boolean(anchor)}
         onClick={(e) => setAnchor(e.currentTarget)}
-        startIcon={<Iconify icon="solar:tuning-2-linear" width={16} />}
+        startIcon={<Iconify icon="solar:tuning-2-linear" width={14} />}
         sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
       >
         View
@@ -705,7 +705,7 @@ export default function LeaderboardsList() {
       size="small"
       aria-label="New leaderboard"
       data-testid="leaderboards-new"
-      startIcon={<Iconify icon="solar:add-linear" width={20} />}
+      startIcon={<Iconify icon="solar:add-linear" width={18} />}
       onClick={() => openEditor(null)}
       sx={{ typography: "body2", flexShrink: 0 }}
     >
@@ -837,7 +837,7 @@ export default function LeaderboardsList() {
                           searchRef.current?.focus();
                         }}
                       >
-                        <Iconify icon="solar:close-circle-linear" width={16} />
+                        <Iconify icon="solar:close-circle-linear" width={14} />
                       </IconButton>
                     ) : (
                       !phone && <KeyCap>/</KeyCap>

@@ -48,8 +48,8 @@ const FilterSummary = ({
         <SvgColor
           src={`/assets/icons/action_buttons/ic_filter.svg`}
           sx={{
-            width: 16,
-            height: 16,
+            width: 14,
+            height: 14,
             color: "text.primary",
           }}
         />

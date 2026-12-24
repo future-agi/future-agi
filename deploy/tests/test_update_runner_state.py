@@ -402,7 +402,7 @@ class DiscoveryStateTests(StateFixture):
         policy = AutomationPolicy(check_interval_seconds=300)
         tick_grid = NOW
         attempt_at = NOW + timedelta(seconds=1)
-        finished_at = NOW + timedelta(seconds=6)
+        finished_at = NOW + timedelta(seconds=35)
         self.store.record_check_attempt(policy, attempt_at)
         success = self.store.record_check_success(
             policy, finished_at, TARGET, scheduled_from=tick_grid

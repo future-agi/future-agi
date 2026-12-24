@@ -515,7 +515,7 @@ export function useNavUpgradeData() {
 const settingsIcon = (name) => (
   <SvgColor
     src={`/assets/icons/settings/${name}.svg`}
-    sx={{ width: "20px", height: "20px" }}
+    sx={{ width: "18px", height: "18px" }}
   />
 );
 
@@ -566,7 +566,7 @@ export const OPENS_AI_GATEWAY = (
     {AI_GATEWAY_CUE}
     <Iconify
       icon="solar:arrow-right-up-linear"
-      width={12}
+      width={11}
       sx={{ flexShrink: 0 }}
     />
   </Box>
@@ -688,7 +688,7 @@ export function useNavSettingsData() {
           {
             title: "Developer",
             path: paths.dashboard.settings.developer,
-            icon: <Iconify icon="solar:code-linear" width={20} />,
+            icon: <Iconify icon="solar:code-linear" width={18} />,
           },
         ],
       });

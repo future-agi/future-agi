@@ -160,4 +160,25 @@ describe("CallDetailsBar", () => {
     expect(screen.queryByText(/^Retell AI:/)).not.toBeInTheDocument();
     expect(screen.queryByText(/^Provider:/)).not.toBeInTheDocument();
   });
+
+  it("shows the lifecycle Status chip by default", () => {
+    renderWithClient(
+      <CallDetailsBar data={{ call_type: "voice", status: "completed" }} />,
+    );
+
+    expect(screen.getByText("Status : completed")).toBeInTheDocument();
+  });
+
+  it("hides the Status chip when the host shows the outcome instead", () => {
+    renderWithClient(
+      <CallDetailsBar
+        data={{ call_type: "voice", status: "completed" }}
+        hideStatusChip
+      />,
+    );
+
+    expect(screen.queryByText(/^Status :/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/completed/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Type : voice")).toBeInTheDocument();
+  });
 });

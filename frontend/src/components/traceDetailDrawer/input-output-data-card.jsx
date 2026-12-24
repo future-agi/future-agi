@@ -86,7 +86,7 @@ const InputOutputDataCard = ({ value, column }) => {
               }}
               size="small"
             >
-              <Iconify icon="solar:copy-linear" color="grey" width={20} />
+              <Iconify icon="solar:copy-linear" color="grey" width={18} />
             </IconButton>
             <Box sx={{ borderBottom: 1, borderColor: "divider" }}>
               <SegmentedTabs value={tabValue} onChange={handleTabChange}>

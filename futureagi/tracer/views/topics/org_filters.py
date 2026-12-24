@@ -14,9 +14,6 @@ organization and workspace (at most 100). It writes nothing and spends
 nothing, so Viewers may read it. A read that runs out of time answers 503.
 """
 
-import hashlib
-import json
-
 from django.core.cache import cache
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -39,23 +36,13 @@ from tracer.views.topics._common import (
     scoped_projects,
 )
 
-MAX_ORG_PROJECTS = 100
-CACHE_SECONDS = 600
+MAX_ORG_PROJECTS = scope.ORG_FIELDS_MAX_PROJECTS
+# A page's requests within the hour share one read; the sweep reads the
+# hour's fields ahead for the project sets All projects was read for
+# (``org_overview.warm_filter_fields``), under the same key.
+CACHE_SECONDS = scope.ORG_FIELDS_CACHE_S
 UNAVAILABLE = "Filter fields could not load. Try again."
 UNAVAILABLE_CODE = "org_filter_fields_unavailable"
-
-
-def _cache_key(organization, project_ids: list[str], start, end) -> str:
-    # Hour precision: a page's requests within the hour share one read.
-    raw = json.dumps(
-        [
-            str(getattr(organization, "id", "") or ""),
-            sorted(project_ids),
-            start.isoformat()[:13],
-            end.isoformat()[:13],
-        ]
-    )
-    return "topics:org-filter-fields:" + hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 
 class TopicsOrgFilterFieldsView(TopicsLicenseRequired, APIView):
@@ -84,7 +71,10 @@ class TopicsOrgFilterFieldsView(TopicsLicenseRequired, APIView):
             .order_by("name")
             .values_list("id", flat=True)[:MAX_ORG_PROJECTS]
         ]
-        key = _cache_key(request_organization(request), project_ids, start, end)
+        organization = request_organization(request)
+        key = scope.org_filter_fields_key(
+            getattr(organization, "id", None), project_ids, start, end
+        )
         hit = cache.get(key)
         if hit is not None:
             return self._gm.success_response({"fields": hit})

@@ -173,6 +173,16 @@ def test_discarding_an_import_is_destructive(registry):
     assert registry.get("discard_evidence_import").annotations["destructiveHint"]
 
 
+def test_debug_failures_descriptions_document_partial_rerun_not_requested(registry):
+    get_desc = registry.get("get_debug_failures").description
+    run_desc = registry.get("run_debug_failures").description
+
+    assert "not_requested" in get_desc
+    assert "run_debug_failures" in get_desc
+    assert "not_requested" in run_desc
+    assert "re-run" in get_desc and "re-run" in run_desc
+
+
 @pytest.mark.parametrize("entitlement", ["", 5])
 def test_generator_rejects_an_invalid_entitlement(tmp_path, entitlement):
     catalog = {

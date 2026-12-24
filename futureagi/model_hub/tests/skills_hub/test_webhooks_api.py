@@ -530,3 +530,19 @@ def test_system_key_is_rejected(user, organization, workspace):
         assert response.status_code == 403
         assert response.data["code"] == "principal_not_supported"
     assert not HubSkillWebhookEndpoint.objects.exists()
+
+
+def test_explicit_lifecycle_subscription_and_replay(admin):
+    key = uuid4()
+    types = [
+        "skill.archived",
+        "skill.release_request.decided",
+        "skill.restored",
+        "skill.version.created",
+    ]
+    body = {"url": URL, "event_types": types}
+    created = create(admin, body, key)
+    assert created.status_code == 201, created.data
+    assert created.data["result"]["endpoint"]["event_types"] == types
+    assert create(admin, body, key).status_code == 200
+    assert create(admin, {"url": URL}, key).status_code == 409

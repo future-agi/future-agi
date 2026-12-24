@@ -210,7 +210,7 @@ const UsersCustomModel = () => {
         variant="subtitle1"
         sx={{
           fontWeight: "600",
-          fontSize: "12px",
+          fontSize: "11px",
           textAlign: "left",
           marginBottom: "15px",
           color: "text.primary",

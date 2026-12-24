@@ -116,7 +116,7 @@ function BuilderTitleBar({ title, onBack, children }) {
     >
       <Tooltip title="Back to metrics">
         <IconButton size="small" aria-label="Back to metrics" onClick={onBack}>
-          <Iconify icon="solar:arrow-left-linear" width={18} />
+          <Iconify icon="solar:arrow-left-linear" width={16} />
         </IconButton>
       </Tooltip>
       <Typography

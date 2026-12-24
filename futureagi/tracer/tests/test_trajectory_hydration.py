@@ -1847,6 +1847,31 @@ def test_system_table_probe_failure_uses_has_column_fallback(settings, clock):
 
 
 @pytest.mark.unit
+def test_false_flag_fallback_is_cached_for_15s(settings, clock):
+    """A reader that never sees the system tables decides from
+    hasColumnInTable at most every 15 s, not on every second's first read."""
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = False
+    denied = PermissionError("no grant on system tables")
+    fallback = SchemaProbe(system_error=denied, endpoint="ff-ttl")
+    assert trajectory_read_state(fallback.probe) is NOT_READY
+    probed = len(fallback.statements)
+    clock.now += 14.0
+    assert trajectory_read_state(fallback.probe) is NOT_READY
+    assert len(fallback.statements) == probed
+    clock.now += 2.0
+    assert trajectory_read_state(fallback.probe) is NOT_READY
+    assert len(fallback.statements) == 2 * probed
+
+    # The full probe still looks again after 1 s while the table exists.
+    seen = SchemaProbe(total_rows=0, endpoint="ff-ttl-full")
+    assert trajectory_read_state(seen.probe) is NOT_READY
+    probed = len(seen.statements)
+    clock.now += 1.1
+    assert trajectory_read_state(seen.probe) is NOT_READY
+    assert len(seen.statements) == 2 * probed
+
+
+@pytest.mark.unit
 def test_false_flag_never_turns_readers_on_when_probes_fail(settings):
     """The dormant default (unset reads as false) stays NOT_READY whatever
     the probes manage: the existence-only fallback seeing all six columns,

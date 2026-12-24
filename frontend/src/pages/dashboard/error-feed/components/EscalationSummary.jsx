@@ -25,7 +25,7 @@ function Token({ children, tip }) {
         borderRadius: 0.5,
         ...accentSx,
         fontWeight: 600,
-        lineHeight: "22px",
+        lineHeight: "20px",
         fontVariantNumeric: "tabular-nums",
         cursor: tip ? "help" : "default",
         ...(tip && {
@@ -65,7 +65,7 @@ function UsualStepper({ value, onChange }) {
         width: 22,
         height: "100%",
         color: "primary.main",
-        fontSize: 15,
+        fontSize: 14,
         "&:hover": { bgcolor: accentSx.bgcolor },
       }}
     >
@@ -143,8 +143,8 @@ function Ruler({ escalate, recover, usual }) {
     transform:
       pct < 9 ? "none" : pct > 91 ? "translateX(-100%)" : "translateX(-50%)",
     whiteSpace: "nowrap",
-    fontSize: 11,
-    lineHeight: "16px",
+    fontSize: 10,
+    lineHeight: "14px",
     fontVariantNumeric: "tabular-nums",
     transition: "left 0.45s cubic-bezier(.2,.8,.2,1)",
   });
@@ -153,7 +153,7 @@ function Ruler({ escalate, recover, usual }) {
     display: "flex",
     alignItems: "center",
     px: 1,
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: 500,
     whiteSpace: "nowrap",
     overflow: "hidden",
@@ -264,8 +264,8 @@ export default function EscalationSummary({
           component="div"
           aria-live="polite"
           sx={{
-            fontSize: 14,
-            lineHeight: "30px",
+            fontSize: 13,
+            lineHeight: "27px",
             "& .MuiChip-root": { verticalAlign: "middle" },
           }}
         >

@@ -426,7 +426,11 @@ def process_eval_task(eval_task_id: str):
             eval_task = EvalTask.objects.select_for_update().get(id=eval_task.id)
             eval_task.status = EvalTaskStatus.RUNNING
             eval_task.failure_reason = None
-            eval_task.save(update_fields=["status", "failure_reason", "updated_at"])
+            running_fields = ["status", "failure_reason", "updated_at"]
+            if eval_task.start_time is None:
+                eval_task.start_time = timezone.now()
+                running_fields.append("start_time")
+            eval_task.save(update_fields=running_fields)
 
         eval_task_logger = EvalTaskLogger.objects.filter(eval_task=eval_task).first()
         if not eval_task_logger:
@@ -610,9 +614,12 @@ def process_eval_task(eval_task_id: str):
 
                 eval_task.status = EvalTaskStatus.COMPLETED
                 eval_task.failure_reason = None
+                eval_task.end_time = timezone.now()
                 eval_task_logger.status = EvalTaskStatus.COMPLETED
                 eval_task_logger.save()
-                eval_task.save(update_fields=["status", "failure_reason", "updated_at"])
+                eval_task.save(
+                    update_fields=["status", "failure_reason", "end_time", "updated_at"]
+                )
                 properties = get_mixpanel_properties(
                     org=eval_task.project.organization,
                     project=eval_task.project,
@@ -755,7 +762,12 @@ def process_eval_task(eval_task_id: str):
         eval_task.status = EvalTaskStatus.FAILED
         # This legacy path records no diagnosis; drop any older one.
         eval_task.failure_reason = None
-        eval_task.save(update_fields=["status", "failure_reason", "updated_at"])
+        failed_fields = ["status", "failure_reason", "end_time", "updated_at"]
+        if eval_task.start_time is None:
+            eval_task.start_time = eval_task.created_at
+            failed_fields.append("start_time")
+        eval_task.end_time = timezone.now()
+        eval_task.save(update_fields=failed_fields)
 
 
 @temporal_activity(max_retries=0, time_limit=3600, queue="tasks_s")

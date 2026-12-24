@@ -18,11 +18,14 @@ import {
   estimatedSpend,
   lastRun,
   ownerLabel,
+  reportsSpend,
   typeLabel,
 } from "../lib/format";
 import { agentPath } from "../lib/links";
 import usePhone from "./usePhone";
 import { SourceStatusCard, SourceStatusRow } from "./SourceStatus";
+
+const SPEND_COLUMN = "Estimated spend (24 h)";
 
 const COLUMNS = [
   "Name",
@@ -32,7 +35,7 @@ const COLUMNS = [
   "Environments",
   "Runs (24 h)",
   "Failed (24 h)",
-  "Estimated spend (24 h)",
+  SPEND_COLUMN,
   "Last run",
 ];
 
@@ -80,7 +83,7 @@ function AgentCard({ agent }) {
     ["Owner", ownerLabel(agent.owner)],
     ["Runs (24 h)", values.runs],
     ["Failed (24 h)", values.failed],
-    ["Estimated spend (24 h)", values.spend],
+    ...(reportsSpend(agent._source, agent.activity) ? [[SPEND_COLUMN, values.spend]] : []),
     ["Last run", values.last],
   ];
   return (
@@ -130,6 +133,8 @@ const bodyCell = { typography: "s1", color: "text.primary" };
 /** Agents (each carrying _source) as a table, or cards on a phone; then the source status rows. */
 export default function AgentsTable({ agents, statuses, onRetry }) {
   const phone = usePhone();
+  const showSpend = agents.some((a) => reportsSpend(a._source, a.activity));
+  const columns = COLUMNS.filter((name) => name !== SPEND_COLUMN || showSpend);
 
   if (phone) {
     return (
@@ -159,7 +164,7 @@ export default function AgentsTable({ agents, statuses, onRetry }) {
       <Table size="small" aria-label="Agents">
         <TableHead>
           <TableRow>
-            {COLUMNS.map((column) => (
+            {columns.map((column) => (
               <TableCell key={column} sx={headCell}>
                 {column}
               </TableCell>
@@ -197,15 +202,17 @@ export default function AgentsTable({ agents, statuses, onRetry }) {
                 <TableCell sx={{ ...bodyCell, fontVariantNumeric: "tabular-nums" }}>
                   {values.failed}
                 </TableCell>
-                <TableCell
-                  sx={{
-                    ...bodyCell,
-                    whiteSpace: "nowrap",
-                    fontVariantNumeric: "tabular-nums",
-                  }}
-                >
-                  {values.spend}
-                </TableCell>
+                {showSpend && (
+                  <TableCell
+                    sx={{
+                      ...bodyCell,
+                      whiteSpace: "nowrap",
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {values.spend}
+                  </TableCell>
+                )}
                 <TableCell
                   sx={{
                     ...bodyCell,
@@ -223,7 +230,7 @@ export default function AgentsTable({ agents, statuses, onRetry }) {
             <SourceStatusRow
               key={status.source}
               status={status}
-              columns={COLUMNS.length}
+              columns={columns.length}
               onRetry={() => onRetry(status.source)}
             />
           ))}

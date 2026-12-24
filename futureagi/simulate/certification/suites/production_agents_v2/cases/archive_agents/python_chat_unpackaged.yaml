@@ -1,0 +1,21 @@
+case_key: python_chat_unpackaged
+name: Python chat unpackaged archive agent
+tiers:
+- quick
+- full
+source:
+  kind: archive
+  fixture: python-chat-unpackaged
+  source_fingerprint: c16d32d63f7318345d6f8ac9ef1df6c572ebcbf849384a49276dc6456f4927c6
+  origin:
+    repository: future-agi/certification-agents
+    commit_sha: b1644fa9c1190b7f4f61c7871de3ad556f5ea69f
+    path: archive_agents/python-chat-unpackaged
+agent:
+  connector: auto
+  credentials:
+  - openai-agentcc
+  env_preset: agentcc-openai
+authorization: futureagi
+expect:
+  outcome: completed

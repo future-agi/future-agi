@@ -48,7 +48,7 @@ const VersionMenuSelect = ({
         }}
       >
         <Typography
-          sx={{ fontSize: 12, fontWeight: 500, lineHeight: 1 }}
+          sx={{ fontSize: 11, fontWeight: 500, lineHeight: 1 }}
           noWrap
         >
           {selected?.label ?? placeholder}
@@ -58,7 +58,7 @@ const VersionMenuSelect = ({
         ) : (
           <Iconify
             icon="solar:alt-arrow-down-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.secondary" }}
           />
         )}

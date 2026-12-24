@@ -760,6 +760,102 @@ def test_in_run_rerun_is_budgeted_on_its_own_calls(organization):
     assert job.payload["runtime"]["max_duration_seconds"] == 1800
 
 
+@pytest.mark.django_db
+def test_selected_run_rerun_without_payload_manifest_sizes_parallelism_and_budget(
+    organization,
+):
+    from simulate.models import HostedHarnessExecution
+    from simulate.services.hosted_harness import (
+        RUN_SECONDS_PER_SCENARIO,
+        create_selected_harness_run,
+    )
+
+    env_payload = _payload(parallelism=4, scenario_count=2)
+    env_payload["runtime"].update(cpu_units=4, memory_mb=8192, max_duration_seconds=600)
+    environment, _ = create_hosted_job(
+        organization, env_payload, idempotency_key="rerun-no-manifest-env"
+    )
+    env_attempt = register_attempt(
+        environment.id, endpoint_base_url="https://platform.example"
+    )
+    provision_scenarios(
+        env_attempt.attempt,
+        {
+            "operation": "provision",
+            "name": "Rerun sizing",
+            "personas": [
+                {"scenario_key": "scenario-1", "name": "Caller 1"},
+                {"scenario_key": "scenario-2", "name": "Caller 2"},
+            ],
+        },
+    )
+    environment.refresh_from_db()
+    environment.state = HostedHarnessJob.State.COMPLETED
+    environment.payload = {
+        **environment.payload,
+        "metadata": {
+            **(environment.payload.get("metadata") or {}),
+            "authoring_object_key": "authoring/rerun-no-manifest.tar.gz",
+        },
+    }
+    environment.save(update_fields=["state", "payload", "updated_at"])
+
+    with override_settings(
+        **_E2B_REBUDGET,
+        HARNESS_PARALLELISM_ENABLED=True,
+        ALK_E2B_MAX_TTL_SECONDS=3600,
+    ):
+        run, created = create_selected_harness_run(
+            environment,
+            scenario_keys=["scenario-1", "scenario-2"],
+            trials=3,
+            parallelism=4,
+            idempotency_key="rerun-no-manifest-run",
+            for_agent_fix=True,
+        )
+        assert created
+        assert "execution_manifest" not in (run.payload.get("metadata") or {})
+        execution_keys = list(
+            HostedHarnessExecution.no_workspace_objects.filter(job=run)
+            .order_by("execution_key")
+            .values_list("execution_key", flat=True)
+        )
+        assert len(execution_keys) == 6
+        chosen = execution_keys[:4]
+        run.payload = {
+            **run.payload,
+            "metadata": {
+                **(run.payload.get("metadata") or {}),
+                RERUN_EXECUTION_KEYS: chosen,
+            },
+        }
+        run.save(update_fields=["payload", "updated_at"])
+
+        admitted_cap = register_attempt(
+            run.id,
+            endpoint_base_url="https://platform.example",
+            snapshot_digest="build-1",
+        )
+        assert admitted_cap.admitted_parallelism == 4
+
+    with override_settings(
+        **_E2B_REBUDGET,
+        HARNESS_PARALLELISM_ENABLED=False,
+        ALK_E2B_MAX_TTL_SECONDS=3600,
+    ):
+        clamped_cap = register_attempt(
+            run.id,
+            endpoint_base_url="https://platform.example",
+            snapshot_digest="build-1",
+        )
+
+    run.refresh_from_db()
+    assert clamped_cap.admitted_parallelism == 1
+    assert (
+        run.payload["runtime"]["max_duration_seconds"] == 4 * RUN_SECONDS_PER_SCENARIO
+    )
+
+
 # ── Create-time serializer belt + surfacing (C4 §5/§6/§7) ───────────────────
 
 

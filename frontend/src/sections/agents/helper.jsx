@@ -444,7 +444,7 @@ export const defaultAgentDefinitionValues = {
 export const icon = (name) => (
   <SvgColor
     src={`/assets/icons/agent/${name}.svg`}
-    sx={{ width: 16, height: 16 }}
+    sx={{ width: 14, height: 14 }}
   />
 );
 

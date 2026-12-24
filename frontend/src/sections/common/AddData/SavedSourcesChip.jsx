@@ -292,7 +292,7 @@ function SourceItem({ source, datasetId, columnIdByName, canWrite }) {
               <Button
                 size="small"
                 variant="outlined"
-                startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+                startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
                 disabled={source.paused || refresh.isPending}
                 onClick={onRefresh}
                 data-testid="import-source-refresh"
@@ -376,7 +376,7 @@ export default function SavedSourcesChip({ datasetId, canWrite = true }) {
       <Chip
         size="small"
         variant="outlined"
-        icon={<Iconify icon="solar:database-linear" width={16} />}
+        icon={<Iconify icon="solar:database-linear" width={14} />}
         label={`Sources ${sources.length}`}
         onClick={(e) => setAnchor(e.currentTarget)}
         data-testid="import-sources-chip"

@@ -36,7 +36,7 @@ export function RlChartFrame({ children }) {
           >
             <Iconify
               icon="solar:alt-arrow-down-linear"
-              width={16}
+              width={14}
               sx={{
                 color: "text.secondary",
                 transform: folded ? "rotate(-90deg)" : "none",

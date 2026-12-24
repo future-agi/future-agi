@@ -220,7 +220,7 @@ export default function DatasetVerdictCard({ datasetId }) {
           variant="outlined"
           component={RouterLink}
           to={summaryHref}
-          endIcon={<Iconify icon="solar:arrow-right-linear" width={16} />}
+          endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
           sx={{ whiteSpace: "nowrap" }}
         >
           Open experiment Summary

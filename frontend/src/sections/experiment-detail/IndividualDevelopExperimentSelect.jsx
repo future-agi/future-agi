@@ -113,7 +113,7 @@
 //               InputProps={{
 //                 startAdornment: (
 //                   <InputAdornment position="start">
-//                     <Iconify icon="solar:magnifier-linear" width={16} sx={{ color: "divider" }} />
+//                     <Iconify icon="solar:magnifier-linear" width={14} sx={{ color: "divider" }} />
 //                   </InputAdornment>
 //                 ),
 //               }}
@@ -123,7 +123,7 @@
 //               sx={{ paddingX: 1, paddingTop: 1 }}
 //               color="text.disabled"
 //               fontWeight={600}
-//               fontSize={12}
+//               fontSize={11}
 //             >
 //               All Experiments
 //             </Typography>
@@ -240,7 +240,7 @@ const IndividualDevelopExperimentSelect = () => {
         sx={{ paddingX: 1, paddingTop: 1 }}
         color="text.disabled"
         fontWeight={600}
-        fontSize={12}
+        fontSize={11}
       >
         All Experiments
       </Typography>

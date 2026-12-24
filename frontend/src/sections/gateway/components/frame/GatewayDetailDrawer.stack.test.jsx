@@ -37,4 +37,20 @@ describe("console-v2 detail drawer coverage", () => {
     await waitFor(() => expect(draft).toBeVisible());
     expect(draft).toHaveValue("draft preserved");
   });
+
+  it("keeps the page behind readable with a transparent backdrop", () => {
+    render(
+      <GatewayDetailDrawer
+        open
+        onClose={vi.fn()}
+        title="Detail"
+        returnLabel="Back to list"
+      >
+        <p>Detail content</p>
+      </GatewayDetailDrawer>,
+    );
+    expect(
+      document.querySelector(".MuiBackdrop-root").style.backgroundColor,
+    ).toBe("transparent");
+  });
 });

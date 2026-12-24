@@ -2,7 +2,6 @@ import React from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
-import { alpha } from "@mui/material/styles";
 
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
@@ -33,9 +32,7 @@ export function formatConnectorsQuickCaption(summary) {
     parts.push(`${summary.total.toLocaleString("en-US")} catalog-listed`);
   }
   if (typeof summary.inlineTools === "number" && summary.inlineTools > 0) {
-    parts.push(
-      `${summary.inlineTools.toLocaleString("en-US")} catalog tools`,
-    );
+    parts.push(`${summary.inlineTools.toLocaleString("en-US")} catalog tools`);
   }
   return parts.join(" · ");
 }
@@ -99,7 +96,7 @@ export default function GatewayQuickAccess({ connectorSummary = null }) {
           component={RouterLink}
           href={item.href}
           data-testid={`quick-access-${item.id}`}
-          sx={(theme) => ({
+          sx={{
             display: "flex",
             alignItems: "center",
             gap: 1.25,
@@ -115,7 +112,7 @@ export default function GatewayQuickAccess({ connectorSummary = null }) {
             transition: "border-color 140ms ease, background-color 140ms ease",
             "&:hover": {
               borderColor: "border.strong",
-              bgcolor: alpha(theme.palette.text.primary, 0.03),
+              bgcolor: "action.hover",
             },
             "&:hover [data-quick-arrow]": { color: "text.primary" },
             "&:focus-visible": {
@@ -123,11 +120,11 @@ export default function GatewayQuickAccess({ connectorSummary = null }) {
               outlineColor: "border.focus",
               outlineOffset: 2,
             },
-          })}
+          }}
         >
           <Box
             aria-hidden
-            sx={(theme) => ({
+            sx={{
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -135,14 +132,14 @@ export default function GatewayQuickAccess({ connectorSummary = null }) {
               width: 32,
               height: 32,
               borderRadius: 1,
-              bgcolor: alpha(theme.palette.text.primary, 0.06),
+              bgcolor: "background.neutral",
               color: "text.primary",
-            })}
+            }}
           >
             <GatewayIcon name={item.icon} size={16} />
           </Box>
           <Box sx={{ minWidth: 0, flex: 1 }}>
-            <Typography typography="s1" fontWeight={600} noWrap>
+            <Typography typography="m3" noWrap>
               {item.title}
             </Typography>
             <Typography

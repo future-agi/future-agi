@@ -50,16 +50,19 @@ def _body(value: Any) -> bytes:
 def answer_read(
     files: Mapping[str, Any], command: str, reads: list[Read] | None = None
 ) -> SimpleNamespace | None:
-    if not command.startswith("test -f "):
+    body_cmd = command
+    if body_cmd.startswith("PATH="):
+        _, _, body_cmd = body_cmd.partition("; ")
+    if not body_cmd.startswith("test -f "):
         return None
-    if 'wc -c <"$t"; base64 <"$t"' in command:
-        words = shlex.split(command)
+    if 'base64 <"$t"' in body_cmd:
+        words = shlex.split(body_cmd)
         head = words.index("head")
         kind, flag, limit, path = words[head : head + 4]
         assert flag == "-c" and path == words[2]
         count = int(limit)
-    elif "; python -I -S -c " in command:
-        words = shlex.split(command)
+    elif "; python -I -S -c " in body_cmd:
+        words = shlex.split(body_cmd)
         path, tail, stage = words[-3:]
         assert path == words[2]
         kind, count = "events", int(tail)
@@ -77,7 +80,8 @@ def answer_read(
         cut = (
             value.first(count) if isinstance(value, Oversized) else _body(value)[:count]
         )
-        result = f"{len(cut)}\n{base64.encodebytes(cut).decode()}"
+        encoded = "" if len(cut) >= count else base64.encodebytes(cut).decode()
+        result = f"{len(cut)}\n{encoded}"
     else:
         # A synthetic large file has no events. Real test logs are small enough to
         # slice directly, independently of the guest reader's streaming algorithm.

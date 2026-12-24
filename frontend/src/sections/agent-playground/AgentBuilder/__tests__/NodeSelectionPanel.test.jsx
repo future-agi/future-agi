@@ -77,7 +77,7 @@ describe("NodeSelectionPanel — Agent node discoverability (TH-4549)", () => {
 
     expect(screen.getByTestId("sidebar-node-llm_prompt")).toBeInTheDocument();
     expect(screen.getByTestId("sidebar-node-agent")).toBeInTheDocument();
-    expect(screen.getByText("Agent Node")).toBeInTheDocument();
+    expect(screen.getByText("Agent node")).toBeInTheDocument();
   });
 
   it("lists the Agent node while eligibility is still loading", () => {
@@ -222,7 +222,7 @@ describe("NodeSelectionPanel — keyboard access (AUD-AGENTS-03)", () => {
       "tabindex",
       "0",
     );
-    expect(screen.getByRole("button", { name: "Agent Node" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Agent node" })).toHaveAttribute(
       "tabindex",
       "0",
     );
@@ -245,7 +245,7 @@ describe("NodeSelectionPanel — keyboard access (AUD-AGENTS-03)", () => {
   it("Space on the Agent card goes through the same guard as a click", () => {
     render(<NodeSelectionPanel width={240} />);
 
-    fireEvent.keyDown(screen.getByRole("button", { name: "Agent Node" }), {
+    fireEvent.keyDown(screen.getByRole("button", { name: "Agent node" }), {
       key: " ",
     });
 

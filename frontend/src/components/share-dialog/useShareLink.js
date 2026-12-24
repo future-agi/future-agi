@@ -28,6 +28,7 @@ export default function useShareLink({
   open,
   resourceType,
   resourceId,
+  projectId,
   generation,
 }) {
   // Reopen/resource switch rereads the server before enabling actions.
@@ -44,7 +45,8 @@ export default function useShareLink({
   const autoCreated = useRef(false);
   const loadingSeenGen = useRef(-1);
   const verifiedGen = useRef(-1);
-  const contextKey = `${resourceType}|${resourceId}`;
+  const scopedProjectId = resourceType === "trace" ? projectId : undefined;
+  const contextKey = createGuardKey(resourceType, resourceId, scopedProjectId);
   // Bearers live only in this mounted dialog, never in browser storage.
   const [issued, setIssued] = useState(null);
   const [revokedIds, setRevokedIds] = useState(() => new Map());
@@ -87,6 +89,7 @@ export default function useShareLink({
     refetch: refetchLinks,
   } = useGetSharedLinks(open ? resourceType : null, open ? resourceId : null, {
     mine: true,
+    projectId: scopedProjectId,
   });
   const createMutation = useCreateSharedLink();
   // Explicit creation uses the lifecycle ticket below, not the auto-create
@@ -188,6 +191,7 @@ export default function useShareLink({
       createGuardKey(
         autoCreateVariables.resource_type,
         autoCreateVariables.resource_id,
+        autoCreateVariables.project_id,
       ),
       true,
     );
@@ -283,6 +287,7 @@ export default function useShareLink({
         resource_type: resourceType,
         resource_id: resourceId,
         access_type: "restricted",
+        ...(scopedProjectId && { project_id: scopedProjectId }),
       });
     }
   }, [
@@ -293,6 +298,7 @@ export default function useShareLink({
     linksError,
     resourceType,
     resourceId,
+    scopedProjectId,
     createMutation,
     retryNonce,
     revokedIds,
@@ -326,12 +332,21 @@ export default function useShareLink({
     [retryBusy, createMutation, refetch, generation],
   );
 
+  const allLinksExpired = useMemo(() => {
+    if (!Array.isArray(links) || links.length === 0) return false;
+    return links.every((l) => {
+      if (!l?.is_active || l?.revoked_at || !l?.expires_at) return false;
+      const parsed = Date.parse(l.expires_at);
+      return Number.isFinite(parsed) && parsed <= Date.now();
+    });
+  }, [links]);
+
   const loading = linksLoading || creating || verifying;
   const blocked =
     loading || linksError || createError || retryBusy || lifecycleBusy;
   const canCreateFresh = Boolean(
     open &&
-      resourceType === "trace" &&
+      (resourceType === "trace" || allLinksExpired) &&
       resourceId &&
       !shareLink &&
       !blocked &&
@@ -345,8 +360,9 @@ export default function useShareLink({
   const lifecycle = async (operation) => {
     if (
       !open ||
-      resourceType !== "trace" ||
-      (operation === "create" ? !canCreateFresh : !shareLink) ||
+      (operation === "create"
+        ? !canCreateFresh
+        : resourceType !== "trace" || !shareLink) ||
       operationRef.current.has(contextKey)
     )
       return;
@@ -377,6 +393,7 @@ export default function useShareLink({
             resource_type: resourceType,
             resource_id: resourceId,
             access_type: "restricted",
+            ...(scopedProjectId && { project_id: scopedProjectId }),
           })
         : lifecycleMutation.mutateAsync({ id: shareLink.id, operation }));
       settleCreate(current());
@@ -467,8 +484,9 @@ export default function useShareLink({
     };
   } else if (linkUnavailable) {
     notice = {
-      message:
-        "This share link is no longer active. Recheck to see the current state.",
+      message: allLinksExpired
+        ? "This share link has expired. Create a new link to share again."
+        : "This share link is no longer active. Recheck to see the current state.",
       action: "Recheck",
     };
   }

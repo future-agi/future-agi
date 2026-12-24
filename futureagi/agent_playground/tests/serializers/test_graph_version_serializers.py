@@ -16,6 +16,7 @@ from agent_playground.serializers.graph_version import (
     GraphVersionListSerializer,
     VersionCreateSerializer,
     VersionMetadataUpdateSerializer,
+    prefetch_version_detail,
 )
 
 
@@ -102,6 +103,19 @@ class TestGraphVersionListSerializer:
         serializer = GraphVersionListSerializer(version)
         assert serializer.data["status"] == GraphVersionStatus.INACTIVE
 
+    def test_base_version_none_when_unset(self, graph_version):
+        """base_version is None when unset."""
+        serializer = GraphVersionListSerializer(graph_version)
+        assert serializer.data["base_version"] is None
+
+    def test_base_version_serialized(self, active_graph_version, derived_graph_version):
+        """base_version serializes as {id, version_number}."""
+        serializer = GraphVersionListSerializer(derived_graph_version)
+        assert serializer.data["base_version"] == {
+            "id": str(active_graph_version.id),
+            "version_number": 2,
+        }
+
 
 class TestGraphVersionDetailSerializer:
     """Tests for GraphVersionDetailSerializer."""
@@ -179,6 +193,26 @@ class TestGraphVersionDetailSerializer:
         assert node_data["config"]["model"] == "gpt-4"
         assert node_data["config"]["temperature"] == 0.7
         assert len(node_data["config"]["messages"]) == 2
+
+    def test_base_version_serialized(self, active_graph_version, derived_graph_version):
+        """base_version serializes as {id, version_number} on detail serializer."""
+        serializer = GraphVersionDetailSerializer(
+            prefetch_version_detail(derived_graph_version)
+        )
+        assert serializer.data["base_version"] == {
+            "id": str(active_graph_version.id),
+            "version_number": 2,
+        }
+
+    def test_base_version_none_when_base_soft_deleted(
+        self, active_graph_version, derived_graph_version
+    ):
+        """base_version is None when the referenced base version is soft-deleted."""
+        active_graph_version.delete()
+        serializer = GraphVersionDetailSerializer(
+            prefetch_version_detail(derived_graph_version)
+        )
+        assert serializer.data["base_version"] is None
 
 
 class TestVersionCreateSerializer:
@@ -271,6 +305,25 @@ class TestVersionCreateSerializer:
         }
         serializer = VersionCreateSerializer(data=data)
         assert serializer.is_valid(), serializer.errors
+
+    def test_base_version_id_defaults_to_none(self):
+        """base_version_id defaults to None when omitted."""
+        serializer = VersionCreateSerializer(data={})
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["base_version_id"] is None
+
+    def test_base_version_id_accepts_uuid(self):
+        """base_version_id accepts a valid UUID string."""
+        uid = uuid.uuid4()
+        serializer = VersionCreateSerializer(data={"base_version_id": str(uid)})
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["base_version_id"] == uid
+
+    def test_base_version_id_invalid_uuid_fails(self):
+        """Malformed UUID for base_version_id fails validation."""
+        serializer = VersionCreateSerializer(data={"base_version_id": "not-a-uuid"})
+        assert not serializer.is_valid()
+        assert "base_version_id" in serializer.errors
 
 
 class TestVersionMetadataUpdateSerializer:

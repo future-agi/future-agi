@@ -113,6 +113,7 @@ def test_deepgram_provider_lifecycle_discovery_save_config_push_and_edit_redisco
         assert invalid_response.json()["result"] == {
             "models": [],
             "error": "Failed to fetch models from provider",
+            "code": "provider_authentication_failed",
         }
         assert _INVALID_KEY not in invalid_response.content.decode()
         assert [call["url"] for call in recorded_calls] == [
@@ -300,6 +301,7 @@ def test_deepgram_fetch_models_accepts_usage_only_key_with_403_on_projects(
         assert invalid_key_response.json()["result"] == {
             "models": [],
             "error": "Failed to fetch models from provider",
+            "code": "provider_authentication_failed",
         }
         assert [call["url"] for call in recorded_calls] == [
             f"{_DEEPGRAM_BASE_URL}/v1/projects"

@@ -227,6 +227,8 @@ jobs:
         run: python3 -I .github/scripts/test_e2e_images.py
       - name: Test CI asset verification and failure paths
         run: python3 -I -m unittest discover -s futureagi/.ci -p 'test_*.py' -v
+      - name: Scale checker gates, baselines and drain adapter on constructed run bundles
+        run: python3 -I -m unittest discover -s load/scale_check -p 'test_*.py' -v
 
   changes:
     needs: queue-pool
@@ -1279,7 +1281,8 @@ jobs:
             '$ARGS.named' > "$RUNNER_TEMP/shard-receipt/receipt.json"
           retry=$RUNNER_TEMP/shard-retry
           mkdir -p "$retry"
-          # A worker that dies (the hang watchdog) ends the session, as one process does.
+          # A worker that dies (the hang watchdog) is not replaced: the session
+          # ends without the tests still queued on it, and the shard fails.
           # worksteal: an idle worker takes queued tests from a busy one
           # (--dist load pre-assigns them and leaves workers idle at the end).
           xdist=
@@ -1313,9 +1316,11 @@ jobs:
             ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && '--store-durations' || '' }} \
             ${impact:+"$impact"} \
             --junitxml=junit-${{ matrix.group }}.xml || status=$?
-          # A finished session (exit 1, the file written at its end; the hang
-          # watchdog writes none) with 1 to 10 failed tests re-runs them once,
-          # in a new process: more failures are a break, not a flake. The ids
+          # A finished session (exit 1, the file written at its end) with 1 to
+          # 10 failed tests re-runs them once, in a new process: more failures
+          # are a break, not a flake. No file is written when a test never ran
+          # (the hang watchdog ended the process, or an xdist worker with tests
+          # still queued), so the shard stays red and can be re-run. The ids
           # are read from the file (pytest's @file), since one can exceed the
           # argument size limit. The shard passes only if each of them passes
           # again; terminal parity reads the retry's receipt as well

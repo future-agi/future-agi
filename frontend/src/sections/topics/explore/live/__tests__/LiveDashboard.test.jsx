@@ -1,6 +1,16 @@
 import React from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import {
+  act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -16,10 +26,15 @@ import {
   Routes,
   useLocation,
 } from "react-router-dom";
+import { enqueueSnackbar } from "notistack";
+import { readHandoff } from "src/sections/projects/observeHandoff";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import LiveDashboard from "../LiveDashboard";
 import { createLiveCohorts } from "../liveCohort";
+import { landingReads } from "../earlyOverviewRead";
+import { liveReadKey } from "../liveApi";
+import { openingWindow } from "../liveModel";
 
 // The live Topics page on a project sorted with a model: its reads, what it
 // keeps on screen while a newer window loads or a refresh fails, and its
@@ -36,6 +51,10 @@ vi.mock("src/utils/axios", () => ({
 vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => true,
 }));
+// An environment can replay a topic's cases: the cards offer Simulate fix.
+vi.mock("../../topic/loop/useLoopSteps", () => ({
+  useSimulateReady: () => true,
+}));
 vi.mock("src/sections/projects/Insights/insightsApi", () => ({
   useInsightsConfigs: () => ({ data: [], isSuccess: true }),
 }));
@@ -45,11 +64,47 @@ vi.mock("../../topicsApi", () => ({
 vi.mock("../../../why/whyList", () => ({
   useWhyInTopics: () => ({ on: true }),
 }));
-vi.mock("src/sections/projects/LLMTracing/TraceFilterPanel", () => ({
-  useTraceFilterProperties: () => ({ data: [] }),
-  PropertyPicker: () => null,
-  default: () => null,
+// The changes pill's summary: none, unless a test gives one.
+const pill = vi.hoisted(() => ({ summary: null }));
+vi.mock("../../../why/whyEntry", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useChangesSummary: () => ({ summary: pill.summary }),
 }));
+vi.mock("src/sections/projects/LLMTracing/TraceFilterPanel", async () => {
+  const { default: PropTypes } = await import("prop-types");
+  // Split by's picker: one button that picks its first property.
+  const PropertyPicker = ({ properties, onSelect }) => (
+    <button type="button" onClick={() => onSelect(properties[0])}>
+      Pick a split
+    </button>
+  );
+  PropertyPicker.propTypes = {
+    properties: PropTypes.array,
+    onSelect: PropTypes.func,
+  };
+  return {
+    useTraceFilterProperties: () => ({ data: [] }),
+    PropertyPicker,
+    default: () => null,
+  };
+});
+// New topics (Review): its add or merge toast's Open topic, for a topic of
+// What users want and for one of the grouping on screen.
+vi.mock("../customize/ReviewDrawer", async () => {
+  const { default: PropTypes } = await import("prop-types");
+  const ReviewDrawer = ({ onOpenTopic }) => (
+    <>
+      <button type="button" onClick={() => onOpenTopic("refunds", "want")}>
+        Open a want topic
+      </button>
+      <button type="button" onClick={() => onOpenTopic("spanish", "lang")}>
+        Open a lang topic
+      </button>
+    </>
+  );
+  ReviewDrawer.propTypes = { onOpenTopic: PropTypes.func };
+  return { default: ReviewDrawer };
+});
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
@@ -104,6 +159,41 @@ const DROP = {
   why: null,
   filtered_note: null,
 };
+// A grouping someone added, still on its first sort.
+const youngConfig = {
+  lenses: [
+    { id: "want", name: "What users want", builtin: true },
+    {
+      id: "lang",
+      name: "Language",
+      builtin: false,
+      sorting: { done: 10, total: 100 },
+    },
+  ],
+};
+// Split by's answer: Refunds by the picked property's values.
+const SPLIT = {
+  property: { key: "model", label: "Model", kind: "enum" },
+  note: null,
+  sessions_total: 508,
+  values: [
+    { v: "a", label: "a", sessions: 300 },
+    { v: "b", label: "b", sessions: 208 },
+  ],
+  rows: [
+    {
+      topic_id: "refunds",
+      sessions: 508,
+      value: 0.61,
+      gap_label: "↓39",
+      quiet: false,
+      cells: [
+        { v: "a", sessions: 300, value: 0.45, worse: true },
+        { v: "b", sessions: 208, value: 0.84 },
+      ],
+    },
+  ],
+};
 const overviewOf = (topics = [REFUNDS], totals = {}) => ({
   topics,
   measure: MEASURE,
@@ -151,13 +241,19 @@ const newClient = () =>
   });
 
 // Pass one client to two setups to open the page again in the same app.
+let lastClient;
 const setup = ({
   entry = "/",
   config,
   liveCohorts,
   client = newClient(),
 } = {}) => {
-  return render(
+  lastClient = client;
+  return render(page({ entry, config, liveCohorts, client }));
+};
+// The page as setup renders it, to render again with a new config.
+function page({ entry = "/", config, liveCohorts, client }) {
+  return (
     <QueryClientProvider client={client}>
       <ThemeProvider theme={theme}>
         <MemoryRouter initialEntries={[entry]}>
@@ -180,9 +276,9 @@ const setup = ({
           </Routes>
         </MemoryRouter>
       </ThemeProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-};
+}
 
 const table = () =>
   screen.findAllByRole("link", { name: /^Refunds/ }, { timeout: 8000 });
@@ -190,12 +286,24 @@ const lead = (name) =>
   screen.findByRole("heading", { name }, { timeout: 8000 });
 const attention = () =>
   screen.getByRole("region", { name: "Worth your attention" });
+// The design's ⋯ has no Refresh: the page reads its topics and what changed
+// again on its own (Auto refresh), as this does.
 const refresh = () => {
-  fireEvent.click(screen.getByRole("button", { name: "More topic actions" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "Refresh" }));
+  act(() => {
+    for (const kind of ["overview", "changes"])
+      lastClient.invalidateQueries({ queryKey: ["topics", "one", kind] });
+  });
 };
 
+// The map is a lazy chunk (the map, its plot and layout): loaded cold, as
+// when the map's test runs alone, its import alone outlasts a test's wait
+// for the page. Loaded once here, a test times what the page does.
+beforeAll(async () => {
+  await import("../LiveMap");
+}, 60000);
+
 beforeEach(() => {
+  pill.summary = null;
   reads = [];
   serve();
   state.get.mockReset().mockImplementation((url) => {
@@ -208,6 +316,33 @@ beforeEach(() => {
 });
 
 describe("Live Topics reads", () => {
+  // The hub starts the landing's reads as it opens (earlyOverviewRead), on
+  // the keys this page reads under: a page that finds them held reads
+  // none of them again. A key that drifted would read each twice.
+  it("reads nothing the hub's early reads already hold", async () => {
+    const client = newClient();
+    const early = landingReads({
+      projectId: "one",
+      config: configOf(),
+      lens: null,
+      withWhy: true,
+      now: openingWindow("one"),
+    });
+    const held = {
+      measures: { groups: [{ items: [MEASURE] }], default: "resolution_rate" },
+      overview: overviewOf(),
+      changes: { hero_id: "c1", cards: [DROP] },
+    };
+    for (const [kind, params] of early)
+      client.setQueryData(liveReadKey(kind, params), held[kind]);
+    setup({ client });
+    await table();
+    expect(await lead("Refunds dropped")).toBeVisible();
+    expect(readsOf("measures")).toBe(0);
+    expect(readsOf("overview")).toBe(0);
+    expect(readsOf("changes")).toBe(0);
+  });
+
   it("reads what changed beside the topics, not after them", async () => {
     serve({ overview: never });
     setup();
@@ -215,7 +350,7 @@ describe("Live Topics reads", () => {
     expect(readsOf("overview")).toBe(1);
   });
 
-  it("keeps the topics on screen while a newer window loads", async () => {
+  it("keeps the topics on screen while they are read again", async () => {
     setup();
     await table();
     expect(await lead("Refunds dropped")).toBeVisible();
@@ -314,6 +449,62 @@ describe("Worth your attention", () => {
     expect(screen.queryByText("Couldn't read what changed.")).toBeNull();
   });
 
+  it("marks the topic's row in the list while its card is under the pointer", async () => {
+    const { container } = setup();
+    await table();
+    const card = (await lead("Refunds dropped")).closest(
+      "[data-card-topic='refunds']",
+    );
+    const row = () => container.querySelector("[data-topic-row='refunds']");
+    expect(row()).not.toHaveAttribute("data-highlighted");
+    fireEvent.mouseEnter(card);
+    expect(row()).toHaveAttribute("data-highlighted", "true");
+    fireEvent.mouseLeave(card);
+    expect(row()).not.toHaveAttribute("data-highlighted");
+  });
+
+  // A tap, or a click with no hover before it, brings the pointer onto the
+  // card as it presses the ⋯: the card's hover marks its row and the page
+  // draws again under the press. The ⋯ must stay the same button, or the
+  // click lands on one that is gone and the menu never opens.
+  it("opens a side card's ⋯ on a click that brings the pointer with it", async () => {
+    const address = {
+      ...REFUNDS,
+      id: "address",
+      name: "Change delivery address",
+      sessions: 340,
+    };
+    const unmet = {
+      ...DROP,
+      id: "c2",
+      kind: "unmet",
+      topic_id: "address",
+      title: "Change delivery address",
+      tooltip: "Users ask for it, but the agent has no tool that can do it.",
+      goal: null,
+      chip: "no_tool",
+      action: { id: "copy_request", label: "Open topic" },
+    };
+    serve({
+      overview: () => ok(overviewOf([REFUNDS, address])),
+      changes: () => ok({ hero_id: "c1", cards: [DROP, unmet] }),
+    });
+    const { container } = setup();
+    await lead("Refunds dropped");
+    const name = "Change delivery address actions";
+    const more = within(attention()).getByRole("button", { name });
+    fireEvent.mouseEnter(more.closest("[data-card-topic='address']"));
+    expect(
+      container.querySelector("[data-topic-row='address']"),
+    ).toHaveAttribute("data-highlighted", "true");
+    const pressed = within(attention()).getByRole("button", { name });
+    expect(pressed).toBe(more);
+    fireEvent.click(pressed);
+    expect(
+      await screen.findByRole("menuitem", { name: "Copy feature request" }),
+    ).toBeVisible();
+  });
+
   it("offers to explain the lead's change when it shows one", async () => {
     setup();
     await lead("Refunds dropped");
@@ -345,9 +536,17 @@ describe("Worth your attention", () => {
       measure: { value: 0.92, previous: 0.61, delta: 0.31, significant: true },
       why: { explanation_id: "e1", clickable: true },
     };
+    // The server's lead is a topic that grew, whose number improved.
+    const grew = {
+      ...DROP,
+      kind: "grew",
+      chip: "grew",
+      title: "Refunds grew",
+      value: { now: 0.92, before: 0.61, unit: "pct", delta: 0.31 },
+    };
     serve({
       overview: () => ok(overviewOf([rose])),
-      changes: () => ok({ hero_id: null, cards: [] }),
+      changes: () => ok({ hero_id: "c1", cards: [grew] }),
     });
     setup();
     await lead(/^Refunds/);
@@ -360,7 +559,7 @@ describe("Worth your attention", () => {
     expect(await landed()).toBe("/dashboard/insights/one/reports/why/e1");
   });
 
-  it("starts an explanation under any filter, even one the server's note leaves out", async () => {
+  it("opens the saved explanation unfiltered under any filter, even one the server's note leaves out", async () => {
     const liveCohorts = createLiveCohorts("one", "ws");
     const cohort = liveCohorts.save([
       {
@@ -382,12 +581,12 @@ describe("Worth your attention", () => {
     expect(
       within(attention()).queryByRole("button", { name: /^Why it/ }),
     ).toBeNull();
+    // As the design's hero: the explanation worked out on every session,
+    // which says the filters are not applied there.
     fireEvent.click(
-      within(attention()).getByRole("button", { name: "Explain this change" }),
+      within(attention()).getByRole("button", { name: "Why (unfiltered)" }),
     );
-    const sent = new URL(await landed(), "http://localhost");
-    expect(sent.pathname).toBe("/dashboard/insights/one/topics/want/refunds");
-    expect(sent.searchParams.get("action")).toBe("why");
+    expect(await landed()).toBe("/dashboard/insights/one/reports/why/e1");
   });
 
   // The lead card's explain button, whatever its wording ("Why it dropped",
@@ -448,32 +647,154 @@ describe("Worth your attention", () => {
     noExplanation();
   });
 
-  // No server card matches a row shown: the card picks its own lead.
-  it("offers to explain a change on a lead picked with no server card", async () => {
-    serve({ changes: () => ok({ hero_id: null, cards: [] }) });
-    setup();
-    expect(await lead(/^Refunds/)).toBeVisible();
-    expect(within(attention()).getByRole("button", explain)).toBeVisible();
-  });
-
-  it("offers no explanation on a lead picked with no server card and a small change", async () => {
+  // The server found no story: the page invents no lead and shows no
+  // Worth your attention at all.
+  it("shows no lead when the server has no card", async () => {
     serve({
       overview: () => ok(overviewOf([dip])),
       changes: () => ok({ hero_id: null, cards: [] }),
     });
     setup();
-    expect(await lead(/^Refunds/)).toBeVisible();
-    noExplanation();
+    await table();
+    await waitFor(() => expect(readsOf("changes")).toBe(1));
+    expect(
+      screen.queryByRole("region", { name: "Worth your attention" }),
+    ).toBeNull();
+  });
+});
+
+describe("a row's Explain in Reports", () => {
+  const explain = async () => {
+    await table();
+    const [button] = screen.getAllByRole("button", { name: "Refunds actions" });
+    fireEvent.click(button);
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: /^Explain in Reports/ }),
+    );
+  };
+
+  it("hands the topic's newest sessions straight to a new report", async () => {
+    serve({
+      units: () =>
+        ok({ unit: "sessions", unit_ids: ["u1", "u2"], truncated: true }),
+    });
+    setup();
+    await explain();
+    const sent = new URL(await landed(), "http://localhost");
+    // A new report, without opening the topic's page first.
+    expect(sent.pathname).toBe("/dashboard/insights/one/reports");
+    const seed = readHandoff(sent.searchParams.get("seed"));
+    expect(seed.population.map((row) => row.id)).toEqual(["u1", "u2"]);
+    expect(seed.label).toBe("Refunds · newest of 508");
+    expect(seed.question).toBe("Why is “Refunds” unresolved?");
+    expect(seed.back).toMatchObject({
+      label: "Back to topic",
+      from: "From Topics: What users want · Refunds",
+    });
+    expect(seed.back.href).toContain("refunds");
+    expect(seed.back.href).not.toContain("action=");
+    expect(readsOf("units")).toBe(1);
+    expect(reads.find((url) => url.endsWith("/units/"))).toContain("refunds");
+  });
+
+  it("stays on the list when the topic has no sessions to hand over", async () => {
+    serve({
+      units: () => ok({ unit: "sessions", unit_ids: [], truncated: false }),
+    });
+    setup();
+    await explain();
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "No retained sessions to open.",
+        { variant: "info" },
+      ),
+    );
+    expect(screen.queryByTestId("landed")).toBeNull();
   });
 });
 
 describe("the status line", () => {
   const status = () => screen.getByTestId("topics-status");
 
+  // The pill reads its own summary: it shows beside the status while the
+  // topics are still being read.
+  it("shows the changes pill before the topics arrive", async () => {
+    pill.summary = { changes: 4, moved: 2, fresh: 4, seen: null, tooltip: "" };
+    serve({ overview: never, changes: never });
+    setup();
+    const shown = await screen.findByTestId("why-changes-pill");
+    expect(shown).toHaveTextContent("4 changes");
+    expect(shown).toHaveAttribute(
+      "href",
+      "/dashboard/insights/one/reports/why",
+    );
+    expect(screen.getByLabelText("Loading topics")).toBeInTheDocument();
+  });
+
   it("shortens a count past 100k to whole thousands", async () => {
+    const week = overviewOf([REFUNDS], { sessions: 184230 });
+    serve({ overview: () => ok(week) });
     setup({ config: { coverage: { sessions_sorted: 184230 } } });
     await table();
     expect(status()).toHaveTextContent(/^184k sessions$/);
+  });
+
+  // Counts under 10,000 were exact ("6,233 runs"); the design compacts
+  // from 1,000 up.
+  it("compacts a count from a thousand up, as the design does", async () => {
+    const week = overviewOf([REFUNDS], { sessions: 6233 });
+    serve({ overview: () => ok(week) });
+    setup({ config: { coverage: { sessions_sorted: 6233 } } });
+    await table();
+    expect(status()).toHaveTextContent(/^6\.2k sessions$/);
+  });
+
+  // The line read the coverage's own week count ("183k") while the table
+  // counted the read's 182,025 sessions.
+  it("counts the same sessions as the table it heads", async () => {
+    const week = overviewOf([REFUNDS], { sessions: 182025 });
+    serve({ overview: () => ok(week) });
+    setup({ config: { coverage: { sessions_sorted: 183116 } } });
+    await table();
+    expect(status()).toHaveTextContent(/^182k sessions$/);
+  });
+
+  // A filtered read can take a while; the line kept the unfiltered week.
+  it("says the matches are being counted while the filtered read is on its way", async () => {
+    const liveCohorts = createLiveCohorts("one", "ws");
+    const cohort = liveCohorts.save([
+      {
+        field: "duration",
+        fieldType: "number",
+        apiColType: "SYSTEM_METRIC",
+        operator: "greater_than",
+        value: "60",
+      },
+    ]);
+    serve({ overview: never });
+    setup({
+      entry: `/?cohort=${cohort}`,
+      liveCohorts,
+      config: { coverage: { sessions_sorted: 184230 } },
+    });
+    await waitFor(() => expect(readsOf("overview")).toBe(1));
+    expect(status()).toHaveTextContent(/^Filtered · Counting…$/);
+  });
+
+  it("says Sorting while a grouping is sorted again, never every one counted", async () => {
+    setup({
+      config: {
+        coverage: {
+          sessions_sorted: 1857,
+          sorting: { done: 52865, total: 132164, pct: 0.4 },
+        },
+      },
+    });
+    await table();
+    // Beside the count (the window's, once read), never instead of it.
+    expect(status()).toHaveTextContent(/^Sorting 40% · 508 sessions$/);
+    expect(status()).toHaveAccessibleDescription(/^Sorting: /);
+    expect(status()).not.toHaveAccessibleDescription(/every one counted/);
   });
 
   it("counts the chosen period's sessions once they are read", async () => {
@@ -524,6 +845,8 @@ describe("the status line", () => {
       liveCohorts,
       config: { coverage: { sessions_sorted: 184230 } },
     });
+    // Both numbers compact, after "Filtered" as the design's count line
+    // reads; the filters are in the tooltip.
     await waitFor(
       () =>
         expect(status()).toHaveTextContent(/^Filtered · 0 of 184k sessions$/),
@@ -532,6 +855,81 @@ describe("the status line", () => {
     expect(status()).toHaveAccessibleDescription(
       /0 of 184,230 sessions in Past 7D match the filters/,
     );
+  });
+
+  it("counts the map's matching sessions on the map", async () => {
+    const liveCohorts = createLiveCohorts("one", "ws");
+    const cohort = liveCohorts.save([
+      {
+        field: "duration",
+        fieldType: "number",
+        apiColType: "SYSTEM_METRIC",
+        operator: "greater_than",
+        value: "60",
+      },
+    ]);
+    serve({
+      map: () =>
+        ok({
+          meta: { state: "ok", total: 55300, matched: 758 },
+          points: [],
+          clusters: [],
+        }),
+    });
+    setup({
+      entry: `/?view=map&cohort=${cohort}`,
+      liveCohorts,
+      config: {
+        coverage: { sessions_sorted: 55300 },
+        lenses: [
+          { id: "want", name: "What users want" },
+          { id: "did", name: "What the AI did", map_only: true },
+        ],
+      },
+    });
+    await waitFor(
+      () =>
+        expect(status()).toHaveTextContent(
+          /^Filtered · 758 of 55\.3k sessions$/,
+        ),
+      { timeout: 8000 },
+    );
+    expect(status()).toHaveAccessibleDescription(
+      /758 of 55,300 sessions in Past 7D match the filters/,
+    );
+  });
+
+  it("spells the filters out and says how a session matches", async () => {
+    const liveCohorts = createLiveCohorts("one", "ws");
+    const cohort = liveCohorts.save([
+      {
+        field: "model",
+        fieldName: "Model",
+        fieldType: "string",
+        apiColType: "SYSTEM_METRIC",
+        operator: "in",
+        value: ["gpt-5.1-mini"],
+      },
+    ]);
+    const some = {
+      ...overviewOf([REFUNDS], { sessions: 8410, matched_sessions: 508 }),
+      filters_note: "Model is gpt-5.1-mini",
+    };
+    serve({ overview: () => ok(some) });
+    setup({ entry: `/?cohort=${cohort}`, liveCohorts });
+    await waitFor(
+      () =>
+        expect(status()).toHaveAccessibleDescription(
+          /508 of 8,410 sessions in Past 7D match the filters: Model is gpt-5\.1-mini\. A session matches if any call in it matches\./,
+        ),
+      { timeout: 8000 },
+    );
+    // The applied filter shows as a chip under the toolbar.
+    const chips = screen.getByTestId("topics-filter-chips");
+    expect(within(chips).getByText("gpt-5.1-mini")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Filter · 1 applied" }),
+    ).toBeVisible();
   });
 });
 
@@ -552,7 +950,7 @@ describe("the toolbar and the Explore strip", () => {
   it("colours What moved by the measure's direction", async () => {
     setup();
     await table();
-    const moved = screen.getByTitle("Change in the selected measure");
+    const moved = screen.getByTitle("What moved this week");
     expect(moved.querySelector("rect[data-tone]")).toHaveAttribute(
       "data-tone",
       "worse",
@@ -589,12 +987,797 @@ describe("the toolbar and the Explore strip", () => {
       ),
     ).toBeVisible();
     expect(screen.getByRole("heading", { name: "Explore" })).toBeVisible();
-    const mapTile = () =>
-      screen.getByTitle("Explore conversation similarities");
+    const mapTile = () => screen.getByRole("button", { name: "Open Map" });
     expect(mapTile()).toHaveAttribute("aria-current", "true");
     fireEvent.click(screen.getByRole("button", { name: "Back to topics" }));
     await table();
     expect(mapTile()).not.toHaveAttribute("aria-current");
+  });
+});
+
+describe("the toolbar's menus", () => {
+  const menu = (name) => screen.getByRole("menu", { name });
+  const open = (name) => fireEvent.click(screen.getByRole("button", { name }));
+
+  it("groups View into your topics and the Explore views, each with what it shows", async () => {
+    setup();
+    await table();
+    open("View: Outcome bars");
+    const view = within(menu("View"));
+    expect(
+      view.getByText(
+        "Pictures of the same topics; each Explore view answers one question.",
+      ),
+    ).toBeVisible();
+    expect(view.getByText("See your topics")).toBeVisible();
+    expect(view.getByText("Explore")).toBeVisible();
+    expect(
+      view.getByRole("menuitem", { name: /^Who is hit hardest/ }),
+    ).toHaveTextContent("Ranked gaps: one group against the rest of its topic");
+    expect(
+      view.getByRole("menuitem", { name: /^Outcome bars/ }),
+    ).toHaveTextContent("Size and how each topic ended");
+    // An option is named by its label alone; its line describes it.
+    expect(
+      view.getByRole("menuitem", { name: "Outcome bars" }),
+    ).toHaveAccessibleDescription("Size and how each topic ended");
+    fireEvent.click(view.getByRole("menuitem", { name: /^What to fix first/ }));
+    expect(
+      await screen.findByRole("button", { name: "View: What to fix first" }),
+    ).toBeVisible();
+  });
+
+  it("lists the measures by group with what each reads, and finds one by name", async () => {
+    serve({
+      measures: () =>
+        ok({
+          default: "resolution_rate",
+          caption:
+            "Options come from this project’s evals and span attributes.",
+          groups: [
+            {
+              id: "builtin",
+              label: "Built in",
+              items: [{ ...MEASURE, hint: "Ended with what the user wanted" }],
+            },
+            {
+              id: "behaviour",
+              label: "Detected from behaviour",
+              items: [
+                {
+                  id: "signal_reasked",
+                  label: "Re-asked",
+                  unit: "pct",
+                  higher_is_better: false,
+                  hint: "Asked the same thing again",
+                },
+              ],
+            },
+          ],
+        }),
+    });
+    setup();
+    await table();
+    open("Measure: Resolution rate");
+    const measures = within(menu("Measure"));
+    expect(
+      measures.getByText(
+        "Options come from this project’s evals and span attributes.",
+      ),
+    ).toBeVisible();
+    expect(measures.getByText(/^Does not change: New, growing/)).toBeVisible();
+    expect(measures.getByText("Detected from behaviour")).toBeVisible();
+    expect(
+      measures.getByRole("menuitem", { name: /^Re-asked/ }),
+    ).toHaveTextContent("Asked the same thing again");
+    fireEvent.change(
+      measures.getByRole("textbox", { name: "Search measures" }),
+      {
+        target: { value: "re-ask" },
+      },
+    );
+    expect(
+      measures.queryByRole("menuitem", { name: /^Resolution rate/ }),
+    ).toBeNull();
+    expect(measures.getByRole("menuitem", { name: /^Re-asked/ })).toBeVisible();
+    expect(measures.queryByText("Built in")).toBeNull();
+  });
+
+  it("offers the releases of the last 30 days in Compare", async () => {
+    const at = new Date(Date.now() - 3 * 86400000).toISOString();
+    const id = "7b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d";
+    serve({
+      markers: () =>
+        ok({ markers: [{ id, name: "Prompt v2.4", at, kind: "release" }] }),
+    });
+    setup();
+    await table();
+    open("Compare: Previous 7 days");
+    const compare = within(menu("Compare"));
+    const release = await compare.findByRole("menuitem", {
+      name: /^Before Prompt v2.4/,
+    });
+    expect(release).toHaveTextContent(/Released \w{3} \d{1,2}/);
+    fireEvent.click(release);
+    await waitFor(() =>
+      expect(
+        state.get.mock.calls.some(
+          ([url, config]) =>
+            url.endsWith("/overview/") &&
+            config.params.compare === `release:${id}`,
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("keeps a saved order on a fresh load: the server's order, named Your order", async () => {
+    serve({
+      overview: () => ok(overviewOf([{ ...REFUNDS, position: 0 }])),
+    });
+    setup();
+    await table();
+    expect(
+      screen.getByRole("button", { name: "Sort: Your order" }),
+    ).toBeVisible();
+    const sent = state.get.mock.calls
+      .filter(([url]) => url.endsWith("/overview/"))
+      .map(([, config]) => config.params.sort);
+    expect(sent.every((sort) => sort === undefined)).toBe(true);
+  });
+
+  it("keeps Measure and Compare on Over time, saying what they leave as they are", async () => {
+    setup({ entry: "/?view=time" });
+    expect(
+      await screen.findByRole("button", { name: "Sort: by change" }),
+    ).toBeDisabled();
+    // The measures are read beside the topics.
+    expect(
+      await screen.findByRole(
+        "button",
+        { name: /^Measure: / },
+        { timeout: 8000 },
+      ),
+    ).toBeInTheDocument();
+    open("Compare: Previous 7 days");
+    const compare = within(menu("Compare"));
+    // Previous 7 and 30 days, then None (the releases go between).
+    expect(
+      compare.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual([
+      expect.stringMatching(/^Previous 7 days/),
+      expect.stringMatching(/^Previous 30 days/),
+      expect.stringMatching(/^None/),
+    ]);
+  });
+
+  it("names the sorts by the measure and the compare, and keeps Over time's order", async () => {
+    setup();
+    await table();
+    open("Sort: Most sessions");
+    const sorts = screen
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent);
+    expect(sorts).toEqual([
+      expect.stringMatching(/^Most sessions/),
+      expect.stringMatching(/^Most unresolved sessions/),
+      expect.stringMatching(/^Lowest resolution rate/),
+      expect.stringMatching(/^Biggest drop vs last week/),
+      "Name A–Z",
+    ]);
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: /^Most unresolved sessions/ }),
+    );
+    await waitFor(() =>
+      expect(
+        state.get.mock.calls.some(
+          ([url, config]) =>
+            url.endsWith("/overview/") && config.params.sort === "unresolved",
+        ),
+      ).toBe(true),
+    );
+    // The bars count sessions a day alone; Over time and the Table ask for
+    // each topic's measure a day: the line on Over time's small charts and
+    // the Table's Trend, each with the topic's release.
+    const asked = () =>
+      state.get.mock.calls
+        .filter(([url]) => url.endsWith("/overview/"))
+        .map(([, config]) => config.params.daily_measure);
+    expect(asked().filter(Boolean)).toEqual([]);
+    cleanup();
+    setup({ entry: "/?view=time" });
+    expect(
+      await screen.findByRole("button", { name: "Sort: by change" }),
+    ).toBeDisabled();
+    await waitFor(() => expect(asked()).toContain(1));
+    cleanup();
+    state.get.mockClear();
+    setup({ entry: "/?view=table" });
+    await waitFor(() => expect(asked()).toContain(1));
+  });
+
+  it("reads cost ahead once Measure is opened, so a switch is quick", async () => {
+    const COST = {
+      id: "cost_per_session",
+      label: "Cost per session",
+      unit: "usd",
+      higher_is_better: false,
+    };
+    serve({
+      measures: () =>
+        ok({
+          groups: [{ items: [MEASURE, COST] }],
+          default: "resolution_rate",
+        }),
+    });
+    setup();
+    await table();
+    const asked = () =>
+      state.get.mock.calls
+        .filter(([url]) => url.endsWith("/overview/"))
+        .map(([, config]) => config.params.measure);
+    expect(asked()).not.toContain("cost_per_session");
+    fireEvent.click(screen.getByRole("button", { name: /^Measure: / }));
+    await waitFor(() => expect(asked()).toContain("cost_per_session"));
+  });
+
+  it("says when the 30 days before hold data on fewer days", async () => {
+    serve({
+      overview: () =>
+        ok({
+          ...overviewOf(),
+          compare: { label: "Previous 30 days", days_with_data: 8 },
+        }),
+    });
+    setup({ entry: "/?compare=prev30" });
+    await table();
+    const note =
+      "Only 8 of the 30 days before have data, so counts are set against those 8 days.";
+    const pill = screen.getByRole("button", { name: /^Compare: / });
+    expect(pill).toHaveAttribute("title", note);
+    fireEvent.click(pill);
+    const menu = await screen.findByRole("menu", { name: "Compare" });
+    expect(within(menu).getByText(note)).toBeInTheDocument();
+  });
+
+  it("names a Table header sort on the Sort button", async () => {
+    setup({ entry: "/?view=table" });
+    await table();
+    const grid = screen.getByRole("table", { name: "Topics" });
+    fireEvent.click(within(grid).getByRole("button", { name: "Users" }));
+    expect(
+      screen.getByRole("button", { name: "Sort: Users, highest first" }),
+    ).toBeInTheDocument();
+    fireEvent.click(within(grid).getByRole("button", { name: "Users" }));
+    expect(
+      screen.getByRole("button", { name: "Sort: Users, lowest first" }),
+    ).toBeInTheDocument();
+  });
+
+  it("finds a topic by name, totals what matches, and says when nothing does", async () => {
+    setup();
+    await table();
+    open("Find a topic by name");
+    const box = screen.getByRole("textbox", { name: "Find a topic by name" });
+    // The box opens in place, in the row's end group beside Sort.
+    const end = screen.getByTestId("topics-toolbar-end");
+    expect(end).toContainElement(box);
+    expect(
+      within(end).getByRole("button", { name: /^Sort: / }),
+    ).toBeInTheDocument();
+    // The open box takes the room of the status's words and the changes
+    // pill, so the group keeps its row (at 1440 it wrapped to a new one).
+    expect(screen.getByTestId("topics-status")).toHaveAttribute(
+      "data-compact",
+      "true",
+    );
+    expect(within(end).queryByTestId("why-changes-pill")).toBeNull();
+    // As tall as the row's 28px controls: the row keeps its height (at 32
+    // it grew and moved the page down 4px).
+    expect(box.closest(".MuiInputBase-root")).toHaveStyle({
+      height: "28px",
+      minHeight: "28px",
+    });
+    fireEvent.change(box, { target: { value: "ref" } });
+    expect(await screen.findByTestId("topics-found")).toHaveTextContent(
+      "508 sessions · “ref”",
+    );
+    fireEvent.change(box, { target: { value: "zzz" } });
+    expect(
+      await screen.findByText("No topic name contains “zzz”"),
+    ).toBeVisible();
+    // The box's own × and the empty state's link both clear it.
+    expect(
+      screen.getAllByRole("button", { name: "Clear search" }),
+    ).toHaveLength(2);
+  });
+
+  it("holds the Explore views back while a grouping is first sorted", async () => {
+    setup({
+      config: {
+        lenses: [
+          {
+            id: "want",
+            name: "What users want",
+            sorting: { done: 41, total: 100 },
+          },
+        ],
+      },
+    });
+    await table();
+    expect(
+      screen.getByText(
+        "Explore views appear when this grouping finishes sorting · 41%",
+      ),
+    ).toBeVisible();
+  });
+
+  // QA: the line over the topics said 3% while Explore's said 2%; both
+  // now show one number, rounded down.
+  it("says one sort progress over the topics and in Explore", async () => {
+    setup({
+      config: {
+        lenses: [
+          {
+            id: "want",
+            name: "What users want",
+            sorting: { done: 26, total: 1000, pct: 0.026 },
+          },
+        ],
+      },
+    });
+    await table();
+    expect(
+      screen.getByText("What users want · Sorting 30 days · 2%"),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "Explore views appear when this grouping finishes sorting · 2%",
+      ),
+    ).toBeVisible();
+  });
+
+  // QA: Add grouping's attribute picks came seconds after the drawer
+  // opened. Opening Group by starts their read, on the drawer's key.
+  it("starts Add grouping's attribute read when Group by opens", async () => {
+    setup();
+    await table();
+    const suggests = () =>
+      state.post.mock.calls.filter(([url]) => url.endsWith("/split/suggest/"));
+    expect(suggests()).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: /^Group by/ }));
+    await waitFor(() => expect(suggests()).toHaveLength(1));
+    const [, body] = suggests()[0];
+    expect(body.project_id).toBe("one");
+    const end = Date.parse(body.end);
+    expect(end % (10 * 60 * 1000)).toBe(0);
+    expect(end - Date.parse(body.start)).toBe(7 * 24 * 60 * 60 * 1000);
+  });
+
+  // QA: the design's guard was not built: a topic of a grouping you added,
+  // still on its first sort, says when its page opens rather than opening
+  // a page with too little sorted (overview.js:1899-1903).
+  it("keeps a new grouping's topic pages shut until it has a week sorted", async () => {
+    enqueueSnackbar.mockClear();
+    setup({
+      entry: "/?lens=lang",
+      config: {
+        lenses: [
+          { id: "want", name: "What users want", builtin: true },
+          {
+            id: "lang",
+            name: "Language",
+            builtin: false,
+            sorting: { done: 10, total: 100 },
+          },
+        ],
+      },
+    });
+    const [row] = await table();
+    fireEvent.click(row);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Topic pages for Language open once this grouping has a full week of data.",
+      { variant: "info" },
+    );
+    expect(screen.queryByTestId("landed")).toBeNull();
+  });
+
+  // Review: only the new grouping's own topics wait; a topic of another
+  // grouping opens (overview.js:1899-1903 guards the derived lens only).
+  it("opens another grouping's topic from New topics while one is first sorted", async () => {
+    enqueueSnackbar.mockClear();
+    setup({ entry: "/?lens=lang", config: youngConfig });
+    await table();
+    const review = () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "More topic actions" }),
+      );
+      fireEvent.click(screen.getByRole("menuitem", { name: "New topics" }));
+    };
+    review();
+    fireEvent.click(screen.getByRole("button", { name: "Open a lang topic" }));
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Topic pages for Language open once this grouping has a full week of data.",
+      { variant: "info" },
+    );
+    expect(screen.queryByTestId("landed")).toBeNull();
+    enqueueSnackbar.mockClear();
+    review();
+    fireEvent.click(screen.getByRole("button", { name: "Open a want topic" }));
+    expect(await landed()).toMatch(/\/topics\/want\/refunds\?/);
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  // A split's tiles and dot rows link to topic pages too: they wait the
+  // same way.
+  it("keeps a new grouping's topic pages shut from the Split view", async () => {
+    enqueueSnackbar.mockClear();
+    state.post.mockImplementation((url) =>
+      url.endsWith("/topics/split/") ? ok(SPLIT) : fail(),
+    );
+    setup({ entry: "/?lens=lang", config: youngConfig });
+    await table();
+    fireEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: /^Split by: / },
+        { timeout: 8000 },
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Pick a split" }));
+    const view = await screen.findByRole(
+      "region",
+      { name: "Split view" },
+      { timeout: 8000 },
+    );
+    const [link] = within(view).getAllByRole("link");
+    expect(link).toHaveAttribute("href", expect.stringMatching(/\/topics\//));
+    fireEvent.click(link);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Topic pages for Language open once this grouping has a full week of data.",
+      { variant: "info" },
+    );
+    expect(screen.queryByTestId("landed")).toBeNull();
+  });
+
+  it("keeps Split by on Who is hit hardest", async () => {
+    setup({ entry: "/?view=hurt" });
+    expect(
+      await screen.findByRole("button", { name: "View: Who is hit hardest" }),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole("button", { name: /^Split by/ }),
+    ).toBeVisible();
+  });
+
+  // The design's full-width views hide the controls they ignore: Measure
+  // on Trends, Spend, Fix first, Silent and Evals, Compare everywhere but
+  // What moved, Split by everywhere but Who is hit hardest.
+  it.each([
+    ["trends", "New, growing or fading"],
+    ["spend", "Where the money goes"],
+    ["fixfirst", "What to fix first"],
+    ["silent", "Struggles with no error"],
+    ["evals", "Evals vs users"],
+  ])("hides Measure, Split by and Compare on %s", async (id, title) => {
+    setup({ entry: `/?view=${id}` });
+    expect(
+      await screen.findByRole("button", { name: `View: ${title}` }),
+    ).toBeVisible();
+    await waitFor(() => expect(readsOf("measures")).toBeGreaterThan(0));
+    await settle();
+    expect(screen.queryByRole("button", { name: /^Measure: / })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Compare: / })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Split by/ })).toBeNull();
+  });
+
+  it("keeps Measure but not Compare on Who is hit hardest", async () => {
+    setup({ entry: "/?view=hurt" });
+    expect(
+      await screen.findByRole(
+        "button",
+        { name: /^Measure: / },
+        { timeout: 8000 },
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Compare: / })).toBeNull();
+  });
+
+  it("keeps Measure and Compare but not Split by on What moved", async () => {
+    setup({ entry: "/?view=moved" });
+    expect(
+      await screen.findByRole(
+        "button",
+        { name: /^Measure: / },
+        { timeout: 8000 },
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Compare: Previous 7 days" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Split by/ })).toBeNull();
+  });
+
+  // QA: on View › Map six Explore tiles were bare icons, while the hub draws
+  // them from the project's data (overview.js renderExploreTiles).
+  it("draws the Explore tiles from the data on View › Map", async () => {
+    setup({
+      entry: "/?view=map",
+      config: {
+        lenses: [
+          { id: "want", name: "What users want" },
+          { id: "did", name: "What the AI did", map_only: true },
+        ],
+      },
+    });
+    expect(
+      await screen.findByTestId("tile-chart-trends", undefined, {
+        timeout: 8000,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("tile-icon-trends")).toBeNull();
+  });
+
+  it("leaves Split by off the map's toolbar", async () => {
+    setup({
+      entry: "/?view=map",
+      config: {
+        lenses: [
+          { id: "want", name: "What users want" },
+          { id: "did", name: "What the AI did", map_only: true },
+        ],
+      },
+    });
+    expect(
+      await screen.findByRole("button", { name: "View: Map" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Split by/ })).toBeNull();
+  });
+});
+
+// How users feel was drawn as an ordinary grouping (four feelings, by
+// resolution rate); the design draws the requests split by feeling.
+describe("How users feel, by request", () => {
+  // A feeling's topic: all its sessions end in that feeling.
+  const feelTopic = (id, name, sessions) => ({
+    ...REFUNDS,
+    id,
+    lens: "feel",
+    name,
+    sessions,
+    feelings: {
+      satisfied: 0,
+      neutral: 0,
+      confused: 0,
+      frustrated: 0,
+      [name.toLowerCase()]: sessions,
+    },
+  });
+  const wantTopic = (id, name, value, feelings) => ({
+    ...REFUNDS,
+    id,
+    lens: "want",
+    name,
+    sessions: 500,
+    feelings,
+    measure: { value, previous: null, delta: null, significant: false },
+  });
+  const FEELINGS = {
+    satisfied: 600,
+    neutral: 250,
+    confused: 50,
+    frustrated: 100,
+  };
+  const answerFeel = () =>
+    state.get.mockImplementation((url, config) => {
+      reads.push(url);
+      const kind = url.split("/").filter(Boolean).pop();
+      if (kind === "overview" && config?.params?.lens === "want")
+        return ok(
+          overviewOf(
+            [
+              wantTopic("refunds", "Refunds", 0.3, {
+                satisfied: 200,
+                neutral: 100,
+                confused: 50,
+                frustrated: 150,
+              }),
+              wantTopic("track", "Track an order", 0.1, {
+                satisfied: 400,
+                neutral: 50,
+                confused: 0,
+                frustrated: 50,
+              }),
+            ],
+            {
+              sessions: 1000,
+              matched_sessions: 1000,
+              measure: { value: 0.2 },
+            },
+          ),
+        );
+      if (kind === "overview")
+        return ok({
+          ...overviewOf([
+            feelTopic("sat", "Satisfied", 600),
+            feelTopic("neu", "Neutral", 250),
+            feelTopic("con", "Confused", 50),
+            feelTopic("fru", "Frustrated", 100),
+          ]),
+          feelings: FEELINGS,
+        });
+      return answers[kind] ? answers[kind]() : fail();
+    });
+  const feelConfig = {
+    lenses: [
+      { id: "want", name: "What users want" },
+      { id: "feel", name: "How users feel" },
+    ],
+  };
+
+  // QA: the feel Table's key led with the outcome colours and Ended badly.
+  // Its bars are drawn by feeling, and its key says only what those mean.
+  it("fills the feel Table by feeling and defines only the feelings", async () => {
+    answerFeel();
+    setup({ entry: "/?lens=feel&view=table", config: feelConfig });
+    const frustrated = await screen.findByRole(
+      "img",
+      { name: "Frustrated 100%" },
+      { timeout: 8000 },
+    );
+    expect(frustrated).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "What the colours mean" }),
+    );
+    const meaning = await screen.findByTestId("feel-legend-meaning");
+    expect(meaning).toHaveTextContent(
+      "Satisfied: thanked the agent or left happy.",
+    );
+    expect(screen.queryByTestId("ended-badly-meaning")).toBeNull();
+  });
+
+  it("draws every session by feeling, then each request split by feeling with its share", async () => {
+    answerFeel();
+    setup({ entry: "/?lens=feel", config: feelConfig });
+    const picture = await screen.findByRole(
+      "region",
+      { name: "How users feel, by request" },
+      { timeout: 8000 },
+    );
+    expect(within(picture).getByText("All 1,000 sessions")).toBeVisible();
+    const refunds = await within(picture).findByRole("link", {
+      name: "Refunds: 30% frustrated",
+    });
+    // 10 points above the 20% average.
+    expect(within(refunds).getByTestId("feel-call-out")).toHaveTextContent(
+      "↑10",
+    );
+    const track = within(picture).getByRole("link", {
+      name: "Track an order: 10% frustrated",
+    });
+    expect(within(track).queryByTestId("feel-call-out")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Measure: Frustrated share" }),
+    ).toBeVisible();
+    // The requests are read with the feeling's share, highest first.
+    expect(
+      state.get.mock.calls.some(
+        ([url, config]) =>
+          url.endsWith("/overview/") &&
+          config?.params?.lens === "want" &&
+          config.params.measure === "frustrated_share" &&
+          config.params.sort === "measure",
+      ),
+    ).toBe(true);
+  });
+
+  it("reads the other built-in groupings ahead once this one has landed", async () => {
+    answerFeel();
+    setup({ entry: "/?lens=feel", config: feelConfig });
+    await screen.findByRole(
+      "region",
+      { name: "How users feel, by request" },
+      { timeout: 8000 },
+    );
+    // What users want's own list and cards, with its default measure, so
+    // switching Group by finds them read.
+    await waitFor(() =>
+      expect(
+        state.get.mock.calls.some(
+          ([url, config]) =>
+            url.endsWith("/changes/") && config?.params?.lens === "want",
+        ),
+      ).toBe(true),
+    );
+    expect(
+      state.get.mock.calls.some(
+        ([url, config]) =>
+          url.endsWith("/overview/") &&
+          config?.params?.lens === "want" &&
+          config.params.measure === "resolution_rate",
+      ),
+    ).toBe(true);
+    // A refetch of this grouping reads nothing ahead again.
+    const wantCards = () =>
+      state.get.mock.calls.filter(
+        ([url, config]) =>
+          url.endsWith("/changes/") && config?.params?.lens === "want",
+      ).length;
+    expect(wantCards()).toBe(1);
+    refresh();
+    await waitFor(() => expect(readsOf("changes")).toBeGreaterThan(2));
+    await settle();
+    expect(wantCards()).toBe(1);
+  });
+
+  // QA: the picture's Sort offered outcome sorts that did nothing, and its
+  // legend could not be clicked, so the feelings were never defined there.
+  it("sorts only by the share, size or name, and defines the feelings from its legend", async () => {
+    answerFeel();
+    setup({ entry: "/?lens=feel", config: feelConfig });
+    const picture = await screen.findByRole(
+      "region",
+      { name: "How users feel, by request" },
+      { timeout: 8000 },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sort: Highest frustrated share" }),
+    );
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual([
+      expect.stringMatching(/^Highest frustrated share/),
+      expect.stringMatching(/^Most sessions/),
+      "Name A–Z",
+    ]);
+    fireEvent.keyDown(screen.getAllByRole("menuitem")[0], { key: "Escape" });
+    fireEvent.click(
+      within(picture).getByRole("button", { name: "What the colours mean" }),
+    );
+    // In the design's words (overview.js:554-557).
+    const meaning = await screen.findByTestId("feel-legend-meaning");
+    expect(meaning).toHaveTextContent(
+      "Topics reads the whole conversation and its tool results and picks one ending.",
+    );
+    expect(meaning).toHaveTextContent(
+      "Frustrated: complained, swore, or gave up angry.",
+    );
+    expect(meaning).not.toHaveTextContent("Ended badly");
+    expect(meaning).not.toHaveTextContent("Resolved");
+  });
+
+  it("re-reads the requests by the share picked in Measure", async () => {
+    answerFeel();
+    setup({
+      entry: "/?lens=feel&measure=satisfied_share",
+      config: feelConfig,
+    });
+    await screen.findByRole(
+      "region",
+      { name: "How users feel, by request" },
+      { timeout: 8000 },
+    );
+    expect(
+      screen.getByRole("button", { name: "Measure: Satisfied share" }),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        state.get.mock.calls.some(
+          ([url, config]) =>
+            url.endsWith("/overview/") &&
+            config?.params?.lens === "want" &&
+            config.params.measure === "satisfied_share",
+        ),
+      ).toBe(true),
+    );
+    // The feelings' own read keeps the page's measure.
+    expect(
+      state.get.mock.calls.some(
+        ([url, config]) =>
+          url.endsWith("/overview/") &&
+          config?.params?.lens === "feel" &&
+          config.params.measure === "satisfied_share",
+      ),
+    ).toBe(false);
   });
 });
 
@@ -612,7 +1795,9 @@ describe("a scope with no sessions", () => {
     expect(screen.queryByRole("link", { name: /^Refunds/ })).toBeNull();
   });
 
-  it("says no sessions match the filters, with a way to clear them", async () => {
+  // The design changed this state: a card with a filter icon, the filters
+  // in words on its title, Edit filters and Clear filters.
+  it("says no sessions match the filters, with ways to edit or clear them", async () => {
     const liveCohorts = createLiveCohorts("one", "ws");
     const cohort = liveCohorts.save([
       {
@@ -624,19 +1809,70 @@ describe("a scope with no sessions", () => {
       },
     ]);
     serve({
-      overview: () => ok(overviewOf([idle], { matched_sessions: 0 })),
+      overview: () =>
+        ok({
+          ...overviewOf([idle], { matched_sessions: 0 }),
+          filters_note: "Duration over 60",
+        }),
     });
     setup({ entry: `/?cohort=${cohort}`, liveCohorts });
-    expect(
-      await screen.findByText("No sessions match these filters", undefined, {
-        timeout: 8000,
-      }),
-    ).toBeVisible();
-    // The empty state's own button; the filter bar has an icon one too.
-    const message = screen.getByText("No sessions match these filters");
-    const empty = within(message.parentElement);
+    const title = await screen.findByText("No matching sessions", undefined, {
+      timeout: 8000,
+    });
+    expect(title).toHaveAttribute("title", "Duration over 60");
+    const empty = within(title.closest('[role="status"]'));
+    expect(empty.getByRole("button", { name: "Edit filters" })).toBeVisible();
     expect(empty.getByRole("button", { name: "Clear filters" })).toBeVisible();
     expect(screen.queryByRole("link", { name: /^Refunds/ })).toBeNull();
+  });
+
+  it("says no sessions match when the filters leave no topic row", async () => {
+    const liveCohorts = createLiveCohorts("one", "ws");
+    const cohort = liveCohorts.save([
+      {
+        field: "duration",
+        fieldType: "number",
+        apiColType: "SYSTEM_METRIC",
+        operator: "greater_than",
+        value: "99999999",
+      },
+    ]);
+    serve({
+      overview: () =>
+        ok(overviewOf([], { sessions: 184230, matched_sessions: 0 })),
+    });
+    setup({ entry: `/?cohort=${cohort}`, liveCohorts });
+    const title = await screen.findByText("No matching sessions", undefined, {
+      timeout: 8000,
+    });
+    const empty = within(title.closest('[role="status"]'));
+    expect(empty.getByRole("button", { name: "Edit filters" })).toBeVisible();
+    expect(empty.getByRole("button", { name: "Clear filters" })).toBeVisible();
+    expect(screen.queryByText("No topics in this period")).toBeNull();
+  });
+});
+
+describe("the first sort", () => {
+  it("says once when the first sort finishes", () => {
+    enqueueSnackbar.mockClear();
+    const client = newClient();
+    const sorting = { status: "backfilling", backfill: { done: 8, total: 50 } };
+    const view = setup({ client, config: sorting });
+    const finished = () =>
+      enqueueSnackbar.mock.calls.filter(([message]) =>
+        String(message).startsWith("Sorting finished"),
+      );
+    expect(finished()).toHaveLength(0);
+    view.rerender(page({ client, config: {} }));
+    expect(finished()).toEqual([
+      [
+        "Sorting finished. All 508 sessions are in topics.",
+        { variant: "success" },
+      ],
+    ]);
+    // A later config read, still live, says nothing more.
+    view.rerender(page({ client, config: { coverage_rate: 0.9 } }));
+    expect(finished()).toHaveLength(1);
   });
 });
 
@@ -662,8 +1898,8 @@ describe("Opening Topics again", () => {
     await table();
     expect(await lead("Refunds dropped")).toBeVisible();
     first.unmount();
-    // Back five minutes later: a newer window, which takes a while to read.
-    ahead(5 * 60000);
+    // Back two hours later: a newer window, which takes a while to read.
+    ahead(2 * 3600000);
     serve({ overview: never, changes: never });
     setup({ client });
     await waitFor(() => expect(readsOf("overview")).toBe(2));
@@ -674,6 +1910,25 @@ describe("Opening Topics again", () => {
     expect(
       screen.getByRole("heading", { name: "Refunds dropped" }),
     ).toBeVisible();
+  });
+
+  it("asks every read for a window that ends on the next whole hour", async () => {
+    // Hours after any window an earlier test read, so none is kept.
+    ahead(5 * 3600000);
+    setup();
+    await waitFor(() => expect(readsOf("overview")).toBeGreaterThan(0));
+    await waitFor(() => expect(readsOf("changes")).toBeGreaterThan(0));
+    const sent = (kind) =>
+      state.get.mock.calls.findLast(([url]) => url.endsWith(`/${kind}/`))[1]
+        .params;
+    for (const kind of ["overview", "changes"]) {
+      const { start, end } = sent(kind);
+      const at = Date.parse(end);
+      expect(at % 3600000).toBe(0);
+      expect(at - Date.now()).toBeGreaterThanOrEqual(0);
+      expect(at - Date.now()).toBeLessThanOrEqual(3600000);
+      expect(at - Date.parse(start)).toBe(7 * 86400000);
+    }
   });
 
   it("waits with a skeleton for a period it has not read", async () => {

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { cohortCacheParams } from "../live/liveCohort";
 import { apiPath } from "src/api/contracts/api-surface";
@@ -45,42 +45,162 @@ export function topicParams(projectId, params = {}, extra = {}) {
   return out;
 }
 
-// The page's scope, as the key and the request carry it.
-const scopeOf = ({ start, end, compare, filters, measure } = {}) => ({
+// The page's scope, as the key and the request carry it. `lens` is the
+// address's: a topic of another lens answers 404 before anything is read.
+const scopeOf = ({ start, end, compare, filters, measure, lens } = {}) => ({
   start: start ?? null,
   end: end ?? null,
   compare: compare ?? null,
   measure: measure ?? null,
   filters: filters ?? [],
+  ...(lens ? { lens } : {}),
 });
 
-/** E10: the topic page's whole read. */
-export async function fetchTopicDetail(projectId, topicId, params, signal) {
+// The page's first read (E10 with part=head): its header and number strip
+// only, so they show while the whole page reads.
+export const HEAD_PART = "head";
+// The head is read only for a topic an earlier read (the Topics list) says
+// holds at least this many units, and with no filters: measured on the
+// demo data, it shows a big topic's strip sooner, while on a small topic
+// the whole page is as quick and a second read only adds to it.
+export const HEAD_MIN_UNITS = 20000;
+
+/** Whether an earlier read of the project knows the topic as big. */
+export function bigTopic(client, projectId, topicId) {
+  if (!client || !projectId || !topicId) return false;
+  const reads = client.getQueriesData({ queryKey: ["topics", projectId] });
+  return reads.some(([, data]) => {
+    const found =
+      data?.topic?.id === topicId
+        ? data.topic
+        : Array.isArray(data?.topics)
+          ? data.topics.find((item) => item?.id === topicId)
+          : null;
+    return Number(found?.sessions) >= HEAD_MIN_UNITS;
+  });
+}
+
+/**
+ * E10: the topic page's whole read, or with `part` "head" its header and
+ * number strip (the result says `partial`).
+ */
+export async function fetchTopicDetail(
+  projectId,
+  topicId,
+  params,
+  signal,
+  part = null,
+) {
   const response = await axios.get(
     apiPath("/tracer/topics/{topic_id}/", { topic_id: topicId }),
-    { params: topicParams(projectId, params), signal },
+    {
+      params: topicParams(projectId, params, part ? { part } : {}),
+      signal,
+    },
   );
   return result(response) ?? null;
+}
+
+const pageKey = (projectId, topicId, params) =>
+  topicsKeys.topic(projectId, topicId, cohortCacheParams(params));
+const headKey = (projectId, topicId, params) => [
+  ...pageKey(projectId, topicId, params),
+  HEAD_PART,
+];
+
+// How often the topic page reads again while its topic sorts in, and how
+// many times before a sort that never finishes stops being polled: the
+// Topics list's own pace (liveApi SORTING_POLL_MS, about four minutes).
+export const DETAIL_SORTING_POLL_MS = 4000;
+const DETAIL_SORTING_POLLS = 60;
+
+/**
+ * The topic page's refetchInterval. While its topic sorts in (just added,
+ * or split into parts still sorting) the page reads again as the Topics
+ * list does, so a split's "keeps its place" note, or the sorting card,
+ * gives way to what the list shows once it finishes, without a reload.
+ * Otherwise `fallback`, the project's auto refresh.
+ */
+export function detailPoll(state, fallback) {
+  const topic = state?.data?.topic;
+  const sorting =
+    Boolean(topic?.sorting) || (topic?.chips ?? []).includes("sorting");
+  const polls = state?.dataUpdateCount ?? 0;
+  const due = sorting && !state?.error && polls < DETAIL_SORTING_POLLS;
+  return due ? DETAIL_SORTING_POLL_MS : fallback;
 }
 
 /**
  * The live topic page (E10). `opts = {start, end, compare, filters,
  * measure, enabled}`; off without a project or topic.
+ *
+ * The header and the number strip are read first, beside the whole page
+ * (part=head): until the whole page has read, the result carries the head's
+ * data with `partial` true and `isLoading` false, so the page draws its
+ * header and strip while the sections below wait.
  */
 export function useTopicDetail(projectId, topicId, opts = {}) {
   const { enabled = true, ...rest } = opts ?? {};
   const params = scopeOf(rest);
+  const on = Boolean(projectId && topicId) && enabled !== false;
+  const client = useQueryClient();
+  const headFirst =
+    !params.filters.length && bigTopic(client, projectId, topicId);
   const refetchInterval = useTopicsRefetchInterval(projectId);
-  return useQuery({
-    queryKey: topicsKeys.topic(projectId, topicId, cohortCacheParams(params)),
-    ...(params.filters.length ? { gcTime: 0 } : {}),
+  const forget = params.filters.length ? { gcTime: 0 } : {};
+  // The early read (prefetchTopicDetail) already found no such topic: the
+  // page shows its not-found state from that answer rather than asking
+  // again when it mounts, which no retry could change.
+  const key = pageKey(projectId, topicId, params);
+  const gone = topicErrorStatus(client.getQueryState(key)?.error) === 404;
+  const page = useQuery({
+    queryKey: key,
+    ...forget,
     queryFn: ({ signal }) =>
       fetchTopicDetail(projectId, topicId, params, signal),
-    enabled: Boolean(projectId && topicId) && enabled !== false,
-    refetchInterval,
+    enabled: on,
+    retryOnMount: !gone,
+    refetchInterval: (query) => detailPoll(query.state, refetchInterval),
     retry: topicRetry,
     meta: { errorHandled: true },
   });
+  const head = useQuery({
+    queryKey: headKey(projectId, topicId, params),
+    ...forget,
+    queryFn: ({ signal }) =>
+      fetchTopicDetail(projectId, topicId, params, signal, HEAD_PART),
+    // Only for a big topic, while the whole page has not read.
+    enabled: on && headFirst && page.data === undefined,
+    retry: topicRetry,
+    meta: { errorHandled: true },
+  });
+  if (page.data !== undefined || head.data == null) return page;
+  return { ...page, data: head.data, isLoading: false, partial: true };
+}
+
+/**
+ * Starts the topic page's reads (E10, its head and the whole page) before
+ * the page mounts, on the keys useTopicDetail reads, so the page finds them
+ * under way instead of waiting for the project's Topics settings first.
+ * `opts` as useTopicDetail's.
+ */
+export function prefetchTopicDetail(client, projectId, topicId, opts = {}) {
+  if (!client || !projectId || !topicId) return undefined;
+  const params = scopeOf(opts);
+  const read = (queryKey, part) =>
+    client.prefetchQuery({
+      queryKey,
+      queryFn: ({ signal }) =>
+        fetchTopicDetail(projectId, topicId, params, signal, part),
+      retry: topicRetry,
+      meta: { errorHandled: true },
+    });
+  const headFirst =
+    !params.filters.length && bigTopic(client, projectId, topicId);
+  return Promise.all([
+    headFirst ? read(headKey(projectId, topicId, params), HEAD_PART) : null,
+    read(pageKey(projectId, topicId, params), null),
+  ]);
 }
 
 /** E10b: one card; `property` travels as JSON. */

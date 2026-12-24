@@ -410,6 +410,43 @@ def eval_pass_fail_label_expr(score_col: str, output_str_col: str) -> str:
     return f"if({eval_pass_expr(score_col, output_str_col)}, 'Passed', 'Failed')"
 
 
+def _json_string_array_label_expr(json_args: str) -> str:
+    """Join non-empty JSON string array elements with ', '."""
+    return (
+        "arrayStringConcat("
+        "arrayFilter(x -> notEmpty(x), "
+        "arrayMap(c -> if(JSONType(c) = 'String', JSONExtractString(c), ''), "
+        f"JSONExtractArrayRaw({json_args}))), ', ')"
+    )
+
+
+def eval_choice_label_expr(output_str_col: str) -> str:
+    """Return a readable breakdown label for a CHOICE/CHOICES eval row.
+
+    Structured evals store a JSON object such as ``{"score": 0.5, "choice":
+    "Partial"}`` or ``{"score": 0.5, "choices": ["A", "B"]}`` in
+    ``eval_output_str``. Extract the choice label instead of emitting the raw
+    JSON blob while preserving legacy bare labels and JSON string arrays.
+    """
+    nested_choices = _json_string_array_label_expr(f"{output_str_col}, 'choices'")
+    bare_choices = _json_string_array_label_expr(output_str_col)
+    return (
+        "multiIf("
+        f"JSONType({output_str_col}, 'choice') = 'String' "
+        f"AND notEmpty(JSONExtractString({output_str_col}, 'choice')), "
+        f"JSONExtractString({output_str_col}, 'choice'), "
+        f"JSONType({output_str_col}, 'choices') = 'Array', "
+        f"if(empty({nested_choices}), '(not set)', {nested_choices}), "
+        f"JSONType({output_str_col}) = 'Array', "
+        f"if(empty({bare_choices}), '(not set)', {bare_choices}), "
+        f"JSONHas({output_str_col}, 'choice') "
+        f"OR JSONHas({output_str_col}, 'choices'), "
+        "'(not set)', "
+        f"empty({output_str_col}), '(not set)', "
+        f"{output_str_col})"
+    )
+
+
 def eval_fail_expr(score_col: str, output_str_col: str) -> str:
     """SQL predicate: this eval row reads as a fail."""
     return (
@@ -859,6 +896,7 @@ class DashboardQueryBuilder:
         self.metrics = query_config.get("metrics", [])
         self.global_filters = query_config.get("filters", [])
         self.breakdowns = query_config.get("breakdowns", [])
+        self.group_by = query_config.get("group_by")
         self._legacy_annotation_aggregations = {}
         raw_annotation_labels = query_config.get("annotation_label_ids_by_project")
         self.annotation_label_ids_by_project = (
@@ -1933,6 +1971,77 @@ class DashboardQueryBuilder:
             return self._DIRECT_USER_BREAKDOWN_EXPRESSIONS[filter_name]
         return self._STRING_FILTER_COL.get(filter_name)
 
+    def _group_by_row_bound(self) -> int:
+        group_by = self.group_by
+        if not group_by:
+            raise InvalidMetricCombinationError("Group by is not configured.")
+        start, end = self.parse_time_range()
+        if end <= start or end - start > timedelta(days=366):
+            raise InvalidMetricCombinationError(
+                "Group by requires a time window of at most 366 days."
+            )
+        seconds = {
+            "minute": 60,
+            "hour": 3600,
+            "day": 86400,
+            "week": 604800,
+            "month": 2419200,
+        }
+        # A conservative upper bound includes both partial endpoint buckets.
+        buckets = (
+            math.ceil((end - start).total_seconds() / seconds[self.granularity]) + 2
+        )
+        include_period_aggregate = bool(
+            getattr(self, "include_period_aggregate", False)
+        )
+        row_bound = (buckets + int(include_period_aggregate)) * (
+            int(group_by["limit"]) + 1
+        )
+        max_result_rows = int(
+            getattr(settings, "DASHBOARD_TRACE_READ_MAX_RESULT_ROWS", 10_000)
+        )
+        if row_bound > min(10000, max_result_rows):
+            raise InvalidMetricCombinationError(
+                "Choose a shorter time window or a coarser interval for Group by."
+            )
+        return row_bound
+
+    def _build_group_by_query(
+        self,
+        *,
+        source: str,
+        bucket_fn: str,
+        dimension: str,
+        metric_value: str,
+        aggregate: str,
+        predicates: list[str],
+        params: dict[Any, Any],
+    ) -> tuple[str, dict[Any, Any]]:
+        from tracer.services.dashboard_group_by import grouped_span_sql
+
+        group_by = self.group_by
+        if not group_by:
+            raise InvalidMetricCombinationError("Group by is not configured.")
+        if not self.organization_id or not self.workspace_id:
+            raise InvalidMetricCombinationError(
+                "Group by requires an authorized workspace scope."
+            )
+        sql, bound_params = grouped_span_sql(
+            source=source,
+            bucket=f"{bucket_fn}(start_time)",
+            dimension=dimension,
+            metric_value=metric_value,
+            aggregate=aggregate,
+            predicates=predicates,
+            params=params,
+            limit=int(group_by["limit"]),
+            max_rows=self._group_by_row_bound(),
+            include_period_aggregate=bool(
+                getattr(self, "include_period_aggregate", False)
+            ),
+        )
+        return str(sql), dict(bound_params)
+
     # ------------------------------------------------------------------
     # System metric
     # ------------------------------------------------------------------
@@ -2030,6 +2139,33 @@ class DashboardQueryBuilder:
         )
         params.update(subquery_params)
         all_where = [*where_clauses, *subquery_clauses]
+
+        if self.group_by:
+            if len(bd_infos) != 1 or has_annotation_bd:
+                raise InvalidMetricCombinationError(
+                    "Group by requires one scalar attribute or tag."
+                )
+            grouped_aggregate = AGGREGATIONS.get(aggregation, "avg({col})").format(
+                col="group_metric_value"
+            )
+            if metric_name in _RATE_INDICATOR_METRICS:
+                grouped_aggregate = rescale_rate_to_percent(
+                    grouped_aggregate, aggregation
+                )
+            dimension = str(bd_infos[0]["expr"])
+            if self.group_by["type"] == "tag":
+                dimension = (
+                    "arrayJoin(arrayDistinct(JSONExtract(tags, 'Array(String)')))"
+                )
+            return self._build_group_by_query(
+                source=spans_flat,
+                bucket_fn=bucket_fn,
+                dimension=dimension,
+                metric_value=col_expr,
+                aggregate=grouped_aggregate,
+                predicates=[*all_where, *flat_presence_predicates],
+                params=params,
+            )
 
         if bd_infos:
             bd_exprs = []
@@ -2497,9 +2633,7 @@ class DashboardQueryBuilder:
                             "e.eval_score", "e.eval_output_str"
                         )
                     elif bd_output_type in ("CHOICE", "CHOICES"):
-                        bd_expr = (
-                            "if(e.eval_output_str = '', '(not set)', e.eval_output_str)"
-                        )
+                        bd_expr = eval_choice_label_expr("e.eval_output_str")
                     else:
                         bd_expr = (
                             "if(e.eval_score = 0, '(not set)', "
@@ -2514,10 +2648,13 @@ class DashboardQueryBuilder:
                         )
                         bd_expr = f"if({not_matched}, '(not set)', {label_expr})"
                     elif bd_output_type in ("CHOICE", "CHOICES"):
+                        label_expr = eval_choice_label_expr(
+                            f"{ev_alias}.eval_output_str"
+                        )
                         bd_expr = (
                             f"if({not_matched} OR "
                             f"{ev_alias}.eval_output_str = '', '(not set)', "
-                            f"{ev_alias}.eval_output_str)"
+                            f"{label_expr})"
                         )
                     else:
                         bd_expr = (
@@ -3439,6 +3576,28 @@ class DashboardQueryBuilder:
             params=params,
         )
 
+        if self.group_by:
+            if len(breakdown_infos) != 1 or not breakdown_expr:
+                raise InvalidMetricCombinationError(
+                    "Group by requires one scalar attribute or tag."
+                )
+            dimension = (
+                "arrayJoin(arrayDistinct(JSONExtract(tags, 'Array(String)')))"
+                if self.group_by["type"] == "tag"
+                else str(breakdown_expr)
+            )
+            return self._build_group_by_query(
+                source=spans_flat,
+                bucket_fn=bucket_fn,
+                dimension=dimension,
+                metric_value=col_expr,
+                aggregate=AGGREGATIONS.get(aggregation, "avg({col})").format(
+                    col="group_metric_value"
+                ),
+                predicates=all_where,
+                params=params,
+            )
+
         query = (
             f"SELECT {', '.join(select_parts)}\n"
             f"FROM {spans_flat}\n"
@@ -3578,8 +3737,22 @@ class DashboardQueryBuilder:
         deadline: "ReadDeadline | None" = None,
         trace_execute: "EvidenceExecute | None" = None,
         memo: dict[Any, Any] | None = None,
+        degrade_on_lookup_error: bool = False,
     ) -> list[tuple[dict, list[dict]]]:
-        """Gate URL-bearing dashboard breakdown labels by trace recording verdicts."""
+        """Gate URL-bearing dashboard breakdown labels by trace recording verdicts.
+
+        A row whose label holds a URL is kept only when every URL-bearing part
+        has a source trace that keeps its recordings. Rows that are withheld or
+        cannot be verified (a slot with no span source such as an annotation
+        label or an end user, a label that does not split into the breakdown
+        slots, a failed or timed-out lookup, a read-only lane) are dropped. The
+        metric keeps its completeness, so the widget still renders every other
+        row instead of failing the whole query.
+
+        With ``degrade_on_lookup_error`` (the exact-snapshot worker), a metric
+        whose lookup failed or timed out is marked degraded instead, so the
+        snapshot is not published and the refresh is retried.
+        """
         if not self.breakdowns or not metric_results:
             return metric_results
         has_url_row = any(
@@ -3610,7 +3783,6 @@ class DashboardQueryBuilder:
             widen_on_miss = metric_type == "eval_metric"
             needed: dict[tuple[int, str, str], list[str]] = {}
             parsed_rows: list[tuple[dict, bool, list[str] | None]] = []
-            metric_incomplete = False
 
             for row in rows:
                 raw_label = row.get("breakdown_value")
@@ -3618,12 +3790,10 @@ class DashboardQueryBuilder:
                     parsed_rows.append((row, False, None))
                     continue
                 if not slots:
-                    metric_incomplete = True
                     parsed_rows.append((row, True, None))
                     continue
                 parts = [raw_label] if len(slots) == 1 else raw_label.split(" / ")
                 if len(parts) != len(slots):
-                    metric_incomplete = True
                     parsed_rows.append((row, True, None))
                     continue
                 row_checkable = True
@@ -3637,10 +3807,10 @@ class DashboardQueryBuilder:
                         )
                     else:
                         row_checkable = False
-                        metric_incomplete = True
                 parsed_rows.append((row, True, parts if row_checkable else None))
 
             served_by_slot: dict[int, frozenset[str]] = {}
+            lookup_errored = False
             for (slot_idx, slot_kind, slot_key), candidates in needed.items():
                 attribute_key: str | None = None
                 use_tag_array = False
@@ -3658,7 +3828,6 @@ class DashboardQueryBuilder:
 
                     spec = system_metric_url_source_spec(slot_key)
                     if spec is None:
-                        metric_incomplete = True
                         continue
                     value_sql, held_sql, use_tag_array = spec
 
@@ -3678,8 +3847,7 @@ class DashboardQueryBuilder:
                     memo=active_memo,
                 )
                 served_by_slot[slot_idx] = verdicts.served
-                if not verdicts.complete:
-                    metric_incomplete = True
+                lookup_errored = lookup_errored or verdicts.errored
 
             filtered_rows: list[dict] = []
             for row, is_url_row, row_parts in parsed_rows:
@@ -3695,7 +3863,7 @@ class DashboardQueryBuilder:
                 ):
                     filtered_rows.append(row)
 
-            if metric_incomplete:
+            if lookup_errored and degrade_on_lookup_error:
                 updated_info = dict(metric_info)
                 updated_info["query_complete"] = False
                 updated_info["query_status"] = "degraded"
@@ -3849,7 +4017,18 @@ class DashboardQueryBuilder:
             if not series_data:
                 series_data["total"] = {}
 
-            series_data, series_total = rank_and_cap_series(series_data)
+            if self.group_by:
+                from tracer.services.dashboard_group_by import group_by_series_label
+
+                # SQL already bounded and reaggregated Other. A second cap
+                # would silently discard that bucket (or one of the top values).
+                series_data = {
+                    group_by_series_label(name): data
+                    for name, data in series_data.items()
+                }
+                series_total = len(series_data)
+            else:
+                series_data, series_total = rank_and_cap_series(series_data)
 
             # Preserve the ranked order from ``series_data``.
             series = []
@@ -4291,9 +4470,8 @@ class DashboardQueryBuilder:
                     )
                     val_expr = f"if({not_matched}, '(not set)', {label_expr})"
                 elif output_type in ("CHOICE", "CHOICES"):
-                    val_expr = (
-                        f"if({not_matched}, '(not set)', {alias}.eval_output_str)"
-                    )
+                    label_expr = eval_choice_label_expr(f"{alias}.eval_output_str")
+                    val_expr = f"if({not_matched}, '(not set)', {label_expr})"
                 else:
                     # SCORE: show as percentage
                     val_expr = (
@@ -4833,13 +5011,14 @@ class DashboardQueryBuilder:
                         raise InvalidMetricCombinationError(
                             "Range filters require numeric annotation output"
                         )
-                    json_key = "value" if output_type == "thumbs_up_down" else "text"
                     filter_expr = (
-                        f"JSONExtract({annotation_alias}.value, '{json_key}', "
+                        f"JSONExtract({annotation_alias}.value, 'text', "
                         "'Nullable(String)')"
                     )
                     filter_value = _coerce_string_filter_value(val, op)
                     if output_type == "thumbs_up_down":
+                        # The vote the annotation metric counts, however stored.
+                        filter_expr = thumbs_vote_sql_expr(f"{annotation_alias}.value")
                         thumb_tokens = {
                             "thumbs up": "up",
                             "thumbs down": "down",
@@ -4868,11 +5047,19 @@ class DashboardQueryBuilder:
                             filter_value = thumb_tokens.get(
                                 filter_value.strip().lower(), filter_value
                             )
-                    filter_condition = f"{filter_expr} IS NOT NULL AND " + (
-                        f"notEmpty({filter_expr})"
-                        if is_presence
-                        else f"{filter_expr} {op_symbol} %({val_key})s"
-                    )
+                    if output_type == "thumbs_up_down":
+                        # A blank or unknown vote matches no filter, negative included.
+                        filter_condition = f"{filter_expr} IN ('up', 'down')"
+                        if not is_presence:
+                            filter_condition += (
+                                f" AND {filter_expr} {op_symbol} %({val_key})s"
+                            )
+                    else:
+                        filter_condition = f"{filter_expr} IS NOT NULL AND " + (
+                            f"notEmpty({filter_expr})"
+                            if is_presence
+                            else f"{filter_expr} {op_symbol} %({val_key})s"
+                        )
                 else:
                     raise InvalidMetricCombinationError(
                         f"'{leaf_column}' annotations of type "

@@ -91,7 +91,7 @@ export default function AnnotateFooter({
               {isLoadingPrev ? (
                 <CircularProgress size={14} thickness={5} />
               ) : (
-                <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+                <Iconify icon="solar:alt-arrow-left-linear" width={18} />
               )}
             </IconButton>
           </span>
@@ -102,7 +102,7 @@ export default function AnnotateFooter({
             minWidth: 80,
             textAlign: "center",
             userSelect: "none",
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: "text.primary",
             lineHeight: 1,
@@ -149,7 +149,7 @@ export default function AnnotateFooter({
               {isLoadingNext ? (
                 <CircularProgress size={14} thickness={5} />
               ) : (
-                <Iconify icon="solar:alt-arrow-right-linear" width={20} />
+                <Iconify icon="solar:alt-arrow-right-linear" width={18} />
               )}
             </IconButton>
           </span>

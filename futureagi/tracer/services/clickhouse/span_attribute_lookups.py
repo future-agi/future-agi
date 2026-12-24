@@ -9,8 +9,9 @@ on the 656 GB ``tracer_observation_span`` table now that the GINs are gone.
 Each helper degrades gracefully: if ClickHouse is disabled / unavailable
 it returns the same shape an empty result would, with an info-level log,
 so callers can keep working (though potentially with degraded results
-until CH is restored). The simulator lookup and the per-trace attribute
-lookup raise a failed read instead of answering it with an empty result.
+until CH is restored). The simulator lookup and the attribute lookups of one
+trace or of a trace set raise a failed read instead of answering it with an
+empty result.
 
 Notes on the schema (the v2 ``spans`` table):
   - ``attrs_string``/``attrs_number``/``attrs_bool`` are Map columns
@@ -56,6 +57,9 @@ _READ_SETTINGS = {
     "max_result_bytes": _READ_MAX_RESULT_BYTES,
     "result_overflow_mode": "throw",
     "timeout_overflow_mode": "throw",
+    # A trace set is rendered into the statement (about 40 bytes an id, up to
+    # three times), past the server's 256 KiB default for a large cluster.
+    "max_query_size": 16 * 1024 * 1024,
 }
 
 # The ORDER BY of ``spans``: the rows a ReplacingMergeTree merge collapses into
@@ -65,11 +69,11 @@ _SPAN_VERSION_KEY = (
     "project_id, observation_type, service_name, toStartOfHour(start_time), "
     "trace_id, id"
 )
-# Trace ids bound into one statement: parameters are inlined (about 40 bytes
-# a UUID) and ClickHouse parses at most max_query_size (256 KiB) of it.
+# Trace ids bound into one statement of the batched simulator lookup:
+# parameters are inlined, about 40 bytes a UUID.
 _TRACE_ID_BATCH = 2_500
 _SIMULATOR_CALL_KEY = "fi.simulator.call_execution_id"
-# Stable error code of a failed per-trace attribute read, for logs and callers.
+# Stable error code of a failed trace attribute read, for logs and callers.
 TRACE_ATTRIBUTES_READ_FAILED = "trace_attributes_read_failed"
 
 
@@ -106,9 +110,9 @@ class TraceAttribute:
 
 
 class TraceAttributesUnavailable(RuntimeError):
-    """The per-trace attribute read failed: the trace's attributes are
-    unknown, which is not the same as a trace that carries none. ``code`` is
-    a stable error code for logs and callers."""
+    """A read of the attributes of one trace, or of a set of traces, failed:
+    they are unknown, which is not the same as traces that carry none.
+    ``code`` is a stable error code for logs and callers."""
 
     def __init__(self, code: str):
         self.code = code
@@ -331,7 +335,8 @@ def list_attribute_keys_for_traces(
 
     Returns [{key, type, count}] where count = number of traces carrying
     that key.  Replaces the per-trace loop in the RCA agent's
-    list(attribute_keys) handler. ``ValueError`` without a project.
+    list(attribute_keys) handler. ``ValueError`` without a project,
+    ``TraceAttributesUnavailable`` when the read fails.
     """
     pid = _require_project(project_id)
     ids = [str(t) for t in trace_ids if t]
@@ -386,7 +391,7 @@ def list_attribute_keys_for_traces(
             error=str(e),
             trace_count=len(ids),
         )
-        return []
+        raise TraceAttributesUnavailable(TRACE_ATTRIBUTES_READ_FAILED) from e
 
     logger.info(
         "batch_attribute_keys_fetched",
@@ -515,7 +520,8 @@ def aggregate_attribute_over_traces(
     distinct_traces=True  → count distinct trace_ids per value (trace_count)
     distinct_traces=False → count span occurrences per value (span_count)
 
-    Returns [] (with a log) if ClickHouse is unavailable. ``ValueError``
+    Returns [] (with a log) if ClickHouse is not enabled, and raises
+    ``TraceAttributesUnavailable`` when the read fails. ``ValueError``
     without a project.
 
     A skill file-read evidence key, or a ``fi`` / ``fi.skill`` container that
@@ -585,7 +591,7 @@ def aggregate_attribute_over_traces(
             error=str(e),
             attr_key=attr_key,
         )
-        return []
+        raise TraceAttributesUnavailable(TRACE_ATTRIBUTES_READ_FAILED) from e
 
     logger.info(
         "attribute_aggregation_fetched",

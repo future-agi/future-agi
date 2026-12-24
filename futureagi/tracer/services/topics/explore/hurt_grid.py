@@ -8,24 +8,26 @@ everyone else (ratio mode). Only the attributes, columns and topics with a
 clearly worse cell are kept; the other topics come back marked ``quiet``.
 
 explore-2's ``hurt.py`` calls ``grid_for`` and puts the result in
-``extra.grid``. Live only (D6). One read of the facts and one of the
-assignments; all bucketing and cell maths run here, in Python. No ClickHouse,
-no model.
+``extra.grid``. Live only (D6). Every fact in the window is counted (no
+sample), in one grouped read of the facts and their assignments, so the
+grid's counts and rates are the ranked rows'; all bucketing and cell maths
+run here, in Python. No ClickHouse, no model.
 """
 
 from __future__ import annotations
 
+import json
 import math
 from collections import Counter
 from typing import Any
 
+from django.db.models import CharField, F, Func
+
 from tracer.services.topics.explore.trends import (
     SHORT,
-    canon,
     live_id,
     row_lens,
     shown_topics,
-    stable_sample,
     topic_config,
     topic_index,
     unit_label,
@@ -33,7 +35,6 @@ from tracer.services.topics.explore.trends import (
 )
 from tracer.utils.skill_files_read import reserved_value_key, stored_attribute_value
 
-MAX_FACTS = 60_000
 TOP_VALUES = 10
 OTHER = "__other__"
 UNSET = "__unset__"
@@ -243,21 +244,42 @@ def raw_value(prop: dict, attrs, evals):
     return None if value == "" else value
 
 
-def value_kind(values, declared: str | None = None) -> str:
-    """number | bool | string, from the declared type or the values seen."""
+def value_kind(values, declared: str | None = None, weights=None) -> str:
+    """number | bool | string, from the declared type or the values seen
+    (each counted ``weights[i]`` times when given)."""
     if declared in ("number", "bool", "string"):
         return declared
     seen: Counter[str] = Counter()
-    for value in values:
+    for index, value in enumerate(values):
         if value is None:
             continue
+        times = 1 if weights is None else weights[index]
         if isinstance(value, bool):
-            seen["bool"] += 1
+            seen["bool"] += times
         elif isinstance(value, int | float):
-            seen["number"] += 1
+            seen["number"] += times
         else:
-            seen["string"] += 1
+            seen["string"] += times
     return seen.most_common(1)[0][0] if seen else "string"
+
+
+def _n(fact: dict) -> int:
+    """How many facts a fact row stands for (a grouped read counts many)."""
+    return int(fact.get("n", 1))
+
+
+def _size(facts) -> int:
+    return sum(_n(f) for f in facts)
+
+
+def _numbers(values, weights) -> list[float]:
+    """The numbers among ``values``, each repeated its weight."""
+    out: list[float] = []
+    for value, times in zip(values, weights, strict=True):
+        number = as_number(value)
+        if number is not None:
+            out.extend([number] * times)
+    return out
 
 
 def as_number(value) -> float | None:
@@ -432,21 +454,25 @@ def _attribute_grid(prop, facts, topics, *, mode, hib, min_cell, worse_points):
     """
     key = prop["key"]
     raw = [f["values"].get(key) for f in facts]
-    kind = value_kind(raw, prop.get("value_type"))
+    weights = [_n(f) for f in facts]
+    kind = value_kind(raw, prop.get("value_type"), weights)
     by_topic: dict[str, list[dict]] = {}
     for fact in facts:
         if fact["topic_id"] is not None:
             by_topic.setdefault(fact["topic_id"], []).append(fact)
 
     if kind == "number":
-        numbers = [x for x in (as_number(v) for v in raw) if x is not None]
-        project_cuts = quartile_cuts(numbers)
+        project_cuts = quartile_cuts(_numbers(raw, weights))
         vs = list(QUARTERS) + (
             [UNSET] if any(as_number(v) is None for v in raw) else []
         )
         top = None
     else:
-        counts = Counter(k for k in (enum_key(v) for v in raw) if k is not None)
+        counts: Counter = Counter()
+        for value, times in zip(raw, weights, strict=True):
+            enum = enum_key(value)
+            if enum is not None:
+                counts[enum] += times
         ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
         top = {k for k, _ in ranked[:TOP_VALUES]}
         vs = [k for k, _ in ranked[:TOP_VALUES]]
@@ -475,31 +501,29 @@ def _attribute_grid(prop, facts, topics, *, mode, hib, min_cell, worse_points):
     # each project-wide quarter's range.
     group_totals: Counter = Counter()
     project_ranges: dict[str, dict] = {}
-    for value in raw:
+    for value, times in zip(raw, weights, strict=True):
         v = bucketize(value, kind, top=top, cuts=project_cuts)
-        group_totals[v] += 1
+        group_totals[v] += times
         number = as_number(value) if kind == "number" else None
         if number is not None:
             span = project_ranges.setdefault(v, {"lo": number, "hi": number})
             span["lo"], span["hi"] = min(span["lo"], number), max(span["hi"], number)
-    all_n = len(facts)
+    all_n = sum(weights)
     cells: dict[str, list[dict]] = {}
     for topic in topics:
         tid = topic["topic_id"]
         members = by_topic.get(tid, [])
         if kind == "number" and mode == "gap":
             cuts = quartile_cuts(
-                [
-                    x
-                    for x in (as_number(m["values"].get(key)) for m in members)
-                    if x is not None
-                ]
+                _numbers(
+                    [m["values"].get(key) for m in members], [_n(m) for m in members]
+                )
             )
         else:
             cuts = project_cuts
         scored = [m for m in members if m["hit"] is not None]
-        topic_n = len(scored) if mode == "gap" else len(members)
-        topic_hits = sum(1 for m in scored if m["hit"])
+        topic_n = _size(scored) if mode == "gap" else _size(members)
+        topic_hits = _size(m for m in scored if m["hit"])
         groups: dict[str, list[dict]] = {}
         for m in members:
             groups.setdefault(
@@ -513,8 +537,8 @@ def _attribute_grid(prop, facts, topics, *, mode, hib, min_cell, worse_points):
             if mode == "gap":
                 in_scored = [m for m in group if m["hit"] is not None]
                 cell = cells_gap(
-                    n=len(in_scored),
-                    hits=sum(1 for m in in_scored if m["hit"]),
+                    n=_size(in_scored),
+                    hits=_size(m for m in in_scored if m["hit"]),
                     topic_n=topic_n,
                     topic_hits=topic_hits,
                     hib=hib,
@@ -524,7 +548,7 @@ def _attribute_grid(prop, facts, topics, *, mode, hib, min_cell, worse_points):
                 )
             else:
                 cell = cells_ratio(
-                    n=len(group),
+                    n=_size(group),
                     group_total=group_totals.get(v, 0),
                     topic_n=topic_n,
                     all_n=all_n,
@@ -611,10 +635,14 @@ def build_grid(
     sampled: bool = False,
     max_attributes: int = 3,
     max_columns: int = 18,
+    values_by_key: dict | None = None,
 ) -> dict:
     """The grid from in-memory facts. ``facts`` = [{"topic_id" (live id or
-    None), "hit" (bool|None), "values": {key: raw}}]; ``topics`` = [{topic_id,
-    name}] in the order to draw. Pure."""
+    None), "hit" (bool|None), "values": {key: raw}}], each standing for
+    ``n`` facts when it carries ``n`` (a grouped read); ``topics`` =
+    [{topic_id, name}] in the order to draw. ``values_by_key``: for an
+    attribute, the same facts with its values (a grouped read counts each
+    attribute on its own); else ``facts`` carry every attribute's. Pure."""
     min_cell, worse_points = _split_rules()
     props = []
     seen = set()
@@ -623,10 +651,12 @@ def build_grid(
         if prop["key"] and prop["key"] not in seen:
             seen.add(prop["key"])
             props.append(prop)
-    all_n = len(facts)
+    all_n = _size(facts)
     scored_all = [f for f in facts if f["hit"] is not None]
     project_value = (
-        sum(1 for f in scored_all if f["hit"]) / len(scored_all) if scored_all else None
+        _size(f for f in scored_all if f["hit"]) / _size(scored_all)
+        if scored_all
+        else None
     )
     members: dict[str, list[dict]] = {}
     for fact in facts:
@@ -636,11 +666,13 @@ def build_grid(
     for topic in topics:
         mine = members.get(topic["topic_id"], [])
         if mode == "ratio":
-            value = len(mine) / all_n if all_n else None
+            value = _size(mine) / all_n if all_n else None
             low = False
         else:
             scored = [m for m in mine if m["hit"] is not None]
-            value = sum(1 for m in scored if m["hit"]) / len(scored) if scored else None
+            value = (
+                _size(m for m in scored if m["hit"]) / _size(scored) if scored else None
+            )
             low = (
                 value is not None
                 and project_value is not None
@@ -654,7 +686,7 @@ def build_grid(
             {
                 "topic_id": topic["topic_id"],
                 "name": topic.get("name") or "",
-                "sessions": len(mine),
+                "sessions": _size(mine),
                 "all": value,
                 "all_low": low,
             }
@@ -662,7 +694,7 @@ def build_grid(
     grids = [
         _attribute_grid(
             prop,
-            facts,
+            facts if values_by_key is None else values_by_key.get(prop["key"], []),
             base_rows,
             mode=mode,
             hib=hib,
@@ -707,6 +739,155 @@ def build_grid(
     }
 
 
+EVAL_FIELDS = ("label", "passed", "score")
+
+
+def _hit_column(measure: str):
+    """The stored entry ``hit_of`` reads for the measure (beside the
+    outcome), as (expression, holds JSON); None for an outcome rate."""
+    from django.db.models import Case, JSONField, Value, When
+    from django.db.models.fields.json import KeyTransform
+    from django.db.models.lookups import Exact
+
+    if measure == "error_share":
+        return KeyTransform("error_count", "metrics")
+    if measure.startswith("eval:"):
+        return KeyTransform("passed", KeyTransform(measure[len("eval:") :], "evals"))
+    if measure.startswith("attr:"):
+        if reserved_value_key(measure[len("attr:") :]):
+            # Never read back: ``hit_of`` counts no fact for it.
+            return None
+        entry = KeyTransform(measure[len("attr:") :], "attrs")
+        # Only a yes/no counts: any other value is never read.
+        typed = Func(entry, function="jsonb_typeof", output_field=CharField())
+        return Case(
+            When(Exact(typed, Value("boolean")), then=entry),
+            default=None,
+            output_field=JSONField(),
+        )
+    return None
+
+
+def _value_columns(prop: dict) -> list:
+    """The stored entries ``raw_value`` reads for an attribute: its value,
+    or an eval result's label, pass and score."""
+    from django.db.models.fields.json import KeyTransform
+
+    if prop["type"] == "eval":
+        result = KeyTransform(prop["key"], "evals")
+        return [KeyTransform(field, result) for field in EVAL_FIELDS]
+    return [KeyTransform(prop["key"], "attrs")]
+
+
+def _stored(prop: dict, values: list) -> tuple[dict, dict]:
+    """The (attrs, evals) ``raw_value`` reads, from the columns' values."""
+    if prop["type"] == "eval":
+        return {}, {prop["key"]: dict(zip(EVAL_FIELDS, values, strict=False))}
+    return {prop["key"]: values[0]}, {}
+
+
+def _loads(text):
+    return None if text is None else json.loads(text)
+
+
+def _grouped_facts(
+    project, *, lens, unit, window, unit_ids, measure, props, index, shown
+) -> tuple[list[dict], dict]:
+    """The window's facts counted in the database by the live topic their
+    assignment of ``lens`` puts them in (None outside the shown topics),
+    whether each counts for the measure (``hit_of``) and each attribute's
+    value (``raw_value``): every fact once, as [{topic_id, hit, values, n}],
+    and for each attribute every fact once with its value. One grouped read,
+    each attribute counted on its own."""
+    from django.db import connections
+
+    from tracer.services.topics import store
+
+    facts = store.facts(project, unit=unit, window=window, unit_ids=unit_ids)
+    hit = _hit_column(measure)
+    columns: dict = {"g_id": F("id"), "g_outcome": F("outcome")}
+    if hit is not None:
+        columns["g_hit"] = hit
+    names: list[list[str]] = []
+    for j, prop in enumerate(props):
+        cols = _value_columns(prop)
+        names.append([f"r{j}_{i}" for i in range(len(cols))])
+        columns.update(zip(names[-1], cols, strict=True))
+    inner = facts.order_by().values(**columns)
+    inner_sql, inner_params = store.sql_of(inner)
+    placed = (
+        store.assignments(
+            project, lens, window=window, unit_ids=unit_ids, include_other=False
+        )
+        .order_by()
+        .values(a_fact=F("fact_id"), a_topic=F("topic_id"))
+    )
+    placed_sql, placed_params = store.sql_of(placed)
+    width = max((len(cols) for cols in names), default=1)
+    # Each fact once per attribute (once with no attribute): its columns as
+    # text.
+    rows_sql = [
+        "({}, {})".format(
+            j,
+            ", ".join(
+                [f'u."{alias}"::text' for alias in cols]
+                + ["NULL::text"] * (width - len(cols))
+            ),
+        )
+        for j, cols in enumerate(names)
+    ] or ["(0, {})".format(", ".join(["NULL::text"] * width))]
+    keys = [f"kv.v{i}" for i in range(width)]
+    groups = ['a."a_topic"', 'u."g_outcome"', *(['u."g_hit"::text'] if hit else [])]
+    groups += ["kv.i", *keys]
+    sql = (
+        f"SELECT {', '.join(groups)}, COUNT(*) FROM ({inner_sql}) AS u "
+        f'LEFT JOIN ({placed_sql}) AS a ON a."a_fact" = u."g_id" '
+        f"CROSS JOIN LATERAL (VALUES {', '.join(rows_sql)}) "
+        f"AS kv(i, {', '.join(f'v{i}' for i in range(width))}) "
+        f"GROUP BY {', '.join(groups)}"
+    )
+    with connections[inner.db].cursor() as cursor:
+        cursor.execute(sql, [*inner_params, *placed_params])
+        rows = cursor.fetchall()
+
+    every: list[dict] = []
+    values_by_key: dict[str, list[dict]] = {prop["key"]: [] for prop in props}
+    for row in rows:
+        topic_id, outcome = row[0], row[1]
+        at = 2
+        stored_hit = None
+        if hit is not None:
+            stored_hit = _loads(row[at])
+            at += 1
+        j = int(row[at])
+        values = [_loads(v) for v in row[at + 1 : at + 1 + width]]
+        tid = live_id(index, topic_id)
+        live = tid if tid in shown else None
+        metrics, evals, attrs = {}, {}, {}
+        if stored_hit is not None:
+            if measure == "error_share":
+                metrics = {"error_count": stored_hit}
+            elif measure.startswith("eval:"):
+                evals = {measure[len("eval:") :]: {"passed": stored_hit}}
+            elif measure.startswith("attr:"):
+                attrs = {measure[len("attr:") :]: stored_hit}
+        fact = {
+            "topic_id": live,
+            "hit": hit_of(measure, outcome, metrics, evals, attrs),
+            "n": int(row[-1]),
+        }
+        if not props:
+            every.append({**fact, "values": {}})
+            continue
+        prop = props[j]
+        prop_attrs, prop_evals = _stored(prop, values)
+        value = raw_value(prop, prop_attrs, prop_evals)
+        values_by_key[prop["key"]].append({**fact, "values": {prop["key"]: value}})
+        if j == 0:
+            every.append({**fact, "values": {}})
+    return every, values_by_key
+
+
 def grid_for(
     project,
     *,
@@ -722,21 +903,22 @@ def grid_for(
     """E19 hurt ``extra.grid``. The contract's keywords come first; the rest
     are optional, so ``grid_for(project, lens=, window=, unit_ids=,
     attributes=)`` works as is."""
-    from tracer.services.topics import store
-
     rl = row_lens(lens)
     mode = "ratio" if rl == SHORT else "gap"
     measure = measure_of(measure_id)
     hib = higher_is_better(measure)
     config = topic_config(project)
-    props = [prop_of(a) for a in (attributes or [])]
-    # A key whose values are never read back (skill file-read evidence and
-    # its containers) is not a column.
-    props = [
-        p
-        for p in props
-        if p["key"] and (p["type"] == "eval" or not reserved_value_key(p["key"]))
-    ]
+    props: list[dict] = []
+    for attribute in attributes or []:
+        prop = prop_of(attribute)
+        # A key whose values are never read back (skill file-read evidence
+        # and its containers) is not a column, so the grouped read never
+        # reads it.
+        if prop["type"] != "eval" and reserved_value_key(prop["key"]):
+            continue
+        # The first of a key named twice, as build_grid keeps it.
+        if prop["key"] and prop["key"] not in {p["key"] for p in props}:
+            props.append(prop)
 
     index = topic_index(project, rl)
     shown = {
@@ -748,34 +930,22 @@ def grid_for(
         wanted = {live_id(index, t) or str(t) for t in topic_ids}
         shown = {tid: row for tid, row in shown.items() if tid in wanted}
 
-    topic_of: dict[str, str] = {}
-    pairs = store.assignments(
-        project, rl, window=window, unit_ids=unit_ids, include_other=False
-    ).values_list("fact_id", "topic_id")
-    for fact_id, topic_id in pairs.iterator(chunk_size=5000):
-        tid = live_id(index, topic_id)
-        if tid in shown:
-            topic_of[str(fact_id)] = tid
+    facts, values_by_key = _grouped_facts(
+        project,
+        lens=rl,
+        unit=unit_of(config),
+        window=window,
+        unit_ids=unit_ids,
+        measure=measure,
+        props=props,
+        index=index,
+        shown=shown,
+    )
 
-    qs = store.facts(project, unit=unit_of(config), window=window, unit_ids=unit_ids)
-    total = qs.count()
-    keep = MAX_FACTS / total if total > MAX_FACTS else 1.0
-    facts: list[dict] = []
-    rows = qs.values_list("id", "unit_id", "outcome", "attrs", "metrics", "evals")
-    for fact_id, unit_id, outcome, attrs, metrics, evals in rows.iterator(
-        chunk_size=5000
-    ):
-        if keep < 1 and not stable_sample(canon(unit_id), keep):
-            continue
-        facts.append(
-            {
-                "topic_id": topic_of.get(str(fact_id)),
-                "hit": hit_of(measure, outcome, metrics, evals, attrs),
-                "values": {p["key"]: raw_value(p, attrs, evals) for p in props},
-            }
-        )
-
-    sizes = Counter(f["topic_id"] for f in facts if f["topic_id"] is not None)
+    sizes: Counter = Counter()
+    for fact in facts:
+        if fact["topic_id"] is not None:
+            sizes[fact["topic_id"]] += _n(fact)
     topics = sorted(
         (
             {"topic_id": tid, "name": row["name"]}
@@ -792,7 +962,8 @@ def grid_for(
         measure_id=measure,
         hib=hib,
         units=unit_label(project, config),
-        sampled=keep < 1,
+        sampled=False,
         max_attributes=max_attributes,
         max_columns=max_columns,
+        values_by_key=values_by_key,
     )

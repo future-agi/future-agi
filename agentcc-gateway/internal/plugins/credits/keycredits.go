@@ -107,12 +107,12 @@ func (p *Plugin) managedKey(rc *models.RequestContext) (*auth.APIKey, string) {
 }
 
 func errKeyCreditsExhausted(balanceUSD float64) *models.APIError {
-	return &models.APIError{
+	return (&models.APIError{
 		Status:  http.StatusPaymentRequired,
 		Type:    "insufficient_credits",
 		Code:    "payment_required",
 		Message: fmt.Sprintf("Insufficient credits. Current balance: $%.4f. Top up to continue.", balanceUSD),
-	}
+	}).MarkLimitRefusal()
 }
 
 func errKeyCreditStateUnavailable() *models.APIError {
@@ -158,9 +158,13 @@ func (p *Plugin) lookupRedisBalance(keyID string) (balance int64, exists bool, r
 // estimateKeyHoldMicros computes the pre-flight hold amount in micro-dollars for
 // a managed-key request so concurrent bursts cannot drive the balance negative.
 func (p *Plugin) estimateKeyHoldMicros(rc *models.RequestContext) int64 {
-	if p.prices != nil && (rc.Request != nil || rc.Model != "") {
-		if est, priced := p.primaryEstimate(rc); priced && est > 0 {
-			return est
+	prices := p.prices
+	if p.ownKeyPrices != nil && rc.Metadata["billing_mode"] != models.BillingModeManaged {
+		prices = p.ownKeyPrices
+	}
+	if prices != nil && (rc.Request != nil || rc.Model != "") {
+		if est := p.estimateAt(rc, rc.Provider, modelOf(rc), prices); est.Priced && est.Micros > 0 {
+			return est.Micros
 		}
 	}
 	if rc.Billing.HoldMicros > 0 {
@@ -558,6 +562,8 @@ type DrainSummary struct {
 	PendingTTLReleasesRemaining int
 	PendingTTLSettlesFlushed    int
 	PendingTTLSettlesRemaining  int
+	OrgSettlementsFlushed       int
+	OrgSettlementsRemaining     int
 	TimedOut                    bool
 }
 
@@ -633,6 +639,25 @@ func (p *Plugin) Drain(ctx context.Context) DrainSummary {
 			summary.PendingTTLSettlesFlushed += settleBefore - settleAfter
 		}
 		summary.PendingTTLSettlesRemaining += settleAfter
+	}
+
+	if q := p.settlementQueue(); q != nil {
+		before := q.PendingCount()
+		if before > 0 {
+			if ctx != nil && ctx.Err() != nil {
+				summary.TimedOut = true
+				summary.OrgSettlementsRemaining = before
+			} else {
+				remaining := q.Flush(ctx)
+				if before > remaining {
+					summary.OrgSettlementsFlushed = before - remaining
+				}
+				summary.OrgSettlementsRemaining = remaining
+				if remaining > 0 && ctx != nil && ctx.Err() != nil {
+					summary.TimedOut = true
+				}
+			}
+		}
 	}
 	return summary
 }

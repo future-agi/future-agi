@@ -38,6 +38,8 @@ While a check keeps failing, the Feed APIs return `escalation_error`
 (`evidence_unavailable` or `calculation_failed`) next to the last successful
 `escalation` reason. For proactive preparation of full history, run
 `python manage.py prepare_feed_escalation_evidence --help` for selected workspaces.
+The preparation writes, so it needs the operator settings `SERVICE_TYPE=bootstrap`,
+`STARTUP_DB_MUTATION_MODE=operator` and `NO_STARTUP_DB_MUTATIONS=false`.
 
 Automation defaults to `ERROR_FEED_ESCALATION_MODE=shadow` and scanner sources.
 After checking shadow results, select workspace UUIDs in

@@ -21,6 +21,7 @@ import { EXAMPLES } from "../askExamples";
 
 const fakes = vi.hoisted(() => ({
   startAskRun: vi.fn(),
+  retireStrip: vi.fn(),
   estimate: vi.fn(),
   runs: [],
   // useAskRun's answer, by task id; a run being created has none.
@@ -37,9 +38,21 @@ const fakes = vi.hoisted(() => ({
   saved: [],
   // Why History couldn't be read, when it couldn't.
   historyError: null,
+  // The project's source (GET /tracer/project/<id>/): "simulator" for voice.
+  projectSource: undefined,
 }));
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("src/api/project/project-detail", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useGetProjectDetails: (_id, enabled = true) => ({
+    data:
+      enabled && fakes.projectSource
+        ? { source: fakes.projectSource }
+        : undefined,
+    isLoading: Boolean(enabled && fakes.projectLoading),
+  }),
+}));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
   useFeatureDenied: (feature) => fakes.denied.has(feature),
@@ -95,6 +108,11 @@ vi.mock("../../results/KeepAnswering", () => ({
 }));
 vi.mock("../../useJevAvailability", () => ({
   useJevAvailability: () => ({ available: true, isLoading: false }),
+}));
+// Starting a run retires the hub's first-visit strip.
+vi.mock("src/sections/insights-hub/hubStripMemory", async (importOriginal) => ({
+  ...(await importOriginal()),
+  retireHubFirstVisitStrip: fakes.retireStrip,
 }));
 vi.mock("../../useInstantEval", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -271,7 +289,11 @@ const HUB = { inHub: true, projectId: PROJECT, setProject: () => {} };
 
 // `hub`: mounted as the Insights hub mounts it, at any path.
 // `client`: a query client the test seeds and reads itself.
-function renderAt(path, { hub = false, client: given } = {}) {
+// `unitWord`: the hub's word for the project's unit ("run" for an agent).
+function renderAt(
+  path,
+  { hub = false, client: given, unitWord, unitKnown = true } = {},
+) {
   const client =
     given ??
     new QueryClient({
@@ -281,6 +303,8 @@ function renderAt(path, { hub = false, client: given } = {}) {
     inHub: hub,
     projectId: hub ? PROJECT : null,
     setProject: () => {},
+    unitWord,
+    unitKnown,
   };
   const Shell = ({ children }) => (
     <QueryClientProvider client={client}>
@@ -508,8 +532,79 @@ beforeEach(() => {
   fakes.rowsTotal = null;
   fakes.saved = QUESTIONS;
   fakes.historyError = null;
+  fakes.projectSource = undefined;
+  fakes.projectLoading = false;
   globalThis.sessionStorage?.clear?.();
   globalThis.localStorage?.clear?.();
+});
+
+// A voice project has no Sessions or Users, as its Observe tab bar shows:
+// the hub asks about its calls (traces) from the start.
+describe("a new question in a voice project's hub", () => {
+  // Before the project is read a voice project would be worded as traces,
+  // with another project's examples: the composer waits.
+  it("waits for the project before showing the composer", async () => {
+    fakes.projectLoading = true;
+    renderAt(`/dashboard/observe/${PROJECT}/ask?new=1`, { hub: true });
+    expect(await screen.findByTestId("ask-composer-wait")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("group", { name: "What to ask about" }),
+    ).toBeNull();
+  });
+
+  // The project read, but not yet the list that gives its unit word ("call"):
+  // the composer still waits rather than say "traces".
+  it("waits for the project's unit word before showing the composer", async () => {
+    fakes.projectSource = "simulator";
+    renderAt(`/dashboard/observe/${PROJECT}/ask?new=1`, {
+      hub: true,
+      unitKnown: false,
+    });
+    expect(await screen.findByTestId("ask-composer-wait")).toBeInTheDocument();
+    expect(screen.queryByText(/Ask about these traces/)).toBeNull();
+  });
+
+  it("offers Traces and Spans only, and starts on Traces", async () => {
+    fakes.projectSource = "simulator";
+    renderAt(`/dashboard/observe/${PROJECT}/ask?new=1`, { hub: true });
+    const units = await screen.findByRole("group", {
+      name: "What to ask about",
+    });
+    expect(
+      within(units)
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Ask about recent traces", "Ask about recent spans"]);
+    expect(
+      within(units).getByRole("button", { name: "Ask about recent traces" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  // A bare ?new=1 link names no unit: an agent asks about its runs (traces),
+  // not sessions it doesn't have.
+  it("starts an agent project's bare new question on its runs", async () => {
+    renderAt(`/dashboard/observe/${PROJECT}/ask?new=1`, {
+      hub: true,
+      unitWord: "run",
+    });
+    const units = await screen.findByRole("group", {
+      name: "What to ask about",
+    });
+    expect(
+      within(units).getByRole("button", { name: "Ask about recent traces" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("keeps every unit for a project that isn't voice", async () => {
+    renderAt(`/dashboard/observe/${PROJECT}/ask?new=1`, { hub: true });
+    const units = await screen.findByRole("group", {
+      name: "What to ask about",
+    });
+    expect(within(units).getAllByRole("button")).toHaveLength(4);
+    expect(
+      within(units).getByRole("button", { name: "Ask about recent sessions" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
 });
 
 describe("a new question the server holds for its confirm", () => {
@@ -554,6 +649,9 @@ describe("a new question the server holds for its confirm", () => {
       expect.objectContaining({ confirm: true, confirmedRows: 6000 }),
     );
     expect(where().params.run).toBe("task-new");
+    // The start is the viewer's own move: the first-visit strip retires,
+    // though the URL is replaced on the same pathname.
+    expect(fakes.retireStrip).toHaveBeenCalled();
   });
 
   it("drops the server's confirm when the unit changes", async () => {
@@ -1364,6 +1462,25 @@ describe("the Ask page", () => {
     });
   });
 
+  // A reviewer reaches the first question of a project that has runs.
+  it("previews nothing asked yet in the hub with ?state=empty", async () => {
+    fakes.runs = [historyItem("task-sessions", "sessions", QUESTION)];
+    fakes.askRuns["task-sessions"] = doneRun;
+    renderAt(`/dashboard/observe/${PROJECT}/ask?state=empty`, { hub: true });
+    // No run opens over it: the composer waits for the first question.
+    expect(where().params).toEqual({ state: "empty" });
+    expect(
+      await screen.findByRole("textbox", { name: "Question 1" }),
+    ).toBeInTheDocument();
+    // The rail lists no past question.
+    const show = screen.queryByRole("button", { name: "Show questions" });
+    if (show) fireEvent.click(show);
+    expect(screen.getByText("No questions yet")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: `Open the run: ${QUESTION}` }),
+    ).toBeNull();
+  });
+
   it("walks the table's traces with the drawer's Next and Previous", () => {
     fakes.askRuns["task-traces"] = {
       ...doneRun,
@@ -1561,6 +1678,20 @@ describe("the Ask page", () => {
       fireEvent.click(retries[0]);
     });
     expect(fakes.control).toHaveBeenCalledWith("retry_failed", {});
+  });
+
+  it("says how long a run has left only once a few answers are in", () => {
+    fakes.askRuns["task-sessions"] = runOf({
+      status: "running",
+      total: 46,
+      answered: 1,
+      records: null,
+    });
+    renderAt(
+      `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions&tab=sessions`,
+    );
+    const status = screen.getByText(/^Answering 1 of 46 · 152 \/ min/);
+    expect(status.textContent).not.toMatch(/left/);
   });
 
   it("pauses a live run and retries the rows that failed", async () => {
@@ -2203,6 +2334,17 @@ describe("a cancelled run, and controls the server refuses", () => {
     );
   });
 
+  // Every row answered, the server still closing the run: it shows
+  // finished, and Run again waits until the server has closed it.
+  it("holds Run again until the server closes a finished run", () => {
+    fakes.askRuns["task-sessions"] = {
+      ...runOf({ status: "done" }),
+      taskStatus: "running",
+    };
+    renderAt(OPEN);
+    expect(screen.getByRole("button", { name: "Run again" })).toBeDisabled();
+  });
+
   it("says why a control was refused, inline", async () => {
     fakes.askRuns["task-sessions"] = runOf({
       status: "paused",
@@ -2409,6 +2551,10 @@ describe("a new question's date and filters", () => {
     expect(
       await screen.findByText(/209\+ users in the Users view/),
     ).toBeInTheDocument();
+    // The every-row choice keeps the count's "+" too.
+    expect(
+      screen.getAllByText(/^(Every one of the|All) 209\+$/).length,
+    ).toBeGreaterThan(0);
     expect(screen.getByText(/Still counting the users/)).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Search users" })).toHaveValue(
       "acme",
@@ -2697,6 +2843,31 @@ describe("running a question again", () => {
     );
   });
 
+  // In the hub the design re-asks the same rows: the same window, filters
+  // and sample size pick the same sample.
+  it("asks a random sample again on the same rows in the hub", async () => {
+    fakes.askRuns["task-sessions"] = runAsked({
+      date_preset: "7D",
+      label: "Past 7D · 1 filter",
+    });
+    renderAt(
+      `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions&tab=sessions`,
+      { hub: true },
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Run again" }));
+    });
+    expect(fakes.startAskRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filters: [STATUS, windowItem(OLD)],
+        datePreset: "Custom",
+        label: "Custom range · 1 filter",
+        sampleSize: 1000,
+        confirm: false,
+      }),
+    );
+  });
+
   it("reads a custom range again as it was", async () => {
     fakes.askRuns["task-sessions"] = runAsked({
       date_preset: "Custom",
@@ -2715,6 +2886,78 @@ describe("running a question again", () => {
         filters: [STATUS, windowItem(OLD)],
         datePreset: "Custom",
         label: "Custom range · 1 filter",
+      }),
+    );
+  });
+
+  // The design re-asks the same sessions: a topic read again now would hold
+  // others, so in the hub a topic's run is asked again on its rows, by id.
+  it("asks a topic's run again on the rows it read in the hub", async () => {
+    const topic = { lens: "want", topic_id: "topic-1", name: "Refund status" };
+    fakes.askRuns["task-sessions"] = runAsked({
+      filters: [windowItem(OLD)],
+      date_preset: "7D",
+      label: "Refund status",
+      sample_size: null,
+      topic,
+    });
+    const read = fakes.askRuns["task-sessions"].total;
+    vi.mocked(fetchRowIds).mockResolvedValueOnce([
+      { id: "s1" },
+      { id: "s2" },
+      { id: "s3" },
+    ]);
+    renderAt(
+      `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions&tab=sessions`,
+      { hub: true },
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Run again" }));
+    });
+    expect(fetchRowIds).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: PROJECT,
+        taskId: "task-sessions",
+        filter: null,
+        limit: read,
+      }),
+    );
+    expect(fakes.startAskRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ids: ["s1", "s2", "s3"],
+        topic: undefined,
+        filters: [],
+        sampleSize: null,
+        label: "Refund status",
+        confirm: false,
+      }),
+    );
+  });
+
+  it("asks a topic again in its own window in the hub when its rows can't be read", async () => {
+    const topic = { lens: "want", topic_id: "topic-1", name: "Refund status" };
+    fakes.askRuns["task-sessions"] = runAsked({
+      filters: [windowItem(OLD)],
+      date_preset: "7D",
+      label: "Refund status",
+      sample_size: null,
+      topic,
+    });
+    vi.mocked(fetchRowIds).mockRejectedValueOnce(new Error("offline"));
+    renderAt(
+      `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions&tab=sessions`,
+      { hub: true },
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Run again" }));
+    });
+    expect(fakes.startAskRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filters: [windowItem(OLD)],
+        topic,
+        ids: undefined,
+        datePreset: "Custom",
+        label: "Refund status",
       }),
     );
   });
@@ -3141,11 +3384,31 @@ describe("a sample size typed in", () => {
       });
       expect(all).not.toContainElement(link);
       fireEvent.click(link);
-      expect(
-        screen.getByRole("spinbutton", { name: "Custom sample size" }),
-      ).toBeInTheDocument();
+      const box = screen.getByRole("spinbutton", {
+        name: "Custom sample size",
+      });
       expect(
         screen.queryByRole("button", { name: "Read a sample instead" }),
+      ).toBeNull();
+      // The sample is a choice of its own, chosen, in the same radio group
+      // as every row: one of the two always reads as picked.
+      const group = screen.getByRole("radiogroup", {
+        name: "How many to read",
+      });
+      const radios = within(group).getAllByRole("radio");
+      expect(radios).toHaveLength(2);
+      const sample = radios.find((radio) => radio.contains(box));
+      expect(sample).toHaveAttribute("aria-checked", "true");
+      expect(all).toHaveAttribute("aria-checked", "false");
+      // And back: every row is chosen again.
+      fireEvent.click(
+        screen.getByRole("button", { name: "Read every one instead" }),
+      );
+      expect(
+        screen.getByRole("radio", { name: /Every one of the 42/ }),
+      ).toHaveAttribute("aria-checked", "true");
+      expect(
+        screen.queryByRole("spinbutton", { name: "Custom sample size" }),
       ).toBeNull();
     });
 
@@ -3262,6 +3525,52 @@ describe("a sample size typed in", () => {
         expect.objectContaining({ sampleSize: null }),
       );
     });
+  });
+});
+
+describe("deleting the open run in the hub", () => {
+  afterEach(() => {
+    axios.post.mockRestore();
+  });
+
+  // Still shown after its cache is cleared, the run would be read again
+  // and the server would answer 404.
+  it("closes the deleted run's view before the page moves on", async () => {
+    fakes.askRuns["task-sessions"] = runOf();
+    let deleted;
+    vi.spyOn(axios, "post").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          deleted = resolve;
+        }),
+    );
+    renderAt(
+      `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions`,
+      { hub: true },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Delete/ }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Delete this run?",
+    });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    });
+    expect(axios.post).toHaveBeenCalledWith(
+      expect.stringContaining("mark_eval_tasks_deleted"),
+      { eval_task_ids: ["task-sessions"] },
+    );
+    const before = fakes.askRunArgs.length;
+    await act(async () => {
+      deleted({ data: { status: true, result: {} } });
+    });
+    await waitFor(() => expect(where().params.run).toBeUndefined());
+    // The deleted run's view rendered no more after the delete landed.
+    expect(
+      fakes.askRunArgs
+        .slice(before)
+        .some((args) => args.taskId === "task-sessions"),
+    ).toBe(false);
   });
 });
 
@@ -3749,14 +4058,16 @@ describe("Keep answering", () => {
       };
     };
 
-    it("is offered in the Insights hub once the run is done", () => {
+    // As the design has it, the hub offers Keep answering in the run's ⋯,
+    // not as a button beside Run again.
+    it("is offered in the Insights hub's run menu once the run is done", () => {
       fakes.askRuns["task-sessions"] = sessionRun();
       renderAt(OPEN_SESSIONS, { hub: true });
-      expect(fakes.keep.at(-1)).toMatchObject({
-        unit: "sessions",
-        billed: true,
-        run: { items: QUESTIONS, scopeFilters: [STATUS] },
-      });
+      expect(fakes.keep).toEqual([]);
+      fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+      expect(
+        screen.getByRole("menuitem", { name: "Keep answering" }),
+      ).toBeInTheDocument();
     });
 
     it("isn't offered on the Observe Ask page", () => {
@@ -4090,9 +4401,7 @@ describe("the run's menu in the Insights hub", () => {
         `/dashboard/observe/${PROJECT}/ask?run=${OPENED}&unit=sessions&tab=sessions`,
         { hub: true, client },
       );
-      fireEvent.click(
-        screen.getByRole("button", { name: "Show past questions" }),
-      );
+      fireEvent.click(screen.getByRole("button", { name: "Show questions" }));
       const card = { name: `Open the run: ${DELETED_QUESTION}` };
       expect(screen.getByRole("link", card)).toBeInTheDocument();
       openMenu();

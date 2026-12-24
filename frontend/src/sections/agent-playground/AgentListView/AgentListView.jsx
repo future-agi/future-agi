@@ -271,7 +271,7 @@ export default function AgentListView({ embedded = false }) {
         size: 90,
         enableSorting: false,
         cell: ({ getValue }) => (
-          <Typography variant="body2" sx={{ fontSize: 12 }}>
+          <Typography variant="body2" sx={{ fontSize: 11 }}>
             {getValue()}
           </Typography>
         ),
@@ -285,7 +285,7 @@ export default function AgentListView({ embedded = false }) {
         minSize: 100,
         enableSorting: false,
         cell: ({ getValue }) => (
-          <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+          <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
             {getValue() || "-"}
           </Typography>
         ),
@@ -304,7 +304,7 @@ export default function AgentListView({ embedded = false }) {
               <Typography
                 variant="body2"
                 color="text.secondary"
-                sx={{ fontSize: 12 }}
+                sx={{ fontSize: 11 }}
               >
                 -
               </Typography>
@@ -318,7 +318,7 @@ export default function AgentListView({ embedded = false }) {
                 "& .MuiAvatar-root": {
                   width: 24,
                   height: 24,
-                  fontSize: 12,
+                  fontSize: 11,
                 },
               }}
             >
@@ -339,7 +339,7 @@ export default function AgentListView({ embedded = false }) {
                     sx={{
                       width: 24,
                       height: 24,
-                      fontSize: 12,
+                      fontSize: 11,
                       fontWeight: 600,
                       // A hairline in the divider colour, so the light tile
                       // stays visible on the white row.
@@ -380,7 +380,7 @@ export default function AgentListView({ embedded = false }) {
                 variant="body2"
                 noWrap
                 title={fmtTimeAbsolute(val)}
-                sx={{ fontSize: 12 }}
+                sx={{ fontSize: 11 }}
               >
                 {format(new Date(val), "d MMM yyyy, h:mm a")}
               </Typography>
@@ -417,7 +417,7 @@ export default function AgentListView({ embedded = false }) {
                 variant="body2"
                 noWrap
                 title={fmtTimeAbsolute(val)}
-                sx={{ fontSize: 12 }}
+                sx={{ fontSize: 11 }}
               >
                 {fmtTimeRelative(val)}
               </Typography>
@@ -463,7 +463,7 @@ export default function AgentListView({ embedded = false }) {
             >
               <SvgColor
                 src="/assets/icons/agent/docs.svg"
-                sx={{ height: 16, width: 16, mr: 1 }}
+                sx={{ height: 14, width: 14, mr: 1 }}
               />
               <Typography typography="s2" fontWeight="fontWeightMedium">
                 View Docs
@@ -547,7 +547,7 @@ export default function AgentListView({ embedded = false }) {
                     onClick={() => createAgent()}
                     disabled={!canCreateAgent || isError}
                     startIcon={
-                      <SvgColor src="/assets/icons/ic_add.svg" width={20} />
+                      <SvgColor src="/assets/icons/ic_add.svg" width={18} />
                     }
                   >
                     Create Agent

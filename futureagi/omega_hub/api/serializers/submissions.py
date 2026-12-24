@@ -9,9 +9,9 @@ import re
 import unicodedata
 
 from omega_hub import conf
-from omega_hub.models import AuditEvent, Submission
+from omega_hub.models import AuditEvent, CheckJob, Submission
 from omega_hub.services import checker_presence
-from omega_hub.services.checks import latest_job
+from omega_hub.services.checks import latest_jobs
 from omega_hub.services.publish import public_check_summary
 
 STATUS_TEXT = {
@@ -59,15 +59,16 @@ _MARKUP = frozenset("`<>[]")
 _UNSHOWN = frozenset({"Cc", "Cf", "Cs", "Co"})
 
 
-def timeline(submission: Submission) -> list[dict]:
-    events = AuditEvent.objects.filter(
-        target_type="submission", target_id=str(submission.pk)
-    ).order_by("at")
-    return [
-        {"action": event.action, "at": event.at.isoformat()}
-        for event in events
-        if event.action.startswith(SUBMITTER_ACTIONS)
-    ]
+def timelines(submissions) -> dict:
+    """What the submitter sees of each submission's history, read for all of them at once."""
+    found: dict[str, list[dict]] = {str(row.pk): [] for row in submissions}
+    events = AuditEvent.objects.filter(target_type="submission", target_id__in=found)
+    for target, action, at in events.order_by("at").values_list(
+        "target_id", "action", "at"
+    ):
+        if action.startswith(SUBMITTER_ACTIONS):
+            found[target].append({"action": action, "at": at.isoformat()})
+    return found
 
 
 def checks_stopped(
@@ -83,8 +84,13 @@ def checks_stopped(
     return not checker_alive
 
 
-def for_submitter(submission: Submission, *, checker_alive: bool | None = None) -> dict:
-    job = latest_job(submission)
+def for_submitter(submission: Submission) -> dict:
+    return for_submitter_list([submission])[0]
+
+
+def _for_submitter(
+    submission: Submission, job: CheckJob | None, events: list, checker_alive
+) -> dict:
     report = job.report if job and job.report else None
     stopped = checks_stopped(submission, checker_alive=checker_alive)
     sentences = NO_CHECKER_TEXT if stopped else STATUS_TEXT
@@ -101,7 +107,7 @@ def for_submitter(submission: Submission, *, checker_alive: bool | None = None) 
         "notes": submission.notes,
         "createdAt": submission.created_at.isoformat(),
         "updatedAt": submission.updated_at.isoformat(),
-        "timeline": timeline(submission),
+        "timeline": events,
         "report": report
         if submission.status == Submission.Status.CHECKS_FAILED
         else None,
@@ -131,14 +137,19 @@ def for_submitter(submission: Submission, *, checker_alive: bool | None = None) 
 
 
 def for_submitter_list(submissions) -> list[dict]:
-    """The submitter's view of many submissions in one answer. Whether a checker is
-    alive is asked at most once, and only when one of them is received or checking."""
+    """The submitter's view of many submissions in one answer. Their checks and their
+    history are read once for all of them. Whether a checker is alive is asked at most
+    once, and only when one of them is received or checking."""
     rows = list(submissions)
     waiting = any(row.status in NO_CHECKER_TEXT for row in rows)
-    # None when nothing is waiting: for_submitter then asks for no row, because only a
-    # received or checking row would.
+    # None when nothing is waiting: then no row asks, because only a received or
+    # checking row would.
     checker_alive = checker_presence.alive() if waiting else None
-    return [for_submitter(row, checker_alive=checker_alive) for row in rows]
+    jobs, events = latest_jobs(rows), timelines(rows)
+    return [
+        _for_submitter(row, jobs.get(row.pk), events[str(row.pk)], checker_alive)
+        for row in rows
+    ]
 
 
 def summary_of(manifest) -> str | None:
@@ -167,8 +178,13 @@ def summary_of(manifest) -> str | None:
     return line[:cut].rstrip() + ELLIPSIS
 
 
-def queue_row(submission: Submission) -> dict:
-    job = latest_job(submission)
+def queue_rows(submissions) -> list[dict]:
+    rows = list(submissions)
+    jobs = latest_jobs(rows)
+    return [_queue_row(row, jobs.get(row.pk)) for row in rows]
+
+
+def _queue_row(submission: Submission, job: CheckJob | None) -> dict:
     report = job.report if job and job.report else {}
     flags = sum(
         1

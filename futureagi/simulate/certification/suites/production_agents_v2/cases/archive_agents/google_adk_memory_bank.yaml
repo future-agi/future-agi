@@ -1,0 +1,27 @@
+case_key: google_adk_memory_bank
+name: Google ADK memory bank archive agent
+tiers:
+- full
+source:
+  kind: archive
+  fixture: google-adk-memory-bank
+  source_fingerprint: ddacfd6623a52c479754987989e918680747d3fe11cad079c093186fead10697
+  origin:
+    repository: future-agi/certification-agents
+    commit_sha: b1644fa9c1190b7f4f61c7871de3ad556f5ea69f
+    path: archive_agents/google-adk-memory-bank
+agent:
+  connector: auto
+  credentials:
+  - gemini-agentcc
+  - google-adc
+  env_preset: agentcc-gemini
+  env:
+    GOOGLE_CLOUD_LOCATION: global
+    USE_IN_MEMORY_SESSION: 'true'
+authorization: futureagi
+expect:
+  outcome: completed
+known_issue:
+  url: https://github.com/future-agi/future-agi/issues/14911
+  reason: adk_memory_bank_adc_reverify

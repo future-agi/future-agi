@@ -88,8 +88,10 @@ from tracer.serializers.public_query import (
 )
 from tracer.services.clickhouse.list_cursor import ListCursorError
 from tracer.services.clickhouse.read_budget import (
+    ReadDeadlineExceeded,
     is_clickhouse_api_read_unavailable_error,
 )
+from tracer.services.clickhouse.v2.saved_tags_writer import InvalidTagsError
 from tracer.services.public_query.comments import comment_record, list_comments
 from tracer.services.public_query.expression import PublicQueryError
 from tracer.services.public_query.fields import RUNS, THREADS, TRACES
@@ -151,6 +153,10 @@ EXPORT_THROTTLE_SCOPE = "tracer_public_export"
 # OrgApiKey.scope that may delete; "observe:read" keys may not.
 # Only a full-access key may delete (row 54 key scopes).
 WRITE_KEY_SCOPE = SCOPE_FULL
+# A read over too many runs stops at the same limit every time it is retried.
+READ_TOO_LONG_MESSAGE = (
+    "Observe data could not be read in time. Retry, or use a shorter time range."
+)
 
 
 def _rate(name: str, default: str) -> tuple[int, int]:
@@ -285,6 +291,32 @@ class _PublicQueryView(APIView):
             return self._gm.custom_error_response(
                 status.HTTP_400_BAD_REQUEST, str(exc), code=exc.code
             )
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
+        )
+
+        if isinstance(exc, TrajectoryHydrationUnavailable):
+            logger.warning(
+                "public_query_trajectory_unavailable",
+                resource=self.resource,
+                error_code=exc.code,
+                retryable=exc.retryable,
+            )
+            if not exc.retryable:
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "This trace content read is not supported in this scope. "
+                    "Retrying will not help.",
+                    code="trace_content_unsupported",
+                )
+            response = self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Observe data is temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
+            if exc.retry_after_s is not None:
+                response["Retry-After"] = str(exc.retry_after_s)
+            return response
         if is_clickhouse_api_read_unavailable_error(exc):
             logger.warning(
                 "public_query_read_unavailable",
@@ -293,7 +325,11 @@ class _PublicQueryView(APIView):
             )
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Observe data is temporarily unavailable. Please retry.",
+                (
+                    READ_TOO_LONG_MESSAGE
+                    if isinstance(exc, ReadDeadlineExceeded)
+                    else "Observe data is temporarily unavailable. Please retry."
+                ),
                 code="service_unavailable",
             )
         logger.exception(
@@ -1105,8 +1141,8 @@ class PublicTraceTagsView(_PublicQueryView):
 
     @classmethod
     def as_view(cls, **initkwargs):
-        # The Postgres edit commits before ClickHouse is touched, and the
-        # project lock is held for the ClickHouse edit alone, even where
+        # The Postgres edit commits before the ``traces`` rows are touched, and
+        # the project lock is held for the ClickHouse edit alone, even where
         # ATOMIC_REQUESTS is on.
         return transaction.non_atomic_requests(super().as_view(**initkwargs))
 
@@ -1148,9 +1184,19 @@ class PublicTraceTagsView(_PublicQueryView):
                 api_key=getattr(request, "org_api_key", None),
             )
 
-        result = tag_traces(
-            project, valid, add=data["add"], remove=data["remove"], on_done=audit
-        )
+        try:
+            result = tag_traces(
+                project,
+                valid,
+                add=data["add"],
+                remove=data["remove"],
+                on_done=audit,
+                updated_by=getattr(request.user, "id", None),
+            )
+        except InvalidTagsError as exc:
+            return self._gm.custom_error_response(
+                status.HTTP_400_BAD_REQUEST, str(exc), code="invalid"
+            )
         done = {*result.updated, *result.unchanged, *result.failed}
         body = {
             "updated": result.updated,
@@ -1406,6 +1452,7 @@ class PublicExportDetailView(_PublicQueryView):
     )
     def get(self, request, project_id, export_id):
         from tracer.services.bulk_export import (
+            EXPORT_LIMIT_MESSAGES,
             JOB_TIMEOUT_SECONDS,
             expire_queued_export,
             fail_export,
@@ -1431,7 +1478,14 @@ class PublicExportDetailView(_PublicQueryView):
             fail_export(job.id, "Export timed out. Please retry.")
             job.refresh_from_db()
         download_url = None
-        error = EXPORT_FAILED_MESSAGE if job.status == "failed" else None
+        error = None
+        if job.status == "failed":
+            # A limit's own fixed text says what to change; a retry alone fails.
+            error = (
+                job.error
+                if job.error in EXPORT_LIMIT_MESSAGES
+                else EXPORT_FAILED_MESSAGE
+            )
         if job.status == "completed":
             if job.file_location:
                 try:

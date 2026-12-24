@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -77,6 +79,21 @@ func credentialDigest(apiKey string, tenantCfg *tenant.ProviderConfig) [32]byte 
 		write(tenantCfg.AWSRegion)
 		write(tenantCfg.AWSSessionToken)
 		write(tenantCfg.ServiceAccountJSON)
+		if tenantCfg.OAuthBearer {
+			write("oauth_bearer:1")
+		} else {
+			write("oauth_bearer:0")
+		}
+		headerKeys := make([]string, 0, len(tenantCfg.Headers))
+		for k := range tenantCfg.Headers {
+			headerKeys = append(headerKeys, k)
+		}
+		sort.Strings(headerKeys)
+		write(strconv.Itoa(len(headerKeys)))
+		for _, k := range headerKeys {
+			write(k)
+			write(tenantCfg.Headers[k])
+		}
 	}
 	var sum [32]byte
 	h.Sum(sum[:0])
@@ -282,6 +299,16 @@ func defaultProviderEndpoint(providerID string) (baseURL, apiFormat string, ok b
 		return "https://api.perplexity.ai", "openai", true
 	case "cohere":
 		return "https://api.cohere.com/compatibility/v1", "openai", true
+	case "github-models":
+		return "https://models.inference.ai.azure.com", "openai", true
+	case "kimi", "moonshot":
+		return "https://api.moonshot.ai/v1", "openai", true
+	case "qwen", "dashscope":
+		return "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "openai", true
+	case "meta", "llama":
+		return "https://api.llama.com/v1", "openai", true
+	case "devin":
+		return "https://api.devin.ai/v1", "openai", true
 	default:
 		return "", "", false
 	}
@@ -321,18 +348,43 @@ func (c *OrgProviderCache) baseConfig(providerID string, tenantCfg *tenant.Provi
 	// Managed mode: the org's upstream, with defaults for what it leaves
 	// unset. resolveOrgConfig applies the rest of the org's config, and
 	// applyConcurrencyDefaults the registry's concurrency defaults.
+	baseURL := tenantCfg.BaseURL
 	apiFormat := tenantCfg.APIFormat
-	if apiFormat == "" {
-		apiFormat = inferAPIFormat(providerID)
+	if !ok && baseURL == "" && tenantCfg.ServiceAccountJSON == "" {
+		if fallbackURL, fallbackFormat, hasFallback := defaultProviderEndpoint(providerID); hasFallback {
+			if apiFormat == "" || apiFormat == fallbackFormat || (fallbackFormat == "gemini" && apiFormat == "google") {
+				baseURL = fallbackURL
+			}
+			if apiFormat == "" {
+				apiFormat = fallbackFormat
+			}
+		}
+	}
+	apiFormat = EffectiveAPIFormat(providerID, apiFormat, baseURL)
+	defaultTimeout := 60 * time.Second
+	if ok && baseCfg.DefaultTimeout > 0 {
+		defaultTimeout = baseCfg.DefaultTimeout
 	}
 	return config.ProviderConfig{
-		BaseURL:        tenantCfg.BaseURL,
+		BaseURL:        baseURL,
 		APIFormat:      apiFormat,
-		DefaultTimeout: 60 * time.Second,
+		DefaultTimeout: defaultTimeout,
 		// The operator's switch for this provider ID holds for every org's
 		// instance of it. It only ever makes the gateway trust less.
 		IgnoreProviderCost: ok && baseCfg.IgnoreProviderCost,
 	}, true
+}
+
+// BaseDefaultTimeout returns the operator's configured default_timeout for
+// providerID from config.yaml, or 0 when absent or unset.
+func (c *OrgProviderCache) BaseDefaultTimeout(providerID string) time.Duration {
+	if c == nil {
+		return 0
+	}
+	if cfg, ok := c.baseCfgs[providerID]; ok && cfg.DefaultTimeout > 0 {
+		return cfg.DefaultTimeout
+	}
+	return 0
 }
 
 // PriceTableName returns the PriceTableName of the provider
@@ -414,10 +466,31 @@ func resolveOrgConfig(baseCfg config.ProviderConfig, apiKey string, tenantCfg *t
 	orgCfg.AWSSessionToken = ""
 	orgCfg.CredentialsFile = ""
 	orgCfg.ServiceAccountJSON = ""
+	orgCfg.OAuthBearer = false
 	if tenantCfg == nil {
 		return orgCfg
 	}
 
+	orgCfg.OAuthBearer = tenantCfg.OAuthBearer
+	if len(tenantCfg.Headers) > 0 {
+		merged := make(map[string]string, len(baseCfg.Headers)+len(tenantCfg.Headers))
+		for k, v := range baseCfg.Headers {
+			overridden := false
+			for tk := range tenantCfg.Headers {
+				if strings.EqualFold(k, tk) {
+					overridden = true
+					break
+				}
+			}
+			if !overridden {
+				merged[k] = v
+			}
+		}
+		for k, v := range tenantCfg.Headers {
+			merged[k] = v
+		}
+		orgCfg.Headers = merged
+	}
 	orgCfg.AWSAccessKeyID = tenantCfg.AWSAccessKeyID
 	orgCfg.AWSSecretAccessKey = tenantCfg.AWSSecretAccessKey
 	orgCfg.AWSSessionToken = tenantCfg.AWSSessionToken
@@ -602,6 +675,40 @@ func checkBaseURL(baseURL string, allowPrivate, resolve bool) error {
 		}
 	}
 	return nil
+}
+
+// isCohereCompatURL reports whether baseURL targets Cohere's OpenAI
+// compatibility API path (/compatibility/v1).
+func isCohereCompatURL(baseURL string) bool {
+	raw := strings.TrimSpace(baseURL)
+	if raw == "" {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	path := strings.TrimRight(strings.ToLower(u.Path), "/")
+	return path == "/compatibility/v1" || strings.HasSuffix(path, "/compatibility/v1")
+}
+
+// EffectiveAPIFormat returns the wire API format for a provider config.
+// When apiFormat is blank it infers the format from providerID and baseURL.
+// Cohere's /compatibility/v1 endpoint speaks OpenAI wire format, so both a
+// blank format and a mismatched "cohere" format on a /compatibility/v1 URL
+// resolve to "openai".
+func EffectiveAPIFormat(providerID, apiFormat, baseURL string) string {
+	format := strings.TrimSpace(apiFormat)
+	if format == "" {
+		if isCohereCompatURL(baseURL) {
+			return "openai"
+		}
+		return inferAPIFormat(providerID)
+	}
+	if strings.EqualFold(format, "cohere") && isCohereCompatURL(baseURL) {
+		return "openai"
+	}
+	return format
 }
 
 // inferAPIFormat guesses the API format from the provider name.

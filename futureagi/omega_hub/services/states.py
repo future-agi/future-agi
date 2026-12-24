@@ -26,7 +26,7 @@ ALLOWED: dict[str, set[str]] = {
         S.SUPERSEDED,
         S.RECEIVED,
     },
-    S.CHECK_ERROR: {S.RECEIVED},
+    S.CHECK_ERROR: {S.RECEIVED, S.WITHDRAWN, S.SUPERSEDED},
     S.CHECKS_FAILED: set(),
     S.APPROVED: set(),
     S.CHANGES_REQUESTED: set(),
@@ -35,6 +35,9 @@ ALLOWED: dict[str, set[str]] = {
     S.SUPERSEDED: set(),
 }
 OPEN = (S.RECEIVED, S.CHECKING, S.IN_REVIEW)
+# What a newer upload of the same version replaces: every open upload, and one whose checks could
+# not run, which nothing moves until a maintainer runs them again.
+REPLACEABLE = (*OPEN, S.CHECK_ERROR)
 TERMINAL = (
     S.CHECKS_FAILED,
     S.APPROVED,

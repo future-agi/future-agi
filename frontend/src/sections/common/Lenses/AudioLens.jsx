@@ -285,7 +285,7 @@ export default function AudioLens({
               color="primary"
               onClick={swap}
               disabled={lanes.length < 2 || !seekable.ready}
-              startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
+              startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={14} />}
               
               data-audio-ab=""
             >
@@ -298,7 +298,7 @@ export default function AudioLens({
           aria-label="More audio options"
           onClick={(e) => setMenuEl(e.currentTarget)}
         >
-          <Iconify icon="solar:menu-dots-linear" width={18} />
+          <Iconify icon="solar:menu-dots-linear" width={16} />
         </IconButton>
         <Menu
           anchorEl={menuEl}
@@ -316,7 +316,7 @@ export default function AudioLens({
               icon={
                 match ? "solar:check-circle-bold" : "solar:circle-linear"
               }
-              width={16}
+              width={14}
             />
             Match loudness
             {loudest ? (
@@ -382,7 +382,7 @@ export default function AudioLens({
                   >
                     <Iconify
                       icon={playing === i ? "solar:pause-linear" : "solar:play-linear"}
-                      width={18}
+                      width={16}
                     />
                   </IconButton>
                   <Box sx={{ flex: 1, minWidth: 0, color: l.color }}>

@@ -45,7 +45,7 @@ const TimestampCell = ({ value, compact = false }) => {
     return (
       <Typography
         variant="body2"
-        sx={{ fontSize: 12, color: "text.secondary", px: 1.5 }}
+        sx={{ fontSize: 11, color: "text.secondary", px: 1.5 }}
       >
         -
       </Typography>
@@ -88,7 +88,7 @@ const TimestampCell = ({ value, compact = false }) => {
           tabIndex={0}
           variant="body2"
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             color: "text.secondary",
             cursor: "default",
             minWidth: 0,
@@ -98,7 +98,7 @@ const TimestampCell = ({ value, compact = false }) => {
                   flexDirection: "column",
                   alignItems: "flex-end",
                   textAlign: "right",
-                  lineHeight: "16px",
+                  lineHeight: "14px",
                 }
               : {
                   overflow: "hidden",

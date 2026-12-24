@@ -13,7 +13,6 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
-	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
@@ -778,7 +777,7 @@ func parseBedrockError(status int, body []byte, secrets ...string) *models.APIEr
 			Status:         mapBedrockStatus(status),
 			Type:           mapBedrockErrorType(status),
 			Code:           fmt.Sprintf("provider_%d", status),
-			Message:        privacy.RedactCredentials(errResp.Message, common.ProviderRedacted),
+			Message:        common.RedactProviderText(errResp.Message, secrets...),
 			ProviderStatus: status,
 		}
 	}

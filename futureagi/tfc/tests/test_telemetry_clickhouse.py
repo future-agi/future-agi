@@ -98,6 +98,30 @@ def test_native_pool_client_error_marks_span_error(exporter, monkeypatch):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("method", ["execute", "execute_iter"])
+def test_an_error_span_keeps_the_code_and_not_the_error_text(exporter, method):
+    class ServerError(Exception):
+        code = 62
+
+    class Failing:
+        def execute(self, query, params=None):
+            raise ServerError("Syntax error near 'bound-value'")
+
+        execute_iter = execute
+
+    client = instrumentation.instrument_clickhouse_client(Failing())
+    with pytest.raises(ServerError):
+        getattr(client, method)("SELECT 1")
+
+    (span,) = exporter.get_finished_spans()
+    assert span.status.status_code is StatusCode.ERROR
+    assert span.status.description == span.attributes["error.type"] == "ServerError"
+    assert span.attributes["error.code"] == 62
+    # Neither a recorded exception nor an attribute carries the message.
+    assert "bound-value" not in span.to_json()
+
+
+@pytest.mark.unit
 def test_execute_iter_span_ends_when_rows_are_consumed(exporter, monkeypatch):
     driver = _native_client(monkeypatch)._create_client()
 

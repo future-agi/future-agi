@@ -220,8 +220,8 @@ class ObserveMediaCollectorView(APIView):
     )
     def post(self, request):
         data = request.validated_data
-        # Like the collector's settings read: any live project, simulation ones too.
-        project = Project.with_simulation.filter(
+        # The manager the project routes use: a simulation project is not found.
+        project = Project.no_workspace_objects.filter(
             id=data["project_id"], deleted=False
         ).first()
         if project is None:

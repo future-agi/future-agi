@@ -14,11 +14,15 @@ type Store struct {
 	entries map[string]*entry
 	order   *list.List // front = most recently used
 	maxSize int
+
+	bytes    int64 // what the entries hold, see responseSize
+	maxBytes int64 // 0 = no limit
 }
 
 type entry struct {
 	key       string
 	value     *models.ChatCompletionResponse
+	size      int64
 	expiresAt time.Time
 	element   *list.Element
 }
@@ -33,6 +37,14 @@ func NewStore(maxEntries int) *Store {
 		order:   list.New(),
 		maxSize: maxEntries,
 	}
+}
+
+// NewStoreWithMaxBytes is NewStore with a limit on the memory the entries hold
+// too. 0 is no limit.
+func NewStoreWithMaxBytes(maxEntries int, maxBytes int64) *Store {
+	s := NewStore(maxEntries)
+	s.maxBytes = maxBytes
+	return s
 }
 
 // Get retrieves a cached response by key. Returns nil, false if not found or expired.
@@ -77,38 +89,40 @@ func copyResponse(src *models.ChatCompletionResponse) *models.ChatCompletionResp
 	return &cpy
 }
 
-// Set stores a response in the cache with the given TTL.
+// Set stores a response in the cache with the given TTL. A response larger than
+// the store's byte limit is not stored, and evicts no other entry.
 func (s *Store) Set(key string, resp *models.ChatCompletionResponse, ttl time.Duration) {
 	if ttl <= 0 {
 		return
 	}
+	size := entryOverhead + int64(len(key)) + responseSize(resp)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	expiresAt := time.Now().Add(ttl)
-
-	// Update existing entry.
+	// The entry being replaced goes first, also when the new response is too
+	// large to store: the caller asked for the old one to be refreshed.
 	if e, ok := s.entries[key]; ok {
-		e.value = resp
-		e.expiresAt = expiresAt
-		s.order.MoveToFront(e.element)
+		s.removeLocked(e)
+	}
+	if s.maxBytes > 0 && size > s.maxBytes {
 		return
 	}
 
-	// Evict if at capacity.
-	for s.order.Len() >= s.maxSize {
+	// Evict until both limits have room.
+	for s.order.Len() >= s.maxSize || (s.maxBytes > 0 && s.bytes+size > s.maxBytes) {
 		s.evictOldestLocked()
 	}
 
-	// Insert new entry.
 	e := &entry{
 		key:       key,
 		value:     resp,
-		expiresAt: expiresAt,
+		size:      size,
+		expiresAt: time.Now().Add(ttl),
 	}
 	e.element = s.order.PushFront(e)
 	s.entries[key] = e
+	s.bytes += size
 }
 
 // Len returns the current number of entries in the cache.
@@ -122,6 +136,7 @@ func (s *Store) Len() int {
 func (s *Store) removeLocked(e *entry) {
 	s.order.Remove(e.element)
 	delete(s.entries, e.key)
+	s.bytes -= e.size
 }
 
 // evictOldestLocked removes the least recently used entry (caller must hold lock).

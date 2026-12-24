@@ -4,31 +4,43 @@ import {
   alsoMovedOf,
   askQuestions,
   askSeed,
+  asksAboutChange,
   causeHeadline,
   causeRows,
   changeWindows,
+  compactNames,
   countWords,
+  explainedTopic,
   formatLevel,
   formatPart,
   formatPartSize,
   formatSpan,
   httpLink,
+  keptWhereModel,
+  landedAt,
   largestRemainder,
+  notItReason,
   partDigits,
   promptDiffLines,
   promptDiffTitle,
   releaseNotes,
+  releasedAs,
+  releaseTools,
   reportQuestion,
   reportSeed,
   rolloutText,
   roundLikeHeadline,
   ruledOutRows,
+  scopeText,
+  segmentName,
+  segmentPlural,
   segmentWord,
   sourceTip,
   versionSplit,
   waterfallDigits,
   waterfallModel,
   whereModel,
+  wholePoints,
   windowLabel,
 } from "../whyApi";
 import {
@@ -46,6 +58,13 @@ import {
 } from "./whyFixtures";
 
 const resultWith = (result) => breakdownExplanation({ result }).result;
+// The same on a score, which keeps the headline's rounding at any size; a
+// rate that moved 10 points or more is written in whole points instead.
+const scoreWith = (result) =>
+  resultWith({
+    ...result,
+    series: { ...explanation().result.series, unit: "" },
+  });
 
 const step = (label, d, eventId, source) => ({
   kind: "step",
@@ -194,8 +213,8 @@ describe("one string for the cause's points", () => {
     [82.2, -10.45, 0.65, "Prompt v2.4 · 10.4 of 9.8 points", "10.45"],
     // A cause of −10.4 beside +0.65: padded to "10.40".
     [82.25, -10.4, 0.65, "Prompt v2.4 · 10.4 of 9.75 points", "10.40"],
-    // Already the same: the headline is left as saved.
-    [61, -30.24, -0.76, "Prompt v2.4 · 30.2 of 31 points", "30.2"],
+    // A rate that moved 31 points: whole points, as the title writes it.
+    [61, -30.24, -0.76, "Prompt v2.4 · 30.2 of 31 points", "30"],
   ])(
     "writes the headline's cause as the bar does (after %s, cause %s)",
     (after, d, rest, saved, points) => {
@@ -256,7 +275,10 @@ describe("one string for the cause's points", () => {
 });
 
 describe("waterfallModel", () => {
-  it("rounds the bars as the headline writes them, adding up to the change", () => {
+  // The design's one rounding rule per story: a rate that moved 10 points
+  // or more reads in whole points everywhere ("92% → −30 → −1 → 61%"), as
+  // the title does. Its parts used to keep the headline's tenths ("−30.2").
+  it("rounds a rate that moved 10 points or more in whole points, adding up to the change", () => {
     const model = waterfallModel(resultWith({}));
     expect(model.columns.map((c) => [c.kind, c.label])).toEqual([
       ["anchor", "Before"],
@@ -264,11 +286,11 @@ describe("waterfallModel", () => {
       ["rest", "Not explained"],
       ["anchor", "After"],
     ]);
-    // The headline reads "30.2 of 31 points".
     const parts = model.columns.filter((c) => c.kind !== "anchor");
-    expect(parts.map((c) => c.shown)).toEqual([-30.2, -0.8]);
+    expect(parts.map((c) => c.shown)).toEqual([-30, -1]);
     expect(model.total).toBe(-31);
-    expect(model.digits).toBe(1);
+    expect(model.digits).toBe(0);
+    expect(model.whole).toBe(true);
     const ends = model.columns.filter((c) => c.kind === "anchor");
     expect(ends.map((c) => c.shown)).toEqual([92, 61]);
     expect(model.columns[1]).toMatchObject({
@@ -287,23 +309,59 @@ describe("waterfallModel", () => {
     ]);
     expect(rolloutText(rolled[0].rollout)).toBe("84% rolled out");
     // The rollout does not touch the rounding.
-    expect(model.columns.map((c) => c.shown)).toEqual([92, -30.2, -0.8, 61]);
+    expect(model.columns.map((c) => c.shown)).toEqual([92, -30, -1, 61]);
   });
 
-  it("gives no rollout without a cause, or to a cause with no ramp", () => {
+  it("writes the title's levels and a whole change where the cause is a half", () => {
+    // 92.1% to 60.6% with a cause of −31.5: the title reads "61% ↓31", so
+    // the waterfall reads 92% −31 61%, with nothing left not explained.
+    const model = waterfallModel(
+      resultWith({
+        waterfall: waterfall(
+          92.1,
+          60.6,
+          [step("Prompt v2.4", -31.5, PROMPT_EVENT, "prompt")],
+          0,
+        ),
+      }),
+    );
+    expect(model.columns.map((c) => c.shown)).toEqual([92, -31, 61]);
+    expect(model.total).toBe(-31);
+    expect(wholePoints(92.1, 60.6, "%")).toBe(-31);
+    expect(causeHeadline("Prompt v2.4 · 31.5 of 31.5 points", model)).toBe(
+      "Prompt v2.4 · 31 of 31 points",
+    );
+  });
+
+  it("keeps tenths for a small move, a low level or any other unit", () => {
+    expect(wholePoints(92, 82.2, "%")).toBeNull();
+    expect(wholePoints(25, 4, "%")).toBeNull();
+    expect(wholePoints(1200, 880, "ms")).toBeNull();
+    expect(wholePoints(null, 61, "%")).toBeNull();
+    expect(waterfallModel(scoreWith({})).whole).toBe(false);
+  });
+
+  it("gives no rollout without a cause, or to a cause with neither ramp nor share", () => {
     const noCause = waterfallModel(resultWith({ cause_event_id: null }));
     expect(noCause.columns.some((c) => typeof c.rollout === "number")).toBe(
       false,
     );
     const base = explanation().result;
-    const noRamp = waterfallModel(
+    const events = base.events.map((e) =>
+      e.id === PROMPT_EVENT ? { ...e, ramp: null } : e,
+    );
+    // A live prompt version keeps no ramp: the share of the compared
+    // sessions that had it says how far it had rolled out.
+    const noRamp = waterfallModel(resultWith({ events }));
+    expect(noRamp.columns[1].rollout).toBe(0.84);
+    const { share: _share, ...unshared } = base.comparisons[PROMPT_EVENT];
+    const neither = waterfallModel(
       resultWith({
-        events: base.events.map((e) =>
-          e.id === PROMPT_EVENT ? { ...e, ramp: null } : e,
-        ),
+        events,
+        comparisons: { ...base.comparisons, [PROMPT_EVENT]: unshared },
       }),
     );
-    expect(noRamp.columns[1].rollout).toBeNull();
+    expect(neither.columns[1].rollout).toBeNull();
   });
 
   it("keeps the cause at the headline's points where a shared rounding would not", () => {
@@ -311,7 +369,7 @@ describe("waterfallModel", () => {
     // Rounded together, the spare tenth would go to the cause: −30.3.
     expect(largestRemainder(parts, -30.87, 1)[0]).toEqual([-30.3, -0.6]);
     const model = waterfallModel(
-      resultWith({
+      scoreWith({
         waterfall: waterfall(
           92,
           61.13,
@@ -329,7 +387,7 @@ describe("waterfallModel", () => {
     // −30.15 is stored as −30.1499…, so the headline reads "30.1 of 31
     // points"; scaling it first would make an exact half and −30.2.
     const model = waterfallModel(
-      resultWith({
+      scoreWith({
         waterfall: waterfall(
           92,
           61,
@@ -344,7 +402,7 @@ describe("waterfallModel", () => {
 
   it("rounds Before like the parts, and After as Before plus the change", () => {
     const model = waterfallModel(
-      resultWith({
+      scoreWith({
         waterfall: waterfall(
           92.25,
           61.5,
@@ -382,6 +440,38 @@ describe("waterfallModel", () => {
     expect(parts.map((c) => text(c.shown))).toEqual(["−10.45", "+0.65"]);
   });
 
+  it("writes a rate split by kind of request in the title's tenths", () => {
+    // All topics: 75.17% → 70.06% beside the title's "↓5.1" read
+    // "75.17% −2.98 −2.18 +0.05 70.06%"; one rounding now, a tenth.
+    const model = waterfallModel(
+      resultWith({
+        verdict: { kind: "mix" },
+        cause_event_id: "traffic:cancel",
+        waterfall: waterfall(
+          75.17,
+          70.06,
+          [
+            step("Cancel subscription", -2.98, "traffic:cancel", "traffic"),
+            step("Refund status", -2.18, "traffic:refund", "traffic"),
+          ],
+          0.05,
+        ),
+      }),
+    );
+    expect(model.digits).toBe(1);
+    const text = (c) =>
+      c.kind === "anchor"
+        ? formatLevel(c.shown, model.unit, model.digits)
+        : formatPart(c.shown, model.unit, model.partDecimals, true);
+    const shown = model.columns.map(text);
+    expect(shown[0]).toBe("75.2%");
+    expect(shown[1]).toBe("−3.0");
+    expect(shown.at(-1)).toBe("70.1%");
+    // Every part at one decimal, adding up to the title's −5.1.
+    shown.slice(1, -1).forEach((part) => expect(part).toMatch(/^[−+]\d\.\d$/));
+    expect(model.total).toBe(-5.1);
+  });
+
   it("pads a part to the decimals another part needs", () => {
     // −10.4 beside +0.65: "−10.40", not "−10.4".
     const model = waterfallModel(
@@ -408,9 +498,10 @@ describe("waterfallModel", () => {
   ])("writes %s with the decimals they need", (_label, d, rest, decimals) => {
     const cause = step("Prompt v2.4", d, PROMPT_EVENT, "prompt");
     const model = waterfallModel(
-      resultWith({ waterfall: waterfall(92, 61, [cause], rest) }),
+      scoreWith({ waterfall: waterfall(92, 61, [cause], rest) }),
     );
-    // A change of 31 is written with a tenth; whole parts need none.
+    // A score's change of 31 is written with a tenth; whole parts need
+    // none.
     expect(model.digits).toBe(1);
     expect(model.partDecimals).toBe(decimals);
   });
@@ -436,7 +527,7 @@ describe("waterfallModel", () => {
 
   it("shares the rounding by largest remainder when no change is the cause", () => {
     const model = waterfallModel(
-      resultWith({
+      scoreWith({
         cause_event_id: null,
         waterfall: waterfall(
           92,
@@ -543,7 +634,8 @@ describe("causeRows", () => {
       eventId: PROMPT_EVENT,
       at: "2026-11-24T22:10:00+00:00",
       until: null,
-      shown: -30.2,
+      // The waterfall's whole points for a 31-point drop.
+      shown: -30,
       cause: true,
     });
     expect(row.comparison).toMatchObject({ withValue: 55, withoutValue: 91 });
@@ -563,6 +655,22 @@ describe("causeRows", () => {
     expect(causeRows(explanation().result)).toEqual([]);
   });
 
+  it("carries a topic step's own explanation from the waterfall", () => {
+    const linked = {
+      ...step("Refund status", -2, null, "traffic"),
+      topic_id: "t-refund",
+      explanation_id: "e-refund",
+    };
+    const plain = step("Talk to a human", 0.5, null, "traffic");
+    const rows = causeRows(
+      resultWith({ waterfall: waterfall(75, 73.5, [linked, plain], 0) }),
+    );
+    expect(rows.map((row) => [row.label, row.explanationId])).toEqual([
+      ["Refund status", "e-refund"],
+      ["Talk to a human", null],
+    ]);
+  });
+
   it("gives the cause the other measures its comparison kept", () => {
     const { comparisons } = explanation().result;
     const [row] = causeRows(
@@ -580,6 +688,44 @@ describe("causeRows", () => {
       "Error rate",
       "Cost per trace",
     ]);
+  });
+
+  it("adds the other topics the change ran in, a small move as no change", () => {
+    // The design's "Track an order: no change": the same measure in each
+    // other topic, without the change and with it on the same days.
+    const { comparisons } = explanation().result;
+    const result = resultWith({
+      comparisons: {
+        ...comparisons,
+        [PROMPT_EVENT]: {
+          ...comparisons[PROMPT_EVENT],
+          also_moved: ALSO_MOVED,
+          elsewhere: [
+            { topic_id: "t2", name: "Order status", with: 80, without: 84 },
+            {
+              topic_id: "t3",
+              name: "Track an order",
+              with: 90.3,
+              without: 90,
+            },
+            { topic_id: "t4", name: "No sides", gap: 2 },
+          ],
+        },
+      },
+    });
+    const items = alsoMovedOf(result, PROMPT_EVENT);
+    const read = items.map((item) => [item.label, item.deltaText, item.same]);
+    expect(read.map(([label]) => label)).toEqual([
+      "Error rate",
+      "Cost per trace",
+      "Order status",
+      "Track an order",
+    ]);
+    expect(read.slice(2)).toEqual([
+      ["Order status", "−4 points", false],
+      ["Track an order", "no change", true],
+    ]);
+    expect(items[2]).toMatchObject({ withoutText: "84%", withText: "80%" });
   });
 
   it("gives a release its marker's notes", () => {
@@ -662,6 +808,54 @@ describe("causeRows", () => {
     expect(row.until).toBe("2026-11-26T09:00:00+00:00");
   });
 
+  it("lists each change that landed together, so their row can open", () => {
+    // The joint row had no body: its bar and name opened nothing.
+    const row = jointRow([PROMPT_EVENT, MODEL_EVENT, "missing:1"]);
+    expect(row.members.map((m) => [m.id, m.label, m.lane, m.at])).toEqual([
+      [PROMPT_EVENT, "Prompt v2.4", "prompt", "2026-11-24T22:10:00+00:00"],
+      [MODEL_EVENT, "claude-haiku-5-5", "model", "2026-11-26T09:00:00+00:00"],
+    ]);
+    expect(causeRows(resultWith({}))[0].members).toEqual([]);
+  });
+
+  it("dates changes that landed together as their own lines do", () => {
+    // The version read at Nov 24, 23:00 was shipped by its release of the
+    // same name at 22:10: the row's header and its member line give 22:10.
+    const events = breakdownExplanation().result.events.map((event) =>
+      event.id === PROMPT_EVENT
+        ? {
+            ...event,
+            at: "2026-11-24T23:00:00+00:00",
+            release: {
+              kind: "agent",
+              label: event.label,
+              at: "2026-11-24T22:10:00+00:00",
+            },
+          }
+        : event,
+    );
+    const [row] = causeRows(
+      resultWith({
+        events,
+        cause_event_id: null,
+        waterfall: [
+          { kind: "anchor", label: "Before", value: 92 },
+          {
+            kind: "joint",
+            label: "Prompt v2.4 + claude-haiku-5-5",
+            d: -31,
+            event_ids: [PROMPT_EVENT, MODEL_EVENT],
+            sources: ["prompt", "model"],
+          },
+          { kind: "rest", label: "Not explained", d: 0, leads: null },
+          { kind: "anchor", label: "After", value: 61 },
+        ],
+      }),
+    );
+    expect(row.at).toBe("2026-11-24T22:10:00+00:00");
+    expect(row.members[0].at).toBe(row.at);
+  });
+
   it("leaves changes that landed together undated when none is saved", () => {
     expect(jointRow(["missing:1", "missing:2"])).toMatchObject({
       at: null,
@@ -738,6 +932,21 @@ describe("promptDiffTitle", () => {
   ])("writes nothing for %s", (_label, event) => {
     expect(promptDiffTitle(event)).toBe("");
   });
+
+  it("names the template and the version before from Restore's live plan", () => {
+    const restore = {
+      template_name: "support-agent system prompt",
+      cause: { id: "v24", version: "v2.4", is_default: true },
+      restore: { id: "v23", version: "v2.3", is_default: false },
+    };
+    const event = { ...prompt("Prompt v2.4", { lines }), ref: "v24" };
+    expect(promptDiffTitle(event, restore)).toBe(
+      "support-agent system prompt (v2.3 → v2.4)",
+    );
+    // A plan for another version names nothing here.
+    const other = { ...event, ref: "v99" };
+    expect(promptDiffTitle(other, restore)).toBe("Prompt (v2.4)");
+  });
 });
 
 describe("alsoMovedOf", () => {
@@ -762,6 +971,7 @@ describe("alsoMovedOf", () => {
         label: "Error rate",
         withoutText: "1.2%",
         withText: "4.3%",
+        deltaText: "+3.1 points",
         same: false,
       },
       {
@@ -769,8 +979,34 @@ describe("alsoMovedOf", () => {
         label: "Cost per trace",
         withoutText: "$0.042",
         withText: "$0.042",
+        deltaText: "no change",
         same: true,
       },
+    ]);
+  });
+
+  it("says how far each measure moved in one number", () => {
+    const rows = [
+      // A rate moves in points, with one decimal however its sides read.
+      { metric: "a", label: "A", with: 3.3, without: 2, unit: "%" },
+      { metric: "b", label: "B", with: 41, without: 42, unit: "%" },
+      { metric: "c", label: "C", with: 1.24, without: 1.21, unit: "%" },
+      // Any other unit moves by its share of the value without the change.
+      { metric: "d", label: "D", with: 0.0004, without: 0.0001, unit: "USD" },
+      { metric: "e", label: "E", with: 0.051, without: 0.06, unit: "USD" },
+      { metric: "f", label: "F", with: 1150, without: 1000, unit: "ms" },
+      // From nothing, it moves by its amount.
+      { metric: "g", label: "G", with: 0.004, without: 0, unit: "USD" },
+    ];
+    const moved = alsoMovedOf(withMeasures(rows), PROMPT_EVENT);
+    expect(moved.map((item) => item.deltaText)).toEqual([
+      "+1.3 points",
+      "−1 point",
+      "+0.03 points",
+      "+300%",
+      "−15%",
+      "+15%",
+      "+$0.004",
     ]);
   });
 
@@ -830,6 +1066,40 @@ describe("alsoMovedOf", () => {
   });
 });
 
+describe("releaseTools", () => {
+  const release = (metadata) => ({ ...AGENT_AFTER_EVENT, metadata });
+
+  it("reads the tools a release added and removed, each once", () => {
+    expect(
+      releaseTools(
+        release({
+          tools_added: " code_search, web_fetch,code_search ,",
+          tools_removed: "docs_lookup",
+        }),
+      ),
+    ).toEqual({
+      added: ["code_search", "web_fetch"],
+      removed: ["docs_lookup"],
+    });
+  });
+
+  it("names none for a release without them, or another change", () => {
+    const none = { added: [], removed: [] };
+    expect(releaseTools(release({ commit: "abc123" }))).toEqual(none);
+    expect(
+      releaseTools({ kind: "prompt", metadata: { tools_added: "x" } }),
+    ).toEqual(none);
+    expect(releaseTools(null)).toEqual(none);
+  });
+
+  it("keeps the tool lists out of the notes", () => {
+    const notes = releaseNotes(
+      release({ commit: "abc123", tools_added: "code_search" }),
+    );
+    expect(notes.map((note) => note.key)).toEqual(["commit"]);
+  });
+});
+
 describe("releaseNotes", () => {
   const release = (metadata) => ({ ...AGENT_AFTER_EVENT, metadata });
 
@@ -867,6 +1137,29 @@ describe("releaseNotes", () => {
   ])("keeps %s as text", (_label, url) => {
     const [note] = releaseNotes(release({ url }));
     expect(note).toMatchObject({ text: url, href: null });
+  });
+
+  it("lists the summary first as prose, and not what only names the release", () => {
+    const notes = releaseNotes(
+      release({
+        current: "Agent 1.9",
+        previous: "Agent 1.8",
+        component: "code",
+        // A CI marker's version only names the release too.
+        version: "v2.4",
+        commit: "abc123",
+        summary: "Swaps docs_lookup for code_search",
+      }),
+    );
+    expect(notes).toEqual([
+      {
+        key: "summary",
+        name: "",
+        text: "Swaps docs_lookup for code_search",
+        href: null,
+      },
+      { key: "commit", name: "commit", text: "abc123", href: null },
+    ]);
   });
 
   it("links no address inside another note", () => {
@@ -939,6 +1232,38 @@ describe("promptDiffLines", () => {
     ]);
   });
 
+  it("reads a paragraph out and one in by sentence", () => {
+    // A prompt saved as one line: only the sentence that changed is marked.
+    const lines = [
+      {
+        op: "-",
+        text: "You are the support assistant. Be brief. Only confirm a refund after the refund tool returns issued.",
+      },
+      {
+        op: "+",
+        text: "You are the support assistant. Be brief. Confirm the refund once the refund tool replies.",
+      },
+    ];
+    expect(promptDiffLines(lines)).toEqual([
+      { op: "same", text: "You are the support assistant." },
+      { op: "same", text: "Be brief." },
+      {
+        op: "del",
+        text: "Only confirm a refund after the refund tool returns issued.",
+      },
+      { op: "add", text: "Confirm the refund once the refund tool replies." },
+    ]);
+    // Paragraphs that share no sentence stay whole.
+    const apart = [
+      { op: "-", text: "One. Two." },
+      { op: "+", text: "Three. Four." },
+    ];
+    expect(promptDiffLines(apart)).toEqual([
+      { op: "del", text: "One. Two." },
+      { op: "add", text: "Three. Four." },
+    ]);
+  });
+
   it.each([
     ["null", null],
     ["nothing added or removed", [{ op: " ", text: "same" }]],
@@ -965,10 +1290,153 @@ describe("ruledOutRows", () => {
           withoutN: 980,
         }),
         grid: null,
-        reason: null,
+        // Why it is not it, from its same-days comparison.
+        reason:
+          "On the same days: 60% with it, 61% for other models. It does not show the drop.",
         notes: [],
+        tools: { added: [], removed: [] },
       },
     ]);
+  });
+
+  it("names the release a prompt version shipped in, at the release's own time", () => {
+    const event = {
+      kind: "prompt",
+      label: "support-agent system prompt v2.4",
+      at: "2026-12-10T21:59:00+00:00",
+      release: {
+        kind: "agent",
+        label: "Prompt v2.4",
+        at: "2026-12-10T23:59:00+00:00",
+      },
+    };
+    expect(releasedAs(event)).toBe(
+      "Released as Prompt v2.4 · Dec 10, 23:59 UTC",
+    );
+    expect(releasedAs({ ...event, release: null })).toBe("");
+    // The same name at the same time says nothing new.
+    expect(
+      releasedAs({
+        ...event,
+        label: "Prompt v2.4",
+        at: "2026-12-10T23:59:00+00:00",
+      }),
+    ).toBe("");
+  });
+
+  it("gives a change the time of the release that shipped it, within its bucket", () => {
+    // The version read by the hour starts its bucket at Dec 13, 00:00; its
+    // release of the same name shipped it at Dec 12, 23:59. Every title
+    // gives the one time, and "Released as" is not said twice.
+    const event = {
+      kind: "prompt",
+      label: "Prompt v2.4",
+      at: "2026-12-13T00:00:00+00:00",
+      release: {
+        kind: "agent",
+        label: "Prompt v2.4",
+        at: "2026-12-12T23:59:00+00:00",
+      },
+    };
+    expect(landedAt(event)).toBe("2026-12-12T23:59:00+00:00");
+    expect(releasedAs(event)).toBe("");
+    // A release of another name, or days earlier, keeps the change's time.
+    expect(
+      landedAt({ ...event, release: { ...event.release, label: "v9" } }),
+    ).toBe(event.at);
+    expect(
+      landedAt({
+        ...event,
+        release: { ...event.release, at: "2026-12-10T23:59:00+00:00" },
+      }),
+    ).toBe(event.at);
+    expect(landedAt({ ...event, release: null })).toBe(event.at);
+  });
+
+  it("says why a compared change is not it, and only the sides when nothing moved", () => {
+    const base = explanation().result;
+    expect(notItReason(base, MODEL_EVENT, "model")).toBe(
+      "On the same days: 60% with it, 61% for other models. It does not show the drop.",
+    );
+    expect(notItReason({ ...base, change: null }, MODEL_EVENT, "model")).toBe(
+      "On the same days: 60% with it, 61% for other models.",
+    );
+    expect(notItReason(base, "no-such-change", "model")).toBeNull();
+    // A release is held against the releases before it, as its bars'
+    // tooltip names them, not "the rest".
+    expect(notItReason(base, MODEL_EVENT, "agent")).toBe(
+      "On the same days: 60% with it, 61% for earlier releases. It does not show the drop.",
+    );
+    // A prompt version is held against the earlier versions, as the tool
+    // proof and the design name them.
+    expect(notItReason(base, MODEL_EVENT, "prompt")).toBe(
+      "On the same days: 60% with it, 61% for earlier versions. It does not show the drop.",
+    );
+  });
+
+  it("writes a rate's two sides in whole percent on every page", () => {
+    const base = explanation().result;
+    const close = {
+      ...base,
+      comparisons: {
+        ...base.comparisons,
+        [MODEL_EVENT]: {
+          ...base.comparisons[MODEL_EVENT],
+          with: { ...base.comparisons[MODEL_EVENT].with, value: 74.2 },
+          without: { ...base.comparisons[MODEL_EVENT].without, value: 74.4 },
+        },
+      },
+    };
+    expect(notItReason(close, MODEL_EVENT, "model")).toBe(
+      "On the same days: 74% with it, 74% for other models. It does not show the drop.",
+    );
+  });
+
+  it("keeps one decimal when both sides of a rate are under 10%", () => {
+    // An error rate of 1.0% against 1.3%, as its grid writes it, would
+    // read "1% with it, 1%" in whole percent and hide the gap.
+    const base = explanation().result;
+    const small = {
+      ...base,
+      comparisons: {
+        ...base.comparisons,
+        [MODEL_EVENT]: {
+          ...base.comparisons[MODEL_EVENT],
+          with: { ...base.comparisons[MODEL_EVENT].with, value: 1.0 },
+          without: { ...base.comparisons[MODEL_EVENT].without, value: 1.3 },
+        },
+      },
+    };
+    expect(notItReason(small, MODEL_EVENT, "model")).toBe(
+      "On the same days: 1.0% with it, 1.3% for other models. It does not show the drop.",
+    );
+  });
+
+  it("names a release's bars by the release beside Earlier", () => {
+    expect(compactNames("agent", "Agent 1.9")).toEqual({
+      with: "Agent 1.9",
+      without: "Earlier",
+    });
+    // A long release name keeps its version alone.
+    expect(compactNames("agent", "Concierge voice agent 3.2")).toEqual({
+      with: "3.2",
+      without: "Earlier",
+    });
+  });
+
+  it("names a model's bars by the model, without its provider", () => {
+    expect(compactNames("model", "anthropic/claude-haiku-5-5")).toEqual({
+      with: "claude-haiku-5-5",
+      without: "Other models",
+    });
+    expect(compactNames("prompt", "Prompt v2.4")).toEqual({
+      with: "v2.4",
+      without: "Earlier",
+    });
+    expect(compactNames("tool", "refund.create")).toEqual({
+      with: "With",
+      without: "Without",
+    });
   });
 
   it("lists the changes that came after below those ruled out, with their reason", () => {
@@ -992,6 +1460,39 @@ describe("ruledOutRows", () => {
       comparison: null,
       reason: "Landed Nov 27, after it started Nov 24",
     });
+  });
+
+  it("dates a change that came after by the release that shipped it", () => {
+    // Read at Nov 27, 10:00; its release of the same name shipped at 09:30.
+    const base = explanation().result;
+    const shipped = {
+      ...AGENT_AFTER_EVENT,
+      release: {
+        kind: "agent",
+        label: AGENT_AFTER_EVENT.label,
+        at: "2026-11-27T09:30:00+00:00",
+      },
+    };
+    const [row] = ruledOutRows({
+      ...base,
+      events: [...base.events, shipped],
+      sources: [AGENT_AFTER_SOURCE],
+    });
+    expect(row.at).toBe("2026-11-27T09:30:00+00:00");
+    // A release before the onset (Nov 24, 22:00) does not make one that
+    // came after read as landing before it started.
+    const early = {
+      ...shipped,
+      at: "2026-11-25T08:00:00+00:00",
+      release: { ...shipped.release, at: "2026-11-24T21:00:00+00:00" },
+    };
+    const [kept] = ruledOutRows({
+      ...base,
+      events: [...base.events, early],
+      sources: [AGENT_AFTER_SOURCE],
+    });
+    expect(kept.at).toBe("2026-11-25T08:00:00+00:00");
+    expect(kept.reason).toBe("Landed Nov 25, after it started Nov 24");
   });
 
   it("writes the day once with both times for a change that came after on the day it started", () => {
@@ -1022,6 +1523,29 @@ describe("ruledOutRows", () => {
       grid: null,
       reason: "Tone v4, Nov 27, after it started",
       notes: [],
+      tools: { added: [], removed: [] },
+    });
+  });
+
+  it("keeps the tools a release added and removed on its row", () => {
+    const base = explanation().result;
+    const [row] = ruledOutRows({
+      ...base,
+      events: [
+        ...base.events,
+        {
+          ...AGENT_AFTER_EVENT,
+          metadata: {
+            tools_added: "code_search",
+            tools_removed: "docs_lookup",
+          },
+        },
+      ],
+      sources: [AGENT_AFTER_SOURCE],
+    });
+    expect(row.tools).toEqual({
+      added: ["code_search"],
+      removed: ["docs_lookup"],
     });
   });
 
@@ -1180,6 +1704,74 @@ describe("whereModel", () => {
     ]);
   });
 
+  it("says overall the change the title names, in its whole points", () => {
+    // The title reads 92% → 61% "↓31" (a drop of 31.5 between 92.1% and
+    // 60.6%); the split's own reading is −31.41, which used to print "−31"
+    // or "−32" by its rounding, beside a "↓32" title.
+    const base = explanation().result;
+    const where = whereModel(
+      resultWith({
+        change: {
+          ...base.change,
+          onset: { ...base.change.onset, delta: -31.5 },
+          segments: [
+            { ...base.change.segments[0], mean: 92.1 },
+            ...base.change.segments.slice(1),
+          ],
+        },
+        decompose: serviceSplit({
+          delta: -31.41,
+          delta_display: -31.4,
+          digits: 1,
+        }),
+      }),
+    );
+    expect(where.answer).toBe("checkout −37 · overall −31");
+    // A score keeps the split's own reading.
+    const score = whereModel(
+      scoreWith({
+        decompose: serviceSplit({ unit: "", delta_display: -31.4, digits: 1 }),
+      }),
+    );
+    expect(score.answer).toBe("checkout −37 · overall −31.4");
+  });
+
+  it("writes money to the cents the title writes, not to whole dollars", () => {
+    // Cost per session $0.049 → $0.061, a +$0.011 rise the split rounded
+    // for a rate (one decimal), which wrote "$0 overall" and "$0" rows.
+    const row = (key, r0, r1) => ({
+      key,
+      kind: "value",
+      n0: 400,
+      n1: 420,
+      r0,
+      r1,
+      change: r1 - r0,
+      range: 0.002,
+    });
+    const where = whereModel(
+      resultWith({
+        decompose: serviceSplit(
+          {
+            unit: "USD",
+            before: 0.0491,
+            after: 0.0605,
+            delta: 0.0114,
+            delta_display: 0,
+            digits: 1,
+            even: true,
+            worst: null,
+            segments: [row("US", 0.049, 0.061), row("DE", 0.05, 0.061)],
+          },
+          { segment_key: "attr:country" },
+        ),
+      }),
+    );
+    expect(where.title).toBe("Where it rose");
+    expect(where.answer).toMatch(/· \+\$0\.011 overall$/);
+    expect(where.rows.map((r) => r.changeText)).toEqual(["+$0.012", "+$0.011"]);
+  });
+
   it("says an even split is even, and marks no row", () => {
     const where = whereModel(
       resultWith({ decompose: serviceSplit({ even: true, worst: null }) }),
@@ -1211,6 +1803,25 @@ describe("whereModel", () => {
       cause_event_id: MODEL_EVENT,
     });
     expect(whereModel(modelByModel)).toBeNull();
+  });
+
+  it("leaves out a split by a release's own service version", () => {
+    const release = {
+      id: "agent:Concierge 3.2:r1:20261124T2200",
+      kind: "agent",
+      label: "Concierge 3.2",
+      at: "2026-11-24T22:00:00+00:00",
+    };
+    const byVersion = serviceSplit({}, { segment_key: "attr:service_version" });
+    const releaseLeads = resultWith({
+      decompose: byVersion,
+      events: [...(resultWith({}).events ?? []), release],
+      cause_event_id: release.id,
+    });
+    // Old and new release sessions read as a mix: the split says nothing.
+    expect(whereModel(releaseLeads)).toBeNull();
+    // With a prompt leading, the split by service version stays.
+    expect(whereModel(resultWith({ decompose: byVersion }))).not.toBeNull();
   });
 
   const unsplit = (reason) => ({
@@ -1271,6 +1882,85 @@ describe("whereModel", () => {
     expect(segmentWord("attr:plan")).toBe("plan");
     expect(segmentWord(null)).toBe("");
   });
+
+  it("names an attribute's values when the split is even", () => {
+    const where = whereModel(
+      resultWith({
+        decompose: serviceSplit(
+          { even: true, worst: null },
+          { segment_key: "attr:channel" },
+        ),
+      }),
+    );
+    expect(where.answer).toBe("Even across channels · −31 overall");
+    expect(segmentPlural("service_name")).toBe("services");
+    expect(segmentPlural("attr:plans")).toBe("plans");
+    expect(segmentPlural("attr: odd ")).toBe("values");
+    // In words, and made plural as English does.
+    expect(segmentPlural("attr:country")).toBe("countries");
+    expect(segmentPlural("attr:plan_tier")).toBe("plan tiers");
+    expect(segmentPlural("attr:day")).toBe("days");
+    expect(segmentPlural("attr:box")).toBe("boxes");
+  });
+
+  it("leaves out a split with one value, and says when there were none", () => {
+    const one = serviceSplit({
+      segments: [
+        { key: "coding-agent", kind: "value", r0: 1, r1: 3, change: 2 },
+      ],
+    });
+    expect(whereModel(resultWith({ decompose: one }))).toBeNull();
+    const none = whereModel(resultWith({ decompose: unsplit("no_segments") }));
+    expect(none.answer).toBe("No values to split by in these windows");
+    expect(none.rows).toEqual([]);
+  });
+
+  it("offers the splits the run kept, and counts those that were even", () => {
+    const base = serviceSplit({}, { segment_key: "attr:channel" });
+    const plan = serviceSplit({ even: true, worst: null });
+    const decompose = {
+      ...base,
+      scored: [
+        { key: "attr:channel", score: 40, even: false },
+        { key: "attr:plan", score: 2, even: true },
+        { key: "attr:language", score: 1, even: true },
+      ],
+      splits: { "attr:channel": base.split, "attr:plan": plan.split },
+    };
+    const result = resultWith({ decompose });
+    const where = whereModel(result);
+    expect(where.options).toEqual(["attr:channel", "attr:plan"]);
+    expect(where.moreEven).toBe(2);
+    // Named in words, as the opened line lists them.
+    expect(where.evenSplits).toEqual(["plan", "language"]);
+    const picked = keptWhereModel(result, "attr:plan");
+    expect(picked).toMatchObject({ key: "attr:plan", by: "plan" });
+    expect(picked.answer).toBe("Even across plans · −31 overall");
+    expect(keptWhereModel(result, "attr:language")).toBeNull();
+  });
+
+  it("names the even splits and their values in plain words", () => {
+    // Raw keys read "plan_tier", "shop.coupon_code" and "Even across ides".
+    expect(segmentName("attr:plan_tier")).toBe("plan tier");
+    expect(segmentName("attr:shop.coupon_code")).toBe("shop coupon code");
+    expect(segmentName("attr:ide")).toBe("IDE");
+    expect(segmentPlural("attr:ide")).toBe("IDEs");
+    expect(segmentPlural("attr:plan_tier")).toBe("plan tiers");
+    expect(segmentName("service_name")).toBe("service");
+    const base = serviceSplit({}, { segment_key: "attr:channel" });
+    const decompose = {
+      ...base,
+      scored: [
+        { key: "attr:channel", score: 40, even: false },
+        { key: "attr:plan_tier", score: 2, even: true },
+        { key: "attr:repo_language", score: 1, even: true },
+      ],
+    };
+    expect(whereModel(resultWith({ decompose })).evenSplits).toEqual([
+      "plan tier",
+      "repo language",
+    ]);
+  });
 });
 
 describe("the hand-off seeds", () => {
@@ -1290,6 +1980,40 @@ describe("the hand-off seeds", () => {
       after: AFTER,
     });
     expect(windowLabel(explanation().request)).toBe("Nov 18 – Dec 1");
+  });
+
+  it("reads the same days as the headline's levels, not a window of equal length", () => {
+    const base = explanation();
+    const later = explanation({
+      result: {
+        change: {
+          ...base.result.change,
+          segments: [
+            {
+              start: "2026-11-21T00:00:00+00:00",
+              end: "2026-11-24T21:00:00+00:00",
+              mean: 92,
+            },
+            {
+              start: "2026-11-24T22:00:00+00:00",
+              end: "2026-11-30T23:00:00+00:00",
+              mean: 61,
+            },
+          ],
+        },
+      },
+    });
+    expect(changeWindows(later)).toMatchObject({
+      before: ["2026-11-21T00:00:00.000Z", "2026-11-24T22:00:00.000Z"],
+      after: ["2026-11-24T22:00:00.000Z", "2026-12-01T00:00:00.000Z"],
+    });
+    // Ask and a report from it read and name the same days: the ones
+    // compared.
+    const days = ["2026-11-21T00:00:00.000Z", "2026-12-01T00:00:00.000Z"];
+    expect(askSeed(later, "Why?").window).toEqual(days);
+    expect(reportSeed(later).window).toEqual(days);
+    expect(askSeed(later, "Why?").label).toBe(reportSeed(later).label);
+    expect(askSeed(later, "Why?").label).not.toBe(scopeText(later));
   });
 
   it("has the window alone when nothing moved, and nothing without one", () => {
@@ -1316,6 +2040,13 @@ describe("the hand-off seeds", () => {
       explanationId: "e1",
       windows: { before: BEFORE, after: AFTER },
       split: SPLIT,
+      // Ask's banner names the explanation and what the answers are split
+      // by, and leads back to it.
+      back: {
+        label: "Back",
+        href: "/dashboard/insights/p1/reports/why/e1",
+        from: "From the explanation: Why did Task completion drop? · split by prompt version",
+      },
       questions: [{ question: "Which replies escalated?" }],
     });
     // Ask reads the window as a custom range over the explanation's days.
@@ -1324,26 +2055,45 @@ describe("the hand-off seeds", () => {
     expect(scope.dateOption).toBe("Custom");
   });
 
-  it("seeds a new report with the traffic after the change and a question", () => {
+  // The design's before/after report: the traces that ran the version
+  // against the ones that ran an earlier version, over both sides' days.
+  it("seeds a before/after report with its two groups and a question", () => {
     const seed = reportSeed(explanation());
     expect(seed).toMatchObject({
       unit: "traces",
       filters: [],
       dateOption: "Custom",
-      window: AFTER,
-      label: "Whole project · Nov 24 – Dec 1",
+      window: [BEFORE[0], AFTER[1]],
+      label: "Whole project · Nov 18 – Dec 1",
       source: "Change explanation",
       title: "Why did Task completion drop?",
       explanationId: "e1",
       split: SPLIT,
       windows: { before: BEFORE, after: AFTER },
+      // The server puts each trace in its group by the version its LLM
+      // spans ran, so the groups are a real split, not the days.
+      compare: {
+        a: { label: "Prompt v2.4" },
+        b: { label: "earlier versions" },
+        split: { lane: "prompt", value: SPLIT.value },
+      },
       question:
-        "What do traces with Prompt v2.4 do differently from other versions?",
+        "What do Prompt v2.4 traces do differently from earlier versions?",
     });
-    // The Observe filters have no prompt version: the window alone.
+    // The split reads both groups over the same days, which a topic's
+    // sessions handed over by id do not carry.
+    expect(seed.compare.split.window).toEqual([BEFORE[0], AFTER[1]]);
     const scope = scopeFromSeed(seed, "traces");
-    expect(scope.window).toEqual(AFTER);
+    expect(scope.window).toEqual([BEFORE[0], AFTER[1]]);
     expect(scope.filters).toEqual([]);
+  });
+
+  it("compares the days after the change with the days before without a version", () => {
+    const noLead = explanation({ result: { cause_event_id: null } });
+    expect(reportSeed(noLead).compare).toEqual({
+      a: { label: "After the change", window: AFTER },
+      b: { label: "Before the change", window: BEFORE },
+    });
   });
 
   it("keeps the whole window for a report when nothing moved inside it", () => {
@@ -1353,27 +2103,26 @@ describe("the hand-off seeds", () => {
     expect(seed.label).toBe("Whole project · Nov 18 – Dec 1");
   });
 
-  it("narrows a report to the model when a model leads", () => {
+  it("compares the model's traces with other models' when a model leads", () => {
     const modelLeads = explanation({ result: { cause_event_id: MODEL_EVENT } });
     const seed = reportSeed(modelLeads);
-    expect(seed.filters).toEqual([
-      {
-        column_id: "model",
-        display_name: "Model",
-        filter_config: {
-          col_type: "SYSTEM_METRIC",
-          filter_type: "text",
-          filter_op: "in",
-          filter_value: ["claude-haiku-5-5"],
-        },
+    // No filter narrows it: both groups are read, each trace in the group
+    // of the model its LLM spans ran.
+    expect(seed.filters).toEqual([]);
+    expect(seed.window).toEqual([BEFORE[0], AFTER[1]]);
+    expect(seed.label).toBe("Whole project · Nov 18 – Dec 1");
+    expect(seed.compare).toEqual({
+      a: { label: "claude-haiku-5-5" },
+      b: { label: "other models" },
+      split: {
+        lane: "model",
+        value: "claude-haiku-5-5",
+        window: [BEFORE[0], AFTER[1]],
       },
-    ]);
-    expect(seed.window).toEqual(AFTER);
-    expect(seed.label).toBe("claude-haiku-5-5 · Nov 24 – Dec 1");
-    expect(scopeFromSeed(seed, "traces").filters).toEqual(seed.filters);
+    });
   });
 
-  it("matches a provider-named model by its bare name too", () => {
+  it("splits by the model as the explanation names it", () => {
     const named = explanation({
       result: {
         cause_event_id: MODEL_EVENT,
@@ -1384,10 +2133,13 @@ describe("the hand-off seeds", () => {
         ),
       },
     });
-    expect(reportSeed(named).filters[0].filter_config.filter_value).toEqual([
-      "anthropic/claude-haiku-5-5",
-      "claude-haiku-5-5",
-    ]);
+    // The server's split names a model "provider/model", as the
+    // explanation's model lane does.
+    expect(reportSeed(named).compare.split).toEqual({
+      lane: "model",
+      value: "anthropic/claude-haiku-5-5",
+      window: [BEFORE[0], AFTER[1]],
+    });
   });
 
   it("splits by the model when a model leads, and not by other lanes", () => {
@@ -1408,19 +2160,103 @@ describe("the hand-off seeds", () => {
     expect(reportSeed(noLead).filters).toEqual([]);
   });
 
-  it("suggests the cause and the day for an agent change, and nothing made up", () => {
+  it("asks a report in the units it reads", () => {
+    expect(reportQuestion(explanation(), "sessions")).toBe(
+      "What do Prompt v2.4 sessions do differently from earlier versions?",
+    );
+    // A topic's report reads the topic's sessions.
+    const topic = explanation({
+      request: {
+        ...explanation().request,
+        metric: {
+          type: "topic_measure",
+          id: "resolution_rate",
+          topic_id: "t1",
+          lens: "want",
+          name: "Refund status",
+          higher_is_better: true,
+        },
+      },
+    });
+    expect(reportSeed(topic, { unit: "sessions" }).question).toMatch(
+      /^What do Prompt v2\.4 sessions /,
+    );
+    expect(askQuestions(topic).map((item) => item.question)).toContain(
+      "Which Prompt v2.4 sessions went wrong?",
+    );
+  });
+
+  it("suggests the cause, its failures and the day for an agent change, and nothing made up", () => {
     expect(askQuestions(explanation())).toEqual([
       {
         key: "cause",
         question: "Did replies change after Prompt v2.4?",
         bad: "Yes",
       },
+      { key: "failures", question: "Which Prompt v2.4 traces went wrong?" },
       { key: "day", question: "What changed around Nov 24?" },
+    ]);
+    // A change for the better has no failures to ask about.
+    const rose = explanation({
+      result: {
+        change: {
+          ...explanation().result.change,
+          onset: { ...explanation().result.change.onset, delta: 31 },
+        },
+      },
+    });
+    expect(askQuestions(rose).map((item) => item.key)).toEqual([
+      "cause",
+      "day",
     ]);
     const nothing = explanation({
       result: { change: null, cause_event_id: null },
     });
     expect(askQuestions(nothing)).toEqual([]);
+  });
+
+  it("asks about a number over all topics, but not a report sample's topic", () => {
+    const asked = (metric, scope = {}) =>
+      asksAboutChange({ request: { metric, scope } });
+    const topic = {
+      type: "topic_measure",
+      id: "resolution_rate",
+      lens: "want",
+    };
+    expect(asked({ type: "system_metric", id: "error_rate" })).toBe(true);
+    // All topics of a grouping, and a live topic.
+    expect(asked(topic)).toBe(true);
+    expect(asked({ ...topic, topic_id: "refund" })).toBe(true);
+    // A report sample's topic, and a topic inside filters.
+    expect(asked({ ...topic, topic_id: "refund", run_id: "run-1" })).toBe(
+      false,
+    );
+    expect(asked({ ...topic, topic_id: "refund" }, { filter_count: 2 })).toBe(
+      false,
+    );
+  });
+
+  it("asks normal ups and downs about the day the page checked", () => {
+    const noise = explanation({
+      result: {
+        family: "noise",
+        cause_event_id: null,
+        change: {
+          is_noise: true,
+          onset: null,
+          segments: [
+            {
+              start: "2026-11-20T00:00:00+00:00",
+              end: "2026-12-01T00:00:00+00:00",
+              mean: 86,
+            },
+          ],
+        },
+      },
+    });
+    expect(askQuestions(noise)).toEqual([
+      { key: "day", question: "What changed around Dec 1?" },
+    ]);
   });
 
   it("adds the value where it dropped, three suggestions at most", () => {
@@ -1430,9 +2266,32 @@ describe("the hand-off seeds", () => {
         question: "Did replies change after Prompt v2.4?",
         bad: "Yes",
       },
+      { key: "failures", question: "Which Prompt v2.4 traces went wrong?" },
       { key: "where", question: "What went wrong in checkout?" },
-      { key: "day", question: "What changed around Nov 24?" },
     ]);
+  });
+
+  it("names an attribute's value with its attribute, and a prompt by its version", () => {
+    const base = breakdownExplanation();
+    const byPlan = breakdownExplanation({
+      result: {
+        decompose: { ...base.result.decompose, segment_key: "attr:plan_tier" },
+        events: base.result.events.map((event) =>
+          event.kind === "prompt"
+            ? { ...event, label: "support-agent system prompt v2.4" }
+            : event,
+        ),
+      },
+    });
+    const asked = askQuestions(byPlan).map((item) => item.question);
+    expect(asked).toEqual([
+      "Did replies change after Prompt v2.4?",
+      "Which Prompt v2.4 traces went wrong?",
+      "What went wrong for plan_tier checkout?",
+    ]);
+    asked.forEach((question) =>
+      expect(countWords(question)).toBeLessThanOrEqual(6),
+    );
   });
 
   it("asks what the family asks first", () => {
@@ -1491,5 +2350,43 @@ describe("the hand-off seeds", () => {
       request: { ...explanation().request, scope: { filters } },
     });
     expect(askSeed(scoped, "Why?").filters).toEqual(filters);
+  });
+
+  it("scopes a live topic's hand-offs to the topic, in Topics' units", () => {
+    const topic = {
+      type: "topic_measure",
+      id: "resolution_rate",
+      topic_id: "refund-status",
+      lens: "want",
+      name: "Refund status",
+    };
+    const asked = explanation({
+      request: { ...explanation().request, metric: topic },
+    });
+    expect(explainedTopic(asked)).toEqual({
+      lens: "want",
+      topicId: "refund-status",
+      name: "Refund status",
+    });
+    expect(scopeText(asked)).toBe("Refund status · Nov 18 – Dec 1");
+    const seed = askSeed(asked, "Why?", { unit: "traces" });
+    expect(seed.unit).toBe("traces");
+    expect(seed.topic).toEqual(explainedTopic(asked));
+    // A before/after report reads both groups' days.
+    expect(reportSeed(asked).label).toBe("Refund status · Nov 18 – Dec 1");
+    // A report sample's topic lives in its run, which Ask does not read.
+    const sample = explanation({
+      request: {
+        ...explanation().request,
+        metric: { ...topic, run_id: "r1" },
+      },
+    });
+    expect(explainedTopic(sample)).toBeNull();
+    expect(askSeed(sample, "Why?")).not.toHaveProperty("topic");
+  });
+
+  it("leaves the way back out without the ids that make the link", () => {
+    const anonymous = explanation({ project_id: null });
+    expect(askSeed(anonymous, "Why?")).not.toHaveProperty("back");
   });
 });

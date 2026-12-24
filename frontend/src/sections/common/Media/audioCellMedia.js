@@ -146,3 +146,18 @@ export function probeAudioMetadata({
     cancelQueued();
   };
 }
+
+// Stand-in peaks for audio the backend sent no peaks for: seeded from the
+// URL so a recording always gets the same shape. Exported for tests.
+export function placeholderPeaks(seed, n = 27) {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i += 1) {
+    h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
+  }
+  const out = [];
+  for (let i = 0; i < n; i += 1) {
+    h = Math.imul(h ^ (h >>> 15), 2246822507) >>> 0;
+    out.push(0.25 + ((h % 1000) / 1000) * 0.6);
+  }
+  return out;
+}

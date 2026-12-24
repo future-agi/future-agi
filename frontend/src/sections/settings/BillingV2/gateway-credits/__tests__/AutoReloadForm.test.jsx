@@ -48,7 +48,11 @@ describe("AutoReloadForm heading", () => {
           enabled: false,
           wallet_enabled: true,
           billing_available: true,
-          auto_reload: { enabled: false, threshold_usd: null, amount_usd: null },
+          auto_reload: {
+            enabled: false,
+            threshold_usd: null,
+            amount_usd: null,
+          },
         }}
         canBuy
       />,
@@ -419,5 +423,101 @@ describe("AutoReloadForm when automatic reloads are not available", () => {
     await user.click(saveButton());
     expect(screen.getByRole("alert").textContent).toBe(TURN_OFF_TO_SAVE);
     expect(save.mutate).not.toHaveBeenCalled();
+  });
+});
+
+describe("AutoReloadForm low-balance email", () => {
+  const OFF_RELOAD = {
+    enabled: false,
+    threshold_usd: null,
+    amount_usd: null,
+  };
+  const DEFAULT = {
+    ...SUMMARY,
+    low_balance_threshold_usd: null,
+    low_balance_alert_enabled: true,
+    low_balance_default_usd: "10.00",
+  };
+  const OFF = { ...DEFAULT, low_balance_alert_enabled: false };
+  const radio = (name) => screen.getByRole("radio", { name });
+  const LEVEL = "Alert when balance falls below (USD)";
+
+  it("shows the default level in dollars and saves it as the default", async () => {
+    const user = userEvent.setup();
+    render(<AutoReloadForm summary={DEFAULT} canBuy />);
+    expect(radio("Default: below $10.00")).toBeChecked();
+    expect(radio("Default: below $10.00")).toHaveAccessibleDescription(
+      /^20% of your last top-up/,
+    );
+    expect(screen.queryByLabelText(LEVEL)).toBeNull();
+    await user.click(saveButton());
+    expect(save.mutate.mock.calls[0][0]).toEqual({
+      low_balance_threshold_usd: null,
+      low_balance_alert_enabled: true,
+      auto_reload: OFF_RELOAD,
+    });
+  });
+
+  it("says when the default starts before the first credit", () => {
+    render(
+      <AutoReloadForm
+        summary={{ ...DEFAULT, low_balance_default_usd: null }}
+        canBuy
+      />,
+    );
+    expect(radio("Default: starts with your first credit")).toBeChecked();
+  });
+
+  it("shows an own level and changes it to off", async () => {
+    const user = userEvent.setup();
+    render(
+      <AutoReloadForm
+        summary={{ ...DEFAULT, low_balance_threshold_usd: "7.00" }}
+        canBuy
+      />,
+    );
+    expect(radio("Your own level")).toBeChecked();
+    expect(screen.getByLabelText(LEVEL)).toHaveValue(7);
+    await user.click(radio("Off"));
+    expect(screen.queryByLabelText(LEVEL)).toBeNull();
+    await user.click(saveButton());
+    expect(save.mutate.mock.calls[0][0]).toEqual({
+      low_balance_threshold_usd: null,
+      low_balance_alert_enabled: false,
+      auto_reload: OFF_RELOAD,
+    });
+  });
+
+  it("shows off, and refuses an own level that is empty", async () => {
+    const user = userEvent.setup();
+    render(<AutoReloadForm summary={OFF} canBuy />);
+    expect(radio("Off")).toBeChecked();
+    await user.click(radio("Your own level"));
+    await user.click(saveButton());
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Enter your own alert level, or choose another option.",
+    );
+    expect(save.mutate).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText(LEVEL), "12.5");
+    await user.click(saveButton());
+    expect(save.mutate.mock.calls[0][0]).toEqual({
+      low_balance_threshold_usd: 12.5,
+      auto_reload: OFF_RELOAD,
+    });
+  });
+
+  it("says when the default sends an email while auto-reload is on", async () => {
+    const user = userEvent.setup();
+    render(
+      <AutoReloadForm
+        summary={{ ...DEFAULT, auto_reload: ENABLED.auto_reload }}
+        canBuy
+      />,
+    );
+    const paused =
+      /With auto-reload on, this email is sent only if the reload doesn't come in time\./;
+    expect(screen.getByText(paused)).toBeInTheDocument();
+    await user.click(autoReload());
+    expect(screen.queryByText(paused)).toBeNull();
   });
 });

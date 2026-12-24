@@ -169,7 +169,7 @@ export default function AgentKeysForm({
       >
         <Iconify
           icon="solar:key-linear"
-          width={16}
+          width={14}
           sx={{ color: "status.danger.fg", flexShrink: 0, mt: 0.25 }}
         />
         <Box flex={1} minWidth={0}>

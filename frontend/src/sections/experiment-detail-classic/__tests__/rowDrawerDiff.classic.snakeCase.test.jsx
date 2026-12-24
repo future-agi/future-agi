@@ -2,7 +2,7 @@
 // Difference view. Uses the real DatapointCard / GenerateDiffText.
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   AGENT_NODE_ANSWER_COLUMN_ID,
@@ -52,6 +52,13 @@ const renderContent = (row, columnConfig) =>
     </QueryClientProvider>,
   );
 
+// The drawer shows a setup's full output, and so its word diff, once the
+// setup is expanded.
+const expandSetups = () =>
+  screen
+    .getAllByTestId("experiment-row-toggle")
+    .forEach((toggle) => fireEvent.click(toggle));
+
 describe("Row drawer Difference view reads the row-diff API's snake_case diff", () => {
   it("D13: renders the word diff from `cell_diff_value` once the drawer's Show Diff is on", async () => {
     // What ExperimentDetailDrawer holds after a successful row-diff call:
@@ -70,6 +77,7 @@ describe("Row drawer Difference view reads the row-diff API's snake_case diff", 
     expect(row[OUTPUT_A_COLUMN_ID].cell_diff_value).toBeDefined();
 
     renderContent(row, llmColumnConfig);
+    expandSetups();
 
     // The Difference tab of variant A shows the removed and the added word.
     await waitFor(() =>
@@ -109,6 +117,7 @@ describe("Row drawer Difference view reads the row-diff API's snake_case diff", 
     };
 
     renderContent(row, agentColumnConfig);
+    expandSetups();
 
     await waitFor(() =>
       expect(screen.getByText("October")).toBeInTheDocument(),

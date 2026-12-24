@@ -1,7 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
-import { fireEvent, render, screen, waitFor, within } from "src/utils/test-utils";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -53,6 +59,10 @@ vi.mock("src/sections/settings/Security/RecoveryCodesSection", () => ({
       recovery:{remaining};hasTotp:{String(hasTotp)}
     </div>
   ),
+}));
+
+vi.mock("src/sections/settings/Account/CredentialsSinceInviteSection", () => ({
+  default: () => null,
 }));
 
 vi.mock("src/utils/Mixpanel", () => ({

@@ -222,7 +222,7 @@ const SelectContent = ({
           <Button
             variant="outlined"
             size="small"
-            startIcon={<SvgColor width={16} src="/assets/icons/ic_add.svg" />}
+            startIcon={<SvgColor width={14} src="/assets/icons/ic_add.svg" />}
             onClick={() => window.open(zeroOptionsActionUrl, "_blank")}
           >
             {zeroOptionsActionLabel}
@@ -231,7 +231,7 @@ const SelectContent = ({
             variant="outlined"
             size="small"
             startIcon={
-              <SvgColor width={16} src="/assets/icons/ic_reload.svg" />
+              <SvgColor width={14} src="/assets/icons/ic_reload.svg" />
             }
             onClick={onRefresh}
           >
@@ -256,7 +256,7 @@ const SelectContent = ({
       >
         <Stack spacing={0.5} alignItems="center">
           <SvgColor
-            sx={{ width: 24, height: 24 }}
+            sx={{ width: 22, height: 22 }}
             src="/assets/icons/ic_not_found.svg"
           />
           <Typography typography={"s2"} fontWeight={"fontWeightRegular"}>
@@ -266,7 +266,7 @@ const SelectContent = ({
             variant="outlined"
             size="small"
             startIcon={
-              <SvgColor width={16} src="/assets/icons/ic_reload.svg" />
+              <SvgColor width={14} src="/assets/icons/ic_reload.svg" />
             }
             onClick={onRefresh}
           >
@@ -301,7 +301,7 @@ const SelectContent = ({
                 <InputAdornment position="start">
                   <Iconify
                     icon="solar:magnifier-linear"
-                    width={16}
+                    width={14}
                     color={"text.disabled"}
                   />
                 </InputAdornment>
@@ -347,8 +347,8 @@ const SelectContent = ({
             <SvgColor
               sx={{
                 color: "primary.main",
-                height: 20,
-                width: 20,
+                height: 18,
+                width: 18,
               }}
               src={"/assets/icons/ic_add.svg"}
             />
@@ -390,7 +390,7 @@ const SelectContent = ({
             <Button
               variant="outlined"
               size="small"
-              startIcon={<SvgColor width={16} src="/assets/icons/ic_add.svg" />}
+              startIcon={<SvgColor width={14} src="/assets/icons/ic_add.svg" />}
               onClick={() => window.open(zeroOptionsActionUrl, "_blank")}
             >
               {zeroOptionsActionLabel}
@@ -506,7 +506,7 @@ const SelectContent = ({
             <Button
               sx={{ color: "primary.main" }}
               startIcon={
-                <SvgColor width={16} src="/assets/icons/ic_reload.svg" />
+                <SvgColor width={14} src="/assets/icons/ic_reload.svg" />
               }
               onClick={onRefresh}
             >

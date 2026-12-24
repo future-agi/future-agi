@@ -197,8 +197,9 @@ def _retire_ch_only_dependents(
     ``EvalLogger.trace``, ``Score.trace`` and ``TraceAnnotation.trace`` carry
     no DB constraint, so eval tasks and annotations write rows for collector
     traces that have no Postgres ``Trace`` row. They follow the trace as in
-    the Postgres soft delete; analysis copies and the Observe comments on
-    the traces and their spans are retired too.
+    the Postgres soft delete; analysis copies, the Observe comments on the
+    traces and their spans, and the traces' ClickHouse ``traces`` rows are
+    retired too.
 
     A collector trace id is client-chosen and only proven live in this
     project, so every match is scoped to it: eval results by the project's
@@ -252,6 +253,9 @@ def _retire_ch_only_dependents(
         retire_analysis_sources(project_id=project.id, trace_ids=ch_ids)
         # In the cascade, so a failure here is retried with the rest.
         _retire_comments(project, ch_ids, span_ids=span_ids, cutoff=cutoff)
+    # Last, once the Postgres rows are committed: the traces' own rows in
+    # ClickHouse ``traces``, which the span tombstones do not touch.
+    collector_tombstones.tombstone_trace_rows(project.id, ch_ids, written_before=cutoff)
 
 
 def _retire_ch_only_dependents_logged(

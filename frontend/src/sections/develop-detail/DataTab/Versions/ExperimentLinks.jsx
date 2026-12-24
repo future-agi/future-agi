@@ -33,7 +33,7 @@ const ExperimentLinks = ({ experiments, label = "Used by" }) => {
               typography: "s3",
               fontWeight: 500,
               px: 0.75,
-              lineHeight: "20px",
+              lineHeight: "18px",
               borderRadius: 0.5,
               border: "1px solid",
               borderColor: "divider",

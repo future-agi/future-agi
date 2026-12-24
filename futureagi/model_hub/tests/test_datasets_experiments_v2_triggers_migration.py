@@ -7,8 +7,8 @@ accounts_audit_log retention, and migration reverse/re-apply idempotency.
 
 from __future__ import annotations
 
-import json
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from django.db import connection
@@ -20,6 +20,7 @@ from model_hub.models.dataset_versions import DatasetVersion
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.experiments import ExperimentRun, ExperimentsTable
 from model_hub.models.row_activity import RowActivity
+from model_hub.services.row_activity_writes import row_activity_actor
 
 EXPECTED_TRIGGERS = {
     ("mh_row_activity_create", "model_hub_row"),
@@ -87,16 +88,11 @@ def test_row_and_cell_activity_triggers_and_truncation():
     suffix = uuid.uuid4().hex[:8]
     _, _, dataset, column = _make_dataset(suffix)
 
-    actor_payload = json.dumps(
-        {"id": "user-42", "name": "Alice Tester", "origin": "import"}
-    )
-    with connection.cursor() as cur:
-        cur.execute(
-            "SELECT set_config('futureagi.row_activity_actor', %s, true)",
-            [actor_payload],
-        )
-
-    row = Row.objects.create(dataset=dataset, order=0)
+    with row_activity_actor(
+        SimpleNamespace(pk="user-42", name="Alice Tester", is_authenticated=True),
+        origin="import",
+    ):
+        row = Row.objects.create(dataset=dataset, order=0)
     create_events = list(
         RowActivity.objects.filter(row=row, subject="row", action="create")
     )
@@ -275,6 +271,7 @@ def test_migration_0144_reverse_and_reapply_is_idempotent_and_preserves_audit():
     )
 
     executor = MigrationExecutor(connection)
+    latest = executor.loader.graph.leaf_nodes()
     try:
         executor.migrate([("model_hub", "0143_evaltemplate_multi_choice_blank")])
         assert _installed_triggers() == []
@@ -288,8 +285,12 @@ def test_migration_0144_reverse_and_reapply_is_idempotent_and_preserves_audit():
             == 1
         )
     finally:
-        executor.loader.build_graph()
-        executor.migrate([("model_hub", "0144_datasets_experiments_v2_triggers")])
+        # Back to every app's leaf, not to 0144: migrating to 0143 also unapplied
+        # each later model_hub migration and the other apps' migrations on them.
+        MigrationExecutor(connection).migrate(latest)
 
     reapplied = {(name, table) for name, table, _ in _installed_triggers()}
     assert reapplied == EXPECTED_TRIGGERS
+    # The tests after this one share the schema: every migration is applied again.
+    restored = MigrationExecutor(connection)
+    assert restored.migration_plan(restored.loader.graph.leaf_nodes()) == []

@@ -88,7 +88,7 @@ describe("NG-41: the property dialog", () => {
     expect(screen.getByText(VALIDATE_SENTENCE)).toBeInTheDocument();
     await user.click(screen.getByLabelText("Type"));
     await user.click(screen.getByRole("option", { name: "One of a list" }));
-    expect(screen.getByText("Allowed values")).toBeInTheDocument();
+    expect(screen.getByLabelText("Allowed values")).toBeInTheDocument();
   });
 
   it("creates with Required and Allowed Values and no default", async () => {

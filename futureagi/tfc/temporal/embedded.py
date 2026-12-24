@@ -78,6 +78,11 @@ def enabled() -> bool:
     return os.getenv("FI_EMBEDDED_TEMPORAL_WORKER", "").strip().lower() in _TRUE
 
 
+def excluded_queues() -> set[str]:
+    excluded_env = os.getenv("TEMPORAL_EXCLUDED_QUEUES", "simulation_runner")
+    return {queue.strip() for queue in excluded_env.split(",") if queue.strip()}
+
+
 # Activity and workflow-task slots per generic queue. FI_APP_* wins: a .env
 # carried over from the distributed install sets TEMPORAL_MAX_CONCURRENT_* to size one
 # dedicated worker container per queue (50-200 slots), and applied to every
@@ -133,8 +138,7 @@ def _worker_plans() -> list[_QueuePlan]:
         get_workflows_for_queue,
     )
 
-    excluded_env = os.getenv("TEMPORAL_EXCLUDED_QUEUES", "simulation_runner")
-    excluded = {queue.strip() for queue in excluded_env.split(",") if queue.strip()}
+    excluded = excluded_queues()
     max_activities = _queue_slots("TEMPORAL_MAX_CONCURRENT_ACTIVITIES")
     max_workflow_tasks = _queue_slots("TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS")
     workflows = get_all_workflows()

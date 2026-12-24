@@ -66,7 +66,7 @@ describe("AlertingConfigTab severity, window and cooldown (R7-MONITOR)", () => {
     // window as 1m and an empty cooldown as 15m, and the helper says so.
     expect(windowField).toHaveValue("");
     expect(cooldownField).toHaveValue("");
-    const card = windowField.closest(".MuiPaper-root");
+    const card = windowField.closest('[data-testid="alert-rule-row"]');
     expect(within(card).getByText(/empty: 1m/)).toBeInTheDocument();
     expect(within(card).getByText(/empty: 15m/)).toBeInTheDocument();
   });

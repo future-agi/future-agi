@@ -414,6 +414,9 @@ def invalidate_connections_for_api_key(api_key_id: Any) -> None:
         oauth_generation=F("oauth_generation") + 1,
         oauth_disabled_at=now,
     )
+    from mcp_server.refresh_tokens import revoke_connection_refresh_families
+
+    revoke_connection_refresh_families(conn_ids, reason="api_key_revoked", now=now)
     for conn_id, generation in (
         _all_connections().filter(pk__in=conn_ids).values_list("pk", "oauth_generation")
     ):
@@ -442,6 +445,11 @@ def revoke_mcp_oauth_grants(
             oauth_refresh_token_encrypted=None,
             oauth_generation=F("oauth_generation") + 1,
             oauth_disabled_at=now,
+        )
+        from mcp_server.refresh_tokens import revoke_connection_refresh_families
+
+        revoke_connection_refresh_families(
+            conn_ids, reason="principal_revoked", now=now
         )
         for conn_id, generation in (
             _all_connections()

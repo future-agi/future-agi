@@ -20,9 +20,9 @@ func TestFrontierCatalogCompletenessAndPricing(t *testing.T) {
 		wantVision  bool
 	}{
 		{"gpt-6.2-sol", 2.0, 10.0, 1048576, true},
-		{"gpt-6.2-astra", 4.0, 20.0, 1048576, true},
+		{"gpt-6.2-astra", 8.0, 40.0, 1048576, true},
 		{"claude-fable-5.2", 8.0, 40.0, 1000000, true},
-		{"claude-mythos-5.2", 15.0, 75.0, 1000000, true},
+		{"claude-mythos-5.2", 8.0, 40.0, 1000000, true},
 		{"gemini-4-neon", 3.0, 15.0, 1048576, true},
 		{"gemini/gemini-4-argon", 4.0, 20.0, 1048576, true},
 		{"gpt-5.6-sol", 5.0, 30.0, 922000, true},

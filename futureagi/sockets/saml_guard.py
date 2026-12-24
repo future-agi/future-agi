@@ -319,14 +319,18 @@ class SamlSocketGuard:
         threshold = timezone.now() - timedelta(
             minutes=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES
         )
-        return AuthToken.objects.filter(
-            id=token_id,
-            user_id=self.consumer.scope["user"].id,
-            auth_type=AuthTokenType.ACCESS.value,
-            is_active=True,
-            user__is_active=True,
-            last_used_at__gte=threshold,
-        ).exists()
+        return (
+            AuthToken.objects.using("default")
+            .filter(
+                id=token_id,
+                user_id=self.consumer.scope["user"].id,
+                auth_type=AuthTokenType.ACCESS.value,
+                is_active=True,
+                user__is_active=True,
+                last_used_at__gte=threshold,
+            )
+            .exists()
+        )
 
     async def _check_unavailable(self, error_type: str) -> None:
         """Close with 1011 at connect; allow a recovery window after admission."""
@@ -362,11 +366,17 @@ class SamlSocketGuard:
             await self.consumer.accept()
         await self.consumer.close(code=UNAVAILABLE_CLOSE_CODE)
 
+    async def validate_job_credential(self):
+        """Recheck a job grant without treating background work as user activity."""
+        if self.consumer.scope.get("auth_scope") is not None:
+            await self._validate(touch=False)
+
     @database_sync_to_async
-    def _validate(self):
+    def _validate(self, *, touch=True):
         token_id = self.consumer.scope.get("auth_token_id")
         token_row = (
-            AuthToken.objects.filter(id=token_id)
+            AuthToken.objects.using("default")
+            .filter(id=token_id)
             .values(
                 "id",
                 "user_id",
@@ -386,7 +396,10 @@ class SamlSocketGuard:
             now=now,
             transport="websocket",
         )
-        AuthToken.objects.filter(id=token_id, is_active=True).update(last_used_at=now)
+        if touch:
+            AuthToken.objects.filter(id=token_id, is_active=True).update(
+                last_used_at=now
+            )
 
     def _schedule_window_check(self, delay: float) -> None:
         if self._window_timer is not None:

@@ -1092,6 +1092,17 @@
           },
           "config": {
             "$ref": "#/definitions/PromptConfig"
+          },
+          "scope": {
+            "title": "Scope",
+            "description": "Rows to re-run on save: every row, only rows whose inputs or execution settings changed since their output was generated, or only rows whose output failed.",
+            "type": "string",
+            "enum": [
+              "all",
+              "changed",
+              "failed"
+            ],
+            "default": "all"
           }
         },
         "additionalProperties": false,
@@ -1314,7 +1325,8 @@
             "dataset_id",
             "column_id",
             "name",
-            "config"
+            "config",
+            "scope"
           ]
         }
       },
@@ -1393,6 +1405,16 @@
         "properties": {
           "dataset_id": {
             "type": "string"
+          },
+          "split_ids": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Comma-separated split ids. Only rows in these splits are summarized."
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Saved dataset version, by id or number."
           }
         },
         "additionalProperties": false,
@@ -1413,7 +1435,10 @@
           "path": [
             "dataset_id"
           ],
-          "query": [],
+          "query": [
+            "split_ids",
+            "version"
+          ],
           "body": []
         }
       },
@@ -2338,6 +2363,15 @@
           "filters": {
             "$ref": "#/definitions/EvalListFilters"
           },
+          "filter_combinator": {
+            "title": "Filter combinator",
+            "type": "string",
+            "enum": [
+              "and",
+              "or"
+            ],
+            "default": "and"
+          },
           "sort_by": {
             "title": "Sort by",
             "type": "string",
@@ -2502,6 +2536,7 @@
             "search",
             "owner_filter",
             "filters",
+            "filter_combinator",
             "sort_by",
             "sort_order"
           ]
@@ -4361,6 +4396,12 @@
             "default": 30,
             "minimum": 1,
             "maximum": 100
+          },
+          "source_type": {
+            "type": "string",
+            "enum": [
+              "dataset"
+            ]
           }
         },
         "additionalProperties": false
@@ -4382,7 +4423,8 @@
             "filters",
             "sort_params",
             "page_number",
-            "page_size"
+            "page_size",
+            "source_type"
           ],
           "body": []
         }
@@ -4709,6 +4751,19 @@
           },
           "sampling_policy": {
             "$ref": "#/definitions/SamplingPolicy"
+          },
+          "weekly_spend_limit_usd": {
+            "anyOf": [
+              {
+                "title": "Weekly spend limit usd",
+                "description": "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+                "type": "string",
+                "format": "decimal"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "last_run": {
             "anyOf": [
@@ -5095,6 +5150,7 @@
             "filters",
             "sampling_rate",
             "sampling_policy",
+            "weekly_spend_limit_usd",
             "last_run",
             "spans_limit",
             "run_type",
@@ -5123,6 +5179,19 @@
         "properties": {
           "sampling_policy": {
             "$ref": "#/definitions/SamplingPolicy"
+          },
+          "weekly_spend_limit_usd": {
+            "anyOf": [
+              {
+                "title": "Weekly spend limit usd",
+                "description": "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+                "type": "string",
+                "format": "decimal"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "title": "Name",
@@ -5731,6 +5800,7 @@
           "query": [],
           "body": [
             "sampling_policy",
+            "weekly_spend_limit_usd",
             "name",
             "filters",
             "sampling_rate",
@@ -8577,6 +8647,13 @@
               }
             ]
           },
+          "view": {
+            "type": "string",
+            "enum": [
+              "options"
+            ],
+            "description": "options: only each agent's id and agent_name, for a picker."
+          },
           "page": {
             "type": "integer",
             "default": 1,
@@ -8608,6 +8685,7 @@
             "environments",
             "observe",
             "agent_definition_id",
+            "view",
             "page",
             "limit"
           ],
@@ -11555,9 +11633,58 @@
                 "title": "Secret refs",
                 "type": "object",
                 "additionalProperties": {
-                  "$ref": "#/definitions/SecretReference"
+                  "$ref": "#/definitions/HarnessAgentSecretReference"
                 },
                 "default": {}
+              }
+            }
+          },
+          "HarnessAgentSecretReference": {
+            "required": [
+              "manager",
+              "key",
+              "purpose"
+            ],
+            "type": "object",
+            "properties": {
+              "manager": {
+                "title": "Manager",
+                "type": "string",
+                "enum": [
+                  "platform-vault",
+                  "platform-config",
+                  "harness_environment_file"
+                ]
+              },
+              "key": {
+                "title": "Key",
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "purpose": {
+                "title": "Purpose",
+                "type": "string",
+                "enum": [
+                  "target_provider",
+                  "simulator_provider",
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
+                ]
               }
             }
           },
@@ -12051,54 +12178,6 @@
                 "title": "Whole collection",
                 "type": "boolean",
                 "default": false
-              }
-            }
-          },
-          "SecretReference": {
-            "required": [
-              "manager",
-              "key",
-              "purpose"
-            ],
-            "type": "object",
-            "properties": {
-              "manager": {
-                "title": "Manager",
-                "type": "string",
-                "enum": [
-                  "platform-vault",
-                  "platform-config"
-                ]
-              },
-              "key": {
-                "title": "Key",
-                "type": "string",
-                "maxLength": 255,
-                "minLength": 1
-              },
-              "version": {
-                "anyOf": [
-                  {
-                    "title": "Version",
-                    "type": "string",
-                    "maxLength": 255,
-                    "minLength": 1
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "purpose": {
-                "title": "Purpose",
-                "type": "string",
-                "enum": [
-                  "target_provider",
-                  "simulator_provider",
-                  "source_checkout",
-                  "browser_provider",
-                  "target_site_login"
-                ]
               }
             }
           },
@@ -12446,9 +12525,58 @@
                 "title": "Secret refs",
                 "type": "object",
                 "additionalProperties": {
-                  "$ref": "#/definitions/SecretReference"
+                  "$ref": "#/definitions/HarnessAgentSecretReference"
                 },
                 "default": {}
+              }
+            }
+          },
+          "HarnessAgentSecretReference": {
+            "required": [
+              "manager",
+              "key",
+              "purpose"
+            ],
+            "type": "object",
+            "properties": {
+              "manager": {
+                "title": "Manager",
+                "type": "string",
+                "enum": [
+                  "platform-vault",
+                  "platform-config",
+                  "harness_environment_file"
+                ]
+              },
+              "key": {
+                "title": "Key",
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "purpose": {
+                "title": "Purpose",
+                "type": "string",
+                "enum": [
+                  "target_provider",
+                  "simulator_provider",
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
+                ]
               }
             }
           },
@@ -12942,54 +13070,6 @@
                 "title": "Whole collection",
                 "type": "boolean",
                 "default": false
-              }
-            }
-          },
-          "SecretReference": {
-            "required": [
-              "manager",
-              "key",
-              "purpose"
-            ],
-            "type": "object",
-            "properties": {
-              "manager": {
-                "title": "Manager",
-                "type": "string",
-                "enum": [
-                  "platform-vault",
-                  "platform-config"
-                ]
-              },
-              "key": {
-                "title": "Key",
-                "type": "string",
-                "maxLength": 255,
-                "minLength": 1
-              },
-              "version": {
-                "anyOf": [
-                  {
-                    "title": "Version",
-                    "type": "string",
-                    "maxLength": 255,
-                    "minLength": 1
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "purpose": {
-                "title": "Purpose",
-                "type": "string",
-                "enum": [
-                  "target_provider",
-                  "simulator_provider",
-                  "source_checkout",
-                  "browser_provider",
-                  "target_site_login"
-                ]
               }
             }
           },
@@ -15185,7 +15265,7 @@
             "default": 1,
             "minimum": 1,
             "maximum": 20,
-            "description": "Trials per scenario."
+            "description": "Repeat trials per scenario used to calculate total conversations and credit estimate (1..20, default 1)."
           }
         },
         "additionalProperties": false,
@@ -20137,6 +20217,9 @@
           "policy": {
             "$ref": "#/definitions/RlPolicy"
           },
+          "harness": {
+            "$ref": "#/definitions/RlHarness"
+          },
           "training_run": {
             "anyOf": [
               {
@@ -20199,6 +20282,54 @@
           "idempotency_key"
         ],
         "definitions": {
+          "RlHarness": {
+            "anyOf": [
+              {
+                "required": [
+                  "names"
+                ],
+                "type": "object",
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "opencode",
+                        "claude-code",
+                        "codex",
+                        "mini-swe-agent"
+                      ]
+                    }
+                  },
+                  "max_calls": {
+                    "title": "Max calls",
+                    "type": "integer",
+                    "default": 17,
+                    "maximum": 100,
+                    "minimum": 1
+                  },
+                  "timeout_seconds": {
+                    "title": "Timeout seconds",
+                    "type": "integer",
+                    "default": 600,
+                    "maximum": 1800,
+                    "minimum": 60
+                  },
+                  "context_tokens": {
+                    "title": "Context tokens",
+                    "type": "integer",
+                    "default": 131072,
+                    "maximum": 1048576,
+                    "minimum": 8192
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "RlPolicy": {
             "required": [
               "base_url",
@@ -20255,6 +20386,7 @@
             "release_digest",
             "parallelism",
             "policy",
+            "harness",
             "training_run",
             "round",
             "checkpoint",
@@ -20349,7 +20481,7 @@
     },
     {
       "name": "get_debug_failures",
-      "description": "Return the Debug failures diagnosis of a finished run (test execution), or its progress while it runs.",
+      "description": "Return the Debug failures diagnosis of a finished run (test execution), or its progress while it runs. A run whose calls were re-run since they were read reports status not_requested until run_debug_failures is called again, while keeping the saved diagnosis for its unchanged calls; run_debug_failures reads only the calls that were re-run.",
       "group": "epoch",
       "inputSchema": {
         "type": "object",
@@ -20389,7 +20521,7 @@
     },
     {
       "name": "run_debug_failures",
-      "description": "Start Debug failures on a finished run (test execution), one analysis job per call. It may incur usage charges. Starting a diagnosis needs a finished run with at least 15 connected calls and a failing call; a run below that is refused with the reason. On a run below that rule, a diagnosis already made is returned unchanged. On an eligible run, asking again reads again only the calls whose analysis failed or was cancelled, which may incur charges; calls in progress or already read are kept. Poll get_debug_failures for the diagnosis.",
+      "description": "Start Debug failures on a finished run (test execution), one analysis job per call. It may incur usage charges. Starting a diagnosis needs a finished run with at least 15 connected calls and a failing call; a run below that is refused with the reason. On a run below that rule, a diagnosis already made is returned unchanged. On an eligible run, asking again reads again only the calls whose analysis failed, was cancelled, or whose call was re-run since it was read (which reports status not_requested until started again), which may incur charges; unchanged calls in progress or already read are kept. Poll get_debug_failures for the diagnosis.",
       "group": "epoch",
       "inputSchema": {
         "type": "object",
@@ -22499,6 +22631,41 @@
             "type": "string",
             "description": "Comma-separated billing modes (managed, byok)."
           },
+          "error_category": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Comma-separated error categories (denied, budget, rate_limit, provider)."
+          },
+          "credential_type": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Comma-separated credential types (managed, byok)."
+          },
+          "agent_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Comma-separated agent ids."
+          },
+          "run_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Comma-separated agent run ids."
+          },
+          "step": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Comma-separated agent steps."
+          },
+          "policy_variant": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Comma-separated routing policy variants (stable, candidate)."
+          },
+          "env": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Comma-separated agent environments."
+          },
           "request_id": {
             "type": "string"
           },
@@ -22593,6 +22760,13 @@
             "api_key_id",
             "account_pool_id",
             "billing_mode",
+            "error_category",
+            "credential_type",
+            "agent_id",
+            "run_id",
+            "step",
+            "policy_variant",
+            "env",
             "request_id",
             "model",
             "provider",
@@ -23595,6 +23769,9 @@
             },
             "default": []
           },
+          "group_by": {
+            "$ref": "#/definitions/DashboardGroupBy"
+          },
           "allow_sampled": {
             "title": "Allow sampled",
             "description": "Deprecated compatibility parameter; accepted but ignored. The response explicitly labels exact, rollup, or unavailable provenance.",
@@ -23711,6 +23888,36 @@
                   "date"
                 ],
                 "default": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "DashboardGroupBy": {
+            "required": [
+              "type",
+              "key"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "title": "Type",
+                "type": "string",
+                "enum": [
+                  "attribute",
+                  "tag"
+                ]
+              },
+              "key": {
+                "title": "Key",
+                "type": "string",
+                "minLength": 1
+              },
+              "limit": {
+                "title": "Limit",
+                "type": "integer",
+                "default": 5,
+                "maximum": 10,
+                "minimum": 1
               }
             },
             "additionalProperties": false
@@ -23995,6 +24202,7 @@
             "metrics",
             "filters",
             "breakdowns",
+            "group_by",
             "allow_sampled"
           ]
         }

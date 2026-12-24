@@ -231,6 +231,10 @@ class TestOutsideAttemptStagedTreeCleanup:
             ),
             patch("simulate.services.agent_fix_outside.used_attempts", return_value=[]),
             patch(
+                "simulate.services.agent_fix_outside.used_attempts_count",
+                return_value=0,
+            ),
+            patch(
                 "simulate.services.agent_fix_outside.attempts_used", return_value=None
             ),
             patch("simulate.services.agent_fix_outside.base_commit", return_value=""),
@@ -335,6 +339,10 @@ class TestOutsideAttemptStagedTreeCleanup:
                 patch(
                     "simulate.services.agent_fix_outside.used_attempts",
                     return_value=[],
+                ),
+                patch(
+                    "simulate.services.agent_fix_outside.used_attempts_count",
+                    return_value=0,
                 ),
                 patch(
                     "simulate.services.agent_fix_outside.attempts_used",

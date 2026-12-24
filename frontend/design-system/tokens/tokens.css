@@ -31,28 +31,28 @@
   --ds-radius-full: 9999px;
   --ds-border-width-default: 1px;
   --ds-border-width-strong: 2px;
-  --ds-size-control-xs: 24px;
-  --ds-size-control-sm: 28px;
-  --ds-size-control-md: 32px;
-  --ds-size-control-lg: 36px;
-  --ds-size-control-padding-x-xs: 8px;
-  --ds-size-control-padding-x-sm: 10px;
-  --ds-size-control-padding-x-md: 12px;
-  --ds-size-control-padding-x-lg: 14px;
-  --ds-size-icon-xs: 12px;
-  --ds-size-icon-sm: 14px;
-  --ds-size-icon-md: 16px;
-  --ds-size-icon-lg: 20px;
-  --ds-size-row-compact: 28px;
-  --ds-size-row-default: 36px;
-  --ds-size-row-two-line: 48px;
-  --ds-size-table-header-compact: 28px;
-  --ds-size-table-header-default: 32px;
-  --ds-size-badge-sm: 18px;
-  --ds-size-badge-md: 20px;
-  --ds-size-avatar-sm: 20px;
-  --ds-size-avatar-md: 24px;
-  --ds-size-avatar-lg: 32px;
+  --ds-size-control-xs: 22px;
+  --ds-size-control-sm: 26px;
+  --ds-size-control-md: 28px;
+  --ds-size-control-lg: 32px;
+  --ds-size-control-padding-x-xs: 6px;
+  --ds-size-control-padding-x-sm: 8px;
+  --ds-size-control-padding-x-md: 10px;
+  --ds-size-control-padding-x-lg: 12px;
+  --ds-size-icon-xs: 11px;
+  --ds-size-icon-sm: 13px;
+  --ds-size-icon-md: 14px;
+  --ds-size-icon-lg: 18px;
+  --ds-size-row-compact: 26px;
+  --ds-size-row-default: 32px;
+  --ds-size-row-two-line: 44px;
+  --ds-size-table-header-compact: 26px;
+  --ds-size-table-header-default: 28px;
+  --ds-size-badge-sm: 16px;
+  --ds-size-badge-md: 18px;
+  --ds-size-avatar-sm: 18px;
+  --ds-size-avatar-md: 22px;
+  --ds-size-avatar-lg: 28px;
   --ds-size-drawer-sm: 480px;
   --ds-size-drawer-md: 640px;
   --ds-size-drawer-lg: 960px;
@@ -379,18 +379,18 @@
   }
 }
 
-.ds-text-display { font-family: var(--ds-font-sans); font-size: 32px; line-height: 40px; font-weight: 600; letter-spacing: -0.02em; }
-.ds-text-title-lg { font-family: var(--ds-font-sans); font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.01em; }
-.ds-text-title-md { font-family: var(--ds-font-sans); font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
-.ds-text-title-sm { font-family: var(--ds-font-sans); font-size: 15px; line-height: 22px; font-weight: 600; letter-spacing: 0; }
-.ds-text-title-xs { font-family: var(--ds-font-sans); font-size: 12px; line-height: 18px; font-weight: 500; letter-spacing: 0; }
-.ds-text-body-md { font-family: var(--ds-font-sans); font-size: 12px; line-height: 18px; font-weight: 400; letter-spacing: 0; }
-.ds-text-body-sm { font-family: var(--ds-font-sans); font-size: 12px; line-height: 18px; font-weight: 400; letter-spacing: 0; }
-.ds-text-label-md { font-family: var(--ds-font-sans); font-size: 12px; line-height: 18px; font-weight: 500; letter-spacing: 0; }
-.ds-text-label-sm { font-family: var(--ds-font-sans); font-size: 11px; line-height: 16px; font-weight: 500; letter-spacing: 0; }
-.ds-text-caption { font-family: var(--ds-font-sans); font-size: 11px; line-height: 16px; font-weight: 400; letter-spacing: 0; }
-.ds-text-overline { font-family: var(--ds-font-sans); font-size: 11px; line-height: 16px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
-.ds-text-code-sm { font-family: var(--ds-font-mono); font-size: 11px; line-height: 16px; font-weight: 400; letter-spacing: 0; }
-.ds-text-code-md { font-family: var(--ds-font-mono); font-size: 12px; line-height: 18px; font-weight: 400; letter-spacing: 0; }
-.ds-text-metric-lg { font-family: var(--ds-font-sans); font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
-.ds-text-metric-md { font-family: var(--ds-font-sans); font-size: 15px; line-height: 22px; font-weight: 600; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.ds-text-display { font-family: var(--ds-font-sans); font-size: 29px; line-height: 36px; font-weight: 600; letter-spacing: -0.02em; }
+.ds-text-title-lg { font-family: var(--ds-font-sans); font-size: 22px; line-height: 29px; font-weight: 600; letter-spacing: -0.01em; }
+.ds-text-title-md { font-family: var(--ds-font-sans); font-size: 18px; line-height: 25px; font-weight: 600; letter-spacing: -0.01em; }
+.ds-text-title-sm { font-family: var(--ds-font-sans); font-size: 14px; line-height: 20px; font-weight: 600; letter-spacing: 0; }
+.ds-text-title-xs { font-family: var(--ds-font-sans); font-size: 11px; line-height: 16px; font-weight: 500; letter-spacing: 0; }
+.ds-text-body-md { font-family: var(--ds-font-sans); font-size: 11px; line-height: 16px; font-weight: 400; letter-spacing: 0; }
+.ds-text-body-sm { font-family: var(--ds-font-sans); font-size: 11px; line-height: 16px; font-weight: 400; letter-spacing: 0; }
+.ds-text-label-md { font-family: var(--ds-font-sans); font-size: 11px; line-height: 16px; font-weight: 500; letter-spacing: 0; }
+.ds-text-label-sm { font-family: var(--ds-font-sans); font-size: 10px; line-height: 14px; font-weight: 500; letter-spacing: 0; }
+.ds-text-caption { font-family: var(--ds-font-sans); font-size: 10px; line-height: 14px; font-weight: 400; letter-spacing: 0; }
+.ds-text-overline { font-family: var(--ds-font-sans); font-size: 10px; line-height: 14px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
+.ds-text-code-sm { font-family: var(--ds-font-mono); font-size: 10px; line-height: 14px; font-weight: 400; letter-spacing: 0; }
+.ds-text-code-md { font-family: var(--ds-font-mono); font-size: 11px; line-height: 16px; font-weight: 400; letter-spacing: 0; }
+.ds-text-metric-lg { font-family: var(--ds-font-sans); font-size: 22px; line-height: 29px; font-weight: 600; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.ds-text-metric-md { font-family: var(--ds-font-sans); font-size: 14px; line-height: 20px; font-weight: 600; letter-spacing: 0; font-variant-numeric: tabular-nums; }

@@ -3,11 +3,15 @@ package a2a
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 
 	"github.com/futureagi/agentcc-gateway/internal/batch/batchtest"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
@@ -240,5 +244,59 @@ func TestRedisTasks_AbandonedTaskFailsAndExpiredLeaseCannotPublish(t *testing.T)
 	gotStillFailed, ok, err := store.GetErr(task.ID)
 	if err != nil || !ok || gotStillFailed.Status.State != TaskStatusFailed {
 		t.Fatalf("post-late GetErr = (%+v, %v, %v), want failed", gotStillFailed, ok, err)
+	}
+}
+
+func TestRedisTaskStore_RejectsOversizedPayloadBeforeRedisWrite(t *testing.T) {
+	if DefaultMaxPayloadBytes <= 0 || DefaultMaxPayloadBytes >= 50<<20 {
+		t.Fatalf("DefaultMaxPayloadBytes = %d, want positive and well below 50 MiB", DefaultMaxPayloadBytes)
+	}
+
+	r := newRedisTaskStore(nil, "test:a2a:limit:")
+	r.maxPayloadBytes = 256
+
+	redisCalls := 0
+	r.exec = func(func(rdb redis.UniversalClient) error) error {
+		redisCalls++
+		return nil
+	}
+
+	oversized := &Task{
+		ID: "task-oversized-1",
+		Status: TaskStatus{
+			State: TaskStatusWorking,
+			Message: []MessagePart{
+				{Type: "text", Text: strings.Repeat("a", 300)},
+			},
+		},
+	}
+	if err := r.store(oversized); !errors.Is(err, ErrPayloadTooLarge) {
+		t.Fatalf("store oversized = %v, want ErrPayloadTooLarge", err)
+	}
+	if _, err := r.claimLease(oversized, "worker-1", time.Second); !errors.Is(err, ErrPayloadTooLarge) {
+		t.Fatalf("claimLease oversized = %v, want ErrPayloadTooLarge", err)
+	}
+	if err := r.storeUnlessCanceled(oversized, taskLease{TaskID: oversized.ID, Owner: "worker-1", Fence: 1}); !errors.Is(err, ErrPayloadTooLarge) {
+		t.Fatalf("storeUnlessCanceled oversized = %v, want ErrPayloadTooLarge", err)
+	}
+	if redisCalls != 0 {
+		t.Fatalf("oversized A2A payloads made %d Redis calls, want 0", redisCalls)
+	}
+
+	rec := httptest.NewRecorder()
+	writeA2AStoreUnavailable(rec, json.RawMessage(`1`), ErrPayloadTooLarge)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("HTTP status = %d, want %d", rec.Code, http.StatusRequestEntityTooLarge)
+	}
+
+	small := &Task{
+		ID:     "task-small-1",
+		Status: TaskStatus{State: TaskStatusWorking},
+	}
+	if err := r.store(small); err != nil {
+		t.Fatalf("store small = %v, want nil", err)
+	}
+	if redisCalls != 1 {
+		t.Fatalf("in-limit A2A payload made %d Redis calls, want 1", redisCalls)
 	}
 }

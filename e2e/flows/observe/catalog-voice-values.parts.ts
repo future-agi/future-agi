@@ -5,6 +5,7 @@ import { newBackendRequest } from '../../lib/backend-request';
 import { test, expect } from '../../lib/fixtures';
 import { sendTrace, type OtlpAttributes } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
+import { followCursor } from '../../lib/cursor-walk';
 import { POLL, type StateProbe } from '../../lib/state-probe';
 import type { TestActor } from '../../lib/provisioning';
 
@@ -94,20 +95,29 @@ const leaf = (column: string, type: 'text' | 'number', op: 'in' | 'equals', valu
 //   scope:           sibling project scope and a fresh primary document, after a document change (UI 4)
 // A stage that ended filtered runs one explicit `clear` last, because the next stage used to open with it.
 export type VoicePart = 'discovery' | 'status-choices' | 'status-fields' | 'routes-positive' | 'routes-edge' | 'scope';
-// Test ceilings: 15 s source + 60 s catalog + 60 s per UI step + 45 s headroom, in UI steps.
+// The source step gets this much beyond its 15 s span poll for the Postgres and
+// per-attribute checks that run after the poll matches.
+const SOURCE_HEADROOM = 10_000;
+// Filter-value walks follow next_cursor to has_more=false. Slices walk back from
+// recent data to the oldest retained span of the whole store, not of the project,
+// so a small project on a store with old data gets its values on page one and
+// then empty continuation pages.
+const VALUE_PAGES = 40;
+// Test ceilings: 25 s source + 60 s catalog + 60 s per UI step + 45 s headroom, in UI steps.
+// Each open() is three UI steps (page and Display, identity columns, call list).
 const UI_STEPS: Record<VoicePart, number> = {
-  discovery: 28,
-  'status-choices': 6,
-  'status-fields': 5,
-  'routes-positive': 5,
-  'routes-edge': 4,
-  scope: 4,
+  discovery: 30,
+  'status-choices': 8,
+  'status-fields': 7,
+  'routes-positive': 7,
+  'routes-edge': 6,
+  scope: 10,
 };
 
 export const voiceFlow = async (part: VoicePart, { page, actor, probe }: { page: Page; actor: TestActor; probe: StateProbe },
   testInfo: TestInfo) => {
   // Every UI step is UI_READY.
-  test.setTimeout((15 + 60 + 45 + UI_STEPS[part] * 60) * 1000);
+  test.setTimeout((25 + 60 + 45 + UI_STEPS[part] * 60) * 1000);
   page.setDefaultTimeout(UI_READY);
   const prefix = `e2e-obs8-${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const routeKey = `${prefix}.route`, childKey = `${prefix}.child`;
@@ -243,11 +253,15 @@ export const voiceFlow = async (part: VoicePart, { page, actor, probe }: { page:
     await test.step('authoritative scoped source facts', async () => {
       await expect.poll(async () => {
         const [spans, traces] = await Promise.all([
+          // project_id leads the spans sorting key, so under FINAL it can filter
+          // as PREWHERE, but ClickHouse only moves it there with
+          // optimize_move_to_prewhere_if_final=1. Without it every poll decodes
+          // other projects' map columns from each part (7-9 s on a populated store).
           probe.ch<Source>('SELECT org_id,project_id,trace_id,id,parent_span_id,observation_type,'
             + 'toString(toUnixTimestamp64Micro(start_time)) AS start_us,toString(toUnixTimestamp64Micro(end_time)) AS end_us,'
             + 'is_deleted,attrs_string,attrs_number,toString(attributes_extra) AS extra FROM spans FINAL'
-            + ' WHERE project_id IN (SELECT arrayJoin(JSONExtract({p:String},\'Array(UUID)\'))) ORDER BY id'
-            + ' SETTINGS readonly=1,max_threads=1', { p: JSON.stringify(projects.map(p => p.id)) }),
+            + ' WHERE project_id IN ({primary:UUID},{sibling:UUID}) ORDER BY id'
+            + ' SETTINGS readonly=1,optimize_move_to_prewhere_if_final=1', { primary: primary.id, sibling: sibling.id }),
           probe.ch<{ id: string; project_id: string; is_deleted: number }>(
             'SELECT id,project_id,is_deleted FROM traces FINAL WHERE project_id IN (SELECT arrayJoin(JSONExtract({p:String},\'Array(UUID)\')))'
             + ' ORDER BY toString(id) SETTINGS readonly=1,max_threads=1', { p: JSON.stringify(projects.map(p => p.id)) }),
@@ -278,7 +292,7 @@ export const voiceFlow = async (part: VoicePart, { page, actor, probe }: { page:
       expect(sorted(pg)).toStrictEqual(sorted(projects.map(p => ({ ...p, organization_id: actor.organizationId,
         workspace_id: actor.workspaceId, source: 'simulator' }))));
       await attach('source-and-projects', { rows, pg });
-    }, { timeout: POLL.SPAN_VISIBLE.timeout });
+    }, { timeout: POLL.SPAN_VISIBLE.timeout + SOURCE_HEADROOM });
 
     const expectedRows = (expected: Fact[]) => [...expected].sort((x, y) => y.at - x.at || y.traceId.localeCompare(x.traceId))
       .map(f => ({ id: f.traceId, trace_id: f.traceId, project_id: f.project.id, call_id: f.callId, status: f.status,
@@ -331,18 +345,14 @@ export const voiceFlow = async (part: VoicePart, { page, actor, probe }: { page:
       return metrics;
     };
     const values = async (project: Project, property: string, source: string, pageSize = 25) => {
-      const options: Value[] = [], pages: ValuePage[] = [], seen = new Set<string>();
-      let cursor: string | undefined;
-      for (let i = 0; i < 4; i++) {
+      // Callers assert the union of every page equals the expected values.
+      const pages = await followCursor(async cursor => {
         const body = await actor.api.post<ValuePage>(VALUES, { project_ids: project.id, property_id: property,
           source, page_size: pageSize, ...(cursor ? { cursor } : {}) });
-        pages.push(body); options.push(...body.result.values);
         expect(body.result.query_complete).toBe(true); expect(body.result.query_status).toBe('complete');
-        if (!body.result.has_more) { expect(body.result.next_cursor).toBe(null); break; }
-        expect(body.result.next_cursor).toBeTruthy(); expect(seen.has(body.result.next_cursor!)).toBe(false);
-        seen.add(body.result.next_cursor!); cursor = body.result.next_cursor!;
-      }
-      expect(pages.at(-1)!.result.has_more).toBe(false);
+        return body;
+      }, body => body.result, VALUE_PAGES);
+      const options: Value[] = pages.flatMap(body => body.result.values);
       expect(new Set(options.map(o => JSON.stringify([o.value, o.type]))).size).toBe(options.length);
       evidence.push({ phase: 'values', project, property, source, pageSize, pages });
       return options;
@@ -577,19 +587,28 @@ export const voiceFlow = async (part: VoicePart, { page, actor, probe }: { page:
     let currentProject = primary, filtered = false;
     let unfiltered: Capture, currentList: Capture, openScope: Awaited<ReturnType<typeof browserScope>>;
     const valueBases = new Map<string, Capture>();
+    // UI_READY is one browser action's first-paint budget, so open() is three steps under it:
+    // the page and its Display button, the identity columns, then the call list. The caller's
+    // stage step carries no timeout of its own; the flow's test.setTimeout ceiling bounds it.
+    // (CI: Display appeared after 37-41 s, identity columns took ~20 s, and the list check
+    // pushed one 60 s step to 64-68 s.)
     const open = async (project: Project, reload = false) => {
       currentProject = project; filtered = false;
       valueBases.clear(); // Never carry browser-cache evidence across a new document/project.
       const mark = captures.length;
-      if (reload) await page.reload({ waitUntil: 'domcontentloaded', timeout: UI_READY });
-      else await page.goto(`/dashboard/observe/${project.id}/llm-tracing?selectedTab=trace`, { waitUntil: 'domcontentloaded', timeout: UI_READY });
-      await expect(page.getByRole('button', { name: 'Display', exact: true })).toBeVisible({ timeout: UI_READY });
-      await showIdentityColumns();
-      currentList = unfiltered = await captureComplete(mark, project,
-        c => c.query.project_id === project.id && leaves(c.query).every(l => l.column_id === 'created_at'),
-        project === primary ? [a, b] : [s]);
-      openScope = await browserScope(project);
-      expect(openScope.credential).toBe(unfiltered.credential);
+      await test.step('page and Display', async () => {
+        if (reload) await page.reload({ waitUntil: 'domcontentloaded', timeout: UI_READY });
+        else await page.goto(`/dashboard/observe/${project.id}/llm-tracing?selectedTab=trace`, { waitUntil: 'domcontentloaded', timeout: UI_READY });
+        await expect(page.getByRole('button', { name: 'Display', exact: true })).toBeVisible({ timeout: UI_READY });
+      }, { timeout: UI_READY });
+      await test.step('identity columns', () => showIdentityColumns(), { timeout: UI_READY });
+      await test.step('call list', async () => {
+        currentList = unfiltered = await captureComplete(mark, project,
+          c => c.query.project_id === project.id && leaves(c.query).every(l => l.column_id === 'created_at'),
+          project === primary ? [a, b] : [s]);
+        openScope = await browserScope(project);
+        expect(openScope.credential).toBe(unfiltered.credential);
+      }, { timeout: UI_READY });
     };
     const clear = async (keepPanelOpen = false) => {
       expect(await browserScope(currentProject)).toStrictEqual(openScope);
@@ -740,7 +759,7 @@ export const voiceFlow = async (part: VoicePart, { page, actor, probe }: { page:
       evidence.push({ phase: 'UI case', name: c.name, expected: expectedRows(c.expected), selected });
     };
     // UI 1a opens the primary call table. The status and routes stages need it as their start; scope opens its own pages.
-    if (part !== 'scope') await test.step('UI 1a: call table and identity columns', () => open(primary), { timeout: UI_READY });
+    if (part !== 'scope') await test.step('UI 1a: call table and identity columns', () => open(primary));
     if (part === 'discovery') await test.step('UI 1b: native/custom property eligibility', async () => {
       const mark = captures.length;
       await test.step('open the property picker', async () => {
@@ -864,12 +883,13 @@ export const voiceFlow = async (part: VoicePart, { page, actor, probe }: { page:
       await test.step('clear', () => clear(), { timeout: UI_READY });
     });
     if (part === 'scope') await test.step('UI 4: sibling scope and fresh primary refresh', async () => {
-      // Four page-level actions, each under its own UI_READY (CI cut the single stage at 60.0 s).
-      await test.step('open sibling', () => open(sibling), { timeout: UI_READY });
+      // Four page-level actions (CI cut the single stage at 60.0 s). Each open is three
+      // UI_READY steps inside open(); the select is one.
+      await test.step('open sibling', () => open(sibling));
       await test.step('sibling same call spelling', () => select({ name: 'sibling same call spelling',
         leaf: leaf(routeKey, 'text', 'in', [`${prefix}-sibling-only`], true), expected: [s], control: 'choices' }), { timeout: UI_READY });
-      await test.step('open primary', () => open(primary), { timeout: UI_READY });
-      await test.step('open primary, fresh', () => open(primary, true), { timeout: UI_READY });
+      await test.step('open primary', () => open(primary));
+      await test.step('open primary, fresh', () => open(primary, true));
       await attach('final-project-source', await projectRows());
     });
     // Audit replacements that started after a cached option/row was consumed,

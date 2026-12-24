@@ -167,9 +167,6 @@ func (h *Handlers) setAgentccHeadersInternal(w http.ResponseWriter, rc *models.R
 	if tier, ok := rc.Metadata["complexity_tier"]; ok {
 		w.Header().Set("x-agentcc-complexity-tier", tier)
 	}
-	if winner, ok := rc.Metadata["race_winner"]; ok {
-		w.Header().Set("x-agentcc-race-winner", winner)
-	}
 
 	// Managed models and auto routing.
 	if v := rc.Metadata["billing_mode"]; v != "" {
@@ -178,11 +175,7 @@ func (h *Handlers) setAgentccHeadersInternal(w http.ResponseWriter, rc *models.R
 	if v, ok := rc.Metadata["managed_credits_remaining"]; ok {
 		w.Header().Set("x-agentcc-managed-credits-remaining", v)
 	}
-	if v, ok := rc.Metadata["auto_model"]; ok {
-		w.Header().Set("x-agentcc-auto-model", v)
-		w.Header().Set("x-agentcc-auto-tier", rc.Metadata["auto_task_tier"])
-		w.Header().Set("x-agentcc-auto-reason", rc.Metadata["auto_reason"])
-	}
+	setAutoDiagnosticHeaders(w.Header(), rc)
 
 	// Credit headers for managed keys.
 	if v, ok := rc.Metadata["credits_used"]; ok {
@@ -205,6 +198,14 @@ func (h *Handlers) setAgentccHeadersInternal(w http.ResponseWriter, rc *models.R
 
 	rc.ApplyResponseHeaders(w.Header())
 	setChargeEvidenceHeaders(w, rc)
+}
+
+func setAutoDiagnosticHeaders(h http.Header, rc *models.RequestContext) {
+	if v, ok := rc.Metadata["auto_model"]; ok && v != "" {
+		h.Set("x-agentcc-auto-model", v)
+		h.Set("x-agentcc-auto-tier", rc.Metadata["auto_task_tier"])
+		h.Set("x-agentcc-auto-reason", rc.Metadata["auto_reason"])
+	}
 }
 
 // Guardrail outcome headers (contract K3): on an answer a check triggered on

@@ -131,6 +131,76 @@ describe("UploadLimitNotification", () => {
     expect(await screen.findByText("Notification")).toBeInTheDocument();
   });
 
+  const openUpgradeDialog = async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <UploadLimitNotification />
+      </QueryClientProvider>,
+      { theme },
+    );
+    act(() => {
+      mocks.socket.dispatchEvent(
+        new MessageEvent("message", {
+          data: JSON.stringify({
+            type: "rate_limit_notification",
+            alert_title: "Limit reached.",
+            alert_description: "You have reached a limit.",
+            subscription_title: "Want to process more data per minute?",
+            subscription_description: "Upgrade to continue immediately.",
+          }),
+        }),
+      );
+    });
+    fireEvent.click(await screen.findByText("Upgrade now"));
+  };
+
+  it("sends a Developer organization to the plans page instead of showing the old plans", async () => {
+    mocks.post.mockClear();
+    mocks.get.mockResolvedValue({
+      data: {
+        result: {
+          current_plan: "developer",
+          tiers: [
+            { key: "developer", display_name: "Developer", features: {} },
+            { key: "team", display_name: "Team", features: {} },
+            { key: "business", display_name: "Business", features: {} },
+            { key: "enterprise", display_name: "Enterprise", features: {} },
+          ],
+          addons: [],
+        },
+      },
+    });
+    await openUpgradeDialog();
+
+    expect(
+      await screen.findByText(
+        "Compare Developer, Team, Business, Enterprise and choose the plan that fits your usage.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Free plan")).not.toBeInTheDocument();
+    expect(screen.queryByText("Pay-as-you-go")).not.toBeInTheDocument();
+    expect(screen.queryByText("Upgrade to PAYG")).not.toBeInTheDocument();
+    expect(screen.getByText("Contact us")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "See plans" }));
+    expect(mocks.navigate).toHaveBeenCalledWith("/dashboard/settings/pricing");
+    // The old button starts the old Pay-as-you-go checkout.
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+
+  it("offers no purchase when the current plan could not be read", async () => {
+    mocks.get.mockRejectedValue({ message: "Network Error" });
+    await openUpgradeDialog();
+
+    expect(
+      await screen.findByRole("button", { name: "See plans" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Upgrade to PAYG")).not.toBeInTheDocument();
+  });
+
   it("opens pricing dialog from upgrade CTA without routing away", async () => {
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },

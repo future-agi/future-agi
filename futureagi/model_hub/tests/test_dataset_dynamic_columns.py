@@ -879,6 +879,98 @@ class TestConditionalColumnView(DynamicColumnsBaseTestCase):
         }
         assert all(marker not in str(record) for record in logs)
 
+    def test_evaluate_condition_resolves_json_dot_and_array_notation(self):
+        """Conditional criteria resolve nested JSON dot and array paths."""
+        _, columns, rows = self.create_test_dataset(num_columns=1, num_rows=1)
+        column = columns[0]
+        row = rows[0]
+        cell = Cell.objects.get(row=row, column=column)
+        cell.value = json.dumps(
+            {
+                "user": {"tier": "pro"},
+                "items": [{"name": "alpha"}],
+                "score": 95,
+            }
+        )
+        cell.save()
+
+        captured_prompts = []
+
+        class _FakeRunPrompt:
+            def __init__(self, **kwargs):
+                captured_prompts.append(kwargs["messages"][0]["content"])
+
+            def litellm_response(self):
+                return "True", {}
+
+        view = ConditionalColumnView()
+        with patch(
+            "model_hub.views.dynamic_columns.RunPrompt", side_effect=_FakeRunPrompt
+        ):
+            assert (
+                view._evaluate_condition(
+                    f"{{{{{column.id}.user.tier}}}} == 'pro' and "
+                    f"{{{{ {column.id}.items[0].name }}}} == 'alpha' and "
+                    f"{{{{{column.id}.missing}}}} == ''",
+                    row,
+                )
+                is True
+            )
+
+        assert len(captured_prompts) == 1
+        assert "pro == 'pro'" in captured_prompts[0]
+        assert "alpha == 'alpha'" in captured_prompts[0]
+        assert " == ''" in captured_prompts[0]
+
+    def test_develop_dataset_evaluate_condition_resolves_json_dot_and_array_notation(
+        self,
+    ):
+        """develop_dataset.ConditionalColumnView (used by its conditional_column_async
+        Temporal activity) also resolves nested JSON dot and array paths."""
+        from model_hub.views.develop_dataset import (
+            ConditionalColumnView as DevelopConditionalColumnView,
+        )
+
+        _, columns, rows = self.create_test_dataset(num_columns=1, num_rows=1)
+        column = columns[0]
+        row = rows[0]
+        cell = Cell.objects.get(row=row, column=column)
+        cell.value = json.dumps(
+            {
+                "user": {"tier": "pro"},
+                "items": [{"name": "alpha"}],
+            }
+        )
+        cell.save()
+
+        captured_prompts = []
+
+        class _FakeRunPrompt:
+            def __init__(self, **kwargs):
+                captured_prompts.append(kwargs["messages"][0]["content"])
+
+            def litellm_response(self):
+                return "True", {}
+
+        view = DevelopConditionalColumnView()
+        with patch(
+            "model_hub.views.develop_dataset.RunPrompt", side_effect=_FakeRunPrompt
+        ):
+            assert (
+                view._evaluate_condition(
+                    f"{{{{{column.id}.user.tier}}}} == 'pro' and "
+                    f"{{{{ {column.id}.items[0].name }}}} == 'alpha' and "
+                    f"{{{{{column.id}.missing}}}} == ''",
+                    row,
+                )
+                is True
+            )
+
+        assert len(captured_prompts) == 1
+        assert "pro == 'pro'" in captured_prompts[0]
+        assert "alpha == 'alpha'" in captured_prompts[0]
+        assert " == ''" in captured_prompts[0]
+
     def test_conditional_missing_config(self):
         """Test that missing config returns bad request."""
         dataset, _, _ = self.create_test_dataset()
@@ -1133,6 +1225,59 @@ class TestConditionalBranchTools(DynamicColumnsBaseTestCase):
         run_prompt, _ = self._run_branch([inline])
 
         assert run_prompt.call_args.kwargs["tools"] == [inline]
+
+    def test_develop_dataset_branch_resolves_saved_tools(self):
+        from model_hub.views import develop_dataset
+
+        tool = self._make_tool()
+        _, _, rows = self.create_test_dataset(num_columns=0, num_rows=1)
+        branch = {
+            "branch_node_config": {
+                "type": "run_prompt",
+                "config": {
+                    "model": "gpt-4o-mini",
+                    "messages": [{"role": "user", "content": "Hello"}],
+                    "tools": [{"id": str(tool.id)}],
+                    "tool_choice": "auto",
+                },
+            }
+        }
+        with patch.object(develop_dataset, "RunPrompt") as run_prompt:
+            run_prompt.return_value.litellm_response.return_value = ("ok", {})
+            result = develop_dataset.ConditionalColumnView()._process_branch(
+                rows[0], branch, org_id=self.organization.id
+            )
+
+        run_prompt.assert_called_once()
+        assert run_prompt.call_args.kwargs["tools"] == [tool.as_openai_tool()]
+        assert result == ("ok", {})
+
+    def test_develop_dataset_branch_refuses_unavailable_tool(self):
+        from model_hub.views import develop_dataset
+
+        foreign = self._make_tool(
+            organization=self.other_organization, workspace=self.other_workspace
+        )
+        _, _, rows = self.create_test_dataset(num_columns=0, num_rows=1)
+        branch = {
+            "branch_node_config": {
+                "type": "run_prompt",
+                "config": {
+                    "model": "gpt-4o-mini",
+                    "messages": [{"role": "user", "content": "Hello"}],
+                    "tools": [{"id": str(foreign.id)}],
+                    "tool_choice": "auto",
+                },
+            }
+        }
+        with patch.object(develop_dataset, "RunPrompt") as run_prompt:
+            result = develop_dataset.ConditionalColumnView()._process_branch(
+                rows[0], branch, org_id=self.organization.id
+            )
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+        assert "unavailable" in result[1]["reason"]
 
 
 # =============================================================================
@@ -1581,15 +1726,14 @@ class TestExtractJsonColumnViewHelpers(DynamicColumnsBaseTestCase):
 
     @patch("model_hub.views.dynamic_columns.close_old_connections")
     def test_process_cell_missing_key(self, mock_close_conn):
-        """Test _process_cell with missing JSON key raises KeyError."""
+        """Test _process_cell with missing JSON key yields an empty cell."""
         view = ExtractJsonColumnView()
         dataset, column, rows = self.create_json_dataset()
         cell = Cell.objects.get(row=rows[0], column=column)
 
-        with pytest.raises(KeyError) as exc_info:
-            view._process_cell(cell, "nonexistent")
+        result = view._process_cell(cell, "nonexistent")
 
-        assert "nonexistent" in str(exc_info.value)
+        assert result is None
 
     @patch("model_hub.views.dynamic_columns.close_old_connections")
     def test_process_cell_empty_value(self, mock_close_conn):

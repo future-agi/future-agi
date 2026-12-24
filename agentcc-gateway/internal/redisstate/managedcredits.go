@@ -76,13 +76,15 @@ func validOrg(org string) error {
 	return nil
 }
 
-// run executes fn through the client's circuit breaker on its own timeout.
-// Any failure is billing.ErrUnavailable, so managed billing fails closed.
+// run executes fn through the client's circuit breaker on its own timeout,
+// not the request's: a caller's short deadline must not count as a Redis
+// failure against the breaker every store shares. Any failure is
+// billing.ErrUnavailable, so managed billing fails closed.
 func (s *ManagedCreditStore) run(ctx context.Context, fn func(ctx context.Context, rdb redis.UniversalClient) error) error {
 	if s.client == nil || !s.client.Available() {
 		return billing.ErrUnavailable
 	}
-	ctx, cancel := context.WithTimeout(ctx, managedOpTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), managedOpTimeout)
 	defer cancel()
 	err := s.client.Do(func(rdb redis.UniversalClient) error { return fn(ctx, rdb) })
 	if err != nil {

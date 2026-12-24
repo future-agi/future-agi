@@ -148,8 +148,8 @@ describe("EpochLifecycle", () => {
       ...readyFixture,
       state: "out_of_budget",
       continuable: true,
-      lineage_spent_credits: 900,
-      lineage_budget_credits: 1500,
+      lineage_spent_credits: 9,
+      lineage_budget_credits: 15,
     };
     expect(isReadyToShip(winnerFix)).toBe(true);
     expect(displayState(winnerFix)).toBe("out_of_budget");
@@ -186,7 +186,7 @@ describe("EpochLifecycle", () => {
     await waitFor(() => {
       expect(postSpy).toHaveBeenCalledWith(
         `/simulate/api/agent-fix-runs/${winnerFix.id}/continue/`,
-        { budget_credits: 2500 },
+        { budget_credits: 25 },
       );
     });
     expect(screen.getByTestId("stay-here")).toBeInTheDocument();
@@ -234,8 +234,8 @@ describe("EpochLifecycle", () => {
       ...readyFixture,
       state: "out_of_budget",
       continuable: true,
-      lineage_spent_credits: 900,
-      lineage_budget_credits: 1500,
+      lineage_spent_credits: 9,
+      lineage_budget_credits: 15,
       candidates: [],
     };
     const postSpy = vi
@@ -253,20 +253,20 @@ describe("EpochLifecycle", () => {
     await waitFor(() => {
       expect(postSpy).toHaveBeenCalledWith(
         `/simulate/api/agent-fix-runs/${paused.id}/continue/`,
-        { budget_credits: 2500, extra_minutes: 30 },
+        { budget_credits: 25, extra_minutes: 30 },
       );
     });
   });
 
-  it("allows extending time on out_of_time even when credits are already at max 50,000", async () => {
+  it("allows extending time on out_of_time even when credits are already at max 500", async () => {
     const maxedOutOfTime = {
       ...readyFixture,
       state: "out_of_time",
       continuable: true,
-      spent_credits: 12000,
-      lineage_spent_credits: 12000,
-      lineage_budget_credits: 50000,
-      request: { ...readyFixture.request, budget_credits: 50000 },
+      spent_credits: 120,
+      lineage_spent_credits: 120,
+      lineage_budget_credits: 500,
+      request: { ...readyFixture.request, budget_credits: 500 },
       candidates: [],
       report: {
         ending: "out_of_time",
@@ -284,7 +284,7 @@ describe("EpochLifecycle", () => {
       <FixFinishedView fix={maxedOutOfTime} tab="trials" onTab={() => {}} />,
     );
     expect(screen.getByTestId("extend-epoch-bar")).toBeInTheDocument();
-    expect(screen.getByText(/Budget already at max 50,000 credits/i)).toBeInTheDocument();
+    expect(screen.getByText(/Budget already at max 500 credits/i)).toBeInTheDocument();
 
     fireEvent.click(
       screen.getByRole("button", { name: "Add time and continue" }),

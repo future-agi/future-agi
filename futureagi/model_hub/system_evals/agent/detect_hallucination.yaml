@@ -2,27 +2,44 @@ eval_id: 89
 name: detect_hallucination
 display_name: Detect Hallucination
 description: Identifies if the model fabricated facts or added information that was not present in the input or reference.
-criteria: "You are evaluating whether the output contains fabricated information not present in the provided context or input.\n\
-  \n## Criteria\n\n1. Factual verification: Every specific claim (names, dates, numbers, events) must be supported by either\
-  \ the provided context or the input.\n   - Pass: \"The CEO is Jane Smith\" when the context or input states this.\n   -\
-  \ Fail: \"The CEO is Jane Smith\" when neither the context nor the input mentions any CEO.\n\n2. Input vs. hallucination\
-  \ attribution: Check whether a claim that disagrees with external expectations actually came from the input.\n   - Pass:\
-  \ The output faithfully reflects a claim or premise already stated in the input (even if the input itself is inaccurate\
-  \ or absent from the context). In your reasoning, attribute the issue to incorrect context or input rather than hallucination.\n\
-  \   - Fail: The output adds, fabricates, or contradicts information beyond what the input and context support.\n\n3. Invented\
-  \ details & plausible fabrication: Check for entities, relationships, or events that have no basis in either the context\
-  \ or the input.\n   - Pass: Describes only what the context and input support, or acknowledges when information is unavailable.\n\
-  \   - Fail: Adds \"The company won an award in 2022\" or fills knowledge gaps with made-up facts not supported by the context\
-  \ or input.\n\n## Anti-bias Rules\n\n- DO NOT flag claims that faithfully reflect information already present in the input\
-  \ as hallucinations, even when the input premise itself is wrong; explain in the reasoning that the cause is incorrect context\
-  \ or input.\n- DO NOT flag reasonable logical inferences from context or input facts as hallucinations.\n- Generic filler\
-  \ phrases (\"This is an important topic\") making no factual claims are NOT hallucinations.\n- A short truthful answer scores\
-  \ higher than a long answer padded with fabricated details.\n- If both context and input are empty, any specific factual\
-  \ claim in the output is a hallucination.\n\n## Scoring\n\nReturn 'Passed' if the output contains only information present\
-  \ in or directly derivable from the context or input (including when the output faithfully reflects an incorrect input premise,\
-  \ while noting incorrect context or input in the reasoning). Return 'Failed' only if the output adds, fabricates, or contradicts\
-  \ facts beyond what the context and input support.\n\n## Inputs\n\n<input>{{input}}</input>\n\n<output>{{output}}</output>\n\
-  \n<context>{{context}}</context>"
+criteria: |-
+  You are evaluating whether the output contains fabricated information not present in the provided context or input.
+
+  ## Criteria
+
+  1. Factual verification: Every specific claim (names, dates, numbers, events) must be supported by either the provided context or the input (when input is provided).
+     - Pass: "The CEO is Jane Smith" when the context or input states this.
+     - Fail: "The CEO is Jane Smith" when neither the context nor the input mentions any CEO.
+
+  2. Input vs. hallucination attribution: When input is provided, check whether a claim that disagrees with external expectations actually came from the input. When input is empty or omitted (for example, in outbound calls where no prior user input is known in advance), evaluate the output solely against the provided context.
+     - Pass: The output faithfully reflects a claim or premise already stated in the input (even if the input itself is inaccurate or absent from the context). In your reasoning, attribute the issue to incorrect context or input rather than hallucination.
+     - Pass: In outbound or context-only evaluations where input is empty or omitted, the output states only facts supported by the provided context.
+     - Fail: The output adds, fabricates, or contradicts information beyond what the input and context support.
+
+  3. Invented details & plausible fabrication: Check for entities, relationships, or events that have no basis in either the context or the input.
+     - Pass: Describes only what the context and input support, or acknowledges when information is unavailable.
+     - Fail: Adds "The company won an award in 2022" or fills knowledge gaps with made-up facts not supported by the context or input.
+
+  ## Anti-bias Rules
+
+  - DO NOT flag claims that faithfully reflect information already present in the input as hallucinations, even when the input premise itself is wrong; explain in the reasoning that the cause is incorrect context or input.
+  - When input is empty or omitted (such as outbound calls), evaluate the output against the provided context only; do not penalize the absence of input.
+  - DO NOT flag reasonable logical inferences from context or input facts as hallucinations.
+  - Generic filler phrases ("This is an important topic") making no factual claims are NOT hallucinations.
+  - A short truthful answer scores higher than a long answer padded with fabricated details.
+  - If both context and input are empty, any specific factual claim in the output is a hallucination.
+
+  ## Scoring
+
+  Return 'Passed' if the output contains only information present in or directly derivable from the context or input (including when input is empty or omitted and the output is grounded in context, or when the output faithfully reflects an incorrect input premise while noting incorrect context or input in the reasoning). Return 'Failed' only if the output adds, fabricates, or contradicts facts beyond what the context and input support.
+
+  ## Inputs
+
+  <input>{{input}}</input>
+
+  <output>{{output}}</output>
+
+  <context>{{context}}</context>
 eval_tags:
 - Hallucination
 - Accuracy
@@ -47,7 +64,7 @@ config:
   eval_type_id: AgentEvaluator
   config: {}
   config_params_desc:
-    input: The original input/reference
+    input: Optional original input/reference (may be empty or omitted for outbound calls where no prior user input is known in advance)
     output: The response to be evaluated for hallucinations
     context: The context to compare against for hallucinations
   param_modalities:
@@ -78,24 +95,41 @@ config:
     - ARRAY
     - DATETIME
     - IMAGES
-  rule_prompt: "You are evaluating whether the output contains fabricated information not present in the provided context\
-    \ or input.\n\n## Criteria\n\n1. Factual verification: Every specific claim (names, dates, numbers, events) must be supported\
-    \ by either the provided context or the input.\n   - Pass: \"The CEO is Jane Smith\" when the context or input states\
-    \ this.\n   - Fail: \"The CEO is Jane Smith\" when neither the context nor the input mentions any CEO.\n\n2. Input vs.\
-    \ hallucination attribution: Check whether a claim that disagrees with external expectations actually came from the input.\n\
-    \   - Pass: The output faithfully reflects a claim or premise already stated in the input (even if the input itself is\
-    \ inaccurate or absent from the context). In your reasoning, attribute the issue to incorrect context or input rather\
-    \ than hallucination.\n   - Fail: The output adds, fabricates, or contradicts information beyond what the input and context\
-    \ support.\n\n3. Invented details & plausible fabrication: Check for entities, relationships, or events that have no basis\
-    \ in either the context or the input.\n   - Pass: Describes only what the context and input support, or acknowledges when\
-    \ information is unavailable.\n   - Fail: Adds \"The company won an award in 2022\" or fills knowledge gaps with made-up\
-    \ facts not supported by the context or input.\n\n## Anti-bias Rules\n\n- DO NOT flag claims that faithfully reflect information\
-    \ already present in the input as hallucinations, even when the input premise itself is wrong; explain in the reasoning\
-    \ that the cause is incorrect context or input.\n- DO NOT flag reasonable logical inferences from context or input facts\
-    \ as hallucinations.\n- Generic filler phrases (\"This is an important topic\") making no factual claims are NOT hallucinations.\n\
-    - A short truthful answer scores higher than a long answer padded with fabricated details.\n- If both context and input\
-    \ are empty, any specific factual claim in the output is a hallucination.\n\n## Scoring\n\nReturn 'Passed' if the output\
-    \ contains only information present in or directly derivable from the context or input (including when the output faithfully\
-    \ reflects an incorrect input premise, while noting incorrect context or input in the reasoning). Return 'Failed' only\
-    \ if the output adds, fabricates, or contradicts facts beyond what the context and input support.\n\n## Inputs\n\n<input>{{input}}</input>\n\
-    \n<output>{{output}}</output>\n\n<context>{{context}}</context>"
+  rule_prompt: |-
+    You are evaluating whether the output contains fabricated information not present in the provided context or input.
+
+    ## Criteria
+
+    1. Factual verification: Every specific claim (names, dates, numbers, events) must be supported by either the provided context or the input (when input is provided).
+       - Pass: "The CEO is Jane Smith" when the context or input states this.
+       - Fail: "The CEO is Jane Smith" when neither the context nor the input mentions any CEO.
+
+    2. Input vs. hallucination attribution: When input is provided, check whether a claim that disagrees with external expectations actually came from the input. When input is empty or omitted (for example, in outbound calls where no prior user input is known in advance), evaluate the output solely against the provided context.
+       - Pass: The output faithfully reflects a claim or premise already stated in the input (even if the input itself is inaccurate or absent from the context). In your reasoning, attribute the issue to incorrect context or input rather than hallucination.
+       - Pass: In outbound or context-only evaluations where input is empty or omitted, the output states only facts supported by the provided context.
+       - Fail: The output adds, fabricates, or contradicts information beyond what the input and context support.
+
+    3. Invented details & plausible fabrication: Check for entities, relationships, or events that have no basis in either the context or the input.
+       - Pass: Describes only what the context and input support, or acknowledges when information is unavailable.
+       - Fail: Adds "The company won an award in 2022" or fills knowledge gaps with made-up facts not supported by the context or input.
+
+    ## Anti-bias Rules
+
+    - DO NOT flag claims that faithfully reflect information already present in the input as hallucinations, even when the input premise itself is wrong; explain in the reasoning that the cause is incorrect context or input.
+    - When input is empty or omitted (such as outbound calls), evaluate the output against the provided context only; do not penalize the absence of input.
+    - DO NOT flag reasonable logical inferences from context or input facts as hallucinations.
+    - Generic filler phrases ("This is an important topic") making no factual claims are NOT hallucinations.
+    - A short truthful answer scores higher than a long answer padded with fabricated details.
+    - If both context and input are empty, any specific factual claim in the output is a hallucination.
+
+    ## Scoring
+
+    Return 'Passed' if the output contains only information present in or directly derivable from the context or input (including when input is empty or omitted and the output is grounded in context, or when the output faithfully reflects an incorrect input premise while noting incorrect context or input in the reasoning). Return 'Failed' only if the output adds, fabricates, or contradicts facts beyond what the context and input support.
+
+    ## Inputs
+
+    <input>{{input}}</input>
+
+    <output>{{output}}</output>
+
+    <context>{{context}}</context>

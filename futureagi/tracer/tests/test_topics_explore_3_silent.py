@@ -18,7 +18,7 @@ from tracer.services.topics.explore.silent import (
 
 pytestmark = [pytest.mark.unit]
 
-NAMES = {"want": "What users want", "short": "Where it falls short"}
+NAMES = {"want": "What users want", "short": "Where AI falls short"}
 END = datetime(2026, 12, 9, tzinfo=UTC)
 WINDOW = (END - timedelta(days=7), END)
 
@@ -368,3 +368,46 @@ def test_live_reads_signals_errors_and_the_previous_window(observe_project):
     assert out["items"][0]["name"] == "Promo code"
     assert out["extra"]["avg_signal_rate"] == pytest.approx(28 / 200)
     assert out["answer"]["text"] == "Promo code · 50% re-asked · 0 errors"
+
+
+@pytest.mark.django_db
+def test_switching_the_signal_reads_the_counts_once(observe_project):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from tracer.models.topics import Topic, TopicConfig
+
+    project = observe_project
+    TopicConfig.objects.create(project=project, enabled=True, status="live")
+    promo = Topic.objects.create(project=project, lens="want", name="Promo code")
+    now = END - timedelta(days=2)
+    for i in range(40):
+        f = _fact(
+            project,
+            now,
+            signals={"reasked": 1 if i < 20 else 0, "corrected": 1 if i < 4 else 0},
+        )
+        _assign(project, "want", f, promo)
+
+    def read(signal):
+        return compute(
+            project,
+            lens="want",
+            window=WINDOW,
+            compare="prev7",
+            measure_id="resolution_rate",
+            unit_ids=None,
+            topic_id=None,
+            params={"signal": signal},
+            source="live",
+        )
+
+    first = read("reasked")
+    with CaptureQueriesContext(connection) as switched:
+        second = read("corrected")
+
+    counted = [q for q in switched.captured_queries if "COUNT(" in q["sql"].upper()]
+    assert counted == []
+    assert first["items"][0]["signal_rate"] == pytest.approx(0.5)
+    assert second["extra"]["signal"] == "corrected"
+    assert second["items"][0]["signal_rate"] == pytest.approx(0.1)

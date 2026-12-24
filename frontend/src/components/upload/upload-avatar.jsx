@@ -89,7 +89,7 @@ export default function UploadAvatar({
         }),
       }}
     >
-      <Iconify icon="solar:camera-add-bold" width={32} />
+      <Iconify icon="solar:camera-add-bold" width={29} />
 
       <Typography variant="caption">
         {file ? "Update photo" : "Upload photo"}

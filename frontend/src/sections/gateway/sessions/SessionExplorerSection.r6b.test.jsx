@@ -118,7 +118,7 @@ describe("Sessions grid at 1440 px", () => {
     expect(grid.props.columnDefs.filter((c) => c.pinned)).toEqual([]);
   });
 
-  it("shows a named session by its name with its id behind Copy session reference", async () => {
+  it("shows a named session by its name, its id copied from the drawer", async () => {
     const user = userEvent.setup();
     const writeText = vi.fn().mockResolvedValue();
     Object.defineProperty(navigator, "clipboard", {
@@ -130,9 +130,11 @@ describe("Sessions grid at 1440 px", () => {
     const name = await table.findByText("Refund flow test");
     const row = name.closest("tr");
     expect(row).not.toHaveTextContent(NAMED_ID);
-    await user.click(
-      within(row).getByRole("button", { name: "Copy session reference" }),
-    );
-    expect(writeText).toHaveBeenCalledWith(NAMED_ID);
+    // The id is copied from the drawer, not the row.
+    expect(
+      within(row).queryByRole("button", { name: "Copy session reference" }),
+    ).toBeNull();
+    expect(user).toBeTruthy();
+    expect(writeText).not.toHaveBeenCalled();
   });
 });

@@ -559,3 +559,86 @@ class TestDraft:
             "critical": False,
             "new": True,
         }
+
+
+class TestReviewPagination:
+    """Optional cases pagination and progress-only polling on the review read."""
+
+    def test_cases_offset_and_limit_slice_cases_while_keeping_full_progress(
+        self, client, environment, project
+    ):
+        evidence_import = _import(
+            environment,
+            project,
+            [DRAFTED, DRAFTED, DRAFTED, DRAFTED, DRAFTED],
+        )
+        all_ids = _ids(evidence_import)
+
+        first = client.get(
+            _route(environment, evidence_import, "review/"),
+            {"cases_offset": 0, "cases_limit": 2},
+        )
+        second = client.get(
+            _route(environment, evidence_import, "review/"),
+            {"cases_offset": 2, "cases_limit": 2},
+        )
+        tail = client.get(
+            _route(environment, evidence_import, "review/"),
+            {"cases_offset": 4, "cases_limit": 10},
+        )
+
+        assert first.status_code == status.HTTP_200_OK, first.data
+        assert second.status_code == status.HTTP_200_OK, second.data
+        assert tail.status_code == status.HTTP_200_OK, tail.data
+        assert [str(c["id"]) for c in first.data["cases"]] == all_ids[0:2]
+        assert [str(c["id"]) for c in second.data["cases"]] == all_ids[2:4]
+        assert [str(c["id"]) for c in tail.data["cases"]] == all_ids[4:5]
+        for page in (first, second, tail):
+            assert page.data["progress"]["total"] == 5
+            assert page.data["progress"]["drafted"] == 5
+
+    def test_cases_limit_zero_returns_progress_without_cases(
+        self, client, environment, project
+    ):
+        evidence_import = _import(
+            environment,
+            project,
+            [
+                DRAFTED,
+                EvidenceImportCase.Status.QUEUED,
+                EvidenceImportCase.Status.BLOCKED,
+            ],
+        )
+
+        response = client.get(
+            _route(environment, evidence_import, "review/"),
+            {"cases_limit": 0},
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.data["cases"] == []
+        assert response.data["progress"]["total"] == 3
+        assert response.data["progress"]["drafted"] == 1
+        assert response.data["progress"]["queued"] == 1
+        assert response.data["progress"]["blocked"] == 1
+
+    @pytest.mark.parametrize(
+        "params",
+        [
+            {"cases_offset": "-1"},
+            {"cases_limit": "-5"},
+            {"cases_offset": "abc"},
+            {"cases_limit": "nope"},
+        ],
+    )
+    def test_invalid_pagination_params_return_400(
+        self, client, environment, project, params
+    ):
+        evidence_import = _import(environment, project, [DRAFTED])
+
+        response = client.get(
+            _route(environment, evidence_import, "review/"),
+            params,
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST

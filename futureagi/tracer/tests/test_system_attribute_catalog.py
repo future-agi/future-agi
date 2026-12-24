@@ -60,16 +60,26 @@ class _Executor:
 
 
 def test_model_and_customer_model_have_disjoint_catalog_identities():
-    for query, source_kind, value in (
-        (CUSTOM_QUERY, "custom_attribute", "customer-value"),
-        (SYSTEM_QUERY, "system_attribute", "gpt-4.1"),
+    custom_column = "attrs_string[%(dv_key)s]"
+    for query, source_kind, value, column in (
+        (CUSTOM_QUERY, "custom_attribute", "customer-value", custom_column),
+        (SYSTEM_QUERY, "system_attribute", "gpt-4.1", "toString(model)"),
     ):
         executor = _Executor([{"attribute_type": "string"}], [_row(value)])
+        sent = []
+
+        def trace_execute(sql, params, settings, timeout_ms, sent=sent):
+            sent.append(sql)
+            return []
+
         page = PropertyCatalogValueReader(
-            executor, catalog_database="test_index"
+            executor, catalog_database="test_index", trace_execute=trace_execute
         ).read_page(scope=SCOPE, query=query, page_size=10)
 
         assert page.values[0].value == value
+        # Deleted spans are asked about the column the value is indexed from.
+        (look,) = sent
+        assert f"SELECT {column} AS dv_value" in look
         assert len(executor.calls) == 2
         for sql, params, _kwargs in executor.calls:
             assert "k.source_kind = %(source_kind)s" in sql
@@ -96,7 +106,9 @@ def test_system_value_cursor_identity_binds_source_kind(query, changed):
         key=lambda row: (row["value_fingerprint"], row["value_json"]),
     )
     executor = _Executor([{"attribute_type": "string"}], rows)
-    reader = PropertyCatalogValueReader(executor, catalog_database="test_index")
+    reader = PropertyCatalogValueReader(
+        executor, catalog_database="test_index", trace_execute=lambda *_: []
+    )
     first = reader.read_page(scope=SCOPE, query=query, page_size=1)
     assert first.has_more and first.next_cursor
 

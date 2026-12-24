@@ -158,7 +158,7 @@ const TestRunDetailHeader = () => {
                 onClick={() => exportLogs()}
                 startIcon={
                   <SvgColor
-                    width={16}
+                    width={14}
                     src="/assets/icons/action_buttons/ic_download.svg"
                     sx={{
                       color: "text.primary",
@@ -180,8 +180,8 @@ const TestRunDetailHeader = () => {
                   startIcon={
                     <Iconify
                       icon="solar:stop-circle-linear"
-                      width="14px"
-                      height="14px"
+                      width="13px"
+                      height="13px"
                       sx={{
                         cursor: "pointer",
                         marginRight: "-2px",

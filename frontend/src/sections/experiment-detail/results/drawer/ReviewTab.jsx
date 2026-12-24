@@ -296,7 +296,7 @@ const ReviewTab = ({
             }
             sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
           >
-            <Iconify icon="solar:checklist-linear" width={15} />
+            <Iconify icon="solar:checklist-linear" width={14} />
             Review in queue
             {Number.isFinite(queue.item_count)
               ? ` (${queue.completed_count ?? 0}/${queue.item_count})`
@@ -319,7 +319,7 @@ const ReviewTab = ({
           <Stack direction="row" alignItems="center" gap={1}>
             <Iconify
               icon="solar:check-circle-bold"
-              width={20}
+              width={18}
               sx={{ color: tally.skipped.length ? "status.warning.fg" : "status.success.fg" }}
             />
             <Typography

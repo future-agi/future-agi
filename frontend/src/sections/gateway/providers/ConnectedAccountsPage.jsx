@@ -15,8 +15,8 @@ import AccountPoolsAnalyticsTab from "./AccountPoolsAnalyticsTab";
 import AccountPoolsPanel from "./AccountPoolsPanel";
 
 const PAGE_TABS = [
-  { id: "accounts", label: "OAuth Accounts" },
-  { id: "usage", label: "Usage & Logs" },
+  { id: "accounts", label: "OAuth accounts" },
+  { id: "usage", label: "Usage and logs" },
 ];
 
 export default function ConnectedAccountsPage() {
@@ -88,24 +88,23 @@ export default function ConnectedAccountsPage() {
       title="Connected accounts"
       description={
         <>
-          Connect your team&apos;s AI subscriptions via OAuth. Looking to add API
-          keys? Go to{" "}
+          Connect your team&apos;s AI subscriptions via OAuth. Looking to add
+          API keys? Go to{" "}
           <Link
+            color="text.link"
             component={RouterLink}
             href={paths.dashboard.gateway.providers}
             underline="hover"
-            color="text.primary"
-            fontWeight={600}
             data-testid="accounts-to-providers-link"
           >
-            Providers (BYOK) →
+            Providers
           </Link>
         </>
       }
       testId="gateway-connected-accounts-page"
     >
       <Stack spacing={2.5}>
-        <Box sx={{ borderBottom: 1, borderColor: "divider" }}>
+        <Box>
           <CustomTabs
             value={activeTab}
             onChange={handleTabChange}

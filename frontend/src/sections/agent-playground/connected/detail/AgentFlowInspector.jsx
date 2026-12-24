@@ -80,7 +80,7 @@ function PromptValue({ text, isFullscreen }) {
         data-testid="agent-flow-prompt"
         sx={{
           typography: "s1",
-          lineHeight: "20px",
+          lineHeight: "18px",
           whiteSpace: "pre-wrap",
           overflowWrap: "anywhere",
           color: "text.primary",
@@ -176,7 +176,7 @@ function InspectorHeader({ unit, index, total, isChain, onStep }) {
             >
               <Iconify
                 icon={copied ? "solar:check-read-linear" : "solar:copy-linear"}
-                width={15}
+                width={14}
               />
             </IconButton>
           </CustomTooltip>
@@ -188,7 +188,7 @@ function InspectorHeader({ unit, index, total, isChain, onStep }) {
             onClick={() => onStep(-1)}
             sx={{ color: "text.secondary" }}
           >
-            <Iconify icon="solar:alt-arrow-left-linear" width={15} />
+            <Iconify icon="solar:alt-arrow-left-linear" width={14} />
           </IconButton>
         </CustomTooltip>
         <CustomTooltip show arrow size="small" title="Next agent">
@@ -198,7 +198,7 @@ function InspectorHeader({ unit, index, total, isChain, onStep }) {
             onClick={() => onStep(1)}
             sx={{ color: "text.secondary" }}
           >
-            <Iconify icon="solar:alt-arrow-right-linear" width={15} />
+            <Iconify icon="solar:alt-arrow-right-linear" width={14} />
           </IconButton>
         </CustomTooltip>
       </Stack>
@@ -311,7 +311,7 @@ export default function AgentDetails({
                   >
                     <Iconify
                       icon="solar:widget-linear"
-                      width={12}
+                      width={11}
                       aria-hidden="true"
                       sx={{ color: "text.tertiary", flexShrink: 0 }}
                     />
@@ -380,7 +380,7 @@ export default function AgentDetails({
                   >
                     <Iconify
                       icon="solar:arrow-right-linear"
-                      width={13}
+                      width={12}
                       aria-hidden="true"
                       sx={{ flexShrink: 0 }}
                     />

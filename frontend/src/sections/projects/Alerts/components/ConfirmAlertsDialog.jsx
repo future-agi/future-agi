@@ -46,8 +46,8 @@ const RowItem = ({ name, onRemove, disabled }) => {
       >
         <SvgColor
           sx={{
-            height: 16,
-            width: 16,
+            height: 14,
+            width: 14,
             bgcolor: "text.primary",
           }}
           src="/assets/icons/ic_close.svg"

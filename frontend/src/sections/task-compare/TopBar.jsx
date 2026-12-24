@@ -210,7 +210,7 @@ export default function TopBar({
           size="small"
           color="inherit"
           onClick={onBack}
-          startIcon={<Iconify icon="solar:alt-arrow-left-linear" width={16} />}
+          startIcon={<Iconify icon="solar:alt-arrow-left-linear" width={14} />}
           sx={{
             flexShrink: 0,
             color: "text.secondary",
@@ -305,7 +305,7 @@ export default function TopBar({
             size="small"
             color="inherit"
             onClick={onOpenSource}
-            endIcon={<Iconify icon="solar:square-top-down-linear" width={14} />}
+            endIcon={<Iconify icon="solar:square-top-down-linear" width={13} />}
             sx={{
               flexShrink: 0,
               typography: "s2",

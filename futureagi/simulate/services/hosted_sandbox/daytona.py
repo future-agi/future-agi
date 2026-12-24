@@ -3,9 +3,11 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import logging
+import os
 import re
 import shlex
-from collections.abc import Callable, Collection
+import tempfile
+from collections.abc import Callable, Collection, Iterator
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -18,6 +20,7 @@ from .base import (
     SandboxCommandNotSentError,
     SandboxCommandRequest,
     SandboxConflictError,
+    SandboxFileNotFoundError,
     SandboxIsolationUnavailable,
     SandboxLaunchSpec,
     SandboxNotFoundError,
@@ -224,11 +227,71 @@ class DaytonaProcessProxy(DaytonaToolboxProxy):
         )
 
 
+_DAYTONA_STREAM_CHUNK_BYTES = 64 * 1024
+
+
+class DaytonaFileSystemProxy(DaytonaToolboxProxy):
+    def download_file_stream(
+        self, path: str, timeout: int | None = None
+    ) -> Iterator[bytes]:
+        native = getattr(self._toolbox, "download_file_stream", None)
+        if callable(native):
+            stream = _call(native, path, timeout)
+            try:
+                yield from stream
+            except Exception as exc:
+                translated = _translate_error(exc)
+                if translated is None:
+                    raise
+                if isinstance(translated, SandboxNotFoundError):
+                    raise SandboxFileNotFoundError(str(exc)) from exc
+                raise translated from exc
+            finally:
+                close = getattr(stream, "close", None)
+                if close is not None:
+                    close()
+            return
+
+        # Fallback when the installed Daytona SDK only exposes download_file:
+        # stream via a temp file when local_path is supported, else chunk bytes.
+        tmp_path: str | None = None
+        try:
+            with tempfile.NamedTemporaryFile(delete=False) as tmp:
+                tmp_path = tmp.name
+            try:
+                data = _call(
+                    self._toolbox.download_file,
+                    path,
+                    local_path=tmp_path,
+                    timeout=timeout,
+                )
+            except TypeError:
+                data = _call(self._toolbox.download_file, path, timeout=timeout)
+            except SandboxNotFoundError as exc:
+                raise SandboxFileNotFoundError(str(exc)) from exc
+
+            if isinstance(data, (bytes, bytearray)):
+                view = memoryview(data)
+                for offset in range(0, len(view), _DAYTONA_STREAM_CHUNK_BYTES):
+                    yield bytes(view[offset : offset + _DAYTONA_STREAM_CHUNK_BYTES])
+                return
+
+            with open(tmp_path, "rb") as handle:
+                while chunk := handle.read(_DAYTONA_STREAM_CHUNK_BYTES):
+                    yield chunk
+        finally:
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+
+
 class DaytonaSandbox:
     def __init__(self, sandbox: Any) -> None:
         self._sandbox = sandbox
         self.id = str(sandbox.id)
-        self.fs = DaytonaToolboxProxy(sandbox.fs)
+        self.fs = DaytonaFileSystemProxy(sandbox.fs)
         self.process = DaytonaProcessProxy(sandbox.process)
 
     def delete(self) -> None:

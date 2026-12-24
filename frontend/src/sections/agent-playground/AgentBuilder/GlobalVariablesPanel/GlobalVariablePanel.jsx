@@ -31,7 +31,7 @@ export default function GlobalVariablePanel({
           startIcon={
             <SvgColor
               sx={{
-                width: "16px",
+                width: "14px",
                 cursor: "pointer",
                 color: "text.primary",
               }}

@@ -15,29 +15,39 @@ import HubIcon from "./HubIcon";
 // Like, with its count (SPEC §6.1): a quiet text button beside More in the
 // entry's title block, so it never competes with the run command. Signed-in
 // browser sessions only; likers are private. Without a session the button
-// is disabled and says why. The count and its definition show once there is
-// a like: a new entry reads "Like", never "Like 0".
+// is disabled and says why. While it is not known who is looking (`signedIn`
+// undefined) it waits as "Like"; when that answer failed, it says so and asks
+// again (`onRetryAccount`). The count and its definition show once there is a
+// like: a new entry reads "Like", never "Like 0".
 export default function LikeButton({
   publisher,
   name,
   likes,
   likedByMe,
   signedIn,
+  onRetryAccount,
 }) {
   const like = useLike(publisher, name);
   const anchor = useRef(null);
   const liked = Boolean(likedByMe);
   const unverified = like.isError && like.error?.code === EMAIL_UNVERIFIED;
-  const label = !signedIn ? "Sign in to like" : liked ? "Liked" : "Like";
+  const label = onRetryAccount
+    ? "Your account did not load. Try again"
+    : signedIn === false
+      ? "Sign in to like"
+      : liked
+        ? "Liked"
+        : "Like";
   const count = countIfAny(likes);
   const button = (
     <Button
       size="small"
       variant="text"
       color={liked ? "primary" : "inherit"}
-      disabled={!signedIn || like.isPending}
-      onClick={() => like.mutate(liked)}
-      aria-pressed={liked}
+      disabled={!onRetryAccount && (!signedIn || like.isPending)}
+      onClick={() => (onRetryAccount ? onRetryAccount() : like.mutate(liked))}
+      aria-pressed={onRetryAccount ? undefined : liked}
+      aria-busy={(signedIn === undefined && !onRetryAccount) || undefined}
       data-testid="hub-like-button"
       startIcon={<HubIcon name="heart" size={15} filled={liked} />}
       sx={{
@@ -92,4 +102,5 @@ LikeButton.propTypes = {
   likes: PropTypes.number,
   likedByMe: PropTypes.bool,
   signedIn: PropTypes.bool,
+  onRetryAccount: PropTypes.func,
 };

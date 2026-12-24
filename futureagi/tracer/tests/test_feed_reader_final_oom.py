@@ -17,9 +17,15 @@ the primary-key prefix prunes too. A revert of either fails here, not as a prod
 OOM.
 """
 
+from datetime import UTC, datetime
+
 import pytest
 
-from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+from tracer.services.clickhouse.v2.span_reader import (
+    _FEED_TRACE_BATCH_SIZE,
+    _FEED_TRACE_SINGLE_READ_MIN,
+    CHSpanReader,
+)
 
 
 class _RecordingClient:
@@ -138,6 +144,65 @@ def test_trace_session_ids_batches_large_issue_and_keeps_first_root():
 
     assert [len(batch) for batch in client.batches] == [1000, 1000, 501]
     assert result == dict.fromkeys(trace_ids, "session-1")
+
+
+class _BatchLogClient(_RecordingClient):
+    """Also keeps the number of trace ids each statement was given."""
+
+    def __init__(self):
+        super().__init__()
+        self.batches = []
+
+    def query(self, sql, parameters=None, settings=None):
+        self.batches.append(len(parameters.get("tids") or parameters["trace_ids"]))
+        return super().query(sql, parameters, settings)
+
+
+# The Feed reads that take every member trace of the clusters in scope, with the
+# name each binds the ids under.
+_MEMBER_TRACE_READS = [
+    ("distinct_end_users_by_trace_ids", "tids"),
+    ("trace_session_ids_by_trace_ids", "trace_ids"),
+]
+
+
+@pytest.mark.parametrize(("method", "ids_param"), _MEMBER_TRACE_READS)
+def test_many_member_traces_are_one_bounded_read(method, ids_param):
+    """Past the threshold one statement answers for every id: no FINAL merge per
+    1,000 traces, scoped to the projects, and stopped by the server."""
+    client = _BatchLogClient()
+    trace_ids = [f"trace-{i}" for i in range(_FEED_TRACE_SINGLE_READ_MIN + 1)]
+
+    getattr(_reader_with(client), method)(trace_ids, ["p1"])
+
+    assert client.batches == [len(trace_ids)]
+    assert set(client.params[ids_param]) == set(trace_ids)
+    assert "spans FINAL" not in client.sql
+    assert "project_id IN %(" in client.sql
+    # Without FINAL the newest version is chosen before deleted rows are left out.
+    assert client.sql.index("argMax(") < client.sql.index(" = 0")
+    # A UUID literal is about 40 bytes of statement text.
+    assert client.settings["max_query_size"] > 40 * len(trace_ids)
+    assert client.settings["max_execution_time"] > 0
+
+
+@pytest.mark.parametrize(("method", "_ids_param"), _MEMBER_TRACE_READS)
+@pytest.mark.parametrize("case", ["no-project", "server-locked"])
+def test_member_trace_reads_stay_batched_without_scope_or_settings(
+    method, _ids_param, case
+):
+    """One read needs a project to prune by, and a client that may raise the
+    statement-size limit for its id list."""
+    client = _BatchLogClient()
+    client.server_enforced_readonly = case == "server-locked"
+    trace_ids = [f"trace-{i}" for i in range(_FEED_TRACE_SINGLE_READ_MIN + 1)]
+
+    getattr(_reader_with(client), method)(
+        trace_ids, None if case == "no-project" else ["p1"]
+    )
+
+    assert sum(client.batches) == len(trace_ids)
+    assert max(client.batches) == _FEED_TRACE_BATCH_SIZE
 
 
 def test_per_trace_root_span_start_times_is_final_oom_safe():
@@ -276,29 +341,51 @@ def test_users_affected_in_window_threads_project():
     reader.distinct_end_users_by_trace_ids.assert_called_once_with(["t1"], ["p1"])
 
 
+def test_users_affected_reads_session_members_without_their_start_times():
+    """A session member counts the users of every turn. The turns' order does not
+    matter to a count, so their root start times are not read."""
+    cm, reader = _reader_cm()
+    reader.session_trace_ids_map.return_value = {"s1": ["t1", "t2"]}
+    reader.distinct_end_users_by_trace_ids.return_value = {
+        "t1": {"u1"},
+        "t2": {"u1", "u2"},
+    }
+    with patch.object(feed, "get_reader", return_value=cm):
+        counts = feed._fetch_users_affected_batch([(None, "s1", "c1", "p1")])
+
+    assert counts == {"c1": 2}
+    reader.session_trace_ids_map.assert_called_once_with("p1", ["s1"])
+    reader.per_trace_root_span_start_times.assert_not_called()
+
+
 def test_project_scope_eval_denominator_preserves_arrival_time_parity():
+    """The window stays on arrival time; the start-time floor below it is what
+    lets the read skip the partitions of the project's older history."""
     cm, reader = _reader_cm()
     reader.count_with_filters.return_value = 7
+    start = datetime(2026, 7, 8, tzinfo=UTC)
+    end = datetime(2026, 7, 9, tzinfo=UTC)
+    floor = datetime(2026, 7, 1, tzinfo=UTC)
 
     with patch.object(feed, "get_reader", return_value=cm):
-        total = feed._project_scope_total(
-            "p1", feed.ClusterSource.EVAL, "2026-07-01", "2026-07-02"
-        )
+        total = feed._project_scope_total("p1", feed.ClusterSource.EVAL, start, end)
 
     assert total == 7
     reader.count_with_filters.assert_called_once_with(
         project_id="p1",
-        created_at_half_open_range=("2026-07-01", "2026-07-02"),
+        created_at_half_open_range=(start, end),
+        start_time_gte=floor,
         roots_only=True,
     )
 
     reader.count_with_filters.reset_mock()
     with patch.object(feed, "get_reader", return_value=cm):
-        total = feed._project_scope_total("p1", feed.ClusterSource.EVAL, "2026-07-01")
+        total = feed._project_scope_total("p1", feed.ClusterSource.EVAL, start)
     assert total == 7
     reader.count_with_filters.assert_called_once_with(
         project_id="p1",
-        created_at_gte="2026-07-01",
+        created_at_gte=start,
+        start_time_gte=floor,
         roots_only=True,
     )
 

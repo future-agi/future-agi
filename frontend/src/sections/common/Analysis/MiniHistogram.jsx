@@ -234,7 +234,7 @@ const MiniHistogram = ({
                 top: -2,
                 left: 4,
                 whiteSpace: "nowrap",
-                lineHeight: "12px",
+                lineHeight: "11px",
               }}
             >
               {thresholdLabel}

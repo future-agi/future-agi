@@ -242,7 +242,7 @@ const CommentComposer = ({
               Nothing to preview yet.
             </Typography>
           ) : (
-            <CellMarkdown text={markdownOf(stored)} fontSize={13} spacing={6} />
+            <CellMarkdown text={markdownOf(stored)} fontSize={12} spacing={6} />
           )}
         </Box>
       )}

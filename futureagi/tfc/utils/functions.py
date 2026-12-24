@@ -8,10 +8,10 @@ import numpy as np
 import structlog
 from django.db.models import Case, Count, F, FloatField, Q, Sum, Value, When
 
-from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
 from model_hub.models.choices import CellStatus, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column
 from model_hub.models.evals_metric import UserEvalMetric
+from model_hub.services.run_prompt_cost import run_prompt_cells_cost
 from model_hub.utils.SQL_queries import SQLQueryHandler
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.utils.clickhouse import ClickHouseClientSingleton
@@ -314,7 +314,7 @@ def get_numeric_choices_score_format(
             deleted=False,
             row__deleted=False,
         )
-        if row_ids:
+        if row_ids is not None:
             cells_query = cells_query.filter(row_id__in=row_ids)
 
         cells_by_column_id = {}
@@ -855,6 +855,11 @@ def _scoped_metric_ids_for_org(
     return [str(mid) for mid in qs.values_list("id", flat=True)]
 
 
+def _selects_no_rows(row_ids):
+    """An empty selection, such as an empty split. ``None`` means every row."""
+    return row_ids is not None and len(row_ids) == 0
+
+
 def get_pass_fail_stats(
     eval_template,
     dataset_id,
@@ -865,7 +870,9 @@ def get_pass_fail_stats(
     scoped_metric_ids = _scoped_metric_ids_for_org(
         dataset_id, eval_template.id, user_eval_metric_ids, organization_id
     )
-    if organization_id is not None and not scoped_metric_ids:
+    if _selects_no_rows(row_ids) or (
+        organization_id is not None and not scoped_metric_ids
+    ):
         return {
             "result": [],
             "total_pass_rate": None,
@@ -985,7 +992,9 @@ def get_score_stats(
     scoped_metric_ids = _scoped_metric_ids_for_org(
         dataset_id, eval_template.id, user_eval_metric_ids, organization_id
     )
-    if organization_id is not None and not scoped_metric_ids:
+    if _selects_no_rows(row_ids) or (
+        organization_id is not None and not scoped_metric_ids
+    ):
         return {"result": [], "total_avg": None}
 
     sql_result = SQLQueryHandler.get_cells_percentile_distribution(
@@ -1063,7 +1072,9 @@ def get_choices_stats(
     scoped_metric_ids = _scoped_metric_ids_for_org(
         dataset_id, eval_template.id, user_eval_metric_ids, organization_id
     )
-    if organization_id is not None and not scoped_metric_ids:
+    if _selects_no_rows(row_ids) or (
+        organization_id is not None and not scoped_metric_ids
+    ):
         return {"result": [], "total_avg": {}}
 
     sql_result = SQLQueryHandler.get_cells_choices_analysis(
@@ -1128,16 +1139,17 @@ def get_prompt_stats(run_prompters, dataset_id, row_ids=None):
 
     def process_run_prompter(run_prompter):
         filter_kwargs = {}
-        if row_ids:
+        if row_ids is not None:
             filter_kwargs["row_id__in"] = row_ids
 
-        cells_stats = Cell.objects.filter(
+        cells = Cell.objects.filter(
             column__source=SourceChoices.RUN_PROMPT.value,
             column__source_id=str(run_prompter.id),
             dataset_id=dataset_id,
             deleted=False,
             **filter_kwargs,
-        ).aggregate(
+        )
+        cells_stats = cells.aggregate(
             total_prompt_tokens=Sum(F("prompt_tokens"), default=0),
             total_completion_tokens=Sum(F("completion_tokens"), default=0),
             total_response_time=Sum(
@@ -1193,19 +1205,23 @@ def get_prompt_stats(run_prompters, dataset_id, row_ids=None):
             ),
         }
 
-        calculated_cost = calculate_total_cost(
-            run_prompter.model,
-            {
-                "prompt_tokens": total_prompt_tokens,
-                "completion_tokens": total_completion_tokens,
-            },
+        # Each cell at the rates in force when it was last run.
+        calculated_cost = (
+            run_prompt_cells_cost(
+                cells,
+                run_prompter.model,
+                totals={
+                    "prompt_tokens": total_prompt_tokens or 0,
+                    "completion_tokens": total_completion_tokens or 0,
+                },
+            )
+            if cells_count
+            else 0.0
         )
 
         return {
             "prompt_result": prompt_result,
-            "calculated_cost": (
-                (calculated_cost.get("total_cost") or 0) if calculated_cost else 0
-            ),
+            "calculated_cost": calculated_cost,
             "total_response_time": total_response_time,
             "timed_cells_count": timed_cells_count,
             "cells_count": cells_count,

@@ -1,8 +1,19 @@
-import { dsSize, dsRadius, dsTypography as type } from "../ds-tokens";
+import {
+  dsSize as compactSize,
+  dsRadius,
+  dsTypography as compactType,
+} from "../ds-tokens";
+import { classicDsSize, classicDsTypography } from "../classic-tokens";
 
 // Product adapter for v0.2 component roles. Vel's extracted overrides supply
 // behavior/states; these pinned roles replace their older v0.1 density.
-export function dsFoundation(theme) {
+// density "classic" keeps the pre-density roles (see <ClassicDensity>).
+export function dsFoundation(theme, density = "compact") {
+  const classic = density === "classic";
+  const type = classic ? classicDsTypography : compactType;
+  const dsSize = classic ? classicDsSize : compactSize;
+  // Literal paddings: [compact, classic].
+  const pad = (compact, classicValue) => (classic ? classicValue : compact);
   const p = theme.palette;
   const focus = { outline: `2px solid ${p.border.focus}`, outlineOffset: 2 };
   // Dimmed: in dark, tertiary is the same grey as labels and helper text, so a
@@ -60,10 +71,10 @@ export function dsFoundation(theme) {
         }),
         input: {
           ...type.body_sm,
-          padding: "6px 12px",
+          padding: pad("4px 10px", "6px 12px"),
           "&::placeholder": placeholder,
         },
-        inputSizeSmall: { padding: "6px 10px" },
+        inputSizeSmall: { padding: pad("4px 8px", "6px 10px") },
       },
     },
     MuiInputLabel: { styleOverrides: { outlined: { "&&&": type.label_md } } },
@@ -93,13 +104,13 @@ export function dsFoundation(theme) {
         root: {
           ...type.body_sm,
           height: dsSize.row.default,
-          paddingTop: 6,
-          paddingBottom: 7,
+          paddingTop: pad(4, 6),
+          paddingBottom: pad(6, 7),
         },
         sizeSmall: {
           height: dsSize.row.compact,
           paddingTop: 4,
-          paddingBottom: 5,
+          paddingBottom: pad(4, 5),
         },
         head: {
           ...type.label_md,
@@ -121,7 +132,7 @@ export function dsFoundation(theme) {
       styleOverrides: {
         root: {
           minHeight: dsSize.control.lg,
-          padding: "4px 12px",
+          padding: pad("4px 10px", "4px 12px"),
           borderBottom: `1px solid ${p.border.default}`,
         },
         title: type.title_xs,
@@ -130,7 +141,10 @@ export function dsFoundation(theme) {
     },
     MuiCardContent: {
       styleOverrides: {
-        root: { padding: 12, "&:last-child": { paddingBottom: 12 } },
+        root: {
+          padding: pad(10, 12),
+          "&:last-child": { paddingBottom: pad(10, 12) },
+        },
       },
     },
     MuiDialogTitle: { styleOverrides: { root: type.title_sm } },

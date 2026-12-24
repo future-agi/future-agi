@@ -207,7 +207,7 @@ const AnnotateDrawerChild = ({
             sx={{ mt: 2 }}
             startIcon={
               <SvgColor
-                width={16}
+                width={14}
                 sx={{ color: "inherit" }}
                 src={"/assets/icons/ic_add.svg"}
               />
@@ -339,14 +339,14 @@ const AnnotateDrawer = ({
                 </ShowComponent>
               </Typography>
               <IconButton onClick={onClose}>
-                <Iconify icon="solar:close-linear" width={20} />
+                <Iconify icon="solar:close-linear" width={18} />
               </IconButton>
             </Box>
 
             <Typography
               sx={{
                 mb: 1,
-                fontSize: "16px",
+                fontSize: "14px",
                 fontWeight: 400,
               }}
             >
@@ -385,7 +385,7 @@ const AnnotateDrawer = ({
                   Learn more
                 </Link>
                 <IconButton onClick={onClose}>
-                  <Iconify icon="solar:close-linear" width={20} />
+                  <Iconify icon="solar:close-linear" width={18} />
                 </IconButton>
               </Box>
             </Box>

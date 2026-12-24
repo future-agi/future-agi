@@ -200,7 +200,7 @@ function DimensionRow({ dim, total, periodMonthCount }) {
               <Typography variant="s3">How this was billed</Typography>
               <Iconify
                 icon="solar:alt-arrow-down-linear"
-                width={12}
+                width={11}
                 sx={{
                   transform: tiersOpen ? "rotate(180deg)" : "none",
                   transition: "transform 0.2s",
@@ -278,7 +278,7 @@ function GroupRow({ group, total, periodMonthCount }) {
             >
               <Iconify
                 icon="solar:alt-arrow-right-linear"
-                width={16}
+                width={14}
                 sx={{
                   transform: open ? "rotate(90deg)" : "none",
                   transition: "transform 0.2s",

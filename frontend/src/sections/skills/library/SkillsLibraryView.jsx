@@ -294,10 +294,11 @@ SkillCard.propTypes = {
 };
 
 // The library remounts under a new key whenever the organization, workspace
-// or user changes. What it holds only in memory (the file phrase, the loaded
-// agents, an open dialog) therefore never follows anyone into another scope,
-// and the filters saved from the chips row are kept per scope too, once the
-// scope is known and names a signed-in user, as on Agent contexts.
+// or user changes. What it holds only in memory (the search text, the file
+// phrase, the loaded agents, an open dialog) therefore never follows anyone
+// into another scope, and the filters saved from the chips row are kept per
+// scope too, once the scope is known and names a signed-in user, as on Agent
+// contexts.
 export default function SkillsLibraryView() {
   const access = useSkillsAccess();
   return (
@@ -361,8 +362,8 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
 
   // Filters, sort and paging are kept in the URL, and everything that shows
   // them reads them back from it: the request, the Filter panel's rows, the
-  // chips and the sort controls can never disagree.
-  const search = params.get("search") || "";
+  // chips and the sort controls can never disagree. Text typed into the search
+  // box never goes in it.
   const paramsKey = params.toString();
   const filters = useMemo(
     () => readFilters(new URLSearchParams(paramsKey), { traces }),
@@ -408,25 +409,25 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
   // keep the name when a later search leaves the agent out.
   const [knownAgent, setKnownAgent] = useState(null);
 
-  // The box shows exactly what was typed. After a pause the trimmed text is
-  // written to `search`, from page 1, and sent as a name search.
-  const [term, setTerm] = useState(search);
+  // The box shows exactly what was typed, and `search` is the trimmed text it
+  // last applied after a pause. Like the file phrase, and like the search
+  // boxes on the other lists, both live in memory only and travel in the
+  // request body, never in the URL. An old link's ?search= fills the box once
+  // and is then removed from the address.
+  const [term, setTerm] = useState(() => params.get("search") || "");
+  const [search, setSearch] = useState(() => term.trim());
   const debouncedTerm = useDebounce(term.trim(), SEARCH_DELAY_MS);
-  // The `search` value this box last wrote or last found in the URL. With it
-  // the box refills only when the URL changes from elsewhere (a link, going
-  // back, Clear filters), and a paused value that was already applied, or
-  // cleared since, is never written a second time.
-  const lastSearch = useRef(search);
   useEffect(() => {
-    if (lastSearch.current === search) return;
-    lastSearch.current = search;
-    setTerm(search);
-  }, [search]);
+    if (params.has("search")) changeParams({ search: null }, false);
+    // Once, on mount; changeParams is rebuilt every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // The paused text becomes the name search, from the first page.
   useEffect(() => {
-    if (lastSearch.current.trim() === debouncedTerm) return;
-    lastSearch.current = debouncedTerm;
-    changeParams({ search: debouncedTerm });
-    // Only a new paused value may write; changeParams is rebuilt every render.
+    if (debouncedTerm === search) return;
+    setSearch(debouncedTerm);
+    if (params.has("page")) changeParams({ page: null });
+    // Only a new paused value may apply; changeParams is rebuilt every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debouncedTerm]);
 
@@ -476,7 +477,7 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
     );
     if (!Object.keys(saved).length) return;
     setSavedView({ params: saved, phrase: "" });
-    changeParams(saved);
+    changeParams({ ...saved, search: null });
     // Only a newly known key restores; the URL is read as it is then, and
     // changeParams is rebuilt every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -687,16 +688,17 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
     setRegressionDropped(regressionLeftOff(nextRows, { traces }));
     if (fileSearch) setFilePhrase(rowsToContent(nextRows));
   };
-  // The empty state's Clear filters empties everything: the box, the filters,
-  // the phrase and any state preview. It forgets the saved filters too, which
-  // may be what left the list empty while the chips row is hidden.
+  // The empty state's Clear filters empties everything: the box, the name
+  // search, the filters, the phrase and any state preview. It forgets the
+  // saved filters too, which may be what left the list empty while the chips
+  // row is hidden.
   const clearSearchAndFilters = () => {
     setFilePhrase("");
     setRegressionDropped(false);
-    lastSearch.current = "";
     setTerm("");
+    setSearch("");
     removeSavedFilters(savedKey);
-    changeParams({ ...clearedFilterParams(), search: null, state: null });
+    changeParams({ ...clearedFilterParams(), state: null });
   };
   // The Filter button opens the panel under itself. Closing the panel ends
   // any agent search, so the next Used by list starts on every agent.
@@ -978,7 +980,10 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
             alignItems={tooManyTerms ? "flex-start" : "center"}
             sx={{ flexWrap: "wrap", rowGap: 1 }}
           >
+            {/* The box holds private text: ph-no-capture keeps it out of PostHog
+                autocapture and replay, with file search on or off. */}
             <FormSearchField
+              className="ph-no-capture"
               searchQuery={term}
               placeholder="Search skills"
               autoComplete="off"
@@ -1111,7 +1116,13 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
           <EmptyState
             variant="no-results"
             icon="solar:magnifer-linear"
-            title={empty.title}
+            // The title can repeat the typed search, so it stays out of PostHog
+            // autocapture and replay, with file search on or off.
+            title={
+              <Box component="span" className="ph-no-capture">
+                {empty.title}
+              </Box>
+            }
             description={empty.lines.map((line) => (
               <Box key={line} component="span" sx={{ display: "block" }}>
                 {line}

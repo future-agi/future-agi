@@ -2,6 +2,7 @@ package ratelimit
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -142,6 +143,29 @@ func TestTokenLimit_TheOrgLimitHoldsAKeyWithNoneOfItsOwn(t *testing.T) {
 	}
 	if res.Error.Status != http.StatusTooManyRequests {
 		t.Errorf("status = %d, want %d", res.Error.Status, http.StatusTooManyRequests)
+	}
+}
+
+// A key's own rate_limit_tpm has no default_output_tokens to read, so a chat
+// request that sets no max_tokens holds its prompt only: a limit below the
+// 1024-token unknown-model fallback still admits it, side by side.
+func TestTokenLimit_KeyOwnLimitReservesNoOutputWithoutMaxTokens(t *testing.T) {
+	ks, keyID := newKeyStoreWithTokenLimit("sk-tpm-noout", 1000)
+	p := New(config.RateLimitConfig{Enabled: true}, ks, NewRateLimiter())
+	defer p.limiter.Stop()
+	defer p.Stop()
+
+	for i := 0; i < 2; i++ {
+		rc := newRequestContext(keyID)
+		t.Cleanup(rc.Release)
+		rc.Model = "unknown-model"
+		rc.Request = &models.ChatCompletionRequest{
+			Model:    "unknown-model",
+			Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hello"`)}},
+		}
+		if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
+			t.Fatalf("request %d without max_tokens under rate_limit_tpm=1000: refused %v", i+1, res.Error)
+		}
 	}
 }
 

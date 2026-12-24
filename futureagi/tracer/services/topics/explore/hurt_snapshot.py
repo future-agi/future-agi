@@ -12,6 +12,11 @@ the request's and the lens's topics (ids, names, status, expected hand-off)
 are unchanged. Anything else is read on request, as before. Serving a copy
 writes nothing to ``hurt``'s own cache.
 
+The landing's window ends on the next whole hour, so the sweep reads that
+window (``windows_ahead``), and within NEXT_HOUR_S of the hour the next
+hour's too. Copies are kept per hour (the window's end, to the nearest
+hour), so the next hour's copy never replaces the one still being read.
+
 Copies live in the shared cache, never in the database: they are derived and
 short-lived, and a lost copy only means the read runs on request. Only a
 project whose landing was read in the last 7 days is warmed, at most every 5
@@ -36,11 +41,14 @@ import structlog
 from django.core.cache import cache
 from django.utils import timezone
 
+from tracer.services.topics import pg_memory
 from tracer.services.topics.explore import MAP_ONLY_LENS, rows_lens
 
 logger = structlog.get_logger(__name__)
 
-PREFIX = "topics-explore-hurt-snapshot:v1"
+# v2: rows are top-level topics only (a sub-topic counts under its topic).
+# v3: one copy per hour the window ends on.
+PREFIX = "topics-explore-hurt-snapshot:v3"
 # The spans worked out ahead: the landing's default period.
 SPANS_DAYS = (7,)
 # A copy serves a request whose window ends within 15 minutes of its own.
@@ -55,7 +63,10 @@ VIEWED_TTL_S = 7 * 86400
 # A warm started in the last REFRESH_S (per project), and a read tried in the
 # last REFRESH_S (per copy): neither runs again until it has passed.
 WARMED_PREFIX = "topics-explore-hurt-warmed:v1"
-ATTEMPT_PREFIX = "topics-explore-hurt-attempt:v1"
+ATTEMPT_PREFIX = "topics-explore-hurt-attempt:v2"
+# Within this long before the hour, the next hour's window is read too, so
+# the first landing read after the hour finds its copy.
+NEXT_HOUR_S = 600
 # The most split time one read gets; a read on request stops at 10 s.
 WARM_BUDGET_S = 120
 # All of one warm's reads together, the reads of the units included. It
@@ -85,11 +96,25 @@ def _sha1(text: str) -> str:
     return hashlib.sha1(text.encode(), usedforsecurity=False).hexdigest()
 
 
-def key(project_id: object, row_lens: str, measure_id: str, days: int) -> str:
-    """The cache key of one copy. It names the measure the request asked
-    for, not the one ``hurt`` falls back to: a forced measure says so in the
-    copy's scope tag."""
-    return f"{PREFIX}:{project_id}:{row_lens}:{days}:{_sha1(str(measure_id))}"
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def hour_slot(end: datetime) -> str:
+    """The hour a window's end is nearest to (ISO 8601): the copy it reads
+    is kept under that hour."""
+    rounded = _aware(end) + timedelta(minutes=30)
+    return rounded.replace(minute=0, second=0, microsecond=0).isoformat()
+
+
+def key(
+    project_id: object, row_lens: str, measure_id: str, days: int, end: datetime
+) -> str:
+    """The cache key of one copy: per hour its window ends on. It names the
+    measure the request asked for, not the one ``hurt`` falls back to: a
+    forced measure says so in the copy's scope tag."""
+    measure = _sha1(str(measure_id))
+    return f"{PREFIX}:{project_id}:{row_lens}:{days}:{measure}:{hour_slot(end)}"
 
 
 def _viewed_key(project_id: object) -> str:
@@ -100,12 +125,24 @@ def _warmed_key(project_id: object) -> str:
     return f"{WARMED_PREFIX}:{project_id}"
 
 
-def _attempt_key(project_id: object, row_lens: str, measure_id: str, days: int) -> str:
-    return f"{ATTEMPT_PREFIX}:{project_id}:{row_lens}:{days}:{_sha1(str(measure_id))}"
+def _attempt_key(
+    project_id: object, row_lens: str, measure_id: str, days: int, end: datetime
+) -> str:
+    measure = _sha1(str(measure_id))
+    return f"{ATTEMPT_PREFIX}:{project_id}:{row_lens}:{days}:{measure}:{hour_slot(end)}"
 
 
-def _aware(value: datetime) -> datetime:
-    return value if value.tzinfo else value.replace(tzinfo=UTC)
+def windows_ahead(now: datetime, days: int) -> list[tuple[datetime, datetime]]:
+    """The windows of ``days`` the landing reads now: to the next whole hour
+    (now itself on the hour), and within NEXT_HOUR_S before it, to the hour
+    after as well."""
+    now = _aware(now)
+    hour = now.replace(minute=0, second=0, microsecond=0)
+    end = hour + timedelta(hours=1) if now > hour else hour
+    ends = [end]
+    if 0 < (end - now).total_seconds() <= NEXT_HOUR_S:
+        ends.append(end + timedelta(hours=1))
+    return [(e - timedelta(days=days), e) for e in ends]
 
 
 def _parse(value: object) -> datetime | None:
@@ -200,13 +237,14 @@ def _read(snapshot_key: str) -> HurtSnapshot | None:
 
 def lookup(project, *, row_lens: str, measure_id: str, window) -> dict | None:
     """The copy that serves this default-scope read, with ``extra.as_of``
-    set to the end of the window it read; None when there is none: another
-    span, no copy, a copy whose window ends over 15 minutes from the
-    request's, or one whose topics changed since."""
+    set to when it was worked out (the window it read may end on the next
+    hour); None when there is none: another span, no copy, a copy whose
+    window ends over 15 minutes from the request's, or one whose topics
+    changed since."""
     days = span_days(window)
     if days is None:
         return None
-    snapshot = _read(key(project.id, row_lens, measure_id, days))
+    snapshot = _read(key(project.id, row_lens, measure_id, days, window[1]))
     if snapshot is None:
         return None
     end = _parse(snapshot.get("end"))
@@ -226,9 +264,11 @@ def lookup(project, *, row_lens: str, measure_id: str, window) -> dict | None:
         return None
     result = dict(snapshot["result"])
     extra = result.get("extra")
+    computed = _parse(snapshot.get("computed_at"))
+    as_of = min(computed, end).isoformat() if computed else snapshot["end"]
     result["extra"] = {
         **(extra if isinstance(extra, dict) else {}),
-        "as_of": snapshot["end"],
+        "as_of": as_of,
     }
     return result
 
@@ -257,7 +297,7 @@ def store(
         "result": result,
     }
     try:
-        cache.set(key(project.id, row_lens, measure_id, days), snapshot, TTL_S)
+        cache.set(key(project.id, row_lens, measure_id, days, end), snapshot, TTL_S)
     except Exception:  # noqa: BLE001 - a cache outage reads on request
         logger.warning("topics_hurt_snapshot_unwritable", exc_info=True)
         return None
@@ -342,11 +382,14 @@ def _fresh(snapshot: HurtSnapshot | None, digest: str, now: datetime) -> bool:
     return age < REFRESH_S
 
 
-def _tried(project_id: object, row_lens: str, measure_id: str, days: int) -> bool:
-    """Whether a warm tried this read in the last REFRESH_S, kept or not. A
-    cache outage reads as tried: nothing could be kept anyway."""
+def _tried(
+    project_id: object, row_lens: str, measure_id: str, days: int, end: datetime
+) -> bool:
+    """Whether a warm tried this read (of the window ending at ``end``) in
+    the last REFRESH_S, kept or not. A cache outage reads as tried: nothing
+    could be kept anyway."""
     try:
-        stamp = cache.get(_attempt_key(project_id, row_lens, measure_id, days))
+        stamp = cache.get(_attempt_key(project_id, row_lens, measure_id, days, end))
     except Exception:  # noqa: BLE001 - a cache outage only skips the warm
         logger.warning("topics_hurt_snapshot_attempt_unreadable", exc_info=True)
         return True
@@ -358,6 +401,7 @@ def _claim(
     row_lens: str,
     measure_id: str,
     days: int,
+    end: datetime,
     now: datetime,
     *,
     force: bool,
@@ -365,7 +409,7 @@ def _claim(
     """Stamps the read as tried for REFRESH_S before it starts; False when
     another warm stamped it first (or the cache refuses), so it is left
     alone. ``force`` stamps it whatever is there."""
-    stamp_key = _attempt_key(project_id, row_lens, measure_id, days)
+    stamp_key = _attempt_key(project_id, row_lens, measure_id, days, end)
     stamp = _aware(now).isoformat()
     try:
         if force:
@@ -387,37 +431,48 @@ def note_warmed(project_id: object, now: datetime) -> None:
         logger.warning("topics_hurt_warmed_unwritable", exc_info=True)
 
 
-def _due(
-    project, config, now: datetime, *, force: bool
-) -> list[tuple[str, str, int, str]]:
-    """(rows lens, measure, span, topics digest) of each read to work out
-    now: no copy younger than REFRESH_S on unchanged topics, and not tried
-    in the last REFRESH_S, unless ``force``. The digest is read before the
+Due = tuple[str, str, int, tuple[datetime, datetime], str]
+
+
+def _due(project, config, now: datetime, *, force: bool) -> list[Due]:
+    """(rows lens, measure, span, window, topics digest) of each read to
+    work out now, the hour's windows first (``windows_ahead``): no copy for
+    that hour younger than REFRESH_S on unchanged topics, and not tried in
+    the last REFRESH_S, unless ``force``. The digest is read before the
     work: topics that change meanwhile leave a copy that no longer matches,
     never a stale one that does."""
-    due: list[tuple[str, str, int, str]] = []
-    for row_lens, measure_id in targets(project, config):
-        for days in SPANS_DAYS:
-            try:
-                digest = topics_digest(project, row_lens)
-            except Exception:  # noqa: BLE001 - that read stays on request
-                logger.exception(
-                    "topics_hurt_snapshot_warm_failed",
-                    project_id=str(project.id),
-                    row_lens=row_lens,
-                    measure_id=measure_id,
-                )
-                continue
-            snapshot_key = key(project.id, row_lens, measure_id, days)
-            if not force and (
-                _tried(project.id, row_lens, measure_id, days)
-                or _fresh(_read(snapshot_key), digest, now)
-            ):
-                continue
-            due.append((row_lens, measure_id, days, digest))
+    due: list[Due] = []
+    digests: dict[str, str | None] = {}
+    wanted = targets(project, config)
+    for days in SPANS_DAYS:
+        for window in windows_ahead(now, days):
+            end = window[1]
+            for row_lens, measure_id in wanted:
+                if row_lens not in digests:
+                    try:
+                        digests[row_lens] = topics_digest(project, row_lens)
+                    except Exception:  # noqa: BLE001 - that read stays on request
+                        logger.exception(
+                            "topics_hurt_snapshot_warm_failed",
+                            project_id=str(project.id),
+                            row_lens=row_lens,
+                            measure_id=measure_id,
+                        )
+                        digests[row_lens] = None
+                digest = digests[row_lens]
+                if digest is None:
+                    continue
+                snapshot_key = key(project.id, row_lens, measure_id, days, end)
+                if not force and (
+                    _tried(project.id, row_lens, measure_id, days, end)
+                    or _fresh(_read(snapshot_key), digest, now)
+                ):
+                    continue
+                due.append((row_lens, measure_id, days, window, digest))
     return due
 
 
+@pg_memory.parallel_fallback()
 def warm_project(project, config, now: datetime, *, force: bool = False) -> int:
     """Works out the landing's default reads ahead and keeps them; the number
     of copies kept. A copy younger than REFRESH_S on unchanged topics, or a
@@ -434,7 +489,7 @@ def warm_project(project, config, now: datetime, *, force: bool = False) -> int:
     note_warmed(project.id, now)
     due = _due(project, config, now, force=force)
     warmed = 0
-    for index, (row_lens, measure_id, days, digest) in enumerate(due):
+    for index, (row_lens, measure_id, days, window, digest) in enumerate(due):
         mark = time.monotonic()
         left = deadline - mark
         if left < WARM_MIN_LEFT_S:
@@ -444,9 +499,9 @@ def warm_project(project, config, now: datetime, *, force: bool = False) -> int:
                 not_read=len(due) - index,
             )
             break
-        if not _claim(project.id, row_lens, measure_id, days, now, force=force):
+        end = window[1]
+        if not _claim(project.id, row_lens, measure_id, days, end, now, force=force):
             continue
-        window = (now - timedelta(days=days), now)
         try:
             result = hurt.precompute(
                 project,

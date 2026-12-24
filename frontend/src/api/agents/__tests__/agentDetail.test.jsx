@@ -172,6 +172,7 @@ describe("toVersion", () => {
       checkFailure: null,
       environmentsCount: 0,
       noCodeChangesFrom: null,
+      canSettleConnector: false,
       readingEnvironment: null,
       source: null,
       librarySkills: [],
@@ -182,9 +183,12 @@ describe("toVersion", () => {
     const raw = {
       ...HOSTED_AGENT_DETAIL.versions[0],
       preflight_status: "passed",
+      can_settle_connector: true,
       reading_environment: { id: "env-1", name: "Checkout read" },
     };
-    expect(toVersion(raw).readingEnvironment).toEqual({
+    const mapped = toVersion(raw);
+    expect(mapped.canSettleConnector).toBe(true);
+    expect(mapped.readingEnvironment).toEqual({
       id: "env-1",
       name: "Checkout read",
     });

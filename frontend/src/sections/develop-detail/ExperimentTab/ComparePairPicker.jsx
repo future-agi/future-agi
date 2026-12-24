@@ -70,7 +70,7 @@ export default function ComparePairPicker({
         color="inherit"
         onClick={() => setOpen(true)}
         aria-label={`${ariaLabel}: ${pairRunText(current, roles[value])}`}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         data-testid="compare-pair-picker"
         sx={{
           px: 1,

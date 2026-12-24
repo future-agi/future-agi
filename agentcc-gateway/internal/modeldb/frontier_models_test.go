@@ -87,7 +87,7 @@ func TestFrontierModelsBundledCompletenessAndPricing(t *testing.T) {
 		minCtx          int
 	}{
 		{"gpt-6.2-sol", 2.00, 10.00, 1048576},
-		{"gpt-6.2-astra", 4.00, 20.00, 1048576},
+		{"gpt-6.2-astra", 8.00, 40.00, 1048576},
 		{"gpt-5.6-sol", 5.00, 30.00, 922000},
 		{"claude-opus-5-5", 4.00, 20.00, 1000000},
 		{"claude-opus-5.5", 4.00, 20.00, 1000000},

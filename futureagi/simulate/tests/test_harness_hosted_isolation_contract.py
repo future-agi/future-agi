@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import ast
+import contextlib
 import re
 import shlex
 import sys
+import uuid
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -15,6 +17,10 @@ from simulate.services.hosted_sandbox.base import (
     SandboxIsolationUnavailable,
 )
 from simulate.services.hosted_sandbox.e2b import E2BProcess
+from simulate.services.hosted_sandbox.session_commands import (
+    chat_isolation_probe,
+    isolated_session_command,
+)
 
 _SERVICES_DIR = Path(__file__).resolve().parents[1] / "services"
 _SCANNED_FILES: tuple[tuple[str, Path], ...] = (
@@ -47,22 +53,6 @@ _EXPLICIT_NON_STEP_ENTRYPOINT_REFERENCES: dict[
         "author",
         "fi.alk.harness.authoring_entrypoint",
     ): (1, "Legacy authoring() helper marked TODO-delete with no callers."),
-    (
-        "hosted_harness_gateway.py",
-        "_start_chat_in_sandbox",
-        "fi.alk.harness.hosted_chat_entrypoint",
-    ): (
-        1,
-        "Builder conversation control process; intentionally unprivileged and coordinates with isolated hosted_authoring_entrypoint.",
-    ),
-    (
-        "hosted_harness_gateway.py",
-        "_start_chat_sandbox",
-        "fi.alk.harness.hosted_chat_entrypoint",
-    ): (
-        1,
-        "Standalone conversation control process; intentionally unprivileged without CAP_SETUID and never receives alk_features.",
-    ),
     (
         "harness_versioning/assembly.py",
         "prove_suite_command",
@@ -431,6 +421,7 @@ def test_every_hosted_entrypoint_launch_honors_isolation_contract():
     }
     assert "fi.alk.harness.hosted_entrypoint" in gateway_labels
     assert "fi.alk.harness.hosted_authoring_entrypoint" in gateway_labels
+    assert "fi.alk.harness.hosted_chat_entrypoint" in gateway_labels
     assert "prove_suite_command" in gateway_labels
 
     assembly_labels = {
@@ -442,7 +433,7 @@ def test_every_hosted_entrypoint_launch_honors_isolation_contract():
 
     # Pin the exact set and count of isolated harness=True steps in hosted_harness_gateway.py
     # (prove_suite_command, hosted_entrypoint, design.command, 4 hosted_authoring_entrypoint
-    # launch/resume branches, and cli solvability).
+    # launch/resume branches, cli solvability, and 2 hosted_chat_entrypoint launches).
     gateway_source = (_SERVICES_DIR / "hosted_harness_gateway.py").read_text(
         encoding="utf-8"
     )
@@ -450,12 +441,13 @@ def test_every_hosted_entrypoint_launch_honors_isolation_contract():
         gateway_source, "hosted_harness_gateway.py"
     )
     summaries = "\n".join(summary for _line, summary in harness_steps)
-    assert len(harness_steps) == 8
+    assert len(harness_steps) == 10
     for expected in (
         "prove_suite_command",
         "fi.alk.harness.hosted_entrypoint",
         "design.command",
         "fi.alk.harness.hosted_authoring_entrypoint",
+        "fi.alk.harness.hosted_chat_entrypoint",
         "fi.alk.harness.cli solvability",
     ):
         assert expected in summaries
@@ -521,8 +513,9 @@ def good():
 
 
 class _FakeE2BCommands:
-    def __init__(self, *, marker: bool) -> None:
+    def __init__(self, *, marker: bool, chat_isolated: bool = True) -> None:
         self.marker = marker
+        self.chat_isolated = chat_isolated
         self.calls: list[tuple[str, dict]] = []
 
     def run(self, command: str, **kwargs):
@@ -531,8 +524,11 @@ class _FakeE2BCommands:
             marker_token = re.search(r"(__FUTUREAGI_EXIT_[0-9a-f]+__)", command).group(
                 1
             )
+            ok = self.marker and (
+                self.chat_isolated or "establish_isolation" not in command
+            )
             return SimpleNamespace(
-                stdout=f"{marker_token}{0 if self.marker else 1}\n", stderr=""
+                stdout=f"{marker_token}{0 if ok else 1}\n", stderr=""
             )
         if kwargs.get("background"):
             return SimpleNamespace(pid=4321)
@@ -639,3 +635,265 @@ def test_e2b_require_isolation_fails_closed_without_marker(monkeypatch):
                 require_isolation=True,
             ),
         )
+
+
+def test_e2b_join_mode_skips_work_lockdown_while_keeping_chat_isolation(monkeypatch):
+    """Joining a live build sandbox must not re-run recursive `chmod -R go-rwx /work`."""
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    commands = _FakeE2BCommands(marker=True, chat_isolated=True)
+    sandbox = SimpleNamespace(sandbox_id="sbx-chat-join", commands=commands)
+    process = E2BProcess(sandbox, "svc-control")
+
+    chat_step = SandboxCommandStep(
+        "python -m fi.alk.harness.hosted_chat_entrypoint --job /work/job.json",
+        harness=True,
+    )
+    process.execute_session_command(
+        "alk-chat",
+        SandboxCommandRequest(
+            command=chat_step.command,
+            env={"PATH": "/opt/alk-venv/bin:/usr/bin"},
+            run_async=True,
+            steps=(chat_step,),
+            require_isolation=True,
+            lock_work=False,
+            isolation_probe=chat_isolation_probe("/opt/alk-venv/bin:/usr/bin"),
+        ),
+    )
+
+    probe_cmd, _ = commands.calls[0]
+    assert "test -f /opt/alk/process-isolation" in probe_cmd
+    assert "establish_isolation" in probe_cmd
+
+    wrapped_cmd, options = commands.calls[-1]
+    assert options["user"] == "root"
+    assert "chmod -R go-rwx /work" not in wrapped_cmd
+    drops = _extract_setpriv_drops(wrapped_cmd)
+    assert len(drops) == 1
+    flags, shell_body = drops[0]
+    assert shell_body == f"umask 077; {chat_step.command}"
+    assert "ALK_PROCESS_ISOLATION=required" in flags
+
+
+def test_e2b_chat_isolation_probe_prevents_cap_leak_on_older_runtime(monkeypatch):
+    """An image with /opt/alk/process-isolation whose chat entrypoint lacks
+    establish_isolation() must never inherit ambient isolation capabilities."""
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    commands = _FakeE2BCommands(marker=True, chat_isolated=False)
+    sandbox = SimpleNamespace(sandbox_id="sbx-older-chat", commands=commands)
+    process = E2BProcess(sandbox, "svc-control")
+
+    chat_step = SandboxCommandStep(
+        "python -m fi.alk.harness.hosted_chat_entrypoint --job /work/job.json",
+        harness=True,
+    )
+    probe = chat_isolation_probe("/opt/alk-venv/bin:/usr/bin")
+
+    # Best-effort mode falls back to plain unprivileged command (no setpriv / no caps).
+    process.execute_session_command(
+        "alk-chat",
+        SandboxCommandRequest(
+            command=chat_step.command,
+            env={"PATH": "/opt/alk-venv/bin:/usr/bin"},
+            run_async=True,
+            steps=(chat_step,),
+            require_isolation=False,
+            lock_work=False,
+            isolation_probe=probe,
+        ),
+    )
+    wrapped_cmd, options = commands.calls[-1]
+    assert options["user"] == "svc-control"
+    assert "setpriv" not in wrapped_cmd
+    assert "dac_override" not in wrapped_cmd
+    assert "setuid" not in wrapped_cmd
+
+    # Strict mode fails closed instead of granting capabilities to an older entrypoint.
+    with pytest.raises(SandboxIsolationUnavailable, match="isolation marker missing"):
+        process.execute_session_command(
+            "alk-chat",
+            SandboxCommandRequest(
+                command=chat_step.command,
+                env={"PATH": "/opt/alk-venv/bin:/usr/bin"},
+                run_async=True,
+                steps=(chat_step,),
+                require_isolation=True,
+                lock_work=False,
+                isolation_probe=probe,
+            ),
+        )
+
+
+def test_start_chat_in_sandbox_twice_never_relocks_work(monkeypatch):
+    """Starting in-sandbox chat twice on the same build sandbox must not re-lock /work."""
+    from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+    from simulate.tests.test_hosted_harness_gateway import (
+        _Daytona,
+        _Filesystem,
+        _unbound_job,
+    )
+
+    gateway_mod = "simulate.services.hosted_harness_gateway"
+    job = _unbound_job()
+    client = _Daytona()
+    client.sandbox.fs = _Filesystem()
+    requests: list[SandboxCommandRequest] = []
+    orig_exec_session = client.sandbox.process.execute_session_command
+
+    def _record_session(session_id, request):
+        requests.append(request)
+        return orig_exec_session(session_id, request)
+
+    client.sandbox.process.execute_session_command = _record_session
+
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    attempt = SimpleNamespace(id=uuid.uuid4(), provider_ref=client.sandbox.id)
+    conversation = SimpleNamespace(
+        id=uuid.uuid4(),
+        job_id=job.id,
+        organization_id=None,
+        workspace_id=None,
+    )
+
+    monkeypatch.setattr(
+        f"{gateway_mod}._platform_simulator_material",
+        lambda: {"ALK_HARNESS_MODEL": "gemini-3.7-flash"},
+    )
+    monkeypatch.setattr(
+        f"{gateway_mod}._require_scoped_model_sandbox_env",
+        lambda env, **_k: (dict(env), None, None),
+    )
+    monkeypatch.setattr(
+        f"{gateway_mod}.issue_conversation_capability",
+        lambda *_a, **_k: SimpleNamespace(
+            document={"conversation": "x"},
+            lease=SimpleNamespace(id=uuid.uuid4()),
+        ),
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_authoring_meter.bind_authoring_key",
+        lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr("simulate.services.harness_designs.design_of", lambda _j: None)
+    monkeypatch.setattr(
+        f"{gateway_mod}.cache_attempt_redaction_values", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(f"{gateway_mod}._alk_source_overlay", lambda: None)
+    monkeypatch.setattr(f"{gateway_mod}.record_runtime_started", lambda _c: None)
+    monkeypatch.setattr(
+        "simulate.services.harness_reviewed_builds.controller_args",
+        lambda _j: "/work/job.json",
+    )
+
+    for idx in range(2):
+        lease = gateway._start_chat_in_sandbox(
+            job=job,
+            conversation=conversation,
+            attempt=attempt,
+            sandbox=client.sandbox,
+            endpoint_base_url="https://platform.example.com",
+            claim_ref=f"claim-{idx}",
+            start_fence=f"fence-{idx}",
+        )
+        assert lease is not None
+
+    assert len(requests) == 2
+    for idx, req in enumerate(requests):
+        assert req.lock_work is False
+        assert req.isolation_probe and "establish_isolation" in req.isolation_probe
+        assert any(
+            step.harness and "fi.alk.harness.hosted_chat_entrypoint" in step.command
+            for step in req.steps
+        )
+        wrapped = isolated_session_command(
+            req.steps,
+            "svc-control",
+            f"/run/futureagi/provider-commands/chat-{idx}.log",
+            f"/run/futureagi/provider-commands/chat-{idx}.exit",
+            lock_work=req.lock_work,
+        )
+        assert "chmod -R go-rwx /work" not in wrapped
+        assert "ALK_PROCESS_ISOLATION=required" in wrapped
+
+
+def test_start_chat_sandbox_locks_fresh_work_and_probes_chat_isolation(monkeypatch):
+    """A standalone chat sandbox is fresh, so it keeps lock_work=True and probes chat isolation."""
+    from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+    from simulate.tests.test_hosted_harness_gateway import (
+        _Daytona,
+        _Filesystem,
+        _unbound_job,
+    )
+
+    gateway_mod = "simulate.services.hosted_harness_gateway"
+    job = _unbound_job()
+    client = _Daytona()
+    client.sandbox.fs = _Filesystem()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+
+    monkeypatch.setattr(
+        "simulate.services.harness_reviewed_builds.has_chat_sources",
+        lambda _job: False,
+    )
+    monkeypatch.setattr(f"{gateway_mod}.load_workspace_archive", lambda _c: None)
+    monkeypatch.setattr(f"{gateway_mod}.chat_workspace_for", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        f"{gateway_mod}.HostedSourceAcquirer.acquire", lambda *_: (b"source", None)
+    )
+    monkeypatch.setattr(
+        f"{gateway_mod}.issue_conversation_capability",
+        lambda *_a, **_k: SimpleNamespace(
+            document={"conversation": "x"}, lease="lease"
+        ),
+    )
+    monkeypatch.setattr(
+        f"{gateway_mod}._platform_simulator_material",
+        lambda: {"ALK_HARNESS_MODEL": "gemini-3.7-flash"},
+    )
+    monkeypatch.setattr(f"{gateway_mod}._alk_source_overlay", lambda: None)
+    monkeypatch.setattr(
+        f"{gateway_mod}.get_waiting_slot_enqueued_at", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        f"{gateway_mod}.acquire_platform_slot",
+        lambda *_a, **_k: SimpleNamespace(id=uuid.uuid4()),
+    )
+    monkeypatch.setattr(
+        f"{gateway_mod}.slot_lease_heartbeat",
+        lambda *_a, **_k: contextlib.nullcontext(),
+    )
+    monkeypatch.setattr(f"{gateway_mod}.activate_slot", lambda *_a, **_k: None)
+    monkeypatch.setattr(f"{gateway_mod}.release_slot", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        f"{gateway_mod}._mint_ephemeral_sandbox_key", lambda env, **_k: (env, None)
+    )
+    monkeypatch.setattr(f"{gateway_mod}.record_runtime_started", lambda _c: None)
+    monkeypatch.setattr(
+        f"{gateway_mod}.HostedHarnessGateway._start_still_holds_lease",
+        staticmethod(lambda *_a, **_k: True),
+    )
+    monkeypatch.setattr(
+        "simulate.services.evidence_drafts.sandbox_evidence", lambda _c: None
+    )
+
+    lease = gateway._start_chat_sandbox(
+        job,
+        conversation=SimpleNamespace(id=uuid.uuid4(), job_id=job.id),
+        endpoint_base_url="https://platform.example.com",
+    )
+
+    assert lease == "lease"
+    req = client.sandbox.process.session_request
+    assert req.lock_work is True
+    assert req.isolation_probe and "establish_isolation" in req.isolation_probe
+    wrapped = isolated_session_command(
+        req.steps,
+        "svc-control",
+        "/run/futureagi/provider-commands/standalone-chat.log",
+        "/run/futureagi/provider-commands/standalone-chat.exit",
+        lock_work=req.lock_work,
+    )
+    assert "chmod -R go-rwx /work && chmod 0711 /work && " in wrapped
+    assert "ALK_PROCESS_ISOLATION=required" in wrapped

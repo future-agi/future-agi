@@ -171,8 +171,8 @@ const AddScenarioModal = ({ open, onClose, onCreateSuccess }) => {
             <Iconify
               icon="solar:close-linear"
               color="text.primary"
-              height={24}
-              width={24}
+              height={22}
+              width={22}
             />
           </IconButton>
         </Box>

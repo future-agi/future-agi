@@ -459,6 +459,7 @@ non-loopback upstreams, signatures checked, limits in Redis. */}}
 - name: {{ $name | quote }}
   value: {{ get $plain $name | toString | quote }}
 {{- end }}
+{{- include "futureagi.env.platformSecrets" (dict "root" $root "kind" "omega-gateway") }}
 {{- end -}}
 
 {{/* Every user-supplied env map on API, worker and bootstrap pods as a JSON

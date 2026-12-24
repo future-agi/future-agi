@@ -109,6 +109,14 @@ func (r *NativeRequest) ChatRequest(ctx context.Context) (*models.ChatCompletion
 	}
 	return chat, ""
 }
+
+// UnreadTokens is the view's (requestview.View.UnreadTokens).
+func (r *NativeRequest) UnreadTokens() int {
+	if r == nil || r.view == nil {
+		return 0
+	}
+	return r.view.UnreadTokens()
+}
 func (r *NativeRequest) ApplyChecks() error {
 	if r == nil || r.view == nil {
 		return errNative

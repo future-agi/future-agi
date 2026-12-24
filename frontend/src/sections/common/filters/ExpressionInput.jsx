@@ -138,8 +138,8 @@ const ExpressionInput = ({
               px: 1.25,
               py: 1,
               fontFamily: MONO,
-              fontSize: 13,
-              lineHeight: "20px",
+              fontSize: 12,
+              lineHeight: "18px",
               whiteSpace: "pre",
               overflow: "hidden",
               color: "transparent",
@@ -192,8 +192,8 @@ const ExpressionInput = ({
             px: 1.25,
             py: 1,
             fontFamily: MONO,
-            fontSize: 13,
-            lineHeight: "20px",
+            fontSize: 12,
+            lineHeight: "18px",
             color: "text.primary",
           }}
           {...inputProps}
@@ -227,7 +227,7 @@ const ExpressionInput = ({
               sx={{ py: 0.4, px: 1.25, gap: 1 }}
             >
               <Typography
-                sx={{ fontFamily: MONO, fontSize: 12, flex: 1, minWidth: 0 }}
+                sx={{ fontFamily: MONO, fontSize: 11, flex: 1, minWidth: 0 }}
                 noWrap
               >
                 {item.label}

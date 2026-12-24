@@ -139,6 +139,50 @@ def _debug_failures_readable(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _stub_session_tombstone_task(monkeypatch):
+    """A CH-only session delete queues ClickHouse tombstones on commit
+    whenever ClickHouse is configured (test settings default it on); keep
+    transactional session-delete tests from reaching the Temporal server.
+    Tests that check the queueing patch ``apply_async`` themselves."""
+    from tracer.tasks import span_tombstones
+
+    monkeypatch.setattr(
+        span_tombstones.tombstone_session_spans_task,
+        "apply_async",
+        lambda *args, **kwargs: None,
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_stored_provider_calls(monkeypatch):
+    """A provider poll first reads which of its calls were deleted and which
+    carry saved tags whenever ClickHouse is configured (test settings default
+    it on). Here no call was stored before, unless a test patches these two
+    reads itself."""
+    from tracer.services import trace_tags
+    from tracer.services.clickhouse.v2 import collector_tombstones
+
+    monkeypatch.setattr(
+        collector_tombstones, "deleted_trace_ids", lambda *args, **kwargs: set()
+    )
+    monkeypatch.setattr(
+        trace_tags, "collector_trace_tag_names", lambda *args, **kwargs: {}
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_deleted_picker_sessions(monkeypatch):
+    """The session pickers read the Postgres deletion markers of each page.
+    Many picker tests fake every read and use no database; here no session was
+    deleted, unless a test patches this read itself."""
+    from tracer.services.attachments import session_deletion
+
+    monkeypatch.setattr(
+        session_deletion, "deleted_survivor_ids", lambda *args, **kwargs: set()
+    )
+
+
+@pytest.fixture(autouse=True)
 def _stub_eval_task_workflow(monkeypatch):
     """Keep eval-task create/edit views and tools from connecting to Temporal."""
 

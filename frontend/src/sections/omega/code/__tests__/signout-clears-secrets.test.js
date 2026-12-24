@@ -2,13 +2,8 @@
 // access tokens, in-flight key creation after sign-out is discarded, and
 // Studio e2e diagnostics redact ephemeral test-server tokens.
 import { createRequire } from "node:module";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createPanelKey,
-  forgetKey,
-  heldKey,
-  holdKey,
-} from "../keyStore";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createPanelKey, forgetKey, heldKey, holdKey } from "../keyStore";
 import {
   forgetAllAccessTokens,
   heldAccessToken,
@@ -22,7 +17,10 @@ const { sanitizeDiagnostics } = require("../../studio/e2e/omega-dev.cjs");
 afterEach(() => {
   forgetKey();
   forgetAllAccessTokens();
+  localStorage.removeItem("accessToken");
 });
+
+beforeEach(() => localStorage.setItem("accessToken", "session-1"));
 
 describe("sign-out secret clearing and Studio e2e redaction (OME-1847)", () => {
   it("resetAllUserStores clears held API key pairs and deployment access tokens even with no panel mounted", () => {
@@ -51,7 +49,9 @@ describe("sign-out secret clearing and Studio e2e redaction (OME-1847)", () => {
     resetAllUserStores();
 
     expect(heldKey()).toBeNull();
-    expect(heldAccessToken("dep-1")).toBeNull();
+    expect(
+      heldAccessToken("dep-1", { userId: "user-1", organizationId: "org-1" }),
+    ).toBeNull();
   });
 
   it("discards an in-flight createPanelKey response if sign-out runs before it resolves", async () => {

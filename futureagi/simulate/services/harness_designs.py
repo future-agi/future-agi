@@ -56,6 +56,7 @@ from simulate.services.harness_releases import (
     design_world_outputs,
     index_suite_release_scenarios,
     register_release,
+    world_cache_value,
 )
 from simulate.services.harness_storage import put_private, read_private
 from simulate.services.hosted_harness import HostedHarnessError
@@ -1020,11 +1021,12 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
             for item in world
             if isinstance(item, dict) and item.get("kind")
         }
-        job.stage_outputs = [
+        outputs = [
             output
             for output in (job.stage_outputs or [])
             if output.get("kind") not in replaced_kinds
         ] + world
+        job.stage_outputs = world_cache_value(outputs)
     sealed_scenarios = (design_result.get("suite") or {}).get("scenarios")
     if isinstance(sealed_scenarios, int) and sealed_scenarios >= 0:
         job.scenario_count = sealed_scenarios
@@ -1048,6 +1050,8 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
             "updated_at",
         ]
     )
+    if world:
+        job.stage_outputs = outputs
     from simulate.services.hosted_harness_key_retirement import (
         schedule_job_sandbox_key_retirement,
     )

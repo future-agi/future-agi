@@ -73,7 +73,7 @@ const DeleteConfirmation = ({
               gap: 1,
             }}
           >
-            <Iconify icon="solar:trash-bin-trash-bold" width={24} height={24} />
+            <Iconify icon="solar:trash-bin-trash-bold" width={22} height={22} />
             <Typography color="text.primary" variant="subtitle1" fontWeight={600}>
               {resolvedTitle}
             </Typography>

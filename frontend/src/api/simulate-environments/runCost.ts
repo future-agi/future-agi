@@ -1,6 +1,8 @@
 import { useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiPath } from "src/api/contracts/api-surface";
 import { getHarnessJob, listHarnessJobs } from "src/api/harness/harness";
+import axios from "src/utils/axios";
 import type {
   HarnessJobReadApi,
   RunCostDetailApi,
@@ -66,6 +68,12 @@ export function creditLimitInputValue(value: CreditAmount): string {
 
 export const CREDIT_LIMIT_INPUT_ERROR =
   "Enter a number of credits from 0.01, with up to 2 decimals.";
+export const CREDIT_LIMIT_NOT_A_NUMBER_ERROR =
+  "Enter a valid number of credits.";
+export const CREDIT_LIMIT_TOO_SMALL_ERROR = "Enter at least 0.01 credits.";
+export const CREDIT_LIMIT_TOO_LARGE_ERROR = `Enter ${MAX_RUN_CREDITS.toLocaleString("en-US")} credits or less.`;
+export const CREDIT_LIMIT_TOO_MANY_DECIMALS_ERROR =
+  "Use at most 2 decimal places.";
 
 const CREDIT_LIMIT_TEXT = /^\d+(\.\d{1,2})?$/;
 
@@ -80,12 +88,21 @@ export function parseCreditLimitInput(raw: string): {
 } {
   const trimmed = raw.trim();
   if (!trimmed) return { value: null, error: null };
-  if (!CREDIT_LIMIT_TEXT.test(trimmed)) {
-    return { value: null, error: CREDIT_LIMIT_INPUT_ERROR };
+  if (!DECIMAL_TEXT.test(trimmed)) {
+    return { value: null, error: CREDIT_LIMIT_NOT_A_NUMBER_ERROR };
   }
   const value = Number(trimmed);
-  if (!Number.isFinite(value) || value < 0.01 || value > MAX_RUN_CREDITS) {
-    return { value: null, error: CREDIT_LIMIT_INPUT_ERROR };
+  if (!Number.isFinite(value)) {
+    return { value: null, error: CREDIT_LIMIT_NOT_A_NUMBER_ERROR };
+  }
+  if (value < 0.01) {
+    return { value: null, error: CREDIT_LIMIT_TOO_SMALL_ERROR };
+  }
+  if (value > MAX_RUN_CREDITS) {
+    return { value: null, error: CREDIT_LIMIT_TOO_LARGE_ERROR };
+  }
+  if (!CREDIT_LIMIT_TEXT.test(trimmed)) {
+    return { value: null, error: CREDIT_LIMIT_TOO_MANY_DECIMALS_ERROR };
   }
   return { value, error: null };
 }
@@ -261,4 +278,93 @@ export function useRunCostDetail(
     },
     meta: { errorHandled: true },
   });
+}
+
+
+export const RUN_COST_STATE = Object.freeze({
+  PROVISIONAL: "provisional",
+  FINAL: "final",
+} as const);
+
+export const RUN_COST_NOT_IN_TOTAL_STATUS = Object.freeze({
+  BILLED_BY_PROVIDER: "billed_by_provider",
+  CUSTOMER_HOSTED: "customer_hosted",
+  PENDING: "pending",
+  NOT_CHARGED: "not_charged",
+} as const);
+
+export const RUN_COST_PROVISIONAL_BACKOFF_MS = Object.freeze([
+  15000, 30000, 60000, 120000, 300000,
+]);
+
+export const RUN_COST_PROVISIONAL_POLL_INTERVAL_MS =
+  RUN_COST_PROVISIONAL_BACKOFF_MS[0];
+
+export const runCostPath = (executionId: string) =>
+  apiPath("/simulate/v3/test-executions/{test_execution_id}/cost/", {
+    test_execution_id: executionId,
+  });
+
+export const runCostKey = (executionId: string | null | undefined) =>
+  ["simulation-run-cost", executionId] as const;
+
+export function provisionalPollIntervalMs(
+  query: any,
+  backoffSchedule: readonly number[] = RUN_COST_PROVISIONAL_BACKOFF_MS,
+): number | false {
+  if (query?.state?.data?.state !== RUN_COST_STATE.PROVISIONAL) {
+    return false;
+  }
+  const successfulPolls = Math.max(0, (query.state.dataUpdateCount || 1) - 1);
+  const failedPolls = Math.max(0, query.state.errorUpdateCount || 0);
+  const provisionalPolls = successfulPolls + failedPolls;
+  if (provisionalPolls >= backoffSchedule.length) {
+    return false;
+  }
+  return backoffSchedule[provisionalPolls];
+}
+
+export async function fetchRunCost(
+  executionId: string,
+  { signal }: { signal?: AbortSignal } = {},
+) {
+  const response = await axios.get(runCostPath(executionId), { signal });
+  return response.data;
+}
+
+export function useRunCost(
+  executionId: string | null | undefined,
+  {
+    enabled = true,
+    pollWhileProvisional = false,
+    refetchInterval,
+  }: {
+    enabled?: boolean;
+    pollWhileProvisional?: boolean;
+    refetchInterval?: number | false | ((query: unknown) => number | false);
+  } = {},
+) {
+  const resolvedRefetchInterval =
+    refetchInterval !== undefined
+      ? refetchInterval
+      : pollWhileProvisional
+        ? (query: unknown) => provisionalPollIntervalMs(query)
+        : false;
+
+  const query = useQuery({
+    queryKey: runCostKey(executionId),
+    queryFn: ({ signal }) => fetchRunCost(executionId as string, { signal }),
+    enabled: Boolean(executionId) && enabled,
+    staleTime: 1000 * 30,
+    refetchInterval: resolvedRefetchInterval,
+  });
+
+  const cost = query.data ?? null;
+
+  return {
+    ...query,
+    cost,
+    isProvisional: cost?.state === RUN_COST_STATE.PROVISIONAL,
+    isFinal: cost?.state === RUN_COST_STATE.FINAL,
+  };
 }

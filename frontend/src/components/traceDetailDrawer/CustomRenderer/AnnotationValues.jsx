@@ -19,7 +19,7 @@ const AnnotationValues = ({ value, annotationType, maxChips, settings }) => {
         : 0;
 
     return (
-      <Typography sx={{ fontSize: 12, color: "text.primary" }} noWrap>
+      <Typography sx={{ fontSize: 11, color: "text.primary" }} noWrap>
         {shown?.join(" · ")}
         {overflow > 0 && (
           <Box
@@ -71,7 +71,7 @@ const AnnotationValues = ({ value, annotationType, maxChips, settings }) => {
             key={index}
             icon="solar:star-bold"
             sx={{ fontSize: "inherit", flexShrink: 0 }}
-            width={25}
+            width={23}
             color="status.warning.fg"
           />
         ))}
@@ -82,7 +82,7 @@ const AnnotationValues = ({ value, annotationType, maxChips, settings }) => {
             <Iconify
               key={index}
               icon="solar:star-linear"
-              width={25}
+              width={23}
               sx={{
                 fontSize: "inherit",
                 color: "text.secondary",

@@ -222,7 +222,7 @@ const LanesGrid = forwardRef(function LanesGrid(
                 ? "solar:alt-arrow-right-linear"
                 : "solar:alt-arrow-left-linear"
             }
-            width={18}
+            width={16}
           />
         </IconButton>
       </CustomTooltip>

@@ -2,7 +2,7 @@ import { isSurfaceShown } from "src/launch/launchSwitch";
 
 // What the picker's version choice does on each host:
 // - "pick": the host saves the picked version and runs it (the dataset,
-//   experiment, optimization, task, and simulation drawers);
+//   experiment, optimization, task, simulation and agent step drawers);
 // - "default only": the host sends no version and runs the evaluation's
 //   current settings (the prompt workbench), so the choice names no version
 //   and cannot be changed.
@@ -14,6 +14,7 @@ export const VERSION_CHOICE_BY_SOURCE = Object.freeze({
   task: "pick",
   simulation: "pick",
   "create-simulate": "pick",
+  "agent-playground": "pick",
   workbench: "default only",
 });
 

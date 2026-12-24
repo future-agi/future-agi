@@ -26,6 +26,7 @@ from simulate.temporal.constants import (
     DEFAULT_APP_LIMIT,
     DEFAULT_ORG_LIMIT,
     DISPATCHER_CONTINUE_AS_NEW_THRESHOLD,
+    LONG_CALL_STALE_SLOT_THRESHOLD_SECONDS,
     QUEUE_S,
     STALE_SLOT_REAP_INTERVAL,
     STALE_SLOT_REAP_INTERVAL_SECONDS,
@@ -38,6 +39,8 @@ from simulate.temporal.types.dispatcher import (
     DispatcherState,
     SlotRequest,
 )
+
+_LONG_CALL_SLOT_PATCH = "long-call-stale-slot-threshold"
 
 
 @workflow.defn
@@ -509,6 +512,12 @@ class CallDispatcherWorkflow:
 
         now = workflow.now()
         stale_call_ids = []
+        # Patched so histories recorded with the old limit still replay.
+        threshold = (
+            LONG_CALL_STALE_SLOT_THRESHOLD_SECONDS
+            if workflow.patched(_LONG_CALL_SLOT_PATCH)
+            else STALE_SLOT_THRESHOLD_SECONDS
+        )
 
         for call_id, active_call in self._state.active_calls.items():
             try:
@@ -517,7 +526,7 @@ class CallDispatcherWorkflow:
                 if granted_at.tzinfo is None:
                     granted_at = granted_at.replace(tzinfo=timezone.utc)
                 elapsed = (now - granted_at).total_seconds()
-                if elapsed > STALE_SLOT_THRESHOLD_SECONDS:
+                if elapsed > threshold:
                     stale_call_ids.append(call_id)
             except (ValueError, TypeError):
                 # If granted_at is malformed, consider it stale
@@ -550,7 +559,7 @@ class CallDispatcherWorkflow:
                     self._state.agent_call_counts.pop(agent_id, None)
 
         workflow.logger.warning(
-            f"Reaped {len(stale_call_ids)} stale slots (threshold={STALE_SLOT_THRESHOLD_SECONDS}s): "
+            f"Reaped {len(stale_call_ids)} stale slots (threshold={threshold}s): "
             f"{stale_call_ids}, active_remaining={len(self._state.active_calls)}"
         )
 

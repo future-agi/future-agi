@@ -10,8 +10,10 @@ the edits but can't make them, and topics of other projects are not found.
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 
 import pytest
+from django.utils import timezone
 from rest_framework import status
 
 from accounts.models.organization import Organization
@@ -115,7 +117,112 @@ def test_a_rename_makes_the_next_version_and_records_one_edit(
     assert body["edits"][0]["actor"] == {"id": str(user.pk), "name": user.name}
     # Another lens has its own versions and edits.
     other_lens = read(auth_client, observe_project, lens="short").json()["result"]
-    assert other_lens == {"version": 0, "edits": []}
+    assert other_lens == {
+        "version": 0,
+        "current_at": None,
+        "first": None,
+        "edits": [],
+        "hidden": [],
+    }
+
+
+def test_the_history_names_the_first_topic_list(auth_client, observe_project):
+    """The history's first entry is the list Topics made at setup: when, and
+    how many topics it found (not ones found later, added by a person, or
+    Other). The newest version says when it was made."""
+    setup_at = timezone.now() - timedelta(days=20)
+    TopicTaxonomyVersion.objects.create(
+        project=observe_project,
+        lens="want",
+        version=1,
+        source=TopicTaxonomySource.SETUP,
+        frozen_at=setup_at,
+    )
+    edited_at = timezone.now() - timedelta(days=2)
+    TopicTaxonomyVersion.objects.create(
+        project=observe_project,
+        lens="want",
+        version=2,
+        source=TopicTaxonomySource.HUMAN,
+        frozen_at=edited_at,
+    )
+    for name in ("Refunds", "Track an order"):
+        topic(observe_project, name, first_seen_at=setup_at)
+    topic(observe_project, "Price match", first_seen_at=edited_at)
+    topic(observe_project, "Other", first_seen_at=setup_at)
+    topic(observe_project, "Mine", origin="user", first_seen_at=setup_at)
+
+    body = read(auth_client, observe_project).json()["result"]
+
+    assert body["version"] == 2
+    assert body["first"]["version"] == 1
+    assert body["first"]["topics"] == 2
+    assert body["first"]["units"] == "sessions"
+    assert body["first"]["at"][:10] == setup_at.date().isoformat()
+    assert body["current_at"][:10] == edited_at.date().isoformat()
+
+
+def test_the_history_keeps_to_the_current_list(auth_client, observe_project):
+    """A list made again (a reseed) starts over: changes to the list before
+    it are left out, so they never fill the newest EDITS_SHOWN."""
+    before = TopicEdit.objects.create(
+        project=observe_project,
+        lens="want",
+        op="hide",
+        at=timezone.now() - timedelta(days=1),
+        taxonomy_version=26,
+    )
+    TopicTaxonomyVersion.objects.create(
+        project=observe_project,
+        lens="want",
+        version=1,
+        source=TopicTaxonomySource.SETUP,
+        # Backdated to the day Topics was turned on, as the seed writes it.
+        frozen_at=timezone.now() - timedelta(days=30),
+    )
+    after = TopicEdit.objects.create(
+        project=observe_project, lens="want", op="hide", taxonomy_version=2
+    )
+
+    body = read(auth_client, observe_project).json()["result"]
+
+    listed = [item["id"] for item in body["edits"]]
+    assert listed == [str(after.id)]
+    assert str(before.id) not in listed
+
+
+def test_the_history_lists_the_lens_hidden_topics(auth_client, observe_project):
+    """A hidden topic is found again under Edit topics, by name, with Show
+    it; a hidden subtopic, another lens's, or a topic a person added and
+    removed is not listed."""
+    gifts = Topic.objects.create(
+        project=observe_project, lens="want", name="Gift cards", status="hidden"
+    )
+    Topic.objects.create(
+        project=observe_project,
+        lens="want",
+        name="Flaky retry",
+        status=TopicStatus.HIDDEN,
+        origin="user",
+        origin_ref={"removed": True},
+    )
+    Topic.objects.create(
+        project=observe_project, lens="want", name="Refunds", status="active"
+    )
+    Topic.objects.create(
+        project=observe_project,
+        lens="want",
+        name="Partial",
+        status=TopicStatus.HIDDEN,
+        parent=gifts,
+    )
+    Topic.objects.create(
+        project=observe_project, lens="short", name="Loops", status="hidden"
+    )
+
+    body = read(auth_client, observe_project).json()["result"]
+
+    assert body["hidden"] == [{"id": str(gifts.id), "name": "Gift cards"}]
 
 
 @pytest.mark.parametrize(
@@ -340,3 +447,85 @@ def test_without_a_workspace_only_an_admin_reads_the_edits(
     assert read(client, observe_project).status_code == status.HTTP_404_NOT_FOUND
     owner = without_workspace(monkeypatch, organization, user)
     assert read(owner, observe_project).status_code == status.HTTP_200_OK
+
+
+# ─── Add to topic from the map ───────────────────────────────────────────────
+def test_a_move_from_the_map_moves_every_unit_its_dots_stand_for(
+    auth_client, observe_project, monkeypatch
+):
+    """Dots picked on the map with the map's window end: each moves every
+    unit it stands for, the answer counts them, and Undo puts each back."""
+    from datetime import timedelta
+
+    from django.core.cache import cache
+
+    from tracer.models.topics import TopicAssignment
+    from tracer.services.topics import map_read
+    from tracer.tests.test_topics_map_1_read import NOW, layout, scattered
+
+    cache.clear()
+    # One dot for every 5 units.
+    monkeypatch.setattr(map_read, "sessions_per_point", lambda total: 5)
+    orders = topic(observe_project, "Orders")
+    refunds = topic(observe_project, "Refunds")
+    layout(observe_project, "want")
+    scattered(observe_project, "want", orders, 60, prefix="o")
+    scattered(observe_project, "want", refunds, 20, prefix="r", offset=5.0)
+    build = map_read.map_model(
+        observe_project,
+        "want",
+        window=(NOW - timedelta(days=7), NOW),
+        unit_ids=None,
+        topic_id=None,
+        max_points=6000,
+        compare=False,
+    )
+    dots = [p["id"] for p in build["points"] if p["cluster_id"] == str(orders.id)]
+    picked = dots[:3]
+    stood = map_read.represented_units(observe_project, "want", picked, end=NOW)
+    assert len(stood) > len(picked)
+
+    response = edit(
+        auth_client,
+        observe_project,
+        "move_session",
+        unit_ids=picked,
+        into=str(refunds.id),
+        map_end=NOW.isoformat(),
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    assert result["moved"] == len(stood)
+    moved = TopicAssignment.objects.filter(
+        project=observe_project, lens="want", unit_id__in=stood
+    )
+    assert {row.topic_id for row in moved} == {refunds.id}
+    assert {row.assigned_by for row in moved} == {"human"}
+    assert TopicAssignment.objects.filter(topic=orders).count() == 60 - len(stood)
+
+    undo = edit(auth_client, observe_project, "undo", edit_id=result["undo"]["edit_id"])
+
+    assert undo.status_code == status.HTTP_200_OK, undo.content
+    assert TopicAssignment.objects.filter(topic=orders).count() == 60
+
+
+def test_a_move_of_named_sessions_moves_only_those(auth_client, observe_project):
+    from tracer.models.topics import TopicAssignment
+    from tracer.tests.test_topics_map_1_read import scattered
+
+    orders = topic(observe_project, "Orders")
+    refunds = topic(observe_project, "Refunds")
+    scattered(observe_project, "want", orders, 6, prefix="o")
+
+    response = edit(
+        auth_client,
+        observe_project,
+        "move_session",
+        unit_ids=["o-001", "o-002"],
+        into=str(refunds.id),
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"]["moved"] == 2
+    assert TopicAssignment.objects.filter(topic=refunds).count() == 2

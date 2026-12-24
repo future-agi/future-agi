@@ -74,7 +74,7 @@ function FileContent({ file, metadata, onOpenPath }) {
         <Button
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="solar:copy-linear" width={16} />}
+          startIcon={<Iconify icon="solar:copy-linear" width={14} />}
           onClick={copyFile}
         >
           Copy file
@@ -227,7 +227,7 @@ export default function FilesTab({ skill, previewEmpty = false }) {
                         ? "solar:alt-arrow-up-linear"
                         : "solar:alt-arrow-down-linear"
                     }
-                    width={16}
+                    width={14}
                   />
                 }
               >

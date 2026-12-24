@@ -23,12 +23,12 @@ const chipStyles = {
   color: "text.primary",
   borderRadius: "4px",
   fontWeight: "fontWeightMedium",
-  fontSize: "12px",
+  fontSize: "11px",
   height: 25,
   "& .MuiChip-label": {
     paddingTop: 0,
     paddingBottom: 0,
-    lineHeight: "28px", // vertically center text
+    lineHeight: "25px", // vertically center text
   },
   "& .MuiChip-deleteIcon": {
     color: "text.primary",
@@ -143,8 +143,8 @@ const LanguageMultiSelect = ({
                 <Iconify
                   icon="solar:alt-arrow-up-linear"
                   sx={{
-                    width: 25,
-                    height: 25,
+                    width: 23,
+                    height: 23,
                     mr: 1.4,
                     color: "text.primary",
                     cursor: rest?.disabled ? "not-allowed" : "pointer",
@@ -225,8 +225,8 @@ const LanguageMultiSelect = ({
                             >
                               <Iconify
                                 icon="solar:close-linear"
-                                height={20}
-                                width={20}
+                                height={18}
+                                width={18}
                                 color="text.primary"
                               />
                             </IconButton>
@@ -284,8 +284,8 @@ const LanguageMultiSelect = ({
                   >
                     <Iconify
                       icon="solar:magnifier-linear"
-                      height={20}
-                      width={16}
+                      height={18}
+                      width={14}
                     />
                   </IconButton>
 

@@ -106,7 +106,7 @@ function Finding({ finding: given, index, expandable = false, renderActions }) {
       <Typography
         variant="body2"
         color="text.secondary"
-        sx={{ fontVariantNumeric: "tabular-nums", lineHeight: "22px" }}
+        sx={{ fontVariantNumeric: "tabular-nums", lineHeight: "20px" }}
       >
         {index + 1}
       </Typography>
@@ -151,7 +151,7 @@ function Finding({ finding: given, index, expandable = false, renderActions }) {
           >
             <Iconify
               icon="solar:arrow-right-linear"
-              width={14}
+              width={13}
               sx={{ color: "text.secondary", mt: "3px", flexShrink: 0 }}
             />
             <CitedText
@@ -212,7 +212,7 @@ function Finding({ finding: given, index, expandable = false, renderActions }) {
                       ? "solar:alt-arrow-down-linear"
                       : "solar:alt-arrow-right-linear"
                   }
-                  width={14}
+                  width={13}
                 />
               </IconButton>
             </Tooltip>
@@ -353,7 +353,7 @@ function HubFinding({ finding: given, index }) {
             >
               <Iconify
                 icon="solar:arrow-right-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.secondary", mt: "2px", flexShrink: 0 }}
               />
               <CitedText
@@ -377,7 +377,8 @@ function HubFinding({ finding: given, index }) {
             <CategoryLink
               category={category}
               color={report.colorOf(category.id)}
-              onClick={report.openCategory}
+              // Focuses the category's row below, as the share card does.
+              onClick={report.pickCategory || report.openCategory}
               maxWidth={220}
             />
           )}
@@ -394,7 +395,7 @@ function HubFinding({ finding: given, index }) {
           {canOpen && (
             <Iconify
               icon="solar:alt-arrow-right-linear"
-              width={14}
+              width={13}
               sx={{
                 transition: "transform 120ms",
                 transform: open ? "rotate(90deg)" : "none",
@@ -461,7 +462,7 @@ export default function Findings({ summary, engine, renderActions }) {
             alignItems="center"
             sx={{ mt: 1, color: "status.warning.fg" }}
           >
-            <Iconify icon="solar:danger-triangle-linear" width={14} />
+            <Iconify icon="solar:danger-triangle-linear" width={13} />
             <Typography variant="caption" color="inherit">
               {note.text}
             </Typography>
@@ -502,7 +503,7 @@ export default function Findings({ summary, engine, renderActions }) {
                   ? "solar:shield-check-linear"
                   : "solar:check-circle-linear"
             }
-            width={14}
+            width={13}
             sx={{ color: note.checked ? "status.success.fg" : "inherit" }}
           />
           <Typography variant="caption" color="inherit">

@@ -304,7 +304,7 @@ const MatrixHoverCard = ({
                 variant="outlined"
                 disabled={!traceId}
                 startIcon={
-                  <Iconify icon="solar:document-text-linear" width={16} />
+                  <Iconify icon="solar:document-text-linear" width={14} />
                 }
                 onClick={() => setShowTrajectory((v) => !v)}
               >
@@ -316,7 +316,7 @@ const MatrixHoverCard = ({
             <Button
               size="small"
               variant="contained"
-              startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
+              startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={14} />}
               onClick={onOpenTrajectory}
             >
               Open side by side
@@ -348,7 +348,7 @@ const MatrixHoverCard = ({
                 color="inherit"
                 disabled={Boolean(addNoteDisabledReason)}
                 startIcon={
-                  <Iconify icon="solar:chat-round-line-linear" width={16} />
+                  <Iconify icon="solar:chat-round-line-linear" width={14} />
                 }
                 onClick={onAddNote}
               >

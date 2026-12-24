@@ -175,7 +175,7 @@ const DropdownWithSearch = ({
                 ) : (
                   <Iconify
                     icon="solar:magnifier-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.disabled" }}
                   />
                 )}

@@ -36,8 +36,11 @@ func checkServerTools(c *checker) (string, string) {
 			source, classified = servertools.RouteSource(c.in.Host, c.orgBaseURL(), c.in.ProviderID, c.in.Model), true
 		}
 		if !servertools.Runs(source, tool, version) {
-			return CodeServerToolUnsupported, "model " + c.in.Model + " on " + c.in.ProviderID + " (" + source +
-				") cannot run the server tool " + typ
+			on := c.in.ProviderID
+			if source != servertools.SourceNone {
+				on += " (" + source + ")"
+			}
+			return CodeServerToolUnsupported, "model " + c.in.Model + " on " + on + " cannot run the server tool " + typ
 		}
 	}
 	return "", ""

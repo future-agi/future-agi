@@ -303,7 +303,7 @@ func TestResolveRouteKeepsTheACLBranch(t *testing.T) {
 func TestRouteStubsRegistered(t *testing.T) {
 	want := []string{
 		"catalog_admin", "credits_admin", "capabilities", "models", "tools", "generation", "account", "account_pools",
-		"key", "feedback", "catalog_access", "replay", "spendguard", "runtime", "mcp", "connector_proxy", "connector_triggers", "capability_echo", "cap_daily", "alerting",
+		"key", "feedback", "catalog_access", "replay", "spendguard", "runtime", "mcp", "connector_proxy", "connector_triggers", "capability_echo", "cap_daily", "alerting", "stored_content",
 	}
 	var names []string
 	for _, rs := range routeStubs {

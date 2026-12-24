@@ -1,6 +1,13 @@
 import React, { useId } from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Collapse, IconButton, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Collapse,
+  IconButton,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import CustomPopover, { usePopover } from "src/components/custom-popover";
 import Iconify from "src/components/iconify";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
@@ -143,7 +150,7 @@ export default function MethodNote({ run, config, open, onToggle }) {
                 ? "solar:alt-arrow-down-linear"
                 : "solar:alt-arrow-right-linear"
             }
-            width={18}
+            width={16}
           />
         }
         sx={{ px: 0.75, ml: -0.75 }}
@@ -210,17 +217,29 @@ export function MethodInfo({ run, config, checks }) {
   if (checks) rows.push(["Checks", checks]);
   return (
     <>
-      <IconButton
-        size="small"
-        aria-label="How this report was made"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls={open ? dialogId : undefined}
-        onClick={popover.onOpen}
-        sx={{ p: 0.25, color: "text.tertiary" }}
+      {/* As the design: the ⓘ's tooltip names the method and its checks,
+          "How this report was made · 3 findings verified · 0 dropped". */}
+      <Tooltip
+        describeChild
+        arrow
+        title={
+          checks
+            ? `How this report was made · ${checks}`
+            : "How this report was made"
+        }
       >
-        <Iconify icon="solar:info-circle-linear" width={14} />
-      </IconButton>
+        <IconButton
+          size="small"
+          aria-label="How this report was made"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-controls={open ? dialogId : undefined}
+          onClick={popover.onOpen}
+          sx={{ p: 0.25, color: "text.tertiary" }}
+        >
+          <Iconify icon="solar:info-circle-linear" width={13} />
+        </IconButton>
+      </Tooltip>
       <CustomPopover
         open={popover.open}
         onClose={popover.onClose}

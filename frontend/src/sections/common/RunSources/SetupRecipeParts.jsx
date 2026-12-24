@@ -14,7 +14,7 @@ import { CopyLabelButton } from "./PathTabs";
 
 const codeSx = {
   fontFamily: "monospace",
-  fontSize: 12,
+  fontSize: 11,
   px: 0.5,
   borderRadius: 0.5,
   bgcolor: "background.neutral",
@@ -54,7 +54,7 @@ export function TryNoKeysLine({ command, onCopied, onSampleRows, nRows }) {
           size="small"
           onClick={onSampleRows}
           startIcon={
-            <Iconify icon="solar:download-minimalistic-linear" width={14} />
+            <Iconify icon="solar:download-minimalistic-linear" width={13} />
           }
           data-testid="download-sample-rows-top"
           sx={{ typography: "s2", px: 0.5, color: "text.secondary" }}
@@ -118,7 +118,7 @@ export function CopyAllSetupBlock({ recipe, wrap, onCopied }) {
             >
               <Iconify
                 icon={shown ? "solar:eye-closed-linear" : "solar:eye-linear"}
-                width={16}
+                width={14}
               />
             </IconButton>
           </CustomTooltip>
@@ -174,7 +174,7 @@ export function AgentPointer({ diff, wrapper, fileName, envVar, wrap }) {
               py: 0.5,
               borderRadius: 0.5,
               bgcolor: "background.neutral",
-              fontSize: 12,
+              fontSize: 11,
               whiteSpace: wrap ? "pre-wrap" : "pre",
               overflowX: "auto",
             }}

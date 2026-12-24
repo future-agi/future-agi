@@ -157,7 +157,8 @@ def _execute_on_rows(queryset, rows, *, explain=False):
         f"{table}(id uuid, test_execution_id uuid, deleted boolean, "
         "status text, call_metadata jsonb, eval_outputs jsonb, "
         "duration_seconds double precision, avg_agent_latency_ms double precision, "
-        "conversation_metrics_data jsonb, customer_cost_cents double precision) "
+        "conversation_metrics_data jsonb, customer_cost_cents double precision, "
+        "ended_reason text, error_message text) "
     )
     insert_at = before.count("%s")
     prefix = "EXPLAIN (ANALYZE, FORMAT JSON) " if explain else ""

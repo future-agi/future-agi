@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 const (
@@ -508,7 +509,7 @@ func (p *CodexUpstreamProvider) doRequest(ctx context.Context, req *models.ChatC
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "text/event-stream")
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := common.DoStream(p.httpClient, httpReq)
 	if err != nil {
 		return nil, payload.Model, &models.APIError{
 			Status:  http.StatusBadGateway,

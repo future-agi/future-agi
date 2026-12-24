@@ -70,6 +70,17 @@ describe("outcome bars", () => {
     );
   });
 
+  it("keeps the table's small bar to each outcome's share", () => {
+    mount(<OutcomeBar topic={topic} max={200} dense />);
+    const bar = screen.getByRole("img");
+    // Half the widest topic, clipped so it never covers the next column.
+    expect(bar).toHaveStyle({ width: "50%", overflow: "hidden" });
+    const parts = [...bar.children];
+    expect(parts).toHaveLength(3);
+    // A 1px floor, never the whole bar's width (a bare 1 reads as 100%).
+    parts.forEach((part) => expect(part).toHaveStyle({ minWidth: "1px" }));
+  });
+
   it("names the key's colours in the project's words", () => {
     mount(<OutcomeLegend topics={[topic]} live labels={RUNS} />);
     expect(screen.getByText("Completed")).toBeInTheDocument();
@@ -108,16 +119,25 @@ describe("the topics table's columns", () => {
       />,
     );
 
-  it("names the outcome and cost columns in the project's words", () => {
+  // The design's table has no outcome columns: each row's small bar reads
+  // its outcomes, in the project's words.
+  it("names its columns as the design does, in the project's words", () => {
     table({ unit_label: { one: "run", many: "runs" }, outcome_labels: RUNS });
-    for (const name of ["Completed", "Returned", "Failed", "Cost / run"])
-      expect(screen.getByText(name)).toBeInTheDocument();
-    expect(screen.queryByText("Resolved")).toBeNull();
+    const columns = ["Runs", "Share", "Task completed", "Change", "Users"];
+    for (const name of [...columns, "Avg cost", "Trend"])
+      expect(screen.getByRole("columnheader", { name })).toBeInTheDocument();
+    expect(screen.getByRole("img")).toHaveAccessibleName(
+      "Completed 50%, Returned 20%, Failed 30%",
+    );
   });
 
   it("keeps its own words when the server sends none", () => {
     table({});
-    const own = ["Resolved", "Escalated", "Unresolved", "Cost / session"];
-    for (const name of own) expect(screen.getByText(name)).toBeInTheDocument();
+    expect(
+      screen.getByRole("columnheader", { name: "Sessions" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("img")).toHaveAccessibleName(
+      "Resolved 50%, Escalated 20%, Unresolved 30%",
+    );
   });
 });

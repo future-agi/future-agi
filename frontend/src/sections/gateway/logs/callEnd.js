@@ -35,7 +35,7 @@ const DESCRIPTIONS = {
   gatewayTimeout:
     "The gateway's time limit for this model passed before the answer finished.",
   unrecorded:
-    "The request was sent to the provider and ended before the answer finished. The log does not say whether the client, the provider or the request's deadline ended it.",
+    "The request ended at the provider before the answer finished; the log doesn't say whether the client, provider or deadline ended it.",
 };
 
 // The gateway's call_end values.

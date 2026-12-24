@@ -84,7 +84,7 @@ const KnowledgeBaseView = () => {
               variant="contained"
               color="primary"
               size="small"
-              startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
               disabled={!canCreate}
               onClick={() => canCreate && setCreateKnowledgeBase(true)}
             >

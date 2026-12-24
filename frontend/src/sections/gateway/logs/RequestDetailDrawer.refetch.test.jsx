@@ -51,7 +51,7 @@ describe("Request detail revalidation", () => {
     const previous = within(
       screen.getByRole("dialog", { name: "Request to cached-model" }),
     );
-    expect(previous.getByRole("list", { name: "Summary" })).toBeVisible();
+    expect(previous.getByRole("group", { name: "Summary" })).toBeVisible();
     expect(
       previous.getByRole("tablist", { name: "Request details" }),
     ).toBeVisible();
@@ -83,7 +83,7 @@ describe("Request detail revalidation", () => {
       dialog.getByRole("button", { name: "Back to requests" }),
     ).toBeVisible();
     expect(
-      dialog.queryByRole("list", { name: "Summary" }),
+      dialog.queryByRole("group", { name: "Summary" }),
     ).not.toBeInTheDocument();
     expect(dialog.queryByRole("tablist")).not.toBeInTheDocument();
     expect(
@@ -114,7 +114,7 @@ describe("Request detail revalidation", () => {
     const alert = await dialog.findByText(/could not be refreshed/i);
     expect(alert).toBeVisible();
     expect(alert).toHaveTextContent(/showing/i);
-    expect(dialog.getByRole("list", { name: "Summary" })).toBeVisible();
+    expect(dialog.getByRole("group", { name: "Summary" })).toBeVisible();
 
     let resolveRetry;
     get.mockReturnValueOnce(
@@ -134,6 +134,6 @@ describe("Request detail revalidation", () => {
     expect(
       refreshed.queryByText(/could not be refreshed/i),
     ).not.toBeInTheDocument();
-    expect(refreshed.getByRole("list", { name: "Summary" })).toBeVisible();
+    expect(refreshed.getByRole("group", { name: "Summary" })).toBeVisible();
   });
 });

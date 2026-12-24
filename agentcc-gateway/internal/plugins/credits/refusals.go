@@ -37,14 +37,14 @@ func refusal(status billing.ReserveStatus, requiredMicros int64, acct billing.Ac
 	switch status {
 	case billing.ReserveExhausted:
 		return models.ErrPaymentRequired(models.ErrTypePaymentRequired, codeCreditsExhausted,
-			models.CreditsExhaustedMessage(acct.GrantedMicros <= 0, grantOnly), meta)
+			models.CreditsExhaustedMessage(acct.GrantedMicros <= 0, grantOnly), meta).MarkLimitRefusal()
 	case billing.ReserveInFlight:
 		meta.LimitSource, meta.RemedyHint, meta.RetryAfterSec = models.LimitSourceInFlight, remedyRetry, inFlightRetryAfterSec
 		return models.ErrPaymentRequired(models.ErrTypePaymentRequired, codeCreditsInsufficient,
-			models.CreditsInFlightMessage(grantOnly), meta)
+			models.CreditsInFlightMessage(grantOnly), meta).MarkLimitRefusal()
 	default:
 		return models.ErrPaymentRequired(models.ErrTypePaymentRequired, codeCreditsInsufficient,
-			models.CreditsInsufficientMessage("request", available, required, true, grantOnly), meta)
+			models.CreditsInsufficientMessage("request", available, required, true, grantOnly), meta).MarkLimitRefusal()
 	}
 }
 

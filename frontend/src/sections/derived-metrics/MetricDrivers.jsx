@@ -118,6 +118,7 @@ export default function MetricDrivers({ metric, scope, window }) {
           key={selected.unitId}
           open={sourceOpen}
           onClose={() => setSelected(null)}
+          projectId={selected.projectId}
           rowData={{ session_id: selected.unitId }}
           navigationContext={{
             workspace_id: scope.workspaceId,
@@ -229,7 +230,7 @@ export default function MetricDrivers({ metric, scope, window }) {
                               endIcon={
                                 <Iconify
                                   icon="solar:arrow-right-up-linear"
-                                  width={14}
+                                  width={13}
                                 />
                               }
                               sx={{
@@ -394,7 +395,7 @@ export default function MetricDrivers({ metric, scope, window }) {
           variant="outlined"
           size="small"
           aria-label="Previous drivers"
-          startIcon={<Iconify icon="solar:alt-arrow-left-linear" width={16} />}
+          startIcon={<Iconify icon="solar:alt-arrow-left-linear" width={14} />}
           disabled={page === 0 || query.readState === "loading"}
           onClick={() => {
             setSelected(null);
@@ -408,7 +409,7 @@ export default function MetricDrivers({ metric, scope, window }) {
           variant="outlined"
           size="small"
           aria-label="Next drivers"
-          endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
           disabled={!query.data?.next_cursor}
           onClick={() => {
             setSelected(null);

@@ -172,3 +172,19 @@ describe("CreateQueueDrawer label requirement", () => {
     expect(mockCreateQueue).not.toHaveBeenCalled();
   });
 });
+describe("CreateQueueDrawer header close button", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("renders an accessible non-shrinking Close button that invokes onClose", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(<CreateQueueDrawer open onClose={onClose} />);
+
+    const closeBtn = screen.getByRole("button", { name: "Close" });
+    expect(closeBtn).toBeVisible();
+    await user.click(closeBtn);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+});

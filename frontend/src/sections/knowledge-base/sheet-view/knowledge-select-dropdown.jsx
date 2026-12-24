@@ -65,7 +65,7 @@ const KnowledgeSelectDropDown = React.forwardRef(
             sx={{ paddingX: 1, paddingTop: 1, paddingBottom: "6px" }}
             color="text.disabled"
             fontWeight={600}
-            fontSize={12}
+            fontSize={11}
           >
             All Knowledge base
           </Typography>

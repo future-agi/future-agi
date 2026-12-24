@@ -49,6 +49,7 @@ export default function RlKeyStep({
   loading,
   trainerKey = null,
   onCreated = null,
+  workspaceOnly = false,
 }) {
   const create = useCreateTrainerKey(envId);
   const [result, setResult] = useState(null);
@@ -76,6 +77,7 @@ export default function RlKeyStep({
   const keyRead = loading;
   const canCreate = canEdit && !keyRead;
   const hasKey = Boolean(trainerKey);
+  const needsLock = !locked && scope === "environment";
 
   return (
     <Box sx={{ mb: 1 }}>
@@ -108,10 +110,14 @@ export default function RlKeyStep({
               flexShrink: 0,
             }}
           >
-            {hasKey ? trainerKey.maskedApiKey : COPY.none}
+            {hasKey
+              ? trainerKey.maskedApiKey
+              : workspaceOnly
+                ? COPY.scopeWorkspace
+                : COPY.none}
           </Typography>
         )}
-        {canCreate && (
+        {canCreate && !workspaceOnly && (
           <RHFSelect
             name="scope"
             size="small"
@@ -137,12 +143,12 @@ export default function RlKeyStep({
           </RHFSelect>
         )}
         {canCreate && (
-          <Tooltip arrow title={locked ? "" : COPY.lockFirst}>
+          <Tooltip arrow title={needsLock ? COPY.lockFirst : ""}>
             <span>
               <Button
                 size="small"
                 variant="outlined"
-                disabled={!locked || busy}
+                disabled={needsLock || busy}
                 onClick={onCreate}
                 startIcon={
                   busy ? <CircularProgress size={12} color="inherit" /> : null
@@ -188,4 +194,6 @@ RlKeyStep.propTypes = {
   trainerKey: PropTypes.shape({ maskedApiKey: PropTypes.string }),
   // The new key's api and secret key, for the guide's commands.
   onCreated: PropTypes.func,
+  // Ready environments only allow workspace-wide keys, so hide the scope selector.
+  workspaceOnly: PropTypes.bool,
 };

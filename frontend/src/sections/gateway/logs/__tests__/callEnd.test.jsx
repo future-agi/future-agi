@@ -219,7 +219,7 @@ describe("A call that ended before the provider reported usage", () => {
       within(note).getByRole("heading", { name: ENDED }),
     ).toBeInTheDocument();
     expect(note).toHaveTextContent(
-      "The request was sent to the provider and ended before the answer finished. The log does not say whether the client, the provider or the request's deadline ended it.",
+      "The request ended at the provider before the answer finished; the log doesn't say whether the client, provider or deadline ended it.",
     );
     expect(note).toHaveTextContent(`Error text: ${ERROR_TEXT}`);
   });

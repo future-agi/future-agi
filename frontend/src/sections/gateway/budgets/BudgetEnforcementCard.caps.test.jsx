@@ -13,7 +13,7 @@ vi.mock("../hooks/useGatewayAdmin", () => ({
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
 const CAPS_ON =
-  "Daily caps are on. A key under a cap can make only non-streaming chat requests, and its requests over the day's cap are refused. Streaming and Gemini requests from capped keys are refused, and native message and response requests are refused for every key while daily caps are on.";
+  "Daily caps are on. Capped keys can make only non-streaming, non-Gemini chat requests up to the day's cap; native message and response requests are refused for every key.";
 
 describe("daily caps on the Budgets page", () => {
   it.each([

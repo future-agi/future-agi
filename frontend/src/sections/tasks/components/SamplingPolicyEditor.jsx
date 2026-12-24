@@ -350,7 +350,7 @@ export default function SamplingPolicyEditor({ control, getValues }) {
       {simple && (
         <Box
           component="details"
-          sx={{ "& > summary": { cursor: "pointer", fontSize: 12 } }}
+          sx={{ "& > summary": { cursor: "pointer", fontSize: 11 } }}
         >
           <summary>Change time window</summary>
           <Stack
@@ -431,7 +431,7 @@ export default function SamplingPolicyEditor({ control, getValues }) {
           </Typography>
           <Box
             component="details"
-            sx={{ mt: 1, "& > summary": { cursor: "pointer", fontSize: 12 } }}
+            sx={{ mt: 1, "& > summary": { cursor: "pointer", fontSize: 11 } }}
           >
             <summary>Evaluation work</summary>
             <Typography variant="caption" component="div">

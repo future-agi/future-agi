@@ -16,9 +16,11 @@ from rest_framework import status
 from accounts.models import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
+from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
 from model_hub.models.choices import AnnotationTypeChoices, ScoreSource
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
+from model_hub.utils import annotation_queue_helpers
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.project import Project
 from tracer.services import score_analytics
@@ -675,6 +677,67 @@ class TestScoreAnalyticsApi:
         response = _get(auth_client, project, label_id=str(numeric_label.id))
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "narrow" in str(response.json()).lower()
+
+    def test_tenant_filter_is_the_shared_helper(self):
+        # The read once took this name via getattr with a pass-through
+        # fallback; the helper was missing, so the filter never applied.
+        assert (
+            score_analytics.scores_in_their_own_organization
+            is annotation_queue_helpers.scores_in_their_own_organization
+        )
+
+    def test_score_from_another_organizations_queue_is_excluded(
+        self, auth_client, project, numeric_label
+    ):
+        """A score naming this project but provenanced through a queue item
+        of another organization's project is left out."""
+        other_org = Organization.objects.create(name="Other Org Queue")
+        other_owner = User.objects.create_user(
+            email=f"other-q-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Other",
+            organization=other_org,
+            organization_role=OrganizationRoles.OWNER,
+        )
+        other_ws = Workspace.no_workspace_objects.create(
+            name="Other Queue WS",
+            organization=other_org,
+            is_default=True,
+            is_active=True,
+            created_by=other_owner,
+        )
+        other_project = Project.no_workspace_objects.create(
+            name="Other Org Queue Project",
+            organization=other_org,
+            workspace=other_ws,
+            model_type="GenerativeLLM",
+            trace_type="observe",
+        )
+        other_queue = AnnotationQueue.no_workspace_objects.create(
+            name="foreign-queue",
+            organization=other_org,
+            workspace=other_ws,
+            project=other_project,
+        )
+        trace_id = uuid.uuid4()
+        # QueueItem.trace has no DB constraint (CH-resident traces).
+        foreign_item = QueueItem.no_workspace_objects.create(
+            queue=other_queue,
+            source_type="trace",
+            trace_id=trace_id,
+            organization=other_org,
+            workspace=other_ws,
+            project=other_project,
+        )
+        _score(numeric_label, {"value": 1}, project=project)
+        foreign = _score(numeric_label, {"value": 9}, project=project)
+        Score.all_objects.filter(pk=foreign.pk).update(queue_item=foreign_item)
+
+        dist = _result(_get(auth_client, project, label_id=str(numeric_label.id)))[
+            "distribution"
+        ]
+        assert dist["n"] == 1
+        assert dist["mean"] == 1.0
 
     def test_unauthenticated(self, api_client, project):
         response = api_client.get(URL, {"project_id": str(project.id), **WINDOW})

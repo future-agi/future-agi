@@ -46,13 +46,13 @@ export function StaticAccordion({ control, formHandle, columnData, isWatch }) {
           <Box display={"flex"} justifyItems={"center"} alignItems={"center"}>
             <IconButton size="small" color="text.secondary">
               <Iconify
-                width="13px"
+                width="12px"
                 icon="solar:danger-circle-linear"
-                height="13px"
+                height="12px"
                 color="text.secondary"
               />
             </IconButton>
-            <Typography fontSize={12} color="text.secondary">
+            <Typography fontSize={11} color="text.secondary">
               Choose your input columns
             </Typography>
           </Box>
@@ -187,13 +187,13 @@ export function ResponseAccordion({
           <Box display={"flex"} justifyItems={"center"} alignItems={"center"}>
             <IconButton size="small" color="text.secondary">
               <Iconify
-                width="13px"
+                width="12px"
                 icon="solar:danger-circle-linear"
-                height="13px"
+                height="12px"
                 color="text.secondary"
               />
             </IconButton>
-            <Typography fontSize={12} color="text.secondary">
+            <Typography fontSize={11} color="text.secondary">
               Choose your output columns
             </Typography>
           </Box>
@@ -386,7 +386,7 @@ export function LabelsAccordion({
             startAdornment: (
               <InputAdornment position="start">
                 <Iconify
-                  icon="solar:magnifier-linear" width={16}
+                  icon="solar:magnifier-linear" width={14}
                   sx={{ color: "divider" }}
                 />
               </InputAdornment>
@@ -413,7 +413,7 @@ export function LabelsAccordion({
                 >
                   <Typography
                     sx={{
-                      fontSize: "12px",
+                      fontSize: "11px",
                     }}
                   >
                     {option.label}
@@ -442,7 +442,7 @@ export function LabelsAccordion({
             left: 0,
             width: "100%",
             color: theme.palette.primary.main,
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: typography.fontWeightSemiBold,
             lineHeight: 1.6,
             display: "flex",
@@ -507,13 +507,13 @@ export function LabelsAccordion({
           >
             <IconButton size="small" color="text.secondary">
               <Iconify
-                width="13px"
+                width="12px"
                 icon="solar:danger-circle-linear"
-                height="13px"
+                height="12px"
                 color="text.secondary"
               />
             </IconButton>
-            <Typography fontSize={12} color="text.secondary">
+            <Typography fontSize={11} color="text.secondary">
               These are the scores or annotations labels that annotator will be
               able to assign to the responses
             </Typography>
@@ -630,12 +630,12 @@ export function AnnotatorsAccordion({ formHandle, control, columnData }) {
             <IconButton size="small" color="text.secondary">
               <Iconify
                 icon="solar:danger-circle-linear"
-                width="13px"
-                height="13px"
+                width="12px"
+                height="12px"
                 color="text.secondary"
               />
             </IconButton>
-            <Typography fontSize={12} color="text.secondary">
+            <Typography fontSize={11} color="text.secondary">
               Add annotators to label the dataset
             </Typography>
           </Box>
@@ -693,13 +693,13 @@ export function AnnotatorsAccordion({ formHandle, control, columnData }) {
             <IconButton size="small" color="text.secondary">
               <Iconify
                 icon="solar:danger-circle-linear"
-                width="13px"
-                height="13px"
+                width="12px"
+                height="12px"
                 color="text.secondary"
               />
             </IconButton>
 
-            <Typography fontSize={12} color="text.secondary">
+            <Typography fontSize={11} color="text.secondary">
               The number of response should be less than or equal to added
               annotators
             </Typography>

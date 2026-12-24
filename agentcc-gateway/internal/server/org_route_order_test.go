@@ -49,7 +49,7 @@ func orgRouteConfig(listing map[string][]string) *tenant.OrgConfig {
 // or no provider.
 func orgRoute(t *testing.T, h *Handlers, org *tenant.OrgConfig, model string) (providerID, upstream, host string) {
 	t.Helper()
-	p, providerID, upstream, host, err := h.orgRouteFor("org-route", org, model)
+	p, providerID, upstream, host, err := h.orgRouteFor(nil, "org-route", org, model)
 	if err != nil || p == nil {
 		t.Fatalf("orgRouteFor(%q) = %v, %q, %v; want a provider", model, p, providerID, err)
 	}

@@ -94,8 +94,10 @@ def test_http_queues_only_bounded_file_attributes(legacy, mock_payload_storage_s
     span.attributes.add(
         key="fi.skill.files_read.unmanaged_count", value=AnyValue(int_value=1)
     )
+    org = SimpleNamespace(id="org")
     request = SimpleNamespace(
-        user=SimpleNamespace(id="user", organization=SimpleNamespace(id="org")),
+        organization=org,
+        user=SimpleNamespace(id="user", organization=org),
         headers={},
         content_type="application/x-protobuf",
         body=payload.SerializeToString(),

@@ -357,3 +357,66 @@ class TestGraphVersionActivationValidation:
         )
         version.status = GraphVersionStatus.ACTIVE
         version.save()  # Should not raise
+
+
+@pytest.mark.unit
+class TestGraphVersionBaseVersion:
+    """Tests for GraphVersion.base_version self-FK."""
+
+    def test_base_version_defaults_to_none(self, db, graph):
+        """base_version defaults to None."""
+        version = GraphVersion.no_workspace_objects.create(
+            graph=graph,
+            version_number=1,
+            status=GraphVersionStatus.DRAFT,
+        )
+        assert version.base_version is None
+
+    def test_base_version_same_graph_allowed(self, db, graph):
+        """A version may reference another version of the same graph."""
+        base = GraphVersion.no_workspace_objects.create(
+            graph=graph,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+        )
+        derived = GraphVersion.no_workspace_objects.create(
+            graph=graph,
+            version_number=2,
+            status=GraphVersionStatus.DRAFT,
+            base_version=base,
+        )
+        refetched = GraphVersion.no_workspace_objects.get(pk=derived.pk)
+        assert refetched.base_version_id == base.id
+        assert list(base.derived_versions.all()) == [derived]
+
+    def test_base_version_other_graph_rejected(
+        self, db, graph, referenced_graph_version
+    ):
+        """Cross-graph base_version raises ValidationError and saves nothing."""
+        with pytest.raises(
+            ValidationError, match="Base version must belong to the same graph"
+        ):
+            GraphVersion.no_workspace_objects.create(
+                graph=graph,
+                version_number=1,
+                status=GraphVersionStatus.DRAFT,
+                base_version=referenced_graph_version,
+            )
+        assert GraphVersion.no_workspace_objects.filter(graph=graph).count() == 0
+
+    def test_base_version_set_null_on_hard_delete(self, db, graph):
+        """Hard-deleting base_version clears the FK via SET_NULL."""
+        base = GraphVersion.no_workspace_objects.create(
+            graph=graph,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+        )
+        derived = GraphVersion.no_workspace_objects.create(
+            graph=graph,
+            version_number=2,
+            status=GraphVersionStatus.DRAFT,
+            base_version=base,
+        )
+        GraphVersion.no_workspace_objects.filter(pk=base.pk).delete()
+        derived.refresh_from_db()
+        assert derived.base_version_id is None

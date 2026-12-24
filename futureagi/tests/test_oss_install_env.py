@@ -1,8 +1,11 @@
 """Execute only the installer's env-file stage; no Docker or real credentials."""
 
 import os
+import shutil
+import signal
 import stat
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -225,3 +228,164 @@ def test_full_bin_install_rerun_upgrade_merges_example_keys_and_preserves_secret
     assert secret_line in second_text.splitlines()
     assert "UPGRADE_ADDED_SETTING=enabled" in second_text
     assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
+
+
+def test_env_merge_removes_temp_file_on_sigterm(tmp_path):
+    (tmp_path / ".env.example").write_text("NEW_SETTING=default\n")
+    env = tmp_path / ".env"
+    env.write_text(SECRET)
+    env.chmod(0o600)
+    ready = tmp_path / "ready"
+    source = INSTALL.read_text()
+    stage = source.split("# ---------------- .env ----------------", 1)[1].split(
+        "\n# ----------------", 1
+    )[0]
+    prelude = (
+        f'env_with_example_keys() {{ printf "partial\n"; '
+        f'touch "{ready}"; sleep 5 >/dev/null 2>&1 & wait $!; }}; '
+    )
+    script = (
+        'set -euo pipefail; umask 022; . "$1"; '
+        'step() { :; }; ok() { :; }; die() { echo "$*" >&2; exit 1; }; '
+    )
+    proc = subprocess.Popen(
+        ["bash", "-c", script + prelude + stage, "-", str(ENV_LIB)],
+        cwd=tmp_path,
+        env={"PATH": os.environ["PATH"]},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        deadline = time.monotonic() + 5.0
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert ready.exists(), "merge helper never started"
+        proc.send_signal(signal.SIGTERM)
+        proc.communicate(timeout=5)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.communicate(timeout=5)
+    assert proc.returncode != 0
+    assert env.read_text() == SECRET
+    assert not list(tmp_path.glob(".env.tmp*"))
+
+
+def test_env_as_directory_is_refused_in_bash(tmp_path):
+    (tmp_path / ".env.example").write_text("NEW_SETTING=default\n")
+    env_dir = tmp_path / ".env"
+    env_dir.mkdir()
+    result = configure_env(tmp_path)
+    assert result.returncode != 0
+    assert ".env is a directory" in result.stderr
+    assert env_dir.is_dir()
+    assert not (env_dir / ".env.example").exists()
+
+
+def test_dangling_env_symlink_is_refused_in_bash(tmp_path):
+    (tmp_path / ".env.example").write_text("NEW_SETTING=default\n")
+    target = tmp_path / "missing-target"
+    (tmp_path / ".env").symlink_to(target)
+    result = configure_env(tmp_path)
+    assert result.returncode != 0
+    assert ".env is a broken symlink" in result.stderr
+    assert not target.exists()
+
+
+def test_symlinked_env_equal_rerun_replaces_link_with_private_file(tmp_path):
+    (tmp_path / ".env.example").write_text("SECRET_KEY=example\nNEW_SETTING=default\n")
+    target = tmp_path / "shared.env"
+    original = SECRET + "NEW_SETTING=custom\n"
+    target.write_text(original)
+    target.chmod(0o644)
+    env = tmp_path / ".env"
+    env.symlink_to(target)
+    result = configure_env(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert env.is_file() and not env.is_symlink()
+    assert stat.S_IMODE(env.stat().st_mode) == 0o600
+    assert env.read_text() == original
+    assert stat.S_IMODE(target.stat().st_mode) == 0o644
+    assert not list(tmp_path.glob(".env.tmp*"))
+
+
+def test_power_shell_refuses_directory_and_dangling_symlink_env(tmp_path):
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is not installed")
+    install_ps1 = INSTALL.parent / "install.ps1"
+    source = install_ps1.read_text()
+    stage = source.split("$envPath = Join-Path (Get-Location) '.env'", 1)[1].split(
+        "# ---- telemetry and unsafe settings ----", 1
+    )[0]
+    stage = "$envPath = Join-Path (Get-Location) '.env'" + stage
+    env_ps1 = INSTALL.parent / "lib" / "env.ps1"
+    prelude = (
+        f"Set-StrictMode -Version 3.0; $ErrorActionPreference = 'Stop'; "
+        f". '{env_ps1}'; $NoTelemetry = $false; "
+        "function Ok { param($m) }; "
+        "function Die { param($m) [Console]::Error.WriteLine($m); exit 1 }; "
+    )
+
+    dir_case = tmp_path / "dir_case"
+    dir_case.mkdir()
+    (dir_case / ".env.example").write_text("NEW_SETTING=default\n")
+    (dir_case / ".env").mkdir()
+    res_dir = subprocess.run(
+        ["pwsh", "-NoProfile", "-Command", prelude + stage],
+        cwd=dir_case,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert res_dir.returncode != 0
+    assert ".env is a directory" in res_dir.stderr
+
+    link_case = tmp_path / "link_case"
+    link_case.mkdir()
+    (link_case / ".env.example").write_text("NEW_SETTING=default\n")
+    target = link_case / "missing-target"
+    (link_case / ".env").symlink_to(target)
+    res_link = subprocess.run(
+        ["pwsh", "-NoProfile", "-Command", prelude + stage],
+        cwd=link_case,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert res_link.returncode != 0
+    assert ".env is a broken symlink" in res_link.stderr
+    assert not target.exists()
+
+
+def test_power_shell_set_env_path_private_uses_as_type_and_strict_mode(tmp_path):
+    env_ps1 = INSTALL.parent / "lib" / "env.ps1"
+    text = env_ps1.read_text()
+    assert "[System.IO.UnixFileMode]" not in text
+    assert "'System.IO.UnixFileMode' -as [type]" in text
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is not installed")
+    probe = tmp_path / "probe.env"
+    probe.write_text("SECRET_KEY=demo\n")
+    probe.chmod(0o644)
+    res = subprocess.run(
+        [
+            "pwsh",
+            "-NoProfile",
+            "-Command",
+            f"Set-StrictMode -Version 3.0; $ErrorActionPreference = 'Stop'; "
+            f". '{env_ps1}'; Set-EnvPathPrivate '{probe}'",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert res.returncode == 0, res.stderr
+    assert stat.S_IMODE(probe.stat().st_mode) == 0o600
+
+
+def test_power_shell_clickhouse_password_reader_uses_restricted_template():
+    secrets_ps1 = INSTALL.parent / "lib" / "secrets.ps1"
+    text = secrets_ps1.read_text()
+    assert "{{json .Config.Env}}" not in text
+    assert 'eq (slice . 0 20) "CLICKHOUSE_PASSWORD="' in text

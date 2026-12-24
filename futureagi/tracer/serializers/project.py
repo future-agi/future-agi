@@ -13,6 +13,7 @@ from tracer.serializers.filters import (
 from tracer.serializers.usage_coverage import CostCoverageBucketSerializer
 from tracer.services.project_kind import PROJECT_KINDS
 from tracer.services.user_filter_capabilities import validate_users_filter_capabilities
+from tracer.utils.pii_custom_rules import CustomRuleError, validate_custom_rules
 from tracer.utils.project_tags import TAGS_TOO_DEEP, tag_validation_error
 
 
@@ -97,12 +98,14 @@ class ProjectDetailResultSerializer(ProjectSerializer):
     sampling_rate = serializers.FloatField()
     linked_agent = LinkedAgentRefSerializer(required=False, allow_null=True)
     has_traces = serializers.BooleanField(required=False, allow_null=True)
+    has_voice_calls = serializers.BooleanField(required=False, allow_null=True)
 
     class Meta(ProjectSerializer.Meta):
         fields = ProjectSerializer.Meta.fields + [
             "sampling_rate",
             "linked_agent",
             "has_traces",
+            "has_voice_calls",
         ]
 
 
@@ -232,6 +235,19 @@ class ProjectNameUpdateSerializer(serializers.Serializer):
     project_id = serializers.UUIDField(required=True)
     name = serializers.CharField(required=True)
     sampling_rate = serializers.FloatField(required=False, min_value=0.0, max_value=1.0)
+    pii_redaction_enabled = serializers.BooleanField(required=False)
+    pii_redaction_mode = serializers.ChoiceField(
+        choices=("mask_pii", "hide_io"), required=False
+    )
+    pii_custom_rules = serializers.ListField(
+        child=serializers.DictField(), required=False
+    )
+
+    def validate_pii_custom_rules(self, value):
+        try:
+            return validate_custom_rules(value)
+        except CustomRuleError as exc:
+            raise serializers.ValidationError(str(exc)) from None
 
 
 class ProjectVersionExportSerializer(StrictInputSerializer):

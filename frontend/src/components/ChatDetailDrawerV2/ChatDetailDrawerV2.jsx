@@ -92,13 +92,10 @@ const ChatDetailDrawerV2 = ({
   const { data: savedViewsData } = useGetSavedViews(projectId);
   const { mutate: deleteSavedView } = useDeleteSavedView(projectId);
   const { mutate: reorderSavedViews } = useReorderSavedViews(projectId);
-  // Sort by stored position so the saved tab order is restored on reload
-  // (the list API doesn't guarantee position order).
+  // The list comes in this person's own tab order. A view's `position` is not
+  // that order: reordering does not change it.
   const customViews = useMemo(
-    () =>
-      [...(savedViewsData?.custom_views || [])].sort(
-        (a, b) => (a.position ?? 0) - (b.position ?? 0),
-      ),
+    () => savedViewsData?.custom_views || [],
     [savedViewsData?.custom_views],
   );
 
@@ -125,6 +122,8 @@ const ChatDetailDrawerV2 = ({
           config: v.config,
           visibility: v.visibility,
           tabType: "imagine",
+          // Closing a saved view's tab deletes the view.
+          canClose: v.can_delete !== false,
         });
       });
     if (activeDrawerTab === "__new_imagine__") {
@@ -173,18 +172,15 @@ const ChatDetailDrawerV2 = ({
 
   const handleReorderTabs = useCallback(
     (orderedIds) => {
-      // Only imagine views reorder here. Reassign just the position slots
-      // those views already occupy (in the new order) and leave every other
-      // view's stored position untouched, so trace views in ObserveTabBar
-      // keep their order.
-      const orderedSet = new Set(orderedIds);
-      const slots = customViews
-        .filter((v) => orderedSet.has(v.id))
-        .map((v) => v.position)
-        .sort((a, b) => (a ?? 0) - (b ?? 0));
-      const order = orderedIds.map((id, i) => ({
-        id,
-        position: slots[i] ?? i,
+      // Only saved imagine views reorder here (an unsaved tab has no record).
+      // The order sent replaces the whole saved order, so it lists every
+      // view: the others keep their places, as ObserveTabBar shows them.
+      const savedIds = new Set(customViews.map((v) => v.id));
+      const moved = orderedIds.filter((id) => savedIds.has(id));
+      const movedIds = new Set(moved);
+      const order = customViews.map((v, position) => ({
+        id: movedIds.has(v.id) ? moved.shift() : v.id,
+        position,
       }));
       reorderSavedViews({ project_id: projectId, order });
     },
@@ -523,6 +519,9 @@ const ChatDetailDrawerV2 = ({
           onClose={() => setShareDialogOpen(false)}
           resourceType={shareResource.resourceType}
           resourceId={shareResource.resourceId}
+          projectId={
+            shareResource.resourceType === "trace" ? projectId : undefined
+          }
         />
       )}
 

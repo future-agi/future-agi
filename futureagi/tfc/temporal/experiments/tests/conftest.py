@@ -44,15 +44,12 @@ from agent_playground.models.choices import (
     PortMode,
 )
 from agent_playground.models.node_connection import NodeConnection
+from agent_playground.services.engine import node_runner, output_sink
 from agent_playground.services.engine.node_runner import (
     BaseNodeRunner,
-    clear_runners,
     register_runner,
 )
-from agent_playground.services.engine.output_sink import (
-    clear_sinks,
-    register_sink,
-)
+from agent_playground.services.engine.output_sink import register_sink
 from agent_playground.services.engine.output_sinks.cell_sink import CellOutputSink
 
 # =============================================================================
@@ -136,21 +133,29 @@ async def workflow_environment():
 
 
 @pytest.fixture(autouse=True)
-def register_mock_runners():
-    """Register llm_prompt mock runner before each test, clear after."""
-    clear_runners()
+def register_mock_runners(monkeypatch):
+    """Give each test a registry of only the llm_prompt mock runner.
+
+    The registry is a module global that holds the real runners (llm_prompt,
+    http_request) once the runners package is imported. Swapping it with
+    monkeypatch puts the real one back after the test; clearing it would drop
+    the real runners for every test that runs later in the session.
+    """
+    monkeypatch.setattr(node_runner, "_runners", {})
     register_runner("llm_prompt", LLMPromptEchoRunner())
-    yield
-    clear_runners()
 
 
 @pytest.fixture(autouse=True)
-def register_sinks():
-    """Register cell output sink before each test, clear after."""
-    clear_sinks()
+def register_sinks(monkeypatch):
+    """Give each test a registry of only the cell output sink.
+
+    The registry is a module global that holds the real "cell" sink once the
+    sinks package is imported. Swapping it with monkeypatch puts the real one
+    back after the test; clearing it would drop the real sink for every test
+    that runs later in the session.
+    """
+    monkeypatch.setattr(output_sink, "_SINK_REGISTRY", {})
     register_sink("cell", CellOutputSink())
-    yield
-    clear_sinks()
 
 
 @pytest.fixture(autouse=True)
@@ -671,9 +676,9 @@ def llm_prompt_template(db):
             "description": "Test LLM prompt template",
             "categories": ["testing"],
             "input_definition": [],
-            "output_definition": [],
+            "output_definition": [{"key": "response", "data_schema": {}}],
             "input_mode": PortMode.DYNAMIC,
-            "output_mode": PortMode.DYNAMIC,
+            "output_mode": PortMode.STRICT,
             "config_schema": {},
         },
     )
@@ -705,9 +710,10 @@ def single_node_graph(db, organization, workspace, user, llm_prompt_template):
         name="LLM Node",
         config={},
     )
-    # llm_prompt template is DYNAMIC mode: port `key` must be "custom", and
-    # the user-facing name goes in `display_name` (per agent_playground Port
-    # validator — see agent_playground/models/port.py).
+    # The llm_prompt template has dynamic inputs and one strict output: input
+    # ports use key "custom" with the user-facing name in `display_name`, and the
+    # output port uses the template's own key, "response" (see
+    # agent_playground/templates/llm_prompt.py and agent_playground/models/port.py).
     Port.no_workspace_objects.create(
         node=node,
         key="custom",
@@ -717,7 +723,7 @@ def single_node_graph(db, organization, workspace, user, llm_prompt_template):
     )
     Port.no_workspace_objects.create(
         node=node,
-        key="custom",
+        key="response",
         display_name="response",
         direction=PortDirection.OUTPUT,
         data_schema={"type": "string"},
@@ -755,7 +761,7 @@ def two_node_graph(db, organization, workspace, user, llm_prompt_template):
         name="Summarizer",
         config={},
     )
-    # llm_prompt template is DYNAMIC mode: port `key` must be "custom".
+    # llm_prompt: dynamic inputs (key "custom"), one strict output (key "response").
     Port.no_workspace_objects.create(
         node=node1,
         key="custom",
@@ -765,7 +771,7 @@ def two_node_graph(db, organization, workspace, user, llm_prompt_template):
     )
     p1_out = Port.no_workspace_objects.create(
         node=node1,
-        key="custom",
+        key="response",
         display_name="response",
         direction=PortDirection.OUTPUT,
         data_schema={"type": "string"},
@@ -788,7 +794,7 @@ def two_node_graph(db, organization, workspace, user, llm_prompt_template):
     )
     Port.no_workspace_objects.create(
         node=node2,
-        key="custom",
+        key="response",
         display_name="response",
         direction=PortDirection.OUTPUT,
         data_schema={"type": "string"},

@@ -1,4 +1,4 @@
-// R7-ORGMODELS NG-14: the Model Database tab says what its overrides do now
+﻿// R7-ORGMODELS NG-14: the Model Database tab says what its overrides do now
 // that the gateway applies them, with the price precedence; a capability is
 // Default (the model database's value), On or Off, since only a stored on or
 // off changes anything (the old switch showed an unset capability as off);
@@ -53,7 +53,7 @@ describe("ModelDatabaseConfigTab (R7)", () => {
     renderTab({
       overrides: { "gpt-4o": { pricing: { batch_input_per_token: 0.000001 } } },
     });
-    expect(screen.getByLabelText("Input per Token")).toBeInTheDocument();
+    expect(screen.getByLabelText("Input per token")).toBeInTheDocument();
     expect(screen.queryByLabelText("Batch Input per Token")).toBeNull();
     expect(screen.queryByLabelText("Batch Output per Token")).toBeNull();
   });
@@ -62,6 +62,8 @@ describe("ModelDatabaseConfigTab (R7)", () => {
     const onChange = renderTab({
       overrides: { "gpt-4o": { capabilities: { vision: false } } },
     });
+    // Overrides start collapsed: open this one.
+    await userEvent.click(screen.getByText("gpt-4o"));
     expect(
       screen.getByRole("combobox", { name: "Function calling" }),
     ).toHaveTextContent("Default");

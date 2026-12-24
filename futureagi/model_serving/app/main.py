@@ -186,12 +186,26 @@ async def lifespan(app: FastAPI):
             logger.error("cleanup_failed", error=str(e))
 
 
+def docs_enabled() -> bool:
+    """Return whether interactive API documentation routes are enabled."""
+    return os.getenv("ENABLE_DOCS", "false").strip().lower() == "true"
+
+
+def configured_cors_origins() -> list[str]:
+    """Return explicitly configured CORS origins, or an empty list by default."""
+    raw = os.getenv("CORS_ORIGINS", "")
+    return [origin.strip() for origin in raw.split(",") if origin.strip()]
+
+
+_enable_docs = docs_enabled()
+
 app = FastAPI(
     title="Model Serving API",
     description="High-performance embedding model serving service",
     version="1.0.0",
-    docs_url="/docs" if os.getenv("ENABLE_DOCS", "true").lower() == "true" else None,
-    redoc_url="/redoc" if os.getenv("ENABLE_DOCS", "true").lower() == "true" else None,
+    docs_url="/docs" if _enable_docs else None,
+    redoc_url="/redoc" if _enable_docs else None,
+    openapi_url="/openapi.json" if _enable_docs else None,
     lifespan=lifespan,
 )
 
@@ -225,7 +239,7 @@ if _otel_initialized:
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=os.getenv("CORS_ORIGINS", "*").split(","),
+    allow_origins=configured_cors_origins(),
     allow_credentials=True,
     allow_methods=["GET", "POST"],
     allow_headers=["*"],

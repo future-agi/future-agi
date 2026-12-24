@@ -82,7 +82,7 @@ const BulkActionsBar = ({
         size="small"
         variant="text"
         color="inherit"
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         onClick={() => setMenuOpen(true)}
         sx={{ color: "text.secondary", "&:hover": { color: "text.primary" } }}
       >
@@ -128,10 +128,10 @@ const BulkActionsBar = ({
               }
             >
               <ListItemIcon>
-                <Iconify icon={action.icon} width={16} />
+                <Iconify icon={action.icon} width={14} />
               </ListItemIcon>
               <ListItemText
-                primaryTypographyProps={{ variant: "body2", fontSize: 12 }}
+                primaryTypographyProps={{ variant: "body2", fontSize: 11 }}
               >
                 {action.label}
               </ListItemText>

@@ -4,7 +4,6 @@ import Button from "@mui/material/Button";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
-import Link from "@mui/material/Link";
 import ListSubheader from "@mui/material/ListSubheader";
 import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
@@ -15,6 +14,7 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import { useInRouterContext } from "react-router-dom";
 import { RouterLink } from "src/routes/components";
 
+import { PageLink } from "../components/frame";
 import ConnectedAccountBadge from "./ConnectedAccountBadge";
 import ConnectedAccountTestResult from "./ConnectedAccountTestResult";
 import {
@@ -139,7 +139,7 @@ export default function ConnectedAccountTestDialog({
               {groups.flatMap((g) => [
                 <ListSubheader
                   key={`h-${g.provider}`}
-                  sx={{ typography: "s3", lineHeight: "28px" }}
+                  sx={{ typography: "s3", lineHeight: "25px" }}
                 >
                   {g.providerLabel}
                 </ListSubheader>,
@@ -173,27 +173,25 @@ export default function ConnectedAccountTestDialog({
       <DialogActions sx={{ px: 3, py: 1.5, justifyContent: "space-between" }}>
         <Stack direction="row" alignItems="center" spacing={2}>
           {selected && (
-            <Link
+            <PageLink
               component={linkComponent}
-              href={connectedPlaygroundUrl(selected, { prompt })}
+              to={connectedPlaygroundUrl(selected, { prompt })}
               onClick={() => handleClose()}
-              underline="always"
               typography="s2"
               data-testid="connected-test-open-playground"
             >
-              Open in Playground →
-            </Link>
+              Open in Playground
+            </PageLink>
           )}
           {showManageLink && (
-            <Link
+            <PageLink
               component={linkComponent}
-              href={CONNECTED_ACCOUNTS_MANAGE_PATH}
+              to={CONNECTED_ACCOUNTS_MANAGE_PATH}
               onClick={() => handleClose()}
-              underline="always"
               typography="s2"
             >
-              Manage →
-            </Link>
+              Manage
+            </PageLink>
           )}
         </Stack>
         <Button

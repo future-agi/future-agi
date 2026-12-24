@@ -22,6 +22,11 @@ import React, {
 import Iconify from "src/components/iconify";
 import { useMapToVariable } from "./useMapToVariable";
 import { canonicalEntries, canonicalKeys } from "src/utils/utils";
+import {
+  extractMappedRecordingFields,
+  PER_CHANNEL_RECORDING_FIELDS,
+  usesCombinedOnlyVoiceRecording,
+} from "src/components/run-tests/common";
 
 // Preview mode for the run-simulation creation flow. The simulation
 // hasn't executed yet, so we can't fetch real call data — but we know
@@ -278,16 +283,42 @@ const CreateSimulationPreviewMode = React.forwardRef(
       // ── Runtime vocabulary nested under `call.*` — always rendered
       //    with a placeholder so users see the full binding surface.
       //    Actual resolution happens server-side during eval execution.
+      const agentRecordingContext = {
+        ...(ad || {}),
+        ...(snap || {}),
+        ...(ctx?.call_direction ? { call_direction: ctx.call_direction } : {}),
+        ...(ctx?.call_type ? { call_type: ctx.call_type } : {}),
+        ...(ctx?.bridge_type ? { bridge_type: ctx.bridge_type } : {}),
+        ...(ctx?.connection_type
+          ? { connection_type: ctx.connection_type }
+          : {}),
+        ...(typeof ctx?.is_web_bridge === "boolean"
+          ? { is_web_bridge: ctx.is_web_bridge }
+          : {}),
+      };
+      const mappedFields = new Set(
+        extractMappedRecordingFields(initialMapping).flatMap((f) =>
+          f.startsWith("call.") ? [f, f.slice("call.".length)] : [f, `call.${f}`],
+        ),
+      );
+      const voiceLeaves = usesCombinedOnlyVoiceRecording(agentRecordingContext)
+        ? VOICE_RUNTIME_LEAVES.filter(
+            (leaf) =>
+              !PER_CHANNEL_RECORDING_FIELDS.has(leaf) ||
+              mappedFields.has(leaf) ||
+              mappedFields.has(`call.${leaf}`),
+          )
+        : VOICE_RUNTIME_LEAVES;
       const runtimeLeaves = [
         ...COMMON_RUNTIME_LEAVES,
-        ...(isText ? TEXT_RUNTIME_LEAVES : VOICE_RUNTIME_LEAVES),
+        ...(isText ? TEXT_RUNTIME_LEAVES : voiceLeaves),
       ];
       for (const leaf of runtimeLeaves) {
         if (!(leaf in flat.call)) flat.call[leaf] = RUNTIME_PLACEHOLDER;
       }
 
       return flat;
-    }, [previewData]);
+    }, [previewData, initialMapping]);
 
     // Leaves only — intermediate group keys (`agent`, `call`) are not
     // pickable. Matches the walker in SimulationTestMode.
@@ -383,7 +414,7 @@ const CreateSimulationPreviewMode = React.forwardRef(
       >
         <Alert
           severity="info"
-          icon={<Iconify icon="solar:info-circle-linear" width={20} />}
+          icon={<Iconify icon="solar:info-circle-linear" width={18} />}
         >
           Preview — the simulation hasn&apos;t run yet. Runtime fields
           (transcript, recordings, summary, etc.) are shown with a placeholder;
@@ -428,7 +459,7 @@ const CreateSimulationPreviewMode = React.forwardRef(
                   <Typography
                     variant="caption"
                     fontWeight={600}
-                    sx={{ fontSize: "12px" }}
+                    sx={{ fontSize: "11px" }}
                   >
                     {s.name || s.id}
                   </Typography>
@@ -438,7 +469,7 @@ const CreateSimulationPreviewMode = React.forwardRef(
                   {s.persona?.name && (
                     <Chip
                       icon={
-                        <Iconify icon="solar:user-speak-linear" width={12} />
+                        <Iconify icon="solar:user-speak-linear" width={11} />
                       }
                       label={`Persona: ${s.persona.name}`}
                       size="small"
@@ -448,7 +479,7 @@ const CreateSimulationPreviewMode = React.forwardRef(
                   {s.prompt_template?.name && (
                     <Chip
                       icon={
-                        <Iconify icon="solar:document-text-linear" width={12} />
+                        <Iconify icon="solar:document-text-linear" width={11} />
                       }
                       label={`Prompt: ${s.prompt_template.name}`}
                       size="small"
@@ -488,12 +519,12 @@ const CreateSimulationPreviewMode = React.forwardRef(
                   <InputAdornment position="start">
                     <Iconify
                       icon="solar:magnifier-linear"
-                      width={14}
+                      width={13}
                       sx={{ color: "text.disabled" }}
                     />
                   </InputAdornment>
                 ),
-                sx: { fontSize: "12px", height: 28 },
+                sx: { fontSize: "11px", height: 28 },
               }}
             />
           </Box>
@@ -556,7 +587,7 @@ const CreateSimulationPreviewMode = React.forwardRef(
                       <Typography
                         variant="caption"
                         sx={{
-                          fontSize: "12px",
+                          fontSize: "11px",
                           color: isPlaceholder
                             ? "text.disabled"
                             : "primary.main",
@@ -632,20 +663,20 @@ const CreateSimulationPreviewMode = React.forwardRef(
                   >
                     <Iconify
                       icon="solar:code-linear"
-                      width={14}
+                      width={13}
                       sx={{ color: "text.secondary" }}
                     />
                     <Typography
                       variant="caption"
                       fontWeight={600}
-                      sx={{ fontSize: "12px" }}
+                      sx={{ fontSize: "11px" }}
                     >
                       {variable}
                     </Typography>
                   </Box>
                   <Iconify
                     icon="solar:arrow-right-linear"
-                    width={14}
+                    width={13}
                     sx={{ color: "text.disabled" }}
                   />
                   <Autocomplete
@@ -678,7 +709,7 @@ const CreateSimulationPreviewMode = React.forwardRef(
                           ...params.InputProps,
                           sx: {
                             ...params.InputProps.sx,
-                            fontSize: "12px",
+                            fontSize: "11px",
                             fontFamily: "monospace",
                             height: 28,
                             py: 0,
@@ -696,7 +727,7 @@ const CreateSimulationPreviewMode = React.forwardRef(
                           title={col}
                           sx={{
                             ...rest.sx,
-                            fontSize: "12px",
+                            fontSize: "11px",
                             fontFamily: "monospace",
                             whiteSpace: "nowrap",
                             overflow: "hidden",

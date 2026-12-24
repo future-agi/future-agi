@@ -11,6 +11,7 @@ vi.mock("src/utils/axios", () => ({
   default: { get, post },
   endpoints: {
     gateway: {
+      updateConfig: (id) => `/agentcc/gateways/${id}/update-config/`,
       orgConfig: {
         active: "/agentcc/org-configs/active/",
         create: "/agentcc/org-configs/",
@@ -53,7 +54,7 @@ async function openDraft({ active = false } = {}) {
   post.mockImplementation(backend.post);
   render(
     <QueryClientProvider client={client}>
-      <AdmissionCapEditor />
+      <AdmissionCapEditor gatewayId="gw-1" />
     </QueryClientProvider>,
   );
   fireEvent.click(await screen.findByTestId("admission-edit"));

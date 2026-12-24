@@ -1,7 +1,7 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
-import LoadingButton from "@mui/lab/LoadingButton";
+import NodeDrawerFooter from "../NodeDrawerFooter";
 import AgentGraphPreview from "../../../components/AgentGraphPreview";
 import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectField";
 import AgentNodeFormSkeleton from "./AgentNodeFormSkeleton";
@@ -33,7 +33,7 @@ export default function AgentNodeForm({ nodeId }) {
         display: "flex",
         flexDirection: "column",
         gap: 1.5,
-        height: "100%",
+        flexGrow: 1,
       }}
     >
       <Box
@@ -121,26 +121,7 @@ export default function AgentNodeForm({ nodeId }) {
         )}
       </Box>
 
-      {/* Save Button - bottom right */}
-      <Box
-        sx={{
-          display: "flex",
-          justifyContent: "flex-end",
-          pt: 1.5,
-          borderTop: 1,
-          borderColor: "divider",
-        }}
-      >
-        <LoadingButton
-          type="button"
-          size="small"
-          variant="outlined"
-          loading={isPending}
-          onClick={onSubmit}
-        >
-          Save
-        </LoadingButton>
-      </Box>
+      <NodeDrawerFooter isPending={isPending} onSave={onSubmit} />
     </Box>
   );
 }

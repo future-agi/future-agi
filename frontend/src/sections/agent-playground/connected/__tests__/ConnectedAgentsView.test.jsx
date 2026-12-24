@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -58,11 +59,13 @@ const LocationProbe = () => {
   return null;
 };
 
-const renderView = (props = {}) => {
-  const queryClient = new QueryClient({
+const renderView = ({
+  queryClient = new QueryClient({
     mutationCache: new MutationCache({ onError: handleError }),
     defaultOptions: { queries: { retry: false } },
-  });
+  }),
+  ...props
+} = {}) => {
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={["/dashboard/agents/connected"]}>
@@ -101,6 +104,32 @@ const pageOf = (rows, { page = 1, limit = 25 }) => ({
 });
 
 describe("ConnectedAgentsView", () => {
+  it("keeps the list fresh for 30s, so a refocus does not ask again", async () => {
+    const queryClient = renderView();
+    await screen.findByText("Clinic receptionist");
+    const [list] = queryClient
+      .getQueryCache()
+      .findAll({ queryKey: ["agents", "connected"] });
+    expect(list.isStale()).toBe(false);
+    const reads = axios.get.mock.calls.length;
+
+    await queryClient.invalidateQueries({ queryKey: ["agents", "connected"] });
+    await waitFor(() =>
+      expect(axios.get.mock.calls.length).toBeGreaterThan(reads),
+    );
+  });
+
+  it("asks again when opened within 30s, so a new build is counted", async () => {
+    const queryClient = renderView();
+    await screen.findByText("Clinic receptionist");
+    const reads = axios.get.mock.calls.length;
+
+    cleanup();
+    renderView({ queryClient });
+    expect(screen.getByText("Clinic receptionist")).toBeInTheDocument();
+    await waitFor(() => expect(axios.get.mock.calls.length).toBe(reads + 1));
+  });
+
   it("shows the ticket's columns in order and none of the hidden ones", async () => {
     renderView();
     await screen.findByText("Clinic receptionist");
@@ -307,6 +336,7 @@ describe("ConnectedAgentsView", () => {
       ...row,
       environment_count: 0,
       environments: [],
+      tested_by_environment: false,
     }));
     axios.get.mockImplementation((_, { params }) => {
       const data = pageOf(rows, params);
@@ -444,7 +474,9 @@ describe("ConnectedAgentsView", () => {
         data: {
           ...page,
           results: page.results.map((agent) =>
-            agent.id === busy.id ? { ...agent, environment_count: 0 } : agent,
+            agent.id === busy.id
+              ? { ...agent, environment_count: 0, tested_by_environment: false }
+              : agent,
           ),
         },
       });

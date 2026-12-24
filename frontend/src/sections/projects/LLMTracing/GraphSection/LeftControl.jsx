@@ -511,7 +511,7 @@ const LeftControl = ({
               width: "100%",
               px: 2,
               py: 1,
-              fontSize: 12,
+              fontSize: 11,
               cursor: "default",
             }}
           >

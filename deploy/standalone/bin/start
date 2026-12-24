@@ -105,12 +105,130 @@ object_store_cors_origin() {
   printf 'http://localhost:%s\n' "${FRONTEND_PORT:-3000}"
 }
 
-# The bundled object store's keys: the app's S3 keys (S3_ACCESS_KEY and
-# S3_SECRET_KEY, which docker-compose.yml takes from MINIO_ROOT_USER and
-# MINIO_ROOT_PASSWORD), as the MinIO of earlier releases had them.
+# Whether the app's object storage is the one bundled in this container, by
+# the checks tfc/utils/storage_client.py makes for BUNDLED_VERSITYGW (and
+# tfc/settings/bundled_object_storage.py repeats).
+standalone_app_uses_bundled_store() {
+  local endpoint
+  [ "$(printf '%s' "${STORAGE_BACKEND:-}" | tr '[:upper:]' '[:lower:]')" = minio ] || return 1
+  [ "$(printf '%s' "${STORAGE_BUNDLED:-}" | tr '[:upper:]' '[:lower:]')" = true ] || return 1
+  endpoint=$(printf '%s' "${S3_ENDPOINT:-${S3_ENDPOINT_URL:-}}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+  endpoint="${endpoint#http://}"
+  endpoint="${endpoint#https://}"
+  endpoint="${endpoint%%[/?#]*}"
+  case "$endpoint" in
+    127.0.0.1:9005 | 127.0.0.1:9007 | localhost:9005 | localhost:9007 | '[::1]:9005' | '[::1]:9007') return 0 ;;
+  esac
+  return 1
+}
+
+# file: sets the caller's `access` and `secret` to the keys it holds, or both
+# to "" when it is missing or does not hold two keys of 16 to 128 letters and
+# digits (tfc/settings/bundled_object_storage.py reads it by the same rules).
+standalone_read_object_storage_keys() {
+  local line
+  access=""
+  secret=""
+  [ -f "$1" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      access_key=*) access="${line#access_key=}" ;;
+      secret_key=*) secret="${line#secret_key=}" ;;
+    esac
+  done < "$1"
+  if ! [[ "$access" =~ ^[A-Za-z0-9]{16,128}$ && "$secret" =~ ^[A-Za-z0-9]{16,128}$ ]]; then
+    access=""
+    secret=""
+  fi
+}
+
+# key: whether it is a value this repository ships rather than one chosen for
+# the install: the compose default "futureagi", or a placeholder starting with
+# "CHANGEME-" (.env.example ships
+# MINIO_ROOT_PASSWORD=CHANGEME-set-by-bin-install, which compose also passes
+# as S3_SECRET_KEY; bin/lib/secrets.sh counts any CHANGEME- value as unset).
+# tfc/settings/bundled_object_storage.py (is_shipped_key) applies the same
+# test.
+standalone_is_shipped_object_storage_key() {
+  [ "$1" = futureagi ] || [[ "$1" == CHANGEME-* ]]
+}
+
+# dir, group: the bundled object storage's (VersityGW's) root keys. They come
+# from ROOT_ACCESS_KEY_ID and ROOT_SECRET_ACCESS_KEY, else S3_ACCESS_KEY and
+# S3_SECRET_KEY, else MINIO_ROOT_USER and MINIO_ROOT_PASSWORD, as
+# docker-compose.yml passes them, and ./bin/install writes a random
+# MINIO_ROOT_PASSWORD to .env. When both resolve to shipped values (the
+# compose default "futureagi" or a CHANGEME- placeholder, such as the password
+# of an .env.example copied without ./bin/install), the store gets a random
+# pair instead: written to dir/object-storage on the first start and read
+# back on every later one, so the keys stay the same across restarts. The app
+# gets the same pair when its endpoint is this store; `docker compose exec`
+# sessions read it from the file (tfc/settings/bundled_object_storage.py),
+# which tells shipped values apart by the same test. The file is owned by
+# root and group (the app's service group), mode 0640, in a directory of mode
+# 0750: no other user, the code-evals and objects users included, can read it.
+# Keys an operator set are used as they are, and no file is written. The keys
+# never reach a log or a command line.
+resolve_standalone_object_storage_credentials() {
+  local dir="$1" group="$2" file tmp access secret
+  file="$dir/object-storage"
+  export ROOT_ACCESS_KEY_ID="${ROOT_ACCESS_KEY_ID:-${S3_ACCESS_KEY:-${MINIO_ROOT_USER:-futureagi}}}"
+  export ROOT_SECRET_ACCESS_KEY="${ROOT_SECRET_ACCESS_KEY:-${S3_SECRET_KEY:-${MINIO_ROOT_PASSWORD:-futureagi}}}"
+  if [ "${STORAGE_BUNDLED_SERVER:-}" != versitygw ] \
+    || ! standalone_is_shipped_object_storage_key "$ROOT_ACCESS_KEY_ID" \
+    || ! standalone_is_shipped_object_storage_key "$ROOT_SECRET_ACCESS_KEY"; then
+    return 0
+  fi
+  if [ -L "$dir" ]; then
+    fail "$dir must not be a symbolic link"
+  fi
+  if [ -e "$dir" ] && [ ! -d "$dir" ]; then
+    fail "$dir must be a directory"
+  fi
+  mkdir -p "$dir" || fail "cannot create $dir for the object storage keys"
+  if [ -L "$dir" ]; then
+    fail "$dir must not be a symbolic link"
+  fi
+  if [ -L "$file" ]; then
+    fail "$file must not be a symbolic link"
+  fi
+  if chown -h "root:$group" "$dir" 2>/dev/null; then
+    chmod 0750 "$dir" || fail "cannot set permissions 0750 on $dir"
+  else
+    chmod 0700 "$dir" || fail "cannot set permissions 0700 on $dir"
+  fi
+  standalone_read_object_storage_keys "$file"
+  if [ -z "$access" ]; then
+    access=$(od -An -N10 -tx1 /dev/urandom | tr -d ' \n' | tr 'a-f' 'A-F')
+    secret=$(od -An -N20 -tx1 /dev/urandom | tr -d ' \n')
+    tmp=$(umask 077 && mktemp "$dir/.object-storage.XXXXXX") \
+      || fail "cannot write the object storage keys to $dir"
+    printf 'access_key=%s\nsecret_key=%s\n' "$access" "$secret" > "$tmp"
+    mv -f "$tmp" "$file" || fail "cannot write the object storage keys to $file"
+    standalone_read_object_storage_keys "$file"
+    [ -n "$access" ] || fail "cannot read the object storage keys back from $file"
+    echo "[start] MINIO_ROOT_USER and MINIO_ROOT_PASSWORD are the defaults or CHANGEME- placeholders: the bundled object storage uses keys generated for this install, kept in $file" >&2
+  fi
+  if [ -L "$file" ]; then
+    fail "$file must not be a symbolic link"
+  fi
+  if chown -h "root:$group" "$file" 2>/dev/null; then
+    chmod 0640 "$file" || fail "cannot set permissions 0640 on $file"
+  else
+    chmod 0600 "$file" || fail "cannot set permissions 0600 on $file"
+  fi
+  export ROOT_ACCESS_KEY_ID="$access" ROOT_SECRET_ACCESS_KEY="$secret"
+  if standalone_app_uses_bundled_store; then
+    export S3_ACCESS_KEY="$access" S3_SECRET_KEY="$secret" \
+      MINIO_ROOT_USER="$access" MINIO_ROOT_PASSWORD="$secret"
+  fi
+}
+
+# The bundled object store's keys: already resolved by
+# resolve_standalone_object_storage_credentials before the store starts.
 object_store_keys() {
-  OBJECTS_ACCESS_KEY="${ROOT_ACCESS_KEY_ID:-${S3_ACCESS_KEY:-${MINIO_ROOT_USER:-futureagi}}}"
-  OBJECTS_SECRET_KEY="${ROOT_SECRET_ACCESS_KEY:-${S3_SECRET_KEY:-${MINIO_ROOT_PASSWORD:-futureagi}}}"
+  OBJECTS_ACCESS_KEY="${ROOT_ACCESS_KEY_ID:-${S3_ACCESS_KEY:-${MINIO_ROOT_USER:-}}}"
+  OBJECTS_SECRET_KEY="${ROOT_SECRET_ACCESS_KEY:-${S3_SECRET_KEY:-${MINIO_ROOT_PASSWORD:-}}}"
 }
 
 # Root step: gives the service user its subdirs under the data dir and confines
@@ -121,24 +239,25 @@ object_store_keys() {
 # to them) are left to prepare_object_store_dirs and the migration.
 hand_over_data() {
   local dir="$1" uid="$2" gid="$3"
-  mkdir -p "$dir/temporal" "$dir/objects" "$dir/objects-meta" "$dir/objects-versions" "$dir/collector" "$dir/telemetry"
+  mkdir -p "$dir/temporal" "$dir/objects" "$dir/objects-meta" "$dir/objects-versions" "$dir/collector" "$dir/telemetry" "$dir/gateway"
   detect_legacy_minio "$dir"
   if id -u objects >/dev/null 2>&1; then
-    find "$dir/temporal" "$dir/collector" "$dir/telemetry" \
+    find "$dir/temporal" "$dir/collector" "$dir/telemetry" "$dir/gateway" \
       \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} +
-    find "$dir" -maxdepth 1 -mindepth 1 ! -name 'objects*' ! -name temporal ! -name collector ! -name telemetry \
+    find "$dir" -maxdepth 1 -mindepth 1 ! -name 'objects*' ! -name secrets ! -name temporal ! -name collector ! -name telemetry ! -name gateway \
       \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} +
     if ! chown -h "$uid:objects" "$dir" 2>/dev/null; then
       fail "cannot set ownership of $dir to ${uid}:objects; check $dir volume mount permissions (e.g. root_squash NFS or read-only mount)"
     fi
     chmod 710 "$dir" || fail "cannot set permissions 0710 on $dir"
     prepare_object_store_dirs "$dir"
-    chmod 700 "$dir/temporal" "$dir/collector" "$dir/telemetry"
+    chmod 700 "$dir/temporal" "$dir/collector" "$dir/telemetry" "$dir/gateway"
   elif [ "$FI_OBJECTS_LEGACY_MINIO" = true ]; then
-    find "$dir" -path "$dir/objects" -prune -o \
+    find "$dir" \( -path "$dir/objects" -o -path "$dir/secrets" \) -prune -o \
       \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} +
   else
-    find "$dir" \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} +
+    find "$dir" -path "$dir/secrets" -prune -o \
+      \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} +
   fi
 }
 
@@ -525,6 +644,8 @@ if [ "$(id -u)" = 0 ]; then
       stage_secret agentcc.yaml "$STANDALONE_UID" "$STANDALONE_GID"
       stage_secret vertex.json "$STANDALONE_UID" "$STANDALONE_GID"
       stage_secret omega-host-events-secrets.json "$STANDALONE_UID" "$STANDALONE_GID"
+      # Root keys of the bundled VersityGW process, and the app's keys for it.
+      resolve_standalone_object_storage_credentials /data/secrets "$STANDALONE_GID"
       if id -u objects >/dev/null 2>&1; then
         start_isolated_objects
       fi
@@ -587,6 +708,7 @@ fi
 # supervisord runs [program:objects] itself unless bin/start already did:
 # give it the store's keys.
 if [ "${FI_OBJECTS_ISOLATED:-false}" != "true" ]; then
+  resolve_standalone_object_storage_credentials /data/secrets "$STANDALONE_GID"
   object_store_keys
   export ROOT_ACCESS_KEY_ID="$OBJECTS_ACCESS_KEY"
   export ROOT_SECRET_ACCESS_KEY="$OBJECTS_SECRET_KEY"
@@ -610,6 +732,10 @@ chmod 0644 /run/futureagi/status.json
 # Private runtime files (Redis config) and nginx's temp directories.
 install -d -m 0700 /etc/futureagi/secrets
 install -d -m 0755 /var/lib/nginx
+
+# The LLM gateway keeps uploaded files and stored responses here: this
+# container's Redis holds nothing over a restart. Set and empty turns it off.
+export AGENTCC_STATE_DIR="${AGENTCC_STATE_DIR-/data/gateway}"
 
 # Values supervisord.conf interpolates; defaults cover runs outside Compose.
 resolve_standalone_worker_mode

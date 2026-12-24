@@ -199,7 +199,7 @@ describe("Analytics scope note and error-rate wording", () => {
     renderAt("/dashboard/gateway/analytics");
 
     const kpis = within(
-      await screen.findByRole("list", { name: "Key metrics" }),
+      await screen.findByRole("group", { name: "Key metrics" }),
     );
     await waitFor(() =>
       expect(kpis.getByText("Requests").nextSibling).toHaveTextContent(/^8—$/),
@@ -229,9 +229,7 @@ describe("Analytics scope note and error-rate wording", () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    expect(
-      screen.queryByRole("link", { name: "MCP > Tool calls" }),
-    ).toBeNull();
+    expect(screen.queryByRole("link", { name: "MCP > Tool calls" })).toBeNull();
     const description = screen
       .getByText(
         /^Requests through the gateway \(model requests and refused tool calls\):/,
@@ -260,9 +258,7 @@ describe("Analytics scope note and error-rate wording", () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    expect(
-      screen.queryByRole("link", { name: "MCP > Tool calls" }),
-    ).toBeNull();
+    expect(screen.queryByRole("link", { name: "MCP > Tool calls" })).toBeNull();
     const description = screen
       .getByText(
         /^Requests through the gateway \(model requests and refused tool calls\):/,

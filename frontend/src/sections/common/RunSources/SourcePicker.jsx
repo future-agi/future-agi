@@ -419,7 +419,7 @@ export default function SourcePicker({
               aria-label="Back one level"
               sx={{ p: 0.25 }}
             >
-              <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+              <Iconify icon="solar:alt-arrow-left-linear" width={18} />
             </IconButton>
           </KeyHintTooltip>
           {crumbs.map((c, i) => (

@@ -4,6 +4,7 @@ import {
   InputAdornment,
   Popover,
   TextField,
+  Tooltip,
   Typography,
   useTheme,
 } from "@mui/material";
@@ -77,7 +78,7 @@ const BulkSelectRow = ({ label, state, onToggle }) => (
         p: 0,
         width: 16,
         height: 16,
-        "& .MuiSvgIcon-root": { fontSize: 16 },
+        "& .MuiSvgIcon-root": { fontSize: 14 },
         "&.Mui-checked": { color: "primary.light" },
       }}
       inputProps={{ "aria-label": `Toggle ${label}` }}
@@ -86,8 +87,8 @@ const BulkSelectRow = ({ label, state, onToggle }) => (
       variant="body2"
       noWrap
       sx={{
-        fontSize: 12,
-        lineHeight: "22px",
+        fontSize: 11,
+        lineHeight: "20px",
         color: "text.primary",
         flex: 1,
         minWidth: 0,
@@ -111,7 +112,7 @@ BulkSelectRow.propTypes = {
 // ---------------------------------------------------------------------------
 // Draggable column row
 // ---------------------------------------------------------------------------
-const DraggableColumnRow = ({ id, name, checked, onChange }) => {
+const DraggableColumnRow = ({ id, name, checked, onChange, tip }) => {
   const {
     attributes,
     listeners,
@@ -151,7 +152,7 @@ const DraggableColumnRow = ({ id, name, checked, onChange }) => {
           p: 0,
           width: 16,
           height: 16,
-          "& .MuiSvgIcon-root": { fontSize: 16 },
+          "& .MuiSvgIcon-root": { fontSize: 14 },
           "&.Mui-checked": { color: "primary.light" },
         }}
       />
@@ -170,20 +171,26 @@ const DraggableColumnRow = ({ id, name, checked, onChange }) => {
           flexShrink: 0,
         }}
       >
-        <Iconify icon="solar:widget-4-linear" width={14} />
+        <Iconify icon="solar:widget-4-linear" width={13} />
       </Box>
       <Typography
         variant="body2"
         noWrap
         sx={{
-          fontSize: 12,
-          lineHeight: "22px",
+          fontSize: 11,
+          lineHeight: "20px",
           color: "text.primary",
           flex: 1,
           minWidth: 0,
         }}
       >
-        {name}
+        {tip ? (
+          <Tooltip title={tip} placement="right" arrow>
+            <span>{name}</span>
+          </Tooltip>
+        ) : (
+          name
+        )}
       </Typography>
     </Box>
   );
@@ -194,6 +201,8 @@ DraggableColumnRow.propTypes = {
   name: PropTypes.string.isRequired,
   checked: PropTypes.bool,
   onChange: PropTypes.func,
+  // Where the column comes from, shown on hover (e.g. the Topic column).
+  tip: PropTypes.string,
 };
 
 // ---------------------------------------------------------------------------
@@ -302,7 +311,7 @@ const ColumnConfigureDropDown = ({
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifier-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled" }}
                 />
               </InputAdornment>
@@ -311,7 +320,7 @@ const ColumnConfigureDropDown = ({
           sx={{
             "& .MuiOutlinedInput-root": {
               height: 28,
-              fontSize: 12,
+              fontSize: 11,
               "& input": {
                 py: 0,
                 px: 0.5,
@@ -377,6 +386,7 @@ const ColumnConfigureDropDown = ({
                 key={column.id}
                 id={column.id}
                 name={column.name}
+                tip={column.tip}
                 checked={column.isVisible}
                 onChange={(e) => {
                   onColumnChange({ [column.id]: e.target.checked });
@@ -391,7 +401,7 @@ const ColumnConfigureDropDown = ({
             variant="body2"
             sx={{
               color: "text.disabled",
-              fontSize: 12,
+              fontSize: 11,
               textAlign: "center",
               py: 2,
             }}

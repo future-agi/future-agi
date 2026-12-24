@@ -15,6 +15,7 @@ import {
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { useAvailableModels } from "../hooks/useAvailableModels";
+import { smallFieldSx } from "../components/frame/fieldRow";
 
 const INITIAL = {
   name: "",
@@ -56,7 +57,7 @@ const CreateExperimentDialog = ({ open, onClose, onSubmit, isLoading }) => {
       open={open}
       onClose={handleClose}
       maxWidth={false}
-      PaperProps={{ sx: { maxWidth: 720 } }}
+      PaperProps={{ sx: { maxWidth: 720, ...smallFieldSx } }}
       fullWidth
     >
       <DialogTitle>Create Shadow Experiment</DialogTitle>

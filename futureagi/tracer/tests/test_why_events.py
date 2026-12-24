@@ -116,7 +116,9 @@ def test_prompt_events_come_from_prompts_and_the_span_attribute(
     by_ref = {event["ref"]: event for event in found}
     moved = by_ref[str(v2.id)]
     assert moved["at"] == H1.replace(tzinfo=UTC)
-    assert moved["label"] == "Support v2" and moved["origin"] == "from Prompts"
+    # Named as the page names a version; the template's name stays with it.
+    assert moved["label"] == "Prompt v2" and moved["origin"] == "from Prompts"
+    assert moved["prompt_label"] == "Support v2"
     assert [point["share"] for point in moved["ramp"]] == [0.5, 0.5714]
     fallback = next(event for event in found if event["ref"] == "")
     assert fallback["label"] == "Billing@eu 3"
@@ -124,6 +126,92 @@ def test_prompt_events_come_from_prompts_and_the_span_attribute(
     # v1 ran from the first hour: only its creation in Prompts is an event.
     assert by_ref[str(v1.id)]["ramp"] is None
     assert not {str(version.id) for version in (draft, old, late)} & set(by_ref)
+
+
+def snapshot(*lines, parts=True):
+    """A prompt config snapshot whose system message holds ``lines``."""
+    text = "\n".join(lines)
+    content = [{"type": "text", "text": text}] if parts else text
+    return {"messages": [{"role": "system", "content": content}]}
+
+
+@pytest.mark.django_db
+def test_a_version_carries_the_lines_it_changed_from_the_one_before(
+    observe_project, user, workspace
+):
+    """The explainer's prompt diff comes from Prompts: the lines a version
+    took out of and put into the version made before it in its template."""
+    template = PromptTemplate.objects.create(
+        name="Support",
+        organization=observe_project.organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    v1 = PromptVersion.objects.create(
+        original_template=template,
+        template_version="v2.3",
+        prompt_config_snapshot=snapshot(
+            "You help with refunds.",
+            "Only confirm a refund after the refund tool returns issued.",
+        ),
+    )
+    v2 = PromptVersion.objects.create(
+        original_template=template,
+        template_version="v2.4",
+        prompt_config_snapshot=snapshot(
+            "You help with refunds.",
+            "Confirm the refund once the refund tool replies.",
+            parts=False,
+        ),
+    )
+    start, end = window()
+    rows = [prow(H0, 10, str(v1.id)), prow(H1, 5, str(v2.id))]
+    _, found = prompt.collect(observe_project, start, end, prompt_reads(rows))
+    by_ref = {event["ref"]: event for event in found}
+    assert by_ref[str(v2.id)]["diff"] == [
+        {
+            "op": "-",
+            "text": "Only confirm a refund after the refund tool returns issued.",
+        },
+        {"op": "+", "text": "Confirm the refund once the refund tool replies."},
+    ]
+    # The first version of its template has nothing to compare with.
+    assert by_ref[str(v1.id)]["diff"] is None
+
+
+def test_a_version_diff_lists_only_changed_lines_and_stays_short():
+    same = snapshot("a", "b")
+    assert prompt.version_diff(same, snapshot("a", "b")) is None
+    assert prompt.version_diff(None, {"messages": []}) is None
+    longer = snapshot(*[f"line {i}" for i in range(200)])
+    diff = prompt.version_diff(snapshot(), longer)
+    assert len(diff) == prompt.DIFF_LINES
+    assert diff[0] == {"op": "+", "text": "line 0"}
+    # A very long line is cut, so a one-line prompt never rides whole.
+    [wide] = prompt.version_diff(snapshot("a"), snapshot("x" * 5000))[1:]
+    assert len(wide["text"]) == prompt.LINE_CHARS
+    assert wide["text"].endswith("…")
+
+
+@pytest.mark.django_db
+def test_versions_of_two_templates_that_would_read_alike_keep_their_names(
+    observe_project, user, workspace
+):
+    versions = {}
+    for name in ("Support", "Billing"):
+        template = PromptTemplate.objects.create(
+            name=name,
+            organization=observe_project.organization,
+            workspace=workspace,
+            created_by=user,
+        )
+        versions[name] = PromptVersion.objects.create(
+            original_template=template, template_version="v2"
+        )
+    rows = [prow(H0, 4, str(versions["Support"].id))]
+    rows.append(prow(H0, 4, str(versions["Billing"].id)))
+    _, found = prompt.collect(observe_project, *window(), prompt_reads(rows))
+    assert sorted(event["label"] for event in found) == ["Billing v2", "Support v2"]
 
 
 @pytest.mark.django_db
@@ -317,6 +405,41 @@ def test_label_moves_are_read_when_the_label_history_model_is_installed(
     assert found[0]["ref"] == "ver-2" and found[0]["at"] == H1.replace(tzinfo=UTC)
 
 
+def test_a_label_move_says_who_made_it(monkeypatch):
+    def move(pk, actor=None, kind="user"):
+        return SimpleNamespace(
+            pk=pk,
+            at=H1,
+            action="move",
+            label=SimpleNamespace(name="Production"),
+            version=SimpleNamespace(template_version="v2"),
+            version_id="ver-2",
+            actor=actor,
+            actor_kind=kind,
+        )
+
+    moves = [
+        move("a", SimpleNamespace(name="Ana Ruiz")),
+        move("b", None, "system_key"),
+        # The person was removed since: no one is named.
+        move("c", None),
+    ]
+
+    class History:
+        class objects:
+            @staticmethod
+            def filter(**kwargs):
+                return SimpleNamespace(select_related=lambda *_: moves)
+
+    monkeypatch.setattr(prompt_label, "PromptLabelEvent", History, raising=False)
+    found = prompt._label_moves({1}, *window())
+    assert [event["origin"] for event in found] == [
+        "from Prompts, by Ana Ruiz",
+        "from Prompts, by a system API key",
+        "from Prompts",
+    ]
+
+
 def test_a_new_model_is_an_event_with_its_hourly_share():
     rows = [
         mrow(H0, "gpt-4o", "openai", 10),
@@ -328,6 +451,88 @@ def test_a_new_model_is_an_event_with_its_hourly_share():
     assert [(e["label"], e["ramp"][0]["share"]) for e in found] == [
         ("anthropic/claude-x", 0.4)
     ]
+
+
+def srow(hour, n, stt="", tts=""):
+    """A row of the voice calls' speech-model read."""
+    return {
+        "hour": hour,
+        "stt": stt,
+        "stt_provider": "deepgram" if stt else "",
+        "tts": tts,
+        "tts_provider": "",
+        "n": n,
+    }
+
+
+def speech_reads(llm, speech):
+    """Answers the LLM models' read with ``llm``, the speech read with
+    ``speech``."""
+
+    def run(query, _params):
+        return speech if "gen_ai" in str(_params.get("stt_model", "")) else llm
+
+    return run
+
+
+def test_a_new_speech_to_text_model_is_a_model_event():
+    llm = [mrow(H0, "gpt-4o", "openai", 10), mrow(H1, "gpt-4o", "openai", 10)]
+    speech = [
+        srow(EARLIER, 10, stt="nova-3", tts="aura-2"),
+        srow(H0, 10, stt="nova-3", tts="aura-2"),
+        srow(H1, 6, stt="nova-3", tts="aura-2"),
+        srow(H1, 4, stt="nova-3-medical", tts="aura-2"),
+    ]
+    origin, found = model.collect(Project(), *window(), speech_reads(llm, speech))
+    # The LLM spans name the lane's origin; the speech model keeps its own.
+    assert origin == model.FROM_SPANS
+    assert [(e["label"], e["ramp"][0]["share"], e["origin"]) for e in found] == [
+        ("nova-3-medical", 0.4, model.FROM_STT)
+    ]
+    event = found[0]
+    assert event["ref"] == "deepgram/nova-3-medical"
+    assert event["diff"]["part"] == model.STT
+    assert model.is_speech(event)
+    # A speech model is no trace's LLM model: it is never compared.
+    from tracer.services.why import explanations
+
+    assert not explanations._comparable(event)
+    assert not explanations._named_version(event)
+
+
+def test_voice_calls_alone_connect_the_model_lane():
+    speech = [srow(EARLIER, 5, tts="aura-2"), srow(H1, 5, tts="aura-2")]
+    origin, found = model.collect(Project(), *window(), speech_reads([], speech))
+    assert (origin, found) == (model.FROM_TTS, [])
+
+
+def test_a_speech_read_over_budget_leaves_the_llm_models():
+    rows = [mrow(H0, "gpt-4o", "openai", 10), mrow(H1, "claude-x", "anthropic", 4)]
+
+    def run(query, params):
+        if "stt_model" in params:
+            raise ReadDeadlineExceeded("speech read")
+        return rows
+
+    origin, found = model.collect(Project(), *window(), run)
+    assert origin == model.FROM_SPANS
+    assert [e["label"] for e in found] == ["anthropic/claude-x"]
+
+
+def test_the_speech_read_is_bounded_and_binds_its_attribute_names():
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    query, params = sql.speech_ramp_query("p1", start, start + timedelta(days=7))
+    for bound in (
+        "project_id = %(project_id)s",
+        "< %(end)s",
+        "has(attrs_string.keys, %(stt_model)s)",
+        "max_bytes_to_read = %(read_bytes)s",
+        "result_overflow_mode = 'throw'",
+    ):
+        assert bound in query
+    assert params["stt_model"] == "gen_ai.voice.stt.model"
+    assert params["tts_model"] == "gen_ai.voice.tts.model"
+    assert "gen_ai.voice" not in query
 
 
 def test_a_model_that_ran_in_the_lookback_is_not_new():
@@ -349,7 +554,8 @@ def test_a_model_that_ran_in_the_lookback_is_not_new():
         mrow(H1, "claude-x", "anthropic", 1),
     ]
     assert model.collect(Project(), *window(), run(seen_before))[1] == []
-    assert reads == [H0 - lanes.LOOKBACK]
+    # The LLM models' ramp and the voice calls' speech models' ramp.
+    assert reads == [H0 - lanes.LOOKBACK] * 2
     # With earlier spans that never named it, a model new in the window's
     # first hour is a change.
     new_at_start = [
@@ -503,6 +709,32 @@ def test_reads_run_on_the_direct_write_cluster_with_their_cap(
     assert caps == ([events.READ_CAP_MS] if rows else [])
 
 
+def test_a_read_inside_read_cap_gets_that_cap_and_only_there(monkeypatch):
+    caps = []
+
+    class Service:
+        def __init__(self):
+            self.ch_client = SimpleNamespace(
+                is_enabled=True, is_configured=True, is_available=True
+            )
+            self.supports_per_query_read_settings = True
+
+        def execute_ch_query(self, query, params, server_execution_cap_ms):
+            caps.append(server_execution_cap_ms)
+            return SimpleNamespace(data=[])
+
+    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", Service)
+    with events.read_cap(55_000):
+        events.connected_rows("SELECT 1", {})
+        assert events.read_cap_ms() == 55_000
+    events.connected_rows("SELECT 1", {})
+    # The block gives its cap back even when its read raises.
+    with pytest.raises(RuntimeError), events.read_cap(1):
+        raise RuntimeError
+    assert caps == [55_000, events.READ_CAP_MS]
+    assert events.read_cap_ms() == events.READ_CAP_MS
+
+
 @pytest.mark.parametrize(
     "build", [sql.prompt_linked_query, sql.prompt_unlinked_query, sql.model_ramp_query]
 )
@@ -569,6 +801,13 @@ def test_a_release_names_a_change_by_its_metadata():
     assert [event["id"] for event in found] == [version["id"], gpt["id"]]
     assert found[0][explain.FOLDED]["id"] == shipped["id"]
     assert found[1][explain.FOLDED]["id"] == swapped["id"]
+    # The prompt version reads as its release names it, as the chart's
+    # marker and Compare do, and keeps its own name; a model keeps its own.
+    assert found[0]["label"] == "Prompt v2.4"
+    assert found[0]["prompt_label"] == "support-agent system prompt v2.4"
+    assert found[1]["label"] == "openai/gpt-5.1-mini"
+    assert "prompt_label" not in found[1]
+    assert version["label"] == "support-agent system prompt v2.4"
     # Metadata about another lane, or another version, names nothing.
     assert not events.names(shipped, gpt, meta["m1"])
     other = {"component": "prompt", "current": "Prompt v2.5"}

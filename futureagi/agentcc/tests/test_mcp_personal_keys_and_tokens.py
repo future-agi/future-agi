@@ -7,7 +7,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
-from django.test import Client
+from django.test import Client, override_settings
 from django.utils import timezone
 
 from accounts.models import Organization
@@ -218,6 +218,36 @@ def test_internal_upstream_token_auth_delivery_refresh_and_audit(
     assert refreshed.json()["access_token"] != body["access_token"]
     row.refresh_from_db()
     assert row.encrypted_secret != old_secret
+
+
+def test_token_of_a_catalogue_app_is_delivered_when_the_switch_is_not_set(
+    auth_client, organization, user, vendor, purges, monkeypatch
+):
+    entry = {
+        "url": SERVER_URL,
+        "transport": "http",
+        "credential": {"mode": "per_user"},
+        "catalog_ref": "cal/mcp@1.0.0",
+    }
+    seed_config(organization, {SERVER_ID: entry})
+    monkeypatch.delenv("AGENTCC_MCP_CATALOG_ENABLED", raising=False)
+    # Connect with the switch on: only the delivery is under test.
+    with override_settings(AGENTCC_MCP_CATALOG_ENABLED=True):
+        _complete_user_connect(auth_client, vendor)
+
+    response = Client().post(
+        INTERNAL_TOKEN_URL,
+        {
+            "org_id": str(organization.pk),
+            "user_id": str(user.pk),
+            "server_id": SERVER_ID,
+        },
+        content_type="application/json",
+        HTTP_X_AGENTCC_MCP_INTERNAL=INTERNAL_SECRET,
+    )
+
+    assert response.status_code == 200, response.content
+    assert response.json()["access_token"]
 
 
 def test_shared_oauth_requires_admin_and_delivers_shared_token(

@@ -76,7 +76,7 @@ export default function PreviewModal({ open, onClose, previewData }) {
           alignItems={"center"}
           sx={{ padding: "10px 20px" }}
         >
-          <Typography fontWeight={600} fontSize={16} color="text.primary">
+          <Typography fontWeight={600} fontSize={14} color="text.primary">
             Preview
           </Typography>
           <IconButton onClick={onClose}>
@@ -91,7 +91,7 @@ export default function PreviewModal({ open, onClose, previewData }) {
             alignItems={"center"}
             sx={{ height: "80%" }}
           >
-            <Typography fontWeight={600} fontSize={16} color="text.secondary">
+            <Typography fontWeight={600} fontSize={14} color="text.secondary">
               Please add atleast one label to enable preview...
             </Typography>
           </Box>
@@ -182,7 +182,7 @@ export default function PreviewModal({ open, onClose, previewData }) {
                     mb: 1,
                     cursor: "pointer",
                   }}
-                  fontSize={12}
+                  fontSize={11}
                   fontWeight={600}
                 >
                   Annotations

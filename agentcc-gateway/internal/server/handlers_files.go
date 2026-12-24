@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 
 	"github.com/futureagi/agentcc-gateway/internal/files"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/statedir"
 )
 
 // The Files API is served from the gateway's own file store; no provider is
@@ -48,6 +50,11 @@ func (h *Handlers) serveFiles(w http.ResponseWriter, r *http.Request, operation 
 	defer rc.Release()
 
 	var answer any
+	defer func() {
+		if file, ok := answer.(*files.OpenFile); ok {
+			file.Content.Close()
+		}
+	}()
 	err := h.runPassedThrough(r.Context(), r, rc, nil, nil, func(context.Context, []byte) (int, error) {
 		id, ok := h.callerIdentity(r)
 		if !ok {
@@ -68,11 +75,15 @@ func (h *Handlers) serveFiles(w http.ResponseWriter, r *http.Request, operation 
 		models.WriteError(w, errNoPassedThroughAnswer())
 		return
 	}
-	if content, ok := answer.(*files.StoredFile); ok {
+	if file, ok := answer.(*files.OpenFile); ok {
 		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Content-Disposition", "attachment; filename=\""+content.Meta.Filename+"\"")
+		w.Header().Set("Content-Disposition", "attachment; filename=\""+file.Meta.Filename+"\"")
+		w.Header().Set("Content-Length", strconv.FormatInt(file.Size, 10))
 		w.WriteHeader(http.StatusOK)
-		w.Write(content.Content)
+		if _, err := io.Copy(w, file.Content); err != nil {
+			// The length above tells the client that the file is not whole.
+			slog.Warn("a file download ended early", "request_id", models.GetRequestID(r.Context()), "error", err)
+		}
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -92,13 +103,26 @@ func errFileTooLarge(limit int64) *models.APIError {
 		Status:  http.StatusRequestEntityTooLarge,
 		Type:    models.ErrTypeInvalidRequest,
 		Code:    "file_too_large",
-		Message: "File exceeds maximum size of " + megabytes(limit),
+		Message: "File exceeds maximum size of " + readableSize(limit),
 	}
 }
 
-// megabytes formats n bytes as whole megabytes ("512MB").
-func megabytes(n int64) string {
+// readableSize formats n bytes as whole megabytes ("512MB"), or as kilobytes
+// below one megabyte.
+func readableSize(n int64) string {
+	if n < 1<<20 {
+		return strconv.FormatInt(n>>10, 10) + "KB"
+	}
 	return strconv.FormatInt(n>>20, 10) + "MB"
+}
+
+// orWaitForExpiry ends the advice on full file storage. Only files in a shared
+// store expire; the others stay until they are deleted.
+func orWaitForExpiry(store *files.Store) string {
+	if store.Shared() {
+		return " or wait for them to expire"
+	}
+	return ""
 }
 
 // Upload form bounds: the form around the file (its other fields and part
@@ -125,7 +149,11 @@ func (h *Handlers) UploadFile(w http.ResponseWriter, r *http.Request) {
 			if errors.As(err, &tooLarge) {
 				return nil, errFileTooLarge(maxFileSize)
 			}
-			return nil, models.ErrBadRequest("invalid_form", "Failed to parse multipart form: "+err.Error())
+			slog.Warn("failed to parse multipart upload form",
+				"request_id", models.GetRequestID(r.Context()),
+				"error", err,
+			)
+			return nil, bodyReadRefusal(err, "invalid_form", "Invalid multipart form data")
 		}
 
 		file, header, err := r.FormFile("file")
@@ -161,7 +189,21 @@ func (h *Handlers) UploadFile(w http.ResponseWriter, r *http.Request) {
 				Status:  http.StatusRequestEntityTooLarge,
 				Type:    models.ErrTypeInvalidRequest,
 				Code:    "file_storage_full",
-				Message: "Your organization's stored files would exceed " + megabytes(h.fileStore.Limits().MaxOrgBytes) + "; delete files or wait for them to expire",
+				Message: "Your organization's stored files would exceed " + readableSize(h.fileStore.Limits().MaxOrgBytes) + "; delete files" + orWaitForExpiry(h.fileStore),
+			}
+		case errors.Is(err, files.ErrTooManyFiles):
+			return nil, &models.APIError{
+				Status:  http.StatusRequestEntityTooLarge,
+				Type:    models.ErrTypeInvalidRequest,
+				Code:    "file_storage_full",
+				Message: "Your organization has " + strconv.Itoa(h.fileStore.Limits().MaxOrgFiles) + " stored files, the most this gateway keeps; delete files",
+			}
+		case errors.Is(err, files.ErrStorageFull):
+			return nil, &models.APIError{
+				Status:  http.StatusInsufficientStorage,
+				Type:    models.ErrTypeServer,
+				Code:    "file_storage_full",
+				Message: "This gateway has no room for another file; delete files, or ask its operator for more room",
 			}
 		case err != nil:
 			return nil, storeUnavailableAPIError("file", err)
@@ -194,14 +236,14 @@ func (h *Handlers) GetFile(w http.ResponseWriter, r *http.Request) {
 	}
 	h.serveFiles(w, r, "files.get", func(orgID string) (any, error) {
 		// Another org's file answers 404, the same as a missing one.
-		stored, err := h.fileStore.GetErr(fileID, orgID)
+		meta, err := h.fileStore.MetaErr(fileID, orgID)
 		if err != nil {
 			return nil, storeUnavailableAPIError("file", err)
 		}
-		if stored == nil {
+		if meta == nil {
 			return nil, errFileNotFound()
 		}
-		return stored.Meta, nil
+		return *meta, nil
 	})
 }
 
@@ -214,14 +256,17 @@ func (h *Handlers) GetFileContent(w http.ResponseWriter, r *http.Request) {
 	}
 	h.serveFiles(w, r, "files.content", func(orgID string) (any, error) {
 		// Another org's file answers 404, the same as a missing one.
-		stored, err := h.fileStore.GetErr(fileID, orgID)
+		file, err := h.fileStore.OpenErr(fileID, orgID)
+		if errors.Is(err, statedir.ErrDamaged) {
+			return nil, damagedAPIError("file_damaged", "The content of this file is damaged on the gateway's disk; delete the file and upload it again", err)
+		}
 		if err != nil {
 			return nil, storeUnavailableAPIError("file", err)
 		}
-		if stored == nil {
+		if file == nil {
 			return nil, errFileNotFound()
 		}
-		return stored, nil
+		return file, nil
 	})
 }
 

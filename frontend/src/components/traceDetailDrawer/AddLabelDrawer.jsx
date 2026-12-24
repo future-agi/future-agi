@@ -163,7 +163,7 @@ const AddLabelDrawerContent = ({
           Add Labels
         </Typography>
         <IconButton onClick={onClose} size="small">
-          <Iconify icon="solar:close-linear" width={20} />
+          <Iconify icon="solar:close-linear" width={18} />
         </IconButton>
       </Box>
 
@@ -212,7 +212,7 @@ const AddLabelDrawerContent = ({
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifier-linear"
-                  sx={{ color: "text.disabled", width: 16, height: 16 }}
+                  sx={{ color: "text.disabled", width: 14, height: 14 }}
                 />
               </InputAdornment>
             ),
@@ -323,7 +323,7 @@ const AddLabelDrawerContent = ({
         {/* Create new label */}
         <Button
           size="small"
-          startIcon={<Iconify icon="solar:add-linear" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={14} />}
           onClick={() => setCreateLabelOpen(true)}
           disabled={!defaultQueue?.id}
           sx={{ alignSelf: "flex-start" }}

@@ -12,7 +12,26 @@ import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import { REPLAY_BLOCK_CLASS } from "src/utils/sessionReplayPolicy";
 import CreateApiKey from "../CreateApiKey";
 
-const mocks = vi.hoisted(() => ({ post: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  post: vi.fn(),
+  trackEvent: vi.fn(),
+  trackPostHogEvent: vi.fn(),
+  navigate: vi.fn(),
+}));
+
+vi.mock("react-router-dom", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useNavigate: () => mocks.navigate,
+}));
+
+vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
+  ...(await importOriginal()),
+  trackEvent: mocks.trackEvent,
+}));
+
+vi.mock("src/utils/PostHog/posthog", () => ({
+  trackPostHogEvent: mocks.trackPostHogEvent,
+}));
 
 vi.mock("src/utils/axios", () => ({
   default: { post: mocks.post },
@@ -42,14 +61,14 @@ vi.mock("@mui/x-date-pickers/DatePicker", () => {
   return { DatePicker };
 });
 
-const renderDialog = () => {
+const renderDialog = (props = {}) => {
   const queryClient = new QueryClient({
     mutationCache: new MutationCache({ onError: handleError }),
     defaultOptions: { mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <CreateApiKey open onClose={vi.fn()} refreshGrid={vi.fn()} />
+      <CreateApiKey open onClose={vi.fn()} refreshGrid={vi.fn()} {...props} />
     </QueryClientProvider>,
   );
 };
@@ -189,5 +208,61 @@ describe("CreateApiKey", () => {
       `[data-sentry-block].${REPLAY_BLOCK_CLASS}`,
     );
     expect(blockedAncestor).not.toBeNull();
+  });
+
+  it("keeps Done as the sole primary action by default so shared callers do not navigate away", async () => {
+    const onClose = vi.fn();
+    renderDialog({ onClose });
+
+    fireEvent.change(screen.getByLabelText(/Key name/), {
+      target: { value: "ci key" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+    const doneBtn = await screen.findByRole("button", { name: "Done" });
+    expect(doneBtn).toBeEnabled();
+    expect(
+      screen.queryByRole("button", { name: "Set up tracing" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Next: send your first trace"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(doneBtn);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(mocks.trackPostHogEvent).toHaveBeenCalledWith("api_key_created", {
+      source: "keys_page",
+    });
+  });
+
+  it("shows next tracing step with replay-blocked env snippet when showTracingHandoff is enabled", async () => {
+    renderDialog({ showTracingHandoff: true, source: "keys_page" });
+
+    fireEvent.change(screen.getByLabelText(/Key name/), {
+      target: { value: "ci key" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+    expect(
+      await screen.findByText("Next: send your first trace"),
+    ).toBeInTheDocument();
+    const snippet = screen.getByTestId("api-key-env-snippet");
+    expect(snippet).toHaveTextContent('FI_API_KEY="api"');
+    expect(snippet).toHaveTextContent('FI_SECRET_KEY="secret"');
+    expect(
+      snippet.closest(`[data-sentry-block].${REPLAY_BLOCK_CLASS}`),
+    ).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Set up tracing" }));
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      "/dashboard/get-started?tab=SetupObsabilityInApplication",
+    );
+
+    const serializedEvents = JSON.stringify(mocks.trackEvent.mock.calls);
+    expect(serializedEvents).toContain("onboarding_api_key_created");
+    expect(serializedEvents).toContain("onboarding_next_step_clicked");
+    expect(serializedEvents).not.toContain('"api"');
+    expect(serializedEvents).not.toContain('"secret"');
   });
 });

@@ -274,6 +274,38 @@ def test_the_same_release_asked_again_in_the_next_hour_joins_the_open_run(
     assert started == [str(first.id), str(shorter.id)]
 
 
+def test_the_same_release_asked_again_opens_its_finished_answer(
+    organization,
+    workspace,
+    user,
+    observe_project,
+    licensed,
+    explainer_on,
+    started,
+    monkeypatch,
+):
+    """A second click on a chart's release label asks the same question: a
+    run around that release that finished within the window is opened
+    again, not asked anew. Once it is older than that, a new one starts."""
+    at = _days_back(0) - timedelta(hours=1)
+    marker = _marker(observe_project, at=at)
+    client = _session(user, organization, workspace)
+    hour = _hour(datetime.now(UTC))
+    monkeypatch.setattr(why_views, "_latest_end", lambda: hour + timedelta(days=1))
+    body = _before(observe_project, marker, 14)
+    first = _asked(client.post(EXPLANATIONS, body, format="json"))
+    WhyExplanation.no_workspace_objects.filter(id=first.id).update(status="completed")
+    again = _asked(client.post(EXPLANATIONS, body, format="json"))
+    assert again.id == first.id
+    assert started == [str(first.id)]
+
+    old = datetime.now(UTC) - explanations.ACTIVE_RUN_WINDOW - timedelta(minutes=1)
+    WhyExplanation.no_workspace_objects.filter(id=first.id).update(created_at=old)
+    fresh = _asked(client.post(EXPLANATIONS, body, format="json"))
+    assert fresh.id != first.id
+    assert started == [str(first.id), str(fresh.id)]
+
+
 # ─── The release is looked up in the caller's project ────────────────────────
 def test_a_release_of_another_project_answers_404(
     organization, workspace, user, observe_project, licensed, explainer_on, started
@@ -559,6 +591,72 @@ def test_only_changes_before_the_end_of_the_release_hour_are_compared(minutes):
     edge = model("openai/gpt-5.1", hour + timedelta(hours=1))
     picked = explanations.candidates([inside, edge], at, "hour")
     assert [event["id"] for event in picked] == [inside["id"]]
+
+
+def test_the_change_a_release_shipped_lands_at_the_release():
+    """A release at 23:59 and the prompt version it shipped first seen at
+    00:00, the next hour: asked before that release, the version is the
+    change compared and fits by timing, not one that landed after the drop.
+    Another change in the next hour still came after, and a question that
+    is not around a release reads every change as it was timed."""
+    marker_id = str(uuid.uuid4())
+    at = datetime(2026, 12, 12, 23, 59, tzinfo=UTC)
+    seen = datetime(2026, 12, 13, tzinfo=UTC)
+    ramp = [{"t": seen, "share": 0.6}]
+    release = lanes.event(
+        "agent", f"Prompt v2.4:{marker_id[:8]}", at, "Prompt v2.4", "", marker_id
+    )
+    version = str(uuid.uuid4())
+    shipped = {
+        **lanes.event("prompt", version, seen, "Prompt v2.4", "", version, ramp=ramp),
+        "release": {key: release[key] for key in ("kind", "id", "label", "at")},
+    }
+    other = lanes.event("model", "openai/gpt-5", seen, "openai/gpt-5", "", "m", ramp)
+    asked = {
+        "compare": {
+            "mode": explanations.BEFORE_MARKER,
+            "marker_id": marker_id,
+            "at": at.isoformat(),
+        }
+    }
+    read = explanations.landed_at_release(asked, [shipped, other])
+    assert [event["at"] for event in read] == [at, seen]
+    assert read[0]["id"] == shipped["id"]
+    picked = explanations.candidates(read, at, "hour")
+    assert [event["id"] for event in picked] == [shipped["id"]]
+    # Its release on its own, after the release time, is that change too.
+    late = {**release, "at": seen}
+    assert explanations.landed_at_release(asked, [late])[0]["at"] == at
+    # Another release, or no release asked about, keeps the time it had.
+    elsewhere = {"compare": {**asked["compare"], "marker_id": str(uuid.uuid4())}}
+    assert explanations.landed_at_release(elsewhere, [shipped]) == [shipped]
+    assert explanations.landed_at_release({}, [shipped]) == [shipped]
+
+
+@pytest.mark.parametrize("bucket", ["hour", "day"])
+def test_a_version_shipped_by_the_release_is_compared_around_it(bucket):
+    """A release marked at 23:59 whose prompt version the spans first show
+    at 00:00, folded into one change: around that release the version is
+    the change at the split, so it is compared, by a topic's sessions and a
+    project's spans alike. Unfolded, the 00:00 version came after it."""
+    at = datetime(2026, 12, 12, 23, 59, tzinfo=UTC)
+    ref = str(uuid.uuid4())
+    ramp = [{"t": at + timedelta(minutes=1), "share": 1.0}]
+    version = lanes.event(
+        "prompt", ref, at + timedelta(minutes=1), "Prompt v2.4", "x", ref, ramp=ramp
+    )
+    shipped = {
+        **version,
+        "release": {
+            "kind": "agent",
+            "id": "agent:Prompt v2.4:m1:20261212T2359",
+            "label": "Prompt v2.4",
+            "at": at.isoformat(),
+        },
+    }
+    for pick in (explanations.topic_candidates, explanations.candidates):
+        assert [event["id"] for event in pick([shipped], at, bucket)] == [version["id"]]
+    assert explanations.topic_candidates([version], at, bucket) == []
 
 
 @pytest.mark.parametrize("closed_after", [0, 2])

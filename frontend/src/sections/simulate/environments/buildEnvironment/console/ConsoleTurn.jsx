@@ -487,7 +487,7 @@ export function Step({ step }) {
                 ? "solar:alt-arrow-down-linear"
                 : "solar:alt-arrow-right-linear"
             }
-            width={12}
+            width={11}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
           <Typography
@@ -542,7 +542,7 @@ export function Step({ step }) {
                 ? "solar:alt-arrow-down-linear"
                 : "solar:alt-arrow-right-linear"
             }
-            width={12}
+            width={11}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
           <Typography sx={{ typography: "s1", color: "text.secondary" }}>
@@ -602,7 +602,7 @@ export function Step({ step }) {
       >
         <Iconify
           icon="solar:close-circle-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Typography sx={{ typography: "s1", color: "text.secondary" }}>
@@ -622,7 +622,7 @@ export function Step({ step }) {
       >
         <Iconify
           icon="solar:check-circle-bold"
-          width={14}
+          width={13}
           sx={{ color: "status.success.solid", flexShrink: 0 }}
         />
         <Typography sx={{ typography: "s1", color: "text.secondary" }}>
@@ -720,7 +720,7 @@ function ToolStep({ step }) {
         <Iconify
           className="tool-step-chevron"
           icon="solar:alt-arrow-down-linear"
-          width={12}
+          width={11}
           sx={{
             flexShrink: 0,
             color: "text.secondary",

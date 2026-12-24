@@ -273,23 +273,28 @@ def _merge_edit(project, lens: str, item_id):
     )
 
 
-def absorb_merged(project, lens: str, now, model: str) -> int:
-    """Moves unsorted units near merged suggestions into their merge
-    targets; returns how many moved. A person's rows are never touched."""
+def absorb_merged(
+    project, lens: str, now, model: str, *, days: int = MERGED_DAYS
+) -> int:
+    """Moves the units of suggestions merged lately into their merge
+    targets: first every unit the nightly run grouped into the suggestion
+    (``store.mark_suggestion``), with or without a vector, then the unsorted
+    units near its centroid. Units in a catch-all "Other" topic count as
+    unsorted. Returns how many moved. A person's rows are never touched."""
+    from django.db.models import Q
+
     from tracer.models.topics import Topic, TopicReviewItem, TopicReviewState
 
     items = TopicReviewItem.no_workspace_objects.filter(
         project=project,
         lens=lens,
         state=TopicReviewState.MERGED,
-        decided_at__gte=now - timedelta(days=MERGED_DAYS),
-        embed_model=model,
+        decided_at__gte=now - timedelta(days=days),
     )
+    window = _window(now)
+    moved = 0
     targets = []  # (centroid, target id, merge version)
     for item in items:
-        centre = _unit(item.centroid or None)
-        if centre is None:
-            continue
         merge = _merge_edit(project, lens, item.id)
         if merge is None or not merge.taxonomy_version:
             continue
@@ -302,19 +307,31 @@ def absorb_merged(project, lens: str, now, model: str) -> int:
         target = store.resolve_topic(target) if target is not None else None
         if target is None or target.status not in OPEN_STATUSES:
             continue
-        targets.append((centre, str(target.id), int(merge.taxonomy_version)))
+        version = int(merge.taxonomy_version)
+        members = store.suggestion_units(project, lens, item.id, window=window)
+        moved += members.update(
+            topic_id=target.id,
+            distance=None,
+            assigned_by=REFIT_ASSIGNED,
+            taxonomy_version=version,
+            updated_at=now,
+        )
+        centre = _unit(item.centroid or None)
+        if centre is not None and (item.embed_model or "") == model:
+            targets.append((centre, str(target.id), version))
     if not targets:
-        return 0
+        return moved
     floor = _min_sim(model)
     matrix = np.stack([centre for centre, _, _ in targets])
+    catch_all = store.catch_all_ids(project, lens)
+    unsorted = Q(topic__isnull=True) | Q(topic_id__in=catch_all)
     pool = (
-        store.assignments(project, lens, window=_window(now))
-        .filter(topic__isnull=True, fact__embed_model=model)
+        store.assignments(project, lens, window=window)
+        .filter(unsorted, fact__embed_model=model)
         .exclude(assigned_by=HUMAN_ASSIGNED)
         .select_related("fact")
         .order_by("-started_at")[:OTHER_POOL]
     )
-    moved = 0
     for row in pool.iterator(chunk_size=500):
         vector = _lens_vector(row.fact, lens, model)
         if vector is None or vector.shape[0] != matrix.shape[1]:

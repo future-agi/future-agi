@@ -74,7 +74,8 @@ describe("independent no-hidden-controls verification", () => {
         expect(button).toBeDisabled();
         fireEvent.click(button);
       }
-      expect(screen.getByText("Owner or Admin only")).toBeInTheDocument();
+      // The page frame's admin notice says why; the tab does not repeat it.
+      expect(screen.queryByText("Owner or Admin only")).toBeNull();
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(state.post).not.toHaveBeenCalled();
     },

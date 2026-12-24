@@ -11,6 +11,7 @@ import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { enqueueSnackbar } from "notistack";
 import { palette } from "src/theme/palette";
 
 const state = vi.hoisted(() => ({
@@ -19,11 +20,32 @@ const state = vi.hoisted(() => ({
   projects: { data: [], isLoading: false, isError: false },
   // The project's Topics settings read (E01), for "How Topics counts".
   topicsConfig: { data: undefined, isLoading: true, isError: false },
+  // The project's prices (E38), for the popover's cost line.
+  pricing: { data: undefined, isLoading: true, isError: false },
 }));
 
-vi.mock("src/sections/topics/why/useChangeCount", async (importOriginal) => ({
+vi.mock("src/sections/topics/explore/live/liveApi", async (importOriginal) => ({
   ...(await importOriginal()),
-  useChangeCount: () => ({ count: state.count, isLoading: false }),
+  useLiveRead: (kind) =>
+    kind === "pricing" ? state.pricing : { data: undefined },
+}));
+
+// The badge reads the changes summary the Topics pill and the list read.
+vi.mock("src/sections/topics/why/whyEntry", async (importOriginal) => ({
+  ...(await importOriginal()),
+  // New since the last visit is every change unless a test says.
+  useChangesSummary: () => ({
+    summary:
+      state.count === null
+        ? null
+        : {
+            changes: state.count,
+            moved: 0,
+            fresh: state.fresh ?? state.count,
+            seen: state.seen ?? null,
+            tooltip: "",
+          },
+  }),
 }));
 vi.mock(
   "src/sections/topics/explore/api/configApi",
@@ -64,6 +86,7 @@ function LocationProbe() {
 const renderFrame = ({
   url = "/dashboard/insights/p1/topics",
   projectId = "p1",
+  projectSource,
   activeTab = "topics",
   tabs = ALL_TABS,
   children = <div>tab page</div>,
@@ -72,7 +95,12 @@ const renderFrame = ({
     <HelmetProvider>
       <ThemeProvider theme={theme}>
         <MemoryRouter initialEntries={[url]}>
-          <HubFrame projectId={projectId} activeTab={activeTab} tabs={tabs}>
+          <HubFrame
+            projectId={projectId}
+            projectSource={projectSource}
+            activeTab={activeTab}
+            tabs={tabs}
+          >
             {children}
           </HubFrame>
           <LocationProbe />
@@ -105,6 +133,8 @@ const LIVE_CONFIG = {
 
 beforeEach(() => {
   state.count = null;
+  state.fresh = null;
+  state.seen = null;
   state.projects = {
     data: [
       { value: "p1", label: "Alpha", kind: "chat" },
@@ -121,6 +151,7 @@ beforeEach(() => {
     isError: false,
   };
   state.topicsConfig = { data: undefined, isLoading: true, isError: false };
+  state.pricing = { data: undefined, isLoading: true, isError: false };
   setTopicsTabOverride(true);
   setWhyExplainerOverride(true);
 });
@@ -156,6 +187,29 @@ describe("the Reports tab's change badge", () => {
     expect(badge()).toHaveTextContent("1 new");
     fireEvent.mouseOver(badge());
     expect(await screen.findByText("1 change this week")).toBeInTheDocument();
+  });
+
+  // The design's badge counts the week's changes on every screen; how many
+  // are new since the list was last opened is the tooltip's to say.
+  it("counts the week's changes and says in its tooltip how many are new", async () => {
+    state.count = 7;
+    state.fresh = 2;
+    state.seen = "2026-12-15T09:00:00.000Z";
+    renderFrame();
+    expect(badge()).toHaveTextContent("7 new");
+    fireEvent.mouseOver(badge());
+    const words = "7 changes this week · 2 new since you last looked";
+    expect(await screen.findByText(words)).toBeInTheDocument();
+  });
+
+  it("stays once every change has been seen, with the week's count", async () => {
+    state.count = 7;
+    state.fresh = 0;
+    state.seen = "2026-12-18T09:00:00.000Z";
+    renderFrame();
+    expect(badge()).toHaveTextContent("7 new");
+    fireEvent.mouseOver(badge());
+    expect(await screen.findByText("7 changes this week")).toBeInTheDocument();
   });
 
   it.each([
@@ -238,6 +292,36 @@ describe("the hub's project picker", () => {
     openPicker();
     fireEvent.click(screen.getByRole("option", { name: "All projects" }));
     expect(location()).toBe("/dashboard/insights/topics");
+    expect(enqueueSnackbar).toHaveBeenLastCalledWith(
+      "Showing all projects together. Click a project to open its topics.",
+      { variant: "info" },
+    );
+  });
+
+  // The design stays on the tab: Ask and Reports ask for a project there.
+  it.each([
+    ["Ask", "ask"],
+    ["Reports", "reports"],
+  ])("keeps %s for All projects, on its pick page", (_label, tab) => {
+    renderFrame({ url: `/dashboard/insights/p1/${tab}`, activeTab: tab });
+    openPicker();
+    fireEvent.click(screen.getByRole("option", { name: "All projects" }));
+    expect(location()).toBe(`/dashboard/insights/${tab}`);
+    expect(enqueueSnackbar).toHaveBeenLastCalledWith(
+      "All projects works on the Topics tab. Pick a project here, or switch to Topics.",
+      { variant: "info" },
+    );
+  });
+
+  it("puts the project's name back when Escape closes a narrowed list", () => {
+    renderFrame();
+    const input = screen.getByRole("combobox", { name: "Project" });
+    fireEvent.change(input, { target: { value: "zzzz" } });
+    expect(screen.getByText("No matching project")).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(input).toHaveValue("Alpha");
+    openPicker();
+    expect(screen.getByRole("option", { name: "Coder" })).toBeInTheDocument();
   });
 
   it("keeps one flat list of projects with the topicsTab flag off", () => {
@@ -285,11 +369,69 @@ describe("the How they fit together popover", () => {
       within(dialog).getByRole("list", { name: "Hand-offs" }),
     ).getAllByRole("listitem");
     expect(handOffs).toHaveLength(3);
-    expect(handOffs[0]).toHaveTextContent("Topics to Ask: Check one thing");
-    expect(handOffs[1]).toHaveTextContent("Topics to Reports: Explain a topic");
-    expect(handOffs[2]).toHaveTextContent(
-      "Ask / Reports to Topics: Track as a topic",
+    expect(handOffs[0]).toHaveTextContent(
+      "Topics to Ask: check one thing in every session of this topic",
     );
+    expect(handOffs[1]).toHaveTextContent(
+      "Topics to Reports: explain this topic",
+    );
+    expect(handOffs[2]).toHaveTextContent(
+      "Ask / Reports to Topics: track as a topic",
+    );
+    // One short line under each column, as the design words it.
+    expect(
+      within(dialog).getByText("Groups every session, always on"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("Your yes/no question, every session"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("A deep report on a sample"),
+    ).toBeInTheDocument();
+  });
+
+  it("words the columns and hand-offs in an agent's runs and a voice project's calls", () => {
+    renderFrame({
+      url: "/dashboard/insights/p3/ask",
+      projectId: "p3",
+      activeTab: "ask",
+    });
+    let dialog = openFit();
+    expect(
+      within(dialog).getByText("Your yes/no question, every run"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("check one thing in every run of this topic"),
+    ).toBeInTheDocument();
+    cleanup();
+    renderFrame({
+      url: "/dashboard/insights/p2/ask",
+      projectId: "p2",
+      activeTab: "ask",
+    });
+    dialog = openFit();
+    expect(
+      within(dialog).getByText("Groups every call, always on"),
+    ).toBeInTheDocument();
+  });
+
+  it("says on hover that each column opens its tab", async () => {
+    renderFrame({ url: "/dashboard/insights/p1/ask", activeTab: "ask" });
+    const dialog = openFit();
+    fireEvent.mouseOver(
+      within(dialog).getByRole("link", {
+        name: "Reports, Why is it happening?",
+      }),
+    );
+    expect(await screen.findByText("Open the Reports tab")).toBeInTheDocument();
+  });
+
+  it("says what the ⓘ opens on hover", async () => {
+    renderFrame();
+    fireEvent.mouseOver(screen.getByRole("button", { name: NAME }));
+    expect(
+      await screen.findByText("How Topics, Ask and Reports fit together"),
+    ).toBeInTheDocument();
   });
 
   it("leaves out the hand-off to Topics while the project has no Topics tab", () => {
@@ -328,6 +470,59 @@ describe("the How they fit together popover", () => {
     const dialog = openFit();
     expect(within(dialog).queryByRole("heading", { name: HOW })).toBeNull();
     expect(window.getComputedStyle(dialog).width).toBe("420px");
+  });
+
+  // The prices a billed project reads (E38): per 1,000 units.
+  const BILLED = {
+    billed: true,
+    per_1k: {
+      topics: { fast: 1.5, balanced: 2.2, thorough: 3 },
+      ask: 59,
+      reports: 1000,
+    },
+  };
+
+  it("says what each tab costs for 1,000 of the project's units", () => {
+    state.pricing = { data: BILLED, isLoading: false };
+    state.topicsConfig = {
+      data: { ...LIVE_CONFIG, reading_model: "balanced" },
+      isLoading: false,
+    };
+    renderFrame({ url: "/dashboard/insights/p1/ask", activeTab: "ask" });
+    const dialog = openFit();
+    expect(
+      within(dialog).getByText(
+        "Credits per 1,000 sessions: Topics ~2.2 · Ask ~59 · Reports ~1,000",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("names the project's unit and leaves out a tab it does not have", () => {
+    state.pricing = { data: BILLED, isLoading: false };
+    state.topicsConfig = {
+      data: { unit_label: { one: "call", many: "calls" } },
+      isLoading: false,
+    };
+    renderFrame({
+      url: "/dashboard/insights/p1/ask",
+      activeTab: "ask",
+      tabs: ["ask", "reports"],
+    });
+    expect(
+      within(openFit()).getByText(
+        "Credits per 1,000 calls: Ask ~59 · Reports ~1,000",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["nothing is billed", { billed: false, per_1k: BILLED.per_1k }],
+    ["the prices are unread", undefined],
+  ])("has no cost line while %s", (_label, data) => {
+    state.pricing = { data, isLoading: false };
+    state.topicsConfig = { data: LIVE_CONFIG, isLoading: false };
+    renderFrame({ url: "/dashboard/insights/p1/ask", activeTab: "ask" });
+    expect(within(openFit()).queryByText(/^Credits per/)).toBeNull();
   });
 
   it("opens the Topics settings from Open Settings and closes", async () => {
@@ -384,6 +579,34 @@ describe("the frame's scroll", () => {
   });
 });
 
+// Ask and Reports ignore Topics' filters, and Topics keeps them for itself.
+describe("the Topics tab's own view", () => {
+  const VIEW = "lens=short&days=30&cohort=c1";
+
+  it("comes back with its lens, period and filters after a trip to Ask", () => {
+    renderFrame({ url: `/dashboard/insights/p1/topics?${VIEW}` });
+    fireEvent.click(within(tabRow()).getByRole("button", { name: "Ask" }));
+    expect(location()).toBe("/dashboard/insights/p1/ask");
+    fireEvent.click(within(tabRow()).getByRole("button", { name: "Reports" }));
+    expect(location()).toBe("/dashboard/insights/p1/reports");
+    fireEvent.click(within(tabRow()).getByRole("button", { name: "Topics" }));
+    expect(location()).toBe(`/dashboard/insights/p1/topics?${VIEW}`);
+  });
+
+  it("comes back on T too, without a one-off preview", () => {
+    renderFrame({ url: `/dashboard/insights/p1/topics?${VIEW}&state=empty` });
+    fireEvent.click(within(tabRow()).getByRole("button", { name: "Ask" }));
+    fireEvent.keyDown(document.body, { key: "t" });
+    expect(location()).toBe(`/dashboard/insights/p1/topics?${VIEW}`);
+  });
+
+  it("opens plain Topics when it was never shown", () => {
+    renderFrame({ url: "/dashboard/insights/p1/ask", activeTab: "ask" });
+    fireEvent.click(within(tabRow()).getByRole("button", { name: "Topics" }));
+    expect(location()).toBe("/dashboard/insights/p1/topics");
+  });
+});
+
 // On a wide screen the header keeps inert date and filter controls where a
 // tab owns its scope, so the header does not jump between tabs.
 describe("the header's inert scope controls", () => {
@@ -429,5 +652,120 @@ describe("the header's inert scope controls", () => {
     renderFrame({ url, projectId, activeTab: projectId ? "topics" : "ask" });
     expect(screen.getByText("Past 7D").closest("button")).toBeDisabled();
     expect(screen.queryByText("Date range")).toBeNull();
+  });
+
+  // The changes list reads this week against last; an explanation reads the
+  // change it explains.
+  it.each([
+    [
+      "the changes list",
+      "/dashboard/insights/p1/reports/why",
+      "This week against last",
+    ],
+    [
+      "an explanation",
+      "/dashboard/insights/p1/reports/why/e1",
+      "Set by the change being explained",
+    ],
+    ["Ask", "/dashboard/insights/p1/ask", "Set in the question’s scope"],
+  ])("says why they rest on %s", async (_label, url, tip) => {
+    renderFrame({ url, activeTab: url.includes("/ask") ? "ask" : "reports" });
+    fireEvent.mouseOver(
+      screen.getByText("Date range").closest("button").parentElement,
+    );
+    expect(await screen.findByText(tip)).toBeInTheDocument();
+  });
+});
+
+// The Observe tab bar's keys work in the hub too.
+describe("the hub's keyboard shortcuts", () => {
+  const press = (key, init = {}, target = document.body) =>
+    fireEvent.keyDown(target, { key, ...init });
+
+  it("opens Reports on A and Topics on T", () => {
+    renderFrame({ url: "/dashboard/insights/p1/ask", activeTab: "ask" });
+    press("a");
+    expect(location()).toBe("/dashboard/insights/p1/reports");
+    press("T");
+    expect(location()).toBe("/dashboard/insights/p1/topics");
+  });
+
+  it.each([
+    ["1", "/dashboard/observe/p1/llm-tracing?tab=traces&selectedTab=trace"],
+    ["2", "/dashboard/observe/p1/sessions?tab=sessions"],
+    ["3", "/dashboard/observe/p1/users?tab=users"],
+  ])("opens the project's view on %s", (key, to) => {
+    renderFrame({
+      url: "/dashboard/insights/p1/reports",
+      activeTab: "reports",
+      projectSource: "observe",
+    });
+    press(key);
+    expect(location()).toBe(to);
+  });
+
+  // Until the project is read it may be a voice project, which has no
+  // Sessions or Users.
+  it("waits for the project before opening Sessions or Users", () => {
+    renderFrame({ url: "/dashboard/insights/p1/ask", activeTab: "ask" });
+    press("2");
+    press("3");
+    expect(location()).toBe("/dashboard/insights/p1/ask");
+    press("1");
+    expect(location()).toBe(
+      "/dashboard/observe/p1/llm-tracing?tab=traces&selectedTab=trace",
+    );
+  });
+
+  it("has no Sessions or Users to open on a voice project", () => {
+    renderFrame({
+      url: "/dashboard/insights/p1/ask",
+      activeTab: "ask",
+      projectSource: "simulator",
+    });
+    press("2");
+    press("3");
+    expect(location()).toBe("/dashboard/insights/p1/ask");
+    press("1");
+    expect(location()).toBe(
+      "/dashboard/observe/p1/llm-tracing?tab=traces&selectedTab=trace",
+    );
+  });
+
+  it("keeps the open tab's report", () => {
+    renderFrame({
+      url: "/dashboard/insights/p1/reports?report=r1",
+      activeTab: "reports",
+    });
+    press("a");
+    expect(location()).toBe("/dashboard/insights/p1/reports?report=r1");
+  });
+
+  it("leaves a key typed into a field, with a modifier or held down", () => {
+    renderFrame({
+      url: "/dashboard/insights/p1/ask",
+      activeTab: "ask",
+      children: <input aria-label="Question" />,
+    });
+    const field = screen.getByRole("textbox", { name: "Question" });
+    field.focus();
+    press("a", {}, field);
+    field.blur();
+    press("a", { metaKey: true });
+    press("a", { repeat: true });
+    press("t", { ctrlKey: true });
+    expect(location()).toBe("/dashboard/insights/p1/ask");
+  });
+
+  it("opens the pick pages with no project picked, and no view", () => {
+    renderFrame({
+      url: "/dashboard/insights/ask",
+      projectId: null,
+      activeTab: "ask",
+    });
+    press("1");
+    expect(location()).toBe("/dashboard/insights/ask");
+    press("a");
+    expect(location()).toBe("/dashboard/insights/reports");
   });
 });

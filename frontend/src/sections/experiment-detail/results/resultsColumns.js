@@ -139,7 +139,7 @@ export const VOICE_COLUMNS = Object.freeze([
 const VOICE_CELL_STYLE = {
   textAlign: "right",
   fontVariantNumeric: "tabular-nums",
-  fontSize: 13,
+  fontSize: 12,
   paddingTop: 8,
 };
 
@@ -257,7 +257,7 @@ export function rollupEntries(summary) {
 const ROLLUP_CELL_STYLE = {
   textAlign: "right",
   fontVariantNumeric: "tabular-nums",
-  fontSize: 13,
+  fontSize: 12,
   paddingTop: 8,
 };
 

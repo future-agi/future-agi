@@ -54,6 +54,7 @@ export default function useCallListNavigation({
   openCall,
   tableQuery,
   live = false,
+  liveViewEnabled = false,
   onStep,
 }) {
   const queryClient = useQueryClient();
@@ -63,6 +64,7 @@ export default function useCallListNavigation({
   const { tasks, groups, totalPages } = useRunCalls(executionId, {
     ...(tableQuery ?? {}),
     enabled,
+    ...(liveViewEnabled ? { liveViewEnabled: true } : {}),
   });
   // The rows as they appear on screen: the table always groups, but fall back
   // to the results order if a response has no groups.
@@ -114,7 +116,9 @@ export default function useCallListNavigation({
       const row = direction > 0 ? rows[0] : rows[rows.length - 1];
       if (!row) return;
       onStep({
-        task: mapCallRow(row, data.evaluation_columns ?? []),
+        task: mapCallRow(row, data.evaluation_columns ?? [], {
+          liveViewEnabled,
+        }),
         source: "table",
         page: target,
       });

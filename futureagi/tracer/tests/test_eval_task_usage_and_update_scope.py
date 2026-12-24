@@ -15,6 +15,12 @@ from model_hub.models.ai_model import AIModel
 from model_hub.models.evals_metric import EvalTemplate
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RowType, RunType
+from tracer.models.observation_span import (
+    EvalEntryStatus,
+    EvalLogger,
+    EvalTargetType,
+    ObservationSpan,
+)
 from tracer.models.project import Project
 
 USAGE_URL = "/tracer/eval-task/get_usage/"
@@ -572,3 +578,160 @@ def test_update_sampling_task_drops_cross_project_link_so_next_edit_succeeds(
     task.refresh_from_db()
     assert task.name == "Sampling Link Task Renamed Again"
     assert set(task.evals.values_list("id", flat=True)) == {visible.id}
+
+
+@pytest.mark.django_db
+@pytest.mark.api
+def test_usage_log_only_count_matches_summary_exact_and_sampled(
+    auth_client, project, organization, workspace, observation_span, monkeypatch
+):
+    template = _make_template(
+        organization=organization,
+        workspace=workspace,
+        name="Usage Count Consistency Template",
+    )
+    config = _make_config(project=project, template=template, name="Consistency Eval")
+    task = EvalTask.objects.create(
+        project=project,
+        name="Usage Count Consistency Task",
+        filters={},
+        sampling_rate=100.0,
+        run_type=RunType.CONTINUOUS,
+        status=EvalTaskStatus.RUNNING,
+        row_type=RowType.SPANS,
+    )
+    task.evals.add(config)
+
+    spans = [
+        ObservationSpan(
+            id=f"usage_count_span_{ordinal:03d}",
+            project=observation_span.project,
+            trace=observation_span.trace,
+            name=f"usage count span {ordinal}",
+            observation_type="llm",
+            start_time=observation_span.start_time,
+            end_time=observation_span.end_time,
+        )
+        for ordinal in range(125)
+    ]
+    ObservationSpan.objects.bulk_create(spans)
+    EvalLogger.objects.bulk_create(
+        [
+            EvalLogger(
+                target_type=EvalTargetType.SPAN,
+                observation_span_id=span.id,
+                trace_id=observation_span.trace_id,
+                custom_eval_config_id=config.id,
+                eval_task_id=str(task.id),
+                status=EvalEntryStatus.COMPLETED,
+                error=False,
+                output_bool=True,
+            )
+            for span in spans[:120]
+        ]
+        + [
+            EvalLogger(
+                target_type=EvalTargetType.SPAN,
+                observation_span_id=span.id,
+                trace_id=observation_span.trace_id,
+                custom_eval_config_id=config.id,
+                eval_task_id=str(task.id),
+                status=EvalEntryStatus.COMPLETED,
+                error=True,
+                output_bool=False,
+            )
+            for span in spans[120:]
+        ]
+    )
+
+    page1 = auth_client.get(
+        USAGE_URL,
+        {
+            "eval_task_id": str(task.id),
+            "period": "30d",
+            "page": 1,
+            "page_size": 50,
+            "include_summary": "false",
+        },
+    )
+    assert page1.status_code == status.HTTP_200_OK, page1.content
+    logs1 = page1.json()["result"]["logs"]
+    assert logs1["count"] == 120
+    assert logs1["total_pages"] == 3
+    assert logs1["count_is_lower_bound"] is False
+    assert logs1["has_more"] is True
+
+    page2 = auth_client.get(
+        USAGE_URL,
+        {
+            "eval_task_id": str(task.id),
+            "period": "30d",
+            "page": 2,
+            "page_size": 50,
+            "include_summary": "false",
+        },
+    )
+    assert page2.status_code == status.HTTP_200_OK, page2.content
+    assert page2.json()["result"]["logs"]["count"] == 120
+
+    summary = auth_client.get(
+        USAGE_URL,
+        {"eval_task_id": str(task.id), "period": "30d", "page": 1, "page_size": 1},
+    )
+    assert summary.status_code == status.HTTP_200_OK, summary.content
+    assert summary.json()["result"]["stats"]["runs_period"] == logs1["count"]
+
+    deep_log_only = auth_client.get(
+        USAGE_URL,
+        {
+            "eval_task_id": str(task.id),
+            "period": "30d",
+            "page": 100,
+            "page_size": 50,
+            "include_summary": "false",
+        },
+    )
+    assert deep_log_only.status_code == status.HTTP_400_BAD_REQUEST
+    assert "out of range" in str(deep_log_only.json()).lower()
+
+    # Sampled cap boundary: cap at 10 rows when 120 exist.
+    import tracer.views.eval_task as eval_task_view
+
+    monkeypatch.setattr(eval_task_view, "_USAGE_AGGREGATION_ROW_LIMIT", 10)
+
+    sampled_p1 = auth_client.get(
+        USAGE_URL,
+        {
+            "eval_task_id": str(task.id),
+            "period": "30d",
+            "page": 1,
+            "page_size": 5,
+            "include_summary": "false",
+        },
+    )
+    assert sampled_p1.status_code == status.HTTP_200_OK, sampled_p1.content
+    sampled_logs1 = sampled_p1.json()["result"]["logs"]
+    assert sampled_logs1["count"] == 10
+    assert sampled_logs1["count_is_lower_bound"] is True
+
+    sampled_p3 = auth_client.get(
+        USAGE_URL,
+        {
+            "eval_task_id": str(task.id),
+            "period": "30d",
+            "page": 3,
+            "page_size": 5,
+            "include_summary": "false",
+        },
+    )
+    assert sampled_p3.status_code == status.HTTP_200_OK, sampled_p3.content
+    sampled_logs3 = sampled_p3.json()["result"]["logs"]
+    assert sampled_logs3["count"] == 16
+    assert sampled_logs3["count_is_lower_bound"] is True
+
+    sampled_summary_deep = auth_client.get(
+        USAGE_URL,
+        {"eval_task_id": str(task.id), "period": "30d", "page": 100, "page_size": 5},
+    )
+    assert sampled_summary_deep.status_code == status.HTTP_400_BAD_REQUEST
+    assert "out of range" in str(sampled_summary_deep.json()).lower()

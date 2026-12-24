@@ -40,7 +40,7 @@ function StateIcon({ state }) {
       icon={
         state === "done" ? "solar:check-circle-linear" : "solar:circle-linear"
       }
-      width={16}
+      width={14}
       sx={{
         color: state === "done" ? "text.primary" : "text.disabled",
         flexShrink: 0,
@@ -61,7 +61,7 @@ const labelCell = {
   typography: "s2",
   width: 128,
   flexShrink: 0,
-  lineHeight: "20px",
+  lineHeight: "18px",
 };
 
 // The design's step list (ImprovementStages): one row per engine step, the
@@ -109,7 +109,7 @@ export default function FixSteps({ fix, runTestId }) {
         >
           <Iconify
             icon="solar:clock-circle-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
           <Box flex={1} minWidth={0}>
@@ -165,7 +165,7 @@ export default function FixSteps({ fix, runTestId }) {
         >
           <Iconify
             icon="solar:clock-circle-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
           <Typography
@@ -216,7 +216,7 @@ export default function FixSteps({ fix, runTestId }) {
                     typography: "s2",
                     fontWeight: quiet ? 400 : 600,
                     color: quiet ? "text.subtitle" : "text.primary",
-                    lineHeight: "20px",
+                    lineHeight: "18px",
                     ...NUM,
                   }}
                 >
@@ -274,7 +274,7 @@ export default function FixSteps({ fix, runTestId }) {
         <Box sx={iconCell}>
           <Iconify
             icon="solar:shield-check-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.secondary" }}
           />
         </Box>
@@ -287,7 +287,7 @@ export default function FixSteps({ fix, runTestId }) {
                 sx={{
                   typography: "s2",
                   color: "text.secondary",
-                  lineHeight: "20px",
+                  lineHeight: "18px",
                 }}
               >
                 {`${c.label} · `}

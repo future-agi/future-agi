@@ -12,7 +12,7 @@ import {
 const SectionLabel = ({ children }) => (
   <Typography
     sx={{
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: 600,
       color: "text.secondary",
       textTransform: "none",
@@ -52,7 +52,7 @@ const DeltaChip = ({ change, changePercent, changeText }) => {
     >
       <Box
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: 600,
           color: fg,
           bgcolor: bg,
@@ -69,7 +69,7 @@ const DeltaChip = ({ change, changePercent, changeText }) => {
       {changeText && (
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             color: "text.disabled",
             whiteSpace: "nowrap",
           }}
@@ -104,7 +104,7 @@ const KpiCell = ({ label, value, change, changePercent, changeText }) => {
       <Tooltip title={label} placement="top" arrow disableInteractive>
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: "text.secondary",
             textTransform: "none",
@@ -119,7 +119,7 @@ const KpiCell = ({ label, value, change, changePercent, changeText }) => {
       </Tooltip>
       <Typography
         sx={{
-          fontSize: 16,
+          fontSize: 14,
           fontWeight: 600,
           color: "text.primary",
           lineHeight: 1.2,

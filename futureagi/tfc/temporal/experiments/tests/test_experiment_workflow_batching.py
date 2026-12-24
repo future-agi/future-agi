@@ -9,11 +9,13 @@ from unittest import mock
 import pytest
 
 from tfc.temporal.experiments.types import (
+    ProcessAgentWorkflowInput,
     ProcessPromptV2WorkflowInput,
     ProcessPromptWorkflowInput,
     RunExperimentInput,
 )
 from tfc.temporal.experiments.workflows import (
+    ProcessAgentWorkflow,
     ProcessPromptV2Workflow,
     ProcessPromptWorkflow,
     RunExperimentV2Workflow,
@@ -381,3 +383,238 @@ def test_v2_workflow_propagates_admitted_native_run_identity_to_setup_activity()
         assert setup_in.experiment_prompt_config_id == "epc-1"
         assert setup_in.native_run_id == "11111111-1111-1111-1111-111111111111"
         assert setup_in.native_execution_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+
+
+def test_agent_workflow_batches_evals_per_batch_and_continues_as_new():
+    row_ids = [f"row-{i}" for i in range(6)]
+    started_activities = []
+    executed_activities = []
+    eval_tasks_awaited = []
+
+    async def fake_execute_activity(name, arg, **_kwargs):
+        executed_activities.append((name, arg))
+        if name == "setup_agent_activity":
+            return {
+                "status": "READY",
+                "experiment_dataset_id": "edt-agent-1",
+                "graph_version_id": "gv-1",
+                "node_column_mapping": {"n1": "col-a", "n2": "col-b"},
+                "terminal_column_ids": ["col-a", "col-b"],
+                "row_ids": row_ids,
+            }
+        if name == "prepare_agent_row_activity":
+            if arg.row_id == "row-1":
+                return {"status": "FAILED", "error": "prep boom"}
+            return {
+                "status": "READY",
+                "graph_execution_id": f"ge-{arg.row_id}",
+                "input_payload": {"row_id": arg.row_id},
+            }
+        if name == "create_error_agent_cells_activity":
+            return {"status": "SUCCESS", "row_status": "FAILED"}
+        return {"status": "COMPLETED"}
+
+    async def fake_execute_child_workflow(_name, _arg, **_kwargs):
+        return {"status": "SUCCESS"}
+
+    def fake_start_activity(name, arg, **_kwargs):
+        started_activities.append((name, arg))
+
+        async def _done():
+            eval_tasks_awaited.append((name, arg))
+            return {"status": "COMPLETED"}
+
+        return asyncio.create_task(_done())
+
+    def fake_continue_as_new(next_input):
+        raise _ContinueAsNewRaised(next_input)
+
+    info_mock = SimpleNamespace(
+        workflow_id="agent-wf-1",
+        run_id="run-1",
+        is_continue_as_new_suggested=lambda: False,
+    )
+
+    wf = ProcessAgentWorkflow()
+    first_input = ProcessAgentWorkflowInput(
+        experiment_id="exp-agent-1",
+        dataset_id="ds-1",
+        experiment_agent_config_id="eac-1",
+        eval_template_ids=["eval-a", "eval-b"],
+        max_concurrent_rows=2,
+        continue_as_new_batch_threshold=2,
+    )
+
+    with (
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.execute_activity",
+            side_effect=fake_execute_activity,
+        ),
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.execute_child_workflow",
+            side_effect=fake_execute_child_workflow,
+        ),
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.start_activity",
+            side_effect=fake_start_activity,
+        ),
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.continue_as_new",
+            side_effect=fake_continue_as_new,
+        ),
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.info",
+            return_value=info_mock,
+        ),
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.in_workflow",
+            return_value=True,
+        ),
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.patched",
+            return_value=True,
+        ),
+    ):
+        with pytest.raises(_ContinueAsNewRaised) as hop1:
+            asyncio.run(wf.run(first_input))
+
+        next_input = hop1.value.next_input
+        assert next_input.row_offset == 4
+        assert next_input.experiment_dataset_id == "edt-agent-1"
+        assert next_input.graph_version_id == "gv-1"
+        assert next_input.node_column_mapping == {"n1": "col-a", "n2": "col-b"}
+        assert next_input.terminal_column_ids == ["col-a", "col-b"]
+        assert next_input.row_ids == row_ids
+        assert next_input.completed_count == 3
+        assert next_input.failed_count == 1
+
+        # All pending evals from hop 1 were drained before continue_as_new.
+        assert len(eval_tasks_awaited) == len(started_activities)
+
+        # Batch 0: row-0 completed (2 templates x 2 cols = 4), row-1 failed (2 cols = 2)
+        # Batch 1: row-2, row-3 completed (2 templates x 2 cols = 4) -> 8 eval + 2 error
+        eval_batch_calls = [
+            arg
+            for name, arg in started_activities
+            if name == "process_batch_template_eval_activity"
+        ]
+        assert len(eval_batch_calls) == 8
+        assert eval_batch_calls[0].row_ids == ["row-0"]
+        assert eval_batch_calls[4].row_ids == ["row-2", "row-3"]
+        err_calls = [
+            arg
+            for name, arg in started_activities
+            if name == "create_error_eval_cells_activity"
+        ]
+        assert len(err_calls) == 2
+        assert err_calls[0].failed_row_ids == ["row-1"]
+        assert err_calls[1].failed_row_ids == ["row-1"]
+
+        # Resume hop 2 on a new run_id: must NOT re-run setup_agent_activity.
+        assert (
+            sum(1 for name, _ in executed_activities if name == "setup_agent_activity")
+            == 1
+        )
+        info_mock.run_id = "run-2"
+        output = asyncio.run(ProcessAgentWorkflow().run(next_input))
+        assert (
+            sum(1 for name, _ in executed_activities if name == "setup_agent_activity")
+            == 1
+        )
+        assert output.total_rows == 6
+        assert output.completed_rows == 5
+        assert output.failed_rows == 1
+        assert output.status == "PARTIAL"
+
+
+def test_agent_workflow_drains_eval_handles_at_max_pending_cap():
+    row_ids = [f"row-{i}" for i in range(6)]
+    in_flight = 0
+    max_in_flight = 0
+
+    async def fake_execute_activity(name, arg, **_kwargs):
+        if name == "setup_agent_activity":
+            return {
+                "status": "READY",
+                "experiment_dataset_id": "edt-cap-1",
+                "graph_version_id": "gv-1",
+                "node_column_mapping": {"n1": "col-a"},
+                "terminal_column_ids": ["col-a"],
+                "row_ids": row_ids,
+            }
+        if name == "prepare_agent_row_activity":
+            return {
+                "status": "READY",
+                "graph_execution_id": f"ge-{arg.row_id}",
+                "input_payload": {},
+            }
+        return {"status": "COMPLETED"}
+
+    async def fake_execute_child_workflow(_name, _arg, **_kwargs):
+        return {"status": "SUCCESS"}
+
+    def fake_start_activity(_name, _arg, **_kwargs):
+        nonlocal in_flight, max_in_flight
+        in_flight += 1
+        max_in_flight = max(max_in_flight, in_flight)
+
+        async def _done():
+            nonlocal in_flight
+            in_flight -= 1
+            return {"status": "COMPLETED"}
+
+        return asyncio.create_task(_done())
+
+    info_mock = SimpleNamespace(
+        workflow_id="agent-cap-1",
+        run_id="run-cap-1",
+        is_continue_as_new_suggested=lambda: False,
+    )
+
+    with (
+        mock.patch(
+            "tfc.temporal.experiments.workflows.MAX_PENDING_EVAL_ACTIVITIES",
+            2,
+        ),
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.execute_activity",
+            side_effect=fake_execute_activity,
+        ),
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.execute_child_workflow",
+            side_effect=fake_execute_child_workflow,
+        ),
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.start_activity",
+            side_effect=fake_start_activity,
+        ),
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.info",
+            return_value=info_mock,
+        ),
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.in_workflow",
+            return_value=True,
+        ),
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.patched",
+            return_value=True,
+        ),
+    ):
+        output = asyncio.run(
+            ProcessAgentWorkflow().run(
+                ProcessAgentWorkflowInput(
+                    experiment_id="exp-cap-1",
+                    dataset_id="ds-1",
+                    experiment_agent_config_id="eac-1",
+                    eval_template_ids=["eval-a", "eval-b"],
+                    max_concurrent_rows=2,
+                    continue_as_new_batch_threshold=50,
+                )
+            )
+        )
+
+    assert output.status == "COMPLETED"
+    assert output.completed_rows == 6
+    assert in_flight == 0
+    assert max_in_flight == 2

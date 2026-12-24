@@ -58,6 +58,18 @@ spec:
       backendRefs:
         - {{ toJson $otlpHttp }}
     {{- end }}
+    {{- if .Values.backend.logsWebhook.enabled }}
+    # Dedicated request-log webhook pods (/agentcc/webhook/logs/).
+    - matches:
+        - path: {type: PathPrefix, value: /agentcc/webhook/logs/}
+      backendRefs:
+        - name: {{ include "futureagi.component" (dict "root" . "component" "backend-logs-webhook") }}
+          port: {{ .Values.backend.logsWebhook.service.port }}
+      {{- with $g.timeouts.request }}
+      timeouts:
+        request: {{ . | quote }}
+      {{- end }}
+    {{- end }}
     # WebSockets (/ws/...): long-lived, so a timeout of their own.
     - matches:
         - path: {type: PathPrefix, value: /ws/}

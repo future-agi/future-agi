@@ -40,6 +40,12 @@ vi.mock("src/hooks/useDashboards", () => ({
   usePropertyCatalog: () => h.catalog,
   useLegacyDashboardMetricsPaginated: () => h.catalog,
   isPropertyCatalogNotReadyError: () => false,
+  useResolveDashboardWorkspace: () => ({
+    data: undefined,
+    isFetching: false,
+    error: null,
+    refetch: vi.fn(),
+  }),
 }));
 vi.mock("react-router-dom", async (original) => ({
   ...(await original()),

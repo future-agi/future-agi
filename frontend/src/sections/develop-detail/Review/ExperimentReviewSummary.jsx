@@ -232,7 +232,7 @@ function PairwiseSummary({ s, datasetId, from }) {
         >
           <Iconify
             icon="solar:bot-linear"
-            width={15}
+            width={14}
             sx={{ color: "text.secondary" }}
           />
           <Typography
@@ -253,7 +253,7 @@ function PairwiseSummary({ s, datasetId, from }) {
           startIcon={
             <Iconify
               icon={reveal ? "solar:eye-closed-linear" : "solar:eye-linear"}
-              width={16}
+              width={14}
             />
           }
           disabled={!rows.length}
@@ -500,7 +500,7 @@ export default function ExperimentReviewSummary({ queueId, datasetId, from }) {
           color="primary"
           size="small"
           onClick={() => navigate(gridUrl)}
-          startIcon={<Iconify icon="solar:eye-scan-linear" width={16} />}
+          startIcon={<Iconify icon="solar:eye-scan-linear" width={14} />}
           sx={{ alignSelf: "center" }}
         >
           See results in grid

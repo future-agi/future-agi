@@ -11,6 +11,7 @@ import json
 import re
 import zlib
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -199,6 +200,8 @@ class World:
         self.cutoff = None
         self.cutoff_asked = []
         self.arrival = lambda i: None
+        # Sessions whose full content the loader could not read.
+        self.unavailable: set[int] = set()
         monkeypatch.setattr(rows, "count_population", self.count_population)
         monkeypatch.setattr(rows, "pick_rows", self.pick_rows)
         monkeypatch.setattr(discover, "_organization_id", self.organization_id)
@@ -246,7 +249,9 @@ class World:
         self.load_options.append(kwargs)
         # Handed back out of order: the sample's order is what counts.
         return {
-            sid: UnitText(
+            sid: UnitText(unit_id=sid, content_unavailable=True)
+            if int(sid[1:]) in self.unavailable
+            else UnitText(
                 unit_id=sid,
                 session_id=sid,
                 content=_content(int(sid[1:])),
@@ -820,6 +825,36 @@ class TestRetention:
         kept = set(_all_ids()[150:])
         for topic in result["topics"]:
             assert set(topic["session_ids"]) <= kept
+
+    def test_a_session_whose_content_cannot_be_read_is_counted_not_expired(
+        self, world, monkeypatch
+    ):
+        logged: list[tuple[str, dict]] = []
+        monkeypatch.setattr(
+            discover,
+            "logger",
+            SimpleNamespace(
+                info=lambda event, **fields: logged.append((event, fields)),
+                warning=lambda event, **fields: None,
+            ),
+        )
+        world.cutoff = CUTOFF
+        world.arrival = lambda i: END
+        # Lost or corrupt deduplicated items: no text and no arrival.
+        world.unavailable = set(range(10))
+
+        result = _run()
+
+        assert sorted(world.prompts) == list(range(10, 500))
+        assert result["summarised"] == 490
+        [fields] = [f for event, f in logged if event == "topics_discovered"]
+        # Why the sample fell out of summarised, by count and reason.
+        assert fields["sampled"] == 500
+        assert fields["content_unavailable"] == 10
+        assert fields["expired"] == 0
+        assert fields["not_loaded"] == 0 and fields["no_text"] == 0
+        assert fields["summarised"] == 490
+        assert not any("case" in repr(f) for _, f in logged)
 
     def test_without_a_retention_limit_an_unknown_arrival_is_read(self, world):
         result = _run()

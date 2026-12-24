@@ -10,9 +10,13 @@ from clickhouse_driver.errors import ServerException
 
 from tracer.services.clickhouse.list_cursor import ListCursor, ListCursorError
 from tracer.services.clickhouse.query_builders.filters import EvalFilterMetadata
-from tracer.services.clickhouse.query_builders.user_list import UserListQueryBuilder
+from tracer.services.clickhouse.query_builders.user_list import (
+    SEEDED_REMAP_PAIR_CAP,
+    UserListQueryBuilder,
+)
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.id_remap_sql import (
+    empty_survivor_map_subquery,
     literal_survivor_map_subquery,
     seeded_survivor_map_subquery,
     survivor_map_subquery,
@@ -382,6 +386,257 @@ def test_users_reads_keep_remap_filters_after_final():
         assert settings["optimize_move_to_prewhere_if_final"] == 0
 
 
+# Survivor-map pairs resolved before the seeded page: one alias folded into USER.
+ALIAS = str(uuid.UUID(int=5))
+PAIR = {"any_id": ALIAS, "survivor_id": USER}
+TIME_FILTER = {
+    "column_id": "created_at",
+    "filter_config": {
+        "filter_type": "datetime",
+        "filter_op": "between",
+        "filter_value": [START.isoformat(), END.isoformat()],
+    },
+}
+
+
+def bind_dimension(target, rows, window_start=START, window_end=END):
+    return target.bind_dimension_seeded_remap_pairs(
+        rows, window_start=window_start, window_end=window_end
+    )
+
+
+@pytest.mark.parametrize("workspace", [False, True])
+@pytest.mark.parametrize("label", [False, True])
+def test_seeded_remap_pairs_statement_reads_the_page_seed_once(workspace, label):
+    filters = [LABEL_FILTER] if label else []
+    sql, params = native_builder(
+        workspace, filters
+    ).build_dimension_seeded_remap_pairs_query(window_start=START, window_end=END)
+    page, page_params = native_page(workspace, filters)
+    # The page's own seed: the same text and the same parameter values.
+    assert sql.count("eu_remap_seed AS (") == 1
+    assert cte(sql, "eu_remap_seed") == cte(page, "eu_remap_seed")
+    assert params == {key: page_params[key] for key in params}
+    # ClickHouse inlines a CTE at each reference: the statement names it once,
+    # so its spans arm is scanned once.
+    assert sql.count("FROM eu_remap_seed") == 1
+    flat = " ".join(sql.split())
+    assert "ARRAY JOIN [old_id, new_id] AS seed_probe_id" in flat
+    # Identity pairs are what a missed probe gives; only folds are returned.
+    assert "WHERE survivor_id != any_id" in flat
+    assert f"LIMIT {SEEDED_REMAP_PAIR_CAP + 1}" in flat
+    tail = " ".join(sql.rsplit("SETTINGS", 1)[1].split())
+    assert tail.startswith("optimize_move_to_prewhere_if_final = 0, ")
+    assert "use_skip_indexes_if_final = 0" in tail
+
+
+@pytest.mark.parametrize("workspace", [False, True])
+@pytest.mark.parametrize("label", [False, True])
+def test_bound_seeded_page_carries_its_pairs_instead_of_the_seed(workspace, label):
+    filters = [LABEL_FILTER] if label else []
+    target = native_builder(workspace, filters)
+    # Rows without both ids (never sent by the statement) are ignored.
+    assert bind_dimension(target, [PAIR, {"any_id": None, "survivor_id": USER}])
+    sql, params = target.build_dimension_candidate_query(
+        limit=26, window_start=START, window_end=END
+    )
+    unbound, unbound_params = native_page(workspace, filters)
+    assert "eu_remap_seed AS (" in unbound
+    assert "eu_remap_seed" not in sql and "end_user_id_remap" not in sql
+    assert "WITH\n        \n        eu_survivor_map AS (" in sql
+    assert cte(sql, "eu_survivor_map") == " ".join(
+        literal_survivor_map_subquery(
+            any_ids_param="seeded_remap_any_ids",
+            survivor_ids_param="seeded_remap_survivor_ids",
+        ).split()
+    )
+    assert params["seeded_remap_any_ids"] == [ALIAS]
+    assert params["seeded_remap_survivor_ids"] == [USER]
+    # Everything else is the seeded page's: parameters, CTEs and settings.
+    assert {
+        key: value
+        for key, value in params.items()
+        if not key.startswith("seeded_remap_")
+    } == unbound_params
+    for name in (
+        "filtered_end_users_raw",
+        "filtered_end_users",
+        "latest_candidate_spans",
+        "user_trace_usage",
+        "exact_usage",
+        "candidate_users",
+    ):
+        assert cte(sql, name) == cte(unbound, name)
+    assert sql.rsplit("SETTINGS", 1)[1] == unbound.rsplit("SETTINGS", 1)[1]
+    # Refills on the same builder keep using the pairs.
+    again, _ = target.build_dimension_candidate_query(
+        limit=26,
+        window_start=START,
+        window_end=END,
+        before_first_seen=START,
+        before_end_user_id=USER,
+    )
+    assert "eu_remap_seed" not in again
+
+
+def test_bound_empty_pairs_carry_a_typed_empty_map():
+    target = native_builder()
+    assert bind_dimension(target, [])
+    sql, params = target.build_dimension_candidate_query(
+        limit=26, window_start=START, window_end=END
+    )
+    assert "eu_remap_seed" not in sql and "end_user_id_remap" not in sql
+    assert cte(sql, "eu_survivor_map") == " ".join(
+        empty_survivor_map_subquery().split()
+    )
+    assert not {key for key in params if key.startswith("seeded_remap_")}
+
+
+@pytest.mark.parametrize("rows", ["over_cap", "two_survivors"])
+def test_pairs_a_page_cannot_carry_keep_the_seeded_map(monkeypatch, rows):
+    from tracer.services.clickhouse.query_builders import user_list
+
+    other = str(uuid.UUID(int=6))
+    if rows == "over_cap":
+        monkeypatch.setattr(user_list, "SEEDED_REMAP_PAIR_CAP", 1)
+        read = [PAIR, {"any_id": other, "survivor_id": USER}]
+    else:
+        read = [PAIR, {"any_id": ALIAS, "survivor_id": other}]
+    target = native_builder()
+    assert not bind_dimension(target, read)
+    assert (
+        target.build_dimension_candidate_query(
+            limit=26, window_start=START, window_end=END
+        )
+        == native_page()
+    )
+
+
+def test_pairs_bound_for_another_seed_are_never_used():
+    # Pairs are keyed by the exact statement and parameters they came from.
+    target = native_builder()
+    assert bind_dimension(target, [PAIR], window_start=START - timedelta(days=1))
+    assert (
+        target.build_dimension_candidate_query(
+            limit=26, window_start=START, window_end=END
+        )
+        == native_page()
+    )
+    # Pairs of this window and project, offered to a workspace page.
+    assert bind_dimension(target, [PAIR])
+    workspace = native_builder(workspace=True)
+    workspace._seeded_remap_pairs.update(target._seeded_remap_pairs)
+    assert workspace.build_dimension_candidate_query(
+        limit=26, window_start=START, window_end=END
+    ) == native_page(workspace=True)
+
+
+def test_only_the_seeded_page_resolves_a_survivor_map():
+    # A scalar witness acquires users through the global map's reverse join.
+    witnessed = native_builder(filters=[raw_filter()])
+    assert witnessed.build_dimension_seeded_remap_pairs_query(
+        window_start=START, window_end=END
+    ) == ("", {})
+    assert not bind_dimension(witnessed, [PAIR])
+    # A finite candidate page carries its own finite map.
+    finite = native_builder(limit=25, offset=0, candidate_end_user_ids=[USER])
+    assert finite.build_seeded_remap_pairs_query() == ("", {})
+    assert not finite.bind_seeded_remap_pairs([PAIR])
+    # A refused window has no page to resolve a map for.
+    assert native_builder().build_dimension_seeded_remap_pairs_query(
+        window_start=END, window_end=START
+    ) == ("", {})
+
+
+@pytest.mark.parametrize(
+    "pagination", [{}, {"max_rows": 5}, {"limit": 25, "offset": 0}]
+)
+def test_numbered_and_instant_eval_pages_bind_their_pairs(pagination):
+    options = {
+        "organization_id": PROJECT,
+        "project_ids": [PROJECT],
+        "search": None,
+        "filters": [TIME_FILTER],
+        **pagination,
+    }
+    unbound, unbound_params = UserListQueryBuilderV2(
+        **options
+    ).build_candidate_page_query()
+    target = UserListQueryBuilderV2(**options)
+    sql, _ = target.build_seeded_remap_pairs_query()
+    assert cte(sql, "eu_remap_seed") == cte(unbound, "eu_remap_seed")
+    assert sql.count("FROM eu_remap_seed") == 1
+    assert target.bind_seeded_remap_pairs([PAIR])
+    page, params = target.build_candidate_page_query()
+    assert "eu_remap_seed" not in page and "end_user_id_remap" not in page
+    assert params["seeded_remap_any_ids"] == [ALIAS]
+    assert {
+        key: value
+        for key, value in params.items()
+        if not key.startswith("seeded_remap_")
+    } == unbound_params
+    # The page keeps its FINAL pin: end_users FINAL still reads under it.
+    assert page.rsplit("SETTINGS", 1)[1] == unbound.rsplit("SETTINGS", 1)[1]
+
+
+def test_a_page_without_a_date_filter_binds_pairs_for_its_own_clock_window():
+    # A missing bound defaults to the clock. The pairs statement and the page
+    # read one window, or the page would keep its seeded map.
+    target = UserListQueryBuilderV2(
+        organization_id=PROJECT, project_ids=[PROJECT], limit=25, offset=0
+    )
+    _, params = target.build_seeded_remap_pairs_query()
+    assert target.bind_seeded_remap_pairs([PAIR])
+    page, page_params = target.build_candidate_page_query()
+    assert "eu_remap_seed" not in page
+    assert page_params["seeded_remap_any_ids"] == [ALIAS]
+    for key in ("start_date", "end_date", "user_window_end_us"):
+        assert page_params[key] == params[key]
+
+
+def test_dimension_candidates_resolve_the_seeded_map_once_per_request():
+    m = manager()
+    calls = []
+
+    def execute(query, params, **kwargs):
+        calls.append((query, params, kwargs))
+        if "seed_probe_id" in query:
+            return SimpleNamespace(data=[PAIR])
+        if "candidate_users AS (" in query:
+            return SimpleNamespace(
+                data=[
+                    {
+                        "end_user_id": USER,
+                        "last_active": START,
+                        "user_id": "canonical-label",
+                        "total_cost": 3,
+                    }
+                ]
+            )
+        return SimpleNamespace(data=[])
+
+    with patch("tracer.services.users_list_manager.V2AnalyticsQueryService") as service:
+        service.return_value.execute_ch_query.side_effect = execute
+        for _ in range(2):
+            m._read_dimension_candidates(
+                deadline=None,
+                limit=2,
+                before_first_seen=None,
+                before_end_user_id=None,
+                window_start=START,
+                window_end=END,
+            )
+    pairs = [call for call in calls if "seed_probe_id" in call[0]]
+    pages = [call for call in calls if "candidate_users AS (" in call[0]]
+    # One survivor-map read serves every refill of the request.
+    assert len(pairs) == 1 and len(pages) == 2
+    assert pairs[0][2]["settings"]["max_result_rows"] == SEEDED_REMAP_PAIR_CAP + 1
+    assert pairs[0][2]["settings"]["optimize_move_to_prewhere_if_final"] == 0
+    for query, params, _ in pages:
+        assert "eu_remap_seed" not in query
+        assert params["seeded_remap_any_ids"] == [ALIAS]
+
+
 @pytest.mark.parametrize(
     "pagination", [{}, {"max_rows": 5}, {"limit": 25, "offset": 0}]
 )
@@ -672,6 +927,8 @@ def test_exact_candidate_reader_keeps_canonical_activity_and_all_aliases():
         }
     ]
     result = [
+        # The seeded page's survivor map, resolved before the page.
+        SimpleNamespace(data=[]),
         SimpleNamespace(data=raw),
         SimpleNamespace(
             data=[

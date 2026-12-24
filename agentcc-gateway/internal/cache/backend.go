@@ -19,22 +19,20 @@ type Backend interface {
 	Delete(key string)
 }
 
-// SemanticBackend is the pluggable interface for semantic (L2) cache backends.
-// Implementations perform vector similarity search to find semantically similar cached responses,
-// partitioned by scope so that a search never crosses tenants.
+// SemanticBackend is the pluggable interface for the text-match (L2) cache
+// backends, partitioned by scope so that a search never crosses tenants. The
+// layer keeps its configuration name, "semantic", but compares no meanings:
+// two texts match when their TextTokens are equal.
 type SemanticBackend interface {
-	// Search finds the most similar cached response for the given vector and
-	// model among entries stored under scope. It must never return an entry
-	// stored under a different scope: scope is the tenant boundary (see
-	// OrgScope). Returns nil if no match exceeds the threshold.
-	Search(scope string, vector []float32, model string) *SearchResult
+	// Search returns the cached response of an entry with the same text
+	// (see TextToken) and model stored under scope, or nil. It must never
+	// return an entry stored under a different scope: scope is the tenant
+	// boundary (see OrgScope).
+	Search(scope, text, model string) *models.ChatCompletionResponse
 
-	// Set stores a vector entry under scope.
-	Set(scope, key string, vector []float32, model string, resp *models.ChatCompletionResponse, ttl time.Duration)
+	// Set stores the response to text under scope.
+	Set(scope, key, text, model string, resp *models.ChatCompletionResponse, ttl time.Duration)
 
 	// Len returns the number of entries.
 	Len() int
-
-	// Dims returns the configured vector dimensions.
-	Dims() int
 }

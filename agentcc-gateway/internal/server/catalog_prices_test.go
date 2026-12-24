@@ -24,6 +24,8 @@ func TestCatalogBlockedPrices(t *testing.T) {
 	all["acme/expired"] = &catalog.Model{ID: "acme/expired", Prices: card, ExpirationDate: "2000-01-01"}
 	all["acme/tiered"] = &catalog.Model{ID: "acme/tiered", Prices: card,
 		PriceTiers: []catalog.PriceTier{{MinPromptTokens: 100000, Prices: card}}}
+	all["acme/night"] = &catalog.Model{ID: "acme/night", Prices: card,
+		PriceTiers: []catalog.PriceTier{{UTCStart: 100, UTCEnd: 500, Prices: card}}}
 	all["acme/image"] = &catalog.Model{ID: "acme/image", Prices: catalog.Prices{Image: .01}}
 	installBillabilityModels(all)(t, g)
 	store := g.srv.handlers.catalog
@@ -58,7 +60,7 @@ func TestCatalogBlockedPrices(t *testing.T) {
 			blocked[id] = true
 		}
 	}
-	for _, id := range []string{"acme/runtime-blocked", "acme/expired", "acme/tiered", "acme/image"} {
+	for _, id := range []string{"acme/runtime-blocked", "acme/expired", "acme/image"} {
 		blocked[id] = true
 	}
 	rows := data["models"].([]any)
@@ -95,6 +97,10 @@ func TestCatalogBlockedPrices(t *testing.T) {
 			var original map[string]any
 			if err := json.Unmarshal(encoded, &original); err != nil {
 				t.Fatal(err)
+			}
+			if id == "acme/night" {
+				// The model page would show it as a price above 0 prompt tokens.
+				delete(original, "price_tiers")
 			}
 			for _, field := range []string{"prices", "price_tiers", "input_per_token", "output_per_token", "cache_read_per_token"} {
 				if !reflect.DeepEqual(row[field], original[field]) {

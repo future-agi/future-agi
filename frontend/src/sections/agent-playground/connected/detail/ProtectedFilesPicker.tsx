@@ -50,7 +50,7 @@ export default function ProtectedFilesPicker({
           key={path}
           size="small"
           data-testid={`protected-file-chip-${path}`}
-          icon={<Iconify icon="solar:document-text-linear" width={14} />}
+          icon={<Iconify icon="solar:document-text-linear" width={13} />}
           label={
             <Box component="span" sx={{ fontFamily: MONO }}>
               {path}

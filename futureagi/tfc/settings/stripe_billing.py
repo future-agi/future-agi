@@ -40,11 +40,40 @@ WEBHOOK_SECRET_TEST = "WEBHOOK_SECRET_TEST"
 ACCEPT_LIVE = "BILLING_LEDGER_ACCEPT_LIVE"
 ACCEPT_LIVE_OWNER_GO = "BILLING_LEDGER_ACCEPT_LIVE_OWNER_GO"
 API_BASE = "STRIPE_API_BASE"
+STRIPE_SECRET_KEY_ENV = "STRIPE_SECRET_KEY"
+
+SELF_HOSTED_STRIPE_ENV_VARS = (
+    STRIPE_SECRET_KEY_ENV,
+    WEBHOOK_SECRET_LIVE,
+    WEBHOOK_SECRET_TEST,
+    API_BASE,
+)
 
 # Marks the refusal value in any diagnostic that shows its shape. The random
 # part is 256 bits, drawn per process and never logged.
 _REFUSAL_PREFIX = "fi-unset-refuse-"
 _OWNER_GO_REFERENCE = re.compile(r"[A-Za-z0-9._:/-]{3,128}")
+
+
+def reject_stripe_on_self_hosted(env: Mapping[str, str], *, cloud: bool) -> None:
+    """Refuse Stripe billing configuration on self-hosted deployments at startup.
+
+    Self-hosted installations bill through enterprise license keys and
+    contracts configured in Django admin rather than Stripe. Never includes any
+    credential value in the refusal message.
+    """
+    if cloud:
+        return
+    present = [
+        name for name in SELF_HOSTED_STRIPE_ENV_VARS if (env.get(name) or "").strip()
+    ]
+    if present:
+        joined = ", ".join(present)
+        raise ImproperlyConfigured(
+            "Stripe billing is only supported on Future AGI Cloud; self-hosted "
+            "deployments bill through enterprise license keys and contracts. "
+            f"Unset {joined} to start in self-hosted mode."
+        )
 
 
 def resolve_stripe_webhook_secret(

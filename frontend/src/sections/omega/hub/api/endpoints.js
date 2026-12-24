@@ -62,6 +62,7 @@ export const hubApi = {
       `${R}/entries/${seg(p)}/${seg(n)}/${seg(action)}`,
     likers: (p, n) => `${R}/entries/${seg(p)}/${seg(n)}/likers`,
     yank: (p, n, v) => `${R}/versions/${seg(p)}/${seg(n)}/${seg(v)}/yank`,
+    unyank: (p, n, v) => `${R}/versions/${seg(p)}/${seg(n)}/${seg(v)}/unyank`,
     blocklist: `${R}/blocklist`,
     liftBlock: (id) => `${R}/blocklist/${seg(id)}/lift`,
     picks: `${R}/picks`,

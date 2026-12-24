@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -26,6 +28,9 @@ func initCredits(d *wiringDeps) error {
 	}
 	plugin := creditsplugin.New(true, d.keyStore)
 	d.creditsPlugin = plugin
+	if spool := newSettlementSpool(d, "managed_credits"); spool != nil {
+		plugin.SetSettlementStore(spool)
+	}
 	plugin.SetOrgLedger(d.orgLedger, d.cfg.Managed.RequireCredits)
 	m := d.cfg.Managed
 	plugin.SetSettings(creditsplugin.Settings{
@@ -49,6 +54,7 @@ func initCredits(d *wiringDeps) error {
 		plugin.SetPrices(func(providerID, model, endpointID string) (models.PriceCard, bool) {
 			return h.Deps().Prices(providerID, model, endpointID)
 		})
+		plugin.SetOwnKeyPrices(h.OwnKeyHoldPrice)
 		plugin.SetMaxOutput(func(providerID, model string) int {
 			db := h.ModelDB()
 			if db == nil {
@@ -64,6 +70,7 @@ func initCredits(d *wiringDeps) error {
 		})
 		plugin.SetOrgMaxTokens(h.OrgDefaultMaxTokensEstimate)
 		h.SetBilling(plugin)
+		plugin.StartSettlementReplay(d.ctx)
 		if len(d.catalogSources) > 0 {
 			slog.Info("managed models enabled", "providers", len(d.catalogSources),
 				"markup_percent", m.MarkupPercent, "require_credits", m.RequireCredits, "ledger", ledgerName(d.orgLedger))
@@ -103,6 +110,29 @@ func ledgerName(l *creditsplugin.OrgLedger) string {
 		return k
 	}
 	return "unavailable"
+}
+
+const envSettlementSpoolDir = "AGENTCC_SETTLEMENT_SPOOL_DIR"
+
+// newSettlementSpool returns a local-disk durable spool for failed settlements.
+// Uses AGENTCC_SETTLEMENT_SPOOL_DIR when configured, or a default temp spool
+// path when running with Redis so failed settlements survive both Redis
+// outages and gateway restarts without colliding across in-memory unit tests.
+func newSettlementSpool(d *wiringDeps, subdir string) billing.PendingSettlementStore {
+	base := strings.TrimSpace(os.Getenv(envSettlementSpoolDir))
+	if base == "" {
+		if d == nil || d.redis == nil {
+			return nil
+		}
+		base = filepath.Join(os.TempDir(), "agentcc-gateway-settlement-spool")
+	}
+	spool, err := billing.NewFileSettlementSpool(filepath.Join(base, subdir))
+	if err != nil {
+		slog.Warn("settlement spool unavailable; falling back to in-memory retry queue",
+			"component", subdir, "dir", base, "error", err)
+		return nil
+	}
+	return spool
 }
 
 // seedKeyBalances seeds Redis with managed keys' balances from the local

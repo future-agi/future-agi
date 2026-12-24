@@ -49,6 +49,11 @@ type doc struct {
 	// "the body".
 	deep string
 
+	// media is the size of each part the readers leave out because it is not
+	// text or an image the body names: a document, audio, a video, an image
+	// named by id.
+	media []int
+
 	// scanned is how many bytes the decoders stepped over: an object's or a
 	// list's own bytes, not those of the objects and lists it holds, which
 	// they jump over, once to count its members and once to decode them
@@ -77,6 +82,9 @@ func newDoc(ctx context.Context, body []byte) *doc {
 	d.index()
 	return d
 }
+
+// skipMedia records raw, a part the readers leave out (media).
+func (d *doc) skipMedia(raw json.RawMessage) { d.media = append(d.media, len(raw)) }
 
 // index finds, in one pass over the body, where each object and list
 // starts and ends and how deep it is, after a pass that counts them, so

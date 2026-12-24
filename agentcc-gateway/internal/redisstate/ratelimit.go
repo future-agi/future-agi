@@ -87,6 +87,16 @@ func NewRateLimiter(client *Client, local LocalLimiter, prefix string) *RateLimi
 	return &RateLimiter{client: client, local: local, prefix: prefix}
 }
 
+// Distributed reports whether this limiter was configured with a Redis client.
+func (r *RateLimiter) Distributed() bool {
+	return r != nil && r.client != nil
+}
+
+// Available reports whether the backing Redis client is currently healthy.
+func (r *RateLimiter) Available() bool {
+	return r != nil && r.client != nil && r.client.Available()
+}
+
 // Allow checks the rate limit. Returns (allowed, remaining, resetSeconds).
 // On Redis failure, falls back to the local limiter.
 func (r *RateLimiter) Allow(key string, limit int) (bool, int, int) {

@@ -150,6 +150,7 @@ type sharedRecord struct {
 	MaxConc     int        `json:"max_concurrency"`
 	CreatedAt   time.Time  `json:"created_at"`
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 	Counts      Counts     `json:"counts"`
 	Owner       string     `json:"owner"`
 }
@@ -181,15 +182,19 @@ func (rec *sharedRecord) observed(leaseHeld bool) (status, code string) {
 // write is b's record for the shared store, as Status and as Lost.
 func (b *Batch) write(owner string, ttl time.Duration) (Write, error) {
 	b.mu.Lock()
-	rec := sharedRecord{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, Owner: owner}
+	rec := sharedRecord{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, ExpiresAt: b.ExpiresAt, Owner: owner}
 	b.mu.Unlock()
+	ends := time.Now().Add(ttl).UTC()
+	if rec.Status != "processing" && rec.ExpiresAt == nil {
+		rec.ExpiresAt = &ends // ended, and its last items still stop
+	}
 	rec.Counts = Counts{Completed: int(b.completed.Load()), Failed: int(b.failed.Load()), Cancelled: int(b.cancelled.Load())}
 	w := Write{ID: b.ID, OrgID: b.OrgID, Owner: owner, Status: rec.Status, TTL: ttl}
 	var err error
 	if w.Record, err = json.Marshal(rec); err != nil {
 		return Write{}, err
 	}
-	rec.Status, rec.ErrorCode = "failed", OwnerLost
+	rec.Status, rec.ErrorCode, rec.ExpiresAt = "failed", OwnerLost, &ends
 	if w.Lost, err = json.Marshal(rec); err != nil {
 		return Write{}, err
 	}
@@ -229,7 +234,7 @@ func (b *Batch) settledView() (view *Batch, ok bool) {
 	if !b.settled() {
 		return nil, false
 	}
-	view = &Batch{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, Results: append([]*Result(nil), b.Results...), MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, cancel: func() {}}
+	view = &Batch{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, Results: append([]*Result(nil), b.Results...), MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, ExpiresAt: b.ExpiresAt, cancel: func() {}}
 	view.completed.Store(b.completed.Load())
 	view.failed.Store(b.failed.Load())
 	view.cancelled.Store(b.cancelled.Load())
@@ -270,7 +275,7 @@ func sharedView(stored StoredBatch, orgID string) (*Batch, error) {
 	if rec.OrgID != orgID {
 		return nil, ErrNotFound
 	}
-	b := &Batch{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, MaxConc: rec.MaxConc, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt, Results: make([]*Result, rec.Total), cancel: func() {}}
+	b := &Batch{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, MaxConc: rec.MaxConc, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt, ExpiresAt: rec.ExpiresAt, Results: make([]*Result, rec.Total), cancel: func() {}}
 	b.Status, b.ErrorCode = rec.observed(stored.LeaseHeld)
 	for i := range b.Results {
 		b.Results[i] = &Result{Index: i, Status: "pending"}
@@ -298,7 +303,7 @@ func listRowOf(stored StoredBatch, keep func(orgID string) bool) (ListRow, bool,
 	if err != nil || !keep(rec.OrgID) {
 		return ListRow{}, false, err
 	}
-	row := ListRow{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, Counts: rec.Counts, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt}
+	row := ListRow{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, Counts: rec.Counts, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt, ExpiresAt: rec.ExpiresAt}
 	row.Status, row.ErrorCode = rec.observed(stored.LeaseHeld)
 	return row, true, nil
 }
@@ -421,13 +426,13 @@ func (p *Processor) awaitOwner(b *Batch, orgID string) (*Batch, error) {
 	}
 }
 
-// ListFor is OrgInventory with GetFor's errors: with a shared store, the
-// org's batches on every replica, sorted by id.
+// ListFor is OrgInventory with GetFor's errors: with a shared or replicated
+// store, the org's batches on every replica, sorted by id.
 func (p *Processor) ListFor(orgID string) ([]ListRow, error) {
 	if orgID == "" {
 		return []ListRow{}, nil
 	}
-	return p.listShared(func(org string) bool { return org == orgID }, func(ctx context.Context) ([]StoredBatch, error) {
+	return p.listMerged(orgID, func(org string) bool { return org == orgID }, func(ctx context.Context) ([]StoredBatch, error) {
 		return p.shared.List(ctx, orgID)
 	})
 }
@@ -511,7 +516,14 @@ func (p *Processor) ListForKey(orgID, keyID string) ([]ListRow, error) {
 	if keyID == "" {
 		return []ListRow{}, nil
 	}
-	rows, err := p.listShared(func(org string) bool { return org == orgID }, func(ctx context.Context) ([]StoredBatch, error) {
+	owner := keyOwner(orgID, keyID)
+	keep := func(org string) bool {
+		if orgID == "" {
+			return org == "" || org == keyID
+		}
+		return org == orgID
+	}
+	rows, err := p.listMerged(owner, keep, func(ctx context.Context) ([]StoredBatch, error) {
 		if orgID == "" {
 			return p.shared.ListAll(ctx)
 		}
@@ -529,44 +541,63 @@ func (p *Processor) ListForKey(orgID, keyID string) ([]ListRow, error) {
 	return filtered, nil
 }
 
-// ClusterInventory is Inventory with GetFor's errors: with a shared store,
-// every org's batches on every replica, sorted by id.
+// ClusterInventory is Inventory with GetFor's errors: with a shared or
+// replicated store, every org's batches on every replica, sorted by id.
 func (p *Processor) ClusterInventory() ([]ListRow, error) {
-	return p.listShared(func(string) bool { return true }, func(ctx context.Context) ([]StoredBatch, error) {
+	return p.listMerged("", func(string) bool { return true }, func(ctx context.Context) ([]StoredBatch, error) {
 		return p.shared.ListAll(ctx)
 	})
 }
 
-// listShared lists the batches of the orgs keep accepts: this replica's
-// alone without a shared store, else those read lists from the store, each
-// as every replica reads it. A batch this replica runs is read from memory
-// while it is settled (settledRow).
-func (p *Processor) listShared(keep func(orgID string) bool, read func(context.Context) ([]StoredBatch, error)) ([]ListRow, error) {
-	if p.shared == nil {
+// listMerged lists batches of the orgs keep accepts across replicated, shared,
+// and local state, deduplicated by batch id and sorted by id. A batch this
+// replica runs in shared mode is read from memory while it is settled
+// (settledRow).
+func (p *Processor) listMerged(repOwner string, keep func(orgID string) bool, readShared func(context.Context) ([]StoredBatch, error)) ([]ListRow, error) {
+	if p.shared == nil && p.replicated == nil {
 		return p.listRows(keep), nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), sharedStoreTimeout)
-	defer cancel()
-	stored, err := read(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrStateUnavailable, err)
-	}
-	byID := make(map[string]ListRow, len(stored))
-	for _, s := range stored {
-		row, ok, err := listRowOf(s, keep)
+	byID := make(map[string]ListRow)
+	if p.replicated != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), sharedStoreTimeout)
+		repRows, err := p.replicated.List(ctx, repOwner)
+		cancel()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", ErrStateUnavailable, err)
 		}
-		if ok {
+		for _, row := range repRows {
+			if keep(row.OrgID) {
+				byID[row.ID] = row
+			}
+		}
+	}
+	if p.shared != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), sharedStoreTimeout)
+		stored, err := readShared(ctx)
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrStateUnavailable, err)
+		}
+		for _, s := range stored {
+			row, ok, err := listRowOf(s, keep)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				byID[row.ID] = row
+			}
+		}
+		p.batches.Range(func(_, value any) bool {
+			if row, ok := value.(*Batch).settledRow(keep); ok {
+				byID[row.ID] = row
+			}
+			return true
+		})
+	} else {
+		for _, row := range p.listRows(keep) {
 			byID[row.ID] = row
 		}
 	}
-	p.batches.Range(func(_, value any) bool {
-		if row, ok := value.(*Batch).settledRow(keep); ok {
-			byID[row.ID] = row
-		}
-		return true
-	})
 	rows := make([]ListRow, 0, len(byID))
 	for _, row := range byID {
 		rows = append(rows, row)

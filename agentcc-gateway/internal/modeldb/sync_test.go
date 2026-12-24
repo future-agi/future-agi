@@ -777,3 +777,37 @@ func TestSync_HalfOfBundledRoundsUp(t *testing.T) {
 		t.Errorf("a fetch of 60 against 121 bundled was accepted: %+v", info)
 	}
 }
+
+// A fallback catalogue holds what its URL serves and nothing else, and a bad
+// fetch leaves it as it was: empty at first, the last good copy after one.
+func TestSync_FallbackCatalogue(t *testing.T) {
+	f := newFakeCatalogue(t, "<html>nope</html>")
+	var ptr atomic.Pointer[ModelDB]
+	c := NewFallbackCatalogue(&ptr)
+	s := NewSyncer(c, f.URL, time.Hour)
+	s.bundledEntries = 100
+
+	s.syncOnce(context.Background(), time.Second)
+	if n := ptr.Load().Count(); n != 0 || c.Info().LastError == "" {
+		t.Fatalf("after a failed first fetch: %d entries, info %+v", n, c.Info())
+	}
+
+	rows := strings.TrimSuffix(catalogueJSON(60, 1e-6), "}") +
+		`,"free":{"litellm_provider":"acme","mode":"chat","input_cost_per_token":0,"output_cost_per_token":0}}`
+	f.body.Store(rows)
+	s.syncOnce(context.Background(), time.Second)
+	for _, bad := range []string{"", "{}", catalogueJSON(49, 1e-6), "<html>nope</html>"} {
+		db := ptr.Load()
+		if n := db.Count(); n != 60 || !db.StatedFree("free", "acme", "") {
+			t.Fatalf("before serving %.20q: %d entries, want the 60 fetched and the free row", bad, n)
+		}
+		if _, ok := db.Get("gpt-4o"); ok {
+			t.Fatal("a bundled model is in the fallback catalogue")
+		}
+		f.body.Store(bad)
+		s.syncOnce(context.Background(), time.Second)
+	}
+	if n := ptr.Load().Count(); n != 60 {
+		t.Fatalf("a bad fetch left %d entries, want 60", n)
+	}
+}

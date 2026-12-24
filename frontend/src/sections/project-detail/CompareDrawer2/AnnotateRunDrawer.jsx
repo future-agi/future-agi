@@ -52,14 +52,14 @@ const AnnotateRunDrawer = ({
           >
             <Typography variant="h6">Annotate - {runName}</Typography>
             <IconButton onClick={onClose}>
-              <Iconify icon="solar:close-linear" width={20} />
+              <Iconify icon="solar:close-linear" width={18} />
             </IconButton>
           </Box>
 
           <Typography
             sx={{
               mb: 3,
-              fontSize: "16px",
+              fontSize: "14px",
               fontWeight: 400,
             }}
           >

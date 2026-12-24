@@ -333,6 +333,12 @@ class SessionRollupTimeSeriesQueryBuilder(SessionTimeSeriesQueryBuilder):
     every metric key; the ones this statement did not compute default to zero
     and the dispatcher reads only the requested one. Cost and token metrics are
     not answerable here: their sum states count repeat deliveries.
+
+    The rollup is insert-only and never subtracts a tombstoned span, so a
+    deleted session would stay in it. ``excluded_session_ids`` (the caller's
+    deleted-session ids, bounded) are left out of the per-session source by
+    raw id. With none, the statement and its parameters are exactly the
+    unfiltered ones.
     """
 
     ROLLUP_TABLE = "spans_per_session"
@@ -343,6 +349,7 @@ class SessionRollupTimeSeriesQueryBuilder(SessionTimeSeriesQueryBuilder):
         filters: list[dict] | None = None,
         interval: str = "day",
         metric_id: str = "session_count",
+        excluded_session_ids: list[str] | tuple[str, ...] | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(project_id, filters=filters, interval=interval, **kwargs)
@@ -350,6 +357,8 @@ class SessionRollupTimeSeriesQueryBuilder(SessionTimeSeriesQueryBuilder):
         if normalized not in _ROLLUP_METRIC_PLAN:
             raise ValueError(f"session rollup graphs cannot answer {metric_id!r}")
         self.metric_id = normalized
+        excluded = (str(value) for value in excluded_session_ids or () if value)
+        self.excluded_session_ids = tuple(dict.fromkeys(excluded))
 
     @property
     def result_columns(self) -> frozenset[str]:
@@ -388,6 +397,8 @@ class SessionRollupTimeSeriesQueryBuilder(SessionTimeSeriesQueryBuilder):
             rollup_scan_end += timedelta(hours=1)
         self.params["rollup_scan_start"] = rollup_scan_start
         self.params["rollup_scan_end"] = rollup_scan_end
+        if self.excluded_session_ids:
+            self.params["excluded_session_ids"] = self.excluded_session_ids
         bucket_fn = self.time_bucket_expr(self.interval)
         query = self._rollup_query(bucket_fn=bucket_fn)
         return query, self.params
@@ -418,6 +429,13 @@ class SessionRollupTimeSeriesQueryBuilder(SessionTimeSeriesQueryBuilder):
     def _rollup_session_source(self) -> str:
         state = _ROLLUP_METRIC_PLAN[self.metric_id][0]
         metric_state = f",\n                {state}" if state else ""
+        # Deleted sessions, by raw id, bound (never inlined by this builder).
+        # Absent when there are none, so the default statement is unchanged.
+        excluded = (
+            "\n            WHERE sps.trace_session_id NOT IN %(excluded_session_ids)s"
+            if self.excluded_session_ids
+            else ""
+        )
         return f"""
             SELECT
                 sps.trace_session_id AS session_id,
@@ -425,6 +443,6 @@ class SessionRollupTimeSeriesQueryBuilder(SessionTimeSeriesQueryBuilder):
             FROM {self.ROLLUP_TABLE} AS sps
             PREWHERE sps.project_id = toUUID(%(project_id)s)
               AND sps.hour_first_seen >= %(rollup_scan_start)s
-              AND sps.hour_first_seen < %(rollup_scan_end)s
+              AND sps.hour_first_seen < %(rollup_scan_end)s{excluded}
             GROUP BY session_id
         """

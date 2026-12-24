@@ -1,5 +1,7 @@
 """Request contracts for prompt-template operations."""
 
+from typing import Any
+
 from rest_framework import serializers
 
 from model_hub.serializers.experiments import (
@@ -61,10 +63,16 @@ class PromptRunRequestSerializer(serializers.Serializer):
             return False
         if value is True:
             return "prompt"
-        if isinstance(value, str) and value in ("prompt", "eval"):
-            return value
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in ("", "false", "draft"):
+                return False
+            if normalized == "true":
+                return "prompt"
+            if normalized in ("prompt", "eval", "evaluation"):
+                return normalized
         raise serializers.ValidationError(
-            'is_run must be "prompt", "eval", true, or false.'
+            'is_run must be "prompt", "eval", "evaluation", "draft", true, or false.'
         )
 
     def validate(self, data):
@@ -99,3 +107,56 @@ class PromptRunStatusResponseSerializer(serializers.Serializer):
 
 class PromptTemplateListQuerySerializer(serializers.Serializer):
     modality = serializers.ListField(child=serializers.CharField(), required=False)
+
+
+class PromptCreateDraftRequestSerializer(serializers.Serializer):
+    prompt_config = serializers.ListField(
+        child=JsonValueField(), required=True, allow_empty=False
+    )
+    name = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, default=""
+    )
+    is_draft = serializers.BooleanField(required=False, default=True)
+    # The view stores both values as given, so keep them open JSON objects
+    # (the shape dev already documents) rather than narrowing their values.
+    variable_names = serializers.JSONField(
+        required=False, allow_null=True, default=dict
+    )
+    description = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, default=""
+    )
+    metadata = serializers.JSONField(required=False, allow_null=True, default=dict)
+    prompt_base_template = serializers.UUIDField(
+        required=False, allow_null=True, default=None
+    )
+    prompt_folder = serializers.UUIDField(required=False, allow_null=True, default=None)
+
+
+class PromptCreateDraftResultSerializer(PromptHistoryExecutionSerializer):
+    """The new draft's v1 version details plus the template fields create_draft adds.
+
+    ``id`` and ``root_template`` are the new template's id.
+    """
+
+    created_version = serializers.CharField()
+    name = serializers.CharField()
+    description = serializers.CharField(allow_blank=True, allow_null=True)
+    root_template = serializers.UUIDField()
+
+    class Meta(PromptHistoryExecutionSerializer.Meta):
+        fields = [
+            *PromptHistoryExecutionSerializer.Meta.fields,
+            "created_version",
+            "name",
+            "description",
+            "root_template",
+        ]
+        # This only describes a response, so skip the model's
+        # (original_template, template_version) uniqueness check: the row it
+        # describes already exists.
+        validators: list[Any] = []
+
+
+class PromptCreateDraftResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = PromptCreateDraftResultSerializer()

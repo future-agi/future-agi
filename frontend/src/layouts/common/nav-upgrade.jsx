@@ -69,7 +69,7 @@ export default function NavUpgrade() {
             <Typography
               sx={{
                 color: "text.secondary",
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
               }}
             >
@@ -82,7 +82,7 @@ export default function NavUpgrade() {
               sx={{
                 fontWeight: 500,
                 color: "text.primary",
-                fontSize: "12px",
+                fontSize: "11px",
                 overflow: "hidden",
                 textOverflow: "ellipsis",
                 whiteSpace: "nowrap",
@@ -94,7 +94,7 @@ export default function NavUpgrade() {
               variant="caption"
               sx={{
                 color: "text.secondary",
-                fontSize: "12px",
+                fontSize: "11px",
                 display: "block",
                 overflow: "hidden",
                 textOverflow: "ellipsis",

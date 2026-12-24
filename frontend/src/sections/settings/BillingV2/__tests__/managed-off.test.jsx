@@ -88,7 +88,7 @@ describe("F4 new wallet organization gate", () => {
         ? "balance, ledger, monthly statement, top-ups and low-balance alert"
         : "balance, ledger, monthly statement and low-balance alert";
       const copy = isCloud
-        ? `Calls to Future AGI models are paid from your organization's Future AGI credits. Its ${what} are in Settings > Billing, with the rest of your plan.`
+        ? `Future AGI model calls are paid from your organization's Future AGI credits; see ${what} in Settings > Billing.`
         : `Settings > Billing shows your organization's Future AGI credit ${what}.`;
       expect(screen.getByText(copy)).toBeInTheDocument();
       expect(
@@ -98,7 +98,9 @@ describe("F4 new wallet organization gate", () => {
         "/dashboard/settings/billing#ai-gateway-credits",
       );
       if (!isCloud)
-        expect(screen.queryByText(/with the rest of your plan/)).toBeNull();
+        expect(
+          screen.queryByText(/are paid from your organization/),
+        ).toBeNull();
     },
   );
 

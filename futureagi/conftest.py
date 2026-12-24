@@ -880,6 +880,22 @@ from rest_framework.views import APIView
 
 
 @pytest.fixture(autouse=True, scope="session")
+def _url_conf_loaded_before_tests():
+    """Import the URL conf, and so every view module, before the first test.
+
+    ``patch.dict(sys.modules, ...)`` restores the whole dict on exit. If the
+    first request of the process ran inside one, the view modules it imported
+    were dropped while Django's cached resolver kept their classes: later
+    patches of those modules missed the code that serves requests.
+    """
+    from importlib import import_module
+
+    from django.conf import settings
+
+    import_module(settings.ROOT_URLCONF)
+
+
+@pytest.fixture(autouse=True, scope="session")
 def _drop_legacy_ch_spans_mvs():
     """Drop the legacy ``spans_mv`` / ``span_metrics_hourly_mv`` once Django
     has finished booting. These MVs are recreated by

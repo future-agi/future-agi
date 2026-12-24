@@ -41,8 +41,7 @@ import { useErrorFeedStore } from "../store";
 import { useSharedIssue } from "../sharedIssueContext";
 import { useCanTriageErrorFeed } from "src/utils/errorFeedPermissions";
 import ErrorStatusChip from "./ErrorStatusChip";
-import ErrorSeverityBadge from "./ErrorSeverityBadge";
-import { severityExplanation } from "./ErrorSeverityBadge";
+import ErrorSeverityBadge, { severityExplanation } from "./ErrorSeverityBadge";
 import PropTypes from "prop-types";
 import { statusColors } from "src/utils/runStatus";
 
@@ -65,7 +64,7 @@ function FieldRow({ label, children }) {
       gap={1}
     >
       <Typography
-        sx={{ fontSize: "12px", color: "text.secondary", flexShrink: 0 }}
+        sx={{ fontSize: "11px", color: "text.secondary", flexShrink: 0 }}
       >
         {label}
       </Typography>
@@ -94,13 +93,13 @@ function MetaRow({ label, value, icon, linkHref }) {
         {icon && (
           <Iconify
             icon={icon}
-            width={12}
+            width={11}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
         )}
         <Typography
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             color: "text.secondary",
             whiteSpace: "nowrap",
           }}
@@ -115,7 +114,7 @@ function MetaRow({ label, value, icon, linkHref }) {
           target="_blank"
           rel="noopener noreferrer"
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: 500,
             color: "primary.main",
             fontFamily: "inherit",
@@ -133,7 +132,7 @@ function MetaRow({ label, value, icon, linkHref }) {
         <Tooltip title={String(value)} placement="top-start">
           <Typography
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 500,
               color: "text.primary",
               fontFamily: "inherit",
@@ -164,7 +163,7 @@ function Section({ title, children }) {
     <Stack gap={0.85}>
       <Typography
         sx={{
-          fontSize: "11px",
+          fontSize: "10px",
           fontWeight: 600,
           color: "text.tertiary",
           textTransform: "none",
@@ -260,13 +259,13 @@ export function StatusDropdown({ clusterId, current }) {
           transition: "all 0.15s",
         }}
       >
-        <Iconify icon={cur.icon} width={12} sx={{ color: "inherit" }} />
-        <Typography fontSize="12px" fontWeight={600} sx={{ color: "inherit" }}>
+        <Iconify icon={cur.icon} width={11} sx={{ color: "inherit" }} />
+        <Typography fontSize="11px" fontWeight={600} sx={{ color: "inherit" }}>
           {cur.label}
         </Typography>
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={12}
+          width={11}
           sx={{ color: "inherit", opacity: 0.7 }}
         />
       </Box>
@@ -287,7 +286,7 @@ export function StatusDropdown({ clusterId, current }) {
         <Box sx={{ px: 1.5, py: 0.75 }}>
           <Typography
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 600,
               color: "text.disabled",
               textTransform: "none",
@@ -312,10 +311,10 @@ export function StatusDropdown({ clusterId, current }) {
             >
               <Iconify
                 icon={option.icon}
-                width={16}
+                width={14}
                 sx={{ color: statusColor }}
               />
-              <Typography fontSize="12px">{option.label}</Typography>
+              <Typography fontSize="11px">{option.label}</Typography>
             </MenuItem>
           );
         })}
@@ -393,7 +392,7 @@ function SeverityDropdown({ current, onChange, fallbackLabel }) {
           }}
         />
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           fontWeight={600}
           sx={{ color: `status.${cur.role}.fg` }}
         >
@@ -401,7 +400,7 @@ function SeverityDropdown({ current, onChange, fallbackLabel }) {
         </Typography>
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={12}
+          width={11}
           sx={{ color: `status.${cur.role}.fg`, opacity: 0.7 }}
         />
       </Box>
@@ -422,7 +421,7 @@ function SeverityDropdown({ current, onChange, fallbackLabel }) {
         <Box sx={{ px: 1.5, py: 0.75 }}>
           <Typography
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 600,
               color: "text.disabled",
               textTransform: "none",
@@ -452,7 +451,7 @@ function SeverityDropdown({ current, onChange, fallbackLabel }) {
                   flexShrink: 0,
                 }}
               />
-              <Typography fontSize="12px" sx={{ color: `status.${s.role}.fg` }}>
+              <Typography fontSize="11px" sx={{ color: `status.${s.role}.fg` }}>
                 {s.label}
               </Typography>
             </MenuItem>
@@ -533,7 +532,7 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
               }}
             >
               <Typography
-                fontSize="12px"
+                fontSize="11px"
                 fontWeight={600}
                 sx={{ color: "status.discovery.fg" }}
               >
@@ -541,7 +540,7 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
               </Typography>
             </Box>
             <Typography
-              fontSize="12px"
+              fontSize="11px"
               color="text.primary"
               noWrap
               sx={{ maxWidth: 90 }}
@@ -553,11 +552,11 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
           <>
             <Iconify
               icon="solar:user-plus-linear"
-              width={12}
+              width={11}
               sx={{ color: "inherit" }}
             />
             <Typography
-              fontSize="12px"
+              fontSize="11px"
               fontWeight={600}
               sx={{ color: "inherit" }}
             >
@@ -567,7 +566,7 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
         )}
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={12}
+          width={11}
           sx={{ color: "inherit", opacity: 0.7 }}
         />
       </Box>
@@ -588,7 +587,7 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
         <Box sx={{ px: 1.5, py: 0.75 }}>
           <Typography
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 600,
               color: "text.disabled",
               textTransform: "none",
@@ -609,10 +608,10 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
           >
             <Iconify
               icon="solar:user-minus-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.disabled" }}
             />
-            <Typography fontSize="12px" color="text.secondary">
+            <Typography fontSize="11px" color="text.secondary">
               Unassign
             </Typography>
           </MenuItem>
@@ -641,14 +640,14 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
                 }}
               >
                 <Typography
-                  fontSize="12px"
+                  fontSize="11px"
                   fontWeight={600}
                   sx={{ color: "status.discovery.fg" }}
                 >
                   {getInitials(m.name, m.email)}
                 </Typography>
               </Box>
-              <Typography fontSize="12px" color="text.primary">
+              <Typography fontSize="11px" color="text.primary">
                 {m.name || m.email.split("@")[0]}
               </Typography>
             </MenuItem>
@@ -775,21 +774,21 @@ export function LinearTeamPicker({ open, onClose, clusterId, traceId }) {
           justifyContent="space-between"
         >
           <Stack gap={0.2}>
-            <Typography fontSize="13px" fontWeight={600} color="text.primary">
+            <Typography fontSize="12px" fontWeight={600} color="text.primary">
               Create Linear Issue
             </Typography>
-            <Typography fontSize="12px" color="text.secondary">
+            <Typography fontSize="11px" color="text.secondary">
               Select a team to create the issue in.
             </Typography>
           </Stack>
           <IconButton size="small" onClick={onClose} aria-label="Close">
-            <Iconify icon="solar:close-linear" width={20} />
+            <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </Stack>
       </DialogTitle>
       <DialogContent sx={{ px: 2.5, pb: 2.5, pt: 0 }}>
         {teams.length === 0 ? (
-          <Typography fontSize="12px" color="text.disabled" sx={{ py: 2 }}>
+          <Typography fontSize="11px" color="text.disabled" sx={{ py: 2 }}>
             {teamsLoading
               ? "Loading teams…"
               : teamsError
@@ -837,12 +836,12 @@ export function LinearTeamPicker({ open, onClose, clusterId, traceId }) {
                   }}
                 >
                   {/* eslint-disable-next-line no-restricted-syntax -- ds: brand (Linear) */}
-                  <Typography fontSize="12px" fontWeight={600} color="#5E6AD2">
+                  <Typography fontSize="11px" fontWeight={600} color="#5E6AD2">
                     {t.key}
                   </Typography>
                 </Box>
                 <Typography
-                  fontSize="12px"
+                  fontSize="11px"
                   fontWeight={600}
                   color="text.primary"
                   flex={1}
@@ -897,7 +896,7 @@ function ConnectorRow({ icon, color, name, subtitle, action, onAction }) {
           flexShrink: 0,
         }}
       >
-        <Iconify icon={icon} width={14} sx={{ color }} />
+        <Iconify icon={icon} width={13} sx={{ color }} />
       </Box>
 
       <Stack gap={0} flex={1} minWidth={0}>
@@ -949,27 +948,27 @@ function SharedLinearLink({ url, issueId }) {
   const href = safeExternalUrl(url);
   if (url && !href) {
     return (
-      <Typography fontSize="12px" color="text.secondary">
+      <Typography fontSize="11px" color="text.secondary">
         {issueId || "Linear issue"}
       </Typography>
     );
   }
   if (!url) {
     return (
-      <Typography fontSize="12px" color="text.disabled">
+      <Typography fontSize="11px" color="text.disabled">
         No linked issue
       </Typography>
     );
   }
   return (
     <Stack direction="row" alignItems="center" gap={0.75}>
-      <Iconify icon="simple-icons:linear" width={12} />
+      <Iconify icon="simple-icons:linear" width={11} />
       <Link
         href={href}
         target="_blank"
         rel="noopener noreferrer"
         underline="hover"
-        fontSize="12px"
+        fontSize="11px"
       >
         {issueId || "Linear issue"}
       </Link>
@@ -1291,6 +1290,10 @@ export default function ErrorMetadataPanel({ error }) {
                       current={severity}
                       onChange={setSeverity}
                       fallbackLabel={
+                        // Only while the pick is still the saved default: right
+                        // after a pick, `error` holds the old severity until
+                        // the refetch lands.
+                        severity === error.severity &&
                         error.severity_source === "default" &&
                         error.severity_assessment_status !== "completed"
                           ? error.severity_assessment_status === "pending"
@@ -1364,7 +1367,7 @@ export default function ErrorMetadataPanel({ error }) {
                   >
                     <Iconify
                       icon={idCopied ? "solar:check-linear" : "solar:copy-linear"}
-                      width={14}
+                      width={13}
                     />
                   </IconButton>
                 </Tooltip>
@@ -1459,7 +1462,7 @@ export default function ErrorMetadataPanel({ error }) {
                       ? "solar:alt-arrow-up-linear"
                       : "solar:alt-arrow-down-linear"
                   }
-                  width={14}
+                  width={13}
                   sx={{ color: "text.tertiary" }}
                 />
               </Box>

@@ -116,6 +116,30 @@ describe("Alert Rules status chip (contract K2)", () => {
     expect(within(row).queryByText("Active")).not.toBeInTheDocument();
   });
 
+  it.each(["five minutes", "500ms", "0", " 5m"])(
+    "says a rule with the window %j is not running",
+    (window) => {
+      setConfig({ enforced: ["alerting"], rules: [{ ...RULE, window }] });
+      render(<AlertingMonitoringSection />);
+      const row = ruleRow("high-errors");
+      expect(
+        within(row).getByText("Not running: fix window"),
+      ).toBeInTheDocument();
+      expect(within(row).queryByText("Active")).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([undefined, "", "1s", "1h30m"])(
+    "is Active with the window %j",
+    (window) => {
+      setConfig({ enforced: ["alerting"], rules: [{ ...RULE, window }] });
+      render(<AlertingMonitoringSection />);
+      expect(
+        within(ruleRow("high-errors")).getByText("Active"),
+      ).toBeInTheDocument();
+    },
+  );
+
   it("shows a disabled rule as Disabled", () => {
     setConfig({
       enforced: ["alerting"],

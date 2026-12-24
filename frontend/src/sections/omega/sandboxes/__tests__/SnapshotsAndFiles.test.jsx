@@ -206,8 +206,10 @@ describe("Files tab", () => {
         screen.queryByTestId("files-truncated-notice"),
       ).not.toBeInTheDocument(),
     );
-    expect(screen.getByTestId("files-watch-bar")).toHaveTextContent(
-      "files.watch live · 1 item",
+    await waitFor(() =>
+      expect(screen.getByTestId("files-watch-bar")).toHaveTextContent(
+        "files.watch live · 1 item",
+      ),
     );
   });
 });

@@ -117,7 +117,7 @@ const ConfirmDeleteDatasets = ({
         id="confirm-dialog-description"
         sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
       >
-        <Typography fontSize={14} color="text.secondary">
+        <Typography fontSize={13} color="text.secondary">
           {copy?.body || "Are you sure you want to delete all selected datasets?"}
         </Typography>
 

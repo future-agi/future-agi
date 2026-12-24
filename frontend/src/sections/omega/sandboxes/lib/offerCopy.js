@@ -508,6 +508,8 @@ export function sandboxErrorText(error) {
   ) {
     return "Sandboxes with the network on can't start on this deployment right now, so nothing was started. Sandboxes with the network off are not affected.";
   }
+  if (error.detail?.managedCode === "content_too_large")
+    return "This sandbox holds more files than can be copied or saved at once. Delete large files you no longer need, then try again.";
   return error.message;
 }
 

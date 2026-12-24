@@ -255,4 +255,4 @@ def test_a_run_is_logged_by_the_model_it_is_configured_with(
         trace=trace,
         trace_session=trace_session,
     )
-    assert seen == ["turing_large_evaluator"]
+    assert seen == ["code_evaluator"]

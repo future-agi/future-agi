@@ -96,7 +96,7 @@ const MetaChip = ({ label, value, icon }) => (
     {icon && (
       <SvgColor
         src={icon}
-        sx={{ width: 14, height: 14, color: "text.secondary" }}
+        sx={{ width: 13, height: 13, color: "text.secondary" }}
       />
     )}
     <Typography

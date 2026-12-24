@@ -577,7 +577,7 @@ const WaitingForResultsPanel = ({ launched, onDone }) => {
       >
         <Iconify
           icon="solar:hourglass-linear"
-          width={20}
+          width={18}
           sx={{ color: "status.info.fg", mt: 0.25 }}
         />
         <Box>

@@ -24,8 +24,10 @@ const closestWithButton = (element) => {
   return node;
 };
 
-const cardFor = (label) => closestWithButton(screen.getByText(new RegExp("^" + label + "$", "i")));
-const editCard = (label) => fireEvent.click(within(cardFor(label)).getAllByRole("button")[0]);
+const cardFor = (label) =>
+  closestWithButton(screen.getByText(new RegExp("^" + label + "$", "i")));
+const editCard = (label) =>
+  fireEvent.click(within(cardFor(label)).getAllByRole("button")[0]);
 
 describe("GuardrailConfigTab", () => {
   it.each([true, false])(
@@ -355,7 +357,7 @@ describe("GuardrailConfigTab, a check stored without an action or a threshold", 
     await openLeakage(onChange);
 
     expect(actionShown()).toBe("Log");
-    expect(screen.getByText("Confidence Threshold: 0.00")).toBeInTheDocument();
+    expect(screen.getByText("Confidence threshold: 0.00")).toBeInTheDocument();
 
     await pickAction("Block");
     const { check, patch } = saveAndPatch(onChange);
@@ -444,7 +446,9 @@ describe("GuardrailConfigTab contract-clean check payloads", () => {
       confidence_threshold: 0.8,
       enabled: true,
     });
-    expect(afterToggle.checks["tool-permissions"]).not.toHaveProperty("provider");
+    expect(afterToggle.checks["tool-permissions"]).not.toHaveProperty(
+      "provider",
+    );
 
     // Toggle legacy Lakera check -> strips legacy top-level provider
     fireEvent.click(within(cardFor("Lakera Guard")).getByRole("checkbox"));
@@ -493,7 +497,11 @@ describe("GuardrailConfigTab contract-clean check payloads", () => {
       />,
     );
 
-    expect(within(cardFor("Tool Permissions").parentElement).getByText("tool_permission")).toBeInTheDocument();
+    expect(
+      within(cardFor("Tool Permissions").parentElement).getByText(
+        "tool_permission",
+      ),
+    ).toBeInTheDocument();
   });
 });
 

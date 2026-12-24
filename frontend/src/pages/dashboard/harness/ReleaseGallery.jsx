@@ -468,7 +468,7 @@ function ReleaseCard({ release, onUse, onHosted, onCustomize }) {
             variant="contained"
             disabled={!release.suites?.length}
             onClick={() => onUse(release)}
-            startIcon={<Iconify icon="solar:link-circle-linear" width={16} />}
+            startIcon={<Iconify icon="solar:link-circle-linear" width={14} />}
           >
             Use with my agent
           </Button>
@@ -477,7 +477,7 @@ function ReleaseCard({ release, onUse, onHosted, onCustomize }) {
             variant="outlined"
             disabled={!release.suites?.length}
             onClick={() => onHosted(release)}
-            startIcon={<Iconify icon="solar:cpu-bolt-linear" width={16} />}
+            startIcon={<Iconify icon="solar:cpu-bolt-linear" width={14} />}
           >
             Run our agent
           </Button>
@@ -489,7 +489,7 @@ function ReleaseCard({ release, onUse, onHosted, onCustomize }) {
               disabled={!release.suites?.length}
               onClick={() => onCustomize(release)}
               startIcon={
-                <Iconify icon="solar:pen-new-square-linear" width={16} />
+                <Iconify icon="solar:pen-new-square-linear" width={14} />
               }
             >
               Customize

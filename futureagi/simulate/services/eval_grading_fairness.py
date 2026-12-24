@@ -523,15 +523,13 @@ def on_grading_job_finished(
             break
 
         try:
-            admitted_hook(next_call_id, next_configs)
             dispatch(
                 next_call_id,
                 eval_config_ids=next_configs,
                 skip_existing=next_skip,
                 expected_reset=next_reset,
             )
-            admitted_count += 1
-        except _BEST_EFFORT_DB_ERRORS as exc:
+        except Exception as exc:  # noqa: BLE001 - broker/dispatch error must roll back slot and deferred state
             logger.warning(
                 "eval_grading_fairness_admit_dispatch_failed for %s: %s",
                 next_call_id,
@@ -539,6 +537,10 @@ def on_grading_job_finished(
             )
             if reason != "redis_unavailable":
                 release_grading_slot(org_id, next_call_id, redis_client=redis_client)
+            enqueue_deferred_grading(org_id, pending, redis_client=redis_client)
             break
+
+        admitted_hook(next_call_id, next_configs)
+        admitted_count += 1
 
     return admitted_count
