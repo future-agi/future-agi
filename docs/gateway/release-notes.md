@@ -477,6 +477,8 @@ memory, and raise `GOMEMLIMIT` with it where it is set, or raise the limit.
 - The gateway kept a chat request's body in memory a second time until the
   provider had answered. It now keeps only the decoded request, and what it sends
   to the provider. This counts most for long prompts and inline images.
+- Organizations with admission caps, and delegated calls, still keep one copy of
+  the body as it came.
 - `/v1/messages` also reads the body once less.
 - The limits for request bodies and their defaults stay as they are.
 

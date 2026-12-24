@@ -133,7 +133,7 @@ func TestRawBodyIsFreeWhileTheProviderWorks(t *testing.T) {
 		if made -= madeBefore; made != 0 {
 			t.Errorf("the handler made %d copies of the body, want the one read in front of it", made)
 		}
-		if alive -= aliveBefore; alive != 0 {
+		if alive -= aliveBefore; alive > 0 { // less than 0: an earlier test's body was freed late
 			t.Errorf("%d raw copies of the body are alive while the provider works, want 0", alive)
 		}
 	}
