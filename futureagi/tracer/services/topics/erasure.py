@@ -213,8 +213,8 @@ def erase_project(project_id) -> int:
         with transaction.atomic():
             _lock_off(project_id)
             ids = list(facts.order_by("pk").values_list("pk", flat=True)[:CHUNK])
-            for model in (TopicMapPoint, TopicAssignment):
-                erased += model._base_manager.filter(fact_id__in=ids).delete()[0]
+            for read_from in (TopicMapPoint, TopicAssignment):
+                erased += read_from._base_manager.filter(fact_id__in=ids).delete()[0]
             erased += facts.filter(pk__in=ids).only("pk").delete()[0]
         if len(ids) < CHUNK:
             break
