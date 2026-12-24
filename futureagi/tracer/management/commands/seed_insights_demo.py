@@ -3801,17 +3801,13 @@ def read_explanation_live(
     if start is None or end is None or onset is None or cause is None:
         return explanation
     at = onset["t"]
-    since, until = explanations._compare_window(cause, at, start, end)
+    days = explanations._compare_window(cause, at, start, end)
     from tracer.services.why import compare
 
     peers = compare.prompt_peers(project, str(cause["ref"]))
     read = None
     if peers is not None:
-        followers = explanations._followers(explanation, cause, [], peers)
-        after = explanations._held_over(explanation, cause, followers)
-        read = topic_compare.compare_change(
-            project, metric, since, until, cause, peers, after, followers
-        )
+        read = explanations._topic_read(explanation, metric, cause, [], peers, days)
     comparisons = dict(result.get("comparisons") or {})
     if read is not None and read["days"]:
         comparisons[cause_id] = read

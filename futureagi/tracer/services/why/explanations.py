@@ -1183,28 +1183,56 @@ def _compare_window(event, onset, start, end) -> tuple[datetime, datetime]:
     return max(start, at - explain.FIT_BEFORE), min(end, until)
 
 
-def _followers(explanation, event: dict, added: list[dict], peers) -> list[dict]:
-    """The changes first seen after this one that may have taken its place,
-    oldest first: each later model, version of its template (``peers``) or
-    named release. What ran them says nothing of what this one changed, as
-    they were not there when it came. Going back to a model used before is
-    not one: that is what this one is held against. ``added`` are changes
-    read since the snapshot's own."""
-    at, kind = lanes.utc(event["at"]), event["kind"]
+def _own_lane(explanation, event: dict, added: list[dict], peers) -> list[dict]:
+    """The other changes of this one's lane, oldest first: each model, version
+    of its template (``peers``) or named release, new or gone back to.
+    ``added`` are changes read since the snapshot's own."""
+    kind = event["kind"]
 
-    def follows(other: dict) -> bool:
-        if other["kind"] != kind or lanes.utc(other["at"]) <= at:
+    def shares(other: dict) -> bool:
+        if other["kind"] != kind:
             return False
         if kind == "agent":
             return _named_release(other) and other["label"] != event["label"]
         if not _named_version(other) or other["ref"] == event["ref"]:
             return False
-        if kind == "prompt":
-            return str(other["ref"]) in peers
-        return not model_lane.is_return(other)
+        return kind != "prompt" or str(other["ref"]) in peers
 
     found = [*_events_back(explanation.result.get("events") or []), *added]
-    return [other for other in _by_time(found) if follows(other)]
+    return [other for other in _by_time(found) if shares(other)]
+
+
+def _successors(event: dict, lane: list[dict]) -> list[dict]:
+    """The changes of its ``lane`` that came after this one, oldest first."""
+    at = lanes.utc(event["at"])
+    return [other for other in lane if lanes.utc(other["at"]) > at]
+
+
+def _first_seen(event: dict, lane: list[dict]) -> list[dict]:
+    """The successors of this change that were not there before it, so what ran
+    them says nothing of what it changed. Going back to a model or a release
+    that ran before is not one, however the return was recorded: that is what
+    this change is held against. It ran before when the return says so (a
+    model used again, a release sent as a rollback), or when what this change
+    replaced or an earlier change of the lane goes by its name (a model's
+    without its provider, as another one can serve it)."""
+    from tracer.services.why.topic_compare import model_values, values_of
+
+    at = lanes.utc(event["at"])
+    earlier = [other for other in lane if lanes.utc(other["at"]) < at]
+    before = {name for other in earlier for name in values_of(other)}
+    for other in (event, *earlier):
+        if replaced := model_lane.replaced(other):
+            before |= model_values(replaced)
+    return [
+        other
+        for other in _successors(event, lane)
+        if not (
+            model_lane.is_return(other)
+            or agent_lane.is_rollback(other)
+            or values_of(other) & before
+        )
+    ]
 
 
 def _held_over(explanation, event: dict, followers: list[dict]) -> list[tuple]:
@@ -1261,13 +1289,40 @@ def _topic_comparisons(
     return comparisons, skipped, None, left_out
 
 
+def _topic_read(explanation, metric, event, added, peers, window) -> dict | None:
+    """One change's same-days comparison over the topic's own sessions in
+    ``window`` (``topic_compare.compare_change``). A later model or release
+    that some of them ran before the change is one gone back to, also when
+    nothing recorded says so (a deploy sends its marker whatever it ships)."""
+    from tracer.services.why import topic_compare
+
+    since, until = window
+    lane = _own_lane(explanation, event, added, peers)
+    followers = _first_seen(event, lane)
+    if followers and event["kind"] != "prompt":
+        ran = topic_compare.ran_before(explanation.project, metric, event, since)
+        followers = [
+            other for other in followers if not topic_compare.values_of(other) & ran
+        ]
+    read: dict | None = topic_compare.compare_change(
+        explanation.project,
+        metric,
+        since,
+        until,
+        event,
+        peers,
+        after=_held_over(explanation, event, followers),
+        followers=followers,
+        successors=_successors(event, lane),
+    )
+    return read
+
+
 def _topic_reads(explanation, metric, picked, at, window, shares, added=()):
     """``(comparisons, skipped)``: each picked change's same-days comparison
     over the topic's own sessions, with its ``shares`` of two compared
     stretches of days, or why it has none. ``added`` are changes the snapshot
     does not hold yet."""
-    from tracer.services.why import topic_compare
-
     comparisons: dict[str, dict] = {}
     skipped: dict[str, str] = {}
     start, end = window
@@ -1278,19 +1333,9 @@ def _topic_reads(explanation, metric, picked, at, window, shares, added=()):
             if peers is None:
                 skipped[event["id"]] = NOT_FOUND
                 continue
-        since, until = _compare_window(event, at, start, end)
-        followers = _followers(explanation, event, added, peers)
+        days = _compare_window(event, at, start, end)
         try:
-            read = topic_compare.compare_change(
-                explanation.project,
-                metric,
-                since,
-                until,
-                event,
-                peers,
-                after=_held_over(explanation, event, followers),
-                followers=followers,
-            )
+            read = _topic_read(explanation, metric, event, added, peers, days)
         except ValueError:
             # A filtered topic whose sessions could not all be resolved.
             skipped[event["id"]] = UNAVAILABLE
@@ -1349,17 +1394,21 @@ def _project_reads(explanation, metric, module, picked, at, window, added=()):
         if peers is None:
             skipped[event["id"]] = NOT_FOUND
             continue
-        followers = _followers(explanation, event, added, peers)
+        lane = _own_lane(explanation, event, added, peers)
         if released is not None:
-            later = [name for other in followers if (name := span_release(other))]
-        else:
-            later = [str(other["ref"]) for other in followers]
+            # Traces are split by the names the spans give: a marked release
+            # that no span shows coming up is not a new one to them.
+            lane = [other for other in lane if span_release(other)]
+        followers = _first_seen(event, lane)
+        later = [span_release(other) or str(other["ref"]) for other in followers]
         if kind == "prompt":
             candidate["peers"] = [peer for peer in peers if peer not in later]
-        elif later:
+        if later:
             candidate["later"] = later
         if replaced := model_lane.replaced(event):
             candidate["replaces"] = replaced
+            if after_it := [str(other["ref"]) for other in _successors(event, lane)]:
+                candidate["successors"] = after_it
         since, until = _compare_window(event, at, start, end)
         try:
             comparisons[event["id"]] = module.compare(

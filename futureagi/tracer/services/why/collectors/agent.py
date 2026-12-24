@@ -13,7 +13,7 @@ from datetime import timedelta
 
 import structlog
 
-from tracer.models.why import RELEASE, ChangeMarker
+from tracer.models.why import KIND_NOTE, RELEASE, ROLLBACK, ChangeMarker
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_api_read_unavailable_error,
 )
@@ -48,6 +48,13 @@ def _notes(metadata) -> dict:
     if not isinstance(metadata, dict):
         return {}
     return {str(k): v for k, v in metadata.items() if isinstance(v, str)}
+
+
+def is_rollback(event: dict) -> bool:
+    """Whether a release was sent as a rollback: its name is then the release
+    gone back to, not a new one."""
+    metadata = event.get("metadata")
+    return isinstance(metadata, dict) and metadata.get(KIND_NOTE) == ROLLBACK
 
 
 def _span_releases(project, start, end, run) -> tuple[bool, list[tuple]]:

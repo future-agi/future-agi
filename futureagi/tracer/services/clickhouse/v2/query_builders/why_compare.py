@@ -294,15 +294,23 @@ def compare_query(project_id, metric, start, end, candidate, dims) -> tuple[str,
 
     ``item_hours`` holds the cell's items by UTC hour, so a caller can count
     them over any part of the window, and ``own_hours`` those of the traces
-    that ran the candidate or what it took the place of: a model's
-    ``replaces`` when the candidate names one, else anything the groups are
-    made of."""
+    that tell the candidate's own lane ran: for a model that names the one it
+    took the place of (``replaces``), a trace on either or on one that came
+    after them (``successors``), as any other model may be another agent's;
+    else one of either group or on a ``later`` one."""
     traces, member, params = _traces(project_id, metric, start, end, candidate)
     kind = candidate["kind"]
     own = "member"
     if kind == MODEL and candidate.get("replaces"):
         params["replaces"] = candidate["replaces"]
-        own = "(has(models, %(value)s) OR has(models, %(replaces)s))"
+        params["successors"] = list(candidate.get("successors", ()))
+        own = (
+            "(has(models, %(value)s) OR has(models, %(replaces)s)"
+            " OR hasAny(models, CAST(%(successors)s, 'Array(String)')))"
+        )
+    elif candidate.get("later"):
+        params["later"] = list(candidate["later"])
+        own = f"(member OR hasAny({_ARRAYS[kind]}, CAST(%(later)s, 'Array(String)')))"
     sets = [dim for dim in dims if dim != DAY]
     columns = "".join(
         f"if(member, {_SETS[dim]}, '') AS {dimension_column(dim)}, " for dim in sets
