@@ -503,33 +503,45 @@ func TestShutdownDuringStartup(t *testing.T) {
 		pki := newTestPKI(t)
 		cert, key := pki.issue(t, 1)
 		certFile, keyFile := writePair(t, t.TempDir(), cert, key)
-		cfg := config.DefaultConfig()
-		cfg.Server.Host = "127.0.0.1"
-		cfg.Server.Port = freePort(t)
-		cfg.Server.TLS = config.ServerTLSConfig{Enabled: true, Port: freePort(t), CertFile: certFile, KeyFile: keyFile, MinVersion: "1.2", ReloadInterval: time.Second}
-		registry, err := providers.NewRegistry(cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
-		errc := make(chan error, 1)
-		go func() { errc <- srv.Start() }()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		srv.Shutdown(ctx)
-		cancel()
-		select {
-		case err := <-errc:
+		var lastErr error
+		for attempt := 0; attempt < 5; attempt++ {
+			cfg := config.DefaultConfig()
+			cfg.Server.Host = "127.0.0.1"
+			cfg.Server.Port = freePort(t)
+			cfg.Server.TLS = config.ServerTLSConfig{Enabled: true, Port: freePort(t), CertFile: certFile, KeyFile: keyFile, MinVersion: "1.2", ReloadInterval: time.Second}
+			registry, err := providers.NewRegistry(cfg)
 			if err != nil {
-				t.Fatalf("Start = %v after a shutdown during startup", err)
+				t.Fatal(err)
 			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("Start still running after Shutdown")
+			srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+			errc := make(chan error, 1)
+			go func() { errc <- srv.Start() }()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			srv.Shutdown(ctx)
+			cancel()
+			select {
+			case err := <-errc:
+				if err != nil && strings.Contains(err.Error(), "address already in use") {
+					lastErr = err
+					continue
+				}
+				if err != nil {
+					t.Fatalf("Start = %v after a shutdown during startup", err)
+				}
+				lastErr = nil
+			case <-time.After(5 * time.Second):
+				t.Fatal("Start still running after Shutdown")
+			}
+			for _, addr := range []string{cfg.Addr(), cfg.TLSAddr()} {
+				if conn, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+					conn.Close()
+					t.Fatalf("%s still accepts connections after shutdown", addr)
+				}
+			}
+			break
 		}
-		for _, addr := range []string{cfg.Addr(), cfg.TLSAddr()} {
-			if conn, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
-				conn.Close()
-				t.Fatalf("%s still accepts connections after shutdown", addr)
-			}
+		if lastErr != nil {
+			t.Fatalf("Start failed with address already in use after retries: %v", lastErr)
 		}
 	}
 }
