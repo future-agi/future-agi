@@ -31,6 +31,10 @@ def many(world):
             # The same letters, stored with the accents as signs of their own.
             publisher("bakery", unicodedata.normalize("NFD", "Café Renée")),
             publisher("bosporus", "İstanbul Yazılım"),
+            publisher("lights", "Işık Teknoloji"),
+            publisher("boats", "Łódź Works"),
+            publisher("north", "Ærø & Ørsted Straße"),
+            publisher("south", "Đorđe Þór"),
         ]
     )
     return world
@@ -57,6 +61,20 @@ def test_a_publisher_is_found_by_handle_or_name(many, words):
         ("CAFE", "bakery"),
         ("istanbul", "bosporus"),
         ("İSTANBUL", "bosporus"),
+        ("YAZILIM", "bosporus"),
+        ("yazilim", "bosporus"),
+        ("yazılım", "bosporus"),
+        ("ışık", "lights"),
+        ("IŞIK", "lights"),
+        ("isik", "lights"),
+        ("lodz", "boats"),
+        ("ŁÓDŹ", "boats"),
+        ("aero orsted", "north"),
+        ("ØRSTED", "north"),
+        ("strasse", "north"),
+        ("STRAẞE", "north"),
+        ("dorde thor", "south"),
+        ("ĐORĐE", "south"),
         ("horse striped", "zebra-tools"),
         ("works @zebra", "zebra-tools"),
     ],

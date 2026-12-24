@@ -1,5 +1,12 @@
 import React from "react";
-import { configure, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  configure,
+  fireEvent,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { Link } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
 import HubPublishersReviewPage from "../HubPublishersReviewPage";
@@ -82,6 +89,72 @@ describe("the maintainers' list of publishers", () => {
     expect(
       await screen.findByText('No publisher matches "nobody"'),
     ).toBeInTheDocument();
+  });
+
+  // The search goes into the address 350 ms after a key and comes back from
+  // there a moment later: the next letter falls into that moment.
+  it.each([360, 400, 450])(
+    "keeps every letter of somebody who types one each %i ms",
+    async (pause) => {
+      await openAll();
+      for (const letter of "maker-012") {
+        fireEvent.change(field(), {
+          target: { value: field().value + letter },
+        });
+        // Not inside act(): the page draws in its own time, as in a browser.
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise((resolve) => {
+          setTimeout(resolve, pause);
+        });
+      }
+      await waitFor(() => expect(address()).toBe("/?list=all&q=maker-012"));
+      expect(field()).toHaveValue("maker-012");
+      await waitFor(() => expect(rows()).toHaveLength(1));
+    },
+    20000,
+  );
+
+  it("follows a link, also to the words of an earlier search", async () => {
+    respond([
+      ["get", "/omega-hub/v1/me", me],
+      ["get", BASE, answer],
+    ]);
+    renderAt(
+      <>
+        <HubPublishersReviewPage />
+        <Link to="/?list=all">Everything</Link>
+        <Link to="/?list=all&q=maker-04">Forty</Link>
+      </>,
+      { at: "/?list=all" },
+    );
+    await waitFor(() => expect(rows()).toHaveLength(20));
+    fireEvent.change(field(), { target: { value: "maker-04" } });
+    await waitFor(() => expect(rows()).toHaveLength(5));
+    fireEvent.click(screen.getByText("Everything"));
+    await waitFor(() => expect(field()).toHaveValue(""));
+    await waitFor(() => expect(rows()).toHaveLength(20));
+    fireEvent.click(screen.getByText("Forty"));
+    await waitFor(() => expect(field()).toHaveValue("maker-04"));
+    await waitFor(() => expect(rows()).toHaveLength(5));
+  });
+
+  it("stays on the tab somebody opens before the search has started", async () => {
+    await openAll();
+    const tab = screen.getByRole("tab", { name: "Verification requests" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fireEvent.change(field(), { target: { value: "maker-04" } });
+      act(() => {
+        // In one step: the search is due before the page has drawn the tab.
+        tab.click();
+        vi.advanceTimersByTime(1000);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() => expect(address()).toBe("/?q=maker-04"));
+    expect(tab).toHaveAttribute("aria-selected", "true");
+    expect(field()).toHaveValue("maker-04");
   });
 
   it("searches the verification requests as well", async () => {

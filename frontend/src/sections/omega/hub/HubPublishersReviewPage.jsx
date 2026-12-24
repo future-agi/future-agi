@@ -305,7 +305,14 @@ export default function HubPublishersReviewPage() {
   const [part, setPart] = useState({ list, shown: ROWS_AT_ONCE });
   const shown = part.list === list ? part.shown : ROWS_AT_ONCE;
 
+  // The words this page has put into the address and not yet read back from it.
+  const sent = useRef([]);
+  const timer = useRef(null);
   const show = (nextFilter, nextWords) => {
+    // A search that still waits would bring the tab before back.
+    clearTimeout(timer.current);
+    if (nextWords !== (sent.current.at(-1) ?? words))
+      sent.current.push(nextWords);
     const next = new URLSearchParams(search);
     if (nextFilter) next.delete("list");
     else next.set("list", "all");
@@ -315,16 +322,18 @@ export default function HubPublishersReviewPage() {
   };
   const latest = useRef(null);
   latest.current = (nextWords) => show(filter, nextWords);
-  // The field follows the address but keeps what is being typed.
-  useEffect(
-    () => setTyped((now) => (now.trim() === words ? now : words)),
-    [words],
-  );
+  // The field follows the address when a link or the browser changed it. Its
+  // own words come back a moment later, and by then somebody has typed on.
+  useEffect(() => {
+    const own = sent.current.indexOf(words);
+    sent.current = own < 0 ? [] : sent.current.slice(own + 1);
+    if (own < 0) setTyped((now) => (now.trim() === words ? now : words));
+  }, [words]);
   useEffect(() => {
     const next = typed.trim();
     if (next === words) return undefined;
-    const timer = setTimeout(() => latest.current(next), SEARCH_PAUSE_MS);
-    return () => clearTimeout(timer);
+    timer.current = setTimeout(() => latest.current(next), SEARCH_PAUSE_MS);
+    return () => clearTimeout(timer.current);
   }, [typed, words]);
 
   const publishers = useReviewPublishers(
@@ -333,8 +342,9 @@ export default function HubPublishersReviewPage() {
     Boolean(me.data?.isMaintainer),
   );
   // What the page draws is the last part that arrived. While the next part or
-  // another search loads, and when it does not arrive, those rows stay, and
-  // with them a note somebody is writing in one.
+  // another search loads, those rows stay, and with them a note somebody is
+  // writing in one. They also stay when the next part does not arrive; when
+  // another search does not, the error stands in their place.
   const arrived = Boolean(publishers.data) && !publishers.isPlaceholderData;
   const last = useRef({ list: null, rows: [], shown: ROWS_AT_ONCE });
   if (arrived) last.current = { list, rows: publishers.data, shown };

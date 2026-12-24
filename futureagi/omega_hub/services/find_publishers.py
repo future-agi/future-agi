@@ -5,13 +5,30 @@ from __future__ import annotations
 import unicodedata
 from itertools import islice
 
+# Letters that Unicode does not split into a plain letter and an accent.
+PLAIN_LETTERS = str.maketrans(
+    {
+        "ı": "i",
+        "ø": "o",
+        "ł": "l",
+        "đ": "d",
+        "ð": "d",
+        "ħ": "h",
+        "ŧ": "t",
+        "æ": "ae",
+        "œ": "oe",
+        "þ": "th",
+    }
+)
+
 
 def plain(text: str) -> str:
     """Small letters without accents: what somebody types who reads the name on a page."""
     if text.isascii():
         return text.lower()
     letters = unicodedata.normalize("NFKD", text).casefold()
-    return "".join(c for c in letters if not unicodedata.combining(c))
+    letters = "".join(c for c in letters if not unicodedata.combining(c))
+    return letters.translate(PLAIN_LETTERS)
 
 
 def find(publishers, q: str, limit: int | None = None):
