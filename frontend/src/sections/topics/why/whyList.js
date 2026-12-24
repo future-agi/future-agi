@@ -6,6 +6,7 @@ import { useWhyExplainerFlag } from "./whyExplainerFlag";
 import {
   CONFIDENCE,
   CONFIDENCE_WORD,
+  NO_LASTING_CHANGE,
   OPEN_STATUSES,
   formatWhen,
   metricLabel,
@@ -16,6 +17,13 @@ import {
   timeOf,
   verdictSentence,
 } from "./whyApi";
+import {
+  CHANGES_TITLE,
+  LAST_DAYS,
+  SAME_MOVE,
+  moveDay,
+  numberOf,
+} from "./whatChanged";
 import { rescoredResult } from "./whyRescore";
 
 // A project's saved change explanations: the list read, the start of a new
@@ -184,7 +192,8 @@ export const GROUP = Object.freeze({
 });
 
 // The changes in "No effect found" were checked against a number that
-// moved and ruled out; those in "Not explained" no explanation names yet.
+// moved and ruled out; those in "Not tied to a number" no explanation names
+// as moving one: it came after, was not checked, or nobody asked yet.
 export const GROUP_ORDER = [
   GROUP.MOVED,
   GROUP.NO_EFFECT,
@@ -197,7 +206,7 @@ export const GROUP_ORDER = [
 export const GROUP_TITLE = {
   [GROUP.MOVED]: "Moved your numbers",
   [GROUP.NO_EFFECT]: "No effect found",
-  [GROUP.UNEXPLAINED]: "Not explained",
+  [GROUP.UNEXPLAINED]: "Not tied to a number",
   [GROUP.NOISE]: "Not a real change",
   [GROUP.UNFINISHED]: "In progress or failed",
   [GROUP.HISTORY]: "Saved history",
@@ -205,20 +214,21 @@ export const GROUP_TITLE = {
 
 /** A group title's tooltip, where the design gives one. */
 export const GROUP_TIP = {
+  [GROUP.UNEXPLAINED]: "Changes no explanation names as moving a number",
   [GROUP.NOISE]: "Moves inside the normal range",
 };
 
-/** The empty list's title when the week had no change. */
-export const NO_CHANGES = "No changes found this week";
+/** The empty list's title when the days it covers had no change. */
+export const NO_CHANGES = `No changes found in the ${LAST_DAYS}`;
 
 /** Where changes come from, under "No changes found", as the design says. */
 export const CHANGES_COME_FROM =
   "Changes come from Prompts, span attributes and markers you send from CI.";
 
-/** "No changes found in Support bot this week", or without a name. */
+/** "No changes found in Support bot in the last 14 days", or without a name. */
 export function noChangesTitle(projectName) {
   const name = typeof projectName === "string" ? projectName.trim() : "";
-  return name ? `No changes found in ${name} this week` : NO_CHANGES;
+  return name ? `No changes found in ${name} in the ${LAST_DAYS}` : NO_CHANGES;
 }
 
 // The headline the server gives a noise verdict; the noise group's title
@@ -275,25 +285,24 @@ export function readMove(snapshot) {
 /**
  * The list's rows by group, each in the list's order (newest first):
  * - "Saved history": completed, with its number moving before `since` (the
- *   week's start), by the onset of its snapshot in `snapshots` (by id)
- *   when read, else the end of its window;
- * - "Not a real change": completed this week, with no real change;
+ *   start of the days the page covers), by the onset of its snapshot in
+ *   `snapshots` (by id) when read, else the end of its window;
+ * - "Not a real change": completed in those days, with no real change;
  * - "Moved your numbers": every other completed one, also one whose cause
  *   was not found (the number still moved), once its snapshot is read only
  *   when it read a number moving (readMove);
  * - "In progress or failed": still working, failed, or completed with no
  *   number read to explain ("No topic readings"), which has no number to
  *   show among the moves;
- * - "Not explained" holds the week's changes no explanation names. The
- *   list holds explanations, not changes, so nothing is put there: the
- *   page fills it from the change events.
+ * - "Not tied to a number" holds the changes no explanation names as moving
+ *   one. The list holds explanations, not changes, so nothing is put there:
+ *   the page fills it from the change events.
  * Rows without an id are left out. "Moved your numbers" holds one card a
  * move (numberKey): runs of the same measure and scope whose onsets are a
  * day apart or less, or that name the same cause, show once, the one saved
  * to the project's changes if any, else one that named a cause, else the
  * newest.
- * The line's "M moved your numbers" is the size of that group, as the
- * server's changes summary counts it for the pill.
+ * The size of that group is the server's changes summary's `moved`.
  */
 export function groupExplanations(rows, since = null, snapshots = null) {
   const from = timeOf(since);
@@ -413,25 +422,6 @@ function oneNoiseCard(rows, snapshots) {
   return rows.filter((row) => shown.has(row));
 }
 
-// A run's measure, as the same number's runs share it: its kind, id,
-// topic and lens (and a saved report's run).
-const METRIC_KEYS = ["type", "id", "topic_id", "lens", "run_id"];
-const DAY_MS = 24 * 60 * 60 * 1000;
-// Runs of one number whose onsets are this many days apart, or fewer, read
-// the same move (one found the drop at Dec 13, another at Dec 14), as the
-// server's changes summary counts them.
-const SAME_MOVE = 1;
-
-/**
- * The day, as a whole number of days since 1970, of the UTC midnight
- * nearest a move's time: a run around a release shipped at 23:59 and one
- * that found the break at the next midnight read the same day. Null with
- * no time.
- */
-function moveDay(at) {
-  return at === null ? null : Math.round(at / DAY_MS);
-}
-
 /**
  * Which number a completed run explained, so runs of the same one share a
  * card when their moves are close (groupExplanations): its measure and
@@ -442,17 +432,6 @@ export function numberKey(row, snapshot = null) {
   const at = movedAt(row, snapshot);
   if (at === null) return JSON.stringify(["run", String(row?.id ?? "")]);
   return numberOf(row, snapshot);
-}
-
-// The number itself: its measure, scope and filters.
-function numberOf(row, snapshot) {
-  const metric = snapshot?.request?.metric ?? row?.metric ?? {};
-  const request = snapshot?.request ?? {};
-  return JSON.stringify([
-    METRIC_KEYS.map((key) => metric?.[key] ?? null),
-    request.scope ?? null,
-    request.topic_filters ?? null,
-  ]);
 }
 
 /**
@@ -515,14 +494,18 @@ function firstWords(line, most) {
  * A row's answer line: the server's headline, at most ten words, e.g.
  * "Prompt v2.4 · 30 of 31 points". A noise card's "Not a real change"
  * repeats its group's title, so there its line says what the card found,
- * "Inside the normal range", as the design's grey card does. "" with none.
+ * "Inside the normal range", as the design's grey card does, or, once its
+ * snapshot is read and gives no range, "No lasting change". "" with none.
  */
-export function rowLine(row, group = null) {
-  if (!isText(row?.headline)) return group === GROUP.NOISE ? NOISE_LINE : "";
+export function rowLine(row, group = null, snapshot = null) {
+  const change = snapshot?.result?.change;
+  const ranged = !change || isFiniteNumber(change.normal_band?.lo);
+  const held = ranged ? NOISE_LINE : NO_LASTING_CHANGE;
+  if (!isText(row?.headline)) return group === GROUP.NOISE ? held : "";
   const headline = oneLine(row.headline);
   // Only a card whose number stayed inside its range says so; "Not a
   // lasting change" (its last point outside) keeps its own words.
-  if (group === GROUP.NOISE && headline === NOISE_HEADLINE) return NOISE_LINE;
+  if (group === GROUP.NOISE && headline === NOISE_HEADLINE) return held;
   return firstWords(headline, LINE_WORDS);
 }
 
@@ -574,17 +557,17 @@ export function runBadge(row) {
 // ---------------------------------------------------------------- save
 
 // The Save button's words, as it says them.
-export const SAVE_TIP = "Keep in What changed this week";
+export const SAVE_TIP = `Keep in ${CHANGES_TITLE}`;
 // Once saved, the tooltip says what a click does now.
-export const SAVED_TIP = "Saved in What changed this week. Click to remove it.";
+export const SAVED_TIP = `Saved in ${CHANGES_TITLE}. Click to remove it.`;
 export const VIEWER_CANT_SAVE = "Viewers can read this but can't save it.";
 
 /** The toast once saved: where it went, and when its numbers are from. */
 export function savedToast(explanation) {
   const asOf = formatWhen(explanation?.snapshot_at);
   return asOf
-    ? `Saved to What changed this week. Numbers as of ${asOf}.`
-    : "Saved to What changed this week.";
+    ? `Saved to ${CHANGES_TITLE}. Numbers as of ${asOf}.`
+    : `Saved to ${CHANGES_TITLE}.`;
 }
 
 // ---------------------------------------------------------------- share

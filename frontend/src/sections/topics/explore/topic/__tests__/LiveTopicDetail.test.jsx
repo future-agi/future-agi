@@ -1,6 +1,7 @@
 import React from "react";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -68,6 +69,10 @@ vi.mock("../../api/configApi", () => ({
 }));
 vi.mock("../../../why/whyList", () => ({
   useWhyInTopics: () => ({ on: h.whyOn, projectId: "p1" }),
+}));
+// The project's model switches, read for a project only with explanations on.
+vi.mock("../../../why/modelSwitches", () => ({
+  useModelSwitches: (projectId) => (projectId ? h.switches : []),
 }));
 // The page's reads are stubbed; a picked "Which groups" card reads nothing
 // here, and the error helpers stay real.
@@ -416,6 +421,7 @@ beforeEach(() => {
   h.status = "live";
   h.lenses = undefined;
   h.whyOn = true;
+  h.switches = [];
   h.canRun = true;
   h.filterMounts = 0;
   h.examples = { rows: [], total: 0 };
@@ -597,6 +603,27 @@ describe("live topic page header", () => {
     mount();
     expect(screen.getByRole("link", { name: "Why it improved" })).toBeVisible();
     expect(screen.queryByRole("link", { name: "Why it rose" })).toBeNull();
+  });
+
+  // A saved run that found nothing moving explains nothing: the way to it
+  // asks what its page asks, and the topic's own cause keeps its place.
+  it("promises no why for an explanation that found no move", () => {
+    const why = {
+      explanation_id: "e1",
+      clickable: true,
+      cause: "Normal ups and downs",
+      confidence: null,
+      direction: null,
+    };
+    const root_cause = { text: "The agent asks for the order twice." };
+    h.detail.mockReturnValue({ data: detail({ topic: { why, root_cause } }) });
+    mount();
+    const link = screen.getByRole("link", { name: "Did it change?" });
+    expect(link.getAttribute("title")).toBe("Normal ups and downs");
+    expect(screen.queryByRole("link", { name: /^Why it/ })).toBeNull();
+    const cause = screen.getByRole("region", { name: "Why it happens" });
+    expect(cause).toHaveTextContent("The agent asks for the order twice.");
+    expect(cause).not.toHaveTextContent("Normal ups and downs");
   });
 
   it("links no saved explanation while explanations are off", () => {
@@ -2088,27 +2115,52 @@ describe("live topic chart", () => {
     expect(h.chart.mock.calls.at(-1)[0].series).toHaveLength(14);
   });
 
-  // Under filters a day with a session or two reads 0% or 100%: it keeps its
-  // volume and draws no rate, so the line shows no swing that isn't there.
-  it("draws no rate for a filtered day with only a few sessions", () => {
-    const thin = series.map((day, i) =>
-      i === 3 ? { ...day, sessions: 1, measure: 0 } : day,
-    );
-    h.detail.mockReturnValue({ data: detail({ series: thin }) });
-    const store = createLiveCohorts("p1", "ws");
-    mount({ store, cohort: store.save([{ ...panelRow }]) });
-    const drawn = h.chart.mock.calls.at(-1)[0].series;
-    expect(drawn[3]).toMatchObject({ sessions: 1, resolution: null });
-    expect(drawn[4].resolution).toBe(0.92);
-  });
+  // A day with a session or two reads 0% or 100%: it keeps its volume and
+  // draws no rate, so the line shows no swing that isn't there, and the page
+  // says why a day has none. Filtered or not.
+  it.each([false, true])(
+    "draws no rate for a day with only a few sessions (filtered: %s)",
+    (filtered) => {
+      const thin = series.map((day, i) =>
+        i === 3 ? { ...day, sessions: 1, measure: 0 } : day,
+      );
+      h.detail.mockReturnValue({ data: detail({ series: thin }) });
+      const store = createLiveCohorts("p1", "ws");
+      mount(filtered ? { store, cohort: store.save([{ ...panelRow }]) } : {});
+      const drawn = h.chart.mock.calls.at(-1)[0].series;
+      expect(drawn[3]).toMatchObject({
+        sessions: 1,
+        resolution: null,
+        thin: true,
+      });
+      expect(drawn[4].resolution).toBe(0.92);
+      expect(screen.getByTestId("topic-chart-span")).toHaveTextContent(
+        "days of fewer than 5 sessions are too few for a rate",
+      );
+    },
+  );
 
-  it("draws a thin day's rate when no filter is on", () => {
-    const thin = series.map((day, i) =>
-      i === 3 ? { ...day, sessions: 1, measure: 0 } : day,
-    );
-    h.detail.mockReturnValue({ data: detail({ series: thin }) });
+  // Forty sessions a day, two of them scored by the eval the page shows: the
+  // rate of two says as little as a day of two sessions does.
+  it("draws no rate for a busy day with only a few readings", () => {
+    const sampled = series.map((day, i) => ({
+      ...day,
+      sessions: 40,
+      measure: i === 3 ? 0 : day.measure,
+      readings: i === 3 ? 2 : 40,
+    }));
+    h.detail.mockReturnValue({ data: detail({ series: sampled }) });
     mount();
-    expect(h.chart.mock.calls.at(-1)[0].series[3].resolution).toBe(0);
+    const drawn = h.chart.mock.calls.at(-1)[0].series;
+    expect(drawn[3]).toMatchObject({
+      sessions: 40,
+      resolution: null,
+      thin: true,
+    });
+    expect(drawn[4].resolution).toBe(0.92);
+    expect(screen.getByTestId("topic-chart-span")).toHaveTextContent(
+      "days of fewer than 5 sessions with a reading are too few for a rate",
+    );
   });
 
   it("draws no marker when no release is attributed", () => {
@@ -2161,6 +2213,31 @@ describe("live topic chart", () => {
     const { tip } = h.chart.mock.calls.at(-1)[0].period;
     expect(tip).not.toContain("after Tone v4");
     expect(tip).not.toContain("marked as expected");
+  });
+
+  // It reached every topic that day, recorded as a release or not.
+  it("marks the day a model took another's place, and credits it with nothing", () => {
+    h.switches = [
+      { id: "s", name: "gpt-4o → gpt-5.1", t: Date.parse("2026-11-24T01:00Z") },
+      { id: "o", name: "gpt-4 → gpt-4o", t: Date.parse("2026-01-01T01:00Z") },
+    ];
+    h.detail.mockReturnValue({ data: detail({ markers: [] }) });
+    mount();
+    const { marker, period } = h.chart.mock.calls.at(-1)[0];
+    expect(marker.cohorts.map((group) => group.label)).toEqual([
+      "Before",
+      "gpt-4o → gpt-5.1",
+    ]);
+    expect(marker.cohorts[1].date).toContain("2026-11-24");
+    expect(marker.cohorts[1].onOpen).toBeUndefined();
+    expect(period.tip).not.toContain("gpt-5.1");
+    cleanup();
+    // On a release's own day the line names both.
+    h.detail.mockReturnValue({ data: detail() });
+    mount();
+    expect(h.chart.mock.calls.at(-1)[0].marker.cohorts[1].label).toBe(
+      "Prompt v2.4 + gpt-4o → gpt-5.1",
+    );
   });
 
   it("credits the release, under its own name, past a change marked as expected", () => {

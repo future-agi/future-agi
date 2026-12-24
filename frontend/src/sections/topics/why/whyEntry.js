@@ -5,8 +5,9 @@ import { apiPath } from "src/api/contracts/api-surface";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import { liveTopicHref } from "../explore/live/liveModel";
-import { CHANGE_COUNT_STALE_MS } from "./useChangeCount";
 import {
+  CHANGES_TITLE,
+  CHANGE_COUNT_STALE_MS,
   allChangesWindow,
   laneWords,
   partialParts,
@@ -32,6 +33,15 @@ const NOT_SURE = "Not sure yet";
  */
 export function refOpens(ref) {
   return isText(ref?.explanation_id) || ref?.clickable === true;
+}
+
+/**
+ * Whether the saved explanation a ref opens found no move: its page asks "Did
+ * it change?" and answers "Normal ups and downs" or "Too few to tell", so
+ * nothing that leads to it may promise a why.
+ */
+export function foundNoMove(ref) {
+  return isText(ref?.explanation_id) && ref.direction === null;
 }
 
 // Which changes a count by timing leaves out: the parts of a lane left
@@ -77,10 +87,12 @@ export function refLine(ref) {
 
 /**
  * A change chip's tooltip once it opens the explainer: "See why this
- * changed: Prompt v2.4 · Likely".
+ * changed: Prompt v2.4 · Likely", or for a run that found no move "Did this
+ * change? Normal ups and downs".
  */
 export function seeWhyTip(ref) {
   const line = refLine(ref);
+  if (line && foundNoMove(ref)) return `Did this change? ${line}`;
   return line ? `See why this changed: ${line}` : "See why this changed";
 }
 
@@ -362,7 +374,7 @@ export const changesSummaryKeys = {
   ],
 };
 
-// When this browser last opened a project's What changed this week, kept
+// When this browser last opened a project's What changed, kept
 // per project, so the Reports tab's badge counts the changes new since
 // then ("3 new"), as the design words it. A browser that never opened it,
 // or keeps nothing, counts every change as new.
@@ -410,8 +422,9 @@ export function useChangesSeen(projectId) {
 
 /**
  * The two weeks' changes as the server counts them: `{ changes, moved,
- * text, tooltip }` (GET /tracer/why/changes-summary/), the same fourteen
- * days What changed this week lists. The path is resolved inside the read,
+ * text, tooltip, events }` (GET /tracer/why/changes-summary/), the same
+ * fourteen days What changed lists. `changes` are the ones that moved a
+ * number, `events` every one detected. The path is resolved inside the read,
  * so a path missing from the generated contract fails the read instead of
  * the render.
  */
@@ -430,6 +443,8 @@ export async function fetchChangesSummary(
   });
   return response?.data?.result ?? null;
 }
+
+const NO_EVENTS = Object.freeze([]);
 
 /**
  * `{ summary }`: the project's changes summary, or null while it is not to
@@ -457,8 +472,8 @@ export function useChangesSummary(projectId) {
   const changes = Number(data?.changes);
   if (!data || !Number.isFinite(changes)) return { summary: null };
   const moved = Number(data.moved);
-  // New since this browser last opened the changes; every change when it
-  // never did, or the server did not say.
+  // New since this browser last opened the changes; every one counted when
+  // it never did, or the server did not say.
   const fresh = Number(data.new_since_last_visit);
   const summary = {
     changes,
@@ -466,11 +481,17 @@ export function useChangesSummary(projectId) {
     fresh: Number.isFinite(fresh) ? Math.min(fresh, changes) : changes,
     seen,
     tooltip: isText(data.tooltip) ? data.tooltip.trim() : "",
+    // Every change detected, counted or not, for the charts that mark one
+    // (modelSwitches).
+    events: Array.isArray(data.events) ? data.events : NO_EVENTS,
   };
   return { summary };
 }
 
-/** The pill's words: "4 changes", or "" with none. */
+/**
+ * The badge's and the pill's words: "2 changes", or "" when none moved a
+ * number.
+ */
 export function pillText(summary) {
   const n = summary?.changes;
   if (!Number.isFinite(n) || n <= 0) return "";
@@ -478,15 +499,12 @@ export function pillText(summary) {
 }
 
 /**
- * The pill's tooltip: "4 changes detected · 1 moved your numbers. Opens
- * What changed this week." The server's words when it gives them.
+ * The pill's tooltip: "2 changes moved a number · 7 detected. Opens What
+ * changed." The server's words when it gives them.
  */
 export function pillTip(summary) {
   const text = pillText(summary);
   if (!text) return "";
-  const moved = Number.isFinite(summary.moved)
-    ? ` · ${summary.moved} moved your numbers`
-    : "";
-  const head = summary.tooltip || `${text} detected${moved}`;
-  return `${head}. Opens What changed this week.`;
+  const head = summary.tooltip || `${text} moved a number`;
+  return `${head}. Opens ${CHANGES_TITLE}.`;
 }

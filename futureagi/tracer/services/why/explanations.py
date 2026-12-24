@@ -118,8 +118,8 @@ NO_LEAD = "no_lead"
 # question asked inside scope filters leaves them out rather than set
 # whole-project numbers beside the scoped series.
 SCOPE_NOT_SUPPORTED = "scope_not_supported"
-# The truth check reads at most this long before now, and the metric has
-# recovered once this many closed buckets in a row are back past halfway.
+# The truth check reads at most this long before now, and a metric whose level
+# is back past halfway has recovered once it was so for this many buckets.
 TRUTH_WINDOW = timedelta(days=14)
 RECOVERED_RUN = 3
 # A saved explanation whose change is on record is rechecked once its truth is
@@ -433,12 +433,16 @@ def metric_label(metric: dict, name: str = "") -> str:
     return name or "the eval"
 
 
-def metric_phrase(metric: dict, label: str) -> str:
+def metric_phrase(metric: dict, label: str, bucket: str) -> str:
     """How the number reads inside the verdict's sentence. A topic's measure
     is one noun phrase, "the Refund status resolution rate" (an eval, "the
     Tone pass rate in Refund status"), never the page's "Refund status ·
-    Resolution rate" label with its dot; any other number reads as its
-    label, "the number" when it has none."""
+    Resolution rate" label with its dot; a total of each bucket says so
+    ("cost per hour"); any other number reads as its label, "the number" when
+    it has none."""
+    if metric.get("type") == series.SYSTEM_METRIC:
+        if metric.get("id") in series.ZERO_WHEN_EMPTY and label:
+            return f"{label} per {bucket}"
     if metric.get("type") != topic_series.TYPE:
         return label or "the number"
     name = str(metric.get("name") or "").strip()
@@ -599,7 +603,10 @@ def _across_release(
         key=lambda point: point["t"],
     )
     same_weekday = compare.get("baseline") == SAME_WEEKDAY
-    change = change_points.split_at(closed, at, same_weekday=same_weekday)
+    change = change_points.split_at(
+        closed, at, same_weekday=same_weekday, fewest=_fewest(unit)
+    )
+    change = _with_range(change, unit)
     change["sides"] = {
         name: {
             "start": lo,
@@ -699,8 +706,31 @@ def _topic_change(explanation, metric, sides, closed) -> dict:
     )
     moved, p = topic_series.moved(topic, before, after)
     timed = [{**point, "t": lanes.utc(point["t"])} for point in closed]
-    found: dict = change_points.level_split(timed, before, after, moved=moved, p=p)
+    found: dict = change_points.level_split(
+        timed,
+        before,
+        after,
+        moved=moved,
+        p=p,
+        fewest=_fewest(topic_series.unit_of(topic)),
+    )
     return found
+
+
+def _fewest(unit: str) -> int:
+    """The rows a point holds at least to count as one, for the normal range
+    and for whether the number moved or came back: a rate of a few rows reads
+    0% or 100%."""
+    return change_points.FEW_ROWS if unit == "%" else 0
+
+
+def _with_range(change: dict, unit: str) -> dict:
+    """``change`` without a normal range that says nothing
+    (``explain.says_nothing``), and ``wide`` when it had one, so the answer
+    says why it shows none."""
+    if not explain.says_nothing(change.get("normal_band"), unit):
+        return change
+    return {**change, "normal_band": change_points.NO_BAND, "wide": True}
 
 
 def read_series(explanation_id: str, now: datetime | None = None) -> None:
@@ -737,6 +767,7 @@ def read_series(explanation_id: str, now: datetime | None = None) -> None:
     )
     compare = explanation.request.get("compare") or {}
     same_weekday = compare.get("baseline", SAME_WEEKDAY) == SAME_WEEKDAY
+    fewest = _fewest(found["unit"])
     split_at = explanation.request.get("split_at")
     sides = _compared_sides(explanation)
     if split_at and metric["type"] == series.ASK_ANSWER:
@@ -753,10 +784,14 @@ def read_series(explanation_id: str, now: datetime | None = None) -> None:
         # Across the time asked for (Compare's "Previous 7 days"): the days
         # after it against the days before it, with no break searched for.
         timed = [{**point, "t": lanes.utc(point["t"])} for point in closed]
-        change = change_points.split_at(timed, _at(split_at), same_weekday=same_weekday)
+        change = change_points.split_at(
+            timed, _at(split_at), same_weekday=same_weekday, fewest=fewest
+        )
     else:
         # What moved the number most, not the first small move of the window.
-        change = change_points.detect(closed, same_weekday=same_weekday, largest=True)
+        change = change_points.detect(
+            closed, same_weekday=same_weekday, largest=True, fewest=fewest
+        )
         onset = change.get("onset")
         if (
             onset
@@ -776,7 +811,7 @@ def read_series(explanation_id: str, now: datetime | None = None) -> None:
     kept = {**found, "points": closed, "as_of": _bucket_start(now, bucket)}
     if pending:
         kept["pending_n"] = pending
-    _keep(explanation, SERIES, series=kept, change=change)
+    _keep(explanation, SERIES, series=kept, change=_with_range(change, found["unit"]))
 
 
 def _chart_breaks(project, config_id, points, since, until, found, settings_since):
@@ -851,12 +886,17 @@ def _changes(project, since, until) -> dict:
 
 
 def collect_events(explanation_id: str) -> None:
-    """The changes from the fit window before the onset (or before the last
-    point when nothing moved) to the window's end, and every lane's state."""
+    """The changes from the fit window before the onset to the window's end,
+    or of the whole window when nothing moved, and every lane's state."""
     explanation = _begin(explanation_id, EVENTS)
     start, end, _ = _window(explanation)
-    anchor = _anchor(_change_back(explanation.result.get("change") or {})) or end
-    since = max(start, anchor - explain.FIT_BEFORE)
+    change = _change_back(explanation.result.get("change") or {})
+    since = max(start, (_anchor(change) or end) - explain.FIT_BEFORE)
+    if _onset(change) is None:
+        # Nothing moved, so there is no day to look just before: a change
+        # anywhere in the days read is named, never "No change", as far back
+        # as one read covers.
+        since = max(start, end - EVENTS_SPAN)
     until = min(end, since + EVENTS_SPAN)
     if _compared_stretch(explanation) is not None:
         # Every day compared, however many: read in parts of EVENTS_SPAN.
@@ -1498,20 +1538,25 @@ def _explained(explanation: WhyExplanation, result: dict) -> dict:
     stretch = _compared_stretch(explanation)
     if not all("n" in segment for segment in change["segments"]):
         stretch = None
+    unit = str(kept.get("unit") or "")
+    # The last point set against the normal range is one the range could be
+    # read from: a rate's last day of two sessions is no reading of it.
+    last = (change_points.settled(points, _fewest(unit)) or points or [None])[-1]
     found: dict = explain.explain(
         change,
         result.get("lanes") or [],
         _read_events(explanation, result.get("events") or []),
         result.get("comparisons") or {},
         bucket=bucket,
-        metric=metric_phrase(metric, explanation.request.get("label") or ""),
-        latest=points[-1]["value"] if points else None,
+        metric=metric_phrase(metric, explanation.request.get("label") or "", bucket),
+        latest=last["value"] if last else None,
+        latest_at=_at(last["t"]) if last else None,
         eval_config_id=eval_config_id,
         # Any other scoped question reads no same-days comparison.
         compared=not scoped or topic_compared,
         # The groups' levels read in the series' unit ("56%"), as the page
         # writes them.
-        unit=str(kept.get("unit") or ""),
+        unit=unit,
         mix=mix,
         stretch=stretch,
         units=str(metric.get("unit") or "sessions"),
@@ -1523,6 +1568,7 @@ def _group_verdict(explanation: WhyExplanation, result: dict) -> dict:
     """``groups.decide`` over what ``result`` kept: the gap, its split by
     what the groups ran, and the lanes with their changes."""
     metric = explanation.request.get("metric") or {}
+    _, _, bucket = _window(explanation)
     kept = result.get("series") or {}
     topic = metric.get("type") == topic_series.TYPE
     found: dict = groups.decide(
@@ -1530,7 +1576,7 @@ def _group_verdict(explanation: WhyExplanation, result: dict) -> dict:
         result.get("decompose"),
         result.get("lanes") or [],
         _read_events(explanation, result.get("events") or []),
-        metric=metric_phrase(metric, explanation.request.get("label") or ""),
+        metric=metric_phrase(metric, explanation.request.get("label") or "", bucket),
         unit=str(kept.get("unit") or ""),
         units="sessions" if topic else "spans",
     )
@@ -1963,7 +2009,12 @@ def save(explanation_id: str, now: datetime | None = None) -> None:
     points = [{**point, "t": _at(point["t"])} for point in kept]
     if not groups.is_groups(explanation.request):
         truth, recovered_at = judge(
-            explanation.result, bucket, points, now, min_rows=_back_rows(explanation)
+            explanation.result,
+            bucket,
+            points,
+            now,
+            min_rows=_back_rows(explanation),
+            fewest=_back_fewest(explanation),
         )
         journey = change_journey.build(explanation, points, recovered_at)
     else:
@@ -2012,11 +2063,69 @@ def _back_rows(explanation: WhyExplanation) -> int:
     """The answered rows the run of back buckets must hold together for an
     Ask answer to have recovered: an hour of one or two rows reads 0% or
     100%, so quiet hours alone are no evidence the share came back. Other
-    metrics need none."""
+    metrics need none: a rate's buckets of a few rows count by
+    ``_back_fewest``."""
     metric = explanation.request.get("metric") or {}
     if metric.get("type") == series.ASK_ANSWER:
         return change_points.SHARE_MIN_SIDE
     return 0
+
+
+def _back_fewest(explanation: WhyExplanation) -> int:
+    """The rows a bucket holds at least to say by itself that a rate is back
+    (``_fewest``). An Ask answer goes by all of its rows (``_back_rows``)."""
+    metric = explanation.request.get("metric") or {}
+    if metric.get("type") == series.ASK_ANSWER:
+        return 0
+    kept = (explanation.result or {}).get("series") or {}
+    return _fewest(str(kept.get("unit") or ""))
+
+
+def _back_since(closed: list[dict], halfway: float, delta: float) -> int | None:
+    """Where the metric came back: the index of the first reading back at the
+    level it now holds, or None while that level is not back.
+
+    The level is the mean since the series last shifted (``levels``), and the
+    ones before it for as long as they are back too. A quiet hour of a noisy
+    stretch is then no recovery, and a busy one does not undo it. With too few
+    readings to find a shift in, it is back once the last RECOVERED_RUN are."""
+
+    def is_back(value: float) -> bool:
+        return (value - halfway) * delta < 0
+
+    back = [is_back(float(point["value"])) for point in closed]
+    first = len(back)
+    if len(closed) < 2 * change_points.MIN_SEGMENT:
+        while first > 0 and back[first - 1]:
+            first -= 1
+    else:
+        for start, level in reversed(change_points.levels(closed)):
+            if not is_back(level):
+                break
+            first = start
+        while first < len(back) and not back[first]:
+            first += 1
+    return first if len(back) - first >= RECOVERED_RUN else None
+
+
+def _back_by_rows(closed: list[dict], halfway: float, delta: float) -> int | None:
+    """``_back_since`` over every reading, the ones of a few rows too, when
+    those since then hold SHARE_MIN_SIDE rows together and their level over
+    all of those rows is back: three days of one session each are three
+    sessions, whatever they read. None otherwise."""
+    first = _back_since(closed, halfway, delta)
+    if first is None:
+        return None
+    since = closed[first:]
+    rows = _rows_of(since)
+    if rows < change_points.SHARE_MIN_SIDE:
+        return None
+    held = sum(float(point["value"]) * int(point["n"]) for point in since) / rows
+    return first if (held - halfway) * delta < 0 else None
+
+
+def _rows_of(points: list[dict]) -> int:
+    return sum(int(point.get("n") or 0) for point in points)
 
 
 def judge(
@@ -2027,16 +2136,19 @@ def judge(
     known: datetime | None = None,
     cut: bool = False,
     min_rows: int = 0,
+    fewest: int = 0,
 ) -> tuple[str, datetime | None]:
     """``(truth status, recovered at)`` from points of the metric.
 
     With no change in the snapshot there is nothing to recover from
     (``unknown``). Only points from the onset on count, and the bucket still
-    open at ``now`` is left out. A point is back when it sits on the before
+    open at ``now`` is left out. A value is back when it sits on the before
     side of halfway between the levels before and after the onset; the
-    metric has recovered once the last RECOVERED_RUN closed buckets are
-    back, and the run of back buckets holds at least ``min_rows`` rows
-    (each point's ``n``) together, from the first bucket of that run.
+    metric has recovered once the level it now holds is back
+    (``_back_since``), and the buckets since hold at least ``min_rows`` rows
+    (each point's ``n``) together, from the first bucket back. For a rate,
+    only buckets of ``fewest`` rows or more say so by themselves; the others
+    do by the rows they hold together (``_back_by_rows``).
     ``known`` is a recovery already on record: when every point read is
     back, the run may have begun before them, so the earlier time stands.
     ``cut`` says the points start after the onset: when every one is back
@@ -2049,14 +2161,14 @@ def judge(
         return UNKNOWN, None
     delta = float(onset["delta"])
     halfway = float(change["segments"][0]["mean"]) + delta / 2
-    closed = _readings(_closed(points, onset["t"], now, bucket))
-    back = [(float(point["value"]) - halfway) * delta < 0 for point in closed]
-    if len(back) < RECOVERED_RUN or not all(back[-RECOVERED_RUN:]):
+    every = _readings(_closed(points, onset["t"], now, bucket))
+    closed = change_points.settled(every, fewest)
+    first = _back_since(closed, halfway, delta)
+    if first is None and len(closed) < len(every):
+        closed, first = every, _back_by_rows(every, halfway, delta)
+    if first is None:
         return STILL_TRUE, None
-    first = len(back)
-    while first > 0 and back[first - 1]:
-        first -= 1
-    if sum(int(point.get("n") or 0) for point in closed[first:]) < min_rows:
+    if _rows_of(closed[first:]) < min_rows:
         return STILL_TRUE, None
     if first == 0 and known is not None:
         return RECOVERED, min(lanes.utc(known), lanes.utc(closed[0]["t"]))
@@ -2074,7 +2186,8 @@ def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
     buckets before the read were never seen.
 
     A read with fewer than RECOVERED_RUN closed points (a quiet project or
-    eval has no point for an empty bucket) is no evidence either way, and
+    eval has no point for an empty bucket) is no evidence either way, nor is
+    a rate's with so few of enough rows and too few rows in all, and
     an eval that is no longer the project's own is not read: in both cases
     the truth, its check time and any recovery on record stay as they were,
     and the status on record is returned. Raises ``events.NotConnected``
@@ -2103,7 +2216,12 @@ def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
             metric = explanation.request["metric"]
             read = _series(explanation, metric, since, now, bucket, now)
             points = read["points"]
-        if len(_readings(_closed(points, onset_at, now, bucket))) < RECOVERED_RUN:
+        readings = _readings(_closed(points, onset_at, now, bucket))
+        if len(readings) < RECOVERED_RUN:
+            return str(explanation.truth_status)
+        enough = change_points.settled(readings, _back_fewest(explanation))
+        few = _rows_of(readings) < change_points.SHARE_MIN_SIDE
+        if len(enough) < min(RECOVERED_RUN, len(readings)) and few:
             return str(explanation.truth_status)
     known = explanation.recovered_at if explanation.truth_status == RECOVERED else None
     status, recovered_at = judge(
@@ -2114,6 +2232,7 @@ def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
         known,
         cut=cut,
         min_rows=_back_rows(explanation),
+        fewest=_back_fewest(explanation),
     )
     evidence = None
     if status == RECOVERED and recovered_at and onset is not None:

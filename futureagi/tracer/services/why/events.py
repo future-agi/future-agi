@@ -166,13 +166,22 @@ def _words(text) -> str:
     return " ".join(str(text or "").split()).casefold()
 
 
+def _own_name(change: dict) -> str:
+    """The name a release gives a change: its label, or for a model that took
+    another's place, which is labelled with both, the new one."""
+    diff = change.get("diff")
+    if isinstance(diff, dict) and diff.get("replaces"):
+        return _words(diff.get("model"))
+    return _words(change.get("label"))
+
+
 def names(release: dict, change: dict, meta: dict | None = None) -> bool:
-    """Whether a release names ``change``: the same label, or metadata whose
-    ``component`` is the change's lane and whose ``current`` is its label,
+    """Whether a release names ``change``: the same name, or metadata whose
+    ``component`` is the change's lane and whose ``current`` is its name,
     ends with its version ("Prompt v2.4" names "support prompt v2.4") or is
     its model without the provider ("gpt-5.1-mini" names
     "openai/gpt-5.1-mini")."""
-    label = _words(change.get("label"))
+    label = _own_name(change)
     if not label:
         return False
     if _words(release.get("label")) == label:
@@ -244,7 +253,7 @@ def fold_releases(
         if gaps:
             into[min(gaps)[1]] = release
     gone = {release["id"] for release in into.values()}
-    taken = {_words(event["label"]) for event in found if event["kind"] != "agent"}
+    taken = {_own_name(event) for event in found if event["kind"] != "agent"}
     kept = []
     for event in found:
         if event["id"] in gone:

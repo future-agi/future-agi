@@ -23,6 +23,13 @@ vi.mock("src/sections/topics/why/releaseMarkers", async (importOriginal) => ({
   },
 }));
 
+// The project's model switches: none unless a test sets them.
+const switched = vi.hoisted(() => ({ list: [] }));
+vi.mock("src/sections/topics/why/modelSwitches", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useModelSwitches: () => switched.list,
+}));
+
 import LiveTimeGrid from "../LiveTimeGrid";
 import { shortDay } from "../../exploreModel";
 
@@ -74,6 +81,23 @@ const renderGrid = (topics) =>
 beforeEach(() => {
   marks.list = [];
   marks.asked = [];
+  switched.list = [];
+});
+
+describe("Over time's model switch", () => {
+  it("marks its day on every card and names it once above them", () => {
+    switched.list = [
+      { id: "s", name: "gpt-4o → gpt-5.1", t: Date.parse("2026-12-16T01:00Z") },
+    ];
+    renderGrid([
+      refund(null),
+      { ...refund(PROMPT), id: "other", name: "Other" },
+    ]);
+    expect(screen.getAllByTestId("time-card-switch-line")).toHaveLength(2);
+    expect(screen.getByTestId("time-grid-switch")).toHaveTextContent(
+      "gpt-4o → gpt-5.1 · Dec 16",
+    );
+  });
 });
 
 describe("Over time's release lines", () => {
@@ -255,6 +279,41 @@ describe("Over time's day readout", () => {
     expect(screen.getByTestId("time-card-readout")).not.toHaveTextContent(
       "vs the day before",
     );
+  });
+
+  it("draws no rate for a day of a few sessions, and says so on hover", async () => {
+    const quiet = {
+      ...refund(null),
+      trend: DAYS.map((date, i) => ({ date, value: i === 13 ? 1 : 1700 })),
+      measure_daily: DAYS.map((date, i) => ({ date, value: i === 13 ? 0 : 1 })),
+    };
+    renderGrid([quiet]);
+    // Thirteen points: the day whose one session failed is not a fall to 0%.
+    const path = screen.getByTestId("time-card-line").getAttribute("d");
+    expect(path.match(/[ML]/g)).toHaveLength(13);
+    hoverDay(screen.getByTestId("time-card-chart"), 13);
+    const readout = await screen.findByTestId("time-card-readout");
+    expect(readout).toHaveTextContent("Resolution rate: too few for a rate");
+    expect(readout).toHaveTextContent("1 sessions");
+  });
+
+  it("draws no rate for a busy day an eval scored only a few sessions of", async () => {
+    const sampled = {
+      ...refund(null),
+      trend: DAYS.map((date) => ({ date, value: 40 })),
+      measure_daily: DAYS.map((date, i) => ({
+        date,
+        value: i % 2,
+        readings: i < 3 ? 12 : 2,
+      })),
+    };
+    renderGrid([sampled]);
+    const path = screen.getByTestId("time-card-line").getAttribute("d");
+    expect(path.match(/[ML]/g)).toHaveLength(3);
+    hoverDay(screen.getByTestId("time-card-chart"), 13);
+    const readout = await screen.findByTestId("time-card-readout");
+    expect(readout).toHaveTextContent("too few readings for a rate");
+    expect(readout).toHaveTextContent("40 sessions");
   });
 
   // QA: the cards ended on today's empty day ("Dec 20 · no reading").

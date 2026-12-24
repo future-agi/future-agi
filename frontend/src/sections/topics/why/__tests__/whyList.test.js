@@ -364,6 +364,14 @@ describe("rowLine", () => {
     // The group says "Not a real change"; the grey card's line says why, as
     // the design's feed card does.
     expect(rowLine(noise, GROUP.NOISE)).toBe("Inside the normal range");
+    // Its snapshot, once read, says whether there was a range to be inside.
+    const read = (normal_band) => ({ result: { change: { normal_band } } });
+    expect(rowLine(noise, GROUP.NOISE, read({ lo: 80, hi: 95 }))).toBe(
+      "Inside the normal range",
+    );
+    expect(rowLine(noise, GROUP.NOISE, read({ lo: null, hi: null }))).toBe(
+      "No lasting change",
+    );
     // In saved history no title says it: the card does.
     expect(rowLine(noise, GROUP.HISTORY)).toBe("Not a real change");
     expect(rowLine(noise)).toBe("Not a real change");

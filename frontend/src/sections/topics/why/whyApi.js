@@ -111,7 +111,7 @@ export async function fetchExplanation(explanationId, signal, config = {}) {
     }),
     { ...config, signal },
   );
-  return response?.data?.result ?? null;
+  return withRangeThatSays(response?.data?.result ?? null);
 }
 
 export function useWhyExplanation(explanationId, { enabled = true } = {}) {
@@ -579,6 +579,17 @@ export function eventById(result, eventId) {
 }
 
 /**
+ * What the sessions that had a change are called: its label, or for a model
+ * that took another's place, which is named by both ("gpt-4o → gpt-5.1"),
+ * the new model alone ("openai/gpt-5.1"). "" with no name.
+ */
+export function groupNameOf(event) {
+  const replaced = isText(event?.diff?.replaces) && isText(event?.ref);
+  const name = replaced ? event.ref : event?.label;
+  return isText(name) ? name.trim() : "";
+}
+
+/**
  * The same-days comparison for a change, when both sides carry a value:
  * `{ withValue, withoutValue, withCi, withoutCi, withN, withoutN, effect,
  * reweighted, balanced }`. `effect` is the gap inside each day and
@@ -709,6 +720,50 @@ export function heldRange(lo, hi, unit) {
   };
 }
 
+// A rate's normal range this wide, in points of 100, holds nearly any value
+// (the server's WIDE_RANGE).
+const WIDE_RANGE = 75;
+const NO_RANGE = { lo: null, hi: null, method: "none" };
+
+/**
+ * An explanation as the pages read it: one saved with a rate's normal range
+ * that says nothing ("3.6% to 100%") reads as the server saves such a run
+ * now, with no range, no chance of noise worked out from it, and `wide` for
+ * why there is none. Any other is returned as it is.
+ */
+export function withRangeThatSays(explanation) {
+  const result = explanation?.result;
+  const band = result?.change?.normal_band;
+  if (unitOf(result) !== "%" || !isNumber(band?.lo) || !isNumber(band?.hi)) {
+    return explanation;
+  }
+  const { lo, hi } = heldRange(band.lo, band.hi, "%");
+  if (hi - lo < WIDE_RANGE) return explanation;
+  const change = { ...result.change, normal_band: NO_RANGE, wide: true };
+  const read = { ...result, change };
+  if (result.verdict?.kind === "noise") {
+    read.odds = null;
+    read.verdict = {
+      ...result.verdict,
+      headline: NOISE_HEADLINE,
+      sentence:
+        "It swings too widely to have a normal range, and no lasting change stands out.",
+    };
+  }
+  return { ...explanation, result: read };
+}
+
+// A rate read from fewer rows than this says little: one session is 0% or
+// 100% (the server's FEW_ROWS).
+export const FEW_ROWS = 5;
+
+/**
+ * Whether a point of a daily rate was read from too few rows to be drawn as
+ * that day's level. Any other unit's day is what it is, however few.
+ */
+export const isThinDay = (point, unit) =>
+  unit === "%" && isNumber(point?.n) && point.n < FEW_ROWS;
+
 /**
  * A range in the unit: "85%–87%", or "−4 to 5" when it starts below zero,
  * so a minus sign beside a dash never reads as one range.
@@ -832,6 +887,15 @@ export function changeOf(result) {
     return null;
   }
   return { before, after: before + onset.delta, delta: onset.delta };
+}
+
+/**
+ * Whether the run holds two stretches of a topic's days against each other,
+ * as its page does ("vs the previous 7 days"): each level then counts its
+ * sessions (`n`), and the change's time is only where the later one starts.
+ */
+export function comparesStretches(result) {
+  return isNumber(result?.change?.segments?.[0]?.n);
 }
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -1184,9 +1248,7 @@ export function doseModel(
     title = follows ? "Rise follows rollout" : `${line} rises`;
   }
   // The change by its short name, as the design writes it: "v2.4".
-  const name = isText(event?.label)
-    ? event.label.trim().replace(/^Prompt\s+/i, "")
-    : "";
+  const name = groupNameOf(event).replace(/^Prompt\s+/i, "");
   const before = model?.columns?.find((column) => column.key === "before");
   const rest = model?.columns?.find((column) => column.kind === "rest");
   const own = model?.columns?.find(
@@ -1338,19 +1400,29 @@ export function topicMeasureName(request) {
   return metric.id === TOPIC_OWN_MEASURE ? TOPIC_OWN_WORD : "";
 }
 
+// A system metric that is a total for each bucket of its series is named
+// with what each total is for, or its amounts are of nobody knows what.
+const TOTAL_LABEL = { cost: "cost", span_count: "span count" };
+
 /**
  * The measure in the page's words: the request's label, or the
  * explanation's, with the system metrics the page names itself mapped to
- * that name. A topic's own measure is named by its topic, as Topics names
- * it ("Why did Refund status drop?"): the page, its card and what Share
- * copies ask the same question. Another measure of a topic keeps its saved
- * label, the topic and the measure ("Refund status · Escalation rate"), so
- * two measures of one topic read apart. "" with none of these.
+ * that name ("cost per hour" on an hourly series). A topic's own measure is
+ * named by its topic, as Topics names it ("Why did Refund status drop?"):
+ * the page, its card and what Share copies ask the same question. Another
+ * measure of a topic keeps its saved label, the topic and the measure
+ * ("Refund status · Escalation rate"), so two measures of one topic read
+ * apart. "" with none of these.
  */
 export function metricLabel(explanation) {
   const metric = explanation?.request?.metric ?? explanation?.metric;
   if (metric?.type === "system_metric" && METRIC_LABEL[metric.id]) {
     return METRIC_LABEL[metric.id];
+  }
+  const { bucket } = explanation?.request?.window ?? explanation?.window ?? {};
+  if (metric?.type === "system_metric" && TOTAL_LABEL[metric.id]) {
+    const total = TOTAL_LABEL[metric.id];
+    return ["hour", "day"].includes(bucket) ? `${total} per ${bucket}` : total;
   }
   // A measure over every topic is named by the measure alone, as the
   // design asks it ("Why did Resolution rate drop?").
@@ -1680,6 +1752,8 @@ const toNumber = (text) => Number(String(text).replace(/,/g, ""));
 // the design does.
 const NOISE_HEADLINE = "Not a real change";
 const INSIDE_RANGE = "Inside the normal range";
+/** Normal ups and downs of a rate too wide-ranging to have a range. */
+export const NO_LASTING_CHANGE = "No lasting change";
 const NOT_SURE = "Not sure yet";
 // A change new kinds of requests caused, as the headline names it.
 const NEW_REQUEST = "New request: ";
@@ -1733,6 +1807,9 @@ function designHeadline(result, text, bucket) {
   ) {
     return INSIDE_RANGE;
   }
+  if (kind === "noise" && text === NOISE_HEADLINE && result?.change?.wide) {
+    return NO_LASTING_CHANGE;
+  }
   if ((kind === "unknown" || kind === "timing") && text === NOT_SURE) {
     // Changes that fit by timing only: no same-days comparison read them.
     const unread = (event) => !comparisonFor(result, event?.id);
@@ -1755,7 +1832,8 @@ function designHeadline(result, text, bucket) {
  * causes read as their share of the change, "Prompt v2.4 · explains 97%",
  * and their points ("30 of 31 points") move to the ⓘ; one new kinds of
  * requests caused starts "New request: ". Normal ups and downs read
- * "Inside the normal range"; "Not sure yet" counts the changes that fit by
+ * "Inside the normal range", or "No lasting change" with no range that says
+ * anything; "Not sure yet" counts the changes that fit by
  * timing ("Not sure yet · 2 changes fit by timing"); changes that landed
  * together are named with the change they made together ("Prompt v5.1 +
  * Long-run routing · +22% together"). Any other headline shows as the
@@ -2698,7 +2776,7 @@ export function interactionGridOf(result, eventId) {
   const event = eventById(result, eventId);
   return {
     by: grid.by,
-    withName: isText(event?.label) ? event.label.trim() : LANE_WORD[lane],
+    withName: groupNameOf(event) || LANE_WORD[lane],
     withoutName: OTHER_GROUP[lane],
     rows,
   };
@@ -2957,7 +3035,7 @@ export function modelTableOf(result, eventId, label = "") {
           },
         ]
       : [];
-  const name = isText(event.label) ? event.label.trim() : LANE_WORD.model;
+  const name = groupNameOf(event) || LANE_WORD.model;
   return {
     ...cohortNames(cmp?.sides, name),
     rows: [...head, ...measures],
@@ -4060,7 +4138,7 @@ export function versionSplit(result) {
   return {
     lane: event.kind,
     value: String(ref),
-    label: isText(event.label) ? event.label : String(ref),
+    label: groupNameOf(event) || String(ref),
   };
 }
 

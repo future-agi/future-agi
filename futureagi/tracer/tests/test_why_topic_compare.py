@@ -511,17 +511,23 @@ def test_the_metric_phrase_reads_as_one_noun_phrase():
         "name": "Refund status",
         "measure_label": "Resolution rate",
     }
+    phrase = explanations.metric_phrase
     assert (
-        explanations.metric_phrase(topic, "Refund status · Resolution rate")
+        phrase(topic, "Refund status · Resolution rate", "day")
         == "the Refund status resolution rate"
     )
     assert (
-        explanations.metric_phrase({**topic, "measure_label": "Eval · Tone"}, "x")
+        phrase({**topic, "measure_label": "Eval · Tone"}, "x", "day")
         == "the Tone pass rate in Refund status"
     )
     system = {"type": "system_metric", "id": "error_rate"}
-    assert explanations.metric_phrase(system, "error rate") == "error rate"
-    assert explanations.metric_phrase(system, "") == "the number"
+    assert phrase(system, "error rate", "hour") == "error rate"
+    assert phrase(system, "", "hour") == "the number"
+    # A total is one of each bucket, and says of which.
+    cost = {"type": "system_metric", "id": "cost"}
+    assert phrase(cost, "cost", "hour") == "cost per hour"
+    spans = {"type": "system_metric", "id": "span_count"}
+    assert phrase(spans, "span count", "day") == "span count per day"
 
 
 def test_a_topic_split_reads_no_skill_file_read_evidence(observe_project):

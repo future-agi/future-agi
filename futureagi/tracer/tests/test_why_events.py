@@ -501,6 +501,37 @@ def test_a_new_speech_to_text_model_is_a_model_event():
     assert not explanations._named_version(event)
 
 
+def test_a_speech_model_that_takes_anothers_place_is_one_change():
+    """A voice agent moved from one speech-to-text model to another between
+    two hours: named by both, as an LLM model's switch is, so the charts mark
+    its day, and still never compared as one. The voice stayed."""
+    from tracer.services.why import explanations
+
+    first = H0 - timedelta(days=10)
+    speech = [
+        srow(
+            first + timedelta(hours=hour),
+            10,
+            stt="nova-2" if hour < 150 else "nova-3",
+            tts="aura-2",
+        )
+        for hour in range(240)
+    ]
+    start = first.replace(tzinfo=UTC)
+    _, [event] = model.collect(
+        Project(), start + 3 * DAY, start + 10 * DAY, speech_reads([], speech)
+    )
+    assert event["label"] == "nova-2 → nova-3"
+    assert event["at"] == start + timedelta(hours=150)
+    assert event["diff"] == {
+        "part": model.STT,
+        "words": "speech-to-text",
+        "replaces": "deepgram/nova-2",
+        "model": "deepgram/nova-3",
+    }
+    assert model.is_speech(event) and not explanations._comparable(event)
+
+
 def test_voice_calls_alone_connect_the_model_lane():
     speech = [srow(EARLIER, 5, tts="aura-2"), srow(H1, 5, tts="aura-2")]
     origin, found = model.collect(Project(), *window(), speech_reads([], speech))
@@ -719,6 +750,104 @@ def test_a_release_is_not_folded_into_a_model_that_stopped():
     kept = events.fold_releases([stop, release], lambda refs: meta)
 
     assert [event["label"] for event in kept] == [stop["label"], "v1.9"]
+
+
+def _switch_rows(*runs):
+    """Rows from SATURDAY on in which only the given ``(model, provider, n,
+    from hour, to hour)`` runs answer."""
+    first = SATURDAY
+    rows = [
+        mrow(first + timedelta(hours=hour), name, provider, n)
+        for name, provider, n, since, until in runs
+        for hour in range(since, until)
+    ]
+    return first.replace(tzinfo=UTC), rows
+
+
+def _changes(rows, start, end):
+    _, found = model.collect(Project(), start, end, lambda *_: rows)
+    return [(e["label"], e["at"], e["ref"], e["diff"]) for e in found]
+
+
+@pytest.mark.parametrize(
+    "gone, came",
+    # One hour after the other, both in the hours a rollout takes, and over a
+    # weekend in which nothing ran.
+    [(150, 150), (160, 150), (120, 180)],
+)
+def test_a_model_that_takes_anothers_place_is_one_change(gone, came):
+    first, rows = _switch_rows(
+        ("gpt-4o", "openai", 20, 0, gone), ("gpt-5.1", "openai", 18, came, 240)
+    )
+
+    found = _changes(rows, first + 3 * DAY, first + 10 * DAY)
+
+    assert found == [
+        (
+            "gpt-4o → gpt-5.1",
+            first + timedelta(hours=came),
+            "openai/gpt-5.1",
+            {"replaces": "openai/gpt-4o", "model": "openai/gpt-5.1"},
+        )
+    ]
+
+
+def test_the_model_replaced_just_before_the_window_is_still_named():
+    first, rows = _switch_rows(
+        ("gpt-4o", "openai", 20, 0, 100), ("claude-5", "anthropic", 20, 100, 240)
+    )
+    start = first + timedelta(hours=100)
+
+    found = _changes(rows, start, first + 10 * DAY)
+
+    assert [label for label, *_ in found] == ["openai/gpt-4o → anthropic/claude-5"]
+
+
+def test_a_small_model_that_ends_as_a_large_one_starts_is_no_switch():
+    # The large model takes over from the large one; the small one's end is a
+    # change of its own.
+    first, rows = _switch_rows(
+        ("gpt-4o", "openai", 19, 0, 150),
+        ("tiny", "openai", 1, 0, 149),
+        ("gpt-5.1", "openai", 20, 150, 240),
+    )
+
+    found = _changes(rows, first + 3 * DAY, first + 10 * DAY)
+
+    assert [label for label, *_ in found] == [
+        "Switch away from openai/tiny",
+        "gpt-4o → gpt-5.1",
+    ]
+
+
+def test_going_back_to_the_model_before_names_both():
+    # Two days on the new one, then back.
+    first, rows = _switch_rows(
+        ("gpt-4o", "openai", 20, 0, 100),
+        ("gpt-5.1", "openai", 20, 100, 148),
+        ("gpt-4o", "openai", 20, 148, 240),
+    )
+
+    found = _changes(rows, first + 3 * DAY, first + 10 * DAY)
+
+    assert [(label, diff["replaces"]) for label, _, _, diff in found] == [
+        ("gpt-4o → gpt-5.1", "openai/gpt-4o"),
+        ("gpt-5.1 → gpt-4o", "openai/gpt-5.1"),
+    ]
+    assert found[1][3]["change"] == model.BACK
+
+
+def test_a_release_still_names_the_new_model_of_a_switch():
+    at = H0.replace(tzinfo=UTC)
+    ref = "openai/gpt-5.1"
+    switch = lanes.event("model", ref, at, "gpt-4o → gpt-5.1", model.FROM_SPANS, ref)
+    switch["diff"] = {"replaces": "openai/gpt-4o", "model": ref}
+    release = lanes.event("agent", "r", at, ref, events.agent.FROM_MARKERS, "r")
+
+    [kept] = events.fold_releases([switch, release])
+
+    assert kept["label"] == "gpt-4o → gpt-5.1"
+    assert kept[explain.FOLDED]["id"] == release["id"]
 
 
 def test_a_model_that_ran_in_the_lookback_is_not_new():

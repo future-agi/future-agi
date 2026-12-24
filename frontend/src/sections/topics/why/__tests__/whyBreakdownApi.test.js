@@ -10,11 +10,13 @@ import {
   changeWindows,
   compactNames,
   countWords,
+  eventById,
   explainedTopic,
   formatLevel,
   formatPart,
   formatPartSize,
   formatSpan,
+  groupNameOf,
   httpLink,
   keptWhereModel,
   landedAt,
@@ -2152,6 +2154,33 @@ describe("the hand-off seeds", () => {
       value: "anthropic/claude-haiku-5-5",
       window: [BEFORE[0], AFTER[1]],
     });
+  });
+
+  // The change is named by both models; the sessions that had it ran on one.
+  it("calls the sessions after a switch by the new model alone", () => {
+    const events = explanation().result.events.map((event) =>
+      event.id === MODEL_EVENT
+        ? {
+            ...event,
+            label: "gpt-4o → gpt-5.1",
+            ref: "openai/gpt-5.1",
+            diff: { replaces: "openai/gpt-4o", model: "openai/gpt-5.1" },
+          }
+        : event,
+    );
+    const switched = explanation({
+      result: { cause_event_id: MODEL_EVENT, events },
+    });
+    expect(groupNameOf(eventById(switched.result, MODEL_EVENT))).toBe(
+      "openai/gpt-5.1",
+    );
+    expect(reportQuestion(switched)).toBe(
+      "What do traces with openai/gpt-5.1 do differently from other models?",
+    );
+    expect(groupNameOf({ kind: "prompt", label: " Prompt v2.4 " })).toBe(
+      "Prompt v2.4",
+    );
+    expect(groupNameOf(null)).toBe("");
   });
 
   it("splits by the model when a model leads, and not by other lanes", () => {

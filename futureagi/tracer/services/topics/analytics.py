@@ -2011,17 +2011,40 @@ def prefetch_scopes(project, config, window, compare: str, filters) -> None:
     )
 
 
-def why_refs(project, lens: str, rows: list[dict], window, measure_id: str) -> dict:
+def why_refs(
+    project,
+    lens: str,
+    rows: list[dict],
+    window,
+    measure_id: str,
+    compare: str | None = None,
+) -> dict:
     """{topic_id: WhyRef} from the why lookup (why-explainer-4); {} where it
     isn't installed. A row whose change is significant is looked up in
-    full; one that held, after those, in the saved explanations only (its
-    normal ups and downs), so the map's Why different? reaches it without
-    reading a series."""
+    full, with which way it moved and the days it moved from (``compare``),
+    so what it opens, or starts, is about that change; one that held, after
+    those, in the saved explanations only (its normal ups and downs), so the
+    map's Why different? reaches it without reading a series.
+
+    A question sets the window against all of the days from there to its
+    start, so a compare that ends sooner (a day against the same day last
+    week) is not handed on: the question is then what moved the number."""
     try:
         from tracer.services.why.lookup import lookup
     except ImportError:
         return {}
     start, end = window
+    prior = _previous(window, compare) if compare in COMPARE_DAYS else {}
+    before = prior["start"] if prior.get("end") == start else None
+
+    def moved_from(row) -> dict:
+        delta = row["measure"].get("delta")
+        if not delta:
+            return {}
+        return {
+            "moved": "up" if delta > 0 else "down",
+            "against": _iso(before) if before else None,
+        }
 
     def query(row, saved_only):
         return {
@@ -2031,7 +2054,7 @@ def why_refs(project, lens: str, rows: list[dict], window, measure_id: str) -> d
             "lens": lens,
             "start": _iso(start),
             "end": _iso(end),
-            **({"saved_only": True} if saved_only else {}),
+            **({"saved_only": True} if saved_only else moved_from(row)),
         }
 
     moved = [row for row in rows if (row.get("measure") or {}).get("significant")]
@@ -2275,7 +2298,11 @@ def topic_rows(
                 # read that draws it (``daily_measure``) has it.
                 "measure_daily": (
                     [
-                        {"date": point["date"], "value": point.get("measure")}
+                        {
+                            "date": point["date"],
+                            "value": point.get("measure"),
+                            "readings": point.get("readings"),
+                        }
                         for point in series.get(tid, [])
                     ]
                     if with_measure
@@ -2306,7 +2333,7 @@ def topic_rows(
         )
     _keep_split_counts(rows, topics, now, matched)
     if with_why and rows:
-        refs = why_refs(project, lens, rows, window, measure_id)
+        refs = why_refs(project, lens, rows, window, measure_id, compare)
         for row in rows:
             row["why"] = refs.get(row["id"])
     if _context is not None:
@@ -2827,7 +2854,7 @@ def overview(
         # lookup's cap picks the same rows whatever the sort.
         by_id = {row["id"]: row for row in result["topics"]}
         ordered = [by_id[i] for i in cached["order"] if i in by_id]
-        refs = why_refs(project, lens, ordered, window, measure_id)
+        refs = why_refs(project, lens, ordered, window, measure_id, compare)
         for row in result["topics"]:
             row["why"] = refs.get(row["id"])
     return result
@@ -3166,11 +3193,13 @@ def daily(
     under: str | None = None,
     _stamp: str | None = None,
 ) -> dict[str, list[dict]]:
-    """{topic_id: [{"date", "sessions", "measure"}]} for the 14 days ending
-    at the window's end, zero-filled (a day with no units has measure
-    None). Merged topics count under the topic they went into; the lens's
-    own Other topic counts hidden topics' units and unsorted ones too, as
-    its row does, and a sub-topic read by itself (``under``) its own.
+    """{topic_id: [{"date", "sessions", "readings", "measure"}]} for the 14
+    days ending at the window's end, zero-filled (a day with no units has
+    measure None). ``readings`` is how many of the day's units the measure
+    was read from: all of them for an outcome, the scored ones for an eval.
+    Merged topics count under the topic they went into; the lens's own Other
+    topic counts hidden topics' units and unsorted ones too, as its row
+    does, and a sub-topic read by itself (``under``) its own.
 
     ``with_measure=False`` counts the units only (every measure None): the
     assignments hold that alone, so the read never joins the facts. With
@@ -3271,16 +3300,19 @@ def daily(
         points = []
         for day in _days(end):
             cell = cells.get((tid, day))
-            value = None
+            value, readings = None, 0
             if cell and agg_measure:
                 if kind in (measures.RATE, measures.EVAL):
                     value = measures.from_aggregates(agg_measure, cell)
+                    readings = cell["m_n"]
                 elif cell["wn"]:
                     value = cell["w"] / cell["wn"]
+                    readings = cell["wn"]
             points.append(
                 {
                     "date": day.isoformat(),
                     "sessions": cell["n"] if cell else 0,
+                    "readings": readings,
                     "measure": value,
                 }
             )

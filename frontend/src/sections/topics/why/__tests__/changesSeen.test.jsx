@@ -23,7 +23,7 @@ import {
 } from "../whyEntry";
 
 // The Reports tab's "N new" counts the week's changes new since this
-// browser last opened What changed this week: the page notes when, and the
+// browser last opened What changed: the page notes when, and the
 // summary read sends it as seen_at.
 
 const SEEN = Date.parse("2026-12-15T09:00:00.000Z");

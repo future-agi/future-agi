@@ -21,6 +21,7 @@ import {
   STATE,
   STATE_ORDER,
   STATE_WORD,
+  comparesStretches,
   formatWhen,
   landedAt,
   leadEventId,
@@ -225,10 +226,10 @@ function mergeClose(groups, width) {
 /**
  * The dots under the chart, left to right, at most MAX_MARKERS: each
  * `{ key, t, frac, label, main, events }`, where `t` is where it is drawn
- * (the cause's dot on the onset, any other where its first change landed),
- * `frac` that place across the plot from `from` to `to`, `main` whether it
- * holds the cause, and `events` each change's `{ id, label, when, state,
- * origin }`. Changes are put on one dot by when they landed, before the
+ * (the cause's dot on the onset, any other where its first change landed; the
+ * cause's too when the run compares two stretches of days), `frac` that place
+ * across the plot from `from` to `to`, `main` whether it holds the cause, and
+ * `events` each change's `{ id, label, when, state, origin }`. Changes are put on one dot by when they landed, before the
  * cause's dot moves to the onset. Empty with no onset in the plot. With the
  * plot's `width` in px, dots too close to tell apart share one.
  *
@@ -305,10 +306,14 @@ export function changeMarkers(result, { from, to, width = null } = {}) {
     (best, run) => (mainCount(run) > (best ? mainCount(best) : 0) ? run : best),
     null,
   );
+  // Two stretches of a topic's days are held against each other from a day the
+  // page chose, which is no onset: the cause's dot stays where it landed.
+  const stretches = comparesStretches(result);
   const groups = runs.map((run) => {
     // Once grouped by when they landed, the cause's dot moves to the onset.
     const main = !sameDays && run === mainRun;
-    const t = main ? onset : run[0].at;
+    const landed = Math.min(to, Math.max(from, run[0].at));
+    const t = main && !stretches ? onset : landed;
     return {
       key: run.map((event) => event.id).join("|"),
       t,
@@ -384,7 +389,7 @@ const LABEL_MOVE = /^prompt:label-/;
 
 /**
  * The project's changes of the last two weeks (`events`, the events read
- * What changed this week lists), as "All changes (N)" lists them on every
+ * What changed lists), as "All changes (N)" lists them on every
  * explainer, in the order they landed: `{ id, key, kind, label, when, day,
  * state, origin }`. `state` is what this run found about the change, read
  * under the id it saved the change at: the change's own, the same change
@@ -461,10 +466,10 @@ const labelWidth = (label) => label.length * CHAR_PX;
  * label or past the plot. With `limit` (px from the row's left), no label
  * runs past it either, so it stays clear of what sits at the row's right
  * end. The main dot is placed first and always kept, its label cut if it
- * must be; any other dot with no room for its whole label is left out. The
- * main label goes right of its dot, or left of it when only that leaves
- * room for more of the other labels (a change a day after the start). Each
- * kept marker gains `x` (its centre, px), `onLeft` and `maxWidth` (px),
+ * must be (`cut`); any other dot with no room for its whole label is left
+ * out. The main label goes right of its dot, or left of it when only that
+ * leaves room for more of the other labels (a change a day after the start).
+ * Each kept marker gains `x` (its centre, px), `onLeft` and `maxWidth` (px),
  * left to right.
  */
 // eslint-disable-next-line react-refresh/only-export-components
@@ -479,12 +484,11 @@ export function placeLabels(markers, plot) {
 // `mainLeft` and it fits there whole.
 function arrangeLabels(markers, plot, mainLeft) {
   const lo = plot.left - 2;
-  const hi = isFiniteNumber(plot.limit)
-    ? Math.min(plot.left + plot.width, plot.limit)
-    : plot.left + plot.width;
+  const edge = plot.left + plot.width;
+  const hi = isFiniteNumber(plot.limit) ? Math.min(edge, plot.limit) : edge;
   const taken = [];
-  // A dot past the limit has no room on either side: its left span would
-  // end before it starts.
+  // A dot past the limit has no room on either side: its own place is what
+  // sits there.
   const free = ([a, b]) =>
     a <= b &&
     a >= lo &&
@@ -498,7 +502,7 @@ function arrangeLabels(markers, plot, mainLeft) {
       const width = labelWidth(marker.label);
       // A dot on the plot's edge may hang past it; its label may not.
       const right = [Math.max(lo, x - R - 1), x + R + 6 + width];
-      const left = [x - R - 6 - width, Math.min(hi, x + R + 1)];
+      const left = [x - R - 6 - width, Math.min(edge, x + R + 1)];
       if (free(right) || free(left)) {
         const onLeft = marker.main && mainLeft ? free(left) : !free(right);
         taken.push(onLeft ? left : right);
@@ -521,6 +525,7 @@ function arrangeLabels(markers, plot, mainLeft) {
         x,
         onLeft,
         maxWidth: Math.max(0, onLeft ? roomLeft : roomRight),
+        cut: true,
       });
     });
   return markers
@@ -593,7 +598,7 @@ const scrollToRow = (row) =>
 // the run found about it. A change with a cause row on the page goes there;
 // any other says what it is in a toast.
 function ChangeRow({ change, onOpen = null }) {
-  // The lane by its full name, as What changed this week's list names it.
+  // The lane by its full name, as What changed's list names it.
   const lane = LANE_LABEL[change.kind];
   const toast = () =>
     enqueueSnackbar(
@@ -705,7 +710,7 @@ ChangeRow.propTypes = {
 const OWN_CHANGES = "Changes this explanation found";
 
 // "All changes (N)" at the marker row's right end, under the plot's: every
-// change of the project's last two weeks (the list What changed this week
+// change of the project's last two weeks (the list What changed
 // counts), or, until that is read, every change the explanation collected,
 // in a popover. With `short` the two weeks could not be read: the list is
 // the explanation's own, says so, and is not counted as all changes. A
@@ -714,6 +719,7 @@ const AllChangesButton = React.forwardRef(function AllChangesButton(
   {
     changes,
     right = 0,
+    top = CY,
     days = "",
     counted = true,
     partial = [],
@@ -750,11 +756,12 @@ const AllChangesButton = React.forwardRef(function AllChangesButton(
           );
           setAnchor(event.currentTarget);
         }}
-        // Centred on the dots' line, ending where the plot ends.
+        // Centred on the dots' line, or on the one under it (`top`), ending
+        // where the plot ends.
         sx={{
           position: "absolute",
           right,
-          top: CY,
+          top,
           transform: "translateY(-50%)",
           minWidth: 0,
           px: 0.75,
@@ -840,6 +847,8 @@ AllChangesButton.propTypes = {
   changes: PropTypes.array.isRequired,
   /** How far in from the row's right end it ends (px). */
   right: PropTypes.number,
+  /** How far down the row its centre is (px). */
+  top: PropTypes.number,
   /** The two weeks' days ("Nov 18 – Dec 1") when it lists them. */
   days: PropTypes.string,
   /**
@@ -912,10 +921,15 @@ export default function ChangeMarkers({
     if (onOpenRow) onOpenRow(eventId);
     else scrollToRow(causeRowOf(eventId));
   };
+  // On a narrow chart "All changes (N)" can take the room of the main dot or
+  // of its label: it then goes on a line of its own, under the dots'.
+  const beside = plot ? placeLabels(markers, { ...plot, limit }) : [];
+  const under = limit !== null && beside.some((marker) => marker.cut);
+  const rowHeight = under ? 2 * ROW_H : ROW_H;
   // Each dot's place (`x`) and its label's widest as CSS lengths from the
   // row's left edge.
   const shown = plot
-    ? placeLabels(markers, { ...plot, limit }).map((marker) => ({
+    ? (under ? placeLabels(markers, plot) : beside).map((marker) => ({
         ...marker,
         x: `${marker.x}px`,
         maxWidth: `${marker.maxWidth}px`,
@@ -939,8 +953,8 @@ export default function ChangeMarkers({
             left: main.x,
             top: isFiniteNumber(plot?.bottom)
               ? `${plot.bottom}px`
-              : `calc(100% - ${ROW_H}px)`,
-            bottom: ROW_H - (CY - R - 1),
+              : `calc(100% - ${rowHeight}px)`,
+            bottom: rowHeight - (CY - R - 1),
             borderLeft: "1px dashed",
             borderColor: "text.secondary",
             pointerEvents: "none",
@@ -952,7 +966,7 @@ export default function ChangeMarkers({
         role="group"
         aria-label="Changes near the start"
         data-testid="why-change-markers"
-        sx={{ position: "relative", height: ROW_H }}
+        sx={{ position: "relative", height: rowHeight }}
       >
         {shown.map((marker) => {
           const { onLeft } = marker;
@@ -1028,6 +1042,7 @@ export default function ChangeMarkers({
             ref={buttonRef}
             changes={changes}
             right={right}
+            top={under ? CY + ROW_H : CY}
             days={days}
             counted={counted}
             partial={listed ? recent?.partial : []}

@@ -96,7 +96,9 @@ HELD_BY = {"prompt": "Earlier versions", "model": "Other models"}
 HELD_WHILE = {"latency": "the tool was slower", "errors": "the tool failed more"}
 # A same-days comparison separates the groups below this p-value when its
 # gap points the way the metric moved. Such a gap up to RULE_OUT_ALPHA is not
-# settled, so the change stays an open lead; anything else rules it out.
+# settled, nor is one, either way, read from too few sessions to tell
+# (``_leaves_room``), so the change stays an open lead; anything else rules it
+# out.
 SAME_DAYS_ALPHA = 0.01
 RULE_OUT_ALPHA = 0.05
 # The largest part is the cause from half of the change. A cause under 60%
@@ -108,6 +110,9 @@ STRONG_SHARE = 0.6
 LEADS_SHARE = 0.15
 # change_points draws the normal band at mean ± 2 sd.
 BAND_SD = 2.0
+# A rate's normal range as wide as this, in points of 100, holds nearly any
+# value: it is not shown as a range, and no value is set against it.
+WIDE_RANGE = 75.0
 # Series units whose values are never below zero: rates, latency, cost,
 # counts and scores. Any other unit ("" when it is not known) is left as is.
 NON_NEGATIVE_UNITS = frozenset({"%", "ms", "USD", "spans", "count", "score"})
@@ -334,18 +339,35 @@ def _gap(cmp: dict | None) -> float | None:
     return gap if math.isfinite(gap) else None
 
 
-def _weight(cmp: dict) -> float:
+def _fraction(value) -> float | None:
+    """A share from 0 to 1, or None: NaN and infinities fail the range check,
+    so they read as missing too."""
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        if 0.0 <= value <= 1.0:
+            return float(value)
+    return None
+
+
+def _weight(cmp: dict, event: dict | None = None) -> float:
     """How much of the metric the with group holds: the comparison's
     ``share`` of all the metric's items on the same days when it is a number
     from 0 to 1, otherwise the with group's share of both groups' sessions.
     The fallback overstates a change that only part of the traffic could
     have: a prompt version's without group holds only the template's other
-    versions."""
-    share = cmp.get("share")
-    # NaN and infinities fail the range check, so they read as missing too.
-    if isinstance(share, int | float) and not isinstance(share, bool):
-        if 0.0 <= share <= 1.0:
-            return float(share)
+    versions.
+
+    A model that took another's place (``diff.replaces``) holds what it held
+    on the days after the switch (``later_share``): on the one day both ran,
+    its share says only at what hour the switch fell."""
+    diff = event.get("diff") if event else None
+    # A prompt version's diff is the lines that changed, not named fields.
+    if isinstance(diff, dict) and diff.get("replaces"):
+        later = _fraction(cmp.get("later_share"))
+        if later is not None:
+            return later
+    share = _fraction(cmp.get("share"))
+    if share is not None:
+        return share
     n_with, n_without = (float(side["n"]) for side in _sides(cmp))
     return n_with / (n_with + n_without)
 
@@ -385,16 +407,43 @@ def _alike(cmp: dict, units: str) -> dict:
     return {"reason": f"Ran in {before} of {units} before and {after} after"}
 
 
-def _read(cmp: dict | None, delta: float) -> str:
+def _at_most(cmp: dict, event: dict | None = None) -> float:
+    """The most of the metric a change can hold, for ruling it out: what
+    ``_weight`` gives it, or the share it went on to hold where that is more,
+    all of it when that was not read. A version that reached every session
+    late in the day may hold a fifth of that day and all of the later ones."""
+    later = _fraction(cmp.get("later_share"))
+    return max(_weight(cmp, event), 1.0 if later is None else later)
+
+
+def _leaves_room(cmp: dict, gap: float, delta: float, event=None) -> bool:
+    """Whether the gap read may still hide one as large as a cause's: taken
+    the way the metric moved, with the two sides' own ranges (``ci``) on top,
+    times the most of the metric the change can hold (``_at_most``), it
+    reaches CAUSE_SHARE of the move. A few sessions side by side, as on
+    the day one model took over from another, can read no gap, or a small one
+    the other way, by chance alone, so they say too little to rule it out.
+    Nothing is left open when the metric did not move."""
+    halves = [float(s["ci"]) for s in _sides(cmp) if _finite(s.get("ci"))]
+    if not delta or len(halves) < len(SIDES):
+        return False
+    widest = math.copysign(1.0, delta) * gap + math.hypot(*halves)
+    return widest * _at_most(cmp, event) >= CAUSE_SHARE * abs(delta)
+
+
+def _read(cmp: dict | None, delta: float, event: dict | None = None) -> str:
     """PARTLY when the comparison separates the groups the way the metric
-    moved, NOT_IT when it rules the change out, otherwise NOT_TESTED."""
+    moved, NOT_IT when it rules the change (``event``) out, otherwise
+    NOT_TESTED."""
     gap = _gap(cmp)
     if cmp is None or gap is None:
         return NOT_TESTED
     same_way, p = gap * delta > 0, float(cmp["p"])
     if same_way and p < SAME_DAYS_ALPHA:
         return PARTLY
-    return NOT_TESTED if same_way and p < RULE_OUT_ALPHA else NOT_IT
+    if (same_way and p < RULE_OUT_ALPHA) or _leaves_room(cmp, gap, delta, event):
+        return NOT_TESTED
+    return NOT_IT
 
 
 def _chance(p: float | None, **extra) -> dict | None:
@@ -447,6 +496,14 @@ def bounded(band: dict | None, unit: str) -> dict | None:
     if unit == "%" and _finite(held.get("hi")):
         held["hi"] = min(100.0, float(held["hi"]))
     return held
+
+
+def says_nothing(band: dict | None, unit: str) -> bool:
+    """Whether a rate's normal range, held to 0 and 100, covers so much of
+    them that any value would sit inside it: "3.6% to 100%" is no range."""
+    held = bounded(band, unit) or {}
+    lo, hi = held.get("lo"), held.get("hi")
+    return unit == "%" and _finite(lo) and _finite(hi) and hi - lo >= WIDE_RANGE
 
 
 def _tangled(
@@ -523,7 +580,7 @@ def _decide(
     # however the events came in.
     for event in sorted(fits, key=_order):
         cmp = comparisons.get(event["id"])
-        roles[event["id"]] = _read(cmp, delta)
+        roles[event["id"]] = _read(cmp, delta, event)
         gap = _gap(cmp)
         if stretch and _in_both(cmp):
             roles[event["id"]] = NOT_IT
@@ -532,7 +589,7 @@ def _decide(
             # The gap between the groups times the with group's share of the
             # metric. A gap is only set when both sides have sessions, so the
             # fallback never divides by zero.
-            weight = _weight(cmp)
+            weight = _weight(cmp, event)
             if stretch:
                 ran = _shares(cmp)
                 if ran is None:
@@ -1009,6 +1066,26 @@ def _inside_range(metric, at, band, unit, method, bucket) -> str:
     return f"{name} on {_day(at)} is inside its normal range{weekday}, {limits}."
 
 
+def _too_wide(metric: str, bucket: str) -> str:
+    """Normal ups and downs of a rate whose own range says nothing
+    (``says_nothing``): why there is none to set the last point against."""
+    name = f"{metric[:1].upper()}{metric[1:]}"
+    return (
+        f"{name} swings too widely from {bucket} to {bucket} to have a normal "
+        "range, and no lasting change stands out."
+    )
+
+
+def _too_thin(metric: str, bucket: str) -> str:
+    """A rate whose only sign of a change is in days (or hours) of a few
+    readings, which its change points call ``thin``: why it is not told."""
+    name = f"{metric[:1].upper()}{metric[1:]}"
+    return (
+        f"{name} reads differently only on {bucket}s with a few readings each, "
+        "too few to tell a change from chance."
+    )
+
+
 def _verdict(
     kind,
     leads,
@@ -1281,6 +1358,7 @@ def explain(
     mix: dict | None = None,
     stretch: tuple[datetime, datetime] | None = None,
     units: str = "sessions",
+    latest_at: datetime | None = None,
 ) -> dict:
     """``{family, verdict, cause_event_id, confidence, confidence_capped_by,
     odds, replay_confirmed, checks, sources, waterfall}`` for one change.
@@ -1301,15 +1379,18 @@ def explain(
     ``comparisons`` maps an event id to its same-days comparison. A change
     that separates the groups explains its gap times the comparison's
     ``share`` of the metric; without a usable ``share``, the with group's
-    share of both groups' sessions stands in. A part of zero (a ``share`` of
-    0) explains none of the change, so that change is ``not_it``. Between two
-    stretches it explains its gap times how much more of the sessions ran it
-    in the second (``shares``, ``{before, after}``), as it may have run in
-    both; one both ran alike is ``not_it``, and its row says so.
+    share of both groups' sessions stands in. A model that took another's
+    place is weighed by ``later_share``, what it held once it had. A part of
+    zero (a ``share`` of 0) explains none of the change, so that change is
+    ``not_it``. Between two stretches it explains its gap times how much more
+    of the sessions ran it in the second (``shares``, ``{before, after}``),
+    as it may have run in both; one both ran alike is ``not_it``, and its row
+    says so.
 
     ``bucket`` is ``hour`` or ``day``; ``metric`` names the metric in the text;
     ``latest``, the last value, is read against the normal band when there is
-    no break; ``last_change`` maps a lane to its last change before the
+    no break, and ``latest_at`` is its time when it is not the last point's
+    (a rate's last day of enough rows); ``last_change`` maps a lane to its last change before the
     window. ``confidence_capped_by`` lists the lanes not checked that hold a
     "Likely" verdict there. A change after the onset's bucket is never the
     cause: it is ``not_it`` when its comparison rules it out, else ``after``.
@@ -1363,10 +1444,15 @@ def explain(
     users: dict | None = None
     if at is not None:
         early, late = stretch or (at - FIT_BEFORE, bucket_end(at, bucket))
-        fits = [e for e in events if early <= shipped_at(e) < late]
+        fits = [
+            e
+            for e in events
+            if (noise or early <= shipped_at(e)) and shipped_at(e) < late
+        ]
         if noise:
-            # Nothing moved: a compared change is not it, the rest fit only
-            # by timing, and nothing came after.
+            # Nothing moved, so no day is the one to look near: each change
+            # of the days read is named. A compared one is not it, the rest
+            # fit only by timing, and nothing came after.
             roles = {e["id"]: _read(comparisons.get(e["id"]), 0.0) for e in fits}
         else:
             delta = float(onset["delta"])
@@ -1384,7 +1470,7 @@ def explain(
             for event in events:
                 if event["id"] in roles:
                     continue
-                if _read(comparisons.get(event["id"]), delta) == NOT_IT:
+                if _read(comparisons.get(event["id"]), delta, event) == NOT_IT:
                     roles[event["id"]] = NOT_IT
                 elif shipped_at(event) >= late:
                     roles[event["id"]] = AFTER
@@ -1474,7 +1560,8 @@ def explain(
         fits,
         roles,
         parts,
-        at,
+        # With no change, the day named is the one set against the range.
+        latest_at if noise and latest_at is not None else at,
         delta,
         metric,
         band,
@@ -1517,6 +1604,15 @@ def explain(
         )
         chance = None if few else _chance(p)
         family = None if few else family
+    elif noise and change.get("thin"):
+        sentence = _too_thin(metric, bucket)
+        verdict.update(headline=TOO_FEW_TO_TELL, sentence=sentence)
+        checks[0].update(state=NOT_APPLICABLE, text=sentence)
+        chance = family = None
+    elif noise and change.get("wide"):
+        sentence = _too_wide(metric, bucket)
+        verdict["sentence"] = sentence
+        checks[0].update(state=NOT_APPLICABLE, text=sentence)
     return {
         "family": family,
         "verdict": verdict,

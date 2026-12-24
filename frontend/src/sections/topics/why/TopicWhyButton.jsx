@@ -15,6 +15,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { paths } from "src/routes/paths";
 import { describeFilter } from "src/sections/projects/Insights/insightsScope";
+import { MEASURES } from "../explore/measures";
 import { releaseCompareRequest } from "./whyEntry";
 import { startExplanation, useWhyInTopics, whyListKeys } from "./whyList";
 
@@ -43,9 +44,8 @@ function daysBefore(compare, lower) {
  * shows. A day set against the same day last week ends where that day did
  * (`before_end`): the days between belong to neither, and are only looked in
  * for what changed. A release it is compared with is asked about as the
- * release. With no
- * compare, or one too long ago to read with the range, what moved the number
- * most inside the range. Null for a range that can't be read.
+ * release. With no compare, or one too long ago to read with the range, what
+ * moved the number most inside the range. Null for a range that can't be read.
  */
 export function topicWhyBody({
   projectId,
@@ -125,6 +125,12 @@ function askedDays(body, compare) {
   if (!body.split_at) return `${daysOf(body.start, body.end)} UTC`;
   return `${daysOf(body.split_at, body.end)} UTC, against ${daysOf(body.start, body.before_end ?? body.split_at)}`;
 }
+
+// The measure a question asks about, by the name the topic's page gives it.
+const askedMeasure = (id) =>
+  id.startsWith("eval:")
+    ? "Selected evaluation"
+    : MEASURES.find((item) => item.id === id)?.label ?? id.replaceAll("_", " ");
 
 // A direct link opens a confirmation. Starting work is always a user action.
 export default function TopicWhyButton(props) {
@@ -231,10 +237,10 @@ export default function TopicWhyButton(props) {
               {name}
             </Typography>
             <Typography variant="s1">
-              {measure.startsWith("eval:")
-                ? "Selected evaluation"
-                : measure.replaceAll("_", " ")}{" "}
-              · {runId ? "Saved report sample" : "Sorted topic sessions"}
+              {askedMeasure(measure)} ·{" "}
+              {runId
+                ? "this topic's sessions in the report"
+                : "this topic's sessions"}
               {props.filters?.length
                 ? ` · ${props.filters.length} active filter${props.filters.length === 1 ? "" : "s"}`
                 : ""}

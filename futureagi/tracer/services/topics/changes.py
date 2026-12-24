@@ -732,7 +732,12 @@ def cards(
         # Built by this read: its drops' why links are looked up already.
         return result
     rows = cached.get("why_rows") or []
-    refs = analytics.why_refs(project, lens, rows, window, measure_id) if rows else {}
+    against = _effective_compare(compare, window)
+    refs = (
+        analytics.why_refs(project, lens, rows, window, measure_id, against)
+        if rows
+        else {}
+    )
     for card in result["cards"]:
         if card["kind"] == "regression":
             card["why"] = refs.get(card["topic_id"])
@@ -1545,8 +1550,9 @@ def _cards_body(
     why_rows.extend(
         {"id": row["id"], "measure": row["measure"]} for row in regression_rows
     )
+    against = _effective_compare(compare, window)
     refs = (
-        analytics.why_refs(project, lens, regression_rows, window, measure_id)
+        analytics.why_refs(project, lens, regression_rows, window, measure_id, against)
         if regression_rows
         else {}
     )

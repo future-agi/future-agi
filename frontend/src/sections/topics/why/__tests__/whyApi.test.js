@@ -1581,6 +1581,36 @@ describe("numbers and words", () => {
     expect(questionOf(null)).toBe("Why did this number change?");
   });
 
+  it("says what a cost or a count is per", () => {
+    // The series adds up each bucket, so its levels are amounts per bucket.
+    const total = (id, label, bucket) => ({
+      request: {
+        metric: { type: "system_metric", id },
+        label,
+        window: { bucket },
+      },
+      result: {
+        series: { unit: id === "cost" ? "USD" : "" },
+        change: {
+          onset: { t: "2026-12-09T19:00:00Z", delta: 0.055 },
+          segments: [{ mean: 0.013 }, { mean: 0.068 }],
+        },
+      },
+    });
+    expect(questionOf(total("cost", "cost", "hour"))).toMatch(
+      /^Why did cost per hour rise from \$0\.013 to \$0\.068\?$/,
+    );
+    expect(metricLabel(total("cost", "cost", "day"))).toBe("cost per day");
+    expect(metricLabel(total("span_count", "span count", "hour"))).toBe(
+      "span count per hour",
+    );
+    expect(metricLabel(total("cost", "cost"))).toBe("cost");
+    // A rate of the same bucket is no amount per hour.
+    expect(metricLabel(total("error_rate", "error rate", "hour"))).toBe(
+      "error rate",
+    );
+  });
+
   it("names a hand-off's explanation by its question without the levels", () => {
     expect(shortQuestionOf(explanation())).toBe(
       "Why did Task completion drop?",

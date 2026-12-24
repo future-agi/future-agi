@@ -198821,6 +198821,7 @@ export const TracerTopicsOverviewListResponse = zod.object({
             zod.object({
               date: zod.string().min(1),
               value: zod.number(),
+              readings: zod.number().optional(),
             }),
           )
           .optional(),
@@ -199978,6 +199979,7 @@ export const TracerTopicsReadResponse = zod.object({
         date: zod.string().min(1),
         sessions: zod.number(),
         measure: zod.number(),
+        readings: zod.number().optional(),
         ended_badly: zod.number().optional(),
       }),
     ),
@@ -209029,6 +209031,7 @@ export const TracerV1ProjectsTopicsListResponse = zod.object({
             zod.object({
               date: zod.string().min(1),
               value: zod.number(),
+              readings: zod.number().optional(),
             }),
           )
           .optional(),
@@ -209432,8 +209435,9 @@ export const TracerWhyChangesSummaryListResponse = zod.object({
           label: zod.string(),
           at: zod.iso.datetime({ offset: true }),
           origin: zod.string(),
-          moved: zod.boolean(),
-          explanation_id: zod.guid(),
+          replaces: zod.string().optional(),
+          moved: zod.boolean().optional(),
+          explanation_id: zod.guid().optional(),
         }),
       )
       .optional(),
@@ -209555,6 +209559,7 @@ export const TracerWhyCompareCreateResponse = zod.object({
     effect: zod.union([zod.number(), zod.null()]),
     p: zod.union([zod.number(), zod.null()]),
     share: zod.union([zod.number(), zod.null()]),
+    later_share: zod.union([zod.number(), zod.null()]),
     balance: zod.object({
       dimension: zod.array(
         zod.object({

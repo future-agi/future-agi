@@ -3824,7 +3824,7 @@ def read_explanation_live(
         events,
         comparisons,
         bucket="day",
-        metric=explanations.metric_phrase(metric, name),
+        metric=explanations.metric_phrase(metric, name, "day"),
         unit="%",
     )
     result.update(comparisons=comparisons, compare_reason=None, **answer)

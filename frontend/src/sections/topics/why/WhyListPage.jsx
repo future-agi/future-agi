@@ -48,7 +48,6 @@ import PartialNote from "./PartialNote";
 import ReleaseMarkerDrawer from "./ReleaseMarkerDrawer";
 import WhyDelta from "./WhyDelta";
 import WhySaveDialog from "./WhySaveDialog";
-import { changeWindow, useChangeCount } from "./useChangeCount";
 import { markChangesSeen } from "./whyEntry";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
 import {
@@ -79,27 +78,33 @@ import {
   useWhyExplanations,
 } from "./whyList";
 import {
+  CHANGES_TITLE,
+  NOT_EXPLAINED,
   allChangesWindow,
   cardDelta,
   cardTitle,
   changeRow,
   changesLine,
-  countLine,
+  daysLine,
   eventRoles,
+  looseChanges,
+  movedCount,
   noEffectChanges,
   sparkModel,
-  unnamedChanges,
   useRecentChanges,
   useSnapshots,
 } from "./whatChanged";
 
-// /dashboard/insights/:observeId/reports/why, "What changed this week": a
-// project's saved explanations. Under the title, the count line ("11
-// changes · Nov 18 – Dec 1 · 3 moved your numbers"), whose count opens
-// every change of the two weeks. Each change card shows the number it
-// explains with its change, its line and its cause; the week's changes the
-// explanations ruled out sit under "No effect found", those no explanation
-// names under "Not explained"; noise is grey. The header's "⋯" holds All
+// /dashboard/insights/:observeId/reports/why, "What changed": a project's
+// saved explanations and the changes of its last two weeks. Under the title,
+// the count line ("11 changes · Nov 18 – Dec 1 · 3 moved a number"),
+// whose count opens every change of the two weeks and whose last part is the
+// Reports badge's own count. Each change card shows the number it explains
+// with its change, its line and its cause. The changes that moved nothing are
+// on the page too, once every saved explanation is read: the ones they ruled
+// out under "No effect found", the rest under "Not tied to a number". With
+// more explanations saved than the list holds, or one that cannot be read,
+// only All changes names them. Noise is grey. The header's "⋯" holds All
 // changes, Explain a number (which starts a new explanation) and Mark a
 // change. With nothing listed, the empty state's own button starts an
 // explanation.
@@ -109,11 +114,10 @@ import {
 
 const PREVIEWS = ["loading", "error", "empty"];
 
-const PAGE_TITLE = "What changed this week";
 const GONE = "This project doesn't exist or you don't have access";
 const NOT_LICENSED = "Insights is not in your organization's plan or license";
 const LOAD_FAILED = "Could not load change explanations";
-// With changes this week, or none known, the empty state says only that
+// With changes in those days, or none known, the empty state says only that
 // nothing is saved.
 const NOTHING_SAVED = "No explanations saved yet";
 const SPARK_HEIGHT = 120;
@@ -280,7 +284,7 @@ function Frame({ observeId, line, action, titleTip = "", children }) {
               component="h2"
               sx={{ fontWeight: 600, alignSelf: "flex-start" }}
             >
-              {PAGE_TITLE}
+              {CHANGES_TITLE}
             </Typography>
           </Tooltip>
           {line && (
@@ -308,7 +312,7 @@ Frame.propTypes = {
   /** The count line: text, or the count as a button and its days. */
   line: PropTypes.node,
   action: PropTypes.node,
-  /** The title's tooltip: what each card is, the project and its week. */
+  /** The title's tooltip: what each card is, the project and its days. */
   titleTip: PropTypes.string,
   children: PropTypes.node,
 };
@@ -626,7 +630,7 @@ const ExplanationCard = React.memo(function ExplanationCard({
   const icon =
     FAMILY_ICON[row.family] ??
     (eyebrow === UNSURE_WORD ? UNSURE_ICON : FALLBACK_ICON);
-  const line = rowLine(row, group);
+  const line = rowLine(row, group, snapshot);
   const span = windowText(row.window);
   const delta = snapshot ? cardDelta(snapshot) : null;
   // The number by the name its page asks about; the change itself is the
@@ -813,16 +817,17 @@ ExplanationCard.propTypes = {
 // The tooltip's last words for a change explanations ruled out.
 const NO_EFFECT_NOTE = "No measurable effect on the numbers explained";
 
-// A change no explanation names, or one they ruled out, as a muted
-// mini-card: its lane's icon, its name and its day, with the lane, where it
-// was read and, for a change ruled out, that it had no effect, in the
-// tooltip.
+// A change no explanation ties to a number, or one they ruled out, as a
+// muted mini-card: its lane's icon, its name and its day, with the lane,
+// where it was read, what an explanation found of it ("Came after") and, for
+// a change ruled out, that it had no effect, in the tooltip.
 function UnexplainedCard({
   change,
   note = "",
   testId = "why-unexplained-card",
 }) {
-  const tip = [change.laneLabel, change.origin, note]
+  const found = change.role === NOT_EXPLAINED ? "" : change.role;
+  const tip = [change.laneLabel, change.origin, note || found]
     .filter(Boolean)
     .join(" · ");
   const card = (
@@ -852,7 +857,12 @@ function UnexplainedCard({
         width={13}
         sx={{ flexShrink: 0 }}
       />
-      <Typography variant="s1" noWrap sx={{ minWidth: 0 }}>
+      {/* The whole name: two models' names cut to one line would lose the
+          new one. */}
+      <Typography
+        variant="s1"
+        sx={{ minWidth: 0, color: "text.primary", overflowWrap: "anywhere" }}
+      >
         {change.label}
       </Typography>
       {change.day && (
@@ -1075,8 +1085,10 @@ NoChanges.propTypes = {
 };
 
 // The server lists only the newest LIST_CAP, with no further pages, so a
-// full list says older ones may be left out.
-function CapNote() {
+// full list says older ones may be left out. One of those could name a change
+// no card shows, so none is said to have moved nothing: `more` says where the
+// line's other changes are.
+function CapNote({ more }) {
   return (
     <Typography
       variant="s3"
@@ -1085,9 +1097,12 @@ function CapNote() {
       sx={{ m: 0, mb: 2, color: "text.tertiary" }}
     >
       Showing the newest {LIST_CAP}
+      {more && ". The other changes are under All changes."}
     </Typography>
   );
 }
+
+CapNote.propTypes = { more: PropTypes.bool.isRequired };
 
 export default function WhyListPage() {
   const { observeId } = useParams();
@@ -1110,9 +1125,8 @@ export default function WhyListPage() {
   // Previews and a flag that is off read nothing.
   const reading = flag.enabled && !preview;
   const query = useWhyExplanations(observeId, { enabled: reading });
-  const { count: weekCount } = useChangeCount(reading ? observeId : null);
   const recent = useRecentChanges(observeId, { enabled: reading });
-  // The week's changes are seen once this page opens on them: the Reports
+  // The changes are seen once this page opens on them: the Reports
   // tab's "N new" then counts only the ones after now.
   useEffect(() => {
     if (reading && observeId) markChangesSeen(observeId);
@@ -1128,13 +1142,11 @@ export default function WhyListPage() {
   // The flag turned out off while the route was still registered.
   if (!flag.enabled) return <Navigate to="/404" replace />;
 
-  const week = changeWindow();
-  // The week's count until the two weeks' changes are read; then the
-  // design's line, its count opening those changes.
-  let line = countLine(weekCount, week);
-  // A number moved when the line says: one that moved in the days the line
-  // names is under Moved your numbers, as the line's "M moved" and the
-  // Reports pill count it; one that moved before them is saved history.
+  // The days alone until their changes are read; then the design's line, its
+  // count opening those changes.
+  let line = daysLine(recent.range);
+  // One that moved in the days the line names is under Moved your numbers;
+  // one that moved before them is saved history.
   const movedSince = recent.range.start;
   const projectName = workspace?.project?.name;
   const open = () => setSaving(true);
@@ -1240,24 +1252,26 @@ export default function WhyListPage() {
   // name one of these changes.
   const complete = snapshots.complete && !capped && !query.isError;
   // A change reads "No effect found" only where that group lists it.
-  const rowOf = (event) => changeRow(event, roles, complete, week.start);
+  const rowOf = (event) => changeRow(event, roles, complete, movedSince);
   const changes = recent.events ? recent.events.map(rowOf) : null;
-  const weekChanges = recent.events
-    ? unnamedChanges(recent.events, roles, week.start)
+  // Every change counted that no card names, over the days the line counts
+  // them in.
+  const loose = recent.events
+    ? looseChanges(recent.events, roles, movedSince)
     : [];
-  // With no explanation at all, every change of the week is one none
-  // explains: the page lists them under the count line, as the design does,
-  // rather than only saying nothing is saved. A run still working may yet
-  // name one, so then none is listed.
+  // With no explanation at all, every change is one none explains: the page
+  // lists them under the count line, as the design does, rather than only
+  // saying nothing is saved. A run still working may yet name one, so then
+  // none is listed.
   const nothingSaved = cached && query.data.length === 0;
-  const unnamed =
+  const untied =
     complete && (snapshots.list.length > 0 || nothingSaved)
-      ? weekChanges.map((event) => changeRow(event, roles, true))
+      ? loose.map((event) => changeRow(event, roles, true))
       : [];
-  // The week's changes the explanations checked and ruled out.
+  // The changes the explanations checked and ruled out.
   const noEffect =
     complete && recent.events
-      ? noEffectChanges(recent.events, roles, week.start).map((event) =>
+      ? noEffectChanges(recent.events, roles, movedSince).map((event) =>
           changeRow(event, roles, true),
         )
       : [];
@@ -1270,13 +1284,15 @@ export default function WhyListPage() {
   };
   const groups = groupExplanations(query.data, movedSince, snapshots.byId);
   if (changes) {
-    // How many numbers moved: the cards under "Moved your numbers", once
-    // every snapshot is read (one not read may have read no number), as
-    // the server's changes summary counts them for the pill.
+    // How many of the changes moved a number, as the server's changes
+    // summary counts them for the Reports badge and the pill. With none
+    // named and a number that did move, its card says what is known of it:
+    // the line says nothing.
+    const named = movedCount(recent.events, roles, complete);
     const parts = changesLine(
       recent.events,
       recent.range,
-      complete ? groups[GROUP.MOVED].length : null,
+      named === 0 && groups[GROUP.MOVED].length > 0 ? null : named,
     );
     line = (
       <>
@@ -1334,18 +1350,18 @@ export default function WhyListPage() {
     </>
   );
   const sizeOf = (group) => {
-    if (group === GROUP.UNEXPLAINED) return unnamed.length;
+    if (group === GROUP.UNEXPLAINED) return untied.length;
     if (group === GROUP.NO_EFFECT) return noEffect.length;
     return groups[group].length;
   };
   const shown = GROUP_ORDER.filter((group) => sizeOf(group) > 0);
   if (shown.length === 0) {
-    // "No changes" only when the week's changes were all read and there were
+    // "No changes" only when the days' changes were all read and there were
     // none: not when a part of a lane was left unchecked.
     const quiet =
       recent.events !== null &&
       recent.partial.length === 0 &&
-      weekChanges.length === 0;
+      loose.length === 0;
     return frame(
       <>
         {stale}
@@ -1369,7 +1385,7 @@ export default function WhyListPage() {
             gap: 1.5,
           }}
         >
-          {(ruledOut ? noEffect : unnamed).map((change) => (
+          {(ruledOut ? noEffect : untied).map((change) => (
             <UnexplainedCard
               key={change.id}
               change={change}
@@ -1413,7 +1429,9 @@ export default function WhyListPage() {
   return frame(
     <>
       {stale}
-      {capped && <CapNote />}
+      {capped && (
+        <CapNote more={(changes ?? []).some((change) => !change.lead)} />
+      )}
       {shown.map((group) => (
         <Group key={group} group={group} count={sizeOf(group)}>
           {listOf(group)}

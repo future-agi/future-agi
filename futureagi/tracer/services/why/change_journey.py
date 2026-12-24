@@ -22,7 +22,13 @@ from django.db.models.lookups import IsNull, Range
 from tracer.models.why import SENT_KINDS, ChangeMarker
 from tracer.services.topics import measures
 from tracer.services.topics.change_dimensions import CHANGE_KEYS, canonical_dimensions
-from tracer.services.why import deployment_sample, lanes, series, topic_series
+from tracer.services.why import (
+    change_points,
+    deployment_sample,
+    lanes,
+    series,
+    topic_series,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -42,13 +48,22 @@ def _utc(value):
     return lanes.utc(datetime.fromisoformat(value) if isinstance(value, str) else value)
 
 
-def _period(points, bucket):
-    # Same unit as the main chart's segmentation (unweighted bucket means).
+def _period(points, bucket, fewest=0):
+    """The days (or hours) of one level, as the main chart's segments read
+    them: the mean of its buckets, each counted alike, but for a rate's of
+    under ``fewest`` rows, or the mean over all its rows when every bucket is
+    one of those. ``n`` counts every row."""
+    n = sum(int(p.get("n") or 0) for p in points)
+    counted = change_points.settled(points, fewest)
+    if counted or not n:
+        value = fmean(float(p["value"]) for p in counted or points)
+    else:
+        value = sum(float(p["value"]) * int(p.get("n") or 0) for p in points) / n
     return {
         "start": _utc(points[0]["t"]),
         "end": _utc(points[-1]["t"]) + DURATION[bucket],
-        "value": fmean(float(p["value"]) for p in points),
-        "n": sum(int(p.get("n") or 0) for p in points),
+        "value": value,
+        "n": n,
         "buckets": len(points),
     }
 
@@ -182,7 +197,9 @@ def _records(explanation, start, end):
             "topic_filters": request.get("scope", {}).get("topic_filters", []),
         }
         until, since = _days_between(request)
-        sides = (start, until or start), (since or start, end)
+        # A read of the days after a boundary alone may start past them all.
+        since = max(since or start, start)
+        sides = (start, until or start), (since, end)
         source = (
             _observations(topic_series._two_sides(project, scoped, *sides), metric)
             .values(
@@ -302,18 +319,58 @@ def _direction(metric, delta):
     return "regression" if hib == (delta < 0) else "improvement"
 
 
-def _evidence(explanation, periods):
-    """One bounded projection, shared by onset and return if available."""
+def _rows_in(points) -> int:
+    return sum(int(p.get("n") or 0) for p in points)
+
+
+def _nearest(left, right):
+    """The buckets either side of a boundary whose records one read covers:
+    all of them, or those nearest it that hold at most ROW_LIMIT together, a
+    side that needs less than half leaving the rest to the other. None when
+    even the two at the boundary hold more."""
+    if _rows_in(left) + _rows_in(right) <= ROW_LIMIT:
+        return left, right
+
+    def within(points, room):
+        kept, held = [], 0
+        for point in points:
+            held += _rows_in([point])
+            if held > room:
+                break
+            kept.append(point)
+        return kept
+
+    half = ROW_LIMIT // 2
+    before = within(reversed(left), max(half, ROW_LIMIT - _rows_in(right)))[::-1]
+    after = within(right, max(half, ROW_LIMIT - _rows_in(left)))
+    return (before, after) if before and after else None
+
+
+def _asked(explanation, period, follow_up):
+    """``period`` inside the window asked about, for a topic: its series counts
+    only the sessions of that window, which need not start or end at a midnight,
+    so its first and last day hold part of a day. A later check reads on past
+    the window's end."""
+    if explanation.request["metric"]["type"] != topic_series.TYPE:
+        return period
+    window = explanation.request["window"]
+    start = max(period["start"], _utc(window["start"]))
+    end = period["end"] if follow_up else min(period["end"], _utc(window["end"]))
+    return {**period, "start": start, "end": end}
+
+
+def _evidence(explanation, periods, follow_up=False):
+    """One bounded projection, cut into the periods given."""
     metric = explanation.request["metric"]
     if metric["type"] == series.ASK_ANSWER:
         return [], "no_exposure"
-    if sum(p["n"] for p in periods) > ROW_LIMIT:
-        return [], "too_large"
+    periods = [_asked(explanation, period, follow_up) for period in periods]
     try:
         # Optional evidence must not invalidate the saved chart. A SQL error
         # is isolated from the caller's enclosing transaction as well.
+        start = min(p["start"] for p in periods)
         with transaction.atomic():
-            rows = _records(explanation, periods[0]["start"], periods[-1]["end"])
+            rows = _records(explanation, start, max(p["end"] for p in periods))
         if len(rows) > ROW_LIMIT:
             return [], "too_large"
         sections = [
@@ -325,6 +382,34 @@ def _evidence(explanation, periods):
     except Exception as exc:  # noqa: BLE001 - preserve the primary investigation
         logger.warning("why_version_read_unavailable", error=type(exc).__name__)
         return [], "unavailable"
+
+
+def _sections(explanation, sides, bucket, follow_up=False):
+    """What each transition compares, ``(before rows, after rows, quality)``
+    for each pair of ``sides`` (their buckets). One read serves them all when
+    it can; else each reads the buckets nearest its own boundary."""
+    whole = {id(block): block for pair in sides for block in pair}
+    # A bucket of the first level is in what came after the change as well.
+    buckets = {_utc(p["t"]): p for block in whole.values() for p in block}
+    if _rows_in(buckets.values()) <= ROW_LIMIT:
+        periods = {key: _period(block, bucket) for key, block in whole.items()}
+        found, quality = _evidence(explanation, list(periods.values()), follow_up)
+        rows = dict(zip(periods, found, strict=False))
+        return [
+            (rows.get(id(left), []), rows.get(id(right), []), quality)
+            for left, right in sides
+        ]
+    out: list[tuple[list, list, str]] = []
+    for left, right in sides:
+        near = _nearest(left, right)
+        if near is None:
+            out.append(([], [], "too_large"))
+            continue
+        spans = [_period(block, bucket) for block in near]
+        found, quality = _evidence(explanation, spans, follow_up)
+        old, new = found or ([], [])
+        out.append((old, new, quality))
+    return out
 
 
 def build(explanation, points, recovered_at=None, *, follow_up=False):
@@ -356,37 +441,75 @@ def build(explanation, points, recovered_at=None, *, follow_up=False):
         if t < start and t + DURATION[bucket] > until:
             continue
         blocks[0 if t < start else 2 if cut and t >= cut else 1].append(point)
-    if follow_up:
-        blocks = blocks[1:]
-    elif not cut:
-        blocks = blocks[:2]
-    if any(not block for block in blocks):
+    before, since, returned = blocks
+    if not since or (cut and not returned) or not (before or follow_up):
         return None
-    periods = [_period(block, bucket) for block in blocks]
-    sections, quality = _evidence(explanation, periods)
+    levels: list[dict | None] = list(change.get("segments") or [])
+    was, moved_to = (levels + [None, None])[:2]
+    sides = [] if follow_up else [(_held(was, before), _held(moved_to, since))]
+    if cut:
+        sides.append((since, returned))
     kind = _direction(request["metric"], float(onset["delta"]))
+    rate = (explanation.result.get("series") or {}).get("unit") == "%"
+    few = change_points.FEW_ROWS if rate else 0
     transitions = []
-    for i in range(len(periods) - 1):
-        left, right = periods[i : i + 2]
-        evidence = (
-            differences(sections[i], sections[i + 1], bucket)
-            if sections
-            else {"changes": [], "stable": []}
-        )
-        transitions.append(
-            {
-                "kind": ("recovery" if kind == "regression" else "return")
-                if (follow_up or i)
-                else kind,
-                "at": right["start"] if (follow_up or i) else start,
-                "before": left,
-                "after": right,
-                "quality": quality,
-                "symptoms": _symptoms(sections[i], sections[i + 1]) if sections else [],
-                **evidence,
-            }
-        )
+    read = _sections(explanation, sides, bucket, follow_up)
+    for i, ((left, right), (old, new, quality)) in enumerate(
+        zip(sides, read, strict=True)
+    ):
+        came_back = follow_up or i > 0
+        earlier, after = _period(left, bucket, few), _period(right, bucket, few)
+        if not came_back:
+            earlier, after = _titled(was, earlier), _titled(moved_to, after)
+        step = {
+            "kind": ("recovery" if kind == "regression" else "return")
+            if came_back
+            else kind,
+            "at": after["start"] if came_back else start,
+            "before": earlier,
+            "after": after,
+            "quality": quality,
+            "symptoms": _symptoms(old, new) if old and new else [],
+            **(
+                differences(old, new, bucket)
+                if old and new
+                else {"changes": [], "stable": []}
+            ),
+        }
+        if old and new and len(old) + len(new) < step["before"]["n"] + after["n"]:
+            # The records nearest the boundary stand in for all of them.
+            step["read"] = {"before": len(old), "after": len(new)}
+        transitions.append(step)
     return {"transitions": transitions, "bucket": bucket}
+
+
+def _held(segment, points):
+    """The buckets of one level of the change, as the detector split it: the
+    level its page is titled with, not the mean of every one before the
+    change or since. A level read over a whole stretch of sessions, which
+    says how many (``n``), has all of its side's buckets."""
+    if not segment or segment.get("n") is not None:
+        return points
+    if not segment.get("start") or not segment.get("end"):
+        return points
+    start, end = _utc(segment["start"]), _utc(segment["end"])
+    return [point for point in points if start <= _utc(point["t"]) <= end] or points
+
+
+def _titled(segment, period):
+    """``period`` at the level its page is titled with. One read over a whole
+    stretch of sessions (``change_points.level_split``) has that stretch's own
+    times and count: its split can fall inside a day, and a day of two
+    sessions weighs two sessions in it."""
+    if not segment or not isinstance(segment.get("mean"), (int, float)):
+        return period
+    found = {**period, "value": float(segment["mean"])}
+    if segment.get("n") is not None:
+        found["n"] = int(segment["n"])
+        found["start"] = _utc(segment["start"])
+        # A stretch's own end is the second before the next one.
+        found["end"] = _utc(segment["end"]) + timedelta(seconds=1)
+    return found
 
 
 def _marker_url(value):

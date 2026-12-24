@@ -362,6 +362,52 @@ def test_the_change_explained_is_the_one_the_page_shows(
     assert "new" in result["verdict"]["sentence"]
 
 
+def test_failure_and_recovery_starts_from_the_levels_of_the_title(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """Two weeks of a topic split inside a day: the change's own section gives
+    the two levels of the title, over every session of each week, the hours of
+    the split day included."""
+    now = (timezone.now() - timedelta(days=1)).replace(
+        hour=15, minute=0, second=0, microsecond=0
+    )
+    before = [(14, 20, 18), (10, 60, 54), (7.2, 20, 2)]
+    after = [(6.9, 40, 4), (4, 60, 30), (0.2, 20, 10)]
+    # The same first and last days, outside the two weeks.
+    outside = [(14.1, 7, 0), (-0.1, 7, 7)]
+    split = now - timedelta(days=7)
+    _seeded(
+        observe_project,
+        subject,
+        now,
+        [*before, *after, *outside],
+        lambda at: "new" if at >= split else "old",
+    )
+
+    row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
+    result, _ = _explained(row, monkeypatch)
+    explanations.save(str(row.pk))
+    row.refresh_from_db()
+
+    was, moved_to = result["change"]["segments"]
+    assert (was["mean"], was["n"]) == (pytest.approx(74), 100)
+    assert (moved_to["mean"], moved_to["n"]) == (pytest.approx(100 * 44 / 120), 120)
+    [step] = row.result["change_journey"]["transitions"]
+    for side, level in (("before", was), ("after", moved_to)):
+        assert step[side]["value"] == level["mean"]
+        assert step[side]["n"] == level["n"]
+        assert step[side]["start"] == level["start"]
+    assert step["before"]["end"] == step["after"]["start"] == row.request["split_at"]
+    # The versions come from the whole days either side of the split day, and
+    # from the window's own part of its first and last one.
+    assert step["quality"] == "observed"
+    assert step["read"] == {"before": 80, "after": 80}
+    models = [change for change in step["changes"] if change["key"] == "model"]
+    assert [(m["before"]["label"], m["after"]["label"]) for m in models] == [
+        ("old", "new")
+    ]
+
+
 def test_too_few_sessions_say_so_with_both_levels(
     auth_client, observe_project, subject, monkeypatch
 ):
@@ -396,6 +442,118 @@ def test_a_gap_that_can_be_chance_is_no_change(
     assert "went from 50% (60 sessions) to 55% (60 sessions)." in sentence
     assert "comes up by chance about 1 in 2 times." in sentence
     assert result["family"] == "noise"
+
+
+def test_a_steady_topic_still_names_a_change_inside_its_days(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """Nothing moved, so there is no day to look just before: the changes of
+    the whole window are read, and a lane with one never reads unchanged."""
+    now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    start = now - timedelta(days=14)
+    _seeded(observe_project, subject, now, [(ago, 20, 10) for ago in range(14, 0, -1)])
+    body = _request(observe_project, subject.pk)
+    body.update(start=start.isoformat(), end=now.isoformat(), bucket="day")
+    switch = lanes.event(
+        "model",
+        "new",
+        now - timedelta(days=8),
+        "old → new",
+        "from span attribute model",
+        "new",
+        ramp=[{"t": now - timedelta(days=8), "share": 1.0}],
+    )
+
+    result, seen = _explained(_row(_start(auth_client, body)), monkeypatch, [switch])
+
+    assert result["change"]["is_noise"] is True
+    assert seen == [(start, now)]
+    model = next(row for row in result["sources"] if row["source"] == "model")
+    assert model["event_id"] == switch["id"]
+    assert model["word"].startswith("old → new, ")
+
+
+def test_days_of_a_few_sessions_make_no_normal_range(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """Ten even days, then two of one session each: the range is read from
+    the ten, and the last of them is what is set against it."""
+    now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    even = [(ago, 20, 11 if ago % 2 else 9) for ago in range(13, 3, -1)]
+    _seeded(observe_project, subject, now, [*even, (3, 1, 0), (1, 1, 1)])
+    body = _request(observe_project, subject.pk)
+    body.update(
+        start=(now - timedelta(days=14)).isoformat(), end=now.isoformat(), bucket="day"
+    )
+
+    result, _ = _explained(_row(_start(auth_client, body)), monkeypatch)
+
+    band = result["change"]["normal_band"]
+    assert 35 < band["lo"] < 45 and 55 < band["hi"] < 65
+    day = now - timedelta(days=4)
+    assert f"on {day:%b} {day.day} is inside" in result["verdict"]["sentence"]
+    # The days themselves stay in the series, with how many sessions each had.
+    assert [point["n"] for point in result["series"]["points"]][-2:] == [1, 1]
+
+
+def test_a_topic_does_not_rise_in_days_of_one_session(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """Eleven days near 90%, then three with one resolved session each: the
+    page answers that they are too few to tell, not why it rose to 100%, and
+    still names a change of those days."""
+    now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    steady = [(ago, 20, 17 if ago % 2 else 18) for ago in range(14, 3, -1)]
+    _seeded(observe_project, subject, now, [*steady, (3, 1, 1), (2, 1, 1), (1, 1, 1)])
+    body = _request(observe_project, subject.pk)
+    body.update(
+        start=(now - timedelta(days=14)).isoformat(), end=now.isoformat(), bucket="day"
+    )
+    switch = lanes.event(
+        "model",
+        "new",
+        now - timedelta(days=2),
+        "old → new",
+        "from span attribute model",
+        "new",
+        ramp=[{"t": now - timedelta(days=2), "share": 1.0}],
+    )
+
+    result, _ = _explained(_row(_start(auth_client, body)), monkeypatch, [switch])
+
+    assert result["change"]["onset"] is None and result["change"]["thin"] is True
+    assert result["verdict"]["headline"] == "Too few to tell"
+    assert result["verdict"]["sentence"] == (
+        "The Refund status resolution rate reads differently only on days with a "
+        "few readings each, too few to tell a change from chance."
+    )
+    assert result["family"] is None and result["odds"] is None
+    model = next(row for row in result["sources"] if row["source"] == "model")
+    assert model["event_id"] == switch["id"]
+
+
+def test_a_range_that_holds_nearly_any_rate_is_not_given(
+    auth_client, observe_project, subject, monkeypatch
+):
+    now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    resolved = [4, 5, 2, 2, 1, 4, 2, 2, 4, 3]
+    days = [(12 - i, 6, hits) for i, hits in enumerate(resolved)]
+    _seeded(observe_project, subject, now, days)
+    body = _request(observe_project, subject.pk)
+    body.update(
+        start=(now - timedelta(days=14)).isoformat(), end=now.isoformat(), bucket="day"
+    )
+
+    result, _ = _explained(_row(_start(auth_client, body)), monkeypatch)
+
+    assert result["change"]["normal_band"]["method"] == "none"
+    assert result["change"]["wide"] is True
+    assert result["odds"] is None
+    assert result["verdict"]["headline"] == "Not a real change"
+    assert result["verdict"]["sentence"] == (
+        "The Refund status resolution rate swings too widely from day to day to "
+        "have a normal range, and no lasting change stands out."
+    )
 
 
 def test_a_topics_month_is_set_against_the_month_before(

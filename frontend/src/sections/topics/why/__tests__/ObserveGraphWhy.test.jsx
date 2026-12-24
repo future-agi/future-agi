@@ -33,7 +33,8 @@ vi.mock("src/api/project/project-detail", () => ({
 vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => state.canRun,
 }));
-vi.mock("../whyApi", () => ({
+vi.mock("../whyApi", async (importOriginal) => ({
+  ...(await importOriginal()),
   useWhyMarkers: () => ({
     data: [
       { id: "m1", name: "Routed model traffic", at: "2026-07-03T12:00:00Z" },
