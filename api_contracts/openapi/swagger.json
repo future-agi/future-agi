@@ -194604,7 +194604,6 @@
                 "org_id",
                 "virtual_server_id",
                 "tool",
-                "args_hash",
                 "principal",
                 "status",
                 "requested_at",

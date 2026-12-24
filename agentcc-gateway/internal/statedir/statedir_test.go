@@ -554,7 +554,7 @@ func TestRemoveOwnerLeavesNothingOfItAndEverythingOfTheOthers(t *testing.T) {
 	if removed, _, err := d.RemoveOwner("alpha"); removed != 0 || err != nil {
 		t.Fatalf("the second time: %d, %v", removed, err)
 	}
-	d.removed["alpha"] = time.Now().Add(-refuseRemovedFor - time.Second)
+	d.removed["alpha"] = time.Now().Add(-RefuseFor - time.Second)
 	if err := d.PutFor("alpha", "a3", nil, nil); err != nil {
 		t.Fatalf("after the hour: %v", err)
 	}
@@ -628,6 +628,7 @@ func TestWhoseARecordIs(t *testing.T) {
 func TestRemoveOwnerMissesNoRecordThatIsBeingWritten(t *testing.T) {
 	d := openDir(t, t.TempDir(), 1<<30)
 	var writers sync.WaitGroup
+	written := make(chan struct{}, 1)
 	for w := range 8 {
 		writers.Go(func() {
 			for i := 0; ; i++ {
@@ -639,10 +640,14 @@ func TestRemoveOwnerMissesNoRecordThatIsBeingWritten(t *testing.T) {
 					t.Error(err)
 					return
 				}
+				select {
+				case written <- struct{}{}:
+				default:
+				}
 			}
 		})
 	}
-	time.Sleep(20 * time.Millisecond)
+	<-written
 	d.RefuseOwner("alpha", true)
 	removed, _, err := d.RemoveOwner("alpha")
 	writers.Wait()
