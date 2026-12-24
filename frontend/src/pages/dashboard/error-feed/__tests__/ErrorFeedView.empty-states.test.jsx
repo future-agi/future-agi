@@ -350,14 +350,16 @@ describe("ErrorFeedView empty and failure states", () => {
       { id: "p-1", name: "Checkout bot" },
     ]);
     const tenRows = Array.from({ length: 10 }, (_, i) => ({
-      id: `E-${i + 1}`,
-      title: `Issue ${i + 1}`,
-      project_id: "p-1",
-      project_name: "Checkout bot",
-      status: "for_review",
+      cluster_id: `c-${i + 1}`,
+      error: { name: `Issue ${i + 1}`, type: "ToolError" },
+      source: "scanner",
       severity: "high",
-      occurrences: 2,
+      status: "for_review",
+      trace_count: 2,
       users_affected: 1,
+      fix_layer: "tools",
+      trends: [],
+      last_seen: new Date().toISOString(),
     }));
     axiosGet.mockImplementation(async (_url, config) => {
       if (config?.params?.offset === 10) {
