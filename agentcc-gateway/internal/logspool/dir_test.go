@@ -430,7 +430,7 @@ func TestFolderSpoolDropsNothingWhenTheDiskTakesNothing(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(logs, 0o700) })
 	if evicted, err := s.Put(context.Background(), batch(t, entry("org-a", "req-2", 1, time.Now()))); evicted.Batches != 0 || err == nil {
-		t.Fatalf("dropped %d batches, %v", evicted, err)
+		t.Fatalf("dropped %d batches, %v", evicted.Batches, err)
 	}
 	if got := requestIDs(t, s); !reflect.DeepEqual(got, []string{"req-1"}) {
 		t.Fatalf("the spool holds %v, want the first batch", got)
@@ -447,7 +447,7 @@ func TestFolderSpoolDropsNothingForABatchThatDoesNotFit(t *testing.T) {
 	big := entry("org-a", "req-big", 1, time.Now())
 	big = append(big[:len(big)-1], []byte(`,"pad":"`+strings.Repeat("x", 20<<10)+`"}`)...)
 	if evicted, err := s.Put(context.Background(), batch(t, big)); evicted.Batches != 0 || !errors.Is(err, ErrTooLarge) {
-		t.Fatalf("dropped %d batches, %v", evicted, err)
+		t.Fatalf("dropped %d batches, %v", evicted.Batches, err)
 	}
 	if got := requestIDs(t, s); len(got) != 2 {
 		t.Fatalf("the spool holds %v, want both", got)
