@@ -369,6 +369,77 @@ func TestBatchStoreKeepsAFinishedBatchForTheRetentionWithoutALease(t *testing.T)
 	}
 }
 
+// The retention is a setting, so batches with different ones share the two
+// listing sets, also when a replica of an earlier version runs next to this
+// one. A write with a shorter time never takes an older batch off a listing.
+func TestBatchStoreAShorterRetentionKeepsOlderBatchesListed(t *testing.T) {
+	store, client, prefix := newTestBatchStore(t)
+	ctx := context.Background()
+	const long, short = 72 * time.Hour, time.Minute
+	sets := []string{prefix + "org:" + testBatchOrg, prefix + "all"}
+	setsAreKept := func(after string, min, max time.Duration) {
+		t.Helper()
+		for _, key := range sets {
+			if ttl, err := client.Redis().PTTL(ctx, key).Result(); err != nil || ttl <= min || ttl > max {
+				t.Errorf("after %s %s is kept %v, %v; want more than %v and at most %v", after, key, ttl, err, min, max)
+			}
+		}
+	}
+	create := func(id string, ttl time.Duration) {
+		t.Helper()
+		if err := store.Create(ctx, id, testBatchOrg, testBatchOwner, testBatchRecord(id, testBatchOrg, "processing", "", 0), testBatchLease, ttl); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	create("batch-short-first", short)
+	setsAreKept("a first batch kept a minute", 0, short)
+	create("batch-long", long)
+	setsAreKept("a batch kept 72 h", 71*time.Hour, long)
+	create("batch-short", short)
+	setsAreKept("a new batch kept a minute", 71*time.Hour, long)
+	if _, _, err := store.Renew(ctx, "batch-short", testBatchOrg, testBatchOwner, testBatchLease, short); err != nil {
+		t.Fatal(err)
+	}
+	setsAreKept("a renewal of it", 71*time.Hour, long)
+	w := testBatchWrite("batch-short", "completed", 3, true, nil)
+	w.TTL = short
+	if kept, err := store.Save(ctx, w); err != nil || !kept {
+		t.Fatalf("final write = %v, %v", kept, err)
+	}
+	setsAreKept("its final write", 71*time.Hour, long)
+	if ttl, err := client.Redis().PTTL(ctx, prefix+"batch-short").Result(); err != nil || ttl > short {
+		t.Errorf("the batch itself is kept %v, %v; want at most a minute", ttl, err)
+	}
+
+	// The other two writes lengthen the time as well.
+	for _, write := range []struct {
+		name string
+		do   func() error
+	}{
+		{"a renewal with 72 h", func() error {
+			_, _, err := store.Renew(ctx, "batch-long", testBatchOrg, testBatchOwner, testBatchLease, long)
+			return err
+		}},
+		{"a final write with 72 h", func() error {
+			w := testBatchWrite("batch-long", "completed", 3, true, nil)
+			w.TTL = long
+			_, err := store.Save(ctx, w)
+			return err
+		}},
+	} {
+		for _, key := range sets {
+			if err := client.Redis().PExpire(ctx, key, short).Err(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := write.do(); err != nil {
+			t.Fatalf("%s: %v", write.name, err)
+		}
+		setsAreKept(write.name, 71*time.Hour, long)
+	}
+}
+
 // A final write carries every result of a large batch.
 func TestBatchStoreFinalWriteTakesThousandsOfResults(t *testing.T) {
 	store, client, prefix := newTestBatchStore(t)

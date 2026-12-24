@@ -352,7 +352,7 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 		// same actual wire input.
 		owned, err := cloneCheckInput(input)
 		if err != nil {
-			return e.handleError(ctx, rule, err), ""
+			return e.handleError(ctx, rule, err, input), ""
 		}
 		owned.Action = effectiveAction
 		if mutates {
@@ -378,7 +378,7 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 		// or timed-out checks never leave partial edits.
 		owned, err := cloneCheckInput(input)
 		if err != nil {
-			return e.handleError(ctx, rule, err), ""
+			return e.handleError(ctx, rule, err, input), ""
 		}
 		owned.Action = effectiveAction
 		if owned.Request != nil {
@@ -497,7 +497,7 @@ func (e *Engine) runAsync(ctx context.Context, rule resolvedRule, input *CheckIn
 	if input != nil {
 		owned, err := asyncCheckInput(input)
 		if err != nil {
-			e.handleError(ctx, rule, err)
+			e.handleError(ctx, rule, err, input)
 			return
 		}
 		input = owned
