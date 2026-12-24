@@ -18,7 +18,7 @@ from omega_hub.models import (
     Report,
     Submission,
 )
-from omega_hub.services import bundle_locks, checker_presence, notify
+from omega_hub.services import bundle_locks, checker_presence, notify, outbox
 
 
 def _age(value, now) -> float:
@@ -66,6 +66,14 @@ def snapshot(*, now=None) -> dict[str, float]:
         "omega_hub_checker_errors_total_1h": float(errors.count()),
         "omega_hub_email_outbox_pending": float(outbox_pending.count()),
         "omega_hub_email_outbox_oldest_pending_age_seconds": _age(oldest_pending, now),
+        "omega_hub_email_outbox_dead": float(outbox.given_up().count()),
+        # The part that pages. A page that could not be sent does not ask for another one.
+        "omega_hub_email_outbox_dead_1h": float(
+            outbox.given_up()
+            .filter(dead_at__gte=hour_ago)
+            .exclude(template="ops_alert")
+            .count()
+        ),
         # Zero means no checker has claimed yet; queue age is the separate
         # signal used for stall paging and avoids false pages after idle time.
         "omega_hub_checker_seconds_since_last_claim": _age(latest_claim, now),

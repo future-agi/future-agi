@@ -3,6 +3,7 @@ package tenant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -30,6 +31,9 @@ const (
 	// orgSyncPageTimeout bounds one page. A control plane without pages sends
 	// every org in one answer, which must fit in it too.
 	orgSyncPageTimeout = 15 * time.Second
+	// orgSyncPageRetries is how many times a page that failed in passing
+	// (passingError) is asked for again before the load fails.
+	orgSyncPageRetries = 3
 )
 
 // Variables so tests can shorten them.
@@ -43,6 +47,9 @@ var (
 	// hundreds of MB of its memory, and the control plane sends as much to
 	// every replica at every sync.
 	orgSyncWarnBytes = 100 << 20
+	// orgSyncPageRetryWait is the wait before a failed page is asked for
+	// again. It doubles each time: 7 s for all of orgSyncPageRetries.
+	orgSyncPageRetryWait = time.Second
 )
 
 // syncHTTPClient is a shared, reusable HTTP client for control plane sync.
@@ -64,6 +71,13 @@ type orgConfigPage struct {
 	NextAfterID   string                     `json:"next_after_id"`
 }
 
+// passingError is a failure of one page that may be gone at the next try: no
+// answer, a timeout, a 5xx or a 429. A refusal (another 4xx) and an answer the
+// gateway cannot use come back the same.
+type passingError struct{ error }
+
+func (e passingError) Unwrap() error { return e.error }
+
 // fetchOrgConfigPage fetches the page of orgs after afterID (the first page
 // when empty) and returns it with its size in bytes.
 func fetchOrgConfigPage(ctx context.Context, endpoint, adminToken, afterID string) (*orgConfigPage, int, error) {
@@ -81,18 +95,22 @@ func fetchOrgConfigPage(ctx context.Context, endpoint, adminToken, afterID strin
 
 	resp, err := syncHTTPClient.Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("control plane unreachable: %w", err)
+		return nil, 0, passingError{fmt.Errorf("control plane unreachable: %w", err)}
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, 0, fmt.Errorf("control plane returned status %d from %s: %s", resp.StatusCode, models.RedactCredentials(endpoint), models.RedactSecrets(string(body)))
+		err := fmt.Errorf("control plane returned status %d from %s: %s", resp.StatusCode, models.RedactCredentials(endpoint), models.RedactSecrets(string(body)))
+		if resp.StatusCode >= http.StatusInternalServerError || resp.StatusCode == http.StatusTooManyRequests {
+			err = passingError{err}
+		}
+		return nil, 0, err
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, orgSyncPageMaxBytes+1))
 	if err != nil {
-		return nil, 0, fmt.Errorf("reading sync response: %w", err)
+		return nil, 0, passingError{fmt.Errorf("reading sync response: %w", err)}
 	}
 	if len(body) > orgSyncPageMaxBytes {
 		return nil, 0, fmt.Errorf("sync response is larger than %d bytes", orgSyncPageMaxBytes)
@@ -110,6 +128,30 @@ func fetchOrgConfigPage(ctx context.Context, endpoint, adminToken, afterID strin
 		return nil, 0, fmt.Errorf("sync response has no result")
 	}
 	return &page, len(body), nil
+}
+
+// fetchOrgConfigPageRetrying is fetchOrgConfigPage for page number n of a load.
+// It asks again for a page that failed in passing, so that the pages before it
+// are not loaded once more. A failed first page has none before it, and is left to the
+// caller's own schedule.
+func fetchOrgConfigPageRetrying(ctx context.Context, endpoint, adminToken, afterID string, n int) (*orgConfigPage, int, error) {
+	for retry := 0; ; retry++ {
+		page, size, err := fetchOrgConfigPage(ctx, endpoint, adminToken, afterID)
+		var passing passingError
+		if !errors.As(err, &passing) || n == 1 || retry == orgSyncPageRetries || ctx.Err() != nil {
+			return page, size, err
+		}
+		wait := jittered(orgSyncPageRetryWait << retry)
+		slog.Info("control plane sync: an org config page failed, asking for it again",
+			"page", n, "retry_in", wait.Round(time.Millisecond).String(), "error", err)
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, 0, err
+		case <-timer.C:
+		}
+	}
 }
 
 // SyncFromControlPlane fetches all org configs from the Django control plane
@@ -155,12 +197,20 @@ func SyncFromControlPlane(ctx context.Context, baseURL, adminToken string, store
 		if pages >= maxOrgSyncPages {
 			return fmt.Errorf("control plane sync: org configs did not end after %d pages", maxOrgSyncPages)
 		}
-		page, size, err := fetchOrgConfigPage(ctx, endpoint, adminToken, afterID)
+		page, size, err := fetchOrgConfigPageRetrying(ctx, endpoint, adminToken, afterID, pages+1)
 		if err != nil {
 			return fmt.Errorf("org config page %d: %w", pages+1, err)
 		}
 		pages++
 		totalBytes += size
+		// The load fails as a whole. Applied without the pages after this one,
+		// it would drop their orgs.
+		if totalBytes > store.syncMaxBytes {
+			slog.Error("control plane sync: the org configs are too large to load, keeping the ones this gateway has",
+				"bytes_read", totalBytes, "max_bytes", store.syncMaxBytes, "pages_read", pages,
+				"setting", "control_plane.org_sync_max_bytes", "env", "AGENTCC_ORG_SYNC_MAX_BYTES")
+			return fmt.Errorf("control plane sync: the org configs are larger than %d bytes together (control_plane.org_sync_max_bytes)", store.syncMaxBytes)
+		}
 
 		for _, orgID := range page.UnbuiltOrgIDs {
 			allOrgIDs[orgID] = struct{}{}

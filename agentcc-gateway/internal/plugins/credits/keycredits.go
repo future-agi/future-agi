@@ -107,12 +107,12 @@ func (p *Plugin) managedKey(rc *models.RequestContext) (*auth.APIKey, string) {
 }
 
 func errKeyCreditsExhausted(balanceUSD float64) *models.APIError {
-	return &models.APIError{
+	return (&models.APIError{
 		Status:  http.StatusPaymentRequired,
 		Type:    "insufficient_credits",
 		Code:    "payment_required",
 		Message: fmt.Sprintf("Insufficient credits. Current balance: $%.4f. Top up to continue.", balanceUSD),
-	}
+	}).MarkLimitRefusal()
 }
 
 func errKeyCreditStateUnavailable() *models.APIError {
