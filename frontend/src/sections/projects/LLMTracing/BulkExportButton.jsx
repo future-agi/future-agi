@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, MenuItem, Select, Typography } from "@mui/material";
 import axios, { endpoints } from "src/utils/axios";
@@ -6,6 +6,8 @@ import IntegrationAdminOnly from "src/sections/settings/integrations/Integration
 import { useCanManageIntegrations } from "src/sections/settings/integrations/access";
 import BulkExportScheduleDialog from "./BulkExportScheduleDialog";
 import BulkExportSchedulesDialog from "./BulkExportSchedulesDialog";
+import { fetchExportColumns } from "./bulkExportCatalog";
+import { requestErrorMessage } from "./exportScheduleAccess";
 
 const isPending = (job) =>
   job?.status === "queued" || job?.status === "running";
@@ -24,12 +26,26 @@ export default function BulkExportButton({
   const canManageSchedules = useCanManageIntegrations();
   const [format, setFormat] = useState("csv");
   const [fields, setFields] = useState([]);
+  const [fieldsFor, setFieldsFor] = useState(null);
   const [compression, setCompression] = useState("none");
   const [optionsDialog, setOptionsDialog] = useState(null);
   const [managingSchedules, setManagingSchedules] = useState(false);
+  const [notice, setNotice] = useState("");
+
+  const exportFilters = useMemo(
+    () => ({
+      filters: filters || [],
+      ...(rowType === "traces" ? { attribute_keys: attributeKeys } : {}),
+      ...(rowType === "traces" && bookmarkedOnly ? { bookmarked: true } : {}),
+    }),
+    [filters, rowType, attributeKeys, bookmarkedOnly],
+  );
+  const exportFiltersKey = JSON.stringify(exportFilters);
 
   useEffect(() => {
     setFields([]);
+    setFieldsFor(null);
+    setNotice("");
     setOptionsDialog(null);
     setManagingSchedules(false);
   }, [projectId, rowType]);
@@ -82,27 +98,52 @@ export default function BulkExportButton({
     creatingRef.current = true;
     setCreating(true);
     setError("");
+    setNotice("");
     setJob(null);
     try {
+      let sendFields = fields;
+      if (fields.length && fieldsFor !== exportFiltersKey) {
+        const known = new Set(
+          (
+            await fetchExportColumns(projectId, rowType, exportFiltersKey)
+          ).map((c) => c.id),
+        );
+        sendFields = fields.filter((id) => known.has(id));
+        if (!sendFields.length) {
+          if (mounted.current)
+            setError(
+              "None of the picked fields are in this view any more. Open Export options and pick fields again.",
+            );
+          return;
+        }
+        if (mounted.current) {
+          setFields(sendFields);
+          setFieldsFor(exportFiltersKey);
+          if (sendFields.length < fields.length)
+            setNotice(
+              "Fields no longer in this view were left out of the export.",
+            );
+        }
+      }
       const { data } = await axios.post(endpoints.project.createBulkExport, {
         project_id: projectId,
         row_type: rowType,
-        filters: {
-          filters: filters || [],
-          ...(rowType === "traces" ? { attribute_keys: attributeKeys } : {}),
-          ...(rowType === "traces" && bookmarkedOnly
-            ? { bookmarked: true }
-            : {}),
-        },
+        filters: exportFilters,
         format,
-        ...(fields.length || compression !== "none"
-          ? { fields, compression }
+        ...(sendFields.length || compression !== "none"
+          ? { fields: sendFields, compression }
           : {}),
       });
       if (mounted.current) setJob(data);
-    } catch {
-      if (mounted.current)
-        setError("Export could not be queued. Please retry.");
+    } catch (e) {
+      if (mounted.current) {
+        const reason = requestErrorMessage(e, "");
+        setError(
+          reason
+            ? `Export could not be queued: ${reason}`
+            : "Export could not be queued. Please retry.",
+        );
+      }
     } finally {
       creatingRef.current = false;
       if (mounted.current) setCreating(false);
@@ -219,19 +260,15 @@ export default function BulkExportButton({
           schedule={optionsDialog === "schedule"}
           projectId={projectId}
           rowType={rowType}
-          filters={{
-            filters: filters || [],
-            ...(rowType === "traces" ? { attribute_keys: attributeKeys } : {}),
-            ...(rowType === "traces" && bookmarkedOnly
-              ? { bookmarked: true }
-              : {}),
-          }}
+          filters={exportFilters}
           format={format}
           initialFields={fields}
           initialCompression={compression}
           onApply={(nextFields, nextCompression) => {
             setFields(nextFields);
+            setFieldsFor(exportFiltersKey);
             setCompression(nextCompression);
+            setNotice("");
           }}
           onClose={() => setOptionsDialog(null)}
         />
@@ -239,6 +276,11 @@ export default function BulkExportButton({
       {(creating || isPending(job)) && (
         <Typography variant="caption" role="status">
           Preparing export{job?.row_count ? ` (${job.row_count} rows)` : ""}…
+        </Typography>
+      )}
+      {notice && (
+        <Typography variant="caption" role="status">
+          {notice}
         </Typography>
       )}
       {job?.status === "completed" && job.download_url && (
