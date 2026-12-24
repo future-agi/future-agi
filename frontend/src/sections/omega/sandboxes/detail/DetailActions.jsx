@@ -14,7 +14,10 @@ import { ClosableDialog } from "src/components/custom-dialog";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import {
+  copyThere,
+  isCopyThere,
   isMade,
+  isSnapshotThere,
   isUnanswered,
   makeErrorText,
   snapshotTaken,
@@ -94,9 +97,16 @@ export default function DetailActions({ sandbox, onLeaving }) {
     (client, input, sent) => client.fork(sandbox.id, input, sent),
     {
       subject: sandbox.id,
-      onMade: (created, { here }) => {
+      isThere: isCopyThere,
+      onMade: (created, { here, again }) => {
         const done = `Forked ${sandbox.name}`;
-        if (!created?.id || here) {
+        if (created?.id && again)
+          notifyLink(copyThere(created), {
+            link: "Open the copy",
+            to: sandboxPath(created.id),
+            variant: "info",
+          });
+        else if (!created?.id || here) {
           enqueueSnackbar(done, { variant: "success" });
           if (created?.id) navigate(sandboxPath(created.id));
         } else
@@ -120,6 +130,8 @@ export default function DetailActions({ sandbox, onLeaving }) {
     (client, _, sent) => client.snapshot(sandbox.id, sent),
     {
       subject: sandbox.id,
+      isThere: (client, snapshot) =>
+        isSnapshotThere(client, sandbox.id, snapshot),
       onMade: (snapshot, { again }) =>
         enqueueSnackbar(snapshotTaken(snapshot, again), {
           variant: again ? "info" : "success",

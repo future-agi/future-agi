@@ -6,15 +6,26 @@ const NO_KEY = new Set([
   "invalid_session_exchange_response",
 ]);
 
+/** No key came, or it was refused: the request of this key was not sent. */
+const KEY_FAILED = new Set([
+  ...NO_KEY,
+  "session_exchange_throttled",
+  "session_exchange_refused",
+]);
+
 /** The request never left the browser, so it can't have changed anything. */
 export const wasNotSent = (error) =>
   NO_KEY.has(error?.code) && !error.leftBefore;
 
 /** The first send had left already; only the second one got no key. */
 export function leftBefore(error) {
-  if (NO_KEY.has(error?.code)) error.leftBefore = true;
+  if (KEY_FAILED.has(error?.code)) error.leftBefore = true;
   return error;
 }
+
+/** Such a second key may come as soon as the connection is back. */
+export const waitsForKey = (error) =>
+  Boolean(error?.leftBefore) && NO_KEY.has(error.code);
 
 const isOffline = () => !onlineManager.isOnline();
 

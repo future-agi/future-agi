@@ -16,6 +16,7 @@ import { ClosableDialog } from "src/components/custom-dialog";
 
 import {
   isMade,
+  isSnapshotThere,
   isUnanswered,
   makeErrorText,
   snapshotTaken,
@@ -229,6 +230,8 @@ export default function SnapshotsTab({ sandbox }) {
   const [deleting, setDeleting] = useState(null);
   const take = useMakeOnce((api, _, sent) => api.snapshot(sandbox.id, sent), {
     subject: sandbox.id,
+    isThere: (client, snapshot) =>
+      isSnapshotThere(client, sandbox.id, snapshot),
     onMade: (snapshot, { again }) =>
       enqueueSnackbar(snapshotTaken(snapshot, again), {
         variant: again ? "info" : "success",

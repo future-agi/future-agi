@@ -4,7 +4,7 @@ import { useSnackbar } from "notistack";
 
 import { OMEGA_STATE } from "../../shared/omegaStates";
 import { formatDateTime } from "../lib/format";
-import { wasNotSent, wouldWait } from "../lib/notSent";
+import { waitsForKey, wasNotSent, wouldWait } from "../lib/notSent";
 import { isSandboxMachineDown, sandboxErrorText } from "../lib/offerCopy";
 import { PLACE_CHANGED, requestPlace } from "../lib/requestPlace";
 import {
@@ -90,7 +90,7 @@ const brokeOff = (error) =>
 /** The browser got nothing back at all, or not all of it. */
 const connectionLost = (error) =>
   brokeOff(error) ||
-  Boolean(error?.leftBefore) ||
+  waitsForKey(error) ||
   (error?.state === OMEGA_STATE.UNAVAILABLE &&
     error.status == null &&
     (error.code ?? "network_error") === "network_error");
@@ -104,6 +104,7 @@ export const isUnanswered = (error) =>
   isStillWorking(error) ||
   gatewayGaveUp(error) ||
   connectionLost(error) ||
+  Boolean(error?.leftBefore) ||
   isSandboxMachineDown(error);
 
 /** Soon after a lost answer, then slower while the server is still working. */
@@ -152,6 +153,31 @@ export const snapshotTaken = (snapshot, again) =>
     ? `The snapshot is there, taken ${formatDateTime(snapshot?.createdAt)}. Press again if you need a newer one.`
     : "Snapshot taken";
 
+/**
+ * The same for a copy: work done after it was made is not in it, so it is not
+ * opened as if it were new.
+ */
+export const copyThere = (copy) =>
+  `The copy is there, made ${formatDateTime(copy.createdAt)}. What you changed after that is not in it. Press Fork again if you need a newer one.`;
+
+/**
+ * Whether what a repeated answer names still exists: the server gives the first
+ * answer for a day, also when a person has deleted the thing since.
+ */
+export const isSnapshotThere = async (api, sandboxId, snapshot) => {
+  const list = await api.snapshots(sandboxId);
+  const all = Array.isArray(list) ? list : list?.snapshots ?? [];
+  return all.some(({ id }) => id === snapshot.id);
+};
+export const isCopyThere = (api, copy) =>
+  api.get(copy.id).then(
+    ({ state }) => state !== "destroyed",
+    (error) => {
+      if (error?.status === 404) return false;
+      throw error;
+    },
+  );
+
 const WAITS =
   "Your browser has no connection, and no answer has come yet. The page waits for the connection.";
 
@@ -166,14 +192,15 @@ const WAITS =
  *
  * Every press is a request of its own, except after one that got no answer:
  * then the next press sends that same request with its old key (`again`), and
- * the server gives what the first one made, or makes it now. That ends when
- * the person has looked (`looked`), has left the page, or knows that it was
- * made. A form (`isForm`) that was changed is another request, and one that
+ * the server gives what the first one made, or makes it now. If that is gone
+ * (`isThere(api, made)` says so), the press makes a new one. The key is dropped
+ * when the person has looked (`looked`), has left the page, or knows that it
+ * was made. A form (`isForm`) that was changed is another request, and one that
  * was not says again that it was made.
  */
 export function useMakeOnce(
   run,
-  { subject, isForm = false, onMade, onFailed } = {},
+  { subject, isForm = false, isThere, onMade, onFailed } = {},
 ) {
   const queryClient = useQueryClient();
   const { enqueueSnackbar, closeSnackbar } = useSnackbar();
@@ -190,8 +217,12 @@ export function useMakeOnce(
   }, []);
 
   const mutation = useSandboxMutation(
-    async (api, { input, idempotencyKey }) => {
+    async (api) => {
       const request = last.current;
+      const send = () => {
+        const { input, idempotencyKey } = request;
+        return run(api, input, { idempotencyKey });
+      };
       request.sentAt ??= Date.now();
       // A connection that is back, or a laptop that wakes up, only later. The
       // press itself is always sent.
@@ -202,7 +233,17 @@ export function useMakeOnce(
         throw request.failure ?? new Error(PLACE_CHANGED);
       request.sent = true;
       try {
-        return await run(api, input, { idempotencyKey });
+        const made = await send();
+        if (!request.again || !isThere || (await isThere(api, made)))
+          return made;
+        Object.assign(request, {
+          input: request.pressed,
+          idempotencyKey: newIdempotencyKey(),
+          again: false,
+          failure: null,
+          sentAt: Date.now(),
+        });
+        return await send();
       } catch (error) {
         if (!turnedBack(error) || !isUnanswered(request.failure))
           request.failure = error;
@@ -260,6 +301,7 @@ export function useMakeOnce(
       : { input, idempotencyKey: newIdempotencyKey() };
     last.current = {
       ...request,
+      pressed: input,
       running: true,
       again,
       subject,
@@ -269,7 +311,7 @@ export function useMakeOnce(
       // An older server counts from the first send of the key.
       sentAt: again ? before.sentAt : null,
     };
-    mutation.mutate(request);
+    mutation.mutate();
   };
 
   /** The person has seen what became of it: the next press is a new request. */

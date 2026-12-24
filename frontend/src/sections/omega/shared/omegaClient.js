@@ -142,7 +142,7 @@ export function createOmegaClient({
     for (;;) {
       let assertion;
       try {
-        assertion = await mintAssertion();
+        assertion = await mintAssertion({ changes: method !== "GET" });
       } catch (error) {
         if (error instanceof OmegaError)
           return { ok: false, ...fieldsOf(error) };

@@ -11,6 +11,7 @@ import { createSandboxesApi } from "../api/sandboxesApi";
 import CreateSandboxDrawer from "../create/CreateSandboxDrawer";
 import DetailActions from "../detail/DetailActions";
 import SnapshotsTab from "../detail/SnapshotsTab";
+import { leftBefore } from "../lib/notSent";
 import { PLACE_CHANGED } from "../lib/requestPlace";
 import { CAPS_V2, fakeApi, renderSandboxes, sandboxView } from "./helpers";
 
@@ -456,15 +457,80 @@ describe("pressing a button again after no answer came", () => {
     ).toBeInTheDocument();
   };
 
-  it("Fork opens the copy that was made", async () => {
+  it("Fork says from when the copy is that was made, and then makes a newer one", async () => {
     const { call, made } = server([...AWAY], copy);
     await pressWithoutAnswer(header, "sandbox-fork", { fork: call });
+    // Work goes on in the sandbox meanwhile: the copy does not have it.
     await press("sandbox-fork");
-    await waitFor(() =>
-      expect(screen.getByTestId("location")).toHaveTextContent(copy(1).id),
-    );
+    expect(
+      await screen.findByText(
+        /^The copy is there, made .*20\d\d.*\. What you changed after that is not in it\. Press Fork again if you need a newer one\.$/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^Forked/)).toBeNull();
+    expect(screen.getByTestId("location")).not.toHaveTextContent(copy(1).id);
     expect(made).toHaveLength(1);
     expect(keys(call)).toHaveLength(1);
+
+    await press("sandbox-fork");
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(copy(2).id),
+    );
+    expect(await screen.findByText(/^Forked/)).toBeInTheDocument();
+    expect(made).toHaveLength(2);
+  });
+
+  it("Fork leads to the copy that was made", async () => {
+    const { call } = server([...AWAY], copy);
+    await pressWithoutAnswer(header, "sandbox-fork", { fork: call });
+    await press("sandbox-fork");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open the copy" }),
+    );
+    expect(screen.getByTestId("location")).toHaveTextContent(copy(1).id);
+  });
+
+  it.each([
+    ["is marked as deleted", async () => ({ ...copy(1), state: "destroyed" })],
+    [
+      "is not found any more",
+      async () => {
+        throw new OmegaError({ state: OMEGA_STATE.NOT_FOUND, status: 404 });
+      },
+    ],
+  ])("Fork makes a new copy when the first one %s", async (_, get) => {
+    const { call, made } = server([...AWAY], copy);
+    await pressWithoutAnswer(header, "sandbox-fork", { fork: call, get });
+    await press("sandbox-fork");
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(copy(2).id),
+    );
+    expect(await screen.findByText(/^Forked/)).toBeInTheDocument();
+    expect(made).toHaveLength(2);
+    expect(keys(call)).toHaveLength(2);
+  });
+
+  it("Fork of another sandbox is a request of its own", async () => {
+    const { call, made } = server([...AWAY], copy);
+    const other = sandboxView({ id: copy(9).id, name: "other" });
+    function Page() {
+      const [shown, setShown] = useState(sandbox);
+      return (
+        <>
+          <DetailActions sandbox={shown} />
+          <button type="button" onClick={() => setShown(other)}>
+            other sandbox
+          </button>
+        </>
+      );
+    }
+    await pressWithoutAnswer(<Page />, "sandbox-fork", { fork: call });
+    fireEvent.click(screen.getByText("other sandbox"));
+    await press("sandbox-fork");
+    await waitFor(() => expect(made).toHaveLength(2));
+    expect(call.mock.lastCall[0]).toBe(other.id);
+    expect(call.mock.lastCall[1]).toEqual({ name: "other-fork" });
+    expect(keys(call)).toHaveLength(2);
   });
 
   it("Fork asks for the same copy when the sandbox got another name", async () => {
@@ -495,7 +561,8 @@ describe("pressing a button again after no answer came", () => {
     "%s shows the one that was taken and from when it is, and then takes another",
     async (_, page, id) => {
       const { call, made } = server([...AWAY], taken);
-      await pressWithoutAnswer(page, id, { snapshot: call });
+      const snapshots = async () => made.map((_key, n) => taken(n + 1));
+      await pressWithoutAnswer(page, id, { snapshot: call, snapshots });
       await press(id);
       expect(
         await screen.findByText(
@@ -508,6 +575,25 @@ describe("pressing a button again after no answer came", () => {
       await press(id);
       expect(await screen.findByText("Snapshot taken")).toBeInTheDocument();
       expect(made).toHaveLength(2);
+    },
+  );
+
+  it.each([
+    ["Snapshot in the header", header, "sandbox-quick-snapshot"],
+    ["Take snapshot", tab, "snapshot-take"],
+  ])(
+    "%s takes a new one when the first was deleted meanwhile",
+    async (_, page, id) => {
+      const { call, made } = server([...AWAY], taken);
+      await pressWithoutAnswer(page, id, {
+        snapshot: call,
+        snapshots: async () => [],
+      });
+      await press(id);
+      expect(await screen.findByText("Snapshot taken")).toBeInTheDocument();
+      expect(screen.queryByText(/The snapshot is there/)).toBeNull();
+      expect(made).toHaveLength(2);
+      expect(keys(call)).toHaveLength(2);
     },
   );
 
@@ -826,6 +912,18 @@ describe("a create that was pressed in one workspace", () => {
 });
 
 describe("when a request may be sent again", () => {
+  it("goes on asking when only the repeat got no key, but not when too many were asked for", () => {
+    const [none, tooManyKeys] = [
+      "session_exchange_unavailable",
+      "session_exchange_throttled",
+    ].map((code) =>
+      leftBefore(new OmegaError({ state: OMEGA_STATE.UNAVAILABLE, code })),
+    );
+    expect(maySendAgain(3, none, 5_000)).toBe(true);
+    expect(maySendAgain(3, tooManyKeys, 5_000)).toBe(false);
+    expect([none, tooManyKeys].map(isUnanswered)).toEqual([true, true]);
+  });
+
   it("asks for another sign-in key only when the first one failed soon", () => {
     expect(maySendAgain(0, noSignInKey(), 500)).toBe(true);
     expect(maySendAgain(0, noSignInKey(), 20_000)).toBe(false);

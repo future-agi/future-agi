@@ -49,6 +49,10 @@ function realClient() {
       post: async () => {
         if (net.down) throw new Error("Network Error");
         if (net.noKey) throw new Error("Network Error");
+        if (net.tooMany)
+          throw Object.assign(new Error("429"), {
+            response: { status: 429, data: {} },
+          });
         const accessToken = "omega_delegate_test";
         return { data: { tokenType: "Bearer", accessToken, expiresIn: 45 } };
       },
@@ -231,4 +235,28 @@ describe("a button that is pressed without a connection", () => {
       expect(new Set(net.sent.map(({ key }) => key)).size).toBe(1);
     },
   );
+
+  it("a copy that was sent is asked for again when the repeat's key was refused", async () => {
+    renderSandboxes(actions, { api: realClient() });
+    net.onSend = async () => {
+      net.onSend = null;
+      net.tooMany = true;
+      return new Response(JSON.stringify({ retryable: true }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+    await click("sandbox-fork");
+    await pass(12_000);
+    expect(
+      screen.getByText(/The copy may have been made all the same/),
+    ).toBeInTheDocument();
+    net.tooMany = false;
+    await waitFor(() =>
+      expect(screen.getByTestId("sandbox-fork")).toBeEnabled(),
+    );
+    await click("sandbox-fork");
+    expect(await screen.findByText(/^The copy is there/)).toBeInTheDocument();
+    expect(new Set(net.sent.map(({ key }) => key)).size).toBe(1);
+  });
 });
