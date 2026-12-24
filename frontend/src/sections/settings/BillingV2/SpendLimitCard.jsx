@@ -107,6 +107,8 @@ export default function SpendLimitCard() {
   const readAgain = () => {
     queryClient.invalidateQueries({ queryKey: LIMIT_QUERY.queryKey });
     queryClient.invalidateQueries({ queryKey: BUDGETS_QUERY.queryKey });
+    // The page's notices name a pause that this limit can start or end.
+    queryClient.invalidateQueries({ queryKey: ["v2-notifications"] });
   };
   const showError = (err) => {
     const msg =
