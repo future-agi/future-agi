@@ -21,6 +21,9 @@ import states from "./fixtures/engineStates.json";
 import { fakeApi, renderDeployments } from "./helpers";
 import { session, workspace } from "./session-mock";
 
+vi.mock("src/auth/hooks/use-auth-context", () => ({
+  useSafeAuthContext: () => ({ role: "Owner" }),
+}));
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => workspace,
 }));

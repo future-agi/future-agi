@@ -4,10 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { deploymentCreateRequest } from "../../code/deploymentRequests";
-import {
-  DeploymentEnvSecretsPane,
-  DeploymentTracesPane,
-} from "../detail/DeploymentLiveWorkspace";
+import { DeploymentEnvSecretsPane } from "../detail/DeploymentLiveWorkspace";
 import DeploymentOverview from "../detail/DeploymentOverview";
 import {
   DEFAULT_SCALING,
@@ -253,100 +250,11 @@ describe("Create Wizard Step 2 — Scaling & Observe Tracing", () => {
   });
 });
 
-describe("Deployment Detail — Traces & Runs + Overview + Settings", () => {
-  it("shows Start tracing enablement card when tracing is OFF and calls updateTracing", async () => {
-    const dep = detailView({
-      tracing: { enabled: false, projectId: "", projectName: "", sampleRate: 1 },
-    });
-    const api = fakeApi({
-      updateTracing: vi.fn(async (_id, payload) => ({
-        ...dep,
-        tracing: payload,
-      })),
-    });
-
-    renderDeployments(<DeploymentTracesPane deployment={dep} />, { api });
-
-    expect(
-      screen.getByText("Tracing is off for this deployment"),
-    ).toBeInTheDocument();
-
-    // Auto-selects first Observe project once loaded
-    await waitFor(() =>
-      expect(screen.getByTestId("tracing-project-select")).toHaveValue(
-        "proj-prod",
-      ),
-    );
-    await userEvent.click(screen.getByTestId("tracing-sample-10%"));
-    await userEvent.click(screen.getByTestId("start-tracing-btn"));
-
-    await waitFor(() =>
-      expect(api.updateTracing).toHaveBeenCalledWith(dep.id, {
-        enabled: true,
-        projectId: "proj-prod",
-        projectName: "Production Fleet",
-        sampleRate: 0.1,
-      }),
-    );
-  });
-
-  it("shows active Tracing status bar with Open in Observe link and Pause tracing when ON", async () => {
-    const dep = detailView({
-      tracing: {
-        enabled: true,
-        projectId: "proj-prod",
-        projectName: "Production Fleet",
-        sampleRate: 0.01,
-      },
-      logs: [
-        {
-          ts: new Date().toISOString(),
-          status: 200,
-          revision: "rev_04",
-          latency_ms: 142,
-          message: "POST /v1/invoke 200 OK",
-        },
-      ],
-    });
-    const api = fakeApi({
-      logsList: vi.fn(async () => dep.logs),
-      updateTracing: vi.fn(async (_id, payload) => ({
-        ...dep,
-        tracing: payload,
-      })),
-    });
-
-    renderDeployments(<DeploymentTracesPane deployment={dep} />, { api });
-
-    expect(screen.getByTestId("tracing-active-pill")).toHaveTextContent(
-      "Tracing active → Production Fleet",
-    );
-    expect(screen.getByTestId("tracing-sample-pill")).toHaveTextContent(
-      "Sample: 1%",
-    );
-    const observeLink = screen.getByTestId("open-in-observe-link");
-    expect(observeLink.getAttribute("href")).toContain(
-      "/dashboard/observe/proj-prod/llm-tracing",
-    );
-
-    await userEvent.click(screen.getByTestId("pause-tracing-btn"));
-    await waitFor(() =>
-      expect(api.updateTracing).toHaveBeenCalledWith(
-        dep.id,
-        expect.objectContaining({ enabled: false }),
-      ),
-    );
-  });
-
+describe("Deployment Detail — Overview + Settings", () => {
   it("renders Scaling and Tracing cards in Settings tab and saves keyed scale bounds", async () => {
     const dep = detailView({
       scale: { min: 0, max: 5, generation: 1 },
-      tracing: {
-        enabled: true,
-        projectId: "proj-prod",
-        projectName: "Production Fleet",
-        sampleRate: 1,
-      },
+      observe: { enabled: true, captureContent: true, link: "off" },
     });
     const api = fakeApi({
       updateScaling: vi.fn(async (_id, payload) => ({
@@ -357,10 +265,6 @@ describe("Deployment Detail — Traces & Runs + Overview + Settings", () => {
           generation: payload.expectedGeneration + 1,
         },
       })),
-      updateTracing: vi.fn(async (_id, payload) => ({
-        ...dep,
-        tracing: payload,
-      })),
     });
 
     renderDeployments(
@@ -369,9 +273,12 @@ describe("Deployment Detail — Traces & Runs + Overview + Settings", () => {
     );
 
     expect(screen.getByTestId("settings-scaling-card")).toBeInTheDocument();
-    expect(screen.getByTestId("settings-tracing-card")).toBeInTheDocument();
-    // Auto-injected OTLP env vars shown in Environment Variables card
-    expect(screen.getAllByText("FI_TRACING_ENABLED").length).toBeGreaterThanOrEqual(1);
+    const tracing = screen.getByTestId("tracing-card");
+    // The server's tracing has no project choice and no sampling rate.
+    expect(tracing).not.toHaveTextContent(/sampl|select|\$/i);
+    expect(
+      screen.getByTestId("deployment-env-pane"),
+    ).not.toHaveTextContent("FI_TRACING_ENABLED");
     expect(screen.queryByTestId("scaling-concurrency")).toBeNull();
     expect(screen.queryByTestId("scaling-idle-seconds")).toBeNull();
 

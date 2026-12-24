@@ -10,6 +10,7 @@ import { useNavigate, useParams } from "react-router-dom";
 
 import { statusColors } from "src/utils/runStatus";
 import { copyText } from "../code/clipboard";
+import { useCanManageDeployments } from "../code/manageRole";
 import { useDeploymentsApi } from "./api/DeploymentsApiContext";
 import { useDeployment, useDeploymentHealth } from "./api/queries";
 import DeployIcon from "./components/DeployIcon";
@@ -19,15 +20,15 @@ import SessionGate, { LoadingRows } from "./components/SessionGate";
 import { QuietTag } from "./components/StatusChip";
 import { RedeployDialog, RollbackDialog } from "./detail/actions";
 import DeploymentOverview from "./detail/DeploymentOverview";
+import LogsTab from "./detail/LogsTab";
 import HoldNotice from "./detail/manage/HoldNotice";
 import ManageMenu from "./detail/manage/ManageMenu";
 import RevisionsTab, { canRollBackTo } from "./detail/RevisionsTab";
+import { TestAgentDialog, TestAgentPanel } from "./detail/TestAgent";
+import { useTestRun } from "./detail/useTestRun";
 import {
   DeploymentEnvSecretsPane,
-  DeploymentLiveLogs,
   DeploymentTracesPane,
-  TestEndpointDialog,
-  TestEndpointPanel,
 } from "./detail/DeploymentLiveWorkspace";
 import SettingsTab from "./detail/SettingsTab";
 import {
@@ -45,7 +46,7 @@ import {
 
 const TAB_LABELS = {
   overview: "Overview & Metrics",
-  logs: "Live Logs",
+  logs: "Logs",
   revisions: "Revisions",
   runs: "Traces & Runs",
   settings: "Settings & Scaling",
@@ -82,6 +83,9 @@ function DetailBody({ id, tab }) {
     healthPhaseOf(deployment),
   );
   const current = DEPLOYMENT_TABS.includes(tab) ? tab : "overview";
+  // One for the window and the panel: closing either forgets nothing.
+  const testRun = useTestRun(id, deployment?.test);
+  const canManage = useCanManageDeployments();
 
   const [testOpen, setTestOpen] = useState(false);
   const [redeployOpen, setRedeployOpen] = useState(false);
@@ -113,7 +117,8 @@ function DetailBody({ id, tab }) {
   const statusInfo = deriveDeploymentStatus(deployment, healthProbe);
   const { endpointUrl, canTest, servingRevision } = statusInfo;
   // Only a server that can pass a test call on says so (`test.available`).
-  const offersTest = deployment.test?.available === true;
+  // One that may still be running stays in sight, also when no other can start.
+  const offersTest = deployment.test?.available === true || testRun.isOpen;
   const replicaSummary = formatReplicaSummary(statusInfo.replicas);
 
   const copyUrl = async () => {
@@ -144,14 +149,15 @@ function DetailBody({ id, tab }) {
     overview: (
       <DeploymentOverview deployment={deployment} healthProbe={healthProbe}>
         {offersTest && (
-          <TestEndpointPanel
+          <TestAgentPanel
             deployment={deployment}
+            run={testRun}
             healthProbe={healthProbe}
           />
         )}
       </DeploymentOverview>
     ),
-    logs: <DeploymentLiveLogs deployment={deployment} />,
+    logs: <LogsTab deployment={deployment} />,
     revisions: <RevisionsTab deployment={deployment} />,
     runs: <DeploymentTracesPane deployment={deployment} />,
     settings: (
@@ -253,17 +259,17 @@ function DetailBody({ id, tab }) {
       }
       action={
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-          {offersTest && (
+          {offersTest && canManage && (
             <Button
               size="small"
               variant="contained"
               color="primary"
-              disabled={!canTest}
+              disabled={!canTest && !testRun.isOpen}
               onClick={() => setTestOpen(true)}
               startIcon={<DeployIcon name="rocket" size={15} />}
               data-testid="deployment-test-endpoint-btn"
             >
-              Test Endpoint
+              {testRun.isGoing ? "Test running" : "Test"}
             </Button>
           )}
           <Button
@@ -322,12 +328,12 @@ function DetailBody({ id, tab }) {
         {panels[current]}
       </Box>
 
-      {offersTest && (
-        <TestEndpointDialog
-          open={testOpen}
-          onClose={() => setTestOpen(false)}
+      {offersTest && testOpen && (
+        <TestAgentDialog
           deployment={deployment}
+          run={testRun}
           healthProbe={healthProbe}
+          onClose={() => setTestOpen(false)}
         />
       )}
 

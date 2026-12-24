@@ -62,7 +62,6 @@ export const deploymentRoutes = {
   canaryRollback: (id) => `${ROOT}/${segment(id)}/canary/rollback`,
   playgroundInvoke: (id) => `${ROOT}/${segment(id)}/playground/invoke`,
   scaling: (id) => `${ROOT}/${segment(id)}/scaling`,
-  tracing: (id) => `${ROOT}/${segment(id)}/tracing`,
   observe: (id) => `${ROOT}/${segment(id)}/observe`,
 };
 
@@ -233,14 +232,24 @@ export function createDeploymentsApi({
         json: input?.bundle ? createBody(input) : input,
         headers: idempotencyKey ? keyed(idempotencyKey) : {},
       }).then((body) => body?.deployment || body),
-    logsList: (id) =>
-      omegaJson(deploymentRoutes.logs(id)).then((body) => body?.logs ?? []),
     revisionsList: (id) =>
       omegaJson(deploymentRoutes.revisions(id)).then((body) => body?.revisions ?? []),
-    invokeEndpoint: (id, payload) =>
+    /**
+     * One real run of the live revision -> {status, ms, runId, output, error}.
+     * `accessToken` only when the server holds no credential for the agent.
+     * `onSend` is called when the request goes out: from then on it may run.
+     */
+    invokeEndpoint: (id, payload, { onSend } = {}) =>
       omegaJson(deploymentRoutes.invoke(id), {
         method: "POST",
         json: payload,
+        ...(onSend ? { onSend } : {}),
+      }),
+    /** How the run {runId, accessToken?} stands, in the same shape; starts nothing. */
+    testRun: (id, question) =>
+      omegaJson(deploymentRoutes.invoke(id), {
+        method: "POST",
+        json: question,
       }),
     playgroundInvoke: (id, payload) =>
       omegaJson(deploymentRoutes.invoke(id), {
@@ -282,14 +291,19 @@ export function createDeploymentsApi({
         headers: keyed(idempotencyKey),
       }).then((body) => body?.deployment || body);
     },
-    updateTracing: (id, tracing, { idempotencyKey } = {}) => {
+    /** -> detail; the setting starts with `observe.appliesFromRevision`. */
+    updateTracing: (
+      id,
+      { enabled, captureContent, expectedRevision },
+      { idempotencyKey } = {},
+    ) => {
       const key =
         typeof idempotencyKey === "string" && idempotencyKey.trim()
           ? idempotencyKey.trim()
           : newIdempotencyKey("observe");
       return omegaJson(deploymentRoutes.observe(id), {
         method: "PUT",
-        json: tracing,
+        json: { enabled, captureContent, expectedRevision },
         headers: keyed(key),
       }).then((body) => body?.deployment || body);
     },
