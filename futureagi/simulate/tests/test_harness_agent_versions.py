@@ -939,7 +939,7 @@ class TestPreflight:
         assert runtime.preflight_status == "pending"
         assert set(runtime.preflight_report) == set(kept)
         assert runtime.preflight_report == kept
-        assert runtime.preflighted_at == checked_at
+        assert runtime.preflighted_at is None
 
     @pytest.mark.parametrize("status", ["failed", "pending"])
     def test_a_retry_dates_the_check_from_its_restart(
