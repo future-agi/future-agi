@@ -672,6 +672,7 @@ export const RL_COMPARE_COPY = {
   scores: { training: "Training score", heldOut: "Held-out score" },
   // The headline compares one score, baseline to latest, and says on which.
   notEnough: RL_RUNS_COPY.heldOut.notEnough,
+  changeTooSmall: "too small to tell",
   notScored: RL_RUNS_COPY.heldOut.notScored,
   // compare/'s call, as one line above the scores: held-out's when that is the basis,
   // else training's.
@@ -680,11 +681,15 @@ export const RL_COMPARE_COPY = {
       improved: "Better on held-out scenarios",
       worse: "Worse on held-out scenarios",
       "not enough to tell": "Not enough held-out scores to tell",
+      changeTooSmall:
+        "Held-out score change is under 10 points, too small to tell",
     },
     training: {
       improved: "Better on training scenarios",
       worse: "Worse on training scenarios",
       "not enough to tell": "Not enough training scores to tell",
+      changeTooSmall:
+        "Training score change is under 10 points, too small to tell",
     },
   },
   search: "Search",

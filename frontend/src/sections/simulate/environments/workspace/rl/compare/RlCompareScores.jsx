@@ -27,13 +27,24 @@ function Side({ rate }) {
 }
 Side.propTypes = { rate: PropTypes.number };
 
+const NOT_ENOUGH = "not enough to tell";
+const SMALLEST_CALLED_CHANGE = 0.1;
+const verdictKey = ({ delta, verdict }) =>
+  verdict === NOT_ENOUGH &&
+  delta != null &&
+  Math.abs(delta) < SMALLEST_CALLED_CHANGE
+    ? "changeTooSmall"
+    : verdict;
+
 // A row's change: "+N pts" coloured by the API's call (green improved, red worse), or
 // "not enough to tell" when that is the call or there is no change to show.
 function Change({ delta = null, verdict = null }) {
-  if (delta == null || verdict === "not enough to tell") {
+  if (delta == null || verdict === NOT_ENOUGH) {
     return (
       <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-        {COPY.notEnough}
+        {verdictKey({ delta, verdict }) === "changeTooSmall"
+          ? COPY.changeTooSmall
+          : COPY.notEnough}
       </Typography>
     );
   }
@@ -108,9 +119,9 @@ export default function RlCompareScores({ data = null }) {
     held_out: onHeldOut ? headline : null,
   };
   const line = onHeldOut
-    ? COPY.verdicts.heldOut[headline.verdict]
+    ? COPY.verdicts.heldOut[verdictKey(headline)]
     : headline.basis === "training"
-      ? COPY.verdicts.training[headline.training.verdict]
+      ? COPY.verdicts.training[verdictKey(headline.training)]
       : null;
   return (
     <Stack spacing={1} sx={frame}>

@@ -72,7 +72,7 @@ describe("RlCompareView", () => {
     });
     // The training row has its own call: 4 pts is not enough.
     expect(scoreRow("Training score")).toBe(
-      "Training score | 51% → 55% | not enough to tell",
+      "Training score | 51% → 55% | too small to tell",
     );
   });
 
@@ -92,6 +92,20 @@ describe("RlCompareView", () => {
     expect(screen.getByText("+16 pts")).toHaveStyle({
       color: theme.palette.status.success.fg,
     });
+  });
+
+  it.each([
+    [0.096, "Training score change is under 10 points, too small to tell"],
+    [0.3, "Not enough training scores to tell"],
+  ])("says why a %s change gets no call", (delta, line) => {
+    const { data, ...read } = comparing(12, 1);
+    const training = { delta, verdict: "not enough to tell" };
+    reads.compare = {
+      ...read,
+      data: { ...data, headline: { ...data.headline, training } },
+    };
+    renderView();
+    expect(screen.getByText(line)).toBeInTheDocument();
   });
 
   it("colours a worse held-out change red", () => {
