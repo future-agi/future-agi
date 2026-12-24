@@ -838,6 +838,57 @@ class TestTraceAnnotationAPI:
         assert response.data["result"]["annotations"] == []
         assert response.data["result"]["notes"] == []
 
+    def test_get_annotation_values_notes_follow_annotator_filter(
+        self, auth_client, user, organization, project
+    ):
+        span = _make_span(project)
+        other_user = User.objects.create_user(
+            email=f"other-annotator-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Other Annotator",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        other_note = SpanNotes.objects.create(
+            span=span,
+            organization=organization,
+            project=project,
+            notes="A private note",
+            created_by_user=other_user,
+            created_by_annotator=other_user.email,
+        )
+        SpanNotes.objects.create(
+            span=span,
+            organization=organization,
+            project=project,
+            notes="B note",
+            created_by_user=user,
+            created_by_annotator=user.email,
+        )
+        SpanNotes.objects.filter(pk=other_note.pk).update(
+            created_at=timezone.now() - timedelta(minutes=5)
+        )
+        url = f"{TRACE_ANNOTATION_URL}get_annotation_values/"
+
+        def notes_for(params):
+            response = auth_client.get(url, {"observation_span_id": span.id, **params})
+            assert response.status_code == status.HTTP_200_OK, response.data
+            return [
+                (n["notes"], n["created_by_user_id"])
+                for n in response.data["result"]["notes"]
+            ]
+
+        assert notes_for({"annotators": f'["{user.id}"]'}) == [("B note", str(user.id))]
+        assert notes_for({"exclude_annotators": f'["{user.id}"]'}) == [
+            ("A private note", str(other_user.id))
+        ]
+        assert notes_for({}) == [
+            ("B note", str(user.id)),
+            ("A private note", str(other_user.id)),
+        ]
+
+        assert notes_for({"annotators": f'["{uuid.uuid4()}"]'}) == []
+
     def test_bulk_annotation_rejects_same_org_other_workspace_span(
         self, auth_client, user, organization, star_label
     ):
