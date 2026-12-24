@@ -44,7 +44,7 @@ from tracer.services.clickhouse.read_budget import (
     ReadDeadlineExceeded,
     is_clickhouse_api_read_unavailable_error,
 )
-from tracer.services.why import change_points, events, explain, lanes, series
+from tracer.services.why import change_points, events, explain, groups, lanes, series
 from tracer.utils.helper import eval_output_type_for_config
 
 logger = structlog.get_logger(__name__)
@@ -276,8 +276,12 @@ def _window_of(explanation) -> tuple[datetime | None, datetime | None]:
 def _matches(explanation, query: dict, topic_ids: set[str]) -> bool:
     """Whether a saved explanation answers the query: the same metric and
     topic, a window that overlaps, and its change (if any) inside the
-    window give or take a day. Filtered explanations answer no query."""
+    window give or take a day. Filtered explanations and group comparisons
+    answer no query."""
     asked = explanation.request or {}
+    if groups.is_groups(asked):
+        # A group comparison reads two groups over the same days; it times no move.
+        return False
     metric = asked.get("metric") or {}
     if metric.get("type") != query["metric"]["type"]:
         return False
