@@ -136,6 +136,83 @@ describe("AutoReloadSettingsCard", () => {
     ).toBeInTheDocument();
   });
 
+  const showSettings = async (settings) => {
+    mockGet.mockResolvedValue({
+      data: { result: { ...MOCK_AUTO_RELOAD_OFF.data.result, ...settings } },
+    });
+    const { default: AutoReloadSettingsCard } = await import(
+      "../AutoReloadSettingsCard"
+    );
+    renderWithQuery(<AutoReloadSettingsCard />);
+    await screen.findByText("Automatic Credit Reload");
+  };
+
+  it("says that a removed card turned auto-reload off", async () => {
+    await showSettings({ last_failure_reason: "payment_method_removed" });
+
+    expect(
+      screen.getByText(/because the card it charged was removed/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/declined/i)).not.toBeInTheDocument();
+  });
+
+  it("names the card a running reload charges and its daily limits", async () => {
+    await showSettings({
+      enabled: true,
+      threshold_usd: 5,
+      amount_usd: 25,
+      daily_count_cap: 3,
+      daily_amount_cap_usd: 75,
+      reload_payment_method: {
+        id: "pm_card_4242",
+        brand: "visa",
+        last4: "4242",
+      },
+    });
+
+    expect(
+      screen.getByText(
+        "Charges your card ending in 4242. At most 3 reloads and $75.00 a day.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/not your default card/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByLabelText("Authorize automatic credit reload"),
+    ).toBeChecked();
+  });
+
+  it("asks for a new agreement before the new default card is charged", async () => {
+    mockPut.mockResolvedValue(MOCK_AUTO_RELOAD_OFF);
+    await showSettings({
+      enabled: true,
+      threshold_usd: 5,
+      amount_usd: 25,
+      default_payment_method_id: "pm_card_5555",
+      reload_payment_method: { id: "pm_card_4242", last4: "4242" },
+    });
+
+    expect(screen.getByText(/not your default card/i)).toBeInTheDocument();
+    const save = screen.getByRole("button", {
+      name: /Save auto-reload settings/i,
+    });
+    fireEvent.click(save);
+    expect(
+      await screen.findByText(/Accept the automatic reload authorization/i),
+    ).toBeInTheDocument();
+    expect(mockPut).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByLabelText("Authorize automatic credit reload"));
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(mockPut).toHaveBeenCalledWith(
+        "/usage/v2/auto-reload/",
+        expect.objectContaining({ payment_method_id: "pm_card_5555" }),
+      ),
+    );
+  });
+
   it("shows no failure notice when auto-reload has not failed", async () => {
     const { default: AutoReloadSettingsCard } = await import(
       "../AutoReloadSettingsCard"

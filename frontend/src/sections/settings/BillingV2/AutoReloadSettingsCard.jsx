@@ -29,6 +29,9 @@ const GENERIC_FAILURE_REASON =
   /^(settings_changed|payment_intent_|stripe_refused_)/;
 
 function reloadFailureMessage(reason) {
+  if (reason === "payment_method_removed") {
+    return "Automatic reload was turned off because the card it charged was removed. Turn it back on to use your default card.";
+  }
   if (reason === "authentication_required") {
     return "Automatic reload was turned off because your bank asked to confirm the last automatic charge. Add credits manually or use another card, then turn automatic reload back on.";
   }
@@ -37,6 +40,32 @@ function reloadFailureMessage(reason) {
   }
   return "Automatic reload was turned off because your card was declined. Update your payment method, then turn automatic reload back on.";
 }
+
+// The card and the daily limits of a reload that is on.
+function runningReloadText(data) {
+  const parts = [];
+  if (data.reload_payment_method?.last4) {
+    parts.push(
+      `Charges your card ending in ${data.reload_payment_method.last4}.`,
+    );
+  }
+  if (data.daily_count_cap && data.daily_amount_cap_usd != null) {
+    const count = data.daily_count_cap;
+    parts.push(
+      `At most ${count} ${count === 1 ? "reload" : "reloads"} and ${fCurrency(data.daily_amount_cap_usd)} a day.`,
+    );
+  }
+  return parts.join(" ");
+}
+
+// Reload keeps charging the card it was agreed for, not a newer default card.
+const chargesOtherCard = (data) =>
+  Boolean(
+    data.enabled &&
+      data.reload_payment_method?.id &&
+      data.default_payment_method_id &&
+      data.reload_payment_method.id !== data.default_payment_method_id,
+  );
 
 const DEFAULT_CONSENT_VERSION = "auto-reload-v1";
 const DEFAULT_CONSENT_TERMS =
@@ -68,7 +97,7 @@ export default function AutoReloadSettingsCard() {
     if (data.amount_usd != null) {
       setAmountUsd(String(data.amount_usd));
     }
-    setConsentAccepted(Boolean(data.enabled));
+    setConsentAccepted(Boolean(data.enabled) && !chargesOtherCard(data));
   }, [data]);
 
   const saveMutation = useMutation({
@@ -239,6 +268,19 @@ export default function AutoReloadSettingsCard() {
       {errorMessage && (
         <Alert severity="error" sx={{ mb: 2 }}>
           {errorMessage}
+        </Alert>
+      )}
+
+      {!isAutoReloadUnavailable && data.enabled && runningReloadText(data) && (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          {runningReloadText(data)}
+        </Typography>
+      )}
+
+      {!isAutoReloadUnavailable && enabled && chargesOtherCard(data) && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          This is not your default card. To charge your default card instead,
+          accept the authorization below and save.
         </Alert>
       )}
 
