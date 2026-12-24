@@ -28,7 +28,11 @@ import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
 import StatePanel from "./components/StatePanel";
 import ManageDialog from "./detail/manage/ManageDialog";
-import { deriveDeploymentStatus, lastFailureOf } from "./lib/deploymentStatus";
+import {
+  WAITING_LABEL,
+  deriveDeploymentStatus,
+  lastFailureOf,
+} from "./lib/deploymentStatus";
 import { UNDELETED, UNDELETED_LABEL, isBusy } from "./lib/format";
 import { deleteFailureOf, holdOf } from "./lib/holdState";
 import { newDeploymentPath, secretsPath } from "./lib/links";
@@ -43,6 +47,7 @@ const STATUS_OPTIONS = [
   { value: "building", label: "Building" },
   { value: "deploying", label: "Deploying" },
   { value: "queued", label: "Queued" },
+  { value: "waiting", label: WAITING_LABEL },
   { value: "paused", label: "Paused" },
   { value: "stopped", label: "Stopped" },
   { value: "failed", label: "Failed" },
@@ -66,7 +71,9 @@ function matchesStatus(deployment, wanted) {
   const hold = holdOf(deployment)?.kind;
   if (hold === "stopped" || (hold && !isBusy(deployment.status)))
     return wanted === hold;
-  if (wanted === "live") return deriveDeploymentStatus(deployment).isLive;
+  const { isLive, isWaiting } = deriveDeploymentStatus(deployment);
+  if (wanted === "live") return isLive;
+  if (wanted === "waiting") return isWaiting;
   return deployment.status === wanted;
 }
 

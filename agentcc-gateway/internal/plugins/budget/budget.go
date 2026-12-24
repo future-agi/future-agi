@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/billing"
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -413,6 +414,14 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		if !result.Allowed {
 			releaseHolds()
 			rc.Metadata["budget_blocked_by"] = result.BlockedBy
+			if est > 0 { // the message states the spend alone, which can be below the limit
+				budget := result.BlockedBy
+				if strings.HasPrefix(budget, "user:") {
+					budget = "user" // the caller's value, which can be an e-mail address
+				}
+				slog.Info("budget: call refused", "request_id", rc.RequestID, "budget", budget, "model", id.model,
+					"estimate_usd", est, "prompt_tokens", billing.EstimateInputTokens(rc.Request))
+			}
 			stampRefusal(rc, result.BlockedLevel, result.BlockedPeriod, result.BlockedPeriodStart, tenant.BudgetActionBlock)
 			return pipeline.ResultError(trackerBudgetBlock(trackerScope(result.BlockedBy), result.BlockMsg, result.BlockedPeriod, result.BlockedPeriodStart, p.clock()))
 		}
