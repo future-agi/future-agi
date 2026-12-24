@@ -221,20 +221,27 @@ func TestSpooledLogsCountOnceWhenTheControlPlaneComesBackLate(t *testing.T) {
 // The control plane has recorded a batch and its answer is still on the way: the
 // batch waits as before, and the recorded spend has it already.
 func TestALogWhoseDeliveryIsNotAnsweredYetCountsOnce(t *testing.T) {
-	spool, _, _, key := newLogSpool(spoolConfig("http://127.0.0.1:1"), nil, "", openRoot(t, t.TempDir()))
-	id, ctx := waitingBatch(t, spool, key, "req-1", 4), context.Background()
-	lease, err := spool.Acquire(ctx) // of the delivery
-	if err != nil || lease == nil {
-		t.Fatalf("no lease: %v", err)
-	}
-	time.AfterFunc(300*time.Millisecond, func() {
-		if err := lease.Delivered(ctx, id); err != nil {
-			t.Error(err)
-		}
-		lease.Release(ctx)
-	})
-	if got := recordedSpend(t, newWaitingLogs(spool, key), func() float64 { return 4 }); got != 4 {
-		t.Fatalf("spend = %v; want 4", got)
+	for name, holds := range map[string]bool{"a read that calls wait for": true, "a read after the start": false} {
+		t.Run(name, func(t *testing.T) {
+			spool, _, _, key := newLogSpool(spoolConfig("http://127.0.0.1:1"), nil, "", openRoot(t, t.TempDir()))
+			id, ctx := waitingBatch(t, spool, key, "req-1", 4), context.Background()
+			lease, err := spool.Acquire(ctx) // of the delivery
+			if err != nil || lease == nil {
+				t.Fatalf("no lease: %v", err)
+			}
+			if err := lease.Sending(ctx, id); err != nil {
+				t.Fatal(err)
+			}
+			time.AfterFunc(300*time.Millisecond, func() {
+				if err := lease.Delivered(ctx, id); err != nil {
+					t.Error(err)
+				}
+				lease.Release(ctx)
+			})
+			if got := spendRead(t, newWaitingLogs(spool, key), holds, func() float64 { return 4 }); got != 4 {
+				t.Errorf("spend = %v; want 4", got)
+			}
+		})
 	}
 }
 
@@ -276,10 +283,16 @@ func putLog(t *testing.T, spool logspool.Spool, key []byte, id string, cost floa
 	return b.ID
 }
 
-// recordedSpend asks waiting for the month's spend, of which read is recorded.
+// recordedSpend asks waiting for the month's spend, of which read is recorded, and
+// spendRead too: holds says whether calls are held until it is known.
 func recordedSpend(t *testing.T, waiting *waitingLogs, read func() float64) float64 {
 	t.Helper()
-	summary, err := waiting.addTo(context.Background(), spendQuery{period: "monthly", holds: func() bool { return true },
+	return spendRead(t, waiting, true, read)
+}
+
+func spendRead(t *testing.T, waiting *waitingLogs, holds bool, read func() float64) float64 {
+	t.Helper()
+	summary, err := waiting.addTo(context.Background(), spendQuery{period: "monthly", holds: func() bool { return holds },
 		read: func(context.Context) (*tenant.SpendSummary, error) {
 			return &tenant.SpendSummary{Period: "monthly", PeriodStart: logspool.PeriodStart("monthly", time.Now()).Format(time.RFC3339),
 				Orgs: map[string]tenant.OrgSpendSummary{seedOrg: {TotalSpend: read()}}}, nil

@@ -65,11 +65,14 @@ export default function FolderUploadField({
     setProgress(0);
     try {
       const uploaded = await uploadSourceFolder(prepared, setProgress);
+      const uploadedName =
+        typeof uploaded?.name === "string" ? uploaded.name.trim() : "";
       const stored = {
         ...summary,
         files: uploaded.file_count ?? summary.files,
         bytes: uploaded.total_bytes ?? summary.bytes,
         sourceId: uploaded.source_id,
+        ...(uploadedName ? { uploadedName } : {}),
       };
       setPicked(stored);
       onUploaded(stored);

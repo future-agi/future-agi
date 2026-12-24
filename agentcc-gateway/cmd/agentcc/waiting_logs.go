@@ -62,8 +62,8 @@ func newWaitingLogs(spool logspool.Spool, key []byte) *waitingLogs {
 type spendQuery struct {
 	org    string // "" is all of them
 	period string
-	// holds reports whether calls can be held until this is read. The waiting
-	// logs are then not delivered meanwhile (pause).
+	// holds reports whether calls can be held until this is read. Its first try
+	// then waits until the deliveries pause, as every further try does.
 	holds func() bool
 	// slots bounds the queries that run at once; nil does not.
 	slots chan struct{}
@@ -78,11 +78,13 @@ type spendQuery struct {
 // answer although they wait are sent before the read (pause). When the waiting
 // logs cannot be read, the answer is used without them.
 func (w *waitingLogs) addTo(ctx context.Context, q spendQuery) (*tenant.SpendSummary, error) {
+	patient := q.holds()
 	for wait := firstRereadWait; ; wait = min(2*wait, seedMaxBackoff) {
-		summary, delivered, err := w.tryAddTo(ctx, q)
+		summary, delivered, err := w.tryAddTo(ctx, q, patient)
 		if !delivered {
 			return summary, err
 		}
+		patient = true
 		slog.Info("spend seed: waiting request logs were delivered during the read; reading again", "period", q.period, "wait", wait.String())
 		select {
 		case <-ctx.Done():
@@ -93,8 +95,9 @@ func (w *waitingLogs) addTo(ctx context.Context, q spendQuery) (*tenant.SpendSum
 }
 
 // tryAddTo is addTo with one read. It reports whether logs were delivered
-// meanwhile.
-func (w *waitingLogs) tryAddTo(ctx context.Context, q spendQuery) (_ *tenant.SpendSummary, delivered bool, _ error) {
+// meanwhile. It pauses the deliveries if it can do so at once. With patient it
+// waits for that, but not when there is nothing to deliver.
+func (w *waitingLogs) tryAddTo(ctx context.Context, q spendQuery, patient bool) (_ *tenant.SpendSummary, delivered bool, _ error) {
 	if q.slots != nil {
 		select {
 		case q.slots <- struct{}{}:
@@ -107,12 +110,13 @@ func (w *waitingLogs) tryAddTo(ctx context.Context, q spendQuery) (_ *tenant.Spe
 		summary, err := q.read(ctx)
 		return summary, false, err
 	}
-	sure := true
-	if q.holds() || w.unsure(ctx) {
-		var resume func()
-		resume, sure = w.pause(ctx)
-		defer resume()
+	wait := patient
+	if wait {
+		waiting, _ := w.ids(ctx)
+		wait = len(waiting) > 0
 	}
+	resume, sure := w.pause(ctx, wait)
+	defer resume()
 	before, spoolErr := w.ids(ctx)
 	summary, err := q.read(ctx)
 	if err != nil || summary == nil {
@@ -127,9 +131,9 @@ func (w *waitingLogs) tryAddTo(ctx context.Context, q spendQuery) (_ *tenant.Spe
 			slog.Warn("spend seed: the request-log spool could not be read; seeding without it", "error", cmp.Or(spoolErr, err))
 		}
 		return summary, false, nil
-	case now.Delivered(before), sure && now.Unsure: // or sent, and not answered
+	case now.Delivered(before), now.Unsure && (sure || !patient): // or sent, and not answered
 		return nil, true, nil
-	case !sure:
+	case now.Unsure:
 		w.pauses.countsTwice()
 	}
 	start := logspool.SummaryPeriodStart(summary, q.period, time.Now())
@@ -138,7 +142,7 @@ func (w *waitingLogs) tryAddTo(ctx context.Context, q spendQuery) (_ *tenant.Spe
 		spend = now.OrgSpend(q.org, q.period, start)
 	}
 	merged := logspool.Merge(summary, spend, q.period, start)
-	if !sure {
+	if now.Unsure {
 		merged.Sure = summary
 	}
 	return merged, false, nil
@@ -200,16 +204,17 @@ func (w *waitingLogs) unsure(ctx context.Context) bool {
 // resume is called: they deliver under a lease, and the read then has it. Without
 // that, a delivery of many batches would make each read start again, and the calls
 // that wait for one would be refused until all are delivered. A read that does not
-// get the lease goes on without it. The pause starts with sending the logs that the
-// control plane may have although they wait, as when a gateway was killed before
-// the answer came; sure reports that none of them is left.
-func (w *waitingLogs) pause(ctx context.Context) (resume func(), sure bool) {
+// get the lease, at once or, with patient, in pauseWait, goes on without it. The
+// pause starts with sending the logs that the control plane may have although they
+// wait, as when a gateway was killed before the answer came; sure reports that none
+// of them is left.
+func (w *waitingLogs) pause(ctx context.Context, patient bool) (resume func(), sure bool) {
 	for end := time.Now().Add(pauseWait); ; {
 		resume, sure, err := w.tryPause(ctx, end)
 		if resume != nil {
 			return resume, sure
 		}
-		if err != nil || ctx.Err() != nil {
+		if err != nil || ctx.Err() != nil || !patient {
 			return func() {}, !w.unsure(ctx)
 		}
 		select {

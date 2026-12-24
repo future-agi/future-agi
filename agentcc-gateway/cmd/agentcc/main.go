@@ -443,7 +443,6 @@ func main() {
 			cachePlugin.SetSemanticStore(semBackend)
 			slog.Info("semantic cache enabled",
 				"backend", cfg.Cache.Semantic.Backend,
-				"threshold", cfg.Cache.Semantic.Threshold,
 				"dims", cfg.Cache.Semantic.Dimensions,
 			)
 		}

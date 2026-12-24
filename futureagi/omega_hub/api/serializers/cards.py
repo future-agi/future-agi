@@ -165,7 +165,7 @@ def entry_detail(entry: Entry, user=None) -> dict:
         "installs30d": installs,
         "opens30d": opens,
         "installsDaily30": counts.daily_series([entry.pk]).get(entry.pk, [0] * 30),
-        "remixCount": len(remixes_of(entry)),
+        "remixCount": remixes_of(entry).count(),
         "versionCount": entry.versions.exclude(status=Version.Status.REMOVED).count(),
         "latest": version_detail(entry.latest_version)
         if entry.latest_version
