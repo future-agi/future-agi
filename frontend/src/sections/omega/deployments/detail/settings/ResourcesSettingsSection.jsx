@@ -662,16 +662,16 @@ function ModelSpendLimitCard({ deployment, canManage }) {
               {saving ? "Saving…" : "Save limit"}
             </Button>
             {view?.monthlyLimitMicros ? (
-              <Button
-                size="small"
-                variant="outlined"
+              <DangerButton
+                title="Remove the monthly limit?"
+                description={`What ${deployment.name} spends on models is no longer stopped at ${formatUsdMicros(view.monthlyLimitMicros)} a month.`}
                 color="inherit"
                 disabled={!canManage || saving}
-                onClick={() => handleSave(true)}
-                data-testid="model-spend-limit-clear"
+                onConfirm={() => handleSave(true)}
+                testId="model-spend-limit-clear"
               >
                 Remove limit
-              </Button>
+              </DangerButton>
             ) : null}
           </Box>
         </>
@@ -897,16 +897,16 @@ function BuildAndExecCard({ deployment, canManage, onUpdated }) {
             Save hook
           </Button>
           {existingPre ? (
-            <Button
-              size="small"
-              variant="outlined"
+            <DangerButton
+              title="Turn off the pre-deploy command?"
+              description="The next deploys go live without running it first. The command is not kept: to turn it on again, enter it again."
               color="inherit"
               disabled={!canManage || pending}
-              onClick={() => handleSavePreDeploy(true)}
-              data-testid="pre-deploy-clear"
+              onConfirm={() => handleSavePreDeploy(true)}
+              testId="pre-deploy-clear"
             >
               Turn off
-            </Button>
+            </DangerButton>
           ) : null}
         </Box>
 
@@ -927,7 +927,8 @@ function BuildAndExecCard({ deployment, canManage, onUpdated }) {
               Build cache
             </Typography>
             <Typography typography="s3" color="text.secondary">
-              Evict cached dependency layers so the next deploy performs a clean build.
+              Packages kept from earlier builds. Without them the next deploy
+              fetches everything again and takes longer. What runs now stays.
             </Typography>
           </Box>
           <Button
