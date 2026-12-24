@@ -60,6 +60,7 @@ vi.mock("src/api/rl-training/runDetail", async (importOriginal) => ({
 }));
 
 const { default: RlRunView } = await import("../RlRunView");
+const { labelledPoints } = await import("../rl.constants");
 
 const ok = (data) => ({ data, isError: false, refetch: vi.fn() });
 const failed = () => ({ data: undefined, isError: true, refetch: vi.fn() });
@@ -113,6 +114,22 @@ describe("RlRunView", () => {
       screen.getByRole("button", { name: "Back to training runs" }),
     );
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("labels every round that fits, thinned evenly and always with the ends", () => {
+    const rounds = (count) =>
+      Array.from({ length: count }, (_, index) => `Round ${index + 1}`);
+    expect(labelledPoints(rounds(1), 0)).toEqual([0]);
+    expect(labelledPoints(rounds(3), 98)).toEqual([0, 1, 2]);
+    expect(labelledPoints(rounds(8), 40)).toEqual([0, 2, 4, 7]);
+  });
+
+  it("counts how often a scenario missed its most common failure", () => {
+    renderView();
+    const [failed] = scenariosFixture.full.results;
+    expect(screen.getByText(failed.title).closest("tr")).toHaveTextContent(
+      /Confirms the fare difference before rebooking4×$/,
+    );
   });
 
   it("draws no curve for untagged attempts", () => {

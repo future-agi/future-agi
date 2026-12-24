@@ -160,14 +160,33 @@ export default function RlScenariosTab({ envId, runId }) {
                       title={[
                         row.mostCommonFailure.description,
                         row.mostCommonFailure.checkSentence,
+                        row.mostCommonFailure.missed &&
+                          COPY.missedTip(row.mostCommonFailure.missed),
                       ]
                         .filter(Boolean)
+                        .map((part) => part.replace(/\.$/, ""))
                         .join(". ")}
                       placement="top-start"
                     >
-                      <Typography noWrap sx={{ typography: "s2", minWidth: 0 }}>
-                        {row.mostCommonFailure.description}
-                      </Typography>
+                      <Stack direction="row" spacing={1}>
+                        <Typography
+                          noWrap
+                          sx={{ typography: "s2", minWidth: 0 }}
+                        >
+                          {row.mostCommonFailure.description}
+                        </Typography>
+                        {row.mostCommonFailure.missed && (
+                          <Typography
+                            sx={{
+                              typography: "s2",
+                              color: "text.primary",
+                              flexShrink: 0,
+                            }}
+                          >
+                            {COPY.missed(row.mostCommonFailure.missed)}
+                          </Typography>
+                        )}
+                      </Stack>
                     </Tooltip>
                   ) : (
                     "—"

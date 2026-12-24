@@ -487,6 +487,23 @@ export const lockDays = (lock) =>
 // "2026.11.2 Nov 20 – Dec 1", for the Training runs line.
 export const lockSpan = (lock) => `${lock.label} ${lockDays(lock)}`;
 
+const LABEL_CHAR_WIDTH = 6;
+const LABEL_GAP = 8;
+export const labelledPoints = (labels, spacing) => {
+  const last = labels.length - 1;
+  const longest = Math.max(...labels.map((label) => label.length));
+  const room = longest * LABEL_CHAR_WIDTH * 1.5 + LABEL_GAP;
+  const every = Math.max(1, Math.ceil(room / spacing));
+  return labels
+    .map((_, index) => index)
+    .filter(
+      (index) =>
+        index === 0 ||
+        index === last ||
+        (index % every === 0 && last - index >= every),
+    );
+};
+
 // The run view, opened in place from a Training runs row with ?rlRun=<id>.
 export const RL_RUN_PARAM = "rlRun";
 
@@ -532,6 +549,9 @@ export const RL_RUN_VIEW_COPY = {
       failure: "Most common failure",
     },
     last20: "Last 20 attempts",
+    missed: (count) => `${count.toLocaleString()}×`,
+    missedTip: (count) =>
+      `Missed in ${count.toLocaleString()} scored attempt${count === 1 ? "" : "s"}`,
     empty:
       "No attempts in this run yet. Each scenario shows here once your trainer plays it.",
     loadError: "Couldn't load scenarios",
