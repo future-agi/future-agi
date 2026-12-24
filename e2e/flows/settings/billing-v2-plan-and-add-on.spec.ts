@@ -187,7 +187,11 @@ test('SET-E2E-010: a Cloud customer upgrades to Team through checkout, adds the 
     await expect(packCard.getByRole('button', { name: 'Remove add-on' })).toBeVisible();
     expect(sent).toEqual([
       { method: 'POST', path: ADDON_PREVIEW, body: { addon: 'security_pack' } },
-      { method: 'POST', path: ADD_ADDON, body: { plan: 'security_pack' } },
+      {
+        method: 'POST', path: ADD_ADDON, body: {
+          plan: 'security_pack', agreed_amount_cents: 5000, agreed_currency: 'usd', proration_date: expect.any(Number),
+        },
+      },
     ]);
     const plans = (await actor.api.get<{ result: PlansReply }>(PLANS)).result;
     expect(plans).toMatchObject({ plan_v2: 'team', security_pack_enabled: true, addon_fees_usd: 50 });

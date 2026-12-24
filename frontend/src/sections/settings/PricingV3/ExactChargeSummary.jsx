@@ -8,16 +8,20 @@ import {
   Typography,
   alpha,
 } from "@mui/material";
-import { fCurrency } from "src/utils/format-number";
+import { formatUsdCents } from "src/sections/common/format/money";
 
 /** The amount of a change before it is confirmed, or why there is none. */
-export default function ExactChargeSummary({
-  charge,
-  isLoading,
-  problem,
-  onAskAgain,
-  every,
-}) {
+export default function ExactChargeSummary({ notice = null, ...amount }) {
+  if (!notice) return <Amount {...amount} />;
+  return (
+    <Stack spacing={1}>
+      <Alert severity="warning">{notice}</Alert>
+      <Amount {...amount} />
+    </Stack>
+  );
+}
+
+function Amount({ charge, isLoading, problem, onAskAgain, every }) {
   if (isLoading) {
     return (
       <Box role="status" aria-label="Asking for the exact amount">
@@ -60,20 +64,25 @@ export default function ExactChargeSummary({
           fontWeight={600}
           sx={{ fontVariantNumeric: "tabular-nums" }}
         >
-          {fCurrency(today)}
+          {formatUsdCents(today)}
         </Typography>
       </Stack>
       {Number(charge.recurring_usd) > 0 && (
-        <Stack direction="row" justifyContent="space-between" mt={0.5}>
+        <Stack
+          direction="row"
+          justifyContent="space-between"
+          columnGap={2}
+          mt={0.5}
+        >
           <Typography variant="body2" color="text.secondary">
-            {`After that, every ${every}`}
+            {`After that, every ${every} (list price, before discounts and tax)`}
           </Typography>
           <Typography
             variant="body2"
             color="text.secondary"
             sx={{ fontVariantNumeric: "tabular-nums" }}
           >
-            {fCurrency(charge.recurring_usd)}
+            {formatUsdCents(charge.recurring_usd)}
           </Typography>
         </Stack>
       )}
@@ -86,10 +95,17 @@ export default function ExactChargeSummary({
   );
 }
 
-ExactChargeSummary.propTypes = {
+const amountPropTypes = {
   charge: PropTypes.object,
   isLoading: PropTypes.bool,
   problem: PropTypes.string,
   onAskAgain: PropTypes.func.isRequired,
   every: PropTypes.oneOf(["month", "year"]).isRequired,
+};
+
+Amount.propTypes = amountPropTypes;
+ExactChargeSummary.propTypes = {
+  ...amountPropTypes,
+  /** Why the person is asked again, for example a changed amount. */
+  notice: PropTypes.string,
 };

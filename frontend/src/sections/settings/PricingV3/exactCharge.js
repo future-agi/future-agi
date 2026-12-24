@@ -11,6 +11,23 @@ export const isExactCharge = (preview) =>
   preview.estimated_charge_today_usd != null &&
   Number.isFinite(Number(preview.estimated_charge_today_usd));
 
+/** What the yes sends back, so that the server charges exactly the amount that
+ * was shown, or nothing. Null when the answer cannot be sent back, or when the
+ * dollars on the screen are not the amount that would be sent. */
+export function agreedCharge(preview) {
+  if (!isExactCharge(preview)) return null;
+  const { amount_due_cents: cents, currency, proration_date: date } = preview;
+  const shown = Math.round(Number(preview.estimated_charge_today_usd) * 100);
+  // A credit is shown as no charge.
+  const same = Number.isInteger(cents) && Math.max(cents, 0) === shown;
+  if (!same || currency !== "usd" || !Number.isInteger(date)) return null;
+  return {
+    agreed_amount_cents: cents,
+    agreed_currency: currency,
+    proration_date: date,
+  };
+}
+
 /** The server looked at the request and said no, so nothing was done. Without
  * an answer, or after a failure of the server, nobody can say that. */
 export function isRefusal(err) {
@@ -27,9 +44,20 @@ export function refusalReason(err) {
   return typeof reason === "string" && reason.trim() ? reason : null;
 }
 
+/** How long an amount stays on the screen: a price can change and a billing
+ * period can end while the window is open. */
+export const ASK_AGAIN_AFTER_MS = 3 * 60 * 1000;
+
 /** Asks the server what a change costs today. The answer is never kept: each
- * time the window opens the amount is asked for again. */
-export function useExactCharge({ url, request, enabled }) {
+ * time the window opens the amount is asked for again, also when the window
+ * stays open or the person comes back to it later. `accepts` says which answers
+ * are good enough to be confirmed. */
+export function useExactCharge({
+  url,
+  request,
+  enabled,
+  accepts = isExactCharge,
+}) {
   const query = useQuery({
     queryKey: ["v2-exact-charge", url, request],
     queryFn: async () => {
@@ -40,16 +68,18 @@ export function useExactCharge({ url, request, enabled }) {
     retry: false,
     staleTime: 0,
     gcTime: 0,
-    refetchOnWindowFocus: false,
+    refetchInterval: ({ state }) =>
+      state.status === "success" ? ASK_AGAIN_AFTER_MS : false,
+    refetchOnWindowFocus: ({ state }) =>
+      state.status === "success" &&
+      Date.now() - state.dataUpdatedAt >= ASK_AGAIN_AFTER_MS,
     refetchOnReconnect: false,
     // The window itself says what went wrong.
     meta: { errorHandled: true },
   });
   const isLoading = query.isFetching;
   const charge =
-    !isLoading && !query.isError && isExactCharge(query.data)
-      ? query.data
-      : null;
+    !isLoading && !query.isError && accepts(query.data) ? query.data : null;
   return {
     charge,
     isLoading,

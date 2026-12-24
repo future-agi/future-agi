@@ -369,6 +369,9 @@ describe("PricingPage with the Pricing V2 reply", () => {
             result: {
               addon: "security_pack",
               estimated_charge_today_usd: 3,
+              amount_due_cents: 300,
+              currency: "usd",
+              proration_date: 1797000000,
               preview_source: "stripe",
             },
           },
@@ -397,6 +400,9 @@ describe("PricingPage with the Pricing V2 reply", () => {
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/usage/v2/add-addon/", {
         plan: "security_pack",
+        agreed_amount_cents: 300,
+        agreed_currency: "usd",
+        proration_date: 1797000000,
       });
     });
   });

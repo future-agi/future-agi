@@ -66,7 +66,7 @@ import {
   isSalesOnlyPlan,
 } from "./salesPlan";
 import ExactChargeSummary from "./ExactChargeSummary";
-import { useExactCharge } from "./exactCharge";
+import { agreedCharge, refusalReason, useExactCharge } from "./exactCharge";
 import {
   FEATURE_LABELS,
   ADDON_ICONS,
@@ -1343,7 +1343,9 @@ export default function PricingPage() {
     url: getBillingV2Endpoint("addonPreview"),
     request: { addon: "security_pack" },
     enabled: isAddingSecurityPack,
+    accepts: agreedCharge,
   });
+  const [chargeNotice, setChargeNotice] = useState(null);
 
   const closeDialog = () => {
     setAddonDialog({ open: false, plan: null, action: null });
@@ -1401,8 +1403,27 @@ export default function PricingPage() {
   });
 
   const addonMutation = useMutation({
-    mutationFn: (plan) => axios.post(endpoints.settings.v2.addAddon, { plan }),
+    mutationFn: async ({ plan, agreed }) => {
+      try {
+        return await axios.post(endpoints.settings.v2.addAddon, {
+          plan,
+          ...agreed,
+        });
+      } catch (err) {
+        // The amount is not what was shown, or somebody else changes the plan
+        // right now. Nothing was charged: an answer, not a failure.
+        const reason = refusalReason(err);
+        if (agreed && reason && err?.statusCode === 409)
+          return { askAgainBecause: reason };
+        throw err;
+      }
+    },
     onSuccess: (res) => {
+      if (res.askAgainBecause) {
+        setChargeNotice(res.askAgainBecause);
+        securityPackCharge.askAgain();
+        return;
+      }
       const result = res.data?.result;
       enqueueSnackbar(`${result?.plan || "Add-on"} add-on activated!`, {
         variant: "success",
@@ -1540,6 +1561,7 @@ export default function PricingPage() {
   // V2 add-ons have none, and legacy tier add-ons keep the monthly preview.
   const handleAddAddon = useCallback(
     (plan) => {
+      setChargeNotice(null);
       setAddonDialog({ open: true, plan, action: "add" });
       if (isV2AddonKey(plan, data?.pricing_v2)) {
         setPreviewState({
@@ -1567,11 +1589,22 @@ export default function PricingPage() {
     if (addonDialog.action === "add" && !canConfirmAddon) return;
     const { plan, action } = addonDialog;
     if (action === "add") {
-      addonMutation.mutate(plan);
+      addonMutation.mutate({
+        plan,
+        agreed: isAddingSecurityPack
+          ? agreedCharge(securityPackCharge.charge)
+          : null,
+      });
     } else if (action === "remove") {
       removeMutation.mutate(plan);
     }
-  }, [addonDialog.plan, addonDialog.action, canConfirmAddon]); // eslint-disable-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    addonDialog.plan,
+    addonDialog.action,
+    canConfirmAddon,
+    securityPackCharge.charge,
+  ]);
 
   const { data: customBilling } = useCustomBillingSummary(
     Boolean(!isLoading && !data?.custom_contract && !data?.scoped_credits),
@@ -2596,6 +2629,7 @@ export default function PricingPage() {
                     charge={securityPackCharge.charge}
                     isLoading={securityPackCharge.isLoading}
                     problem={securityPackCharge.problem}
+                    notice={chargeNotice}
                     onAskAgain={securityPackCharge.askAgain}
                     every="month"
                   />

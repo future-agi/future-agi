@@ -1,13 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from "src/utils/test-utils";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  MutationCache,
+  QueryCache,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
+import { enqueueSnackbar } from "notistack";
+import { handleError } from "src/utils/queryErrorHandler";
 import PricingPage from "../PricingPage";
+import { ASK_AGAIN_AFTER_MS } from "../exactCharge";
 
 // Adding the Security Pack charges the saved payment method at once, so the
 // amount comes first. All amounts here are made up.
@@ -104,6 +113,9 @@ const amount = (changes = {}) => ({
       addon: "security_pack",
       preview_source: "stripe",
       estimated_charge_today_usd: 4.56,
+      amount_due_cents: 456,
+      currency: "usd",
+      proration_date: 1797000000,
       recurring_usd: 7,
       billing_interval: "monthly",
       ...changes,
@@ -124,7 +136,12 @@ async function renderPage(plan = "business") {
   render(
     <QueryClientProvider
       client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        // With the app's own error handler, which shows a message by itself.
+        new QueryClient({
+          queryCache: new QueryCache({ onError: handleError }),
+          mutationCache: new MutationCache({ onError: handleError }),
+          defaultOptions: { queries: { retry: false } },
+        })
       }
     >
       <PricingPage />
@@ -140,6 +157,14 @@ async function openWindow(name = "Add Security Pack") {
 
 const confirmButton = (dialog) =>
   within(dialog).getByRole("button", { name: /^Add for/ });
+
+// What the page sends back is what it was told, so nothing else is charged.
+const agreedTo = (cents, date) => ({
+  plan: "security_pack",
+  agreed_amount_cents: cents,
+  agreed_currency: "usd",
+  proration_date: date,
+});
 
 const callsTo = (url) => mockPost.mock.calls.filter(([to]) => to === url);
 
@@ -160,7 +185,9 @@ describe("PricingPage, the amount before the Security Pack is added", () => {
 
     const charge = await within(dialog).findByTestId("exact-charge");
     expect(charge).toHaveTextContent("Charged now$4.56");
-    expect(charge).toHaveTextContent("After that, every month$7");
+    expect(charge).toHaveTextContent(
+      "After that, every month (list price, before discounts and tax)$7.00",
+    );
     expect(charge).toHaveTextContent(
       "Your saved payment method is charged as soon as you confirm.",
     );
@@ -169,8 +196,94 @@ describe("PricingPage, the amount before the Security Pack is added", () => {
 
     fireEvent.click(confirmButton(dialog));
     await waitFor(() =>
-      expect(callsTo(ADD)).toEqual([[ADD, { plan: "security_pack" }]]),
+      expect(callsTo(ADD)).toEqual([[ADD, agreedTo(456, 1797000000)]]),
     );
+  });
+
+  it("asks again when the amount has changed, and buys nothing without a new yes", async () => {
+    const reason = "The amount has changed. Nothing was charged.";
+    answers[ADD] = () => Promise.reject({ statusCode: 409, result: reason });
+    await renderPage();
+    const dialog = await openWindow();
+    await within(dialog).findByTestId("exact-charge");
+
+    answers[PREVIEW] = () =>
+      Promise.resolve(
+        amount({
+          estimated_charge_today_usd: 6.5,
+          amount_due_cents: 650,
+          proration_date: 1797003600,
+        }),
+      );
+    fireEvent.click(confirmButton(dialog));
+    expect(await within(dialog).findByText(reason)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(within(dialog).getByTestId("exact-charge")).toHaveTextContent(
+        "Charged now$6.50",
+      ),
+    );
+    expect(within(dialog).getByText(reason)).toBeInTheDocument();
+    expect(callsTo(ADD)).toHaveLength(1);
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+
+    answers[ADD] = () =>
+      Promise.resolve({ data: { result: { plan: "security_pack" } } });
+    fireEvent.click(confirmButton(dialog));
+    await waitFor(() => expect(callsTo(ADD)).toHaveLength(2));
+    expect(callsTo(ADD)[1]).toEqual([ADD, agreedTo(650, 1797003600)]);
+  });
+
+  it("shows a credit as no charge and sends back what the server said", async () => {
+    answers[PREVIEW] = () =>
+      Promise.resolve(
+        amount({ estimated_charge_today_usd: 0, amount_due_cents: -120 }),
+      );
+    await renderPage();
+    const dialog = await openWindow();
+    const charge = await within(dialog).findByTestId("exact-charge");
+    expect(charge).toHaveTextContent("Charged now$0.00");
+    expect(charge).toHaveTextContent("Nothing is charged when you confirm.");
+    fireEvent.click(confirmButton(dialog));
+    await waitFor(() =>
+      expect(callsTo(ADD)).toEqual([[ADD, agreedTo(-120, 1797000000)]]),
+    );
+  });
+
+  it("closes the window when the purchase fails, without a second question", async () => {
+    answers[ADD] = () => Promise.reject({ statusCode: 500 });
+    await renderPage();
+    const dialog = await openWindow();
+    await within(dialog).findByTestId("exact-charge");
+    fireEvent.click(confirmButton(dialog));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(enqueueSnackbar.mock.calls).toEqual([
+      ["Failed to add add-on", { variant: "error" }],
+    ]);
+    expect(callsTo(PREVIEW)).toHaveLength(1);
+  });
+
+  it("asks again by itself while the window stays open", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await renderPage();
+      const dialog = await openWindow();
+      await within(dialog).findByTestId("exact-charge");
+      expect(callsTo(PREVIEW)).toHaveLength(1);
+
+      answers[PREVIEW] = () =>
+        Promise.resolve(
+          amount({ estimated_charge_today_usd: 6.5, amount_due_cents: 650 }),
+        );
+      await act(() => vi.advanceTimersByTimeAsync(ASK_AGAIN_AFTER_MS + 1000));
+      await waitFor(() =>
+        expect(within(dialog).getByTestId("exact-charge")).toHaveTextContent(
+          "Charged now$6.50",
+        ),
+      );
+      expect(callsTo(PREVIEW)).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("cannot be confirmed while the amount is still being asked for", async () => {
@@ -199,6 +312,18 @@ describe("PricingPage, the amount before the Security Pack is added", () => {
     [
       "there is no amount in the answer",
       () => Promise.resolve(amount({ estimated_charge_today_usd: null })),
+    ],
+    [
+      "the answer cannot be sent back with the yes",
+      () => Promise.resolve(amount({ proration_date: undefined })),
+    ],
+    [
+      "the yes would send another amount than the one on the screen",
+      () => Promise.resolve(amount({ amount_due_cents: 457 })),
+    ],
+    [
+      "the amount is not in dollars",
+      () => Promise.resolve(amount({ currency: "eur" })),
     ],
   ])("cannot be confirmed when %s", async (_case, answer) => {
     answers[PREVIEW] = answer;
@@ -243,7 +368,9 @@ describe("PricingPage, the amount before the Security Pack is added", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     answers[PREVIEW] = () =>
-      Promise.resolve(amount({ estimated_charge_today_usd: 1.23 }));
+      Promise.resolve(
+        amount({ estimated_charge_today_usd: 1.23, amount_due_cents: 123 }),
+      );
     dialog = await openWindow();
     await waitFor(() =>
       expect(within(dialog).getByTestId("exact-charge")).toHaveTextContent(

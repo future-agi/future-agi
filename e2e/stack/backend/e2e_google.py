@@ -2,6 +2,7 @@
 
 import json
 import secrets
+import time
 from contextvars import ContextVar
 
 from accounts.views.signup import user_signup
@@ -574,6 +575,9 @@ class BillingV2AddonPreviewView(BillingV2FixtureView):
             "addon": pack["key"],
             "display_name": pack["display_name"],
             "estimated_charge_today_usd": pack["monthly_usd"],
+            "amount_due_cents": pack["monthly_usd"] * 100,
+            "currency": "usd",
+            "proration_date": int(time.time()),
             "recurring_usd": pack["monthly_usd"],
             "billing_interval": "monthly",
             "preview_source": "stripe",
@@ -595,6 +599,8 @@ class BillingV2AddonView(BillingV2FixtureView):
                 return _billing_v2_error("Your plan cannot add this add-on.")
             if self.state["card"] is None:
                 return _billing_v2_error("Add a payment method first.", status=402)
+            if request.data.get("agreed_amount_cents") != pack["monthly_usd"] * 100:
+                return _billing_v2_error("The amount has changed.", status=409)
         self.state["security_pack"] = not self.removing
         action = "removed" if self.removing else "added"
         _billing_v2_record(self.state, f"addon_{action}", addon=key)
