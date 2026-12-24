@@ -94642,14 +94642,6 @@ export interface AddonV2RequestApi {
    * @maxLength 128
    */
   idempotency_key?: string;
-  agreed_amount_cents?: number;
-  /**
-   * @minLength 1
-   * @maxLength 3
-   */
-  agreed_currency?: string;
-  /** @minimum 1 */
-  proration_date?: number;
 }
 
 export interface AddonPostResultApi {
