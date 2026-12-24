@@ -185092,7 +185092,7 @@ export const getUsageV2InvoicesListUrl = () => {
 
 /**
  * Get invoice history for the billing page (local month-close rows merged
-with Stripe subscription/proration invoices).
+with Stripe subscription/proration invoices, and card payments for credits).
  */
 export const usageV2InvoicesList = async (
   options?: RequestInit,
@@ -185168,7 +185168,8 @@ export const getUsageV2InvoicesReadUrl = (invoiceId: string) => {
 };
 
 /**
- * Get invoice detail with line items (local UUID or Stripe ``in_...`` id).
+ * Get invoice detail with line items (local UUID, Stripe ``in_...`` id, or
+the id of a card payment for credits).
  */
 export const usageV2InvoicesRead = async (
   invoiceId: string,
