@@ -1047,7 +1047,6 @@ def test_csv_export_sanitizes_leading_formula_characters(
         Score.objects.create(
             organization=organization,
             workspace=workspace,
-            project=queue.project,
             queue_item=item,
             dataset_row=row,
             source_type=QueueItemSourceType.DATASET_ROW.value,
@@ -1102,7 +1101,7 @@ def test_csv_export_keeps_numeric_scores_unescaped(
     numeric_label = AnnotationsLabels.objects.create(
         name="score_num",
         type="numeric",
-        settings={"min": 0, "max": 10},
+        settings={"min": -10, "max": 10, "step_size": 1, "display_type": "slider"},
         organization=organization,
         workspace=workspace,
     )
@@ -1111,7 +1110,6 @@ def test_csv_export_keeps_numeric_scores_unescaped(
     Score.objects.create(
         organization=organization,
         workspace=workspace,
-        project=queue.project,
         queue_item=item,
         dataset_row=row,
         source_type=QueueItemSourceType.DATASET_ROW.value,
