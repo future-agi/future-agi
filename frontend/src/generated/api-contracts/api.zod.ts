@@ -215166,6 +215166,14 @@ export const UsageV2AddonDeleteResponse = zod.object({
 });
 
 /**
+ * POST /usage/v2/addon/preview/ {addon}: the exact charge of adding the
+Security Pack now, for the person to agree to before it is added. Reads
+ */
+export const UsageV2AddonPreviewCreateBody = zod.object({
+  addon: zod.enum(["security_pack"]),
+});
+
+/**
  * GET/PUT /usage/v2/auto-reload/: read, enable (with auto-reload-v1 consent
 & saved payment method), or disable automatic credit reloads.
  */
