@@ -6,7 +6,6 @@ import hashlib
 import json
 import re
 
-from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
@@ -186,12 +185,11 @@ def build_document() -> dict:
     }
 
 
+def _document_and_etag() -> tuple[bytes, str]:
+    # generatedAt is the newest row's time, so the ETag changes only when the list does.
+    body = json.dumps(build_document(), sort_keys=True, ensure_ascii=False).encode()
+    return body, '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
+
+
 def document_and_etag() -> tuple[bytes, str]:
-    cached = cache.get(cache_keys.BLOCKLIST)
-    if cached is None:
-        doc = build_document()
-        # generatedAt is the newest row's time, so the ETag changes only when the list does.
-        body = json.dumps(doc, sort_keys=True, ensure_ascii=False).encode("utf-8")
-        cached = (body, '"' + hashlib.sha256(body).hexdigest()[:32] + '"')
-        cache.set(cache_keys.BLOCKLIST, cached, 300)
-    return (cached[0], cached[1])
+    return cache_keys.kept(cache_keys.BLOCKLIST, _document_and_etag)

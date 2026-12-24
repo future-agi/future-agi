@@ -174,3 +174,29 @@ def test_two_workers_claim_auto_topup_once(schema_current):
     assert errors == []
     claims = [c for c in results if c is not None]
     assert len(claims) == 1 and claims[0].seq == 1
+
+
+@pytest.mark.parametrize("already_low", [False, True], ids=["crossing", "already_low"])
+@pytest.mark.django_db(transaction=True)
+def test_two_debits_at_once_send_one_low_balance_mail(
+    schema_current, monkeypatch, already_low
+):
+    org = Organization.objects.create(name="Two debits, one mail")
+    queued = []
+    monkeypatch.setattr(
+        mc, "queue_low_balance_alert", lambda *args: queued.append(args)
+    )
+    mc.grant(org, 100_000_000, idempotency_key=new_id(), actor=None, note="test")
+    if already_low:
+        # As the update finds it: below the $20 level, and no mail sent.
+        mc.settle_spend(spend_record(org, new_id(), billed=85_000_000))
+        ManagedCreditAccount.objects.filter(organization=org).update(
+            last_credit_micros=None, low_balance_alerted=False
+        )
+        queued.clear()
+    billed = 1_000_000 if already_low else 85_000_000
+    results, errors = _two_workers(
+        lambda i: mc.settle_spend(spend_record(org, f"two-debits-{i}", billed=billed))
+    )
+    assert errors == [] and len(results) == 2
+    assert len(queued) == 1

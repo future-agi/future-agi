@@ -1,7 +1,5 @@
 """Gateway admin calls for MCP, with org-scoped response validation."""
 
-from typing import cast
-
 import httpx
 from pydantic import ValidationError
 
@@ -13,7 +11,6 @@ STATUS_PATH = "/-/mcp/status"
 TOOLS_PATH = "/-/mcp/tools"
 RESOURCES_PATH = "/-/mcp/resources"
 PROMPTS_PATH = "/-/mcp/prompts"
-TEST_PATH = "/-/mcp/test"
 
 
 def get_status(org_id: str) -> dict[str, object]:
@@ -76,23 +73,6 @@ def list_resources(org_id: str) -> list[dict[str, object]]:
 def list_prompts(org_id: str) -> list[dict[str, object]]:
     """Return the gateway's MCP prompts for ``org_id``."""
     return _list(PROMPTS_PATH, org_id, "prompts")
-
-
-def run_tool_test(
-    org_id: str, name: str, arguments: dict[str, object], vs: str = ""
-) -> dict[str, object]:
-    """Execute one MCP tool test through the gateway admin playground."""
-    request: dict[str, object] = {
-        "org_id": org_id,
-        "name": name,
-        "arguments": arguments,
-    }
-    if vs:
-        request["vs"] = vs
-    body = _call("POST", TEST_PATH, json=request)
-    if not isinstance(body, dict):
-        raise GatewayClientError(f"{TEST_PATH} returned a {type(body).__name__}")
-    return cast("dict[str, object]", body)
 
 
 def _get(path: str, org_id: str) -> object:

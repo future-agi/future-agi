@@ -818,7 +818,9 @@ export default function ApprovalsTab({ gatewayId }) {
             {endUser}
           </Typography>
         )}
-        {!reviewable(row) && (
+        {/* Another person's request comes without its fingerprint to a person
+            who cannot decide it, so only an Owner or Admin is told. */}
+        {canEdit && !reviewable(row) && (
           <Alert severity="warning">
             Request identity is incomplete. Refresh before deciding.
           </Alert>

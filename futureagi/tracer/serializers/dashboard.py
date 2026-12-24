@@ -578,6 +578,33 @@ class DashboardCreateUpdateSerializer(serializers.ModelSerializer):
         return value.strip()
 
 
+class DashboardGroupBySerializer(StrictInputSerializer):
+    type = serializers.ChoiceField(choices=("attribute", "tag"))
+    key = serializers.CharField(trim_whitespace=False, allow_blank=False)
+    limit = serializers.IntegerField(min_value=1, max_value=10, default=5)
+
+    def validate_key(self, value):
+        try:
+            return validate_text(
+                value,
+                field="key",
+                max_bytes=MAX_IDENTITY_COMPONENT_BYTES,
+                allow_controls=True,
+            )
+        except (TypeError, ValueError) as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+
+    def validate(self, attrs):
+        if attrs["type"] == "tag" and attrs["key"] != "tag":
+            raise serializers.ValidationError(
+                {"key": "Use the catalog's tag dimension."}
+            )
+        return attrs
+
+    class Meta:
+        swagger_schema_fields = {"additionalProperties": False}
+
+
 class DashboardQuerySerializer(StrictInputSerializer):
     workflow = serializers.ChoiceField(
         choices=("observability", "dataset", "simulation"),
@@ -603,6 +630,7 @@ class DashboardQuerySerializer(StrictInputSerializer):
     metrics = DashboardMetricSerializer(many=True)
     filters = skill_filter_list_field(required=False, default=list)
     breakdowns = DashboardBreakdownSerializer(many=True, required=False, default=list)
+    group_by = DashboardGroupBySerializer(required=False)
     allow_sampled = serializers.BooleanField(
         required=False,
         default=False,
@@ -660,6 +688,56 @@ class DashboardQuerySerializer(StrictInputSerializer):
 
     def validate(self, attrs):
         metrics = attrs.get("metrics") or []
+        group = attrs.get("group_by")
+        if group:
+            from tracer.services.clickhouse.query_builders.dashboard import (
+                DashboardQueryBuilder,
+            )
+
+            # Reject oversized windows before catalog/cache work or bucket
+            # materialization, including a saved widget replayed by a worker.
+            try:
+                DashboardQueryBuilder(attrs)._group_by_row_bound()
+            except ValueError as exc:
+                raise serializers.ValidationError({"group_by": str(exc)}) from exc
+            if (
+                attrs.get("workflow", "observability") != "observability"
+                or attrs.get("query_mode") == "distribution"
+                or any(
+                    m.get("type") not in ("system_metric", "custom_attribute")
+                    or m.get("source", "traces") != "traces"
+                    for m in metrics
+                )
+            ):
+                raise serializers.ValidationError(
+                    {
+                        "group_by": (
+                            "Top values + other supports trace system and attribute metrics."
+                        )
+                    }
+                )
+            expected_type = (
+                "custom_attribute" if group["type"] == "attribute" else "system_metric"
+            )
+            dimensions = attrs.get("breakdowns") or []
+            if dimensions and (
+                len(dimensions) != 1
+                or dimensions[0].get("name") != group["key"]
+                or dimensions[0].get("type") != expected_type
+                or dimensions[0].get("source", "traces") != "traces"
+            ):
+                raise serializers.ValidationError(
+                    {"group_by": "Group by must match the single selected breakdown."}
+                )
+            if not dimensions:
+                attrs["breakdowns"] = [
+                    {
+                        "name": group["key"],
+                        "type": expected_type,
+                        "source": "traces",
+                        "attribute_type": "string",
+                    }
+                ]
         annotation_error = annotation_breakdown_error(
             metrics, attrs.get("breakdowns") or []
         )

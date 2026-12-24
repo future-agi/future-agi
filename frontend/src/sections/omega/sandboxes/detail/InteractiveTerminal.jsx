@@ -11,17 +11,39 @@ import Typography from "@mui/material/Typography";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { useWorkspace } from "src/contexts/WorkspaceContext";
+import { useBeforeUnload } from "src/hooks/useBeforeUnload";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import { sandboxKeys } from "../api/queries";
+import { INCOMPLETE_RUN_MESSAGE } from "../api/sandboxesApi";
 import SandboxIcon from "../components/SandboxIcon";
+import { TERMINAL_FIELD_ID, TERMINAL_ID } from "../lib/terminalPlace";
 import { openSandboxPtySession } from "../lib/channelClient";
+import { END_WAIT_MS, GAVE_UP } from "../lib/execOutput";
 import {
   gatewayRefusalCopy,
   isRouteRefusedByGateway,
   isSandboxRouteEnabled,
   UNSUPPORTED_CAPABILITY_COPY,
 } from "../lib/routeCapabilities";
+import {
+  folderLookup,
+  folderMissing,
+  formatSeconds,
+  timeLimits,
+  timeoutChoices,
+  WORKSPACE_ROOT,
+} from "../lib/runOptions";
+import { silenceWatch, STOP_WAIT_MS } from "../lib/silenceWatch";
+import {
+  addLine,
+  addOutput,
+  endLines,
+  folderAfter,
+  isAlone,
+  newBlock,
+  startsWithCd,
+} from "../lib/terminalText";
 
 const monoFont =
   '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
@@ -46,27 +68,38 @@ const QUICK_COMMANDS = [
   },
 ];
 
-/** Strip ANSI escape sequences so PTY output reads cleanly in the browser terminal. */
-function stripAnsi(raw) {
-  // eslint-disable-next-line no-control-regex
-  return String(raw || "").replace(/\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07/g, "");
-}
+/** Rows of the field; with more lines than that it scrolls. */
+const MAX_ROWS = 8;
 
-function makeLine(kind, text) {
-  return {
-    id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-    kind,
-    text,
-  };
-}
+const LINE_COLOR = { stderr: "error.light", system: "grey.400" };
+
+/** One block of output. It is drawn again only when its text changes. */
+const TerminalLine = React.memo(function TerminalLine({ kind, text }) {
+  return (
+    <Box component="pre" sx={{ color: LINE_COLOR[kind] ?? "grey.150" }}>
+      {text}
+    </Box>
+  );
+});
+
+TerminalLine.propTypes = {
+  kind: PropTypes.string.isRequired,
+  text: PropTypes.string.isRequired,
+};
 
 /**
- * Live interactive browser terminal wired to `omega-ee`:
- * - Primary transport: binary WebSocket PTY (`omega.channel.v1`) with `0x06` TIOCSWINSZ resize.
- * - Automatic fallback: live SSE streaming `POST /workspace/sandboxes/:id/exec` shell with
- *   command history, working directory tracking, and streaming stdout/stderr.
+ * The terminal of a sandbox. Where the deployment offers live sessions it can
+ * open one (a WebSocket with a real terminal). Otherwise each line runs as one
+ * command of its own, with its output as it comes: the page follows the folder,
+ * and says what else a new shell for each line means. With `off` it only shows
+ * what it printed: the sandbox takes no commands now.
  */
-export default function InteractiveTerminal({ sandbox, caps = null }) {
+export default function InteractiveTerminal({
+  sandbox,
+  caps = null,
+  off = false,
+  onUse,
+}) {
   const api = useSandboxesApi();
   const queryClient = useQueryClient();
   const { currentWorkspaceId } = useWorkspace();
@@ -77,41 +110,58 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
   const [transport, setTransport] = useState("sse");
   const [ptyStatus, setPtyStatus] = useState("idle");
   const [geometry, setGeometry] = useState(GEOMETRY_PRESETS[1]);
-  const [cwd, setCwd] = useState("/workspace");
+  const [cwd, setCwd] = useState(WORKSPACE_ROOT);
+  const limits = timeLimits(caps);
+  // Only a time that was picked is kept; otherwise the deployment's default.
+  const [picked, setPicked] = useState(null);
+  const limit = limits ? picked ?? limits.default : null;
   const [input, setInput] = useState("");
   const [running, setRunning] = useState(false);
   const [history, setHistory] = useState([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [lines, setLines] = useState(() => [
-    makeLine(
+    newBlock("system", `${sandbox.name} (${sandbox.id})`),
+    // Caps may still be loading here, so this names no live session.
+    newBlock(
       "system",
-      `Connected to ${sandbox.name} (${sandbox.id}) · /workspace`,
+      "Each line runs in a new shell, in the folder shown. cd is remembered. Variables and activated environments are not: join those steps with &&, for example: source venv/bin/activate && python app.py",
     ),
-    // Caps may still be loading here (PTY is opt-in), so the greeting
-    // names no PTY state; the header shows Connect Live PTY or why it is absent.
-    makeLine("system", "Single-command SSE shell ready. Type any shell command below."),
   ]);
 
   const ptyRef = useRef(null);
   const sseStreamRef = useRef(null);
   const activeExecIdRef = useRef(null);
+  // Ctrl+C pressed before the sandbox has named the command.
+  const stopWantedRef = useRef(false);
+  const saidCdRef = useRef(false);
   const outputRef = useRef(null);
   const inputRef = useRef(null);
 
   const appendOutput = useCallback((kind, text) => {
-    if (!text) return;
-    const cleaned = stripAnsi(text).replace(/\r\n/g, "\n").replace(/\r/g, "");
-    if (!cleaned) return;
-    setLines((prev) => {
-      const next = [...prev, makeLine(kind, cleaned)];
-      return next.length > 400 ? next.slice(next.length - 400) : next;
-    });
+    setLines((blocks) => addOutput(blocks, kind, text));
+  }, []);
+  const appendLine = useCallback((kind, text) => {
+    if (text) setLines((blocks) => addLine(blocks, kind, text));
   }, []);
 
   useEffect(() => {
     const el = outputRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [lines]);
+  // Output that came while another tab was open is below: show its end.
+  useEffect(() => {
+    const el = outputRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return undefined;
+    let shown = el.offsetHeight > 0;
+    const observer = new ResizeObserver(() => {
+      const now = el.offsetHeight > 0;
+      if (now && !shown) el.scrollTop = el.scrollHeight;
+      shown = now;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  useBeforeUnload(running);
 
   useEffect(
     () => () => {
@@ -131,12 +181,13 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
   const connectPty = useCallback(async () => {
     // PTY is opt-in: never ask for a channel token the caps reply does not offer.
     if (!ptyAllowedByCaps) return;
+    onUse?.();
     if (ptyRef.current) {
       ptyRef.current.close();
       ptyRef.current = null;
     }
     setPtyStatus("connecting");
-    appendOutput(
+    appendLine(
       "system",
       `Opening WebSocket PTY (omega.channel.v1 · ${geometry.cols}×${geometry.rows})...`,
     );
@@ -156,19 +207,19 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
           }
         },
         onStarted: ({ execId }) => {
-          appendOutput(
+          appendLine(
             "system",
             `Live PTY ready (${execId || "omega.channel.v1"} · ${geometry.cols}×${geometry.rows}).`,
           );
         },
         onExit: ({ exitCode }) => {
-          appendOutput(
+          appendLine(
             "system",
-            `PTY session exited (code ${exitCode ?? 0}). Switched back to SSE streaming shell.`,
+            `PTY session exited (code ${exitCode ?? 0}). Each line runs as a command of its own again.`,
           );
         },
         onError: (msg) => {
-          appendOutput("stderr", msg);
+          appendLine("stderr", msg);
         },
       });
       ptyRef.current = controller;
@@ -180,29 +231,61 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
       setTransport("sse");
       if (isRouteRefusedByGateway(error)) {
         setPtyRefused(true);
-        appendOutput(
+        appendLine(
           "system",
-          `${gatewayRefusalCopy("Interactive PTY")} Using single-command SSE shell.`,
+          `${gatewayRefusalCopy("Interactive PTY")} Each line still runs as a command of its own.`,
         );
       } else {
-        appendOutput(
+        appendLine(
           "system",
-          `Live PTY unavailable (${error?.message || "using SSE exec"}). Streaming SSE shell ready.`,
+          `The live terminal could not be opened${error?.message ? ` (${error.message})` : ""}. Each line still runs as a command of its own.`,
         );
       }
     }
-  }, [api, sandbox.id, geometry.cols, geometry.rows, appendOutput, ptyAllowedByCaps]);
+  }, [
+    api,
+    sandbox.id,
+    geometry.cols,
+    geometry.rows,
+    appendLine,
+    appendOutput,
+    onUse,
+    ptyAllowedByCaps,
+  ]);
 
   const handleResize = (nextPreset) => {
     setGeometry(nextPreset);
     if (ptyRef.current && transport === "pty") {
       ptyRef.current.sendResize(nextPreset.cols, nextPreset.rows);
-      appendOutput(
+      appendLine(
         "system",
         `Resized PTY to ${nextPreset.cols}×${nextPreset.rows} (TIOCSWINSZ 0x06).`,
       );
     }
   };
+
+  /** After Ctrl+C: stops waiting later, unless the end comes first. */
+  const giveUpLater = useCallback((why, ms) => {
+    const run = sseStreamRef.current;
+    if (!run) return;
+    clearTimeout(run.timer);
+    run.timer = setTimeout(() => run.giveUp(why), ms);
+  }, []);
+  const cancelRunning = useCallback(async () => {
+    const run = sseStreamRef.current;
+    try {
+      await api.cancelExec(sandbox.id, activeExecIdRef.current);
+    } catch (err) {
+      // It has ended meanwhile: there is nothing left to stop.
+      if (sseStreamRef.current !== run) return;
+      if (err?.status === 404) {
+        giveUpLater("over", END_WAIT_MS);
+        return;
+      }
+      clearTimeout(run?.timer);
+      appendLine("stderr", err?.message || "Cancel failed.");
+    }
+  }, [api, sandbox.id, appendLine, giveUpLater]);
 
   const runSseCommand = useCallback(
     (cmdText) => {
@@ -214,125 +297,182 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
         return;
       }
 
-      appendOutput("prompt", `${cwd} $ ${trimmed}`);
+      appendLine("prompt", `${cwd} $ ${trimmed}`);
 
-      const relCwd =
-        cwd === "/workspace"
-          ? undefined
-          : cwd.replace(/^\/workspace\/?/, "") || undefined;
-
+      const folder = cwd.slice(WORKSPACE_ROOT.length + 1);
+      let exit = null;
+      let lost = null;
+      let handle = null;
+      const run = {
+        close: () => handle.close(),
+        giveUp: (why) => {
+          lost = GAVE_UP[why];
+          handle.close();
+        },
+      };
+      const silence = silenceWatch(() => run.giveUp("silent"), limit);
       setRunning(true);
       activeExecIdRef.current = null;
-      const handle = api.exec(
+      stopWantedRef.current = false;
+      silence.asked();
+      handle = api.exec(
         sandbox.id,
         {
           command: trimmed,
-          ...(relCwd ? { cwd: relCwd } : {}),
+          ...(folder ? { cwd: folder } : {}),
+          ...(limit ? { timeoutSeconds: limit } : {}),
         },
         {
+          onAlive: silence.alive,
           onEvent: (event) => {
             if (!event) return;
+            silence.heard();
             const payload = event.json ?? event.data ?? {};
             const text = payload.data ?? payload.chunk;
             if (event.event === "started" && payload.execId) {
               activeExecIdRef.current = payload.execId;
+              if (stopWantedRef.current) cancelRunning();
             } else if (event.event === "stdout" && typeof text === "string") {
               appendOutput("stdout", text);
             } else if (event.event === "stderr" && typeof text === "string") {
               appendOutput("stderr", text);
+            } else if (event.event === "error") {
+              appendLine("stderr", payload.message ?? "The command failed.");
             } else if (event.event === "exit") {
-              const code = payload.exitCode;
-              const ms = payload.durationMs;
-              if (typeof code === "number" && code !== 0) {
-                appendOutput(
-                  "stderr",
-                  `[exit ${code}${Number.isFinite(ms) ? ` · ${ms} ms` : ""}]`,
-                );
-              }
+              exit = payload;
+              endLines(payload, { limit, caps }).forEach((line) =>
+                appendLine(line.kind, line.text),
+              );
             }
           },
         },
       );
-      sseStreamRef.current = handle;
+      sseStreamRef.current = run;
       handle.done
-        .then((result) => {
-          if (result && result.ok === false && result.message) {
-            appendOutput("stderr", result.message);
+        .then(async (result) => {
+          // A connection that breaks after the end changes nothing.
+          if (result?.ok === false && !exit) {
+            appendLine("stderr", result.message);
+            return;
           }
-          // Update local cwd tracker for simple `cd <subdir>` commands.
-          const cdMatch = /^cd\s+([^\s;&|]+)$/.exec(trimmed);
-          if (cdMatch) {
-            const target = cdMatch[1];
-            if (target === "/" || target === "/workspace" || target === "~") {
-              setCwd("/workspace");
-            } else if (target === "..") {
-              const parent = cwd.split("/").slice(0, -1).join("/");
-              setCwd(parent.startsWith("/workspace") ? parent : "/workspace");
-            } else if (!target.startsWith("/")) {
-              setCwd(`${cwd.replace(/\/$/, "")}/${target}`);
-            } else if (target.startsWith("/workspace")) {
-              setCwd(target);
+          if (!exit) {
+            // The connection ended first: never let it look like a good end.
+            appendLine("stderr", lost ?? INCOMPLETE_RUN_MESSAGE);
+            return;
+          }
+          if (exit.exitCode === 0) {
+            const next = folderAfter(cwd, trimmed);
+            if (next?.folder) setCwd(next.folder);
+            else if (next?.outside)
+              appendLine(
+                "system",
+                `The folder stays ${cwd}: every line starts inside ${WORKSPACE_ROOT}. To work elsewhere, write it in one line, for example: ${trimmed.replace(/\s*;$/, "")} && ls`,
+              );
+            else if (
+              startsWithCd(trimmed) &&
+              (isAlone(trimmed) || !saidCdRef.current)
+            ) {
+              // Among other commands it is mostly meant for them: said once.
+              saidCdRef.current ||= !isAlone(trimmed);
+              appendLine(
+                "system",
+                `The folder stays ${cwd}: only a plain "cd folder" that is sent alone is remembered.`,
+              );
+            }
+          } else if (exit.exitCode === 126 && folder) {
+            // Nothing can start in a folder that was deleted meanwhile.
+            const gone = await api
+              .listFiles(sandbox.id, folderLookup(folder).parent)
+              .then((listing) => folderMissing(folder, listing))
+              .catch((error) => error?.status === 404);
+            if (gone) {
+              appendLine(
+                "system",
+                `${cwd} is not there any more. Back in ${WORKSPACE_ROOT}.`,
+              );
+              setCwd(WORKSPACE_ROOT);
             }
           }
         })
         .catch((err) => {
-          appendOutput("stderr", err?.message || "Command stream interrupted.");
+          appendLine("stderr", err?.message || "Command stream interrupted.");
         })
         .finally(() => {
-          if (sseStreamRef.current === handle) sseStreamRef.current = null;
+          silence.end();
+          clearTimeout(run.timer);
+          if (sseStreamRef.current === run) sseStreamRef.current = null;
           activeExecIdRef.current = null;
           setRunning(false);
           queryClient.invalidateQueries({ queryKey: sandboxKeys.all(scope) });
         });
     },
-    [api, sandbox.id, cwd, running, appendOutput, queryClient, scope],
+    [
+      api,
+      sandbox.id,
+      caps,
+      cwd,
+      limit,
+      running,
+      appendLine,
+      appendOutput,
+      cancelRunning,
+      queryClient,
+      scope,
+    ],
   );
 
   const sendCommand = useCallback(
     (rawCmd) => {
       const cmd = rawCmd.trim();
-      if (!cmd) return;
+      if (!cmd || off || (running && transport !== "pty")) return;
+      onUse?.();
       setHistory((prev) => [cmd, ...prev.filter((item) => item !== cmd)].slice(0, 50));
       setHistoryIndex(-1);
       setInput("");
 
       if (transport === "pty" && ptyRef.current) {
-        appendOutput("prompt", `$ ${cmd}`);
+        appendLine("prompt", `$ ${cmd}`);
         ptyRef.current.sendInput(`${cmd}\n`);
       } else {
         runSseCommand(cmd);
       }
     },
-    [transport, appendOutput, runSseCommand],
+    [running, transport, off, onUse, appendLine, runSseCommand],
   );
 
-  const handleInterrupt = async () => {
+  const handleInterrupt = () => {
     if (transport === "pty" && ptyRef.current) {
       ptyRef.current.sendInput("\x03");
-      appendOutput("system", "^C sent to PTY");
+      appendLine("system", "^C sent to PTY");
       return;
     }
-    if (activeExecIdRef.current && typeof api.cancelExec === "function") {
-      try {
-        await api.cancelExec(sandbox.id, activeExecIdRef.current);
-        appendOutput("system", "^C cancel requested");
-      } catch (err) {
-        appendOutput("stderr", err?.message || "Cancel failed.");
-      }
+    if (!running || typeof api.cancelExec !== "function") return;
+    if (activeExecIdRef.current) {
+      appendLine("system", "^C");
+      giveUpLater("stop", STOP_WAIT_MS);
+      cancelRunning();
+    } else if (!stopWantedRef.current) {
+      appendLine("system", "^C");
+      giveUpLater("stop", STOP_WAIT_MS);
+      stopWantedRef.current = true;
     }
   };
 
   const handleKeyDown = (event) => {
+    const { selectionStart: caret, value } = event.target;
     if (event.key === "Enter") {
+      // As in the Single command runner: Shift+Enter adds a line.
+      if (event.shiftKey) return;
       event.preventDefault();
-      sendCommand(input);
+      if (!event.repeat) sendCommand(input);
     } else if (event.key === "ArrowUp") {
-      if (history.length === 0) return;
+      if (history.length === 0 || value.slice(0, caret).includes("\n")) return;
       event.preventDefault();
       const next = Math.min(history.length - 1, historyIndex + 1);
       setHistoryIndex(next);
       setInput(history[next] ?? "");
     } else if (event.key === "ArrowDown") {
+      if (historyIndex < 0 || value.slice(caret).includes("\n")) return;
       event.preventDefault();
       if (historyIndex <= 0) {
         setHistoryIndex(-1);
@@ -342,20 +482,32 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
         setHistoryIndex(next);
         setInput(history[next] ?? "");
       }
-    } else if (event.key === "c" && event.ctrlKey && !input) {
+    } else if (
+      event.key === "c" &&
+      event.ctrlKey &&
+      // With text marked, the same keys copy it.
+      !String(window.getSelection?.() ?? "")
+    ) {
       event.preventDefault();
-      handleInterrupt();
+      if (running || transport === "pty") handleInterrupt();
+      else setInput("");
     } else if (event.key === "l" && event.ctrlKey) {
       event.preventDefault();
       setLines([]);
     }
   };
 
+  const rows = input.split("\n").length;
   const canConnectPty =
-    typeof api.channelToken === "function" && ptyAllowedByCaps && !ptyRefused;
+    !off &&
+    typeof api.channelToken === "function" &&
+    ptyAllowedByCaps &&
+    !ptyRefused;
 
   return (
     <Box
+      id={TERMINAL_ID}
+      tabIndex={-1}
       data-testid="interactive-terminal"
       sx={{
         border: "1px solid",
@@ -383,7 +535,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
           <SandboxIcon name="terminal" size={16} />
           <Typography typography="s1" fontWeight="fontWeightSemiBold" color="text.primary">
-            Interactive Browser Terminal
+            Terminal
           </Typography>
           <Chip
             size="small"
@@ -393,7 +545,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
             label={
               transport === "pty"
                 ? `Live PTY · omega.channel.v1 · ${geometry.cols}×${geometry.rows}`
-                : "Live Stream Shell · SSE Exec"
+                : "One command at a time"
             }
             sx={{ fontFamily: monoFont }}
           />
@@ -456,7 +608,24 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
                 {ptyStatus === "connecting" ? "Connecting PTY..." : "Connect Live PTY"}
               </Button>
             ))}
-          <Tooltip title="Send Ctrl+C">
+          {limits && transport !== "pty" && (
+            <TextField
+              select
+              size="small"
+              label="Stop after"
+              value={limit}
+              onChange={(event) => setPicked(Number(event.target.value))}
+              sx={{ minWidth: 100 }}
+              inputProps={{ "data-testid": "terminal-limit" }}
+            >
+              {timeoutChoices(caps).map((seconds) => (
+                <MenuItem key={seconds} value={seconds}>
+                  {formatSeconds(seconds)}
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
+          <Tooltip title="Stop the running command">
             <span>
               <Button
                 size="small"
@@ -506,7 +675,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
             size="small"
             variant="outlined"
             label={probe.label}
-            disabled={running && transport !== "pty"}
+            disabled={off || (running && transport !== "pty")}
             onClick={() => sendCommand(probe.cmd)}
             data-testid={`terminal-probe-${probe.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
             sx={{ cursor: "pointer" }}
@@ -543,22 +712,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
         }}
       >
         {lines.map((line) => (
-          <Box
-            component="pre"
-            key={line.id}
-            sx={{
-              color:
-                line.kind === "stderr"
-                  ? "error.light"
-                  : line.kind === "prompt"
-                    ? "grey.150"
-                    : line.kind === "system"
-                      ? "grey.400"
-                      : "grey.150",
-            }}
-          >
-            {line.text}
-          </Box>
+          <TerminalLine key={line.id} kind={line.kind} text={line.text} />
         ))}
       </Box>
 
@@ -592,21 +746,33 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
           {cwd} $
         </Typography>
         <Box
-          component="input"
+          component="textarea"
           ref={inputRef}
-          type="text"
+          id={TERMINAL_FIELD_ID}
+          // One row for each line, so that pasted lines stay lines.
+          rows={Math.min(MAX_ROWS, rows)}
+          wrap="off"
           value={input}
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={handleKeyDown}
-          disabled={running && transport !== "pty"}
-          placeholder="Type a bash or python command and press Enter..."
+          // Not disabled while a command runs: Ctrl+C has to reach it, and the
+          // next command can be typed. Enter sends it only after the end.
+          disabled={off}
+          placeholder={
+            off
+              ? "The sandbox takes no commands now"
+              : "Type a command and press Enter"
+          }
           aria-label="Interactive terminal command"
           data-testid="terminal-input"
           sx={{
             flex: 1,
             minWidth: 0,
+            p: 0,
             border: 0,
             outline: "none",
+            resize: "none",
+            overflow: rows > MAX_ROWS ? "auto" : "hidden",
             bgcolor: "transparent",
             color: "grey.150",
             fontFamily: monoFont,
@@ -621,7 +787,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
           size="small"
           variant="contained"
           color="primary"
-          disabled={!input.trim() || (running && transport !== "pty")}
+          disabled={off || !input.trim() || (running && transport !== "pty")}
           data-testid="terminal-send"
           sx={{ flexShrink: 0 }}
         >
@@ -635,4 +801,6 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
 InteractiveTerminal.propTypes = {
   sandbox: PropTypes.object.isRequired,
   caps: PropTypes.object,
+  off: PropTypes.bool,
+  onUse: PropTypes.func,
 };

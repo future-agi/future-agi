@@ -3,6 +3,7 @@ package middleware
 import (
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/futureagi/agentcc-gateway/internal/httppath"
@@ -83,4 +84,95 @@ func isHealthProbePath(path string) bool {
 	default:
 		return false
 	}
+}
+
+// MaxInFlightPerOrg returns middleware that, once maxInFlight data-plane
+// requests are in progress, refuses more from an authenticated organization
+// (or an API key without one) that already has share of them. One tenant's slow
+// or retrying upstream provider then cannot shut the others out, and a tenant
+// alone may still use every slot. The MaxInFlight gate in front must admit more
+// than maxInFlight, or no slot is left for the others.
+//
+// The backend's own key, that is each internal key of the config without an
+// organization, carries the calls of many customers, so its share is at least half
+// of maxInFlight. Synced internal keys, such as the one of each hosted authoring
+// execution, get the ordinary share.
+//
+// With hardCap, share also holds below maxInFlight, but not for the backend's own
+// key, nor for requests that name no tenant (auth off, MCP sign-in): those share
+// one count, and a cap would hold for all of them together.
+//
+// It runs after KeyAuth so tenant identity comes only from the authenticated
+// key or license token, never from caller-supplied headers. When maxInFlight <= 0, the gateway
+// is never full. When share <= 0, per-org shedding is disabled.
+func MaxInFlightPerOrg(share, maxInFlight int, hardCap bool, exempt ...func(*http.Request) bool) func(http.Handler) http.Handler {
+	if share <= 0 {
+		return func(next http.Handler) http.Handler { return next }
+	}
+	var (
+		mu     sync.Mutex
+		total  int
+		counts = make(map[string]int)
+	)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if inFlightUncounted(r, exempt) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			tenantKey, capped, backend := inFlightTenant(r)
+			limit := share
+			if backend {
+				limit = max(share, maxInFlight/2)
+			}
+			mu.Lock()
+			full := maxInFlight > 0 && total >= maxInFlight
+			if counts[tenantKey] >= limit && (full || hardCap && capped) {
+				mu.Unlock()
+				writeGateError(w, r, &models.APIError{
+					Status:     http.StatusServiceUnavailable,
+					Type:       models.ErrTypeServer,
+					Code:       "org_overloaded",
+					Message:    "Organization has too many concurrent in-flight requests; please retry after backoff",
+					RetryAfter: "1",
+				})
+				return
+			}
+			total++
+			counts[tenantKey]++
+			mu.Unlock()
+			defer func() {
+				mu.Lock()
+				total--
+				if counts[tenantKey] <= 1 {
+					delete(counts, tenantKey)
+				} else {
+					counts[tenantKey]--
+				}
+				mu.Unlock()
+			}()
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// inFlightTenant is the tenant a request counts for, "" when nothing names one,
+// whether a hard cap applies to it, and whether it is the backend's own key.
+func inFlightTenant(r *http.Request) (key string, capped, backend bool) {
+	if id, ok := KeyIdentity(r.Context()); ok {
+		switch {
+		case id.OrgID != "":
+			return "org:" + id.OrgID, true, false
+		case id.KeyID != "":
+			backend = id.Internal && id.FromConfig
+			return "key:" + id.KeyID, !backend, backend
+		}
+	}
+	if c := GetLicenseClaims(r.Context()); c != nil {
+		if c.CustomerID != "" {
+			return "customer:" + c.CustomerID, true, false
+		}
+		return "license:" + c.LicenseID, true, false
+	}
+	return "", false, false
 }
