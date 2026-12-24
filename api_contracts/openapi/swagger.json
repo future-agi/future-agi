@@ -10909,9 +10909,27 @@
                         "minimum": 1
                     },
                     {
+                        "name": "as_of",
+                        "in": "query",
+                        "description": "The list as it was stored at this time; now by default. Send the as_of of the first answer with the next pages: a run that goes on working then keeps its place in the list.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "days",
+                        "in": "query",
+                        "description": "Length of the period up to its end, without a started_after.",
+                        "required": false,
+                        "type": "integer",
+                        "default": 7,
+                        "maximum": 3650,
+                        "minimum": 1
+                    },
+                    {
                         "name": "started_after",
                         "in": "query",
-                        "description": "Start of the period; 7 days before its end by default.",
+                        "description": "Start of the period.",
                         "required": false,
                         "type": "string",
                         "format": "date-time"
@@ -10919,7 +10937,7 @@
                     {
                         "name": "started_before",
                         "in": "query",
-                        "description": "End of the period; now by default.",
+                        "description": "End of the period; as_of by default.",
                         "required": false,
                         "type": "string",
                         "format": "date-time"
@@ -185115,7 +185133,8 @@
                 "count",
                 "next",
                 "previous",
-                "results"
+                "results",
+                "as_of"
             ],
             "type": "object",
             "properties": {
@@ -185140,6 +185159,12 @@
                     "items": {
                         "$ref": "#/definitions/AgentRun"
                     }
+                },
+                "as_of": {
+                    "title": "As of",
+                    "description": "When the list was read; send it back with the next pages.",
+                    "type": "string",
+                    "format": "date-time"
                 },
                 "total_pages": {
                     "title": "Total pages",

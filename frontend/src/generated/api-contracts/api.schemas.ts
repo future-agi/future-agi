@@ -3539,6 +3539,8 @@ export interface AgentRunPageApi {
   /** @minLength 1 */
   previous: string;
   results: AgentRunApi[];
+  /** When the list was read; send it back with the next pages. */
+  as_of: string;
   total_pages?: number;
   current_page?: number;
 }
@@ -96955,11 +96957,21 @@ export type AgentccAgentRunsListParams = {
    */
   limit?: number;
   /**
-   * Start of the period; 7 days before its end by default.
+   * The list as it was stored at this time; now by default. Send the as_of of the first answer with the next pages: a run that goes on working then keeps its place in the list.
+   */
+  as_of?: string;
+  /**
+   * Length of the period up to its end, without a started_after.
+   * @minimum 1
+   * @maximum 3650
+   */
+  days?: number;
+  /**
+   * Start of the period.
    */
   started_after?: string;
   /**
-   * End of the period; now by default.
+   * End of the period; as_of by default.
    */
   started_before?: string;
   /**
