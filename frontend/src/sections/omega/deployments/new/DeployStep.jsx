@@ -10,6 +10,7 @@ import { useCanManageDeployments } from "../../code/manageRole";
 import { observeSettingOf } from "../api/deploymentsApi";
 import { useDeployment } from "../api/queries";
 import AccessTokenNotice from "../components/AccessTokenNotice";
+import CallExample from "../components/CallExample";
 import CopyField from "../components/CopyField";
 import DeployIcon from "../components/DeployIcon";
 import { errorCopy, ownWords } from "../components/DeploymentErrorState";
@@ -265,6 +266,7 @@ export function DeployTracker({ id, revision, onEdit }) {
             label="deployment URL"
             testId="deploy-url"
           />
+          <CallExample deployment={detail} />
           <Box
             sx={{
               display: "flex",

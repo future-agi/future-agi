@@ -6,8 +6,10 @@ import Typography from "@mui/material/Typography";
 
 import { useCanManageDeployments } from "src/sections/omega/code/manageRole";
 
+import { useChangeStory } from "../api/activity";
 import DeployIcon from "../components/DeployIcon";
 import { StatusChip } from "../components/StatusChip";
+import { eventOf, revisionChanges, whoMade } from "../lib/changeStory";
 import {
   HOLD_LABELS,
   WAITING_LABEL,
@@ -74,6 +76,7 @@ function RevisionRow({
   deployment,
   revision,
   liveRevisionRecord,
+  changed,
   diffOpen,
   onToggleDiff,
   onRollback = null,
@@ -82,6 +85,10 @@ function RevisionRow({
   const env = Object.keys(revision.env || {});
   const secrets = revision.secretRefs || [];
   const { bundle } = revision;
+  const deployed = relativeTime(revision.createdAt);
+  const wentLive = relativeTime(revision.liveAt);
+  // A roll back makes an old revision live again.
+  const isLiveSince = status === "live" && wentLive && wentLive !== deployed;
   const canDiff =
     Boolean(liveRevisionRecord) &&
     revision.revision !== liveRevisionRecord.revision;
@@ -140,7 +147,9 @@ function RevisionRow({
             noWrap
             title={revision.createdAt}
           >
-            Deployed {relativeTime(revision.createdAt)}
+            {isLiveSince
+              ? `Went live ${wentLive} · deployed ${deployed}`
+              : `Deployed ${deployed}`}
             {bundle && (
               <>
                 {" · "}
@@ -157,6 +166,16 @@ function RevisionRow({
               : "No variables"}{" "}
             · {secrets.length ? `secrets ${secrets.join(", ")}` : "no secrets"}
           </Typography>
+          {changed && (
+            <Typography
+              typography="s2"
+              color="text.secondary"
+              sx={{ overflowWrap: "anywhere" }}
+              data-testid="revision-changes"
+            >
+              Changed from revision {changed.from}: {changed.changes.join(", ")}
+            </Typography>
+          )}
           {revision.message && ENDED_EARLY.has(revision.status) && (
             <Typography
               typography="s2"
@@ -212,13 +231,39 @@ RevisionRow.propTypes = {
   deployment: PropTypes.object.isRequired,
   revision: PropTypes.object.isRequired,
   liveRevisionRecord: PropTypes.object,
+  /** What it changed against the revision before (lib/changeStory.js). */
+  changed: PropTypes.object,
   diffOpen: PropTypes.bool.isRequired,
   onToggleDiff: PropTypes.func.isRequired,
   /** Absent for somebody who may not roll back. */
   onRollback: PropTypes.func,
 };
 
-function History({ history }) {
+/** Who made a change, and why where they said so. */
+function ChangeMaker({ entry, story }) {
+  const who = whoMade(entry, eventOf(entry, story.events), story);
+  if (!who && !entry.reason) return null;
+  const verb = entry.outcome === "cancelled" ? "Cancelled by" : "By";
+  return (
+    <Typography
+      typography="s2"
+      color="text.secondary"
+      sx={{ overflowWrap: "anywhere" }}
+      data-testid="history-maker"
+    >
+      {who && `${verb} ${who}`}
+      {who && entry.reason && ". "}
+      {entry.reason && `Reason: ${entry.reason}`}
+    </Typography>
+  );
+}
+
+ChangeMaker.propTypes = {
+  entry: PropTypes.object.isRequired,
+  story: PropTypes.object.isRequired,
+};
+
+function History({ history, story }) {
   if (!history.length) return null;
   return (
     <Box>
@@ -255,27 +300,26 @@ function History({ history }) {
               "&:last-of-type": { borderBottom: 0 },
             }}
           >
-            <Typography
-              typography="s2"
-              color="text.primary"
-              sx={{ minWidth: 0 }}
-            >
-              {actionLabel(entry.action)}: revision {entry.revision}
-              {entry.previousRevision &&
-              entry.previousRevision !== entry.revision
-                ? ` (from ${entry.previousRevision})`
-                : ""}{" "}
-              <Box
-                component="span"
-                data-testid="history-outcome"
-                sx={{
-                  color:
-                    OUTCOME_COLORS[outcomeLabel(entry)] || "text.secondary",
-                }}
-              >
-                {outcomeLabel(entry)}
-              </Box>
-            </Typography>
+            <Box sx={{ minWidth: 0 }}>
+              <Typography typography="s2" color="text.primary">
+                {actionLabel(entry.action)}: revision {entry.revision}
+                {entry.previousRevision &&
+                entry.previousRevision !== entry.revision
+                  ? ` (from ${entry.previousRevision})`
+                  : ""}{" "}
+                <Box
+                  component="span"
+                  data-testid="history-outcome"
+                  sx={{
+                    color:
+                      OUTCOME_COLORS[outcomeLabel(entry)] || "text.secondary",
+                  }}
+                >
+                  {outcomeLabel(entry)}
+                </Box>
+              </Typography>
+              <ChangeMaker entry={entry} story={story} />
+            </Box>
             <Typography
               typography="s2"
               color="text.secondary"
@@ -291,12 +335,16 @@ function History({ history }) {
   );
 }
 
-History.propTypes = { history: PropTypes.array.isRequired };
+History.propTypes = {
+  history: PropTypes.array.isRequired,
+  story: PropTypes.object.isRequired,
+};
 
 export default function RevisionsTab({ deployment }) {
   const canManage = useCanManageDeployments();
   const [target, setTarget] = useState(null);
   const [expandedDiff, setExpandedDiff] = useState(null);
+  const story = useChangeStory(deployment);
   const revisions = deployment.revisions || [];
   const liveRevisionRecord =
     revisions.find((r) => r.revision === deployment.liveRevision) || null;
@@ -318,6 +366,7 @@ export default function RevisionsTab({ deployment }) {
             deployment={deployment}
             revision={revision}
             liveRevisionRecord={liveRevisionRecord}
+            changed={revisionChanges(deployment, revision, story.events)}
             diffOpen={expandedDiff === revision.revision}
             onToggleDiff={(rev) =>
               setExpandedDiff((prev) => (prev === rev ? null : rev))
@@ -326,7 +375,7 @@ export default function RevisionsTab({ deployment }) {
           />
         ))}
       </Box>
-      <History history={deployment.history || []} />
+      <History history={deployment.history || []} story={story} />
       {target && (
         <RollbackDialog
           deployment={deployment}

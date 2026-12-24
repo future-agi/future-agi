@@ -8,6 +8,7 @@ import { Link as RouterLink } from "react-router-dom";
 import Section from "src/components/section";
 
 import { useDeploymentMetrics } from "../api/queries";
+import CallExample from "../components/CallExample";
 import ObserveCard from "../components/ObserveCard";
 import {
   deriveDeploymentStatus,
@@ -207,6 +208,7 @@ export default function DeploymentOverview({
             This server has none set up for deployments.
           </Typography>
         )}
+      <CallExample deployment={deployment} />
       <ScalingCard deployment={deployment} />
       <ObserveCard deployment={deployment} />
       {children}
