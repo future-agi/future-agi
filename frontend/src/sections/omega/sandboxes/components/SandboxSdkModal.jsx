@@ -8,8 +8,10 @@ import DialogTitle from "@mui/material/DialogTitle";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
 import Typography from "@mui/material/Typography";
+import { useSnackbar } from "notistack";
 
 import { ClosableDialog } from "src/components/custom-dialog";
+import { copyText } from "src/sections/omega/code/clipboard";
 import { KEY_ENV, KEY_MODE, toCurl } from "src/sections/omega/code/curl";
 import {
   sandboxListRequests,
@@ -173,11 +175,17 @@ export function SandboxSdkSnippets({
   const [chosenLang, setLang] = useState(pythonSdkReleased ? "python" : "rest");
   const lang = snippets[chosenLang] ? chosenLang : "rest";
   const [copied, setCopied] = useState("");
+  const { enqueueSnackbar } = useSnackbar();
   const current = snippets[lang];
 
-  const copy = (key, text) => {
-    if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(text).catch(() => {});
+  const copy = async (key, text, button) => {
+    // Without the browser's clipboard (plain http) the copy needs a place
+    // inside this dialog, so it gets the button's own row.
+    if (!(await copyText(text, button.parentElement))) {
+      enqueueSnackbar("Couldn't copy. Select the text and copy it yourself.", {
+        variant: "error",
+      });
+      return;
     }
     setCopied(key);
     setTimeout(() => setCopied(""), 1600);
@@ -215,7 +223,9 @@ export function SandboxSdkSnippets({
           <Button
             size="small"
             variant="text"
-            onClick={() => copy("install", current.install)}
+            onClick={(event) =>
+              copy("install", current.install, event.currentTarget)
+            }
           >
             {copied === "install" ? "Copied" : "Copy"}
           </Button>
@@ -257,7 +267,7 @@ export function SandboxSdkSnippets({
           <Button
             size="small"
             variant="text"
-            onClick={() => copy("code", current.code)}
+            onClick={(event) => copy("code", current.code, event.currentTarget)}
             data-testid="sdk-copy-code"
           >
             {copied === "code" ? "Copied!" : "Copy snippet"}

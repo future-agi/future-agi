@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent } from "src/utils/test-utils";
 
 import RunCards from "../RunCards";
-import { groupRuns } from "../runModel";
+import { readRun } from "../runModel";
+import { serverRuns } from "../testing/runsApi";
 
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("../../shell/page-status", async (importOriginal) => ({
@@ -13,7 +14,7 @@ vi.mock("../../shell/page-status", async (importOriginal) => ({
 
 const RUN_ID = "01HZX9-run-with-a-long-id";
 
-const RUNS = groupRuns([
+const RUNS = serverRuns([
   {
     id: "a",
     agent_run_id: RUN_ID,
@@ -24,7 +25,7 @@ const RUNS = groupRuns([
     started_at: "2026-11-11T10:00:00Z",
     latency_ms: 800,
   },
-]);
+]).map(readRun);
 
 const renderCards = (onOpen = vi.fn()) =>
   render(<RunCards rows={RUNS} onOpen={onOpen} />);

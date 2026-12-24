@@ -157,11 +157,11 @@ def allows_keyless_system_one(provider_name, api_format, base_url):
         return False
     host = urlsplit(url).hostname.lower().rstrip(".")
     name = provider_name.lower()
-    if name.startswith(("typesafe", "perplexity", "openai")):
+    if name.startswith(("typesafe", "perplexity", "openai", "openrouter")):
         return False
     return not any(
         host == vendor or host.endswith("." + vendor)
-        for vendor in ("typesafe.ai", "perplexity.ai", "openai.com")
+        for vendor in ("typesafe.ai", "perplexity.ai", "openai.com", "openrouter.ai")
     )
 
 

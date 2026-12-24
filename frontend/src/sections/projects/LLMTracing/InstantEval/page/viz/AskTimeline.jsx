@@ -45,6 +45,7 @@ import {
   binText,
   buildTimeline,
   columnBudget,
+  columnsForTimeRange,
   dayText,
   densityColumns,
   rangeText,
@@ -322,10 +323,19 @@ AxisLayer.propTypes = {
 // Dragging across columns, clicking one, and the keyboard cursor, shared by
 // both kinds of plot. `locate(event)` gives {x, col, ...}; `onClick(at)` runs
 // for a click that did not drag.
-function useColumnSelection({ columns, onSelect, onClick }) {
+function useColumnSelection({ columns, selection, onSelect, onClick }) {
   const [drag, setDrag] = useState(null); // {from, to, x, moved}
-  const [picked, setPicked] = useState(null); // {from, to}
+  const [pickedRange, setPickedRange] = useState(null); // {time_from, time_to}
   const [cursor, setCursor] = useState(null); // keyboard column
+  const controlled = selection !== undefined;
+  const activeFilter = controlled ? selection?.filter : pickedRange;
+  const hasTimeSelection = Boolean(
+    activeFilter?.time_from && activeFilter?.time_to,
+  );
+  const picked = useMemo(
+    () => columnsForTimeRange(columns, activeFilter),
+    [columns, activeFilter],
+  );
   useEffect(() => {
     if (!drag) return undefined;
     // Finish a drag that ends outside the chart.
@@ -336,8 +346,12 @@ function useColumnSelection({ columns, onSelect, onClick }) {
   const select = (from, to) => {
     const { count, filter, label } = selectColumns(columns, from, to);
     if (!count) return;
-    setPicked({ from: Math.min(from, to), to: Math.max(from, to) });
+    if (!controlled) setPickedRange(filter);
     onSelect?.(filter, label);
+  };
+  const clearSelection = () => {
+    if (!controlled) setPickedRange(null);
+    if (hasTimeSelection) onSelect?.(null);
   };
   const handlers = (locate, setHover) => ({
     onMouseMove: (event) => {
@@ -371,7 +385,7 @@ function useColumnSelection({ columns, onSelect, onClick }) {
       setDrag(null);
       if (!at || !current) return;
       if (current.moved) select(current.from, at.col);
-      else if (!onClick(at)) setPicked(null);
+      else if (!onClick(at)) clearSelection();
     },
     onKeyDown: (event) => {
       const last = columns.length - 1;
@@ -391,7 +405,7 @@ function useColumnSelection({ columns, onSelect, onClick }) {
         event.preventDefault();
         select(cursor, cursor);
       } else if (event.key === "Escape") {
-        setPicked(null);
+        clearSelection();
         setCursor(null);
       }
     },
@@ -461,6 +475,7 @@ function SquaresPlot({
   width,
   focusAnswer,
   explicit,
+  selection,
   onSelect,
   onOpen,
   unit,
@@ -602,6 +617,7 @@ function SquaresPlot({
   };
   const { drag, band, cursor, select, handlers } = useColumnSelection({
     columns,
+    selection,
     onSelect,
     onClick: (at) => {
       if (at.column) {
@@ -679,6 +695,7 @@ function SquaresPlot({
         >
           {band && (
             <rect
+              data-timeline-band="true"
               x={band.from * colW}
               y={TOP - 4}
               width={(band.to - band.from + 1) * colW}
@@ -860,6 +877,7 @@ SquaresPlot.propTypes = {
   width: PropTypes.number.isRequired,
   focusAnswer: PropTypes.string,
   explicit: PropTypes.bool,
+  selection: PropTypes.object,
   onSelect: PropTypes.func,
   onOpen: PropTypes.func,
   unit: PropTypes.string,
@@ -906,6 +924,7 @@ function DensityPlot({
   width,
   focusAnswer,
   explicit,
+  selection,
   onSelect,
   unit,
   sample,
@@ -1054,6 +1073,7 @@ function DensityPlot({
   };
   const { drag, band, cursor, select, handlers } = useColumnSelection({
     columns,
+    selection,
     onSelect,
     onClick: (at) => {
       if (!columns[at.col]?.n) return false;
@@ -1182,6 +1202,7 @@ function DensityPlot({
           </text>
           {band && (
             <rect
+              data-timeline-band="true"
               x={GUTTER + band.from * colW}
               y={TOP - 4}
               width={(band.to - band.from + 1) * colW}
@@ -1310,6 +1331,7 @@ DensityPlot.propTypes = {
   width: PropTypes.number.isRequired,
   focusAnswer: PropTypes.string,
   explicit: PropTypes.bool,
+  selection: PropTypes.object,
   onSelect: PropTypes.func,
   unit: PropTypes.string,
   sample: PropTypes.object,
@@ -1561,6 +1583,7 @@ export default function AskTimeline({
   questions: questionList,
   focus,
   onFocus,
+  selection,
   onSelect,
   onOpen,
   running,
@@ -1764,6 +1787,7 @@ export default function AskTimeline({
               width={width}
               focusAnswer={focusAnswer}
               explicit={explicit}
+              selection={selection}
               onSelect={onSelect}
               onOpen={onOpen}
               unit={unit}
@@ -1778,6 +1802,7 @@ export default function AskTimeline({
               width={width}
               focusAnswer={focusAnswer}
               explicit={explicit}
+              selection={selection}
               onSelect={onSelect}
               unit={unit}
               sample={sample}
@@ -1966,6 +1991,7 @@ AskTimeline.propTypes = {
     answer: PropTypes.string,
   }),
   onFocus: PropTypes.func,
+  selection: PropTypes.object,
   onSelect: PropTypes.func,
   onOpen: PropTypes.func,
   running: PropTypes.bool,
