@@ -6,6 +6,7 @@ import {
   AlertConfigValidationSchema,
   getDefaultAlertConfigValues,
   getThresholdValueDefaults,
+  isEmptyThreshold,
   previewThresholdValues,
 } from "./validation";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -95,7 +96,9 @@ export function buildAlertPreviewPayload({
     threshold_type: thresholdType,
     ...(thresholdType !== "anomaly_detection" && {
       critical_threshold_value: criticalThresholdValue,
-      warning_threshold_value: warningThresholdValue,
+      warning_threshold_value: isEmptyThreshold(warningThresholdValue)
+        ? null
+        : warningThresholdValue,
     }),
     alert_frequency: alertFrequency,
     filters: {
@@ -375,7 +378,6 @@ export default function AlertSettingsForm({
       // Presence, not truthiness — 0 is a valid threshold and would
       // otherwise disable the preview graph for the whole form.
       debouncedCritical !== undefined &&
-      debouncedWarning !== undefined &&
       debouncedFrequency &&
       !hasErrors &&
       (debouncedMetricType === "evaluation_metrics"
@@ -393,6 +395,10 @@ export default function AlertSettingsForm({
         : true);
 
     const isThresholdValid = (() => {
+      // Warning is optional; there is nothing to order Critical against.
+      if (isEmptyThreshold(debouncedWarning)) {
+        return true;
+      }
       if (debouncedOperator === "less_than") {
         return debouncedCritical < debouncedWarning;
       }
@@ -518,6 +524,14 @@ export default function AlertSettingsForm({
     const sendChoice = selectedEval
       ? evalUsesChoiceThreshold(selectedEval)
       : !isUpdate;
+    // Warning is optional. An update leaves it out while it is still as empty
+    // as when the form loaded, so a stored level the form cannot show as a
+    // number is kept; a cleared Warning is sent as null.
+    const warningEmpty = isEmptyThreshold(data?.warning_threshold_value);
+    const keepStoredWarning =
+      isUpdate &&
+      warningEmpty &&
+      isEmptyThreshold(defaultValues?.warning_threshold_value);
 
     return {
       name: data?.name,
@@ -533,7 +547,11 @@ export default function AlertSettingsForm({
       threshold_operator: data?.threshold_operator,
       ...(data?.threshold_type !== "anomaly_detection" && {
         critical_threshold_value: data?.critical_threshold_value,
-        warning_threshold_value: data?.warning_threshold_value,
+        ...(!keepStoredWarning && {
+          warning_threshold_value: warningEmpty
+            ? null
+            : data?.warning_threshold_value,
+        }),
       }),
       ...(data?.metric_type === "evaluation_metrics" && {
         metric: data?.metric,
@@ -703,7 +721,10 @@ export default function AlertSettingsForm({
                     // the first setValue checks it against the other field's
                     // stale value and raises a spurious error.
                     setValue("critical_threshold_value", next.critical);
-                    setValue("warning_threshold_value", next.warning);
+                    // An empty Warning stays empty: it is optional.
+                    if (!isEmptyThreshold(watch("warning_threshold_value"))) {
+                      setValue("warning_threshold_value", next.warning);
+                    }
                   }
                   trigger([
                     "metric",
@@ -817,7 +838,9 @@ export default function AlertSettingsForm({
                       // Set both before validating — see the same note on the
                       // metric_type handler above.
                       setValue("critical_threshold_value", next.critical);
-                      setValue("warning_threshold_value", next.warning);
+                      if (!isEmptyThreshold(watch("warning_threshold_value"))) {
+                        setValue("warning_threshold_value", next.warning);
+                      }
                     }
                     if (
                       debouncedWarning !== undefined ||

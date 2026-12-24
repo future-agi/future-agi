@@ -1,10 +1,9 @@
 import { alertThresholdBand } from "./common";
 
-// A level saved as infinity or not-a-number has words and no number: the
-// server sends its value as null with the words beside it, and the edit form
-// keeps its field empty.
-const hasNoNumber = (level) =>
-  Boolean(level?.words) && !Number.isFinite(level?.value);
+// A level with no number draws no line and no band: one left empty (Warning
+// is optional) or one saved as infinity or not-a-number, which the server
+// sends as null with its words beside it.
+const hasNoNumber = (level) => !Number.isFinite(level?.value);
 
 // The bands a static alert's chart shades, in the alert's direction: from the
 // top of the chart to the first level, between the two levels, and from the

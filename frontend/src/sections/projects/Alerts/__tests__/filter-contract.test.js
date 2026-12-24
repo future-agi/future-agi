@@ -272,9 +272,8 @@ describe("saved alert config hydration", () => {
     expect(values.critical_threshold_value).toBe(
       ALERT_CONFIG_DEFAULTS.critical_threshold_value,
     );
-    expect(values.warning_threshold_value).toBe(
-      ALERT_CONFIG_DEFAULTS.warning_threshold_value,
-    );
+    // Warning is optional, so a stored alert without one keeps it empty.
+    expect(values.warning_threshold_value).toBe("");
     expect(values.notification.method).toBe("email");
     expect(values.notification.emails).toEqual([]);
     expect(values.notification.slack).toEqual({ webhookUrl: "", notes: "" });
