@@ -392,11 +392,7 @@ def _send_delivery(delivery_id: uuid.UUID) -> None:
             if rule.slack_connection_id
             else None
         )
-        if (
-            not rule.enabled
-            or rule.deleted
-            or not getattr(rule, "slack_enabled", True)
-        ):
+        if not rule.enabled or rule.deleted or not getattr(rule, "slack_enabled", True):
             delivery.status = FeedAlertDeliveryStatus.FAILED
             delivery.error_code = DELIVERY_SKIPPED_RULE_DISABLED
         elif connection is None:

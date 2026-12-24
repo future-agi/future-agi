@@ -774,9 +774,9 @@ class TestErrorFeedEmailAlerts:
             status=FeedAlertDeliveryStatus.SENT,
             error_code="",
         )
-        ErrorFeedAlertDelivery.no_workspace_objects.filter(
-            pk=email_delivery.pk
-        ).update(created_at=slack_delivery.created_at + timedelta(seconds=1))
+        ErrorFeedAlertDelivery.no_workspace_objects.filter(pk=email_delivery.pk).update(
+            created_at=slack_delivery.created_at + timedelta(seconds=1)
+        )
 
         detail = rules.get_rule(
             rule_id=rule.id, organization=organization, workspace=workspace
@@ -926,9 +926,7 @@ class TestErrorFeedEmailAlerts:
         )
         events._queue_event(event)
         deliveries = list(
-            ErrorFeedAlertDelivery.no_workspace_objects.filter(
-                rule=rule, event=event
-            )
+            ErrorFeedAlertDelivery.no_workspace_objects.filter(rule=rule, event=event)
         )
         assert len(deliveries) == 2
 
