@@ -789,11 +789,28 @@ def _held_count(store, project, lens: str, window, topic_ids) -> int:
     return max(len(list(rows)), 1)
 
 
+def _placed(store, project, lens: str, facts) -> dict[str, tuple]:
+    """{unit id: (the topic that holds it, who put it there)} of the facts
+    that are sorted, BATCH at a time: the lens may hold many times the
+    sessions a pass looks at."""
+    found = {}
+    for start in range(0, len(facts), BATCH):
+        unit_ids = {str(fact.unit_id) for fact in facts[start : start + BATCH]}
+        rows = store.assignments(project, lens, unit_ids=unit_ids)
+        if hasattr(rows, "only"):
+            rows = rows.only("unit_id", "topic_id", "assigned_by")
+        for row in rows:
+            held = str(row.topic_id) if row.topic_id else None
+            found[str(row.unit_id)] = (held, row.assigned_by)
+    return found
+
+
 def _claims(store, project, config, lens: str, facts, rules: _Rules, p: _Pass) -> dict:
     """{unit id: the topic the model says takes it, None when it stays}
     (``ee.agenthub.topics.claim``) of the sessions the change may move. {}
     where the project reads without a model, or it can't be asked; a session
     left out goes by its vector."""
+    from ee.agenthub.insights.llm import Spend
     from ee.agenthub.topics import assign, choose, claim, drain, summarise
 
     if config.basic_only or drain._gate_denied(project.organization_id):
@@ -801,20 +818,14 @@ def _claims(store, project, config, lens: str, facts, rules: _Rules, p: _Pass) -
     lenses = summarise.resolve_lenses(drain.lens_specs(config.lenses, [lens]))
     if not lenses or lenses[0]["mode"] == "list":
         return {}
-    rows = {
-        str(r.unit_id): r for r in store.assignments(project, lens, window=p.window)
-    }
+    placed = _placed(store, project, lens, facts)
     offered: dict[str | None, tuple[frozenset, np.ndarray]] = {}
     sessions = []
     for fact in facts:
         reading = getattr(fact, "said", None)
-        current = rows.get(str(fact.unit_id))
-        if not isinstance(reading, dict) or (
-            getattr(current, "assigned_by", "") == HUMAN
-        ):
+        held, by = placed.get(str(fact.unit_id), (None, ""))
+        if not isinstance(reading, dict) or by == HUMAN:
             continue
-        held = getattr(current, "topic_id", None)
-        held = str(held) if held else None
         if held not in offered:
             takers = [r for r in rules.claimers(held) if str(r.topic_id) != held]
             offered[held] = (
@@ -841,13 +852,23 @@ def _claims(store, project, config, lens: str, facts, rules: _Rules, p: _Pass) -
         )
     if not sessions:
         return {}
-    return claim.claims(
+    spend = Spend()
+    claimed: dict = claim.claims(
         choose.question_of(lenses[0]),
         assign.topic_choices(project, lens),
         assign._parents(project, lens),
         sessions,
+        spend=spend,
         going=lambda: p.final or _current_version(project, lens) == p.version,
     )
+    logger.info(
+        "topics_resort_asked",
+        project_id=str(project.pk),
+        lens=lens,
+        sessions=len(sessions),
+        cost_usd=round(spend.cost_usd, 6),
+    )
+    return claimed
 
 
 def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:

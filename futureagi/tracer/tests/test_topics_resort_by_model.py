@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
+import structlog
 from django.utils import timezone
 
 from ee.agenthub.insights.llm import InsightModelError
@@ -156,6 +157,69 @@ def test_equal_answers_move_together_past_the_last_question(monkeypatch):
     near = [*some(9, "parcel", 0.9), *some(5, "voucher", 0.8)]
     found = claim.claims("What users want", choices, parents, near)
     assert {found[f"voucher-{n:02d}"] for n in range(5)} == {"g"}
+
+
+def test_what_a_removed_topic_held_is_asked_about_up_to_a_limit(monkeypatch):
+    """Nearest first; the rest is left to the caller, who goes by vectors, and
+    so is all that is left once the lens changed."""
+    monkeypatch.setattr(claim, "STEP", 5)
+    monkeypatch.setattr(claim, "MAX_ASKED", 10)
+    picker = Picker({"parcel": "Orders", "weather": None})
+    monkeypatch.setattr(choose, "chat_json", picker)
+    every = [
+        claim.Session(
+            f"s{n:02d}",
+            f"{'weather' if n == 3 else 'parcel'} {n}",
+            frozenset({"o"}),
+            1 - n / 100,
+            may_stay=False,
+        )
+        for n in range(20)
+    ]
+    asked = ("What users want", [choose.Choice("o", "Orders")], {"o": None})
+
+    found = claim.claims(*asked, every)
+
+    assert found == {f"s{n:02d}": None if n == 3 else "o" for n in range(10)}
+    assert [len(batch) for batch in picker.batches] == [5, 5]
+    assert claim.claims(*asked, every, going=lambda: False) == {}
+    going = iter([True, False]).__next__
+    assert len(claim.claims(*asked, every, going=going)) == 5
+
+
+def test_only_the_sessions_looked_at_are_read(observe_project, orders, monkeypatch):
+    """A lens may hold far more sessions than one pass looks at."""
+    monkeypatch.setattr(resort, "MAX_FACTS", 6)
+    monkeypatch.setattr(resort, "BATCH", 4)
+    sessions(observe_project, 30, "voucher", Y, orders)
+    monkeypatch.setattr(choose, "chat_json", Picker({"voucher": "Gift cards"}))
+    reads = []
+    rows_of = store.assignments
+
+    def read(project, lens, **narrowed):
+        reads.append(narrowed)
+        return rows_of(project, lens, **narrowed)
+
+    cards = added(observe_project)
+    monkeypatch.setattr(store, "assignments", read)
+    assert run(observe_project, cards) == {"moved": 6}
+    assert reads and all(len(read.get("unit_ids") or range(9)) <= 4 for read in reads)
+
+
+def test_what_the_questions_cost_is_logged(observe_project, orders, monkeypatch):
+    picker = Picker({"voucher": "Gift cards"})
+
+    def priced(system, prompt, *, spend, **kwargs):
+        spend.add(0.25)
+        return picker(system, prompt)
+
+    monkeypatch.setattr(choose, "chat_json", priced)
+    sessions(observe_project, 3, "voucher", Y, orders)
+    cards = added(observe_project)
+    with structlog.testing.capture_logs() as logs:
+        assert run(observe_project, cards) == {"moved": 3}
+    (asked,) = [entry for entry in logs if entry["event"] == "topics_resort_asked"]
+    assert (asked["sessions"], asked["cost_usd"]) == (3, 0.25)
 
 
 def test_without_the_model_the_vectors_decide(observe_project, orders, monkeypatch):
