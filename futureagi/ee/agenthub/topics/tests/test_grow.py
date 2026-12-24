@@ -13,7 +13,7 @@ from django.utils import timezone
 
 from ee.agenthub.insights.llm import InsightModelError
 from ee.agenthub.topics import assign, choose, design, emerging, grow, summarise
-from ee.agenthub.topics.tests.test_sort_by_model import Picker
+from ee.agenthub.topics.tests.test_sort_by_model import TOPIC, Picker
 from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
 from tracer.models.topics import (
@@ -289,6 +289,24 @@ def test_a_theme_a_person_turned_away_never_comes_back(
     assert "Cards and coins" not in prompt
     places = Counter(top for top, _ in where(project).values())
     assert places == {"Cards": 70, None: 60}
+
+
+@pytest.mark.parametrize("name", ["Invoices", "INVOICES"])
+def test_a_theme_that_was_added_again_is_offered_once(
+    project, refunds, monkeypatch, name
+):
+    removed = {"status": "hidden", "origin_ref": {"removed": True}}
+    Topic.objects.create(project=project, lens="want", name=name, **removed)
+    again = Topic.objects.create(project=project, lens="want", name="Invoices")
+    add(project, 60, "invoice", E2)
+    models(monkeypatch, {"invoice": "Invoices"}, [])
+
+    assert grow.grow(project.pk, "want") == 0
+
+    offered = [found for _, found in TOPIC.findall(choose.chat_json.prompts[0])]
+    assert offered == ["Refunds", "Invoices"]
+    held = store.assignments(project, "want", topic_ids=[str(again.pk)])
+    assert held.count() == 60
 
 
 def _offered(picker, *names):

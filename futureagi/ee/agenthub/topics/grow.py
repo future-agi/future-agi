@@ -221,7 +221,7 @@ def _step(project, config, lens, pool: _Pool, window, now, spend) -> tuple[int, 
     texts = {pk: choose.statement(reading) for pk, reading in readings.items()}
     question = choose.question_of(lens)
     open_topics = assign.topic_choices(project, lens_id)
-    there = [*open_topics, *_turned_away(project, lens_id)]
+    there = [*open_topics, *_turned_away(project, lens_id, open_topics)]
     chosen = _before(project, lens_id, texts.values(), open_topics)
     asked = {text for text in texts.values() if text not in chosen}
     if there:
@@ -278,12 +278,13 @@ def _step(project, config, lens, pool: _Pool, window, now, spend) -> tuple[int, 
     return sum(1 + len(subs) for _, _, subs in found), placed
 
 
-def _turned_away(project, lens_id: str) -> list[choose.Choice]:
+def _turned_away(project, lens_id: str, open_topics) -> list[choose.Choice]:
     """The themes a person decides about, as ``choose`` offers them: topics
     they hid or removed, and suggestions they ignored or have not answered
     yet, the latest AWAY_SHOWN of each. An answer that fits one is not
     unsorted, and no topic is made of it. The parts of a topic, and a topic
-    split into parts, are told apart by the topics there are."""
+    split into parts, are told apart by the topics there are; and one that an
+    open topic bears the name of was not turned away after all."""
     from tracer.models.topics import (
         Topic,
         TopicReviewItem,
@@ -305,10 +306,11 @@ def _turned_away(project, lens_id: str) -> list[choose.Choice]:
         if not {"split_into", "split_from"} & (topic.origin_ref or {}).keys()
     ][:AWAY_SHOWN]
     named += [(i.proposed_name, i.description) for i in items[:AWAY_SHOWN]]
+    taken = {choice.name.strip().casefold() for choice in open_topics}
     return [
         choose.Choice(f"{AWAY}{n}", name, description or "")
         for n, (name, description) in enumerate(named)
-        if not is_leftover(name)
+        if not is_leftover(name) and name.strip().casefold() not in taken
     ]
 
 
