@@ -224,6 +224,16 @@ func main() {
 			}
 		}
 	}
+	// OME-1643: Open the HTTP listener before runWiring loads the connector
+	// catalog so clients receive 503 + Retry-After instead of connection resets
+	// while the catalog initializes. And before the wait for a state folder that
+	// another gateway still uses, so that /healthz answers meanwhile.
+	earlyHTTP, err := server.StartEarlyHTTPListener(cfg)
+	if err != nil {
+		slog.Error("failed to open early HTTP listener", "error", err)
+		os.Exit(1)
+	}
+
 	// No signal is handled yet, so one ends the process and with it the wait.
 	stateRoot := openStateDir(context.Background(), cfg, redisClient)
 	if stateRoot != nil {
@@ -492,15 +502,6 @@ func main() {
 	costPlugin := costplugin.New(cfg.CostTracking.Enabled, modelDBGetter, tenantStore, cfg.CostTracking.AliasCostFactors)
 	costPlugin.SetManagedMarkup(cfg.Managed.MarkupPercent)
 	plugins = append(plugins, costPlugin)
-
-	// OME-1643: Open the HTTP listener before runWiring loads the connector
-	// catalog so clients receive 503 + Retry-After instead of connection resets
-	// while the catalog initializes.
-	earlyHTTP, err := server.StartEarlyHTTPListener(cfg)
-	if err != nil {
-		slog.Error("failed to open early HTTP listener", "error", err)
-		os.Exit(1)
-	}
 
 	// Per-concern wiring (wiring_<concern>.go), in wiringOrder. Each init may
 	// add the pipeline plugins it owns and register work for once the server

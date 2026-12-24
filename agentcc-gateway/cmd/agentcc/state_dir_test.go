@@ -126,6 +126,14 @@ func TestARunningGatewayKeepsItsStateFolderToItself(t *testing.T) {
 	// The one that takes its place waits until the first has stopped.
 	second := startStateDirGateway(t, folder)
 	second.waitFor("waiting for the folder", func() bool { return strings.Contains(second.output(), "waiting for it to stop") })
+	if resp, err := http.Get(second.url + "/healthz"); err != nil {
+		t.Errorf("/healthz while it waits: %v", err)
+	} else {
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("/healthz while it waits: %d", resp.StatusCode)
+		}
+	}
 	if err := first.cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
