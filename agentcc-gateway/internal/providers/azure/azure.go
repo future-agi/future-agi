@@ -343,14 +343,8 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				if (c.Delta.Content != nil && *c.Delta.Content != "") ||
 					(c.Delta.Refusal != nil && *c.Delta.Refusal != "") ||
 					(c.Delta.ReasoningContent != nil && *c.Delta.ReasoningContent != "") ||
-					len(c.Delta.Images) > 0 {
+					len(c.Delta.Images) > 0 || c.Delta.CallBytes() > 0 {
 					sawOutput = true
-				}
-				for _, tc := range c.Delta.ToolCalls {
-					if tc.Function != nil && (tc.Function.Name != "" || tc.Function.Arguments != "") {
-						sawOutput = true
-						break
-					}
 				}
 			}
 
