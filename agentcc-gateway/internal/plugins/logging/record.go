@@ -210,6 +210,12 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		rec.ResolvedModel = rc.Model
 	}
 
+	// A late cost has the start time of its request, whose own record has the
+	// latency: the time until the cost was known is nobody's latency.
+	if rec.SettlesRequest {
+		rec.LatencyMs = 0
+	}
+
 	// Determine status code from errors. The record reaches the request log,
 	// the trace record and the request.trace line.
 	if len(rc.Errors) > 0 {

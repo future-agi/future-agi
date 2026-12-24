@@ -59,6 +59,7 @@ type costUpstream struct {
 	mu     sync.Mutex
 	answer string
 	onPoll func()
+	omit   string // left out of every answer
 }
 
 func newCostUpstream(t *testing.T) *costUpstream {
@@ -67,9 +68,13 @@ func newCostUpstream(t *testing.T) *costUpstream {
 	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
+		u.mu.Lock()
+		omit := u.omit
+		u.mu.Unlock()
+		write := func(s string) { _, _ = io.WriteString(w, strings.ReplaceAll(s, omit, "")) }
 		switch has := func(s string) bool { return strings.Contains(string(body), s) }; {
 		case r.Method == http.MethodGet && !strings.HasPrefix(r.URL.Path, "/v1/responses/"):
-			_, _ = io.WriteString(w, `{"data":[]}`)
+			write(`{"data":[]}`)
 		case r.Method == http.MethodGet:
 			u.mu.Lock()
 			answer, onPoll := u.answer, u.onPoll
@@ -77,15 +82,15 @@ func newCostUpstream(t *testing.T) *costUpstream {
 			if onPoll != nil {
 				onPoll()
 			}
-			_, _ = io.WriteString(w, answer)
+			write(answer)
 		case has(`"background":true`) && has(`"stream":true`):
 			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = io.WriteString(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":"+costAnswer("resp_bg", "queued", "", "")+"}\n\n"+
-				"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":"+costAnswer("resp_bg", "completed", "the answer", costUsage)+"}\n\n")
+			write("event: response.created\ndata: {\"type\":\"response.created\",\"response\":" + costAnswer("resp_bg", "queued", "", "") + "}\n\n" +
+				"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":" + costAnswer("resp_bg", "completed", "the answer", costUsage) + "}\n\n")
 		case has(`"background":true`):
-			_, _ = io.WriteString(w, costAnswer("resp_bg", "queued", "", ""))
+			write(costAnswer("resp_bg", "queued", "", ""))
 		default:
-			_, _ = io.WriteString(w, costAnswer("resp_now", "completed", "the answer", costUsage))
+			write(costAnswer("resp_now", "completed", "the answer", costUsage))
 		}
 	}))
 	t.Cleanup(u.Close)
@@ -274,14 +279,19 @@ func TestBackgroundCost_IsThePriceOfTheSameAnswerAtOnce(t *testing.T) {
 	for name, tc := range map[string]struct {
 		org   *tenant.OrgConfig
 		model string
+		omit  string
 		cost  float64
 	}{
-		"list price":            {ownProvider(backgroundOrgKey, nil), "gpt-4o", costOfAnswer},
-		"the org's own price":   {priced, "gpt-4o", 0.08},
-		"the price of an alias": {ownProvider(backgroundOrgKey, nil), "mine", 2 * costOfAnswer},
+		"list price":                    {ownProvider(backgroundOrgKey, nil), "gpt-4o", "", costOfAnswer},
+		"the org's own price":           {priced, "gpt-4o", "", 0.08},
+		"the price of an alias":         {ownProvider(backgroundOrgKey, nil), "mine", "", 2 * costOfAnswer},
+		"an answer that names no model": {ownProvider(backgroundOrgKey, nil), "mine", `"model":"gpt-4o",`, 2 * costOfAnswer},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := newCostGateways(t, "memory", tc.org)
+			g.up.mu.Lock()
+			g.up.omit = tc.omit
+			g.up.mu.Unlock()
 			g.a.handlers.accessGroupChecker = routing.NewAccessGroupChecker(config.AccessGroupsConfig{"all": {Models: []string{"gpt-4o"}, Aliases: map[string]string{"mine": "gpt-4o"}}})
 			for _, more := range []string{"", `,"background":true`} {
 				body := strings.Replace(costRequest, `"gpt-4o"`, `"`+tc.model+`"`, 1) + more + `}`

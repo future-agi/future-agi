@@ -184,6 +184,9 @@ func emitToLog(rec TraceRecord) {
 	if rec.Timeout {
 		attrs = append(attrs, slog.Bool("timeout", true))
 	}
+	if rec.SettlesRequest {
+		attrs = append(attrs, slog.Bool("settles_request", true))
+	}
 
 	// Error context.
 	if rec.ErrorMessage != "" {

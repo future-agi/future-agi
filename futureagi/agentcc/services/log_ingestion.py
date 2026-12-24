@@ -45,11 +45,11 @@ MAX_UNPRICED_MODELS_LOGGED = 20
 # request's period; the entry falls back to the per-day key.
 _BUDGET_PERIOD_SKEW = timedelta(days=1)
 
-# Internal retention/control metadata keys that callers must never be able to
-# inject via x-agentcc-metadata or request body metadata.
 # Marks a row that holds the late cost of a request whose own entry has not
 # come yet. Only ingestion writes it.
 _COST_CAME_FIRST = "cost_came_first"
+# Internal retention/control metadata keys that callers must never be able to
+# inject via x-agentcc-metadata or request body metadata.
 RESERVED_LOG_METADATA_KEYS = frozenset({"gateway_log_storage_mode", _COST_CAME_FIRST})
 # What the late cost of a request sets on the request's row, with its metadata.
 _LATE_COST_FIELDS = (

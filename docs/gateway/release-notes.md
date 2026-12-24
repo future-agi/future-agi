@@ -460,12 +460,18 @@ script must follow `next_before_version`, or leave `limit` out.
 
 ### The cost of a background response is booked when its answer is read
 
-- The first `GET /v1/responses/{id}` that returns the final answer of a
-  background response books its cost, once, for the key that created it. The
-  cost counts in the budgets of the key, the user, the team, the tags and the
-  organization, in the period of that `GET`.
+- The first `GET /v1/responses/{id}` that finds a background response finished
+  books its cost, once, for the key that created it. This is also so when an
+  output check refuses that `GET`, and for a failed, cancelled or incomplete
+  response that has usage.
+- The cost counts in the budgets of the key, the user, the team, the tags and
+  the organization, in the period of that `GET`. After a restart, a gateway that
+  rebuilds its budgets from its own log counts it at the time of the request.
+  The strict daily model-spend cap and the run budget do not count it.
 - The request's log then shows the tokens and the cost of the answer. It stays
   one request in the log, in the analytics and in the usage that is billed.
+- The gateway's own output has a second `request.trace` line with the same
+  `request_id` for the cost. It has `settles_request=true` and `latency_ms` 0.
 - The cost is unknown until that first `GET`. An answer that is never read
   through the gateway is never booked, and nothing is held for it in a budget.
 - The `request.completed` webhook is sent when the response is created, so it
@@ -475,7 +481,7 @@ script must follow `next_before_version`, or leave `limit` out.
   the answer is read.
 - A response that an older gateway created, or whose final answer an older
   gateway read first, is not booked. An older backend does not take the late
-  cost, so the log keeps the request without one.
+  cost while it has the request, so the log keeps the request without one.
 
 Proof: `TestBackgroundCost_FirstReadOfTheAnswerBooksIt`,
 `TestBackgroundCost_ReadsAtTheSameTimeBookItOnce`,
