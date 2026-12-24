@@ -1101,7 +1101,13 @@ def _topic_picks(explanation, metric, found, at, bucket):
     if stretch is None:
         return topic_candidates(found, at, bucket), [], {}
     named = _topic_changes(found, at, bucket, stretch)
-    shares = _stretch_shares(explanation, metric, named)
+    # What became of a change is told by the later ones of its line, which the
+    # snapshot may hold when ``found`` are only those read since.
+    saved = _read_events(explanation, explanation.result.get("events") or [])
+    held = {event["id"] for event in named}
+    others = _topic_changes(saved, at, bucket, stretch)
+    others = [event for event in others if event["id"] not in held]
+    shares = _stretch_shares(explanation, metric, [*named, *others])
     differs = {key: abs(ran["after"] - ran["before"]) for key, ran in shares.items()}
     most = max(differs.values(), default=0.0)
     broke = at

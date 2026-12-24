@@ -376,12 +376,10 @@ def _weight(cmp: dict) -> float:
 SAME_SHARE = 0.1
 
 
-def _shares(cmp: dict | None) -> tuple[float, float] | None:
-    """The share of the sessions that ran a change in each of the two
-    stretches of days a question compares (the comparison's ``shares``);
-    None when they were not read."""
-    found = (cmp or {}).get("shares") or {}
-    before, after = found.get("before"), found.get("after")
+def _pair(found) -> tuple[float, float] | None:
+    """A share of each of two stretches of days; None when either is missing
+    or no share."""
+    before, after = ((found or {}).get(key) for key in ("before", "after"))
     if not _finite(before) or not _finite(after):
         return None
     if not (0.0 <= before <= 1.0 and 0.0 <= after <= 1.0):
@@ -389,12 +387,42 @@ def _shares(cmp: dict | None) -> tuple[float, float] | None:
     return float(before), float(after)
 
 
+def _shares(cmp: dict | None) -> tuple[float, float] | None:
+    """The share of the sessions that ran a change in each of the two
+    stretches of days a question compares (the comparison's ``shares``);
+    None when they were not read."""
+    return _pair((cmp or {}).get("shares"))
+
+
+def _held(cmp: dict | None) -> list[tuple[float, float]]:
+    """The share of the sessions in each of two stretches of days that had
+    what a change did, the least and the most it can be: those that ran it,
+    and those that ran the later versions of its line that kept it
+    (``lasted``) or may have (``at_most``). ``_shares`` when none came after
+    it; empty when they were not read."""
+    found = (cmp or {}).get("shares") or {}
+    carried = (_pair(found.get(key)) for key in ("lasted", "at_most"))
+    pairs = [pair for pair in carried if pair is not None]
+    own = _shares(cmp)
+    return pairs or ([own] if own is not None else [])
+
+
+def _same(pair: tuple[float, float]) -> bool:
+    return abs(pair[1] - pair[0]) <= SAME_SHARE * max(pair)
+
+
+def _mores(cmp: dict | None) -> list[float]:
+    """How much more of the second stretch's sessions had what a change did
+    than of the first's, for each of ``_held``: below zero when fewer had it,
+    zero when about as many did."""
+    return [0.0 if _same(pair) else pair[1] - pair[0] for pair in _held(cmp)]
+
+
 def _in_both(cmp: dict | None) -> bool:
-    """Whether both stretches ran the change, and about as much."""
+    """Whether both stretches ran the change, and about as much, as far as any
+    later version can have carried it on."""
     found = _shares(cmp)
-    if found is None or not min(found):
-        return False
-    return abs(found[1] - found[0]) <= SAME_SHARE * max(found)
+    return bool(found and min(found) and _same(found) and not any(_mores(cmp)))
 
 
 def _alike(cmp: dict, units: str, kind: str = "") -> dict:
@@ -435,9 +463,10 @@ def _took_over(cmp: dict | None) -> bool:
 def ran_less(cmp: dict | None) -> bool:
     """Whether the second of two stretches of days ran a change less than the
     first: one that then explains the gap between them does so by going away,
-    so going back to what came before it would only add to the gap."""
-    found = _shares(cmp)
-    return found is not None and found[1] < found[0] and not _in_both(cmp)
+    so going back to what came before it would only add to the gap. One whose
+    later versions kept what it did did not go away with it."""
+    mores = _mores(cmp)
+    return bool(mores) and mores[0] < 0
 
 
 # How a change that the later of two stretches ran less is named, and why it
@@ -449,7 +478,11 @@ RAN_LESS = "Ran less in the later period"
 def _less(cmp: dict, units: str) -> str:
     """How much less of a change the second stretch ran: "80% of sessions
     before, 20% after"."""
-    before, after = (_in_unit(100 * share, "%") for share in _shares(cmp) or (0, 0))
+    own = _shares(cmp)
+    if own is None or own[1] >= own[0]:
+        # It was the later versions with what it did that ran less.
+        own = (_held(cmp) or [(0.0, 0.0)])[0]
+    before, after = (_in_unit(100 * share, "%") for share in own)
     return f"{before} of {units} before, {after} after"
 
 
@@ -470,7 +503,7 @@ def _made_way(fits: list[dict], comparisons: dict) -> dict[str, tuple[float, str
     ran: dict[tuple[str, str, str], tuple[dict, float]] = {}
     for event in fits:
         shares = _shares(comparisons.get(event["id"]))
-        if shares is not None:
+        if shares is not None and not _same(shares):
             key = (*_line(event), str(event.get("ref") or event["id"]))
             ran[key] = (event, shares[1] - shares[0])
     found: dict[str, tuple[float, str]] = {}
@@ -490,26 +523,52 @@ def _between(
     cmp: dict | None, delta: float, made_way: tuple[float, str] | None = None
 ) -> tuple[str, float]:
     """``_read`` for a change between two stretches of days, with its part of
-    what sets them apart: its gap times how much more of the sessions ran it
-    in the second (``_shares``). A version that does better and was then run
-    less brings the number down as a worse one run more does, so the sign
-    read is that of the part, not of the gap. Of sessions it lost to another
-    change, only the rest is its own (``_made_way``). One that both ran
-    alike, or neither ran, is ruled out; one whose shares were not read stays
-    not tested."""
-    ran, gap = _shares(cmp), _gap(cmp)
+    what sets them apart: its gap times how much more of the sessions had
+    what it did in the second (``_mores``), in the versions that came after
+    it as well. A version that does better and was then run less brings the
+    number down as a worse one run more does, so the sign read is that of the
+    part, not of the gap. Of sessions it lost to another change, only the rest
+    is its own (``_made_way``). Its part is the least it can be, and one that
+    is a part of it only if later versions kept what it did, which too few
+    sessions tell, stays not tested, as does one whose shares were not read.
+    One that both ran alike, or neither ran, is ruled out."""
+    mores, gap = _mores(cmp), _gap(cmp)
     if _in_both(cmp):
         return NOT_IT, 0.0
-    if cmp is None or ran is None or gap is None:
+    if cmp is None or gap is None or not mores:
         return NOT_TESTED, 0.0
-    more = ran[1] - ran[0]
-    if made_way is not None:
+    if made_way is not None and mores[0] < 0:
         left = made_way[0]
-        more = -left if left > SAME_SHARE * abs(more) else 0.0
-    if not more:
-        return NOT_IT, 0.0
-    role = _read(cmp, math.copysign(delta, delta * more), most=abs(more))
-    return role, gap * more if role == PARTLY else 0.0
+        mores = [-left if left > SAME_SHARE * abs(mores[0]) else 0.0]
+
+    def read(more: float) -> str:
+        if not more:
+            return NOT_IT
+        return _read(cmp, math.copysign(delta, delta * more), most=abs(more))
+
+    role, *others = {read(more) for more in mores}
+    if others:
+        return NOT_TESTED, 0.0
+    return role, gap * min(mores, key=abs) if role == PARTLY else 0.0
+
+
+def _kept(cmp: dict | None) -> list[str]:
+    """The ids of the later changes of its line that read the same as the
+    ones before them, so what a change did went on in them."""
+    return list(((cmp or {}).get("shares") or {}).get("kept") or ())
+
+
+def _drop_kept(
+    fits: list[dict], comparisons: dict, roles: dict[str, str], parts: dict[str, float]
+) -> None:
+    """Takes out of ``parts``, as ruled out, each change that only went on
+    with what an earlier one of its line did: that one has the sessions of
+    both. Set against sessions from before both, it shows the same gap."""
+    for event in sorted(fits, key=_order):
+        if event["id"] in parts:
+            for key in _kept(comparisons.get(event["id"])):
+                if parts.pop(key, None) is not None:
+                    roles[key] = NOT_IT
 
 
 def _at_most(cmp: dict) -> float:
@@ -682,9 +741,11 @@ def _decide(
     Between two stretches of days (``stretch``) a change may have run in both,
     so its part is the gap times how much more of the sessions ran it in the
     second (``_between``): a better version that was run less can be what
-    brought the number down. One both ran alike, or whose part points the
-    other way, is ruled out; one whose shares were not read stays not
-    tested."""
+    brought the number down. The sessions of later versions that kept what it
+    did are its own (``_drop_kept``): an agent that ships every day broke with
+    one release, not with each one since. One both ran alike, or whose part
+    points the other way, is ruled out; one whose shares were not read stays
+    not tested."""
     roles: dict[str, str] = {}
     parts: dict[str, float] = {}
     made_way = _made_way(fits, comparisons) if stretch else {}
@@ -712,6 +773,8 @@ def _decide(
                 # so it is ruled out, as a compared change is when nothing
                 # moved.
                 roles[event["id"]] = NOT_IT
+    if stretch:
+        _drop_kept(fits, comparisons, roles, parts)
     # Gaps of changes that overlap can add up to more than the change, so
     # scale them down to it: the waterfall then ends at After.
     total = sum(parts.values())
@@ -1218,6 +1281,7 @@ def _verdict(
     both=frozenset(),
     less=None,
     left=frozenset(),
+    kept=(),
 ) -> dict:
     """A headline of at most ten words with the numbers, and one sentence.
     Changes that landed together are named run by run. ``idle`` holds the
@@ -1225,7 +1289,8 @@ def _verdict(
     ruled out because two compared stretches ran them alike; ``less`` says of
     each part of the change that the later stretch ran less how much less
     (``_less``); ``left`` holds the open leads that were left out of the
-    comparisons, which are counted and not named; ``quiet`` is the
+    comparisons, which are counted and not named; ``kept`` the later versions
+    of the cause that kept what it did (``_kept``); ``quiet`` is the
     sentence when no change fits by timing. Normal ups and downs inside a
     range the run read name the day and the range (``band_method`` says how
     it was read, ``unit`` writes its limits)."""
@@ -1268,6 +1333,12 @@ def _verdict(
                 f"which caused {share} the {move}: sessions that had it differ "
                 "from sessions on the same days that did not."
             )
+        elif kept:
+            # Its part counts the sessions that ran these as well.
+            names = _names(kept)
+            if len(names) > 2:
+                names = [names[0], f"{len(names) - 1} more"]
+            sentence += f" {_join(names)} came after it and kept what it changed."
     elif kind == PARTIAL:
         headline = _named(leads, points, less)
         sentence = f"Sessions that had {_labels(leads)} differ from sessions on "
@@ -1681,8 +1752,9 @@ def explain(
         reasons.update({key: {"reason": f"{RAN_LESS}: {shown[key]}"} for key in shown})
         made_way = _made_way(fits, comparisons)
         for key in ruled:
-            if key in made_way and key in away:
-                words = f"Made way for {made_way[key][1]}: {away[key]}"
+            if key in made_way:
+                ran = _less(comparisons[key], units)
+                words = f"Made way for {made_way[key][1]}: {ran}"
                 reasons[key] = {"reason": words}
     strong = bool(lead_cmp and (lead_cmp.get("balance") or {}).get("balanced"))
     if kind == NOISE:
@@ -1746,6 +1818,7 @@ def explain(
         both=both,
         less=less,
         left=left,
+        kept=[e for e in sorted(fits, key=_order) if e["id"] in _kept(lead_cmp)],
     )
     if users is not None and isinstance(mix, dict):
         verdict = _users_verdict(users, mix, leads, unit)

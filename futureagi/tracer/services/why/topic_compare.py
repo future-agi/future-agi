@@ -30,8 +30,9 @@ a percentile is not a mean of its sessions, so it is not.
 
 from __future__ import annotations
 
-from datetime import UTC
-from typing import Any
+import math
+from datetime import UTC, datetime
+from typing import Any, NamedTuple
 from uuid import UUID
 
 from django.db.models import (
@@ -52,7 +53,7 @@ from model_hub.models.run_prompt import PromptVersion
 from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
 from tracer.services.clickhouse.v2.query_builders import why_compare
 from tracer.services.topics import measures
-from tracer.services.why import compare, topic_series
+from tracer.services.why import compare, explain, topic_series
 from tracer.services.why.collectors import model as model_lane
 from tracer.services.why.lanes import utc
 from tracer.utils.skill_files_read import reserved_value_key, stored_attribute_value
@@ -620,73 +621,256 @@ def auto_split(project, metric, before, after, skip=frozenset()) -> dict:
     }
 
 
-def shares(project, metric, sides, changes) -> dict[str, dict[str, float]]:
+class Ran(NamedTuple):
+    """A change to a prompt, a model or a release, as a topic's sessions keep
+    it: ``got``, the values of its lane a session holds when it ran it, and
+    ``line``, what it is one version of (a prompt's template), whose other
+    versions are the ``peers`` (None: every other value of its lane).
+    ``took`` holds the values of the model it took the place of, and ``back``
+    says it went back to a model used before."""
+
+    id: str
+    kind: str
+    at: datetime
+    got: set[str]
+    line: str = ""
+    peers: set[str] | None = None
+    took: frozenset[str] = frozenset()
+    back: bool = False
+
+
+def shares(project, metric, sides, changes) -> dict[str, dict]:
     """``{event id: {before, after}}``: the share of the topic's sessions
     that ran each of ``changes`` in the two stretches of days ``sides``
     compares (``(start, end)`` each), out of every session the measure
     counts there. A change explains of the gap between the two only what it
-    ran more in the second than in the first. One read for all of them, a
-    row for each mix of values the sessions ran, however many changes there
-    are; {} when a stretch counts no session."""
+    ran more in the second than in the first.
+
+    What a change did can outlast it: the next version is built on it. So one
+    that later changes of its line followed (``_lasting``) also has the same
+    two shares ``lasted``, with the sessions of those that kept what it did,
+    and ``at_most``, with those of the ones too few to tell as well; ``kept``
+    are the ids of those that read the same as the ones before them.
+
+    One read for all of them, a row for each day and mix of values the
+    sessions ran, however many changes there are; {} when a stretch counts no
+    session."""
     ran = _ran_values(project, changes)
     if not ran:
         return {}
+    kinds = {change.kind for change in ran}
+    kinds |= {other_lane(kind) for kind in kinds}
     levels = {
-        f"ran_{kind}": KeyTextTransform(KEYS[kind], "attrs")
-        for kind in sorted({kind for _, kind, _ in ran})
+        f"ran_{kind}": KeyTextTransform(KEYS[kind], "attrs") for kind in sorted(kinds)
     }
     before, after = (
         Count("reading", filter=Q(started_at__gte=start, started_at__lt=end))
         for start, end in sides
     )
-    rows = (
-        topic_series._two_sides(project, metric, *sides)
-        .annotate(reading=_reading(metric), **levels)
-        .values(*levels)
-        .annotate(before=before, after=after)
+    rows = list(
+        topic_series._facts(project, metric, sides[0][0], sides[1][1])
+        .annotate(
+            day=TruncDay("started_at", tzinfo=UTC), reading=_reading(metric), **levels
+        )
+        .values("day", *levels)
+        .annotate(
+            before=before,
+            after=after,
+            sessions=Count("reading"),
+            total=Sum("reading"),
+            squares=Sum(F("reading") * F("reading")),
+        )
         .order_by()
     )
-    whole = {"before": 0, "after": 0}
-    held = {key: {"before": 0, "after": 0} for key, _, _ in ran}
-    for row in rows:
-        for name in whole:
-            whole[name] += row[name]
-            for key, kind, got in ran:
-                if row[f"ran_{kind}"] in got:
-                    held[key][name] += row[name]
-    if not (whole["before"] and whole["after"]):
+    whole = {name: sum(row[name] for row in rows) for name in ("before", "after")}
+    if not all(whole.values()):
         return {}
-    return {
-        key: {name: found[name] / whole[name] for name in whole}
-        for key, found in held.items()
+
+    def held(kind: str, values: set[str]) -> dict[str, float]:
+        mine = [row for row in rows if row[f"ran_{kind}"] in values]
+        return {name: sum(row[name] for row in mine) / whole[name] for name in whole}
+
+    cells = {
+        kind: _day_cells(metric, kind, rows) for kind in {change.kind for change in ran}
     }
+    found: dict[str, dict] = {}
+    for change in ran:
+        found[change.id] = held(change.kind, change.got)
+        line = [
+            other
+            for other in ran
+            if (other.kind, other.line) == (change.kind, change.line)
+        ]
+        same, further, unsure = _lasting(metric, cells[change.kind], change, line)
+        if same or further or unsure:
+            lasted = change.got.union(*(one.got for one in same + further))
+            at_most = lasted.union(*(one.got for one in unsure))
+            found[change.id].update(
+                lasted=held(change.kind, lasted),
+                at_most=held(change.kind, at_most),
+                kept=[one.id for one in same],
+            )
+    return found
 
 
-def _ran_values(project, changes) -> list[tuple[str, str, set[str]]]:
-    """``(event id, kind, values)`` for each change: the values of its lane a
-    session holds when it ran it, as ``compare_change`` reads its with group,
-    the names of the prompt versions in one read. A change that is neither a prompt version, a model
-    nor a named release is left out."""
+def _day_cells(metric, kind, rows) -> list[dict]:
+    """``shares``' rows as the cells ``compare.summarise`` reads, by UTC day,
+    the ``level`` of the lane ``kind`` and the value of its other lane."""
+    peer_column = why_compare.dimension_column(other_lane(kind))
+    scale = 100.0 if topic_series.unit_of(metric) == "%" else 1.0
+    cells = []
+    for row in rows:
+        n, level = int(row["sessions"] or 0), row[f"ran_{kind}"]
+        if not n or not level:
+            continue
+        total = float(row["total"] or 0.0) * scale
+        cells.append(
+            {
+                **dict.fromkeys(compare.SUMS, 0.0),
+                "day": utc(row["day"]),
+                "level": str(level),
+                "member": True,
+                peer_column: row[f"ran_{other_lane(kind)}"] or NOT_SET,
+                "traces": n,
+                "m_sum": n,
+                "m_sq": n,
+                "y_sum": total,
+                "ym_sum": total,
+                "y_sq": float(row["squares"] or 0.0) * scale * scale,
+            }
+        )
+    return cells
+
+
+def _apart(metric, cells, kind, got, other) -> tuple[float, float, float] | None:
+    """``(gap, half its 95% range, p)`` between the sessions that ran one of
+    ``got`` and those that ran one of ``other`` on the same days, balanced on
+    the other lane; None when too few ran side by side."""
+    days = {cell["day"] for cell in cells if cell["level"] in got}
+    mine = [
+        {**cell, "had": cell["level"] in got}
+        for cell in cells
+        if cell["day"] in days and (cell["level"] in got or cell["level"] in other)
+    ]
+    read = compare.summarise(metric, mine, kind, [compare.DAY, other_lane(kind)])
+    gap = explain._gap(read)
+    if gap is None:
+        return None
+    return gap, math.hypot(read["with"]["ci"], read["without"]["ci"]), read["p"]
+
+
+def _lasting(
+    metric, cells, change: Ran, line: list[Ran]
+) -> tuple[list[Ran], list[Ran], list[Ran]]:
+    """What became of what a change did once later ones of its ``line`` took
+    its place: ``(same, further, unsure)``, the ones after it, oldest first,
+    up to the first that undid it. ``same`` read as the sessions before them
+    that still had it, ``further`` moved the number more the same way, and
+    ``unsure`` ran beside too few sessions to tell, as they all did when the
+    change itself shows no gap.
+
+    Each is set against the sessions that still had the change, and against
+    those that ran what was there before it, on the same days, whichever says
+    it more narrowly. It undid the change when at least half the gap went
+    back. A version or release that ran before the change undoes it: it was
+    gone back to. An agent runs several models side by side, so one follows
+    another only when it took its place; one that did not say so may still
+    have taken its sessions little by little, and is unsure."""
+    later = [one for one in line if one.at > change.at and not one.got & change.got]
+    later.sort(key=lambda one: one.at)
+    if not later:
+        return [], [], []
+    others = {cell["level"] for cell in cells}
+    earlier = change.took.union(*(one.got for one in line if one.at < change.at))
+    if change.peers is not None:
+        # Versions of other templates go by the same names ("v3"), so what
+        # sessions ran says less of a prompt than its own changes do.
+        others &= change.peers
+    else:
+        midnight = change.at.replace(hour=0, minute=0, second=0, microsecond=0)
+        earlier |= {cell["level"] for cell in cells if cell["day"] < midnight}
+    earlier -= change.got
+    under = others - change.got
+    under -= {value for one in later for value in one.got} - earlier
+
+    first = _apart(metric, cells, change.kind, change.got, under)
+    told = first is not None and first[2] < explain.RULE_OUT_ALPHA
+    same: list[Ran] = []
+    further: list[Ran] = []
+    unsure: list[Ran] = []
+    chain, holding = set(change.got), set(change.got)
+    for one in later:
+        follows = change.kind != MODEL or bool(one.took & chain)
+        if one.back or one.got & earlier:
+            if follows:
+                break
+            continue
+        if follows:
+            chain |= one.got
+        if first is None or not told:
+            unsure.append(one)
+            continue
+        gap, half, _ = first
+        # How much of the gap went back, and half the range of that.
+        reads = []
+        if beside := _apart(metric, cells, change.kind, one.got, holding):
+            reads.append((beside[1], -math.copysign(1.0, gap) * beside[0]))
+        if above := _apart(metric, cells, change.kind, one.got, under):
+            went = math.copysign(1.0, gap) * (gap - above[0])
+            reads.append((math.hypot(above[1], half), went))
+        wide, went = min(reads, default=(math.inf, 0.0))
+        if went >= abs(gap) / 2 and went > wide:
+            if follows:
+                break
+            continue
+        if not follows or went >= abs(gap) / 2 or went + wide >= abs(gap):
+            unsure.append(one)
+            continue
+        holding |= one.got
+        (further if went <= -abs(gap) / 2 else same).append(one)
+    return same, further, unsure
+
+
+def _ran_values(project, changes) -> list[Ran]:
+    """Each change as a topic's sessions keep it, as ``compare_change`` reads
+    its with group, the versions of the prompts in two reads. A change that is
+    neither a prompt version, a model nor a named release is left out."""
     refs = [str(event["ref"]) for event in changes if event["kind"] == PROMPT]
-    names: dict[str, str] = {}
+    names: dict[str, tuple[str, str]] = {}
+    peers: dict[str, set[str]] = {}
     if refs:
-        versions = PromptVersion.no_workspace_objects.filter(id__in=refs)
+        versions = PromptVersion.no_workspace_objects
         names = {
-            str(pk): str(name)
-            for pk, name in versions.values_list("id", "template_version")
+            str(pk): (str(name), str(template))
+            for pk, name, template in versions.filter(id__in=refs).values_list(
+                "id", "template_version", "original_template_id"
+            )
         }
+        templates = {template for _, template in names.values()}
+        for pk, name, template in versions.filter(
+            original_template_id__in=templates
+        ).values_list("id", "template_version", "original_template_id"):
+            peers.setdefault(str(template), set()).update((str(pk), str(name)))
     ran = []
     for event in changes:
         kind, ref = event["kind"], str(event.get("ref") or "")
-        got: set[str] = set()
+        change = Ran(str(event["id"]), kind, utc(event["at"]), set())
         if kind == PROMPT and ref in names:
-            got = {ref, names[ref]}
+            name, template = names[ref]
+            change = change._replace(
+                got={ref, name}, line=template, peers=peers[template]
+            )
         elif kind == MODEL:
-            got = model_values(ref)
+            replaced = model_lane.replaced(event)
+            change = change._replace(
+                got=model_values(ref),
+                took=frozenset(model_values(replaced) if replaced else ()),
+                back=model_lane.is_return(event),
+            )
         elif kind == AGENT:
-            got = release_values(event)
-        if got:
-            ran.append((str(event["id"]), kind, got))
+            change = change._replace(got=release_values(event))
+        if change.got:
+            ran.append(change)
     return ran
 
 

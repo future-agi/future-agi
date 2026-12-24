@@ -1679,6 +1679,83 @@ def test_a_version_and_the_one_it_replaced_are_one_switch():
     )
 
 
+def outlived(own, lasted, at_most=None, kept=(), effect=-30.0, **given):
+    """A same-days comparison of a change that later ones of its line followed:
+    the share of each week that ran it, that had what it did for sure
+    (``lasted``) and that may have (``at_most``)."""
+
+    def pair(found):
+        return dict(zip(("before", "after"), found, strict=True))
+
+    read = ran(*own, effect=effect, **given)
+    read["shares"].update(
+        lasted=pair(lasted), at_most=pair(at_most or lasted), kept=list(kept)
+    )
+    return read
+
+
+def test_a_change_holds_the_sessions_of_the_later_versions_that_kept_it():
+    """v2 ran in a tenth of the later week and v3, built on it, in half: v2
+    broke the number, so 18 points of the drop are its own. v3 shows the same
+    gap against what ran before both, and is not a second cause."""
+    later = event("prompt", ONSET + DAY, "Prompt v3")
+    last = event("prompt", ONSET + 2 * DAY, "Prompt v4")
+    more = event("prompt", ONSET + 3 * DAY, "Prompt v5")
+
+    def answer(*followers, delta=-18.0):
+        ids = [follower["id"] for follower in followers]
+        found = {EARLY["id"]: outlived((0.0, 0.1), (0.0, 0.6), kept=ids)}
+        found |= {key: ran(0.0, 0.5 / len(ids)) for key in ids}
+        return across([EARLY, *followers], found, delta)
+
+    result = answer(later)
+    assert result["cause_event_id"] == EARLY["id"]
+    assert [step["label"] for step in result["waterfall"][1:-1]] == [
+        "Prompt v2",
+        "Not explained",
+    ]
+    assert result["waterfall"][1]["d"] == pytest.approx(-18.0)
+    assert result["verdict"]["sentence"].endswith(
+        "that did not. Prompt v3 came after it and kept what it changed."
+    )
+    assert answer(later, last)["verdict"]["sentence"].endswith(
+        " Prompt v3 and Prompt v4 came after it and kept what it changed."
+    )
+    assert answer(later, last, more)["verdict"]["sentence"].endswith(
+        " Prompt v3 and 2 more came after it and kept what it changed."
+    )
+    # Never more than the number moved.
+    assert answer(later, delta=-12.0)["waterfall"][1]["d"] == pytest.approx(-12.0)
+
+
+def test_a_change_counts_only_the_later_versions_known_to_have_kept_it():
+    """Too few sessions tell whether v3 kept what v2 did: v2's part is what it
+    ran itself. When that alone points the way the number moved and the rest
+    does not, nothing is said of it."""
+    alone = outlived((0.0, 0.1), (0.0, 0.1), (0.0, 0.6))
+    result = across([EARLY], {EARLY["id"]: alone})
+    assert result["waterfall"][1]["d"] == pytest.approx(-3.0)
+
+    # A better version that v3 replaced: it ran less only if v3 lost it.
+    better = outlived((0.8, 0.0), (0.8, 0.0), (0.8, 0.8), effect=30.0)
+    result = across([EARLY], {EARLY["id"]: better})
+    assert states(result)["prompt"] == explain.NOT_TESTED
+    assert result["verdict"]["kind"] == explain.TIMING
+    # And did not where v3 kept it.
+    better = outlived((0.8, 0.0), (0.8, 0.8), effect=30.0)
+    result = across([EARLY], {EARLY["id"]: better})
+    assert states(result)["prompt"] == explain.NOT_IT
+    assert explain.ran_less(better) is False
+
+
+def test_a_change_that_ran_alike_in_both_weeks_can_go_on_in_the_later_one():
+    """A release of the night the two weeks meet, replaced the next evening,
+    ran in as many sessions of each. The ones after it kept what it broke."""
+    result = across([EARLY], {EARLY["id"]: outlived((0.1, 0.1), (0.1, 0.6))})
+    assert result["cause_event_id"] == EARLY["id"]
+    assert result["waterfall"][1]["d"] == pytest.approx(-15.0)
+
+
 def test_a_change_with_no_share_of_each_week_stays_not_tested():
     result = across([EARLY], {EARLY["id"]: compared(-30.0, share=0.8)})
     assert states(result)["prompt"] == explain.NOT_TESTED

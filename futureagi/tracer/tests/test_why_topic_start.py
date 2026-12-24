@@ -763,29 +763,81 @@ def test_an_agent_that_ships_every_day_is_compared_where_the_number_broke(
     compared are those around the day the number fell, four days ago, not
     those around the day the later week starts."""
     now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
-    releases = []
-    for ago in range(14, 0, -1):
-        # Each day starts on the last release and goes on on its own.
-        for name, hours in ((f"r{ago + 1}", 1), (f"r{ago}", 12)):
-            bad = int(name[1:]) <= 4
-            _seeded(
-                observe_project,
-                subject,
-                now + timedelta(hours=hours),
-                [(ago, 20, 6 if bad else 17)],
-                release=name,
-            )
-        releases.append(_release(f"r{ago}", now - timedelta(days=ago, hours=-12)))
+    releases = _shipped_daily(
+        observe_project, subject, now, bad=("r4", "r3", "r2", "r1")
+    )
 
     row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
-    result, _ = _explained(row, monkeypatch, releases)
+    result, _ = _explained(row, monkeypatch, list(releases.values()))
 
-    broke = next(release for release in releases if release["label"] == "r4")
+    broke = releases["r4"]
     read = result["comparisons"][broke["id"]]
     assert read["effect"] < 0 and read["p"] < 0.01
     assert len(result["comparisons"]) == explanations.MAX_COMPARED
-    # Of the other eleven, r8 ran as much in both weeks, so it is ruled out.
-    assert "10 more changes were not compared." in json.dumps(result["checks"])
+    assert "11 more changes were not compared." in json.dumps(result["checks"])
+    # r4 ran one day of the seven. Each release since kept what it broke, so
+    # the whole drop is its own and not a seventh of the days.
+    assert read["shares"]["after"] == pytest.approx(1 / 7)
+    assert read["shares"]["lasted"] == pytest.approx({"before": 0.0, "after": 0.5})
+    assert result["cause_event_id"] == broke["id"]
+    assert result["waterfall"][1]["d"] == pytest.approx(-27.5)
+    assert result["verdict"]["headline"] == "r4 · 27.5 of 27.5 points"
+    assert result["verdict"]["sentence"].endswith(
+        " r3 and 2 more came after it and kept what it changed."
+    )
+
+
+def _shipped_daily(project, subject, now, *, bad) -> dict:
+    """A release a day for two weeks, ``{name: release}``: each day starts on
+    the last one and goes on on its own, and the ``bad`` ones resolve 30% of
+    their sessions instead of 85%."""
+    releases = {}
+    for ago in range(14, 0, -1):
+        for name, hours in ((f"r{ago + 1}", 1), (f"r{ago}", 12)):
+            _seeded(
+                project,
+                subject,
+                now + timedelta(hours=hours),
+                [(ago, 20, 6 if name in bad else 17)],
+                release=name,
+            )
+        releases[f"r{ago}"] = _release(f"r{ago}", now - timedelta(days=ago, hours=-12))
+    return releases
+
+
+def test_a_new_version_as_good_as_the_last_is_not_its_going(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """r13 did better than what ran before it and each release since is as
+    good. The model that came in four days ago brought the number down: r13
+    did not run less, as what it did is in every session since."""
+    now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    releases = {}
+    for ago in range(14, 0, -1):
+        for name, hours in ((f"r{ago + 1}", 1), (f"r{ago}", 12)):
+            for model, minutes in (("old", 0), ("new", 60)):
+                if ago > 4 and model == "new":
+                    continue
+                good = 10 if int(name[1:]) > 13 else 17
+                _seeded(
+                    observe_project,
+                    subject,
+                    now + timedelta(hours=hours, minutes=minutes),
+                    [(ago, 20, good if model == "old" else good - 12)],
+                    lambda at, model=model: model,
+                    release=name,
+                )
+        releases[f"r{ago}"] = _release(f"r{ago}", now - timedelta(days=ago, hours=-12))
+    switch = _arrival("new", now - timedelta(days=4, hours=-2))
+
+    row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
+    result, _ = _explained(row, monkeypatch, [*releases.values(), switch])
+
+    assert result["cause_event_id"] == switch["id"]
+    compared = {key: read["shares"] for key, read in result["comparisons"].items()}
+    better = {**result["not_compared"], **compared}[releases["r13"]["id"]]
+    assert better["after"] == 0.0 < better["before"]
+    assert better["lasted"] == pytest.approx({"before": 220 / 280, "after": 1.0})
 
 
 def test_an_eval_version_that_scored_both_weeks_is_not_their_difference(
