@@ -1,5 +1,6 @@
 import React from "react";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import PropTypes from "prop-types";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -57,9 +58,19 @@ function openCard({ max, limits, accepts = Infinity }) {
     if (route === `/workspace/deployments/${ID}`) return [200, detail];
     return [404, { error: { code: "not_found", message: "Not found." } }];
   });
-  renderDeployments(<DeploymentEnvSecretsPane deployment={detail} />, { api });
+  renderDeployments(<Settings first={detail} />, { api });
   return saved;
 }
+
+/** The page reads the deployment again every few seconds: a new object. */
+let readAgain;
+function Settings({ first }) {
+  const [deployment, setDeployment] = React.useState(first);
+  readAgain = (changes) =>
+    act(() => setDeployment((last) => ({ ...last, ...changes })));
+  return <DeploymentEnvSecretsPane deployment={deployment} />;
+}
+Settings.propTypes = { first: PropTypes.object };
 
 const tooMany = (max) => `Scaling max (${max}) exceeds the replica limit.`;
 const serverLimit = (n) => ({
@@ -171,10 +182,27 @@ describe("The replica limits of a running deployment", () => {
     expect(screen.queryByTestId("scaling-save-error")).toBeNull();
     expect(saved).toEqual([]);
 
+    // Both stay when the page reads the same deployment again.
+    readAgain({});
+    expect(maxBox()).toHaveValue(6);
+    expect(maxBox()).toHaveAccessibleDescription(tooMany(6));
+
     type(maxBox(), "3");
     expect(maxBox()).toHaveAttribute("aria-invalid", "false");
     await userEvent.click(save());
     await waitFor(() => expect(saved).toEqual([{ min: 1, max: 3 }]));
+  });
+
+  it("takes a refusal away with its number when the saved limits change meanwhile", async () => {
+    openCard({ max: 4, limits: { maxReplicas: 2 }, accepts: 2 });
+    type(maxBox(), "6");
+    await userEvent.click(save());
+    await waitFor(() =>
+      expect(maxBox()).toHaveAccessibleDescription(tooMany(6)),
+    );
+    readAgain({ scale: { min: 1, max: 2, generation: 2 } });
+    expect(maxBox()).toHaveValue(2);
+    expect(maxBox()).toHaveAttribute("aria-invalid", "false");
   });
 
   it("offers no replica limits where scaling is not set up", () => {

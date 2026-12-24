@@ -197,6 +197,9 @@ DeploymentTracesPane.propTypes = {
   deployment: PropTypes.object.isRequired,
 };
 
+const isRefusedNumber = (error) =>
+  error?.status === 400 && error.code === "validation";
+
 export function DeploymentEnvSecretsPane({ deployment, plan }) {
   const api = useDeploymentsApi();
   const queryClient = useQueryClient();
@@ -211,9 +214,12 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
   }, [deployment]);
   const effectiveDeployment = refreshedDeployment ?? deployment;
 
+  // By value: the page reads the deployment again every few seconds, and what
+  // somebody has typed stays until the saved numbers themselves change.
+  const { min, max, generation } = readScaleContract(effectiveDeployment) ?? {};
   const scaleContract = useMemo(
-    () => readScaleContract(effectiveDeployment),
-    [effectiveDeployment],
+    () => (generation === undefined ? null : { min, max, generation }),
+    [min, max, generation],
   );
   const savedScaling = useMemo(
     () => normalizeScaling(scaleContract ?? {}),
@@ -239,12 +245,10 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
     setScalingDraft(savedScaling);
   }, [savedScaling]);
 
-  const isRefusedNumber =
-    scalingError?.status === 400 && scalingError.code === "validation";
-  const handleScalingChange = (next) => {
-    setScalingDraft(next);
-    if (isRefusedNumber) setScalingError(null);
-  };
+  // The server's words about a number go with that number.
+  useEffect(() => {
+    setScalingError((error) => (isRefusedNumber(error) ? null : error));
+  }, [scalingDraft]);
 
   const scalingDirty =
     Boolean(scaleContract) &&
@@ -381,7 +385,7 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
           savedMinReplicas={
             scaleContract ? savedScaling.minReplicas : undefined
           }
-          onChange={handleScalingChange}
+          onChange={setScalingDraft}
           onSave={handleSaveScaling}
           saving={scalingSaving}
           dirty={scalingDirty}
@@ -389,9 +393,9 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
           scaleMissing={!scaleContract}
           savedNotice={scalingNotice}
           saveConflict={isConflict(scalingError, "scaling")}
-          refusal={isRefusedNumber ? scalingError.message : ""}
+          refusal={isRefusedNumber(scalingError) ? scalingError.message : ""}
           saveError={
-            scalingError && !isRefusedNumber
+            scalingError && !isRefusedNumber(scalingError)
               ? isConflict(scalingError, "scaling")
                 ? SCALE_CONFLICT_COPY
                 : scalingError?.message || "Failed to save scaling settings."
