@@ -991,8 +991,8 @@ const BatchDetailDialog = ({
 
             {isTerminal && batch.expires_at && (
               <Typography variant="body2" color="text.secondary">
-                Results can be read until{" "}
-                <EventTime value={batch.expires_at} />.
+                Results can be read until <EventTime value={batch.expires_at} />
+                .
               </Typography>
             )}
 
