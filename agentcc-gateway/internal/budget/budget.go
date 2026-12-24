@@ -137,10 +137,21 @@ type CheckResult struct {
 	BlockedPeriod      string
 	BlockedPeriodStart time.Time
 
+	// OnEstimate reports a block by a limit with money left, which the call's
+	// estimate would pass. Left is that money, -1 when it is not known.
+	OnEstimate bool
+	Left       float64
+
 	// StoreUnavailable reports that the shared ledger could not be read and
 	// at least one level was checked against this replica's local counter.
 	// Ordinary requests proceed on that fallback; durable video fails closed.
 	StoreUnavailable bool
+}
+
+// reached reports a block by a limit that is reached. A block on the estimate
+// (onEstimate) does not replace it: a smaller call is refused too.
+func (r *CheckResult) reached(onEstimate bool) bool {
+	return onEstimate && !r.Allowed && !r.OnEstimate
 }
 
 // NewTracker creates a Tracker from config.
@@ -344,7 +355,12 @@ func (t *Tracker) ReserveBudgetUsers(team string, users []string, keyName, model
 				result.Allowed = false
 				result.Remaining = 0
 				result.BlockedBy = h.level + ":" + h.key
-				result.BlockMsg = "budget exceeded: " + h.level + " '" + h.key + "' concurrent multi-replica limit reached"
+				of := "" // with a limit for the model, the ledger does not say which one it was
+				if modelLimit <= 0 {
+					of = " of $" + formatUSD(h.lb.limit)
+				}
+				result.BlockMsg = "budget exceeded: " + h.level + " '" + h.key + "' concurrent multi-replica limit" + of + " reached"
+				result.OnEstimate, result.Left = true, -1
 				result.setBlockedLevel(h.level, h.key, h.lb.period, now)
 				return result, nil
 			}
@@ -452,11 +468,12 @@ func (t *Tracker) evaluateLevel(lb *levelBudget, level, key, model string, now t
 
 	// Check hard/soft cap on total (including estimatedCost for pre-flight holds).
 	if lb.limit > 0 && (total >= lb.limit || (estimatedCost > 0 && total+estimatedCost > lb.limit)) {
-		if lb.hard {
+		if lb.hard && !result.reached(total < lb.limit) {
 			result.Allowed = false
 			result.BlockedBy = level + ":" + key
 			result.BlockMsg = "budget exceeded: " + level + " '" + key + "' has spent $" +
 				formatUSD(total) + " of $" + formatUSD(lb.limit) + " " + lb.period + " limit"
+			result.OnEstimate, result.Left = total < lb.limit, remaining
 			result.setBlockedLevel(level, key, lb.period, now)
 		}
 	}
@@ -473,11 +490,12 @@ func (t *Tracker) evaluateLevel(lb *levelBudget, level, key, model string, now t
 			if modelRemaining < result.Remaining || result.Remaining < 0 {
 				result.Remaining = modelRemaining
 			}
-			if (spent >= modelLimit || (estimatedCost > 0 && spent+estimatedCost > modelLimit)) && lb.hard {
+			if (spent >= modelLimit || (estimatedCost > 0 && spent+estimatedCost > modelLimit)) && lb.hard && !result.reached(spent < modelLimit) {
 				result.Allowed = false
 				result.BlockedBy = level + ":" + key + ":model:" + cm
 				result.BlockMsg = "budget exceeded: " + level + " '" + key + "' has spent $" +
 					formatUSD(spent) + " of $" + formatUSD(modelLimit) + " " + lb.period + " limit on model '" + cm + "'"
+				result.OnEstimate, result.Left = spent < modelLimit, modelRemaining
 				result.setBlockedLevel(level, key, lb.period, now)
 			}
 			if spent >= modelLimit*t.warnThreshold {

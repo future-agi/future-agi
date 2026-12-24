@@ -1258,6 +1258,37 @@ routing:
 
 See [`config.example.yaml`](./config.example.yaml) for the full reference. When shared Redis state is enabled (`redis.enabled: true`), uploaded Files API records expire after `redis.file_ttl` (default `168h` / 7 days; override via `AGENTCC_REDIS_FILE_TTL`) and include `expires_at` in file metadata.
 
+### Request bodies in memory
+
+Many large bodies at once, such as long prompts or inline images, can use up the memory of a gateway. So the gateway limits the bytes of request bodies in progress, from the moment it accepts a request until it has answered (`server.max_in_flight_body_bytes`).
+
+- A body that does not fit waits up to 30 seconds for others to finish. Then it gets `503` `server_overloaded` with `Retry-After: 1`, and the caller can send it again.
+- When room comes free, the oldest waiting body is asked first. A smaller one behind it may go first while the oldest does not fit, and a new body that fits goes in at once. So a steady flow of smaller bodies, from other organizations or from its own, can keep a larger one out until its wait ends.
+- Calls with a license token and delegated chat calls do not wait, because their body is read before the limit. They get room or the `503` at once. A chunked body waits only at its start; when a later part does not fit, it gets the `503` at once.
+- At most 128 bodies wait, one for each MiB of the limit, and at most a quarter of `server.max_in_flight`. One organization takes at most half of these places, rounded up, and so do the platform's own calls. The next ones get the `503` at once. A caller that hangs up over HTTP/1 keeps its place until its wait ends.
+- The wait counts toward `server.max_request_timeout` and the caller's `x-agentcc-timeout`, which can end it earlier: the call then gets `408` `request_timeout`, or the `503` if its body is chunked. It does not count toward `server.default_request_timeout` or a model's timeout: these start after the body is read. After the wait, a body that is not chunked gets the full `server.read_timeout`.
+- An item of a batch waits until `server.max_request_timeout` (300 seconds by default), because nobody sends it again. The wait and the call share this time.
+- A body larger than the whole limit runs when no other large body is in progress. `server.max_request_body_size` still decides how large one body may be (`413`).
+- Bodies up to 1/2048 of the limit are not counted (about 100 KiB for a limit of 200 MiB). So a chat of that size passes while large bodies fill the limit.
+- One organization holds at most three eighths of the limit at any time, but at least 64 MiB, so that a flood of one or two organizations leaves room for the others. Its next large body waits like any other. A larger single body runs when its organization has no other in progress.
+- When the limit is full, the gateway opens a quarter more, which all organizations share. An organization can use it only up to five sixteenths of the limit in total. This is not a guaranteed amount: when the extra quarter is full too, its large bodies wait.
+- `server.max_org_in_flight_body_bytes` replaces both numbers with yours: it is the most that one organization holds, also from the extra quarter. With `0` there is neither, and one organization can use the whole limit.
+- Calls without authentication or with a license token have no maximum of their own.
+- The platform's own calls share one count. They hold at most half of the limit, or as much as one organization if that is more. When the limit is full, they can still get up to half of it.
+
+The default follows the Go memory limit: (limit - 240 MiB) / 7, at least 16 MiB and at most 256 MiB. With more memory than that needs, the CPU decides how many large bodies end in time. With the memory response cache on, its limit (and that of the semantic one) is subtracted first. The numbers for one organization follow the limit, also one that you set. `docker-compose.yml` and the Helm chart set `GOMEMLIMIT` to 768 MiB. Where it is not set, the gateway takes 80% of its container's memory at start. With no Go memory limit (`GOMEMLIMIT=off`, or a container under 320 MiB) there is no limit for bodies either, unless you set one.
+
+| Gateway             | Default limit | Most of one organization | Up to this, it gets room past a full limit | Limit with the memory cache |
+| ------------------- | ------------- | ------------------------ | ------------------------------------------ | --------------------------- |
+| 512 MiB container   | 24 MiB        | the whole limit          | 8 MiB                                      | 16 MiB                      |
+| `GOMEMLIMIT=768MiB` | 75 MiB        | 64 MiB                   | 24 MiB                                     | 48 MiB                      |
+| 2 GiB container     | 200 MiB       | 75 MiB                   | 62 MiB                                     | 141 MiB                     |
+| 4 GiB and more      | 256 MiB       | 96 MiB                   | 80 MiB                                     | 256 MiB                     |
+
+**With less than 4 GiB**, many large requests of one organization can still make the large requests of others wait. Some of them then get the `503`, above all when the provider takes longer than the 30 seconds of the wait. What helps: more memory, or a `server.max_org_in_flight_body_bytes` that is lower than "Most of one organization" in the table. If you use a response cache in memory, it also helps to make it smaller (`cache.max_size_bytes`) or to keep it in Redis (`cache.backend: redis`).
+
+Give the gateway more memory if it refuses bodies that you need, and raise `GOMEMLIMIT` with it where it is set. For more than 256 MiB, set the limit yourself, and give the gateway more CPU too. The values are in bytes. `server.max_in_flight_body_bytes: 0` turns both limits off. An organization limit that you set yourself stays on then, as a fixed limit for each organization. The environment variables `AGENTCC_MAX_IN_FLIGHT_BODY_BYTES` and `AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES` override the config file. Bodies that wait in the request log, in an async job or in a batch after the answer are not counted. The limit protects memory, not CPU: many bodies of about 1 MB can still keep the CPU of a small gateway busy.
+
 ### CAT-2 catalogue activation
 
 CAT-2 is **off by default**. To opt a gateway into the exact image-priced

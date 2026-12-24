@@ -119,7 +119,7 @@ func atHoldStreamBody(surface string) string {
 	if surface == "/v1/messages" {
 		return managedMessagesBody("anthropic/claude-sonnet-5.5", true, "")
 	}
-	return `{"model":"anthropic/claude-sonnet-5.5","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+	return `{"model":"anthropic/claude-sonnet-5.5","stream":true,"max_tokens":4096,"messages":[{"role":"user","content":"hi"}]}`
 }
 
 // atHoldDroppingUpstream makes u's stream record the org's hold while the

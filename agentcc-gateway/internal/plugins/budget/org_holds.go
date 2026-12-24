@@ -366,7 +366,9 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 	if res.released {
 		return nil
 	}
-	amount = max(amount, res.amount)
+	if res.amount > amount {
+		amount, e.LongPrompt = res.amount, res.estimate.LongPrompt
+	}
 	now := p.clock()
 	type held struct {
 		hold   *orgHold
@@ -386,7 +388,7 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 		if h.amount == amount {
 			limit = 0
 		}
-		err := p.judgeMove(rc, res, h, amount, booked, limit, modelLimit, e.strict(res.admit), now)
+		err := p.judgeMove(rc, res, h, amount, booked, limit, modelLimit, e, now)
 		if err == nil && !p.reserveShared(res, h, amount, booked, limit, modelLimit, e.strict(res.admit), now) {
 			err = holdsFullRefusal(rc, h.level, h.key, h.period, max(limit, modelLimit), now)
 		}
@@ -411,7 +413,8 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 // judgeMove holds a move of h to amount under model to the level's limits, as
 // checkLevel does a new call, leaving out what h holds already. A limit of 0
 // is not checked.
-func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, strict bool, now time.Time) *models.APIError {
+func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, e CallEstimate, now time.Time) *models.APIError {
+	strict := e.strict(res.admit)
 	spend, modelSpend, ledgerOK := p.getCounterSpendLedger(h.counter, h.orgID, h.level, h.key, h.period, now)
 	if res.admit && !ledgerOK {
 		return ledgerUnreadableRefusal(h.level, h.key)
@@ -426,13 +429,13 @@ func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation,
 		case holdFits:
 			return nil
 		case limitSpent:
-			return blockedMove(rc, h, spentMessage(h.level, h.key, named, spent, limit, h.period), now)
+			return blockedMove(rc, h, spentMessage(h.level, h.key, named, spent, limit, h.period), nil, now)
 		case overWorstCase:
 			msg := worstCaseMessage(h.level, h.key, float64(amount)/1e6, limit-spent)
 			if named != "" {
 				msg += " (" + named + " per-model budget)"
 			}
-			return blockedMove(rc, h, msg, now)
+			return blockedMove(rc, h, msg, &e, now)
 		}
 		return holdsFullRefusal(rc, h.level, h.key, h.period, limit, now)
 	}
@@ -454,12 +457,16 @@ func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation,
 
 // blockedMove is the refusal of a move that no call in flight can make room
 // for, as the limit is spent or the move alone costs more than is left: the one
-// a new call gets (checkLevel), which asks for no retry.
-func blockedMove(rc *models.RequestContext, h *orgHold, detail string, now time.Time) *models.APIError {
+// a new call gets (checkLevel), which asks for no retry. onEstimate is the
+// move's estimate when that is what the limit refuses, nil when it is spent.
+func blockedMove(rc *models.RequestContext, h *orgHold, detail string, onEstimate *CallEstimate, now time.Time) *models.APIError {
 	period := budgetpkg.RefusalPeriod(h.period)
 	start := budgetpkg.PeriodStart(period, now)
 	rc.Metadata["org_budget_blocked"] = "true"
 	stampRefusal(rc, budgetpkg.RefusalLevel(h.level, h.key), period, start, tenant.BudgetActionBlock)
+	if onEstimate != nil {
+		return orgEstimateBlock(orgScope(h.level, h.key), detail, onEstimate.LongPrompt, period, start, now)
+	}
 	return orgBudgetBlock(orgScope(h.level, h.key), detail, period, start, now)
 }
 

@@ -43,7 +43,6 @@ import {
   ListItem,
   ListItemIcon,
   ListItemText,
-  Tooltip,
 } from "@mui/material";
 import Section from "src/components/section";
 import SideDrawer from "src/components/side-drawer";
@@ -54,6 +53,7 @@ import ConfirmDowngrade from "src/pages/dashboard/settings/ConfirmDowngrade";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
+import lazyWithRetry from "src/utils/lazyWithRetry";
 import { canonicalEntries } from "src/utils/utils";
 import CustomContractAndCreditsCard from "src/sections/settings/BillingV2/CustomContractAndCreditsCard";
 import { useCustomBillingSummary } from "src/sections/settings/BillingV2/useCustomBillingSummary";
@@ -82,10 +82,12 @@ import {
   getV2FeatureGroups,
   PLAN_ALIAS_MAP,
   SKIP_FEATURE_PREFIXES,
+  ADDON_UNAVAILABLE_REASON,
   addonUnavailableReason,
   isAddonPurchaseEnabled,
   isWarmPoolAddonKey,
 } from "./constants";
+import { isTeamPack, planNames } from "./packs";
 import {
   annualPlanSavings,
   annualSavingsLabel,
@@ -131,6 +133,23 @@ const CHARGED_ON_CONFIRM_IF_SAVED =
 const V2_PLAN_KEYS = ["developer", "team", "business", "enterprise"];
 const V2_ADDON_KEYS = ["security_pack", "sandbox_burst"];
 const ADDON_CHARGE_ID = "addon-exact-charge";
+
+// The bank wants the customer to confirm the payment, so nothing has changed
+// yet. Sends them to the confirmation page, or passes on the server's message
+// when there is none. True when the reply was such a request.
+function handlePaymentConfirmation(result) {
+  if (result?.requires_action !== true) return false;
+  const confirmUrl = result.checkout_url || result.hosted_invoice_url;
+  if (confirmUrl) {
+    window.location.href = confirmUrl;
+  } else {
+    enqueueSnackbar(
+      result.message || "Your bank needs you to confirm this payment.",
+      { variant: "warning" },
+    );
+  }
+  return true;
+}
 
 function isV2AddonKey(key, pricingV2) {
   if (!key) return false;
@@ -426,6 +445,9 @@ V2PlanCard.propTypes = {
 
 // ── Add-on Card (Boost / Scale / Enterprise) ───────────────────────────────
 
+// Loaded only when our team has set up a pack.
+const PackCards = lazyWithRetry(() => import("./PackCards"));
+
 const ADDON_ELIGIBLE_PLANS = [
   "payg",
   "boost",
@@ -437,6 +459,7 @@ const ADDON_ELIGIBLE_PLANS = [
 
 function AddonCard({
   addon,
+  plans,
   pricingV2,
   isCurrent,
   isIncluded,
@@ -453,12 +476,26 @@ function AddonCard({
   const monthlyFee = addon.platform_fee_monthly;
   const bullets =
     ADDON_DESCRIPTIONS[addon.key] || v2AddonBullets(addon, pricingV2);
-  const canPurchase = ADDON_ELIGIBLE_PLANS.includes(currentPlan);
+  // The plans that ee sells this add-on on; the older add-ons name none.
+  const eligiblePlans = addon.features?.eligible_plans?.length
+    ? addon.features.eligible_plans
+    : null;
+  const canPurchase = eligiblePlans
+    ? eligiblePlans.includes(PLAN_ALIAS_MAP[currentPlan] || currentPlan)
+    : ADDON_ELIGIBLE_PLANS.includes(currentPlan);
   const purchaseEnabled = isAddonPurchaseEnabled(addon);
-  const disabledReason =
-    currentPlan === "custom"
-      ? "Custom plans manage add-ons separately — contact support."
-      : "Upgrade to Pay-as-you-go to enable add-ons.";
+  let blockedReason = null;
+  if (!purchaseEnabled) {
+    blockedReason = canPurchase
+      ? addonUnavailableReason(addon.key)
+      : ADDON_UNAVAILABLE_REASON;
+  } else if (currentPlan === "custom") {
+    blockedReason = "Custom plans manage add-ons separately — contact support.";
+  } else if (!canPurchase) {
+    blockedReason = eligiblePlans
+      ? `Available on ${planNames(eligiblePlans, plans)}.`
+      : "Upgrade your plan to enable add-ons.";
+  }
 
   return (
     <Section
@@ -573,25 +610,11 @@ function AddonCard({
               Remove add-on
             </Button>
           )
-        ) : isIncluded ? (
+        ) : isIncluded && purchaseEnabled ? (
           <Button variant="outlined" size="small" fullWidth disabled>
             Included in your plan
           </Button>
-        ) : !canPurchase ? (
-          <Tooltip title={disabledReason}>
-            <span>
-              <Button
-                variant="contained"
-                color="primary"
-                size="small"
-                fullWidth
-                disabled
-              >
-                Add {addon.display_name}
-              </Button>
-            </span>
-          </Tooltip>
-        ) : !purchaseEnabled ? (
+        ) : blockedReason ? (
           <Stack spacing={1}>
             <Button
               variant="contained"
@@ -600,14 +623,16 @@ function AddonCard({
               fullWidth
               disabled
             >
-              Temporarily unavailable
+              {purchaseEnabled
+                ? `Add ${addon.display_name}`
+                : "Temporarily unavailable"}
             </Button>
             <Typography
               variant="caption"
               color="text.secondary"
               data-testid={`addon-unavailable-${addon.key}`}
             >
-              {addonUnavailableReason(addon.key)}
+              {blockedReason}
             </Typography>
           </Stack>
         ) : (
@@ -631,7 +656,9 @@ AddonCard.propTypes = {
     key: PropTypes.string,
     display_name: PropTypes.string,
     platform_fee_monthly: PropTypes.number,
+    features: PropTypes.object,
   }).isRequired,
+  plans: PropTypes.array,
   pricingV2: PropTypes.object,
   isCurrent: PropTypes.bool,
   isIncluded: PropTypes.bool,
@@ -1282,6 +1309,7 @@ export default function PricingPage() {
             );
             return;
           }
+          if (handlePaymentConfirmation(result)) return;
           enqueueSnackbar("Plan upgraded successfully!", {
             variant: "success",
           });
@@ -1387,6 +1415,10 @@ export default function PricingPage() {
     },
     onSuccess: (result) => {
       if (result?.checkout_url) return;
+      if (handlePaymentConfirmation(result)) {
+        closeUpgradeDialog();
+        return;
+      }
       // A 202 for a contract plan (Enterprise): the plan did not change, so
       // pass on the server's message instead of a success.
       if (result?.contact_sales === true) {
@@ -1430,7 +1462,7 @@ export default function PricingPage() {
         throw err;
       }
     },
-    onSuccess: (res, { agreed }) => {
+    onSuccess: (res, { plan, agreed }) => {
       if (res.askAgainBecause) {
         // The plan can have the add-on by now.
         queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
@@ -1446,7 +1478,13 @@ export default function PricingPage() {
         return;
       }
       const result = res.data?.result;
-      enqueueSnackbar(`${result?.plan || "Add-on"} add-on activated!`, {
+      if (handlePaymentConfirmation(result)) {
+        closeDialog();
+        return;
+      }
+      // The reply's own `plan` is the plan the add-on sits on.
+      const addonName = data?.addons?.find((a) => a.key === plan)?.display_name;
+      enqueueSnackbar(`${addonName || "Add-on"} add-on activated!`, {
         variant: "success",
       });
       if (result?.hard_cap_warning?.message) {
@@ -1665,7 +1703,8 @@ export default function PricingPage() {
   }
 
   const tiers = data?.tiers || [];
-  const addons = data?.addons || [];
+  const addons = (data?.addons || []).filter((addon) => !isTeamPack(addon));
+  const packs = (data?.addons || []).filter(isTeamPack);
   const rawCurrentPlan = data?.current_plan || "free";
   const isCustomPricing =
     data?.isCustomPricing ?? data?.is_custom_pricing ?? false;
@@ -2153,19 +2192,25 @@ export default function PricingPage() {
                   ? 0
                   : planOrder[currentPlan] || 0;
               const addonRank = planOrder[addon.key] || 0;
+              // `currentPlan` names an active add-on before the plan under it.
+              const planInForce = explicitCurrentTier?.key || currentPlan;
               const isIncluded =
                 !isAddonCurrent &&
-                Object.hasOwn(planOrder, addon.key) &&
-                Object.hasOwn(planOrder, currentPlan) &&
-                addonRank < currentRank;
+                ((Object.hasOwn(planOrder, addon.key) &&
+                  Object.hasOwn(planOrder, currentPlan) &&
+                  addonRank < currentRank) ||
+                  Boolean(
+                    addon.features?.included_plans?.includes(planInForce),
+                  ));
               return (
                 <AddonCard
                   key={addon.key}
                   addon={addon}
+                  plans={tiers}
                   pricingV2={data?.pricing_v2}
                   isCurrent={isAddonCurrent}
                   isIncluded={isIncluded}
-                  currentPlan={currentPlan}
+                  currentPlan={planInForce}
                   pendingCancel={isAddonCurrent && !!data?.pending_cancel}
                   cancelAt={data?.cancel_at}
                   onAdd={handleAddAddon}
@@ -2175,6 +2220,11 @@ export default function PricingPage() {
               );
             })}
           </Stack>
+          {packs.length > 0 && (
+            <React.Suspense fallback={null}>
+              <PackCards packs={packs} plans={tiers} />
+            </React.Suspense>
+          )}
         </Stack>
       )}
 

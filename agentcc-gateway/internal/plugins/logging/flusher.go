@@ -544,6 +544,7 @@ func (f *LogFlusher) EnqueueEvent(kind string, payload any) {
 }
 
 func (f *LogFlusher) enqueue(rec TraceRecord, st *requestState) {
+	limitBodies(&rec)
 	var entry json.RawMessage
 	if f.journal != nil {
 		// Before a flush can take the record: it drops the copy.

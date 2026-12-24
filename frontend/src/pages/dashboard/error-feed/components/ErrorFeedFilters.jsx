@@ -577,7 +577,50 @@ export default function ErrorFeedFilters({
     setSelectedFixLayer,
     timeRange,
     setTimeRange,
+    filtersClearedCount,
   } = useErrorFeedStore();
+
+  const [searchInput, setSearchInput] = useState(searchQuery);
+  const searchTimerRef = useRef(null);
+
+  // Sync when searchQuery changes externally or clearFilters() runs before
+  // a pending debounced keystroke has been committed to the store.
+  useEffect(() => {
+    if (searchTimerRef.current) {
+      clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
+    setSearchInput(searchQuery);
+  }, [searchQuery, filtersClearedCount]);
+
+  useEffect(
+    () => () => {
+      if (searchTimerRef.current) {
+        clearTimeout(searchTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  const handleSearchChange = (value) => {
+    setSearchInput(value);
+    if (searchTimerRef.current) {
+      clearTimeout(searchTimerRef.current);
+    }
+    searchTimerRef.current = setTimeout(() => {
+      searchTimerRef.current = null;
+      setSearchQuery(value);
+    }, 300);
+  };
+
+  const handleSearchClear = () => {
+    if (searchTimerRef.current) {
+      clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
+    setSearchInput("");
+    setSearchQuery("");
+  };
 
   const selectedProjectIds = useMemo(
     () =>
@@ -646,8 +689,8 @@ export default function ErrorFeedFilters({
         <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
           {/* Search */}
           <OutlinedInput
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            value={searchInput}
+            onChange={(e) => handleSearchChange(e.target.value)}
             placeholder="Search errors"
             size="small"
             startAdornment={
@@ -660,11 +703,11 @@ export default function ErrorFeedFilters({
               </InputAdornment>
             }
             endAdornment={
-              searchQuery ? (
+              searchInput ? (
                 <InputAdornment position="end">
                   <IconButton
                     size="small"
-                    onClick={() => setSearchQuery("")}
+                    onClick={handleSearchClear}
                     edge="end"
                   >
                     <Iconify icon="solar:close-linear" width={13} />

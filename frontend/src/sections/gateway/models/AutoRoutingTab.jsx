@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -9,6 +16,7 @@ import {
   Chip,
   Divider,
   InputAdornment,
+  ListSubheader,
   Radio,
   Skeleton,
   Stack,
@@ -21,6 +29,7 @@ import { LoadingButton } from "@mui/lab";
 import { useQuery } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { GatewayEmptyState } from "../components/frame";
+import { groupHeadingSx } from "../components/groupHeadingSx";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { useUnsavedNavigationGuard } from "../connectors/hooks/useConnectorNavigationGuard";
 import { gatewayAdminWhere } from "../constants/gatewayAdmin";
@@ -485,6 +494,18 @@ const AutoRoutingTab = ({
           value={draft.candidates}
           onChange={(_, value) => update("candidates", value)}
           groupBy={groupOf}
+          componentsProps={{ paper: { sx: { pt: 0 } } }}
+          ListboxProps={{ sx: { mx: "-4px", px: "4px" } }}
+          renderGroup={({ key, group, children }) => (
+            <li key={key}>
+              <ListSubheader component="div" sx={groupHeadingSx}>
+                {group}
+              </ListSubheader>
+              <Box component="ul" sx={{ p: 0 }}>
+                {children}
+              </Box>
+            </li>
+          )}
           disabled={disabled}
           renderOption={(props, id) => {
             const m = catalogById.get(id);
