@@ -516,6 +516,22 @@ func TestARefusedLogIsNotUncertain(t *testing.T) {
 		})
 		f := spooledFlusher(t, wh.URL, store, 100)
 		spoolLogs(t, f, "good", "bad")
+		// Also when a send before that had no answer.
+		batches, err := store.Oldest(context.Background(), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lease, err := store.Acquire(context.Background())
+		if err != nil || lease == nil {
+			t.Fatalf("no lease: %v", err)
+		}
+		if err := lease.Sending(context.Background(), batches[0].ID); err != nil {
+			t.Fatal(err)
+		}
+		lease.Release(context.Background())
+		if uncertain(t, store) != 1 {
+			t.Fatal("the batch is not uncertain")
+		}
 		f.drain(context.Background())
 		before, taken := wh.got()
 		if !slices.Equal(taken, []string{"good"}) {
@@ -545,7 +561,10 @@ func TestARefusalOfAllLogsLeavesThemUncertain(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			newest := batches[len(batches)-1].Batch
+			// Batches of the same moment have no order between them.
+			newest := batches[slices.IndexFunc(batches, func(st logspool.Stored) bool {
+				return st.Batch.Spend[0].RequestID == "newest"
+			})].Batch
 			lease, err := store.Acquire(context.Background())
 			if err != nil || lease == nil {
 				t.Fatalf("no lease: %v", err)
