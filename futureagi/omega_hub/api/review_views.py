@@ -14,7 +14,7 @@ from omega_hub.api.serializers.cards import version_row
 from omega_hub.api.serializers.submissions import for_submitter, queue_rows
 from omega_hub.errors import HubError
 from omega_hub.models import Entry, Report, Submission
-from omega_hub.services import bundles, review, storage
+from omega_hub.services import bundles, checker_presence, review, storage
 from omega_hub.services.checks import latest_job
 from omega_hub.services.publish import flag_ids, report_step
 
@@ -92,6 +92,8 @@ class ReviewSubmissionView(MaintainerView):
                 "job": {"id": str(job.pk), "status": job.status, "attempt": job.attempt}
                 if job
                 else None,
+                # False: `recheck` answers 503, so the page keeps its button off.
+                "checkerRunning": checker_presence.alive(),
                 "flags": flag_ids(job.report if job else None),
                 "observed": report_step(
                     job.report if job else None, "capabilities"

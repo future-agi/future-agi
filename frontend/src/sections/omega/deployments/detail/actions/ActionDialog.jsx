@@ -24,7 +24,7 @@ function describe(kind, deployment) {
     case "pause":
       return {
         title: `Pause ${name}?`,
-        body: `${name} shuts down and answers no calls until you start it again. Work that is running now may be cut off. Its settings, revisions, address and stored runs are kept.`,
+        body: `${name} shuts down and answers no calls until you ${deployment.stopped ? "resume it and start it again" : "start it again"}. Work that is running now may be cut off. Its settings, revisions, address and stored runs are kept.`,
         label: "Pause",
         pending: "Pausing…",
         done: `${name} is being paused`,

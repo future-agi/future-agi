@@ -440,7 +440,10 @@ export default function HubReviewPage() {
   // Read the way the Publish page reads it (OMEGA_PART HUB_PUBLISH). The
   // recheck stays off until the answer says a checker runs.
   const uploads = useUploadsChecked();
-  const noChecker = uploads === "unchecked";
+  // A server can be set up for a checker that has gone silent: the submission
+  // then says so itself (checkerRunning, omega_hub/api/review_views.py).
+  const row = review.data;
+  const noChecker = uploads === "unchecked" || row?.checkerRunning === false;
   // While this server runs no Hub checker, nothing claims a check job: a
   // recheck would move the submission to Received for good, and a received,
   // checking or check_error one cannot move (omega_hub/services/checks.py).
@@ -448,7 +451,6 @@ export default function HubReviewPage() {
   // says it in the words for the person signed in, on this server
   // (noCheckerStatus): both from lib/uploadsChecked.js.
   const audience = useUploadsOffAudience();
-  const row = review.data;
   // Somebody decided it, or the publisher took it back: an unsent review of it
   // has no use any more.
   const over = Boolean(row) && !UNDECIDED.includes(row.status);
@@ -470,10 +472,15 @@ export default function HubReviewPage() {
 
   let body;
   if (review.isLoading) body = <HubSkeletonPage />;
-  else if (review.error?.status === 404)
-    body = <HubState icon="search" title="No such submission" />;
-  else if (review.isError || !row)
-    body = <HubError error={review.error} onRetry={() => review.refetch()} />;
+  // A read that fails later, while the submission is on the page, does not take
+  // the page away: the reviewer may have a decision half written.
+  else if (!row)
+    body =
+      review.error?.status === 404 ? (
+        <HubState icon="search" title="No such submission" />
+      ) : (
+        <HubError error={review.error} onRetry={() => review.refetch()} />
+      );
   else {
     const reviewable = row.status === "in_review";
     const stalled = stalledWithoutChecker(uploads, row.status);
@@ -706,6 +713,12 @@ export default function HubReviewPage() {
           meEmail={me.data?.user?.email}
           onRefused={() => review.refetch()}
         />
+        {review.isError && (
+          <Alert severity="warning" role="status">
+            Could not refresh this submission. It may be out of date; what you
+            typed is kept.
+          </Alert>
+        )}
         {reviewable ? (
           <DecisionForm
             key={`${row.id} ${row.job?.id || ""}`}
