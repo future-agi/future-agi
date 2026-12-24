@@ -1225,7 +1225,12 @@ def _is_platform_funded_entry(entry: Any) -> bool:
 
 
 def emit_gateway_log_bytes(
-    *, org_id: str, stored_bytes: int, storage_mode: str, rows: int
+    *,
+    org_id: str,
+    stored_bytes: int,
+    storage_mode: str,
+    rows: int,
+    event_id: str | None = None,
 ) -> Any:
     """Unified ``gateway_logs_gb`` producer for stored gateway request log bytes."""
     if stored_bytes <= 0 or storage_mode not in STORED_LOG_MODES:
@@ -1243,6 +1248,7 @@ def emit_gateway_log_bytes(
             "rows": int(rows),
             "bytes": int(stored_bytes),
         },
+        **({"event_id": event_id} if event_id else {}),
     )
     emit(event)
     return event
@@ -1411,9 +1417,11 @@ def _ingest_unstored_logs(org, logs):
     """
     from agentcc.services import request_metrics
 
-    entries = request_metrics.first_sighting(
-        org, [e for e in logs if isinstance(e, dict)]
+    claim = str(uuid.uuid4())
+    new, unknown = request_metrics.first_sighting(
+        org, [e for e in logs if isinstance(e, dict)], claim
     )
+    entries = [*new, *unknown]
     unpriced_models: set[str] = set()
     request_metrics.record_unstored_requests(
         org,
@@ -1426,18 +1434,17 @@ def _ingest_unstored_logs(org, logs):
     metering_keys = _non_billed_platform_key_ids(
         _entry_key_id(e) or "" for e in entries
     )
-    billed_entries = [
-        e
-        for e in entries
-        if (_entry_key_id(e) or "") not in metering_keys
-        and not _is_platform_funded_entry(e)
-    ]
-    _meter_requests(
-        org,
-        entries=billed_entries,
-        stored_bytes=0,
-        storage_mode="off",
-    )
+
+    def billed(found):
+        return [
+            e
+            for e in found
+            if (_entry_key_id(e) or "") not in metering_keys
+            and not _is_platform_funded_entry(e)
+        ]
+
+    _meter_requests(org, entries=billed(new), stored_bytes=0, storage_mode="off")
+    _meter_requests_later(org, billed(unknown), claim)
     api_key_ids = {
         key_id
         for entry in entries
@@ -1471,67 +1478,98 @@ def _refused_by_usage_limit(entry) -> bool:
     )
 
 
+def _usage_kind(entry) -> str:
+    """What the request counts as: a semantic cache hit, a request the gateway
+    refused, one it answered from its cache, or a request."""
+    if _is_semantic_cache_hit(entry):
+        return "semantic"
+    if _refused_by_usage_limit(entry):
+        return "refused"
+    return "request" if _classify_cache_hit(entry) == "miss" else "cached"
+
+
+def _request_events(org_id: str, kinds: list[str], report, *, stored_bytes=0, **fields):
+    """The usage events of requests of these kinds. ``report`` names their ids: the
+    same report has the same events. None when the requests can come again."""
+    from ee.usage.schemas.event_types import BillingEventType
+    from ee.usage.schemas.events import UsageEvent
+
+    def event(event_type, amount, properties):
+        ids = {}
+        if report is not None:
+            ids["event_id"] = str(
+                uuid.uuid5(uuid.NAMESPACE_URL, f"{report}:{event_type}")
+            )
+        return UsageEvent(
+            org_id=org_id,
+            event_type=event_type,
+            amount=amount,
+            properties=properties,
+            **ids,
+            **fields,
+        )
+
+    events = []
+    # A refused try is not a use. Counted, it would push the usage further
+    # over the very limit that refused it.
+    requests = kinds.count("request") + kinds.count("cached")
+    if requests > 0:
+        props: dict[str, Any] = {"batch_size": len(kinds)}
+        if kinds.count("cached") > 0:
+            props["exact_or_conditional_cache_hits"] = kinds.count("cached")
+        if stored_bytes > 0:
+            props["stored_payload_bytes"] = stored_bytes
+        events.append(event(BillingEventType.GATEWAY_REQUEST, requests, props))
+    if kinds.count("semantic") > 0:
+        events.append(
+            event(
+                BillingEventType.GATEWAY_CACHE_HIT,
+                kinds.count("semantic"),
+                {"cache_status": "hit_semantic"},
+            )
+        )
+    return events
+
+
+def _is_metered() -> bool:
+    try:
+        from ee.usage.deployment import DeploymentMode
+    except ImportError:
+        return False
+    return not DeploymentMode.is_oss()
+
+
 def _meter_requests(org, *, entries, stored_bytes, storage_mode):
-    """Emit usage events for gateway requests, semantic cache hits, and stored payload bytes."""
+    """Emit usage events for gateway requests, semantic cache hits, and stored payload bytes.
+
+    The entries were not seen before, so a batch that comes again is not metered
+    again, and its events may wait for Redis.
+    """
+    from agentcc.services.request_metrics import request_id_of
+
     if not entries and stored_bytes <= 0:
         return
     try:
-        try:
-            from ee.usage.deployment import DeploymentMode
-        except ImportError:
+        if not _is_metered():
             return
 
-        if DeploymentMode.is_oss():
-            return
-
-        from ee.usage.schemas.event_types import BillingEventType
-        from ee.usage.schemas.events import UsageEvent
         from ee.usage.services.emitter import emit
 
-        semantic_hits = sum(1 for e in entries if _is_semantic_cache_hit(e))
-        exact_or_cond_hits = sum(
-            1
-            for e in entries
-            if _classify_cache_hit(e) in ("hit_exact", "hit_conditional")
-        )
-        # A refused try is not a use. Counted, it would push the usage further
-        # over the very limit that refused it.
-        regular_requests = sum(
-            1
-            for e in entries
-            if not _is_semantic_cache_hit(e) and not _refused_by_usage_limit(e)
-        )
-
-        if regular_requests > 0:
-            props: dict[str, Any] = {"batch_size": len(entries)}
-            if exact_or_cond_hits > 0:
-                props["exact_or_conditional_cache_hits"] = exact_or_cond_hits
-            if stored_bytes > 0:
-                props["stored_payload_bytes"] = stored_bytes
-            emit(
-                UsageEvent(
-                    org_id=str(org.id),
-                    event_type=BillingEventType.GATEWAY_REQUEST,
-                    amount=regular_requests,
-                    properties=props,
-                )
-            )
-        if semantic_hits > 0:
-            emit(
-                UsageEvent(
-                    org_id=str(org.id),
-                    event_type=BillingEventType.GATEWAY_CACHE_HIT,
-                    amount=semantic_hits,
-                    properties={"cache_status": "hit_semantic"},
-                )
-            )
+        # Only the request id tells that an entry comes again.
+        report = uuid.uuid4() if all(request_id_of(e) for e in entries) else None
+        kinds = [_usage_kind(e) for e in entries]
+        for event in _request_events(
+            str(org.id), kinds, report, stored_bytes=stored_bytes
+        ):
+            emit(event)
         emit_gateway_log_bytes(
             org_id=str(org.id),
             stored_bytes=stored_bytes,
             storage_mode=storage_mode,
             rows=len(entries),
+            event_id=report and str(report),
         )
-        if any(_refused_by_usage_limit(e) for e in entries):
+        if "refused" in kinds:
             # The gateway reads limits that expire after an hour, and only
             # counted usage renews them. An organization that is refused has none.
             from ee.usage.services.metering import publish_quotas_for_org
@@ -1542,6 +1580,48 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
             "gateway_usage_metering_failed",
             org_id=str(getattr(org, "id", "")),
             exc_info=True,
+        )
+
+
+def _meter_requests_later(org, entries, claim: str) -> None:
+    """Meter requests that the cache could not be asked about, once it answers.
+
+    The gateway sends a batch again when the answer comes late, so the same request
+    can wait here several times, also in another process. It is counted by the claim
+    that comes first.
+    """
+    from agentcc.services import request_metrics
+
+    kinds = {request_metrics.request_id_of(e): _usage_kind(e) for e in entries}
+    kinds = {
+        request_id: kind for request_id, kind in kinds.items() if kind != "refused"
+    }
+    if not kinds:
+        return
+    try:
+        if not _is_metered():
+            return
+
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.services.emitter import emit_later
+
+        org_id, seen_at = str(org.id), datetime.now(UTC)
+
+        def events():
+            mine = request_metrics.claimed(org_id, kinds, claim)
+            return _request_events(
+                org_id, [kinds[i] for i in mine], claim, timestamp=seen_at
+            )
+
+        emit_later(
+            events,
+            org_id=org_id,
+            event_type=BillingEventType.GATEWAY_REQUEST.value,
+            amount=len(kinds),
+        )
+    except Exception:  # noqa: BLE001 - metering failure must not break log ingestion
+        logger.warning(
+            "gateway_usage_metering_failed", org_id=str(org.id), exc_info=True
         )
 
 

@@ -39,10 +39,11 @@ def _own_unsent_usage(monkeypatch):
     from ee.usage.services import emitter
     from ee.usage.services.unsent_usage import UnsentUsage
 
-    unsent = UnsentUsage(emitter._unsent.send)
+    unsent = UnsentUsage()
     monkeypatch.setattr(emitter, "_unsent", unsent)
     yield
-    unsent.forget()
+    unsent._waiting.clear()
+    unsent.close()
 
 
 @skip_no_redis

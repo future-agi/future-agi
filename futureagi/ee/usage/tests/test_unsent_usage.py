@@ -5,13 +5,14 @@ import os
 import threading
 import time
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 import redis
 
 from ee.usage.schemas.events import UsageEvent
 from ee.usage.services import emitter
-from ee.usage.services.unsent_usage import UnsentUsage
+from ee.usage.services.unsent_usage import Unsent, UnsentUsage
 
 
 class FakeRedis:
@@ -34,15 +35,17 @@ def server(monkeypatch, settings):
     settings.USAGE_EVENTS_ENABLED = True
     fake = FakeRedis()
     monkeypatch.setattr(emitter, "get_redis", lambda: fake)
+    monkeypatch.setattr(emitter, "_get_resend_redis", lambda: fake)
     monkeypatch.setattr(emitter, "_consumer_started", True)
-    unsent = UnsentUsage(emitter._unsent.send, first_wait=0.01, longest_wait=0.02)
+    unsent = UnsentUsage(first_wait=0.01, longest_wait=0.02)
     monkeypatch.setattr(emitter, "_unsent", unsent)
     yield fake
-    unsent.forget()
+    unsent.close()
 
 
 def _event(number=0):
     return UsageEvent(
+        event_id=str(uuid4()),
         org_id="org-1",
         event_type="gateway_request",
         amount=number,
@@ -103,14 +106,65 @@ def test_every_error_of_redis_is_waited_for(server, error):
     assert [entry["event_id"] for entry in server.entries] == [event.event_id]
 
 
+def test_work_that_runs_again_is_counted_once(server):
+    """It reports its usage again, under the id it was given."""
+    event = _event(5)
+    emitter.emit(event)
+    server.error = redis.ConnectionError("Connection refused")
+    for _ in range(3):
+        emitter.emit(event.model_copy())
+    server.error = None
+
+    assert _wait_for(lambda: len(server.entries) == 4)
+    assert {entry["event_id"] for entry in server.entries} == {event.event_id}
+
+
+def test_an_event_without_an_id_of_its_own_is_not_kept(server):
+    """Work that runs again would report it under another id, and be charged twice."""
+    server.error = redis.ConnectionError("Connection refused")
+    with patch.object(emitter, "capture_message") as alarm:
+        emitter.emit(UsageEvent(org_id="org-1", event_type="gateway_request"))
+    assert alarm.call_args.kwargs["context"]["billing"]["kept"] is False
+    assert not emitter._unsent._waiting
+
+
+def test_events_that_are_told_later_are_asked_for_until_they_arrive(server):
+    event, asked = _event(2), []
+
+    def events():
+        asked.append(server.error)
+        if server.error is not None:
+            raise server.error
+        return [event]
+
+    server.error = redis.ConnectionError("Connection refused")
+    emitter.emit_later(events, org_id="org-1", event_type="gateway_request", amount=2)
+    assert _wait_for(lambda: len(asked) >= 3)
+    server.error = None
+    assert _wait_for(lambda: server.entries)
+    assert [entry["event_id"] for entry in server.entries] == [event.event_id]
+
+
+def test_nothing_waits_where_usage_is_not_counted(server, settings):
+    settings.USAGE_EVENTS_ENABLED = False
+    emitter.emit_later(list, org_id="org-1", event_type="gateway_request", amount=2)
+    assert not emitter._unsent._waiting
+
+
+def test_the_queue_gives_up_on_a_silent_connection():
+    options = emitter._get_resend_redis().connection_pool.connection_kwargs
+    assert options["socket_timeout"] == options["socket_connect_timeout"] == 5
+
+
 def test_the_alarm_says_whether_the_event_is_kept(server, monkeypatch):
-    unsent = UnsentUsage(emitter._unsent.send, max_kept=1, first_wait=60)
+    unsent = UnsentUsage(max_kept=1, first_wait=60)
     monkeypatch.setattr(emitter, "_unsent", unsent)
     server.error = redis.ConnectionError("Connection refused")
     with patch.object(emitter, "capture_message") as alarm:
         emitter.emit(_event(1))
         emitter.emit(_event(2))
-    unsent.forget()
+    unsent._waiting.clear()
+    unsent.close()
     calls = [call.kwargs for call in alarm.call_args_list]
     assert [call["context"]["billing"]["kept"] for call in calls] == [True, False]
     assert {call["tags"]["alarm"] for call in calls} == {"emit_failed_total"}
@@ -125,47 +179,69 @@ def test_an_error_that_is_not_from_redis_is_not_repeated(server):
     assert server.tries == 1
 
 
-def test_one_thread_sends_the_events_in_their_order():
+def _usage(send, org_id="org-1", amount=1.0):
+    return Unsent(org_id, "gateway_request", amount, send)
+
+
+def test_one_thread_sends_what_waits():
     sent, away = [], threading.Event()
     away.set()
 
-    def send(fields):
-        if away.is_set():
-            raise redis.ConnectionError("Connection refused")
-        sent.append((fields["event_id"], threading.current_thread().ident))
+    def sender(number):
+        def send():
+            if away.is_set():
+                raise redis.ConnectionError("Connection refused")
+            sent.append((number, threading.current_thread().ident))
 
-    unsent = UnsentUsage(send, first_wait=0.01, longest_wait=0.02)
+        return send
+
+    unsent = UnsentUsage(first_wait=0.01, longest_wait=0.02)
     for number in range(50):
-        assert unsent.keep({"event_id": number})
+        assert unsent.keep(_usage(sender(number)))
     away.clear()
     assert _wait_for(lambda: len(sent) == 50)
-    assert [number for number, _ in sent] == list(range(50))
+    assert {number for number, _ in sent} == set(range(50))
     assert len({thread for _, thread in sent}) == 1
     # The thread ends when the queue is empty; the next outage gets a new one.
     assert _wait_for(lambda: unsent._thread is None)
-    unsent.keep({"event_id": 50})
+    unsent.keep(_usage(sender(50)))
     assert _wait_for(lambda: len(sent) == 51)
+
+
+def test_one_that_cannot_be_sent_does_not_hold_up_the_rest():
+    sent = []
+
+    def broken():
+        raise redis.ConnectionError("Connection refused")
+
+    unsent = UnsentUsage(first_wait=0.01, longest_wait=0.02)
+    unsent.keep(_usage(broken))
+    for number in range(5):
+        unsent.keep(_usage(lambda number=number: sent.append(number)))
+    assert _wait_for(lambda: len(sent) == 5)
+    assert len(unsent._waiting) == 1
+    unsent.close()
 
 
 def test_the_end_of_the_process_sends_what_it_can():
     sent = []
-    unsent = UnsentUsage(sent.append, first_wait=60)
-    unsent.keep({"org_id": "org-1", "event_type": "gateway_request", "amount": "1"})
+    unsent = UnsentUsage(first_wait=60)
+    unsent.keep(_usage(lambda: sent.append(1)))
     unsent.close()
-    assert len(sent) == 1
+    assert sent == [1]
 
 
 def test_the_end_of_the_process_reports_what_is_lost():
-    def send(fields):
+    def send():
         raise redis.ConnectionError("Connection refused")
 
-    unsent = UnsentUsage(send, first_wait=60)
-    for org_id, amount in (("org-1", "1.5"), ("org-1", "2"), ("org-2", "4")):
-        unsent.keep(
-            {"org_id": org_id, "event_type": "gateway_request", "amount": amount}
-        )
+    unsent = UnsentUsage(first_wait=60)
+    for org_id, amount in (("org-1", 1.5), ("org-1", 2), ("org-2", 4)):
+        unsent.keep(_usage(send, org_id, amount))
     with patch("ee.usage.services.unsent_usage.capture_message") as alarm:
         unsent.close()
+        unsent.close()
+    alarm.assert_called_once()
     assert alarm.call_args.kwargs["tags"] == {"alarm": "emit_failed_total"}
     assert alarm.call_args.kwargs["context"]["billing"] == {
         "events": 3,
@@ -177,14 +253,14 @@ def test_the_end_of_the_process_reports_what_is_lost():
 
 
 def test_a_forked_child_leaves_the_events_to_its_parent():
-    unsent = UnsentUsage.of_this_process(lambda fields: None)
-    # No thread runs here, so nothing takes the event out during the test.
-    unsent._events.append({"event_id": "1"})
+    unsent = UnsentUsage.of_this_process()
+    # No thread runs here, so nothing takes it out during the test.
+    unsent._waiting.append(_usage(lambda: None))
     child = os.fork()
     if child == 0:
-        os._exit(len(unsent._events))
+        os._exit(len(unsent._waiting))
     _, status = os.waitpid(child, 0)
-    left_in_parent = len(unsent._events)
+    left_in_parent = len(unsent._waiting)
     unsent.forget()
     assert os.waitstatus_to_exitcode(status) == 0
     assert left_in_parent == 1

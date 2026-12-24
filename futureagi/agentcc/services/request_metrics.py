@@ -42,32 +42,58 @@ _COUNTERS = (
 )
 
 
-def first_sighting(org, entries):
-    """The entries not counted before, by request id.
+def _claim(org_id, request_id: str, claim: str) -> bool:
+    """Whether the request is this claim's to count. Raises when the cache does not
+    answer; asking again gives the same answer, also after a lost one."""
+    key = f"agentcc:unstored-request:{org_id}:{request_id}"
+    return (
+        cache.add(key, claim, timeout=SEEN_REQUEST_TTL_SECONDS)
+        or cache.get(key) == claim
+    )
+
+
+def claimed(org_id, request_ids, claim: str) -> list[str]:
+    """Those of ``request_ids`` that are this claim's to count."""
+    return [
+        request_id for request_id in request_ids if _claim(org_id, request_id, claim)
+    ]
+
+
+def request_id_of(entry) -> str:
+    return str(entry.get("request_id") or "").strip()
+
+
+def first_sighting(org, entries, claim: str):
+    """The entries not counted before, by request id, and those of which that is
+    not known, because the cache could not be reached.
 
     A request id is claimed with an atomic cache add, so the same request in a
-    resent batch is dropped. An entry without a request id is always kept. If
-    the cache cannot be reached, every entry is kept: counting a resent
-    request twice is better than losing requests.
+    resent batch is dropped. An entry without a request id is always new.
     """
-    kept = []
+    new, unknown, seen = [], [], set()
     for entry in entries:
-        request_id = str(entry.get("request_id") or "").strip()
+        request_id = request_id_of(entry)
         if not request_id:
-            kept.append(entry)
+            new.append(entry)
             continue
-        key = f"agentcc:unstored-request:{org.id}:{request_id}"
-        try:
-            if not cache.add(key, 1, timeout=SEEN_REQUEST_TTL_SECONDS):
+        if request_id in seen:
+            continue
+        seen.add(request_id)
+        # Once the cache is silent, the rest is not asked for: waiting for each
+        # would make the answer so late that the gateway sends the batch again.
+        if not unknown:
+            try:
+                if _claim(org.id, request_id, claim):
+                    new.append(entry)
                 continue
-        except Exception:  # noqa: BLE001 - counting a resend twice is safer than dropping requests
-            logger.warning(
-                "unstored_request_dedupe_unavailable",
-                org_id=str(org.id),
-                exc_info=True,
-            )
-        kept.append(entry)
-    return kept
+            except Exception:  # noqa: BLE001 - whatever it is, the request was made
+                logger.warning(
+                    "unstored_request_dedupe_unavailable",
+                    org_id=str(org.id),
+                    exc_info=True,
+                )
+        unknown.append(entry)
+    return new, unknown
 
 
 def _int(value):

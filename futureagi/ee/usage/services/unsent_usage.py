@@ -1,8 +1,9 @@
-"""Usage events that Redis did not take, kept in this process and sent again.
+"""Usage that Redis did not take, kept in this process and sent again.
 
-Sending an event twice is safe: the consumer counts an event_id once. An event
-carries the time of its use, so it is counted in the right month when it arrives
-late. What is still here when the process ends is lost, and is reported.
+Only usage that is counted once, however often it is reported, belongs here: see
+``emit`` and ``emit_later``. It carries the time of its use, so it is counted in
+the right month when it arrives late. What is still here when the process ends is
+lost, and is reported.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import os
 import threading
 from collections import defaultdict, deque
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Self
 
 import structlog
@@ -26,28 +28,39 @@ LONGEST_WAIT_SECONDS = 5.0
 EXIT_WAIT_SECONDS = 2.0
 
 
+@dataclass(frozen=True)
+class Unsent:
+    """One report of usage: how it is sent, and what is lost if it never is.
+
+    ``send`` is called until it does not raise, so doing it twice has to be safe.
+    """
+
+    org_id: str
+    event_type: str
+    amount: float
+    send: Callable[[], object]
+
+
 class UnsentUsage:
-    """A bounded queue and the one thread that empties it, oldest event first."""
+    """A bounded queue and the one thread that empties it."""
 
     def __init__(
         self,
-        send: Callable[[dict[str, str]], object],
         *,
         max_kept: int = MAX_KEPT,
         first_wait: float = FIRST_WAIT_SECONDS,
         longest_wait: float = LONGEST_WAIT_SECONDS,
     ) -> None:
-        self.send = send
         self._max_kept = max_kept
         self._first_wait = first_wait
         self._longest_wait = longest_wait
         self.forget()
 
     @classmethod
-    def of_this_process(cls, send: Callable[[dict[str, str]], object]) -> Self:
+    def of_this_process(cls) -> Self:
         """The queue of a process: closed at its end, empty in a forked child,
-        because the parent sends its own events."""
-        unsent = cls(send)
+        because the parent sends its own."""
+        unsent = cls()
         atexit.register(unsent.close)
         os.register_at_fork(after_in_child=unsent.forget)
         return unsent
@@ -55,26 +68,26 @@ class UnsentUsage:
     def forget(self) -> None:
         """Start empty."""
         self._lock = threading.Lock()
-        self._events: deque[dict[str, str]] = deque()
+        self._waiting: deque[Unsent] = deque()
         self._closing = threading.Event()
         self._thread: threading.Thread | None = None
 
-    def keep(self, fields: dict[str, str]) -> bool:
-        """Keep an event until Redis takes it. False when the queue is full."""
+    def keep(self, usage: Unsent) -> bool:
+        """Keep it until Redis takes it. False when the queue is full."""
         with self._lock:
-            if len(self._events) >= self._max_kept:
+            if len(self._waiting) >= self._max_kept:
                 return False
-            self._events.append(fields)
+            self._waiting.append(usage)
             if self._thread is None:
                 thread = threading.Thread(
                     target=self._run,
-                    args=(self._events, self._lock, self._closing),
+                    args=(self._waiting, self._lock, self._closing),
                     name="unsent-usage",
                     daemon=True,
                 )
                 try:
                     thread.start()
-                except RuntimeError:  # no thread to be had; the next event tries again
+                except RuntimeError:  # no thread to be had; the next one tries again
                     logger.warning("unsent_usage_thread_not_started")
                 else:
                     self._thread = thread
@@ -82,7 +95,7 @@ class UnsentUsage:
 
     def _run(
         self,
-        events: deque[dict[str, str]],
+        waiting: deque[Unsent],
         lock: threading.Lock,
         closing: threading.Event,
     ) -> None:
@@ -91,20 +104,24 @@ class UnsentUsage:
         while True:
             closing.wait(wait)
             while True:
+                # Only this thread takes anything out, so the first stays the first.
                 with lock:
-                    fields = events[0] if events else None
-                    if fields is None:
+                    usage = waiting[0] if waiting else None
+                    if usage is None:
                         self._thread = None
-                if fields is None:
+                if usage is None:
                     logger.info("unsent_usage_sent", events=sent)
                     return
                 try:
-                    self.send(fields)
-                except Exception:  # noqa: BLE001 - whatever it is, the event stays
+                    usage.send()
+                except Exception:  # noqa: BLE001 - whatever it is, the usage stays
+                    # Another one is first next time: one that cannot be sent
+                    # must not hold up the rest.
+                    with lock:
+                        waiting.rotate(-1)
                     break
-                # Only this thread takes events out, so the first is still the one sent.
                 with lock:
-                    events.popleft()
+                    waiting.popleft()
                 sent += 1
                 wait = self._first_wait
             if closing.is_set():
@@ -118,12 +135,13 @@ class UnsentUsage:
         if thread is not None:
             thread.join(EXIT_WAIT_SECONDS)
         with self._lock:
-            lost = list(self._events)
+            lost = list(self._waiting)
+            self._waiting.clear()
         if not lost:
             return
         totals: dict[tuple[str, str], float] = defaultdict(float)
-        for fields in lost:
-            totals[(fields["org_id"], fields["event_type"])] += float(fields["amount"])
+        for usage in lost:
+            totals[(usage.org_id, usage.event_type)] += usage.amount
         report = [
             {"org_id": org_id, "event_type": event_type, "amount": amount}
             for (org_id, event_type), amount in totals.items()
