@@ -438,7 +438,7 @@ func TestTriggerQueueIsShared(t *testing.T) {
 		}
 	})
 	t.Run("a trigger that is switched off counts for itself", func(t *testing.T) {
-		o, _ := setup(t)
+		o, other := setup(t)
 		off := []Subscription{o.sub}
 		for range 3 {
 			sub := createSubscription(t, o.Service, o.scope, `{"/count":1}`)
@@ -459,11 +459,11 @@ func TestTriggerQueueIsShared(t *testing.T) {
 			}
 		}
 		o.back = o.start
-		for range 5*ownWaitingEvents - 1 {
+		for range 10 {
 			workerStep(t, o.Worker, o.scope.Org, true)
 		}
-		if left := len(o.state().Jobs); left != 1 {
-			t.Fatalf("%d events left", left)
+		if state := o.state(); len(state.Jobs) != 5*ownWaitingEvents-10 || state.hasRoom(other.ID, 1) {
+			t.Fatalf("%d events left", len(state.Jobs))
 		}
 	})
 	t.Run("all that is kept has a limit too", func(t *testing.T) {
@@ -746,7 +746,7 @@ func TestTriggerFullQueueCanBeWorkedOff(t *testing.T) {
 	}
 	filler := Job{ID: "job-0", Org: "org-a", SubscriptionID: "another", Attempts: 4, DueAt: o.start, Deadline: o.start.Add(time.Hour)}
 	if err := update(func(state *State) {
-		for i := range maxWaitingEvents - 1 {
+		for i := range maxKeptEvents - 1 {
 			job := filler
 			job.ID = fmt.Sprintf("job-%d", i)
 			state.Jobs[job.ID] = job

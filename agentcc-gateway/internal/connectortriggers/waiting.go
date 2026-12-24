@@ -39,7 +39,7 @@ const (
 	maxKeptBytes  = 2 * maxWaitingBytes
 	// acceptStateBytes leaves room in the snapshot for the leases, receipts
 	// and reasons that later updates write: a full queue can always be worked off.
-	acceptStateBytes = MaxStateBytes - 1<<20
+	acceptStateBytes = MaxStateBytes - 512<<10
 
 	// receiptRetention is how long the page shows what became of an event. The
 	// oldest receipts go earlier when the snapshot is full, but none that is
