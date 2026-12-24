@@ -158,6 +158,9 @@ function readPax(data) {
  * it came. A file stored with holes in it is refused by its own name: its member
  * holds a map and the pieces, not the file.
  *
+ * A path that is in the archive twice (`tar -r` adds a newer copy at the end)
+ * is given once, as its last copy: that is the one an unpacked archive has.
+ *
  * `leaveOut(path)` gives the reason a path does not belong in a bundle; the
  * member then carries it as `reason`, and may be a link (node_modules/.bin).
  */
@@ -250,7 +253,8 @@ export function readTar(tar, leaveOut = () => undefined) {
     }
     offset = next;
   }
-  return { files, plain };
+  const last = new Map(files.map((file) => [file.path, file]));
+  return { files: [...last.values()], plain };
 }
 
 /** Only the files of an archive (see readTar). */
