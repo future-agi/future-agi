@@ -56,6 +56,11 @@ func TestK2R7CustodySourceMutations(t *testing.T) {
 			want:        "dispatch census cmd/synthetic-r7/sender.go|send|Do",
 		},
 		{
+			name: "outside-mcp-module-stream-sender", path: "cmd/synthetic-r7/stream.go",
+			replacement: "package main\nfunc send(req *http.Request) { _, _ = common.DoStream(http.DefaultClient, req) }\n",
+			want:        "dispatch census cmd/synthetic-r7/stream.go|send|DoStream",
+		},
+		{
 			name: "comment-only-sender-control", path: "internal/mcp/hook_credential.go",
 			old:         "resolved.Header = auth.Header.Clone()",
 			replacement: "resolved.Header = auth.Header.Clone() // http.DefaultClient.Do(req)",

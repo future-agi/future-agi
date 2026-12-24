@@ -14,6 +14,8 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "check",
         # Pricing V2 go-live environment and Stripe read-only check; writes nothing.
         "check_billing_v2_env",
+        # Temporal health sentinel: reads queues and schedules, reports to Slack.
+        "check_temporal_health",
         # Read-only deployment summary (mode, Stripe key mode, webhook signing
         # secret status); reads settings and the environment, writes nothing.
         "deployment_status",
@@ -95,9 +97,21 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         # Converts plaintext agent provider keys to ciphertext after a deploy.
         "encrypt_agent_api_keys",
         "encrypt_provider_credentials",
+        # Registers (--add) or revokes the public keys that sign the Console's
+        # model calls; _console_run_signer_keys_read_only admits the list.
+        "agentcc_console_run_signer_keys",
         # Encrypts gateway org-config secrets stored in clear (dry run without
         # --apply). No upgrade step runs it: see the command.
         "agentcc_encrypt_org_config_secrets",
+        # Moves MCP secrets into the vault (--apply); the check, the dry run and
+        # the count of kept values pass _mcp_migrate_secrets_read_only.
+        "agentcc_mcp_migrate_secrets",
+        # Sends the SIEM exports that are due; no schedule runs it.
+        "agentcc_siem_deliver",
+        # The monitor credential part of the post-rollout backfill, alone.
+        "encrypt_monitor_webhooks",
+        # Prepares the full history of Error Feed escalation for one workspace.
+        "prepare_feed_escalation_evidence",
         "harness_versions_backfill",
         "integrations_reencrypt",
         "migrate",
@@ -393,6 +407,40 @@ def _harness_backfill_check_only(options: list[str]) -> bool:
     return True
 
 
+def _console_run_signer_keys_read_only(options: list[str]) -> bool:
+    """Permit listing the keys (no option) and the help text.
+
+    Closed forms only: ``--add``, ``--revoke``, their argparse abbreviations and
+    unknown future flags stay blocked unless authorized as an operator mutation.
+    """
+    return options in ([], ["-h"], ["--help"])
+
+
+def _mcp_migrate_secrets_read_only(options: list[str]) -> bool:
+    """Permit ``agentcc_mcp_migrate_secrets`` without ``--apply``.
+
+    The dry run (no flag), ``--check`` and the count of ``--remove-kept`` write
+    nothing. Only exact tokens pass, so argparse abbreviations (such as ``--ap``
+    for ``--apply``) and unknown flags stay blocked unless authorized as an
+    operator mutation.
+    """
+    index = 0
+    while index < len(options):
+        token = options[index]
+        following = options[index + 1] if index + 1 < len(options) else ""
+        if token in {"-h", "--help", "--check", "--remove-kept"}:
+            index += 1
+        elif token == "--org" and _is_uuid(following):
+            index += 2
+        elif (
+            token == "--servers-before" and following and not following.startswith("-")
+        ):
+            index += 2
+        else:
+            return False
+    return True
+
+
 def _ledger_legacy_backfill_repair_read_only(options: list[str]) -> bool:
     """Permit read-only ``ledger_legacy_backfill_repair`` dry runs (no ``--apply``).
 
@@ -486,6 +534,19 @@ def guarded_management_command(argv: list[str]) -> str | None:
     if command == "ch_trace_retention" and _ch_trace_retention_read_only(
         argv[argv.index(command) + 1 :]
     ):
+        return None
+    if (
+        command == "agentcc_console_run_signer_keys"
+        and _console_run_signer_keys_read_only(argv[argv.index(command) + 1 :])
+    ):
+        return None
+    if command == "agentcc_mcp_migrate_secrets" and _mcp_migrate_secrets_read_only(
+        argv[argv.index(command) + 1 :]
+    ):
+        return None
+    if command == "prepare_feed_escalation_evidence" and argv[
+        argv.index(command) + 1 :
+    ] in (["-h"], ["--help"]):
         return None
     if command == "retire_org_keys_733":
         retire_options = set(argv[argv.index(command) + 1 :])

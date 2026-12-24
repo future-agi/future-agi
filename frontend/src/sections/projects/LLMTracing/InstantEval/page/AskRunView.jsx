@@ -2602,7 +2602,7 @@ export default function AskRunView({
               />
             )}
             <AskChartBoundary name="Timeline" resetKey={summary}>
-              <AskTimeline {...chartProps} />
+              <AskTimeline {...chartProps} selection={selection} />
             </AskChartBoundary>
             <AskChartBoundary name="Patterns" resetKey={summary}>
               <AskPatterns

@@ -137,9 +137,8 @@ def test_request_log_export_caps_to_max_rows_when_over_limit(
         "?export_format=json&ordering=-started_at&max_rows=3"
     )
     assert json_resp.status_code == status.HTTP_200_OK
-    json_body = b"".join(json_resp.streaming_content).decode("utf-8")
     exported_ids = [
-        json.loads(line)["request_id"] for line in json_body.splitlines() if line
+        row["request_id"] for row in json.loads(b"".join(json_resp.streaming_content))
     ]
     assert exported_ids == ["exp-0", "exp-1", "exp-2"]
 
@@ -215,8 +214,6 @@ def test_request_log_error_class_filter_matches_metadata_and_attempts(user, work
     )
     assert export_resp.status_code == status.HTTP_200_OK
     exported = [
-        json.loads(line)["request_id"]
-        for line in b"".join(export_resp.streaming_content).decode("utf-8").splitlines()
-        if line
+        row["request_id"] for row in json.loads(b"".join(export_resp.streaming_content))
     ]
     assert exported == ["req-attempt-timeout"]
