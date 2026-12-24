@@ -580,6 +580,178 @@ func TestTriggerWaitingEventsKeepNoNewOnesOut(t *testing.T) {
 	})
 }
 
+// A trigger that is flooded with large events fills the snapshot. Once it is
+// switched off, the triggers that work take every event again.
+func TestTriggerSwitchedOffLeavesTheSnapshot(t *testing.T) {
+	large := func(team string, size int) string {
+		return `{"team":"` + team + `","text":"` + strings.Repeat("x", size) + `"}`
+	}
+	// flooded has a trigger whose receiver is away, with as many new events as
+	// fit, and one that works.
+	flooded := func(t *testing.T) (o *outage, good Subscription, kept int) {
+		o = newOutage(t, 1000*time.Hour)
+		o.patch(`{"filter":{"/team":"alpha"}}`)
+		good = createSubscription(t, o.Service, o.scope, `{"/team":"beta"}`)
+		for o.accept(fmt.Sprintf("flood-%d", kept), large("alpha", 100_000)) == nil {
+			kept++
+		}
+		if kept < 100 || len(o.store.rows[o.scope.Org]) < acceptStateBytes-200_000 {
+			t.Fatalf("%d events, %d bytes", kept, len(o.store.rows[o.scope.Org]))
+		}
+		subscriptionError(t, o.accept("before", large("beta", 150_000)), 503, "trigger_queue_full")
+		return o, good, kept
+	}
+	// takes accepts and delivers events of the trigger that works.
+	takes := func(o *outage, good Subscription, name string) {
+		o.t.Helper()
+		before := len(o.pageOf(good.ID).Items)
+		for i := range 3 {
+			o.mustAccept(fmt.Sprintf("%s-%d", name, i), large("beta", 150_000))
+		}
+		o.back = *o.now
+		for range 3 {
+			workerStep(o.t, o.Worker, o.scope.Org, true)
+		}
+		if n := len(o.pageOf(good.ID).Items) - before; n != 3 {
+			o.t.Fatalf("%s: %d of 3 delivered", name, n)
+		}
+	}
+	t.Run("for the whole day", func(t *testing.T) {
+		o, good, kept := flooded(t)
+		o.patch(`{"enabled":false}`)
+		if size := len(o.store.rows[o.scope.Org]); size > 200_000 || len(o.store.bodies) != kept {
+			t.Fatalf("%d bytes are left, %d of %d bodies moved", size, len(o.store.bodies), kept)
+		}
+		for _, after := range []time.Duration{0, time.Minute, 5 * time.Minute, 30 * time.Minute, time.Hour, 6 * time.Hour, 12 * time.Hour, 23 * time.Hour} {
+			*o.now = o.start.Add(after)
+			takes(o, good, after.String())
+		}
+		if page := o.page(); page.WaitingCount != kept || len(page.Items) != 0 || page.TurnedAway == nil || o.pageOf(good.ID).WaitingCount != 0 {
+			t.Fatalf("%d of %d wait, %d given up", page.WaitingCount, kept, len(page.Items))
+		}
+		// Their day is over: nothing of them is left but the receipts.
+		*o.now = o.start.Add(deliveryWindow + deliveryGrace)
+		for range kept {
+			workerStep(t, o.Worker, o.scope.Org, true)
+		}
+		if page := o.page(); page.WaitingCount != 0 || len(o.store.bodies) != 0 {
+			t.Fatalf("%d wait, %d bodies", page.WaitingCount, len(o.store.bodies))
+		}
+	})
+	t.Run("and goes on when it is on again", func(t *testing.T) {
+		o, good, kept := flooded(t)
+		o.patch(`{"enabled":false}`)
+		*o.now = o.start.Add(time.Hour)
+		takes(o, good, "meanwhile")
+		sent := len(o.sent)
+		o.patch(`{"enabled":true}`)
+		o.run()
+		state := o.state()
+		var delivered, failed int
+		for _, row := range state.Receipts[o.sub.ID] {
+			if row.Status == "delivered" {
+				delivered++
+			} else if failed++; row.Error != "delivery_expired" {
+				t.Fatalf("receipt=%+v", row)
+			}
+		}
+		// As many as there are places for; the others are given up, as ever.
+		if places := ownWaitingBytes / 134_000; delivered < places-5 || delivered+failed != kept || len(o.sent)-sent != delivered || len(o.store.bodies) != 0 {
+			t.Fatalf("%d delivered, %d given up of %d; %d bodies left", delivered, failed, kept, len(o.store.bodies))
+		}
+	})
+	t.Run("the store refused the bodies then", func(t *testing.T) {
+		o, good, kept := flooded(t)
+		o.store.fail = true
+		o.patch(`{"enabled":false}`)
+		subscriptionError(t, o.accept("still-full", large("beta", 150_000)), 503, "trigger_queue_full")
+		workerStep(t, o.Worker, o.scope.Org, false)
+		if page := o.page(); page.WaitingCount != kept || page.Items != nil && len(page.Items) != 0 {
+			t.Fatalf("%d of %d are left", page.WaitingCount, kept)
+		}
+		// The worker makes up for it.
+		o.store.fail = false
+		workerStep(t, o.Worker, o.scope.Org, false)
+		takes(o, good, "after")
+		if len(o.store.bodies) != kept {
+			t.Fatalf("%d of %d bodies moved", len(o.store.bodies), kept)
+		}
+	})
+	t.Run("during an attempt", func(t *testing.T) {
+		o := newOutage(t, time.Hour)
+		id := o.mustAccept("evt", large("alpha", 100_000))
+		o.Keys = &workerKeys{before: func() {
+			if *o.now == o.start {
+				o.patch(`{"enabled":false}`)
+			}
+		}}
+		workerStep(t, o.Worker, o.scope.Org, true)
+		if job := o.state().Jobs[id]; job.Sealed != "" || job.bodyBytes() < 100_000 || o.store.bodies[o.scope.Org+"/"+id] == "" || len(o.sent) != 0 {
+			t.Fatalf("job=%+v, %d bodies, %d sent", job, len(o.store.bodies), len(o.sent))
+		}
+		o.patch(`{"enabled":true}`)
+		o.back = o.start
+		o.run()
+		if row := o.page().Items; len(row) != 1 || row[0].Status != "delivered" || len(o.store.bodies) != 0 {
+			t.Fatalf("receipt=%+v bodies=%d", row, len(o.store.bodies))
+		}
+	})
+}
+
+// By number, too: events of switched-off triggers do not count for the others,
+// and have a bound of their own.
+func TestTriggerSwitchedOffDoesNotCount(t *testing.T) {
+	o := newOutage(t, 0)
+	good := createSubscription(t, o.Service, o.scope, `{"/team":"beta"}`)
+	o.patch(`{"filter":{"/team":"alpha"}}`)
+	var off []Subscription
+	for range 2 {
+		off = append(off, createSubscription(t, o.Service, o.scope, `{"/count":1}`))
+		o.fresh(off[len(off)-1].ID, maxNewEvents)
+		o.switched(off[len(off)-1].ID, false)
+	}
+	for hour := range 24 {
+		*o.now = o.start.Add(time.Duration(hour) * time.Hour)
+		for i := range 10 {
+			o.mustAccept(fmt.Sprintf("works-%d-%d", hour, i), `{"team":"beta"}`)
+		}
+		for range 10 {
+			workerStep(t, o.Worker, o.scope.Org, true)
+		}
+	}
+	if page := o.pageOf(good.ID); page.WaitingCount != 0 || page.TurnedAway != nil || len(o.sent) != 240 {
+		t.Fatalf("%d sent, page=%+v", len(o.sent), page.TurnedAway)
+	}
+	for _, sub := range off {
+		if page := o.pageOf(sub.ID); page.WaitingCount != maxNewEvents || len(page.Items) != 0 {
+			t.Fatalf("%d wait, %d given up", page.WaitingCount, len(page.Items))
+		}
+	}
+	// More than are kept: the oldest go, but not one that is being sent.
+	*o.now = o.start.Add(time.Hour)
+	third := createSubscription(t, o.Service, o.scope, `{"/count":1}`)
+	o.fresh(third.ID, 5)
+	o.switched(third.ID, false)
+	busy := "fresh-" + off[0].ID + "-0"
+	if err := o.Service.Update(context.Background(), o.scope.Org, func(state *State) error {
+		job := state.Jobs[busy]
+		job.StartedAt, job.Lease, job.LeaseUntil = o.start.Add(-time.Hour), "lease", o.now.Add(time.Minute)
+		state.Jobs[busy] = job
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	workerStep(t, o.Worker, o.scope.Org, false)
+	state := o.state()
+	given := len(state.Receipts[off[0].ID]) + len(state.Receipts[off[1].ID])
+	if _, ok := state.Jobs[busy]; !ok || given != 5 || len(state.Jobs) != maxKeptEvents || o.pageOf(third.ID).WaitingCount != 5 {
+		t.Fatalf("%d given up, %d kept, busy one kept: %v", given, len(state.Jobs), ok)
+	}
+	if len(o.store.bodies) != maxKeptEvents {
+		t.Fatalf("%d bodies for %d events", len(o.store.bodies), maxKeptEvents)
+	}
+}
+
 // The places to wait are given out when the quick attempts are over.
 func TestTriggerWaitingHasPlaces(t *testing.T) {
 	const shared = maxWaitingEvents - firstWaitingEvents

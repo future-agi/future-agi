@@ -314,7 +314,7 @@ func (s *Service) update(ctx context.Context, org string, maxBytes int, tooBig *
 				ephemeralAfter++
 			}
 		}
-		if (len(state.Jobs) > maxKeptEvents+firstWaitingEvents && len(state.Jobs) > jobsBefore) || ephemeralAfter > 10000 || (len(state.Replays) > 10000 && ephemeralAfter > ephemeralBefore) {
+		if (len(state.Jobs) > jobsBefore && state.queued() > maxKeptEvents+firstWaitingEvents) || ephemeralAfter > 10000 || (len(state.Replays) > 10000 && ephemeralAfter > ephemeralBefore) {
 			return queueFull
 		}
 		next, err := json.Marshal(state)
@@ -622,7 +622,9 @@ func (s *Service) Patch(ctx context.Context, scope Scope, id string, raw []byte)
 		next.Binding = b
 	}
 	next.Version++
+	var aside []Job
 	err = s.Update(ctx, scope.Org, func(state *State) error {
+		aside = nil
 		current, ok := state.Subscriptions[id]
 		if !ok || !owns(current, scope) {
 			return notFound
@@ -645,11 +647,15 @@ func (s *Service) Patch(ctx context.Context, scope Scope, id string, raw []byte)
 				}
 			}
 		}
+		if !next.DTO.Enabled {
+			aside = state.aside(s.now())
+		}
 		return nil
 	})
 	if err != nil {
 		return Subscription{}, err
 	}
+	s.putAside(ctx, scope.Org, aside)
 	return next.DTO, nil
 }
 func (s *Service) Delete(ctx context.Context, scope Scope, id string) error {

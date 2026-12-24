@@ -29,6 +29,8 @@ type Worker struct {
 // slot, but recovery keeps the same sealed body and receiver idempotency key.
 func (w *Worker) claim(ctx context.Context, org string) (Job, bool, error) {
 	var claimed Job
+	var gone []string
+	var aside []Job
 	found := false
 	if w == nil || w.Service == nil {
 		return claimed, false, unavailable
@@ -36,7 +38,9 @@ func (w *Worker) claim(ctx context.Context, org string) (Job, bool, error) {
 	err := w.Service.Update(ctx, org, func(state *State) error {
 		claimed, found = Job{}, false
 		now := w.Service.now()
-		ended := state.endQuickAttempts(now)
+		given, ended := state.endQuickAttempts(now)
+		gone = append(given, state.boundAside(now)...)
+		aside = state.aside(now)
 		ids := []string{}
 		for id, j := range state.Jobs {
 			if r, ok := state.Subscriptions[j.SubscriptionID]; ok && !r.DTO.Enabled && now.Before(j.Deadline) {
@@ -47,7 +51,7 @@ func (w *Worker) claim(ctx context.Context, org string) (Job, bool, error) {
 			}
 		}
 		if len(ids) == 0 {
-			if ended {
+			if ended || len(gone) > 0 {
 				return nil
 			}
 			return unchanged
@@ -81,6 +85,12 @@ func (w *Worker) claim(ctx context.Context, org string) (Job, bool, error) {
 		found = true
 		return nil
 	})
+	if err == nil {
+		// Patch does this when it switches a trigger off. Here it is made up for
+		// when that failed, and for an event that came in at the same moment.
+		w.Service.forgetBodies(ctx, org, gone...)
+		w.Service.putAside(ctx, org, aside)
+	}
 	return claimed, found && err == nil, err
 }
 func (w *Worker) current(ctx context.Context, job Job) (SubscriptionRecord, error) {

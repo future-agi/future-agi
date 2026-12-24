@@ -38,8 +38,9 @@ const (
 	// These places are free for triggers that have nothing waiting. Those always
 	// find one: an organization has no more triggers than this (see Create).
 	firstWaitingEvents = maxTriggers
-	// The events of a trigger that is switched off take no place of the others.
-	// This bounds all that is kept, also when many triggers are switched off.
+	// This bounds what is kept for the triggers that are switched on. The events
+	// of the others take none of it, and have the same bound for themselves: with
+	// more, the oldest of them are given up.
 	maxKeptEvents = maxNewEvents + maxWaitingEvents
 	maxKeptBytes  = 2 * maxWaitingBytes
 	// acceptStateBytes leaves room in the snapshot for the leases, receipts
@@ -53,7 +54,10 @@ const (
 	receiptMinimum   = 24 * time.Hour
 	receiptsDropped  = 256 << 10
 	// turnedAwayEvery bounds the writes that note events turned away.
-	turnedAwayEvery   = 30 * time.Second
+	turnedAwayEvery = 30 * time.Second
+	// asideFor bounds how long one call moves the bodies of events that a
+	// switched-off trigger holds. The next one goes on with the rest.
+	asideFor          = 2 * time.Second
 	maxWaitingRows    = 50
 	attemptsOfOneSlot = 4
 )
@@ -178,7 +182,7 @@ func (s *Service) wait(ctx context.Context, job Job, due time.Time, reason strin
 			j.Waits = true
 		}
 		j.DueAt, j.Lease, j.LeaseUntil, j.LastError = due, "", time.Time{}, reason
-		if moved {
+		if moved && j.Sealed != "" { // Not when putAside was here meanwhile.
 			j.BodyBytes, j.Sealed = len(j.Sealed), ""
 		}
 		state.Jobs[j.ID] = j
@@ -189,6 +193,110 @@ func (s *Service) wait(ctx context.Context, job Job, due time.Time, reason strin
 		s.forgetBodies(ctx, job.Org, job.ID)
 	}
 	return err
+}
+
+// aside returns the events of switched-off triggers whose bodies are still in
+// the snapshot, the largest first. Nobody sends them now, and there they would
+// keep out the new events of the triggers that work.
+func (state *State) aside(now time.Time) []Job {
+	var jobs []Job
+	for _, job := range state.Jobs {
+		if job.Sealed != "" && now.Before(job.Deadline) && !state.enabled(job.SubscriptionID) {
+			jobs = append(jobs, job)
+		}
+	}
+	sort.Slice(jobs, func(i, j int) bool {
+		if len(jobs[i].Sealed) != len(jobs[j].Sealed) {
+			return len(jobs[i].Sealed) > len(jobs[j].Sealed)
+		}
+		return jobs[i].ID < jobs[j].ID
+	})
+	return jobs
+}
+
+// putAside moves the bodies of these events out of the snapshot. As in wait the
+// body is written first. What does not succeed stays where it is, and the worker
+// tries it again.
+func (s *Service) putAside(ctx context.Context, org string, jobs []Job) {
+	store, ok := s.bodies()
+	if !ok || len(jobs) == 0 {
+		return
+	}
+	moved, until := map[string]string{}, time.Now().Add(asideFor)
+	for _, job := range jobs {
+		if time.Now().After(until) || store.PutBody(ctx, org, job.ID, job.Sealed, job.Deadline.Add(sealGrace).Sub(s.now())) != nil {
+			break
+		}
+		moved[job.ID] = job.Sealed
+	}
+	if len(moved) == 0 {
+		return
+	}
+	var gone []string
+	err := s.Update(ctx, org, func(state *State) error {
+		gone = nil
+		changed := false
+		for id, sealed := range moved {
+			job, ok := state.Jobs[id]
+			if !ok {
+				gone = append(gone, id)
+			} else if job.Sealed == sealed {
+				job.BodyBytes, job.Sealed, changed = len(sealed), "", true
+				state.Jobs[id] = job
+			}
+		}
+		if !changed {
+			return unchanged
+		}
+		return nil
+	})
+	if err == nil {
+		s.forgetBodies(ctx, org, gone...)
+	}
+}
+
+// boundAside gives up the oldest events of switched-off triggers when there are
+// more than may be kept, and returns their ids. One that is being sent stays.
+func (state *State) boundAside(now time.Time) []string {
+	var off []Job
+	var all load
+	for _, job := range state.Jobs {
+		if state.enabled(job.SubscriptionID) {
+			continue
+		}
+		all.add(job)
+		if job.Lease == "" || !now.Before(job.LeaseUntil) {
+			off = append(off, job)
+		}
+	}
+	if all.events <= maxKeptEvents && all.bytes <= maxKeptBytes {
+		return nil
+	}
+	sort.Slice(off, func(i, j int) bool {
+		if !off[i].StartedAt.Equal(off[j].StartedAt) {
+			return off[i].StartedAt.Before(off[j].StartedAt)
+		}
+		return off[i].ID < off[j].ID
+	})
+	var gone []string
+	for _, job := range off {
+		if all.events <= maxKeptEvents && all.bytes <= maxKeptBytes {
+			break
+		}
+		all.events, all.bytes = all.events-1, all.bytes-job.bodyBytes()
+		state.giveUp(job, now)
+		gone = append(gone, job.ID)
+	}
+	return gone
+}
+
+// giveUp ends an event without another attempt, with the reason of its last one.
+func (state *State) giveUp(job Job, now time.Time) {
+	reason := job.LastError
+	if reason == "" {
+		reason = "delivery_expired"
+	}
+	state.finish(job, Delivery{Status: "failed", Error: reason}, now)
 }
 
 // load is how much of a limit some events use.
@@ -207,19 +315,34 @@ func (state *State) enabled(subscription string) bool {
 
 // hasRoom reports whether the trigger can take one more new event of this size.
 // The events that wait do not count but for the limit of all that is kept: an
-// event for a receiver that works must not be refused because others wait.
+// event for a receiver that works must not be refused because others wait. Those
+// of switched-off triggers do not count at all.
 func (state *State) hasRoom(subscription string, size int) bool {
 	var own, fresh, all load
 	for _, job := range state.Jobs {
-		all.add(job)
 		if job.SubscriptionID == subscription {
 			own.add(job)
 		}
-		if !job.Waits && state.enabled(job.SubscriptionID) {
+		if !state.enabled(job.SubscriptionID) {
+			continue
+		}
+		all.add(job)
+		if !job.Waits {
 			fresh.add(job)
 		}
 	}
 	return own.events == 0 || fresh.events < maxNewEvents && all.fits(size, maxKeptEvents, maxKeptBytes)
+}
+
+// queued counts the events of the triggers that are switched on.
+func (state *State) queued() int {
+	count := 0
+	for _, job := range state.Jobs {
+		if state.enabled(job.SubscriptionID) {
+			count++
+		}
+	}
+	return count
 }
 
 // hasPlace reports whether this event may wait beside those that do.
@@ -243,8 +366,9 @@ func (state *State) hasPlace(event Job) bool {
 
 // endQuickAttempts lets the events wait that are not new any more although
 // their quick attempts are not over, because the receiver or the worker is slow.
-// It gives up those without a place, and reports whether there was any.
-func (state *State) endQuickAttempts(now time.Time) bool {
+// It gives up those without a place and returns their ids, and reports whether
+// there was any late event.
+func (state *State) endQuickAttempts(now time.Time) (gone []string, any bool) {
 	var late []Job
 	for _, job := range state.Jobs {
 		if !job.Waits && job.Lease == "" && now.Sub(job.StartedAt) >= newFor && state.enabled(job.SubscriptionID) {
@@ -257,13 +381,10 @@ func (state *State) endQuickAttempts(now time.Time) bool {
 			state.Jobs[job.ID] = job
 			continue
 		}
-		reason := job.LastError
-		if reason == "" {
-			reason = "delivery_expired"
-		}
-		state.finish(job, Delivery{Status: "failed", Error: reason}, now)
+		state.giveUp(job, now)
+		gone = append(gone, job.ID)
 	}
-	return len(late) > 0
+	return gone, len(late) > 0
 }
 
 // bringForward makes the events of the trigger due that wait, because its
