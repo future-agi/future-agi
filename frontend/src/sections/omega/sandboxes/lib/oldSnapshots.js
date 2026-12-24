@@ -85,8 +85,9 @@ const REFUSED = new Set([401, 403]);
 /**
  * Deletes each snapshot, going on after one that fails, unless the next one
  * would fail in the same way (`stopped` says why, `left` how many were not
- * tried). Afterwards the list says what became of those that failed: an answer
- * can be lost, and "not found" can be about the sandbox. `gone`: somebody else
+ * tried and are still there). Afterwards the list says what became of the
+ * others: an answer can be lost, and "not found" can be about the sandbox.
+ * `gone`: somebody else
  * was quicker. `vanished`: gone after an error in the server, so nobody knows by
  * whom. `unknown`: the list could not be read, and they may be deleted.
  * -> { deleted, gone, vanished, failed: [{ snapshot, error }], unknown: [same],
@@ -130,7 +131,11 @@ export async function deleteEach(snapshots, { remove, list, onProgress }) {
     else if (error?.status) vanished += 1;
     else deleted += 1;
   }
-  const left = snapshots.length - tried;
+  const untried = snapshots.slice(tried);
+  const { length: left } = now
+    ? untried.filter((snapshot) => has(now, snapshot))
+    : untried;
+  gone += untried.length - left;
   return { deleted, gone, vanished, failed, unknown, left, stopped };
 }
 

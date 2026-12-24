@@ -30,6 +30,7 @@ import { sandboxErrorText } from "../lib/offerCopy";
 import { deletedLine, deleteEach } from "../lib/oldSnapshots";
 import DeleteOldSnapshots from "./DeleteOldSnapshots";
 import SnapshotTimelineSpine from "./SnapshotTimelineSpine";
+import useStartOnce from "./useStartOnce";
 
 const mono = { fontFamily: "monospace", fontSize: 11 };
 
@@ -141,6 +142,8 @@ function DeleteSnapshotDialog({ sandbox, snapshot, onClose, onDeleted }) {
         list: () => api.snapshots(sandbox.id),
       }),
     {
+      // Without a connection it fails now, and doesn't start by itself later.
+      networkMode: "always",
       onSuccess: (result) => {
         if (result.failed.length + result.unknown.length > 0) return;
         enqueueSnackbar(
@@ -152,6 +155,7 @@ function DeleteSnapshotDialog({ sandbox, snapshot, onClose, onDeleted }) {
       },
     },
   );
+  const start = useStartOnce(remove);
   const error = remove.data?.failed[0]?.error;
   // No answer, and no list either: it may be gone.
   const unsure = remove.data?.unknown[0]?.error;
@@ -191,7 +195,7 @@ function DeleteSnapshotDialog({ sandbox, snapshot, onClose, onDeleted }) {
           variant="contained"
           color="error"
           loading={remove.isPending}
-          onClick={() => remove.mutate()}
+          onClick={start}
           data-testid="snapshot-delete-confirm"
         >
           Delete

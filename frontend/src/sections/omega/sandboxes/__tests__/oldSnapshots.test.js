@@ -174,15 +174,27 @@ describe("old snapshots", () => {
   });
 
   it("doesn't count one as its own that was refused and is gone", async () => {
-    const { result } = await run({ a: refusal(403) });
+    const { result } = await run({ a: refusal(403) }, async () => [
+      made("b"),
+      made("c"),
+      made("d"),
+    ]);
     expect(result).toMatchObject({ deleted: 0, gone: 1, failed: [], left: 3 });
+  });
+
+  it("counts those it did not try as gone when they are", async () => {
+    const { result } = await run({ a: refusal(403) }, async () => [made("c")]);
+    expect(result).toMatchObject({ deleted: 0, gone: 3, failed: [], left: 1 });
   });
 
   it("stops after two in a row without any answer", async () => {
     const lost = new Error("No connection");
     const { remove } = await run({ a: lost, c: lost, d: lost });
     expect(remove).toHaveBeenCalledTimes(4);
-    const twice = await run({ a: lost, b: lost });
+    const twice = await run({ a: lost, b: lost }, async () => [
+      made("c"),
+      made("d"),
+    ]);
     expect(twice.remove).toHaveBeenCalledTimes(2);
     expect(twice.result).toMatchObject({ deleted: 2, left: 2, stopped: lost });
   });
