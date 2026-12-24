@@ -212,6 +212,7 @@ export default function RlTrainingDrawer({ env, detailRead }) {
 RlTrainingDrawer.propTypes = {
   detailRead: PropTypes.shape({
     isPending: PropTypes.bool,
+    isSuccess: PropTypes.bool,
     isLoadingError: PropTypes.bool,
     refetch: PropTypes.func,
   }).isRequired,
