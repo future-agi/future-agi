@@ -7,6 +7,18 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The Webhooks page says when nothing is sent
+
+- While request logging is off, the gateway makes no webhook events for
+  requests, errors, guardrails and budgets. The Webhooks page now says so, with
+  a link to the settings. Before, each webhook just stayed silent and read
+  Active. Batch completed is sent all the same.
+
+Proof: `LogStorageOffNotice.test.jsx`.
+
+**Who notices:** admins of an organization that stores no request logs. **What
+to do:** turn request logging on if you need these webhooks.
+
 ### A webhook says when the cost of a request is not known
 
 - `cost` in the payload of a gateway webhook is now `null` when no price is
@@ -115,6 +127,76 @@ Proof: `TestFallbackNamesTheProviderThatCouldNotBeSetUp`,
 **Who notices:** an organization with a fallback: `attempt_count` of such a
 request is 2, not 1. A program that reads the CSV file by position and has
 custom properties: their columns move by one. **What to do:** read those by name.
+
+### Finished batches say until when they are kept, and there is a setting
+
+- A finished batch has `expires_at`: at least until then it and its results can
+  be read.
+  It is in the answer of `GET /v1/batches/{id}` and `GET /-/batches/{id}` and in
+  both listings. Before, a finished batch was gone after an hour, and nothing
+  said so.
+- With Redis, finished batches are now kept for 24 hours. In the memory of a
+  gateway without Redis it is still 1 hour.
+- `batches.result_retention`, or `AGENTCC_BATCH_RESULT_RETENTION`, sets another
+  time, from `1m` to `720h`. `GET /-/config` shows it as
+  `batch.result_retention_s`.
+- With Redis, the `Idempotency-Key` of a batch is taken for as long as the batch
+  is kept, and for at least 24 hours after the submit. The same request under it
+  gets the stored batch and runs nothing.
+- A batch whose gateway was killed while it ran reads as failed with
+  `owner_lost` and without `expires_at`. It is kept as long as the others.
+
+Proof: `TestAFinishedBatchSaysUntilWhenItIsKept`, `TestARunningBatchHasNoExpiry`,
+`TestASharedBatchLeavesTheOwnersMemoryBeforeTheStore`,
+`TestAReplicatedBatchExpiresWithItsKeys`, `TestCallerReadsUntilWhenABatchIsKept`,
+`TestBatchStoreAShorterRetentionKeepsOlderBatchesListed`, `TestBatchRetention`,
+`TestBatchRetentionIsLoaded`, `TestBatchRetentionLimits`.
+
+**Who notices:** the operator of a gateway with Redis: batch results stay there
+24 times as long. A job that sends the same batch again under the same key. **What
+to do:** where Redis has little room, set the time back to `1h`. Use a new key for
+each batch that has to run.
+
+### Uploaded files and stored responses survive a restart without Redis
+
+- A gateway without Redis can keep files (`/v1/files`) and stored responses
+  (`/v1/responses`) in a folder: `state_dir.path`, or `AGENTCC_STATE_DIR`.
+  Before, they were in memory, and a restart or an update lost them.
+- The Standalone install does this from this release on, in `/data/gateway` on
+  its `app-data` volume. It needs no change to your compose file.
+- The folder takes at most 4,096 MB (`AGENTCC_STATE_DIR_MAX_MB`). Files may use
+  half of it, and one organization a quarter and 50,000 files. An upload past
+  that answers `file_storage_full`, with 413 for the organization and 507 for
+  the gateway or a full disk. Such files do not expire: delete the ones you no
+  longer need.
+- Responses may use a fifth, and one organization a tenth. One that does not fit
+  is kept in memory, as before.
+- With Redis the folder is not used. A move to Redis does not take its files
+  and responses along.
+- Erasing an organization in the app does not remove its files and responses
+  from the folder. The gateway's README, State without Redis, says how to.
+- A download is sent from the disk as it is read. Before, the gateway held the
+  whole file in memory for it.
+- Expired responses are now removed from memory too. They were hidden, but
+  stayed until a restart.
+- A background response that was not finished when the gateway stopped answers
+  404 after the restart, as before.
+
+Proof: `TestARecordSurvivesAKill`, `TestDirStore_ARestartKeepsFiles`,
+`TestDirStore_LimitsOneOrganizationAndTheWholeStore`,
+`TestDirStore_LimitsTheNumberOfFilesOfOneOrganization`,
+`TestDirStore_ARestartKeepsResponses`,
+`TestDirStore_OneOrganizationTakesHalfAtMost`,
+`TestDirStore_ExpiredResponsesLeaveWithoutACaller`,
+`TestStateDirDownloadIsNotReadIntoMemory`,
+`TestStateDirKeepsFilesAndResponsesOverARestart`,
+`TestARunningGatewayKeepsItsStateFolderToItself`.
+
+**Who notices:** the operator of a Standalone install: the `app-data` volume
+grows by at most 4 GB. The folder holds uploads and answers as they are.
+**What to do:** lower `AGENTCC_STATE_DIR_MAX_MB` on a small disk, and protect
+the volume's backups. On Distributed without Redis, mount a volume into the
+gateway container and set `AGENTCC_STATE_DIR` to a folder on it.
 
 ### Data masking, Protect and audit export: the plan is checked when a save turns one on
 
@@ -698,21 +780,54 @@ a rollout or the drain of a node waits 40 seconds longer for a gateway pod.
 **What to do:** nothing with the default. If you set your own value, it stays:
 keep it at least the preStop wait plus `server.shutdown_timeout` plus 45 s.
 
+### Guardrails: a tool call that an access rule refused is not a match, and a block names its check
+
+- A tool call that an access rule refused (`tool_denied`), or that needs an
+  approval, counted as a guardrail match under Guardrails > Analytics and was
+  listed in its Logs as "Rule not recorded". Now only a call that a guardrail
+  blocked counts (`tool_call_blocked`, `tool_result_blocked`). The refused call
+  still shows as Denied in the request logs.
+- The record of a tool call names the guardrail checks that ran (`checked`) and
+  the one that blocked it (`blocked`), on the arguments and on the result. The
+  names are the settings of `mcp.guardrails`: `allowed_servers`,
+  `blocked_tools`, `validate_inputs`, `validate_outputs` and `custom_patterns`.
+  No text of the call is in these lists. Guardrails > Logs and Analytics show the
+  name, and the rule filter of Logs finds it. In the request logs, the details of
+  the call have it on the Metadata tab. `masked` and `shadow` stay empty: no check
+  of a tool call masks, or runs in shadow. A tool's rate limit is a limit, not a
+  check, and is in no list.
+- `avg_guardrail_latency_ms` of `GET /agentcc/analytics/guardrail-overview/`, and
+  `avg_latency_ms` of a rule in `.../guardrail-rules/`, are `null` when no check
+  was timed, not `0`. The console then leaves the Avg latency tile out.
+
+**Who notices:** an organization with MCP access rules: fewer guardrail matches.
+Request logs that were stored before the update keep their old mark. So the days
+before it keep the old number in Guardrails > Analytics until your log retention
+removes these logs; without a retention setting they stay. A script that reads
+one of these latencies can now get `null`. **What to do:** update the gateway
+too, so that a block names its check.
+
+Proof: `test_only_a_guardrail_block_is_a_guardrail_match_in_the_request_log`,
+`test_guardrail_latency_is_null_when_nothing_was_timed`,
+`TestToolCallRecordNamesItsGuardrailChecks`, `TestToolGuardVerdictNamesItsChecks`.
+
 ### MCP analytics: a good tool call is not shown as "Blocked"
 
 The analytics of Connectors & MCP counted every tool call as a guardrail block,
 because the gateway sends an empty list of blocking checks with each call. The
-success rate was 0%. Now a call is a block only when a guardrail or a rule of the
-organization refused it. A call refused for another reason counts under errors:
-a rate limit, a budget, missing credits, the run guard, a missing sign-in, or a
-tool that is quarantined or not listed. Calls that are already stored are counted
-correctly too.
+success rate was 0%. Now a call is a block only when a guardrail blocked it. A
+call refused for another reason counts under errors: an access rule, a rate
+limit, a budget, missing credits, the run guard, a missing sign-in, or a tool
+that is quarantined or not listed. Recent calls shows such a call as "Denied". A
+call that waits for an approval reads "Held for approval", as in the list of tool
+calls, and is in the total only: it is not a success, an error or a block. Every
+other call counts once. Calls that are already stored are counted correctly too.
 
-Proof: `test_a_call_is_a_block_only_when_a_check_or_the_policy_blocked_it`.
+Proof: `test_a_call_is_a_block_only_when_a_guardrail_blocked_it`.
 
 **Who notices:** everyone who reads MCP analytics, also for past days. The success
-rate goes up and the guardrail blocks go down. Errors go up by the calls refused
-for those other reasons. **What to do:** nothing.
+rate goes up and the guardrail blocks go down. Errors can go up by the calls
+refused for those other reasons. **What to do:** nothing.
 
 ### Alert rules count the requests that the gateway refuses before routing
 
@@ -762,6 +877,27 @@ self-hosted install: emails can start within a minute of the deploy.
 **What to do:** check the limits and recipients of your email alerts before
 you upgrade. If a webhook URL redirects, save its final URL. See U18 for the
 schedules.
+
+### Try it and the guardrail test wait for a slow model
+
+- Try it (Models, a model, Try it) no longer stops an answer 90 seconds after
+  its start. It goes on for as long as text arrives, and stops after 5 minutes
+  without any.
+- When an answer is cut, the text that has arrived stays on the page below the
+  reason. Until now the reason replaced it.
+- A model's thinking is shown above its answer, folded. While a model thinks or
+  is silent, the page says so and counts the seconds. The time to the first
+  token now ends at the first piece of thinking.
+- The guardrail Test page waits as long as the gateway works on the request (5
+  minutes at the latest) and shows its answer. Until now the server gave up
+  after 30 seconds and the page did not say why.
+
+Proof: `agentcc/tests/test_playground_tool_calls.py`,
+`gateway-test-request.test.js`, `ModelTryIt.stream.test.jsx`.
+
+**Who notices:** people who try a slow or a thinking model. **What to do:**
+nothing. A proxy in front of the platform API that closes a silent request
+sooner than after 5 minutes still ends a test early.
 
 ### Webhooks are sent side by side
 
@@ -1136,14 +1272,30 @@ a start or at a new budget period.
   cost, the budget counts the estimate of the attempt that answered, and the
   call is marked `unpriced`. An example is a text call to
   `gemini-3.1-pro-preview` on Vertex. Before, it was charged what it held. The
-  default hold is never charged.
+  default hold is never charged. A call paid with Future AGI credits adds $0 in
+  that case, because the credits charge nothing for it.
 - A chat model that is listed with a price for an image it makes, such as that
   one, holds the price of its tokens.
 - Before a fallback or failover target is called, the hold is raised to what
   that call can cost. With no room for it the target is skipped, with the
   reason `skipped_budget` in the request log, and the caller gets the error of
-  the provider before it. When no provider was called, the caller gets 429
-  `budget_throttled`.
+  the provider before it.
+- When no failover target has room, chat and Messages try the model fallback,
+  also on a stream. A customer key's own failover does so too, with and without
+  streaming. In these new cases, no fallback is tried when the organization
+  turned its fallbacks off, or when the list of status codes leaves out 429. If
+  the fallback is called and fails, the caller gets its error. When no provider was
+  called, the caller gets 429 `budget_throttled`, also when another target was
+  skipped for credits.
+- Without streaming, a key that uses the gateway's own failover tries the
+  fallback as before: only the request's own list and switch prevent it.
+- A target is refused like a new call, with 429 `org_budget_exceeded` and no
+  `Retry-After`, when the limit is spent, and in strict mode also when it alone
+  costs more than what is left. When another target only waits for room, the
+  answer is `budget_throttled`.
+- An async job that called no provider because of its deadline, its credits or
+  a policy ends with the error that the same call gets when it is not async.
+  Before, it ended with `internal_error`.
 - Levels with only per-model limits are enforced for parallel calls.
 - `budgets.admission_estimate` (strict mode, off by default) can now be saved.
   It checks Messages, Responses, Gemini and text completions like chat, counts
@@ -1182,12 +1334,15 @@ Proof: `internal/plugins/budget` `TestHoldAttempt*`, `TestThreeReplicas*`,
 `TestUnpricedCallHoldsAndBooksNothing`, `TestUnpricedAnswer*`;
 `internal/plugins/cost` `TestAdmissionPrice*`; `cmd/agentcc`
 `TestABurstStopsAtTheLimit`, `TestAListedModelRecordedWithNoCostClosesTheBudget`,
+`TestACallOnCreditsRecordedWithNoCostAddsNothingToTheBudget`,
 `TestParallelCallsWithAHighOutputLimitAreAdmitted`,
 `TestStrictAdmissionCountsTheWholeOutputLimit`,
 `TestCallsWithNoPriceLeaveRoomForPaidOnes`; `internal/server`
 `TestModelFallbackWaitsForBudgetRoom`,
 `TestResponsesFailoverWaitsForBudgetRoom`,
-`TestNoBudgetRoomForAnyTargetIsTheAnswer`.
+`TestNoBudgetRoomForAnyTargetIsTheAnswer`,
+`TestFallbackModelIsCalledWhenNoTargetHasRoom`,
+`TestAsyncJobThatSentNothingFailsWithTheCallsError`.
 
 **Who notices:** an organization with a hard budget: parallel calls stop near
 the limit and not before it, and calls to a model with no price no longer

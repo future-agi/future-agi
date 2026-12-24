@@ -38423,6 +38423,91 @@ export interface SkillsInboxResponseApi {
   result: SkillsContextInboxApi;
 }
 
+export type SkillsHubSkillLibrarySearchRequestApiSort =
+  (typeof SkillsHubSkillLibrarySearchRequestApiSort)[keyof typeof SkillsHubSkillLibrarySearchRequestApiSort];
+
+export const SkillsHubSkillLibrarySearchRequestApiSort = {
+  updated: "updated",
+  name: "name",
+  created: "created",
+} as const;
+
+export type SkillsHubSkillLibrarySearchRequestApiOrder =
+  (typeof SkillsHubSkillLibrarySearchRequestApiOrder)[keyof typeof SkillsHubSkillLibrarySearchRequestApiOrder];
+
+export const SkillsHubSkillLibrarySearchRequestApiOrder = {
+  asc: "asc",
+  desc: "desc",
+} as const;
+
+/**
+ * How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.
+ */
+export type SkillsHubSkillLibrarySearchRequestApiFrontmatterOp =
+  (typeof SkillsHubSkillLibrarySearchRequestApiFrontmatterOp)[keyof typeof SkillsHubSkillLibrarySearchRequestApiFrontmatterOp];
+
+export const SkillsHubSkillLibrarySearchRequestApiFrontmatterOp = {
+  equals: "equals",
+  contains: "contains",
+  starts_with: "starts_with",
+  ends_with: "ends_with",
+  is_set: "is_set",
+  not_equals: "not_equals",
+  not_contains: "not_contains",
+  is_not_set: "is_not_set",
+} as const;
+
+export interface SkillsHubSkillLibrarySearchRequestApi {
+  /** @minimum 1 */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  page_size?: number;
+  search?: string;
+  /**
+   * One tag or several (repeated query key or a list); any matches.
+   * @maxItems 20
+   */
+  tag?: string[];
+  /**
+   * One label or several (repeated query key or a list); any matches.
+   * @maxItems 20
+   */
+  label?: string[];
+  sort?: SkillsHubSkillLibrarySearchRequestApiSort;
+  order?: SkillsHubSkillLibrarySearchRequestApiOrder;
+  /**
+   * Literal text in eligible latest-version files. Narrow large searches with other filters.
+   * @minLength 3
+   * @maxLength 128
+   */
+  content_search?: string;
+  latest_test_failed?: boolean;
+  /**
+   * Recording-capable published skills with no verified load in the preceding N days.
+   * @minimum 1
+   * @maximum 30
+   */
+  no_runtime_load_days?: number;
+  regressed_after_last_label_move?: boolean;
+  used_by_agent_id?: string;
+  /**
+   * SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -.
+   * @maxLength 128
+   * @pattern ^(?!-?[0-9]+(?:_[0-9]+)*(?:\.|$))[A-Za-z0-9_-]{1,64}(?:\.(?!-?[0-9]+(?:_[0-9]+)*(?:\.|$))[A-Za-z0-9_-]{1,64}){0,3}$
+   */
+  frontmatter_key?: string;
+  /** How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match. */
+  frontmatter_op?: SkillsHubSkillLibrarySearchRequestApiFrontmatterOp;
+  /**
+   * Value for a text match; omit it for is_set and is_not_set. Non-text values compare by their JSON text.
+   * @maxLength 200
+   */
+  frontmatter_value?: string;
+}
+
 export type SkillsContextSpendSummaryApiCommercialBasis =
   (typeof SkillsContextSpendSummaryApiCommercialBasis)[keyof typeof SkillsContextSpendSummaryApiCommercialBasis];
 
@@ -81509,6 +81594,16 @@ export interface TracerRunSummaryBatchResponseApi {
   result: TracerRunSummaryBatchResultApi;
 }
 
+export type ProjectNameUpdateApiPiiRedactionMode =
+  (typeof ProjectNameUpdateApiPiiRedactionMode)[keyof typeof ProjectNameUpdateApiPiiRedactionMode];
+
+export const ProjectNameUpdateApiPiiRedactionMode = {
+  mask_pii: "mask_pii",
+  hide_io: "hide_io",
+} as const;
+
+export type ProjectNameUpdateApiPiiCustomRulesItem = { [key: string]: string };
+
 export interface ProjectNameUpdateApi {
   /** @maxLength 200 */
   sampling_contact_attribute?: string;
@@ -81520,6 +81615,9 @@ export interface ProjectNameUpdateApi {
    * @maximum 1
    */
   sampling_rate?: number;
+  pii_redaction_enabled?: boolean;
+  pii_redaction_mode?: ProjectNameUpdateApiPiiRedactionMode;
+  pii_custom_rules?: ProjectNameUpdateApiPiiCustomRulesItem[];
 }
 
 export type ProjectDetailResultApiModelType =
@@ -83962,6 +84060,7 @@ export interface SharedLinkCreateApi {
   expires_at?: string;
   /** Emails to grant access to (for restricted links). */
   emails?: string[];
+  project_id?: string;
 }
 
 export type SharedLinkDetailApiResourceType =
@@ -102551,6 +102650,8 @@ export type OmegaHubV1ReviewPublishersSuspendCreateBody = {
 
 export type OmegaHubV1ReviewPublishersUnsuspendCreateBody = {
   note: string;
+  /** Bring back the entries that this suspension removed, as they were */
+  restoreEntries?: boolean;
 };
 
 export type OmegaHubV1ReviewPublishersUnverifyCreateBody = {

@@ -191,22 +191,18 @@ export function TracingProjectAndSamplingFields({
   const projects = projectsOverride || projectsQuery.data || [];
   const tracing = normalizeTracing(value);
 
-  // Auto-select the first available project if enabled and none selected yet.
-  // `byPage` tells the caller that nobody chose it.
+  // Auto-select the first available project if enabled and none selected yet
   useEffect(() => {
     if (
       tracing.enabled &&
       !tracing.projectId &&
       projects.length > 0
     ) {
-      onChange(
-        {
-          ...tracing,
-          projectId: projects[0].id,
-          projectName: projects[0].name,
-        },
-        { byPage: true },
-      );
+      onChange({
+        ...tracing,
+        projectId: projects[0].id,
+        projectName: projects[0].name,
+      });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tracing.enabled, tracing.projectId, projects.length]);
