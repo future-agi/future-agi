@@ -1556,8 +1556,9 @@ def compare_runs(
         )
         for c in compared
     ]
-    # Rewards scored under different definitions are not compared: no call is made.
-    versions_differ = any(one != versions[0] for one in versions)
+    # Rewards scored under different definitions are not compared: no call is made. A run
+    # that names none (nothing scored, or scored before attempts named one) differs from none.
+    versions_differ = len({tuple(one) for one in versions if one}) > 1
 
     def called(*scores) -> dict[str, str | None]:
         if versions_differ:

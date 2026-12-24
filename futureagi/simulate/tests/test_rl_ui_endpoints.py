@@ -1095,9 +1095,9 @@ def test_compare_names_the_reward_versions_each_run_was_scored_with(
 
     env = lock.environment
     key = _key(env.organization, env.workspace, user, kind="rl_trainer")
-    v2, same, held_v3, unscored, unscored_too = (
+    v1, v2, same, held_v3, unscored, unscored_too, unnamed = (
         _training_run(env, key, f"versions-{name}")
-        for name in ("v2", "same", "held-v3", "unscored", "unscored-too")
+        for name in ("v1", "v2", "same", "held-v3", "unscored", "unscored-too", "old")
     )
 
     def attempt(run, version="futureagi.reward.v2", **kwargs):
@@ -1108,6 +1108,9 @@ def test_compare_names_the_reward_versions_each_run_was_scored_with(
             weighted_reward=WEIGHTED_REWARD_V1,
         )
 
+    attempt(v1, "futureagi.reward.v1")
+    # Scored before attempts named a definition.
+    _make_session(lock, api_key=key, training_run=unnamed)
     attempt(v2)
     attempt(same)
     attempt(held_v3)
@@ -1141,9 +1144,9 @@ def test_compare_names_the_reward_versions_each_run_was_scored_with(
     def versions(*runs):
         return [run["reward_versions"] for run in compare(*runs)["runs"]]
 
-    # Runs scored under different definitions get no call, a run with none included.
+    # Runs scored under different definitions get no call.
     no_call = {"verdict": None, "verdict_reason": "reward_versions_differ"}
-    for runs in ((v2, held_v3), (v2, unscored), (unscored, v2, same)):
+    for runs in ((v2, held_v3), (v1, v2), (v1, unscored, v2)):
         differing = compare(*runs)
         assert differing["reward_versions_differ"] is True
         assert differing["headline"]["verdict"] is None
@@ -1153,7 +1156,14 @@ def test_compare_names_the_reward_versions_each_run_was_scored_with(
             **no_call,
         }
         assert set(differing["counts"].values()) == {0}
-    for runs in ((v2, same), (unscored, unscored_too)):
+    # A run that names no definition differs from none: the usual call is made.
+    for runs in (
+        (v2, same),
+        (unscored, unscored_too),
+        (v2, unscored),
+        (unscored, v2, same),
+        (unnamed, v2),
+    ):
         agreeing = compare(*runs)
         assert agreeing["reward_versions_differ"] is False
         assert agreeing["headline"]["verdict"] == "no_held_out"
