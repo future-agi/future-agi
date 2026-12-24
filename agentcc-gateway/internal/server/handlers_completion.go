@@ -542,6 +542,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// tracking, and what was received, for a stream that ends before it.
 	var lastUsage, provisionalUsage *models.Usage
 	var streamed streamedOutput
+	begun := false // the model's output has begun, which is when a chat stream starts
 	streamAttemptID := latestStreamAttempt(rc)
 	// Whether the upstream closed its stream itself, and whether the client
 	// stopped taking it.
@@ -563,14 +564,19 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// post-plugins (cost, credits, logging). Must be called before every return.
 	// It returns the usage the client sees, the one billed: the upstream's, or,
 	// as on a chat stream, the estimate when the upstream sent none
-	// (meteredStreamUsage; nil when neither is known).
+	// (meteredStreamUsage; nil when neither is known). A stream that ended
+	// before any output is no started one on chat: it is billed on what the
+	// upstream reported, and never on an estimate of its prompt.
 	finalizeStream := func(detach bool) *models.Usage {
 		reported := lastUsage
 		if reported == nil {
 			reported = provisionalUsage
 		}
 		bindStreamEvidence(rc, streamAttemptID, streamed.generation, reported)
-		metered = h.meteredStreamUsage(ctx, rc, streamAttemptID, reported, &streamed, upstreamEnded, clientWriteFailed)
+		metered = lastUsage
+		if begun {
+			metered = h.meteredStreamUsage(ctx, rc, streamAttemptID, reported, &streamed, upstreamEnded, clientWriteFailed)
+		}
 		rc.Response = &models.ChatCompletionResponse{
 			ID:               streamID,
 			Object:           "chat.completion",
@@ -661,6 +667,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		}
 		capture.observe(chunk)
 		streamed.observe(chunk)
+		begun = begun || chunkCarriesOutput(chunk)
 		if !clientGetsStreamChunk(chunk) {
 			return nil
 		}
