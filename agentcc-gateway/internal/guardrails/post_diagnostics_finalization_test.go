@@ -223,3 +223,26 @@ func TestPostDiagnosticsBufferLifecycle(t *testing.T) {
 		}
 	})
 }
+
+func TestPostDenialMessageForExactClassificationOnly(t *testing.T) {
+	const ruleName = "check"
+	for _, preserved := range []string{
+		`guardrail_unavailable: "check"`,
+		`guardrail_misconfigured: "check"`,
+		"guardrail_unavailable: could not snapshot guardrail input",
+	} {
+		if got := postDenialMessageFor(ruleName, preserved); got != preserved {
+			t.Fatalf("postDenialMessageFor(%q, %q) = %q, want preserved", ruleName, preserved, got)
+		}
+	}
+	for _, replaced := range []string{
+		"guardrail_unavailable: extra-checker-detail",
+		"guardrail_misconfigured: extra-checker-detail",
+		`guardrail_unavailable: "other"`,
+		"detailed-block-quote",
+	} {
+		if got := postDenialMessageFor(ruleName, replaced); got != postDenialMessage {
+			t.Fatalf("postDenialMessageFor(%q, %q) = %q, want %q", ruleName, replaced, got, postDenialMessage)
+		}
+	}
+}

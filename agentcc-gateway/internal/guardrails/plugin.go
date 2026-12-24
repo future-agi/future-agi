@@ -578,7 +578,7 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 		out.FinalizeResponse = func(accepted bool) {
 			if !accepted {
 				for i := postStart; i < len(rc.GuardrailResults); i++ {
-					rc.GuardrailResults[i].Message = postDenialMessage
+					rc.GuardrailResults[i].Message = postDenialMessageFor(rc.GuardrailResults[i].Name, rc.GuardrailResults[i].Message)
 				}
 				if hadPreWarnings {
 					rc.Metadata["guardrail_warnings"] = preWarnings
@@ -1676,14 +1676,29 @@ const (
 	postDenialMessage           = "Response blocked by safety policy"
 )
 
+// postDenialMessageFor preserves only the gateway's closed-form execution
+// failure classifications while replacing all checker-supplied diagnostics
+// with postDenialMessage.
+func postDenialMessageFor(name, msg string) string {
+	switch msg {
+	case fmt.Sprintf("guardrail_unavailable: %q", name),
+		fmt.Sprintf("guardrail_misconfigured: %q", name),
+		"guardrail_unavailable: could not snapshot guardrail input":
+		return msg
+	default:
+		return postDenialMessage
+	}
+}
+
 // postDenialDiagnostics replaces post-stage checker messages with a fixed
-// denial message and clears post-stage warnings while keeping guard identity
-// and numeric verdicts. It returns a shallow copy without mutating result.
+// denial message and clears post-stage warnings while keeping guard identity,
+// closed-form execution-failure classifications, and numeric verdicts. It
+// returns a shallow copy without mutating result.
 func postDenialDiagnostics(result *PipelineResult) *PipelineResult {
 	safe := *result
 	safe.Triggered = append([]TriggeredGuardrail(nil), result.Triggered...)
 	for i := range safe.Triggered {
-		safe.Triggered[i].Message = postDenialMessage
+		safe.Triggered[i].Message = postDenialMessageFor(safe.Triggered[i].Name, safe.Triggered[i].Message)
 	}
 	safe.Warnings = nil
 	return &safe
