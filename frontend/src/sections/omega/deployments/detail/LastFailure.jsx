@@ -28,6 +28,11 @@ BuildLog.propTypes = {
   revision: PropTypes.number.isRequired,
 };
 
+const HELD_WORDS = {
+  deleting: "is being deleted",
+  undeleted: "was not fully deleted",
+};
+
 /**
  * What serves now, and whether calls are answered. The live revision alone
  * does not say: the server keeps it while the deployment is stopped or paused.
@@ -35,7 +40,7 @@ BuildLog.propTypes = {
 function servingNow({ hold, isLive, servingRevision, replicas, health }) {
   if (hold)
     return {
-      text: `Nothing is serving: this deployment is ${hold === "deleting" ? "being deleted" : hold}.`,
+      text: `Nothing is serving: this deployment ${HELD_WORDS[hold] ?? `is ${hold}`}.`,
       serves: false,
     };
   if (!isLive) return { text: "Nothing is serving.", serves: false };

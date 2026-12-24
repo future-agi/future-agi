@@ -117,17 +117,17 @@ For production, do not rely on local-only defaults. See [Production hardening](#
 
 Useful flags:
 
-| Flag                   | What it does                                                                                                                                                                                                                                                                                       |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--distributed`        | Install the Distributed setup (`docker-compose.distributed.yml`). Recorded in `.env`, so later runs keep it. Refused for a project that already holds a Standalone install.                                                                                                                        |
-| `--from-source`        | Build the images from this checkout instead of pulling them. See [Installing a branch from source](#installing-a-branch-from-source).                                                                                                                                                              |
-| `--force`              | Continue past a failed preflight check (Docker memory, path visibility, architecture).                                                                                                                                                                                                             |
-| `--skip-user-creation` | Skip the first-account prompt. Run the `create_user` command later.                                                                                                                                                                                                                                |
-| `--no-up`              | Write `.env` only; don't start the stack.                                                                                                                                                                                                                                                          |
-| `--wipe-volumes`       | Stop this project and delete its volumes, then install fresh. **Deletes data.** The setup stays the same unless you also pass `--distributed`.                                                                                                                                                     |
-| `--new-instance`       | Next to an existing install, start an isolated copy (`futureagi-2`, ...) instead.                                                                                                                                                                                                                  |
-| `-y`                   | Non-interactive. Reads `FAGI_ADMIN_EMAIL`, `FAGI_ADMIN_NAME` and `FAGI_ADMIN_PASSWORD` for the first account.                                                                                                                                                                                      |
-| `--auto-update MODE`   | After the stack is ready, opt in once to automatic updates: `apply`, `download` or `notify` (Standalone with published images only; refused with `--no-up`, `--from-source` and `--distributed`). Runs `./bin/update setup --mode MODE --yes`. See [Automatic updates](#automatic-updates-opt-in). |
+| Flag                   | What it does                                                                                                                                                                                                                                                                                                                                             |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--distributed`        | Install the Distributed setup (`docker-compose.distributed.yml`). Recorded in `.env`, so later runs keep it. Refused for a project that already holds a Standalone install.                                                                                                                                                                              |
+| `--from-source`        | Build the images from this checkout instead of pulling them. See [Installing a branch from source](#installing-a-branch-from-source).                                                                                                                                                                                                                    |
+| `--force`              | Continue past a failed preflight check (Docker memory, path visibility, architecture).                                                                                                                                                                                                                                                                   |
+| `--skip-user-creation` | Skip the first-account prompt. Run the `create_user` command later.                                                                                                                                                                                                                                                                                      |
+| `--no-up`              | Write `.env` only; don't start the stack.                                                                                                                                                                                                                                                                                                                |
+| `--wipe-volumes`       | Stop this project and delete its volumes, then install fresh. **Deletes data.** The setup stays the same unless you also pass `--distributed`.                                                                                                                                                                                                           |
+| `--new-instance`       | Next to an existing install, start an isolated copy (`futureagi-2`, ...) instead.                                                                                                                                                                                                                                                                        |
+| `-y`                   | Non-interactive. Reads `FAGI_ADMIN_EMAIL`, `FAGI_ADMIN_NAME` and `FAGI_ADMIN_PASSWORD` for the first account.                                                                                                                                                                                                                                            |
+| `--auto-update MODE`   | After the stack is ready, opt in once to automatic updates: `apply`, `download` or `notify` (Standalone with published images only; refused with `--no-up`, `--from-source` and `--distributed`). Runs `./bin/update setup --mode MODE --yes`. See [Automatic updates](#automatic-updates-opt-in).                                                       |
 | `--no-telemetry`       | Writes the opt-out, `FUTURE_AGI_TELEMETRY_DISABLED=true`, to `.env` before anything starts. Containers that read it send nothing; running containers keep their settings until they are recreated. The installer warns when the configuration Docker Compose will use does not turn telemetry off. See [Telemetry](#telemetry-and-outbound-connections). |
 
 On Windows, `.\bin\install.ps1` takes the same options as `-Distributed`,
@@ -276,15 +276,15 @@ literal placeholder `CHANGEME-set-by-bin-install`).
 
 ## Prerequisites
 
-| Requirement           | Standalone                               | Distributed               | Notes                                                                                                          |
-| --------------------- | ---------------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Docker Engine         | 24.0+                                    | 24.0+                     | Docker Desktop, Colima or OrbStack on macOS and Windows, or Docker Engine on Linux                             |
-| Docker Compose        | v2.24+ (except v2.24.1)                  | v2.24+ (except v2.24.1)   | `docker compose version` should print v2.x or later. v2.24.1 rejects the production overlay, and `./bin/update` does not run on v2.25.0 |
-| CPU                   | 2 vCPU                                   | 4+ vCPU                   |                                                                                                                |
-| Docker memory         | 4 GB (3 GB minimum); idles at about 1 GB | 12–16 GB (6 GB minimum)   | The Docker VM's memory, not the host's. `bin/install` measures it                                              |
-| Disk                  | 10 GB free                               | 20 GB free                | Images plus data; data grows from there                                                                        |
-| Container privileges  | not privileged (`NET_ADMIN` init + userns) | same (`code-executor`) | `code-executor` runs non-privileged (`privileged: false`) using an unprivileged user namespace, init-only `CAP_NET_ADMIN`, and seccomp/AppArmor confinement. Platforms that disallow `NET_ADMIN` or user namespaces (Fargate, Cloud Run) cannot run it |
-| Architecture          | `linux/amd64` or `linux/arm64`           | same                      | See the Apple Silicon note below                                                                               |
+| Requirement          | Standalone                                 | Distributed             | Notes                                                                                                                                                                                                                                                  |
+| -------------------- | ------------------------------------------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Docker Engine        | 24.0+                                      | 24.0+                   | Docker Desktop, Colima or OrbStack on macOS and Windows, or Docker Engine on Linux                                                                                                                                                                     |
+| Docker Compose       | v2.24+ (except v2.24.1)                    | v2.24+ (except v2.24.1) | `docker compose version` should print v2.x or later. v2.24.1 rejects the production overlay, and `./bin/update` does not run on v2.25.0                                                                                                                |
+| CPU                  | 2 vCPU                                     | 4+ vCPU                 |                                                                                                                                                                                                                                                        |
+| Docker memory        | 4 GB (3 GB minimum); idles at about 1 GB   | 12–16 GB (6 GB minimum) | The Docker VM's memory, not the host's. `bin/install` measures it                                                                                                                                                                                      |
+| Disk                 | 10 GB free                                 | 20 GB free              | Images plus data; data grows from there                                                                                                                                                                                                                |
+| Container privileges | not privileged (`NET_ADMIN` init + userns) | same (`code-executor`)  | `code-executor` runs non-privileged (`privileged: false`) using an unprivileged user namespace, init-only `CAP_NET_ADMIN`, and seccomp/AppArmor confinement. Platforms that disallow `NET_ADMIN` or user namespaces (Fargate, Cloud Run) cannot run it |
+| Architecture         | `linux/amd64` or `linux/arm64`             | same                    | See the Apple Silicon note below                                                                                                                                                                                                                       |
 
 The optional `ml` profile (model serving) adds a large image and a few GB of
 memory once its models load. **Helm** needs Kubernetes 1.27+ and Helm 3.10+
@@ -321,11 +321,11 @@ builds native images.
 What a fresh install downloads, compressed. Per-image sizes, their budgets and
 how to check a release are in [Container images](https://docs.futureagi.com/docs/self-hosting/images#images-at-a-glance).
 
-|                 | Standalone                                                                                                                             | Distributed                                                                                                                                                                                          |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Containers      | 4 (+1 with the optional `ml` profile)                                                                                                  | 31: 22 long-running services and 9 one-shot setup jobs (`COMPOSE_PROFILES=all` adds 10)                                                                                                              |
+|                 | Standalone                                                                                                                               | Distributed                                                                                                                                                                                          |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Containers      | 4 (+1 with the optional `ml` profile)                                                                                                    | 31: 22 long-running services and 9 one-shot setup jobs (`COMPOSE_PROFILES=all` adds 10)                                                                                                              |
 | First download  | about 1 GB: `futureagi/standalone` + `futureagi/code-executor` + `postgres:16` + `clickhouse-server:25.3-alpine`. `ml` adds about 450 MB | the Future AGI images, with the [default backend variant](https://docs.futureagi.com/docs/self-hosting/images#backend-variants), plus Postgres, ClickHouse, Redis, MinIO, Temporal, Kafka and PeerDB |
-| Disk for images | about 2.5–3 GB unpacked                                                                                                                | several GB more; keep 20 GB free                                                                                                                                                                     |
+| Disk for images | about 2.5–3 GB unpacked                                                                                                                  | several GB more; keep 20 GB free                                                                                                                                                                     |
 
 Standalone's `futureagi/standalone` is built on the slim backend image
 (`futureagi/future-agi:<version>-slim`), while Distributed and Helm run the
@@ -844,13 +844,13 @@ that if you need everything.
 value you pass wins. Every image's build arguments are in
 [Build arguments](https://docs.futureagi.com/docs/self-hosting/images#build-arguments).
 
-| Build argument       | Default: standard / slim | What it changes                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| -------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Build argument       | Default: standard / slim | What it changes                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| -------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `FFMPEG_FLAVOR`      | `minimal` / `minimal`    | `minimal`: a small LGPL `ffmpeg`/`ffprobe` build with the formats the app handles (WAV, MP3, Ogg/Opus, FLAC, AAC/M4A, AMR, WMA, WebM, MP4, H.264/HEVC/VP8/VP9, AV1, WavPack, ProRes, and more); an upload in another codec fails with "Decoder not found". `debian`: Debian's ffmpeg package (about 145 MB and some 190 packages more than `minimal`). `none`: no ffmpeg, so audio upload and conversion, video thumbnails and Deepgram speech-to-text fail |
-| `WITH_GIT`           | `true` / `false`         | git (about 29 MB). Hosted agent runs from a GitHub source need it and otherwise answer `501 git_unavailable`                                                                                                                                                                                                                                                                                                                     |
-| `SLIM_SITE_PACKAGES` | `0` / `1`                | `1` drops package test suites, type stubs, debug symbols and the Google API discovery documents the app does not call (about 63 MB); keep `0` for code that calls other Google APIs through `googleapiclient`                                                                                                                                                                                                                    |
-| `NLTK_DATA_PROFILE`  | `full` / `minimal`       | `minimal`: the English NLTK data the app loads. `full`: every language and the legacy packages (about 100 MB more)                                                                                                                                                                                                                                                                                                               |
-| `WITH_UV`            | `true` / `false`         | `uv` and `uvx` in the image, for images built on top of this one that install more packages                                                                                                                                                                                                                                                                                                                                      |
+| `WITH_GIT`           | `true` / `false`         | git (about 29 MB). Hosted agent runs from a GitHub source need it and otherwise answer `501 git_unavailable`                                                                                                                                                                                                                                                                                                                                                |
+| `SLIM_SITE_PACKAGES` | `0` / `1`                | `1` drops package test suites, type stubs, debug symbols and the Google API discovery documents the app does not call (about 63 MB); keep `0` for code that calls other Google APIs through `googleapiclient`                                                                                                                                                                                                                                               |
+| `NLTK_DATA_PROFILE`  | `full` / `minimal`       | `minimal`: the English NLTK data the app loads. `full`: every language and the legacy packages (about 100 MB more)                                                                                                                                                                                                                                                                                                                                          |
+| `WITH_UV`            | `true` / `false`         | `uv` and `uvx` in the image, for images built on top of this one that install more packages                                                                                                                                                                                                                                                                                                                                                                 |
 
 The model-serving image (`futureagi/model_serving/Dockerfile.oss`) takes
 `TORCH_BACKEND`: `cpu` by default, `cu126` for the CUDA build that releases
@@ -998,7 +998,7 @@ set, by situation:
 | Send invites and password resets by email            | `MAILGUN_API_KEY`, `MAILGUN_SENDER_DOMAIN`, `DEFAULT_FROM_EMAIL`, optionally `DEFAULT_REPLY_TO_EMAIL` ([Email](#email))    |
 | Stop sending deployment telemetry                    | `FUTURE_AGI_TELEMETRY_DISABLED=true`, or `./bin/install --no-telemetry` ([Telemetry](#telemetry-and-outbound-connections)) |
 | Go to production                                     | The [production checklist](https://docs.futureagi.com/docs/self-hosting/production/checklist)                              |
-| Use your own AG Grid Enterprise licence (optional)   | `VITE_AG_GRID_LICENSE_KEY`. Unset, the tables run on AG Grid Community: no trial watermark, no licence console messages   |
+| Use your own AG Grid Enterprise licence (optional)   | `VITE_AG_GRID_LICENSE_KEY`. Unset, the tables run on AG Grid Community: no trial watermark, no licence console messages    |
 
 Docker Compose reads `.env` from the directory where you run it. Two lines
 choose what runs: `COMPOSE_FILE` (unset: Standalone;
@@ -1225,11 +1225,11 @@ not affected: they keep the refresh token in the JSON body.
 
 These variables on the backend change the cookie:
 
-| Variable | Default | When to set it |
-| --- | --- | --- |
-| `FI_REFRESH_COOKIE_SAMESITE` | `Lax` | `None` when the UI and the API are on different sites (`app.example.com` and `api.example.net`). `None` makes the cookie Secure, so the API needs HTTPS. |
-| `FI_REFRESH_COOKIE_DOMAIN` | the API host only | A parent domain, to share the cookie between API hosts. |
-| `FI_REFRESH_COOKIE_PATH` | `/accounts/` as the browser requested it | A proxy in front of the API adds or removes a path prefix, such as `/api/accounts/`. |
+| Variable                     | Default                                  | When to set it                                                                                                                                           |
+| ---------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FI_REFRESH_COOKIE_SAMESITE` | `Lax`                                    | `None` when the UI and the API are on different sites (`app.example.com` and `api.example.net`). `None` makes the cookie Secure, so the API needs HTTPS. |
+| `FI_REFRESH_COOKIE_DOMAIN`   | the API host only                        | A parent domain, to share the cookie between API hosts.                                                                                                  |
+| `FI_REFRESH_COOKIE_PATH`     | `/accounts/` as the browser requested it | A proxy in front of the API adds or removes a path prefix, such as `/api/accounts/`.                                                                     |
 
 The cookie is Secure when the UI or the API is served over HTTPS. A plain-HTTP
 install gets a cookie without Secure. Serve both over HTTPS, and send
@@ -1287,13 +1287,13 @@ Image by image (ports, users, health checks, sizes): [Container images](https://
 
 ### Standalone
 
-| Service         | Purpose                                                                                                                                                                                                                                                                                                                              |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Service         | Purpose                                                                                                                                                                                                                                                                                                                             |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `app`           | Everything except code execution and the databases, under one process supervisor: the Django API with its Temporal worker, the Temporal dev server (SQLite in the `app-data` volume), Redis (in memory), object storage (in `app-data`), the fi-collector trace collector, the agentcc-gateway LLM proxy, and nginx serving the UI. |
-| `code-executor` | Non-privileged nsjail sandbox for Python and JavaScript code evals (`privileged: false`, `NET_ADMIN` init, seccomp + AppArmor confinement, isolated on the `executor` network).                                                                                                                                              |
-| `postgres`      | Primary transactional store (users, traces, datasets, evals, prompts, annotations).                                                                                                                                                                                                                                                  |
-| `clickhouse`    | Analytics store for traces, spans, dashboards and evaluation queries. Fed from Postgres by an in-process outbox.                                                                                                                                                                                                                     |
-| `serving`       | `ml` profile only. Embeddings and small-model inference.                                                                                                                                                                                                                                                                             |
+| `code-executor` | Non-privileged nsjail sandbox for Python and JavaScript code evals (`privileged: false`, `NET_ADMIN` init, seccomp + AppArmor confinement, isolated on the `executor` network).                                                                                                                                                     |
+| `postgres`      | Primary transactional store (users, traces, datasets, evals, prompts, annotations).                                                                                                                                                                                                                                                 |
+| `clickhouse`    | Analytics store for traces, spans, dashboards and evaluation queries. Fed from Postgres by an in-process outbox.                                                                                                                                                                                                                    |
+| `serving`       | `ml` profile only. Embeddings and small-model inference.                                                                                                                                                                                                                                                                            |
 
 ### Distributed
 
@@ -1305,7 +1305,7 @@ Image by image (ports, users, health checks, sizes): [Container images](https://
 | `worker-exact-aggregation`                               | Single-slot worker for exact analytics, the admission boundary for expensive queries.                                                                                                                                                                                                                                                                                                      |
 | `agentcc-gateway`                                        | Go LLM proxy. Routes calls to OpenAI, Anthropic, Gemini, Bedrock, Vertex and others; retries, rate limits, logging.                                                                                                                                                                                                                                                                        |
 | `serving`                                                | Embeddings and small-model inference.                                                                                                                                                                                                                                                                                                                                                      |
-| `code-executor`                                          | Non-privileged nsjail sandbox for Python and JavaScript code evals (seccomp + AppArmor + `NET_ADMIN` init).                                                                                                                                                                                                                                                                                                                            |
+| `code-executor`                                          | Non-privileged nsjail sandbox for Python and JavaScript code evals (seccomp + AppArmor + `NET_ADMIN` init).                                                                                                                                                                                                                                                                                |
 | `fi-collector`                                           | OTLP receiver: writes spans to ClickHouse.                                                                                                                                                                                                                                                                                                                                                 |
 | `property-catalog-kafka`, `fi-property-catalog-consumer` | The observed-attribute catalog: the collector publishes span attributes to Kafka, the consumer indexes them for filter suggestions.                                                                                                                                                                                                                                                        |
 | `postgres`                                               | Primary transactional store.                                                                                                                                                                                                                                                                                                                                                               |
@@ -1403,10 +1403,10 @@ organization can create a sandbox only when both of these are on:
 
 For the **Future AGI Django API** (`futureagi/.env`, Compose `backend` service, or Helm `omega.gateway.ee.url` + `omega.internalToken.existingSecret`), set these variables (not in the gateway's env file):
 
-| Variable                  | Set it to                                                                                                                                                                                                    |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Variable                  | Set it to                                                                                                                                                                                                           |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `OMEGA_EE_INTERNAL_URL`   | Omega EE base URL reachable from the Django API so `POST /tracer/omega/deployments/<id>/observe/` verifies deployment existence and workspace ownership (Helm sets this automatically from `omega.gateway.ee.url`). |
-| `OMEGA_EE_INTERNAL_TOKEN` | Shared internal service token configured on both the Django API and Omega EE so EE's observe-link ensure (`X-Omega-Service-Token` + `X-FI-Expected-Organization-Id`) authenticates cleanly.                  |
+| `OMEGA_EE_INTERNAL_TOKEN` | Shared internal service token configured on both the Django API and Omega EE so EE's observe-link ensure (`X-Omega-Service-Token` + `X-FI-Expected-Organization-Id`) authenticates cleanly.                         |
 
 ---
 
@@ -1455,12 +1455,11 @@ organization's own cache opt-in.
    ```yaml
    cache:
      enabled: true
-     backend: memory        # memory (default), disk, redis, s3, azure-blob, gcs
+     backend: memory # memory (default), disk, redis, s3, azure-blob, gcs
      default_ttl: 5m
      max_entries: 10000
-     # semantic:            # optional similarity cache, off by default
-     #   enabled: true
-     #   threshold: 0.95
+     # semantic:            # optional, off by default: also match the same words
+     #   enabled: true      # with other letter case, spaces or end punctuation
    ```
    The [gateway README](agentcc-gateway/README.md) describes every cache key and
    the per-request cache headers.
@@ -1691,7 +1690,7 @@ When you upgrade from an earlier release, note these changes:
   callers use the gateway on `:8090`) followed by `docker compose up -d`, or a
   reverse proxy on the host forwards to `127.0.0.1`.
   - **Production Compose (`deploy/.env.production`).** `./bin/update
-    --production apply --stage` keeps the old binds, but `deploy/setup.sh` and
+--production apply --stage` keeps the old binds, but `deploy/setup.sh` and
     the manual upgrade in
     [`deploy/README.md`](deploy/README.md#upgrading-a-production-install)
     publish both ports on `127.0.0.1` only. On an existing file
@@ -2111,7 +2110,7 @@ it off. If you change no setting, the upgrade does the following:
   inspects, and this release adds two CDC upgrades (new `model_hub_dataset`
   and `model_hub_score` columns, `cdc_006` and `cdc_007`), so after the native
   apply also run `clickhouse-cdc-bootstrap --phase cdc --apply
-  --wait-for-mirrors --timeout 900` once; until then that job reports
+--wait-for-mirrors --timeout 900` once; until then that job reports
   `"derived_upgrade_required": true` and boot waits. See "Upgrading an
   existing install: the trajectory store columns" in
   [`deploy/README.md`](deploy/README.md#upgrading-an-existing-install-the-trajectory-store-columns).
@@ -2156,6 +2155,7 @@ it off. If you change no setting, the upgrade does the following:
   Keeping the same user and password through the upgrade avoids this. When
   the native schema step cannot read or change what it needs, the bootstrap
   stops with an error and the new release does not start.
+
 - **Nothing uses the store.** Readers stay off while
   `FI_TRAJECTORY_STORE_READ_ENABLED` is unset; leave it unset (on Helm, leave
   `backend.trajectoryStore.readMode` empty, its default; remove a
@@ -2868,7 +2868,7 @@ Start it with `docker compose up -d code-executor` and check
 - `CODE_EXECUTOR_API_TOKEN is not set on the code executor`: `code-executor`
   has no token, so it runs nothing.
 - `CODE_EXECUTOR_API_TOKEN is missing here or differs from the code
-  executor's`: the backend or the worker sent none, or another value.
+executor's`: the backend or the worker sent none, or another value.
 
 Give all of them the same value and recreate them. With Docker Compose, run
 `./bin/install` again (it writes one to `.env` when it is empty), or add

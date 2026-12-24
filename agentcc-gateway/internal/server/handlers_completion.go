@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -209,7 +210,9 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 		// The cache key is built from ToChatRequest, which drops echo and
 		// best_of (logprobs and suffix get their own partitions), so a cached
 		// answer could not be served losslessly to a request that sets them.
-		rc.Flags.CacheBypass = req.Echo || req.BestOf != nil
+		// It also joins a list of prompts into one text, which is another
+		// prompt with another answer.
+		rc.Flags.CacheBypass = req.Echo || req.BestOf != nil || !bytes.HasPrefix(req.Prompt, []byte(`"`))
 		if messages, inspectable := textInputMessages(req.Prompt); inspectable {
 			selected := *rc.Request
 			selected.Messages = messages
@@ -289,6 +292,10 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 	// which the cache keeps apart from a chat request's.
 	if req.Suffix != "" {
 		rc.Metadata["cache_native_suffix"] = "1"
+	}
+	// Without max_tokens the endpoint's own default applies, not chat's.
+	if req.MaxTokens == nil {
+		rc.Metadata["cache_native_default_limit"] = "1"
 	}
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {

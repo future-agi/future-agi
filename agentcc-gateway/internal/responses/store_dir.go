@@ -95,7 +95,7 @@ func (s *Store) save(key storeKey) error {
 		// so it need not outlive it.
 		return s.dir.dir.Delete(name)
 	}
-	if r.bodyOnDisk {
+	if r.bodyOnDisk || r.recorded {
 		return nil
 	}
 	// Only this process can ask the provider for a background answer, which
@@ -125,14 +125,18 @@ func (s *Store) save(key storeKey) error {
 		}
 		return err
 	}
-	if !record.Readable {
+	if pending {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.responses[key] == r {
 		stored := *r
-		stored.Body, stored.bodyOnDisk = nil, true
+		if record.Readable {
+			stored.Body, stored.bodyOnDisk = nil, true
+		} else {
+			stored.recorded = true
+		}
 		s.responses[key] = &stored
 	}
 	return nil
