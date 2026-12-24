@@ -615,18 +615,27 @@ class RlEvaluationsView(_EvaluationView):
         validation_error_response=_evaluation_refused,
     )
     def post(self, request):
-        from simulate.services.rl_training_runs import resolve_key_workspace
-
         organization = rl_sessions.request_organization(request)
         api_key = getattr(request, "org_api_key", None)
+        workspace = rl_training_runs.resolve_key_workspace(
+            api_key, organization=organization
+        )
+        env_name = request.validated_data.get("env_name") or request.headers.get(
+            "X-Deployment"
+        )
+        run_name = request.validated_data.get("training_run")
         evaluation, created = rl_evaluations.start_evaluation(
             request.validated_data,
             organization=organization,
-            workspace=resolve_key_workspace(api_key, organization=organization),
+            workspace=workspace,
             api_key=api_key,
+            training_run=rl_training_runs.training_run_of(
+                request, run_name, env_name=env_name, workspace=workspace
+            )
+            if run_name
+            else None,
             idempotency_key=request.headers.get("Idempotency-Key", "").strip() or None,
-            env_name=request.validated_data.get("env_name")
-            or request.headers.get("X-Deployment"),
+            env_name=env_name,
             request=request,
         )
         return Response(
