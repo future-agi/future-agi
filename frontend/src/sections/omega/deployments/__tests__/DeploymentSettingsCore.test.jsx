@@ -387,6 +387,24 @@ describe("Deployment settings core sections (General, Environment & Groups, Doma
       );
       expect(card).toHaveTextContent("Resume it first.");
     });
+
+    it("does not offer a start while the agent is being deleted", async () => {
+      openWith({
+        deletion: { status: "deleting", acceptedAt: "2026-09-01T10:00:00Z" },
+      });
+      const card = await screen.findByTestId("settings-general-serving");
+      expect(card).toHaveTextContent("Live revision: None (Deleting)");
+      expect(card).toHaveTextContent("This deployment is being deleted.");
+      expect(card).not.toHaveTextContent("Start it again first.");
+      expect(screen.getByTestId("general-studio-toggle")).toBeDisabled();
+    });
+
+    it("waits for a change that runs", async () => {
+      openWith({ status: "building" });
+      const card = await screen.findByTestId("settings-general-serving");
+      expect(card).toHaveTextContent("Wait for the current change to finish.");
+      expect(screen.getByTestId("general-studio-toggle")).toBeDisabled();
+    });
   });
 
   it("renders read-only notice and disables writes for Member role", async () => {

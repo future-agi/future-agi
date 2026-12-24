@@ -12,8 +12,9 @@ import Typography from "@mui/material/Typography";
 import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
 import { newIdempotencyKey } from "../../api/idempotency";
 import { HOLD_LABELS, servingRevision } from "../../lib/deploymentStatus";
-import { isBusy, liveRevisionOf } from "../../lib/format";
+import { liveRevisionOf } from "../../lib/format";
 import { holdOf } from "../../lib/holdState";
+import { manageAction } from "../manage/manageActions";
 import {
   CopyableValue,
   DangerButton,
@@ -264,14 +265,11 @@ function ServingCard({ deployment, canManage, onUpdated }) {
     setStudio(live?.studio !== false);
   }, [live?.revision, live?.studio]);
 
-  const busy = isBusy(deployment.status);
   // While it is held the server keeps the number and refuses a new revision.
   const hold = holdOf(deployment)?.kind;
   const kept = hold && hold !== "deleting" ? deployment.liveRevision : null;
-  let studioOff = "";
-  if (busy) studioOff = "Wait for the current change to finish.";
-  else if (hold === "stopped") studioOff = "Resume it first.";
-  else if (hold) studioOff = "Start it again first.";
+  // A new revision needs what a restart needs, so the reason is the same.
+  const studioOff = manageAction(deployment, "restart").reason;
 
   const handleSaveStudio = async (nextStudio) => {
     if (!live || typeof api?.updateRevisionEnv !== "function") return;
