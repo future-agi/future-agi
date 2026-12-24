@@ -139,7 +139,8 @@ func (sc *StreamGuardrailChecker) recordObserved(result *PipelineResult) {
 		sc.observedSeen = make(map[string]struct{})
 	}
 	for _, tg := range result.Triggered {
-		key := tg.Name + "\x00" + string(tg.Action)
+		action := actionString(tg.Action)
+		key := tg.Name + "\x00" + action
 		if _, exists := sc.observedSeen[key]; exists {
 			continue
 		}
@@ -152,7 +153,7 @@ func (sc *StreamGuardrailChecker) recordObserved(result *PipelineResult) {
 		}
 		sc.observed = append(sc.observed, models.GuardrailResult{
 			Name:    tg.Name,
-			Action:  string(tg.Action),
+			Action:  action,
 			Score:   tg.Score,
 			Message: tg.Message,
 			Outcome: outcome,
