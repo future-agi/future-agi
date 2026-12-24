@@ -185,6 +185,38 @@ def join_or_create_training_run(
         )
 
 
+def training_run_of(request, name: str, *, env_name, workspace) -> RlTrainingRun:
+    """The caller's training run of this name, on ``env_name`` when given; 404 if none."""
+    from simulate.services import rl_sessions
+
+    qs = rl_sessions.rl_scope(
+        request,
+        RlTrainingRun.no_workspace_objects.select_related(
+            "environment", "suite_release__environment"
+        ).filter(name=name, deleted=False),
+        "environment_id",
+    )
+    if env_name:
+        playable = rl_sessions.resolve_playable(request, env_name)
+        target_key = (
+            f"env:{playable.lock.environment_id}"
+            if playable.lock is not None
+            else f"release:{playable.suite_release.id}"
+        )
+        qs = qs.filter(target_key=target_key)
+    elif workspace is not None:
+        qs = qs.filter(Q(workspace=workspace) | Q(workspace__isnull=True))
+
+    run = qs.order_by("-created_at").first()
+    if run is None:
+        raise HostedHarnessError(
+            "training_run_not_found",
+            f"No training run named '{name}'.",
+            status_code=404,
+        )
+    return run
+
+
 def finish_training_run(request, body: Mapping[str, Any]) -> dict[str, Any]:
     """Mark a labelled training run finished and optionally start its held-out evaluation."""
     from simulate.services import rl_evaluations, rl_sessions
@@ -206,31 +238,7 @@ def finish_training_run(request, body: Mapping[str, Any]) -> dict[str, Any]:
     key_workspace = resolve_key_workspace(key, organization=organization)
     env_name = body.get("env_name") or request.headers.get("X-Deployment")
 
-    qs = rl_sessions.rl_scope(
-        request,
-        RlTrainingRun.no_workspace_objects.select_related(
-            "environment", "suite_release__environment"
-        ).filter(name=name, deleted=False),
-        "environment_id",
-    )
-    if env_name:
-        playable = rl_sessions.resolve_playable(request, env_name)
-        target_key = (
-            f"env:{playable.lock.environment_id}"
-            if playable.lock is not None
-            else f"release:{playable.suite_release.id}"
-        )
-        qs = qs.filter(target_key=target_key)
-    elif key_workspace is not None:
-        qs = qs.filter(Q(workspace=key_workspace) | Q(workspace__isnull=True))
-
-    run = qs.order_by("-created_at").first()
-    if run is None:
-        raise HostedHarnessError(
-            "training_run_not_found",
-            f"No training run named '{name}'.",
-            status_code=404,
-        )
+    run = training_run_of(request, name, env_name=env_name, workspace=key_workspace)
 
     policy = body.get("policy")
     checkpoint_id = checkpoint or run.last_checkpoint
@@ -301,6 +309,7 @@ def finish_training_run(request, body: Mapping[str, Any]) -> dict[str, Any]:
         evaluation, _ = rl_evaluations.start_evaluation(
             {
                 "env_name": resolved_env_name,
+                "training_run": run.name,
                 "checkpoint_id": checkpoint_id,
                 "mode": rl_evaluations.POLICY_ONLY,
                 "policy": policy,
@@ -385,4 +394,5 @@ __all__ = [
     "join_or_create_training_run",
     "parse_attempt_labels",
     "sweep_idle_training_runs",
+    "training_run_of",
 ]

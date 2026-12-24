@@ -546,6 +546,7 @@ def scenarios(
     per_scenario: dict[
         str, list[tuple[str, int | None, bool, dict[str, bool | None], dict[str, str]]]
     ] = {key: [] for key in train_keys}
+    running: Counter[str] = Counter()
 
     for session in sessions:
         key = session.task
@@ -557,7 +558,8 @@ def scenarios(
             lock_obj=session.locked_version,
         ):
             continue
-        _, scored, passed, _ = _session_result(session)
+        result, scored, passed, _ = _session_result(session)
+        running[key] += result == "running"
         goals, reasons = _session_sub_goals(session) if scored else ({}, {})
         opened = session.created_at.isoformat() if session.created_at else ""
         val = (1 if passed else 0) if scored else None
@@ -573,7 +575,8 @@ def scenarios(
             lock_obj=run.locked_version,
         ):
             continue
-        _, _, scored, passed, _ = _hosted_result(run, execution)
+        result, _, scored, passed, _ = _hosted_result(run, execution)
+        running[key] += result == "running"
         goals, reasons = (
             _hosted_sub_goals(execution, lock=run.locked_version or target.lock)
             if scored
@@ -596,7 +599,9 @@ def scenarios(
         attempts_count = len(entries)
         scored_count = sum(1 for item in entries if item[2])
         passed_count = sum(1 for item in entries if item[1] == 1)
-        not_scored_count = attempts_count - scored_count
+        not_scored_count = rl_ui_runs.not_scored(
+            attempts_count, scored_count, running[key]
+        )
         pass_rate = rl_ui_runs.pass_rate(passed_count, scored_count)
         last_20 = [item[1] for item in entries[:20]]
 
@@ -1169,7 +1174,6 @@ def attempt_detail(
         ]
         meta = _scenario_metadata(target, [session.task])
         title, _ = meta.get(session.task, (session.task, None))
-        grading = session.grading or {}
         credits_map = rl_credits.session_credits([session])
         return {
             "attempt_ref": f"s_{session.id}",
@@ -1180,8 +1184,7 @@ def attempt_detail(
             "reward": float(session.reward)
             if scored and session.reward is not None
             else None,
-            "reward_version": grading.get("reward_definition")
-            or (session.release or {}).get("reward_version"),
+            "reward_version": rl_sessions.reward_version(session),
             **_weighted_reward_fields(session),
             "credits": rl_credits.format_credits(credits_map.get(session.id)),
             "round": session.round,
@@ -1232,7 +1235,7 @@ def attempt_detail(
         "title": title,
         "result": result_label,
         "reward": value,
-        "reward_version": rl_runs.REWARD_DEFINITION,
+        "reward_version": rl_runs.receipt_reward_definition(execution),
         **_weighted_reward_fields(None),
         "credits": rl_credits.format_credits(credits_map.get(execution.id)),
         "round": run_meta.get("round"),

@@ -602,7 +602,7 @@ def test_scenarios_pass_rules_attempts_and_leak_prevention(
     assert sc_rows[sc_a]["attempts"] == 3
     assert sc_rows[sc_a]["scored"] == 2
     assert sc_rows[sc_a]["passed"] == 1
-    assert sc_rows[sc_a]["not_scored"] == 1
+    assert sc_rows[sc_a]["not_scored"] == 0
     assert sc_rows[sc_a]["pass_rate"] == 0.5
     # last_20 newest first: running (null), failed (0), passed (1).
     assert sc_rows[sc_a]["last_20"] == [None, 0, 1]

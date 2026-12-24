@@ -231,6 +231,10 @@ class RlUiCompareRunSerializer(serializers.Serializer):
     name = serializers.CharField()
     held_out = RlUiCompareHeldOutSerializer(allow_null=True)
     training_pass_rate = serializers.FloatField(allow_null=True)
+    reward_versions = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="The reward definitions its scored held-out and training attempts name; empty when none names one.",
+    )
 
 
 class RlUiCompareTrainingSerializer(serializers.Serializer):

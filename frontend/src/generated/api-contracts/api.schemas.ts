@@ -63026,6 +63026,8 @@ export interface RlUiCompareRunApi {
   name: string;
   held_out: RlUiCompareHeldOutApi | null;
   training_pass_rate: number | null;
+  /** The reward definitions its scored held-out and training attempts name; empty when none names one. */
+  reward_versions: string[];
 }
 
 /**
@@ -63510,6 +63512,11 @@ export interface RlEvaluationRequestApi {
   /** @maxLength 8000 */
   agent_prompt?: string;
   harness?: RlHarnessApi;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  training_run?: string;
 }
 
 export type RlEvaluationApiUngradedBy = { [key: string]: number };

@@ -438,16 +438,18 @@ def start_evaluation(
                 return repeat, False
         # Natural dedupe compares harnesses too so evaluating another harness set does not
         # return a prior evaluation; lifetime caps still key on target_key alone.
+        repeats = evaluations.filter(
+            target_key=target.target_key,
+            checkpoint_id=body["checkpoint_id"],
+            harnesses=harnesses,
+            state__in=_LIVE_STATES,
+        )
+        # A named run gets its own evaluation; a call that names none takes any, as before.
+        if training_run is not None:
+            repeats = repeats.filter(training_run=training_run)
         existing = (
             rl_sessions.rl_scope(
-                target_request,
-                evaluations.filter(
-                    target_key=target.target_key,
-                    checkpoint_id=body["checkpoint_id"],
-                    harnesses=harnesses,
-                    state__in=_LIVE_STATES,
-                ),
-                "locked_version__environment_id",
+                target_request, repeats, "locked_version__environment_id"
             )
             .order_by("-created_at")
             .first()

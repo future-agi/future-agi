@@ -5309,6 +5309,13 @@ def check_key(request, env_name: str | None) -> dict[str, Any]:
     return body
 
 
+def reward_version(session: RlSession) -> str | None:
+    """The definition that scored this attempt's reward."""
+    return (session.grading or {}).get("reward_definition") or (
+        session.release or {}
+    ).get("reward_version")
+
+
 def session_view(session: RlSession) -> dict[str, Any]:
     """What the trainer and the user read back about one session. The grading block is the
     one the trainer already received; no hidden check or test answer is ever stored."""
@@ -5318,8 +5325,7 @@ def session_view(session: RlSession) -> dict[str, Any]:
         "task": session.task or None,
         "split": session.split or "train",
         "release": session.release,
-        "reward_version": grading.get("reward_definition")
-        or (session.release or {}).get("reward_version"),
+        "reward_version": reward_version(session),
         "weighted_reward_definition": session.weighted_reward or None,
         "status": session.outcome,
         "ended": grading.get("ended"),

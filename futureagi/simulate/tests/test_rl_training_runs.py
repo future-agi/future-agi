@@ -305,6 +305,160 @@ def test_finish_training_run_with_policy_starts_evaluation_and_repeat_returns_sa
     )
 
 
+def _evaluate(client, checkpoint="ckpt-2", **extra):
+    return client.post(
+        f"{BASE}/evaluations",
+        data=json.dumps(
+            {
+                "env_name": ENV,
+                "checkpoint_id": checkpoint,
+                "mode": "policy_only",
+                "policy": {
+                    "base_url": "https://checkpoint.example.com/v1",
+                    "api_key": KEY,
+                    "model": "qwen-ckpt-2",
+                },
+                **extra,
+            }
+        ),
+        content_type="application/json",
+    )
+
+
+@pytest.fixture
+def two_runs(trainer, lock, provider, settings, monkeypatch):
+    """Two labelled runs on one environment whose checkpoints share the name ``ckpt-2``."""
+    settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+    monkeypatch.setattr(
+        "simulate.services.rl_test_trials.begin", lambda *args, **kwargs: None
+    )
+    for name in ("returns-run-a", "returns-run-b"):
+        _open_with_headers(
+            trainer, HTTP_X_FI_TRAINING_RUN=name, HTTP_X_FI_CHECKPOINT="ckpt-2"
+        )
+    return {
+        run.name: run
+        for run in RlTrainingRun.no_workspace_objects.filter(
+            name__startswith="returns-run-"
+        )
+    }
+
+
+def test_evaluation_is_saved_on_the_training_run_it_names(trainer, two_runs):
+    missing = _evaluate(trainer, training_run="no-such-run")
+    assert missing.status_code == 404
+    assert missing.json()["error"] == "training_run_not_found"
+    # Without an environment the run's name alone never places an evaluation.
+    nowhere = _evaluate(trainer, env_name="", training_run="returns-run-a")
+    assert nowhere.status_code == 404
+    assert nowhere.json()["error"] == "environment_not_found"
+    assert not RlEvaluation.no_workspace_objects.exists()
+
+    first = _evaluate(trainer, training_run="returns-run-a")
+    assert first.status_code == 202
+    evaluation = RlEvaluation.no_workspace_objects.get(id=first.json()["evaluation_id"])
+    assert evaluation.training_run_id == two_runs["returns-run-a"].id
+    assert two_runs["returns-run-a"].state == RlTrainingRun.State.RUNNING
+
+    # The same run and checkpoint again is the same evaluation.
+    again = _evaluate(trainer, training_run="returns-run-a")
+    assert again.status_code == 200
+    assert again.json()["evaluation_id"] == first.json()["evaluation_id"]
+
+    # Another run that reused the checkpoint name gets its own.
+    other = _evaluate(trainer, training_run="returns-run-b")
+    assert other.status_code == 202
+    assert other.json()["evaluation_id"] != first.json()["evaluation_id"]
+    assert (
+        RlEvaluation.no_workspace_objects.get(
+            id=other.json()["evaluation_id"]
+        ).training_run_id
+        == two_runs["returns-run-b"].id
+    )
+
+
+def test_evaluation_without_a_training_run_is_unlinked_and_repeats_as_before(
+    trainer, two_runs
+):
+    first = _evaluate(trainer)
+    assert first.status_code == 202
+    again = _evaluate(trainer)
+    assert again.status_code == 200
+    assert again.json()["evaluation_id"] == first.json()["evaluation_id"]
+    evaluation = RlEvaluation.no_workspace_objects.get()
+    assert evaluation.training_run_id is None
+
+    for bad in ("", "x" * 129):
+        refused = _evaluate(trainer, checkpoint="ckpt-3", training_run=bad)
+        assert refused.status_code == 400
+        assert refused.json()["error"] == "label_invalid"
+
+
+def _finish(client, name, **headers):
+    return client.post(
+        f"{BASE}/training_runs/finish",
+        data=json.dumps(
+            {
+                "env_name": ENV,
+                "training_run": name,
+                "checkpoint": "ckpt-2",
+                "policy": {
+                    "base_url": "https://checkpoint.example.com/v1",
+                    "api_key": KEY,
+                    "model": "qwen-ckpt-2",
+                },
+            }
+        ),
+        content_type="application/json",
+        **headers,
+    )
+
+
+def test_finish_with_a_repeated_checkpoint_name_evaluates_each_run(trainer, two_runs):
+    def finish(name):
+        resp = _finish(trainer, name)
+        assert resp.status_code == 200
+        return resp.json()["evaluation_id"]
+
+    run_a = finish("returns-run-a")
+    run_b = finish("returns-run-b")
+    assert run_a != run_b
+    assert finish("returns-run-a") == run_a
+    assert {
+        str(ev.id): ev.training_run.name
+        for ev in RlEvaluation.no_workspace_objects.select_related("training_run")
+    } == {run_a: "returns-run-a", run_b: "returns-run-b"}
+
+
+def test_one_idempotency_key_names_one_runs_finish(trainer, two_runs):
+    first = _finish(trainer, "returns-run-a", HTTP_IDEMPOTENCY_KEY="finish-1")
+    assert first.status_code == 200
+    again = _finish(trainer, "returns-run-a", HTTP_IDEMPOTENCY_KEY="finish-1")
+    assert again.json()["evaluation_id"] == first.json()["evaluation_id"]
+    reused = _finish(trainer, "returns-run-b", HTTP_IDEMPOTENCY_KEY="finish-1")
+    assert reused.status_code == 409
+    assert reused.json()["error"] == "idempotency_key_reused"
+
+
+def test_evaluation_without_a_training_run_returns_the_one_a_run_already_has(
+    trainer, two_runs
+):
+    linked = _finish(trainer, "returns-run-a").json()["evaluation_id"]
+    unlinked = _evaluate(trainer)
+    assert unlinked.status_code == 200
+    assert unlinked.json()["evaluation_id"] == linked
+    assert RlEvaluation.no_workspace_objects.count() == 1
+
+
+def test_finish_after_an_unlinked_evaluation_gives_the_run_its_own(trainer, two_runs):
+    unlinked = _evaluate(trainer)
+    assert unlinked.status_code == 202
+    linked = _finish(trainer, "returns-run-a").json()["evaluation_id"]
+    assert linked != unlinked.json()["evaluation_id"]
+    evaluation = RlEvaluation.no_workspace_objects.get(id=linked)
+    assert evaluation.training_run_id == two_runs["returns-run-a"].id
+
+
 def test_test_evaluation_sessions_are_isolated_from_trainer_reads(
     user, trainer, lock, provider, settings, monkeypatch
 ):
