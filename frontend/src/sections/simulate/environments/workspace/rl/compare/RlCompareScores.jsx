@@ -6,8 +6,8 @@ import {
   Stack,
   Tooltip,
   Typography,
-  useMediaQuery,
 } from "@mui/material";
+import usePrefersReducedMotion from "../../../components/usePrefersReducedMotion";
 import { RL_COMPARE_COPY, pct, pts } from "../rl.constants";
 
 const COPY = RL_COMPARE_COPY;
@@ -96,7 +96,7 @@ const frame = {
 // held-out (both ends scored), else none. A side with no score reads Not scored. The line
 // on top is the held-out call on that basis, else the training call.
 export default function RlCompareScores({ data = null }) {
-  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const reduceMotion = usePrefersReducedMotion();
   if (!data) {
     return (
       <Stack spacing={1} sx={frame} data-testid="rl-compare-scores-skeleton">
@@ -180,6 +180,7 @@ export default function RlCompareScores({ data = null }) {
           ])}
         </Box>
         <Collapse
+          appear
           in={data.rewardVersionsDiffer}
           timeout={reduceMotion ? 0 : "auto"}
           unmountOnExit
