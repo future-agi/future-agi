@@ -180,3 +180,10 @@ export const useAddBlock = () =>
 
 export const useLiftBlock = () =>
   useReviewMutation((id) => hubPost(R.liftBlock(id)), [reviewKeys.blocklist()]);
+
+export const useMaintainerUnyank = (publisher, name) =>
+  useReviewMutation(
+    ({ version, note }) =>
+      hubPost(R.unyank(publisher, name, version), { note }),
+    [publicAll],
+  );
