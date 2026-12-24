@@ -517,6 +517,7 @@ func main() {
 		catalogStore:   catalogStore,
 		catalogSources: catalogSources,
 		creditStore:    redisCreditStore,
+		quota:          quotaPlugin,
 		plugins:        plugins,
 	}
 	wiring.seedInjected(modelDBGetter)

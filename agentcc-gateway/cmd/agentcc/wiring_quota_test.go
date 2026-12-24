@@ -19,8 +19,9 @@ import (
 
 const quotaTestPassword = "synthetic-quota-password"
 
-// startTestRedis serves GET over numbered databases, like the one Redis server
-// that the platform backend and the gateway share under different numbers.
+// startTestRedis serves what the quota check and the spend guard read, over
+// numbered databases, like the one Redis server that the platform backend and
+// the gateway share under different numbers.
 func startTestRedis(t *testing.T, databases map[int]map[string]string) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -68,6 +69,16 @@ func serveTestRedis(conn net.Conn, databases map[int]map[string]string) {
 			reply = "$-1\r\n"
 			if value, ok := databases[db][args[1]]; ok {
 				reply = fmt.Sprintf("$%d\r\n%s\r\n", len(value), value)
+			}
+		case name == "exists":
+			reply = ":0\r\n"
+			if _, ok := databases[db][args[1]]; ok {
+				reply = ":1\r\n"
+			}
+		case name == "evalsha": // the spend guard's admission; its last argument says "paused"
+			reply = "*1\r\n$2\r\nok\r\n"
+			if args[len(args)-1] != "0" {
+				reply = "*1\r\n$13\r\npaused_budget\r\n"
 			}
 		}
 		if _, err := conn.Write([]byte(reply)); err != nil {
