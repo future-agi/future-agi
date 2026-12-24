@@ -41,7 +41,7 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-func captureLogs(t *testing.T) *syncBuffer {
+func capturePostDiagnosticsLogs(t *testing.T) *syncBuffer {
 	t.Helper()
 	var buf syncBuffer
 	prev := slog.Default()
@@ -52,7 +52,7 @@ func captureLogs(t *testing.T) *syncBuffer {
 
 func TestPostDiagnosticsSuppressedOnStaticPostBlockAndFlushedOnAllow(t *testing.T) {
 	t.Run("denied static post response discards buffered logs and uses fixed message", func(t *testing.T) {
-		logs := captureLogs(t)
+		logs := capturePostDiagnosticsLogs(t)
 		registry := map[string]Guardrail{
 			"log-check": &mockGuardrail{
 				name:   "log-check",
@@ -80,8 +80,8 @@ func TestPostDiagnosticsSuppressedOnStaticPostBlockAndFlushedOnAllow(t *testing.
 		if res.Error == nil {
 			t.Fatal("expected post block error")
 		}
-		if res.Error.Message != postDenialMessage {
-			t.Fatalf("error message = %q, want %q", res.Error.Message, postDenialMessage)
+		if !strings.Contains(res.Error.Message, postDenialMessage) || strings.Contains(res.Error.Message, "detailed-block-quote") {
+			t.Fatalf("error message = %q, want sanitized %q without raw detail", res.Error.Message, postDenialMessage)
 		}
 		if res.FinalizeResponse == nil {
 			t.Fatal("expected FinalizeResponse callback on ProcessResponse result")
@@ -102,7 +102,7 @@ func TestPostDiagnosticsSuppressedOnStaticPostBlockAndFlushedOnAllow(t *testing.
 	})
 
 	t.Run("allowed static post response flushes deferred logs on finalize", func(t *testing.T) {
-		logs := captureLogs(t)
+		logs := capturePostDiagnosticsLogs(t)
 		registry := map[string]Guardrail{
 			"log-check": &mockGuardrail{
 				name:   "log-check",
@@ -148,7 +148,7 @@ func TestPostDiagnosticsSuppressedOnStaticPostBlockAndFlushedOnAllow(t *testing.
 }
 
 func TestPostDiagnosticsUnwoundWhenLaterPostPluginDenies(t *testing.T) {
-	logs := captureLogs(t)
+	logs := capturePostDiagnosticsLogs(t)
 	registry := map[string]Guardrail{
 		"log-check": &mockGuardrail{
 			name:   "log-check",

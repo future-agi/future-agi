@@ -701,9 +701,10 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 				rc.Metadata["guardrail_action"] = "blocked"
 			}
 			storeGuardrailResults(rc, result)
-			blockErr := models.ErrGuardrailBlocked("content_blocked", postDenialMessage)
+			message := p.buildBlockMessage(result)
+			blockErr := models.ErrGuardrailBlocked("content_blocked", message)
 			if result.Unavailable {
-				blockErr = failureReply(result.UnavailableErr, postDenialMessage)
+				blockErr = failureReply(result.UnavailableErr, message)
 			}
 			withholdAnswer(rc, blockErr)
 			return pipeline.ResultError(blockErr)
@@ -895,11 +896,10 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 	if blockIdx >= 0 {
 		blocker := checks[blockIdx].name
 		result.Blocked = true
-		message := p.buildBlockMessage(result)
 		if stage == StagePost {
 			result = postDenialDiagnostics(result)
-			message = postDenialMessage
 		}
+		message := p.buildBlockMessage(result)
 		storeGuardrailResults(rc, result)
 		if len(result.Warnings) > 0 {
 			rc.Metadata["guardrail_warnings"] = strings.Join(result.Warnings, "; ")

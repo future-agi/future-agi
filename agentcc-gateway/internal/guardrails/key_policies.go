@@ -125,11 +125,10 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 		}
 		if blockIdx >= 0 {
 			result.Blocked = true
-			message := p.buildBlockMessage(result)
 			if stage == StagePost {
 				result = postDenialDiagnostics(result)
-				message = postDenialMessage
 			}
+			message := p.buildBlockMessage(result)
 			storeGuardrailResults(rc, result)
 			if len(result.Warnings) > 0 {
 				rc.Metadata["guardrail_warnings"] = joinNonEmpty("; ", rc.Metadata["guardrail_warnings"], strings.Join(result.Warnings, "; "))
