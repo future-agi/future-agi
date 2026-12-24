@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -8,38 +9,80 @@ import {
   Typography,
   alpha,
 } from "@mui/material";
-import { fCurrency } from "src/utils/format-number";
+import { visuallyHidden } from "@mui/utils";
+import { formatUsdCents } from "src/sections/common/format/money";
 
-/** The amount of a change before it is confirmed, or why there is none. */
+/** The amount of a change before it is confirmed, or why there is none. The box
+ * with the amount has the `id`, for the button that confirms it. */
 export default function ExactChargeSummary({
+  id,
+  notice = null,
   charge,
+  isChanged = false,
   isLoading,
   problem,
   onAskAgain,
+  onShowChanged,
   every,
 }) {
-  if (isLoading) {
-    return (
-      <Box role="status" aria-label="Asking for the exact amount">
-        <Skeleton variant="rounded" height={72} />
-      </Box>
-    );
-  }
-  if (!charge) {
-    return (
-      <Alert
-        severity="warning"
-        data-testid="exact-charge-problem"
-        action={
-          <Button color="inherit" size="small" onClick={() => onAskAgain()}>
-            Try again
-          </Button>
-        }
+  const box = useRef(null);
+  // The button that was pressed goes away: the focus stays in the window, on
+  // what the person asked for.
+  const press = (action) => () => {
+    box.current?.focus();
+    action();
+  };
+  return (
+    <Stack spacing={notice || problem || isChanged ? 1 : 0}>
+      {notice && <Alert severity="warning">{notice}</Alert>}
+      {isChanged && (
+        <Alert
+          severity="warning"
+          data-testid="exact-charge-changed"
+          action={
+            <Button color="inherit" size="small" onClick={press(onShowChanged)}>
+              Show the new amount
+            </Button>
+          }
+        >
+          The amount has changed since you looked at it. Please look at the new
+          amount before you confirm.
+        </Alert>
+      )}
+      {problem && (
+        <Alert
+          severity="warning"
+          data-testid="exact-charge-problem"
+          action={
+            <Button color="inherit" size="small" onClick={press(onAskAgain)}>
+              Try again
+            </Button>
+          }
+        >
+          {problem}
+        </Alert>
+      )}
+      {/* Always there, so that a screen reader says the amount when it comes. */}
+      <Box
+        id={id}
+        ref={box}
+        role="status"
+        tabIndex={-1}
+        sx={{ outline: "none" }}
       >
-        {problem}
-      </Alert>
-    );
-  }
+        {isLoading && (
+          <>
+            <Skeleton variant="rounded" height={72} />
+            <span style={visuallyHidden}>Asking for the exact amount</span>
+          </>
+        )}
+        {charge && <Amount charge={charge} every={every} />}
+      </Box>
+    </Stack>
+  );
+}
+
+function Amount({ charge, every }) {
   const today = Number(charge.estimated_charge_today_usd);
   return (
     <Box
@@ -60,20 +103,25 @@ export default function ExactChargeSummary({
           fontWeight={600}
           sx={{ fontVariantNumeric: "tabular-nums" }}
         >
-          {fCurrency(today)}
+          {formatUsdCents(today)}
         </Typography>
       </Stack>
       {Number(charge.recurring_usd) > 0 && (
-        <Stack direction="row" justifyContent="space-between" mt={0.5}>
+        <Stack
+          direction="row"
+          justifyContent="space-between"
+          columnGap={2}
+          mt={0.5}
+        >
           <Typography variant="body2" color="text.secondary">
-            {`After that, every ${every}`}
+            {`After that, every ${every} (list price, before discounts and tax)`}
           </Typography>
           <Typography
             variant="body2"
             color="text.secondary"
             sx={{ fontVariantNumeric: "tabular-nums" }}
           >
-            {fCurrency(charge.recurring_usd)}
+            {formatUsdCents(charge.recurring_usd)}
           </Typography>
         </Stack>
       )}
@@ -86,10 +134,22 @@ export default function ExactChargeSummary({
   );
 }
 
+const everyPropType = PropTypes.oneOf(["month", "year"]).isRequired;
+
+Amount.propTypes = {
+  charge: PropTypes.object.isRequired,
+  every: everyPropType,
+};
 ExactChargeSummary.propTypes = {
+  id: PropTypes.string,
+  /** Why the person is asked again, for example a changed amount. */
+  notice: PropTypes.string,
   charge: PropTypes.object,
+  /** Asking again by itself found another amount than the one on the screen. */
+  isChanged: PropTypes.bool,
   isLoading: PropTypes.bool,
   problem: PropTypes.string,
   onAskAgain: PropTypes.func.isRequired,
-  every: PropTypes.oneOf(["month", "year"]).isRequired,
+  onShowChanged: PropTypes.func.isRequired,
+  every: everyPropType,
 };
