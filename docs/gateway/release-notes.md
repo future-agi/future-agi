@@ -2571,6 +2571,34 @@ call. The first start after the
 upgrade does not use the saved price list of the earlier version. It uses the
 bundled list until the first refresh.
 
+### A call through a model alias is held once against a budget in the config file
+
+This is about hard budgets in the gateway's config file (`budgets:`) and chat
+calls that `routing` sends to another model than the one they name.
+
+- **The estimate of such a call is held once** against the total limit of each
+  org, team, user, key and tag budget. Before, it was held twice, so a call
+  needed twice its estimate left, and other calls had less room while it ran.
+- **The limits of both models are still checked.** The call is held against the
+  limit that its cost will be booked against.
+- **A model named with its provider,** as in `openai/gpt-4o`, is now held against
+  that model's limit while the call runs. Before, only its recorded cost counted.
+  With a hard per-model limit in the config file, two such calls at once near the
+  limit can now get a refusal where both passed before.
+- **The refusal names the model that the caller asked for** also when `routing`
+  gives the other model with its provider.
+
+Proof: `TestRoutedCallIsHeldOnceAgainstTheTotal`,
+`TestRoutedCallIsHeldToTheLimitsOfBothModels`,
+`TestRoutedCallIsHeldUnderTheModelItIsBookedUnder`,
+`TestNameWithProviderIsHeldAgainstTheModelsLimit`,
+`TestLimitHoldAndCostUseOneName`, `TestRoutedHoldIsGivenBackAtEveryEnd`,
+`TestRoutedRefusalDoesNotNameTheModelSent`,
+`TestRoutedCallsAtOnceStayInsideTheLimits`.
+
+**Who notices:** operators with `budgets:` in the config file, whose callers use
+a model alias or name the provider in the model. **What to do:** nothing.
+
 ### A budget that refuses a call for its estimate says so
 
 A budget with money left can refuse a call, because the estimated cost of the
@@ -2590,10 +2618,9 @@ cost $24.30 exceeds the $15.00 left`. Before, it named only the money spent.
 - The strict caps still give no amounts.
 - `error.cause` no longer says that the budget is used up when money is
   left.
-- When several limits in the config file refuse a call for one model, a limit
-  that is reached is named before one that only the estimate would pass. A call
-  through a model alias is checked for two models, and the first refusal is
-  given.
+- When several limits in the config file refuse a call, a limit that is reached
+  is named before one that only the estimate would pass. For a call through a
+  model alias this includes the limits of both models.
 - The status, the codes and `remedy_hint` stay as they are.
 
 Proof: `TestBudgetRefusalsOnTheEstimateSayWhy`,
@@ -2607,7 +2634,7 @@ Proof: `TestBudgetRefusalsOnTheEstimateSayWhy`,
 
 **Who notices:** callers whose request a budget refuses, and operators who read
 the budget webhook, the alert mail or the audit log. For budgets in the config
-file, when a reached limit and the estimate refuse the same call for one model,
+file, when a reached limit and the estimate refuse the same call,
 these now name the reached limit and its period. Before, they could name the
 other one. **What to do:** nothing, unless a client compares the text of
 `error.message`. Use `error.code` instead.
