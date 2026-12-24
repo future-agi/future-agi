@@ -68,9 +68,6 @@ const CODE_REASONS = {
   tool_result_blocked: "A guardrail blocked the result of this call.",
 };
 
-// denied_by cannot tell: the gateway records "policy" for a guardrail too.
-const GUARDRAIL_BLOCK_CODES = ["tool_call_blocked", "tool_result_blocked"];
-
 const LAYER_REASONS = {
   policy: "A gateway policy refused this call.",
   registry: "The MCP registry refused this call.",
@@ -100,15 +97,26 @@ export function deniedByLabel(deniedBy) {
   return own(DENIED_BY_LABELS, deniedBy) || "";
 }
 
+/** The denial codes a guardrail answers with: it blocks the call or its result. */
+const GUARDRAIL_CODES = ["tool_call_blocked", "tool_result_blocked"];
+
 /**
- * The layer that refused a denied row, in words: a guardrail when the denial's
- * code says that one blocked the call or its result, else the layer the gateway
- * recorded (denied_by); "" when the row names neither. The Logs Status column, the phone card and
- * the drawer all read it from here.
+ * Who refused a denied call, in words, from its denial code and the layer the
+ * gateway recorded (denied_by): a guardrail for either guardrail code, else the
+ * layer's label; "" when the call names neither. Every page that names the
+ * refuser reads it from here.
+ */
+export function refuserLabel(errorCode, deniedBy) {
+  if (GUARDRAIL_CODES.includes(errorCode)) return "Guardrail";
+  return deniedByLabel(deniedBy);
+}
+
+/**
+ * The layer that refused a denied row, in words. The Logs Status column, the
+ * phone card and the drawer all read it from here.
  */
 export function deniedLayerOf(log) {
-  if (GUARDRAIL_BLOCK_CODES.includes(log?.error_code)) return "Guardrail";
-  return deniedByLabel(log?.metadata?.denied_by);
+  return refuserLabel(log?.error_code, log?.metadata?.denied_by);
 }
 
 /** Whether a Logs row is a tool call the gateway denied. */
