@@ -111,7 +111,7 @@ def _metadata_matches_any(key, values):
     return match
 
 
-def _custom_properties(organization):
+def _custom_property_names(organization):
     """The organization's custom properties, in name order; application and
     service have fields of their own."""
     return (
@@ -120,6 +120,13 @@ def _custom_properties(organization):
         )
         .exclude(name__in=[tag.value for tag in RequestLogTag])
         .order_by("name")
+        .values_list("name", flat=True)
+    )
+
+
+def _number_property_names(organization):
+    return _custom_property_names(organization).filter(
+        property_type=AgentccCustomPropertySchema.TYPE_NUMBER
     )
 
 
@@ -515,9 +522,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
         try:
             values = get_metadata_values(
                 super().get_queryset(),
-                _custom_properties(get_request_organization(request)).values_list(
-                    "name", flat=True
-                ),
+                _custom_property_names(get_request_organization(request)),
             )
             return self._gm.success_response(
                 AgentccRequestLogMetadataValuesSerializer(values).data
@@ -694,10 +699,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             fmt = request.query_params.get("export_format", "csv").lower()
             # The export stops once the requester leaves the organization.
             organization = get_request_organization(request)
-            property_types = dict(
-                _custom_properties(organization).values_list("name", "property_type")
-            )
-            property_names = list(property_types)
+            property_names = list(_custom_property_names(organization))
 
             if fmt == "json":
                 response = IncrementalStreamingHttpResponse(
@@ -715,12 +717,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
                         export_csv(
                             queryset,
                             property_names,
-                            number_names={
-                                name
-                                for name, property_type in property_types.items()
-                                if property_type
-                                == AgentccCustomPropertySchema.TYPE_NUMBER
-                            },
+                            number_names=set(_number_property_names(organization)),
                         ),
                         request,
                         organization,
