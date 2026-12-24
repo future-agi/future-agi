@@ -48,6 +48,7 @@ func (p *Plugin) finishManaged(rc *models.RequestContext) bool {
 		}
 		return true
 	}
+	logOverrun(rc)
 	switch {
 	case rc.Flags.CacheHit:
 		p.void(rc, org, "cache_hit")
@@ -61,6 +62,23 @@ func (p *Plugin) finishManaged(rc *models.RequestContext) bool {
 		p.settle(rc, org)
 	}
 	return true
+}
+
+// logOverrun reports an answer more than 1% above the output limit that the
+// call was sent with: its hold was too small. The call is charged in full.
+func logOverrun(rc *models.RequestContext) {
+	attempts := rc.AttemptsSnapshot()
+	if rc.Request == nil || rc.Flags.CacheHit || len(attempts) == 0 {
+		return
+	}
+	a := attempts[len(attempts)-1]
+	limit := billing.OutputCap(rc.Request, rc.Billing.OutputLimit) * billing.Choices(rc.Request)
+	if a.CredentialType != models.CredentialManaged || limit <= 0 || !reportedUsage(a.Usage) || a.Usage.CompletionTokens*100 <= limit*101 {
+		return
+	}
+	slog.Warn("managed credits: an answer went above its output limit",
+		"request_id", rc.RequestID, "provider", a.Provider, "model", a.Model,
+		"output_limit", limit, "output_tokens", a.Usage.CompletionTokens)
 }
 
 // chargeAtHold charges every managed attempt the gateway sent that ended

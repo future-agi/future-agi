@@ -266,7 +266,7 @@ PictureOffer.propTypes = {
 
 /** One result of a cell, as `richResult` gives it: a chart, a table or text. */
 function CodeResult({ result, name }) {
-  const { image, table, text, note } = result;
+  const { image, table, text, page, note } = result;
   const [asText, setAsText] = useState(false);
   const [asked, setAsked] = useState(false);
   // The text form has every row, unless it is only the name of an object.
@@ -305,6 +305,7 @@ function CodeResult({ result, name }) {
           {note}
         </Typography>
       )}
+      {page && <DownloadPicture image={page} name={name} />}
     </>
   );
 }
@@ -314,6 +315,7 @@ CodeResult.propTypes = {
     image: PICTURE,
     table: PropTypes.object,
     text: PropTypes.string,
+    page: PICTURE,
     note: PropTypes.string,
   }).isRequired,
   name: PropTypes.string.isRequired,

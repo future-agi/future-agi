@@ -320,6 +320,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 
 			chunk, done, err := state.parseStreamPayload(msg)
+			if state.begun {
+				models.StreamStarted(ctx)
+			}
 			if err != nil {
 				slog.Warn("bedrock: error parsing stream event",
 					"error", models.RedactForContext(ctx, err.Error(), p.logSecrets()...),
