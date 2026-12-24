@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
     setAlertRuleDetails: vi.fn(),
     setSelectedRows: vi.fn(),
     selectedRows: [],
+    setTotalRows: vi.fn(),
     setColumns: vi.fn(),
     columns: [],
     gridRef: { current: null },
@@ -139,6 +140,7 @@ describe("Observe Alerts stale details response handling", () => {
     mocks.setOpenCreateAlerts.mockReset();
     mocks.sheet.alertRuleDetails = null;
     mocks.sheet.setAlertRuleDetails.mockReset();
+    mocks.sheet.setTotalRows.mockReset();
     mocks.sheet.setColumns.mockReset();
   });
 
