@@ -65,6 +65,7 @@ type BillingState struct {
 	AdmissionCaptured   bool
 	HoldMicros          int64
 	Reserved            bool
+	HoldUnconfirmed     bool  // the ledger may have taken a hold the gateway got no answer for
 	InclusiveHoldMicros int64 // current attempt's bound, not the request sum
 	InclusiveOutcomes   []InclusiveAttempt
 	InclusiveDispatched bool // cleanup must settle, never void, after dispatch
