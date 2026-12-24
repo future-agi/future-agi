@@ -302,6 +302,86 @@ describe("Plans page after the card page", () => {
     ).toHaveLength(1);
   });
 
+  it.each(["before the answer", "after the answer"])(
+    "leaves the way to the bank open when it asks and the person comes back %s",
+    async (when) => {
+      const { unmount } = await comeBackFromTheCardPage();
+      unmount();
+      if (when === "before the answer") {
+        await openPage("");
+        expect(notice()).toBeInTheDocument();
+      }
+      confirmation.resolve({
+        status: 200,
+        data: {
+          result: {
+            plan: "team",
+            action: "requires_action",
+            requires_action: true,
+            checkout_url: "#bank",
+          },
+        },
+      });
+      await tick(2000);
+      if (when === "after the answer") await openPage("");
+
+      expect(notice()).not.toBeInTheDocument();
+      expect(upgradeTo("Team")).toBeEnabled();
+    },
+  );
+
+  it("does not come back beside a later change of plan", async () => {
+    const { unmount } = await comeBackFromTheCardPage();
+    confirmation.resolve(stillPending("team"));
+    await tick();
+    plans = () => Promise.resolve(plansOn("team"));
+    await comeBackToTheTab();
+    expect(notice()).not.toBeInTheDocument();
+
+    plans = () => Promise.resolve(plansOn("business"));
+    await comeBackToTheTab();
+    await tick(20_000);
+    expect(screen.getByText("Current: Business")).toBeInTheDocument();
+    expect(notice()).not.toBeInTheDocument();
+    unmount();
+    await openPage("");
+    expect(notice()).not.toBeInTheDocument();
+  });
+
+  it("gives the buttons back after half an hour on a page that stayed open", async () => {
+    await comeBackFromTheCardPage();
+    confirmation.resolve(stillPending("team"));
+    await tick(29 * 60_000);
+    expect(notice()).toBeInTheDocument();
+    expect(upgradeTo("Team")).toBeDisabled();
+
+    await tick(2 * 60_000);
+    expect(notice()).not.toBeInTheDocument();
+    expect(upgradeTo("Team")).toBeEnabled();
+  });
+
+  it("does not wait for a plan whose card page was left long ago", async () => {
+    await buy("Business");
+    vi.setSystemTime(Date.now() + 31 * 60_000);
+    plans = () => Promise.resolve(plansOn("team"));
+    await comeBackFromTheCardPage();
+
+    expect(screen.getByText("Current: Team")).toBeInTheDocument();
+    expect(notice()).not.toBeInTheDocument();
+  });
+
+  it("says so also while the plans cannot be loaded", async () => {
+    plans = () => {
+      const reply = plansOn("developer");
+      reply.data.result.plan_unavailable = true;
+      return Promise.resolve(reply);
+    };
+    await comeBackFromTheCardPage();
+
+    expect(screen.getByText("Plans couldn't be loaded")).toBeInTheDocument();
+    expect(notice()).toBeInTheDocument();
+  });
+
   it("waits for the plan that was chosen, not for any paid one", async () => {
     plans = () => Promise.resolve(plansOn("team"));
     await buy("Business");
@@ -325,6 +405,35 @@ describe("Plans page after the card page", () => {
       await tick(3000);
 
       expect(notice()).not.toBeInTheDocument();
+      expect(spendLimitMessages()).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ["the page stayed open", () => {}],
+    [
+      "the page was left meanwhile",
+      async (page) => {
+        page.unmount();
+        await openPage("");
+      },
+    ],
+  ])(
+    "names a new spend limit that is set a moment after the plan, %s",
+    async (_name, leave) => {
+      await buy("Team");
+      const page = await comeBackFromTheCardPage();
+      confirmation.resolve(stillPending("team"));
+      await tick();
+      await leave(page);
+
+      plans = () => Promise.resolve(plansOn("team", 10));
+      await tick(2000);
+      expect(screen.getByText("Current: Team")).toBeInTheDocument();
+      expect(spendLimitMessages()).toHaveLength(0);
+
+      plans = () => Promise.resolve(plansOn("team", 40));
+      await tick(6000);
       expect(spendLimitMessages()).toHaveLength(1);
     },
   );

@@ -21,8 +21,12 @@ export function announceNewSpendLimit(result) {
 
 // After the card page the reply seldom names it: Stripe's notice has usually
 // changed the plan before the page asks. The limits before and after tell.
+// True when it was said.
 export function announceChangedSpendLimit(before, after) {
   const cap = Number(after);
-  if (before === undefined || !(cap > 0) || cap === Number(before)) return;
+  if (before === undefined || !(cap > 0) || cap === Number(before)) {
+    return false;
+  }
   sayNewLimit(cap);
+  return true;
 }

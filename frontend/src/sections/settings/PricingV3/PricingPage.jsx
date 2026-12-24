@@ -11,7 +11,7 @@
 
 import LoadFailedState from "src/components/load-failed-state";
 import PageHeader from "src/components/page-header";
-import React, { useState, useCallback, useEffect } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -65,7 +65,12 @@ import {
   announceChangedSpendLimit,
   announceNewSpendLimit,
 } from "./newSpendLimit";
-import { forgetPurchase, readPurchase, savePurchase } from "./planPurchase";
+import {
+  forgetPurchase,
+  isPurchaseOver,
+  readPurchase,
+  savePurchase,
+} from "./planPurchase";
 import {
   ENTERPRISE_SALES_URL,
   findCatalogPlan,
@@ -1183,6 +1188,7 @@ export default function PricingPage() {
   });
   // After the card page: the purchase whose plan the page still waits for.
   const [purchase, setPurchase] = useState(null);
+  const wasPlanShown = useRef(false);
   const [downgradeOpen, setDowngradeOpen] = useState(false);
 
   const fetchPlanPreview = useCallback(async (targetPlan, interval) => {
@@ -1241,13 +1247,32 @@ export default function PricingPage() {
     // The page was left or loaded again while the plan was being set up.
     const isResumed = !upgrade && Boolean(kept?.since);
 
-    const waitForPlan = (bought) => {
+    let bought = kept;
+    const waitForPlan = (next) => {
+      bought = next;
       savePurchase(bought);
-      if (!cancelled) setPurchase(bought);
+      if (cancelled) return;
+      wasPlanShown.current = false;
+      setPurchase(bought);
     };
     const stopWaiting = () => {
       forgetPurchase();
       if (!cancelled) setPurchase(null);
+    };
+
+    // The server sets the default limit a moment after it has changed the plan.
+    const SPEND_LIMIT_DELAY_MS = 5000;
+    const announceSpendLimit = (isSecondLook = false) => {
+      const plans = queryClient.getQueryData(PLANS_QUERY_KEY)?.data?.result;
+      const isSaid = announceChangedSpendLimit(
+        bought?.cap,
+        plans?.hard_cap_usd,
+      );
+      if (isSaid || isSecondLook || bought?.cap === undefined) return;
+      pollTimer = setTimeout(async () => {
+        await queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+        if (!cancelled) announceSpendLimit(true);
+      }, SPEND_LIMIT_DELAY_MS);
     };
 
     const MAX_PENDING_POLL_ATTEMPTS = 15;
@@ -1256,9 +1281,10 @@ export default function PricingPage() {
 
     const pollUntilPlanActive = async (expectedPlan, attempt = 0) => {
       if (cancelled) return;
-      if (isResumed && !readPurchase()) {
-        // The purchase failed after all, or is too long ago.
-        setPurchase(null);
+      // The purchase failed after all, or is too long ago.
+      const isOver = isResumed ? !readPurchase() : isPurchaseOver(bought);
+      if (isOver && !wasPlanShown.current) {
+        stopWaiting();
         return;
       }
       try {
@@ -1277,10 +1303,12 @@ export default function PricingPage() {
           enqueueSnackbar("Plan upgraded successfully!", {
             variant: "success",
           });
-          announceChangedSpendLimit(readPurchase()?.cap, planData.hard_cap_usd);
+          announceSpendLimit();
           stopWaiting();
           return;
         }
+        // The page has shown the bought plan, and it was changed since.
+        if (wasPlanShown.current) return;
       } catch {
         // Keep polling while Stripe webhook finalizes activation
       }
@@ -1300,13 +1328,15 @@ export default function PricingPage() {
     if (upgrade === "success" && sessionId) {
       let isStillPending = false;
       let isLimitSaid = false;
-      const bought = { ...kept, since: Date.now() };
-      waitForPlan(bought);
+      waitForPlan({ ...kept, since: Date.now() });
       axios
         .put(endpoints.settings.v2.upgradeToPayg, { session_id: sessionId })
         .then((res) => {
-          if (cancelled) return;
           const result = res?.data?.result;
+          // The bank asks the customer first: no plan comes by itself, so the
+          // way to the bank must stay open, also when this page was left.
+          if (result?.requires_action === true) forgetPurchase();
+          if (cancelled) return;
           if (res?.status === 202 || result?.status === "pending") {
             isStillPending = true;
             waitForPlan({ ...bought, plan: result?.plan || "team" });
@@ -1353,12 +1383,7 @@ export default function PricingPage() {
             { cancelRefetch: false },
           );
           stopWaiting();
-          if (isLimitSaid) return;
-          announceChangedSpendLimit(
-            bought.cap,
-            queryClient.getQueryData(PLANS_QUERY_KEY)?.data?.result
-              ?.hard_cap_usd,
-          );
+          if (!isLimitSaid) announceSpendLimit();
         });
     } else if (upgrade === "cancelled") {
       forgetPurchase();
@@ -1644,6 +1669,13 @@ export default function PricingPage() {
     ? shownPlan === purchase.plan
     : !["", "free", "developer"].includes(shownPlan);
   const isWaitingForPlan = purchase !== null && !isPlanThere;
+  useEffect(() => {
+    if (!purchase || !isPlanThere) return;
+    // Seen once it is done: the next change of plan is not this purchase.
+    wasPlanShown.current = true;
+    forgetPurchase();
+    setPurchase(null);
+  }, [purchase, isPlanThere]);
   const planSetupNotice = isWaitingForPlan && (
     <PlanSetupNotice since={purchase.since} />
   );
@@ -1666,6 +1698,7 @@ export default function PricingPage() {
     return (
       <Box>
         <PageHeader title="Plans & Pricing" sx={{ mb: 3 }} />
+        {planSetupNotice}
         <LoadFailedState
           title="Plans couldn't be loaded"
           onRetry={refetch}
