@@ -1091,6 +1091,49 @@ Proof: `internal/alerting` `TestSender*`, `internal/plugins/alerting`
 fast again. Alerts of one organization can arrive in another order than they
 fired; `fired_at` has the time. **What to do:** nothing.
 
+### Alert rules count what they should, and report stopped traffic
+
+- A rule for too little traffic (`<`, `<=` or `==`, for example
+  `request_count < 1` over `5m`) now fires while traffic is stopped. Until now
+  rules were checked only when a request ended, so it was silent until the
+  first request after the outage. The gateway checks such a rule every 10
+  seconds, also for an organization that has sent no request since the start.
+- Such a rule first counts one whole window. It no longer fires on the first
+  request after the gateway starts or the rule is made. While a request is
+  running, a voice session too, traffic does not count as stopped for a rule
+  without filters. A gateway that is being stopped does not report that itself as
+  no traffic; a rule such as `request_count < 10` can still fire when its last
+  request ends. With a cooldown of `0s` the rule sends one alert per window.
+- Saving a gateway setting keeps the counts of the rules. Until now every save
+  set them back to zero, so 4 errors, a saved setting and 1 more error were not
+  5 errors. A rule starts to count again only when its name, metric, window or
+  filters change, or after alerting was off.
+- After a pause longer than its window, a rule counts every new request. Until
+  now it forgot the first ones: the longer the pause, the more.
+
+Proof: `internal/alerting` `TestWindowCounter_CountsAfterAPauseOfManyWindows`,
+`TestQuietRules`, `TestEvaluateQuiet`; `internal/plugins/alerting`
+`TestRuleCountsAcrossAPushOfTheSettings`,
+`TestWatchQuietReportsStoppedTraffic`,
+`TestAPauseIsReportedWithTheRequestThatEndsIt`.
+
+**Who notices:** everyone with alert rules: alerts come at the count that the
+rule names, so some come earlier than before. A rule for too little traffic
+sends again after each cooldown while traffic is stopped, nights and weekends
+too. **What to do:** check the threshold and the cooldown of your `<`, `<=` and
+`==` rules.
+
+**Not with Redis yet:** each gateway counts its own requests. With several
+gateways one of them can be idle while the others work, so with
+`redis.enabled` a rule for too little traffic is still silent while traffic is
+stopped. A pause of at least two windows is reported when traffic is back, as
+soon as the first request after it begins; until now that alert came when a
+request ended. With several gateways it can mean that only the one that sends
+it was idle.
+
+**After a restart** the cooldowns begin anew, as before. A gateway that is
+restarted while traffic is stopped sends one more alert, one window later.
+
 ### Helm: a stopping gateway pod gets up to 85 seconds
 
 `agentccGateway.terminationGracePeriodSeconds` is now 85, not 45. With 45, a
