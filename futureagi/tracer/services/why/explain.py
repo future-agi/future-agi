@@ -402,12 +402,25 @@ def _in_both(cmp: dict | None) -> bool:
     return abs(found[1] - found[0]) <= SAME_SHARE * max(found)
 
 
-def _alike(cmp: dict, units: str) -> dict:
+def _alike(cmp: dict, units: str, kind: str = "") -> dict:
     """Why a change both stretches ran is not it, for its lane's row."""
     before, after = (_in_unit(100 * share, "%") for share in _shares(cmp) or (0, 0))
+    had = "Scored" if kind == EVAL else "Ran in"
     if before == after:
-        return {"reason": f"Ran in {before} of {units} in both periods"}
-    return {"reason": f"Ran in {before} of {units} before and {after} after"}
+        return {"reason": f"{had} {before} of {units} in both periods"}
+    return {"reason": f"{had} {before} of {units} before and {after} after"}
+
+
+def _ran(events: list[dict]) -> str:
+    """What sessions did with the changes: an eval is not one they ran."""
+    return "had" if any(event["kind"] == EVAL for event in events) else "ran"
+
+
+def _took_over(cmp: dict | None) -> bool:
+    """Whether most of the first stretch was without a change and most of the
+    second with it."""
+    found = _shares(cmp)
+    return found is not None and found[0] < 0.5 < found[1]
 
 
 def ran_less(cmp: dict | None) -> bool:
@@ -715,9 +728,12 @@ def _decide(
     return UNKNOWN, None, roles, parts
 
 
-def _eval_change(fits, roles, eval_config_id) -> dict | None:
+def _eval_change(fits, roles, eval_config_id, comparisons, stretch) -> dict | None:
     """The latest unchecked change to the eval the metric is, among the
-    changes that fit by timing; None when the metric is not an eval."""
+    changes that fit by timing; None when the metric is not an eval. Between
+    two stretches of days, only one that took over between them, by the share
+    of each it scored (``shares``): one that scored much of both is an open
+    lead at most."""
     mine = [
         event
         for event in fits
@@ -725,6 +741,7 @@ def _eval_change(fits, roles, eval_config_id) -> dict | None:
         and event["kind"] == EVAL
         and roles.get(event["id"]) == NOT_TESTED
         and str((event.get("diff") or {}).get("config_id")) == str(eval_config_id)
+        and (not stretch or _took_over(comparisons.get(event["id"])))
     ]
     return max(mine, key=_order) if mine else None
 
@@ -1294,8 +1311,8 @@ def _verdict(
             it, they = ("them", "they do") if many else ("it", "it does")
             sentence = (
                 f"{_labels(fits)} landed {IN_STRETCH}, but about the same share "
-                f"of sessions ran {it} in both periods, so {they} not explain "
-                f"the {move}."
+                f"of sessions {_ran(fits)} {it} in both periods, so {they} not "
+                f"explain the {move}."
             )
         elif fits:
             # A change that holds none of the metric may still show a gap.
@@ -1429,8 +1446,8 @@ def _checks(
             shown = "explain" if any(e["id"] in idle for e in ruled) else "show"
             texts.append(f"{text} {shown} the {move}.")
         if alike:
-            text = f"About the same share of sessions ran {_labels(alike)} in both"
-            texts.append(f"{text} periods.")
+            text = f"About the same share of sessions {_ran(alike)} {_labels(alike)}"
+            texts.append(f"{text} in both periods.")
         state = NOT_APPLICABLE if unsettled else FAIL
         same_days = (same, state, " ".join(texts))
     else:
@@ -1506,7 +1523,9 @@ def explain(
     measured explains the change and a change to that eval fits by timing,
     the eval changing is the verdict, at timing-only confidence, until old
     sessions are re-scored; changes on other lanes that landed together stay
-    not tested. With None, eval changes read like any other.
+    not tested. Between two stretches that holds only for a version that
+    scored most of the second and little of the first (its ``shares``). With
+    None, eval changes read like any other.
 
     ``compared`` is False when no same-days comparison could be read for
     this question (a scoped one): the changes then fit by timing only, and
@@ -1581,7 +1600,7 @@ def explain(
             # The metric's own eval changed and nothing measured explains the
             # change: until old sessions are re-scored that is the verdict.
             # Changes that landed together with each other stay open leads.
-            rescored = _eval_change(fits, roles, eval_config_id)
+            rescored = _eval_change(fits, roles, eval_config_id, comparisons, stretch)
             if kind in (TIMING, OVERLAP) and rescored is not None:
                 if kind == OVERLAP:
                     roles.update(
@@ -1621,8 +1640,10 @@ def explain(
     both: set[str] = set()
     less: dict[str, str] = {}
     if stretch and not noise:
-        both = {e["id"] for e in fits if _in_both(comparisons.get(e["id"]))}
-        reasons.update({key: _alike(comparisons[key], units) for key in both})
+        for e in fits:
+            if _in_both(comparisons.get(e["id"])):
+                both.add(e["id"])
+                reasons[e["id"]] = _alike(comparisons[e["id"]], units, e["kind"])
         away = {
             e["id"]: _less(comparisons[e["id"]], units)
             for e in fits

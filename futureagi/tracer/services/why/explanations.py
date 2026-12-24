@@ -1505,6 +1505,39 @@ def _link_topic_steps(explanation: WhyExplanation, waterfall: list[dict]) -> Non
             step["explanation_id"] = linked.get(str(step["topic_id"]))
 
 
+def _scored_shares(found, points, sides, bucket, eval_config_id) -> dict[str, dict]:
+    """``{event id: {"shares": {before, after}}}`` for each change to the eval
+    the number is: how much of the readings of each compared stretch of days
+    (``sides``) are of sessions from it on, which it scored. A day that one of
+    those times cuts counts on each side by the part of it there."""
+    step = explain.STEP[bucket]
+
+    def read(since, until) -> float:
+        rows = 0.0
+        for point in points:
+            at = _at(point["t"])
+            inside = min(until, at + step) - max(since, at)
+            if inside > timedelta(0):
+                rows += int(point.get("n") or 0) * (inside / step)
+        return rows
+
+    whole = [read(*side) for side in sides]
+    if not all(whole):
+        return {}
+    scored: dict[str, dict] = {}
+    for event in found:
+        config_id = str((event.get("diff") or {}).get("config_id"))
+        if event["kind"] != explain.EVAL or config_id != eval_config_id:
+            continue
+        at = lanes.utc(event["at"])
+        before, after = (
+            read(max(since, at), until) / rows
+            for (since, until), rows in zip(sides, whole, strict=True)
+        )
+        scored[event["id"]] = {"shares": {"before": before, "after": after}}
+    return scored
+
+
 def _explained(explanation: WhyExplanation, result: dict) -> dict:
     """``explain.explain`` over what ``result`` kept: its change, lanes,
     events and comparisons, read as the question asked."""
@@ -1542,11 +1575,18 @@ def _explained(explanation: WhyExplanation, result: dict) -> dict:
     # The last point set against the normal range is one the range could be
     # read from: a rate's last day of two sessions is no reading of it.
     last = (change_points.settled(points, _fewest(unit)) or points or [None])[-1]
+    events_read = _read_events(explanation, result.get("events") or [])
+    comparisons = dict(result.get("comparisons") or {})
+    if stretch is not None and eval_config_id:
+        sides = _compared_sides(explanation)
+        comparisons.update(
+            _scored_shares(events_read, points, sides, bucket, eval_config_id)
+        )
     found: dict = explain.explain(
         change,
         result.get("lanes") or [],
-        _read_events(explanation, result.get("events") or []),
-        result.get("comparisons") or {},
+        events_read,
+        comparisons,
         bucket=bucket,
         metric=metric_phrase(metric, explanation.request.get("label") or "", bucket),
         latest=last["value"] if last else None,

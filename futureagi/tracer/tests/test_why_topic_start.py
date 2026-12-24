@@ -255,9 +255,12 @@ def _explained(row, monkeypatch, found=()):
 
     def collect(project, since, until, *args, **kwargs):
         seen.append((since, until))
+        origins = {event["kind"]: event["origin"] for event in found}
         return {
             "events": [dict(event) for event in found],
-            "sources": lanes.source_states({"model": "from span attribute model"}),
+            "sources": lanes.source_states(
+                {"model": "from span attribute model", **origins}
+            ),
         }
 
     monkeypatch.setattr(events, "collect", collect)
@@ -673,6 +676,46 @@ def test_a_model_both_weeks_ran_is_not_the_drop_between_them(
     lane = next(row for row in result["sources"] if row["source"] == "model")
     assert lane["state"] == "not_it"
     assert lane["reason"] == "Ran in 80% of sessions in both periods"
+
+
+def test_an_eval_version_that_scored_both_weeks_is_not_their_difference(
+    auth_client, observe_project, subject, eval_template, monkeypatch
+):
+    """An eval's pass rate against the week before: a version from the first
+    morning of the earlier week scored both, one from the day the later week
+    starts scored that one alone."""
+    eval_template.config = {"output": "Pass/Fail"}
+    eval_template.save(update_fields=["config"])
+    check = CustomEvalConfig.objects.create(
+        name="Tone", project=observe_project, eval_template=eval_template
+    )
+    now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    earlier = [(ago, 20, 16) for ago in (13.6, 12, 11, 10, 9, 8)]
+    _seeded(observe_project, subject, now, [*earlier, (6, 40, 14), (3, 40, 14)])
+    facts = TopicSessionFact.no_workspace_objects.filter(project=observe_project)
+    for outcome, passed in (("resolved", True), ("unresolved", False)):
+        facts.filter(outcome=outcome).update(evals={str(check.pk): {"passed": passed}})
+    body = {
+        **_request(observe_project, subject.pk),
+        "start": (now - timedelta(days=14)).isoformat(),
+        "end": now.isoformat(),
+        "split_at": (now - timedelta(days=7)).isoformat(),
+    }
+
+    def asked(landed):
+        version = lanes.event("eval", "tone", landed, "Tone v4", "from Evals")
+        version["diff"] = {"config_id": str(check.pk), "version": 4}
+        row = _row(_start(auth_client, _with_measure(body, f"eval:{check.pk}")))
+        result, _ = _explained(row, monkeypatch, [version])
+        WhyExplanation.no_workspace_objects.filter(pk=row.pk).delete()
+        lane = next(row for row in result["sources"] if row["source"] == "eval")
+        return result["verdict"]["kind"], lane
+
+    kind, lane = asked(now - timedelta(days=13, hours=15))
+    assert (kind, lane["state"]) == ("unknown", "not_it")
+    assert lane["reason"] == "Scored 94% of sessions before and 100% after"
+    kind, lane = asked(now - timedelta(days=6, hours=20))
+    assert (kind, lane["state"]) == ("eval_changed", "cause")
 
 
 def test_a_month_against_the_one_before_finds_a_switch_ten_days_ago(

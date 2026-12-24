@@ -1546,7 +1546,7 @@ EARLY = event("prompt", ONSET - 6 * DAY, "Prompt v2")
 BROKE = event("tool", ONSET + 4 * DAY, "Search errors up")
 
 
-def across(events, comparisons, delta=-16.0):
+def across(events, comparisons, delta=-16.0, **given):
     """A question that sets a week against the one before it."""
     return explain.explain(
         change(delta, before=66.0),
@@ -1557,6 +1557,7 @@ def across(events, comparisons, delta=-16.0):
         metric="resolution",
         unit="%",
         stretch=STRETCH,
+        **given,
     )
 
 
@@ -1682,6 +1683,39 @@ def test_a_change_with_no_share_of_each_week_stays_not_tested():
     result = across([EARLY], {EARLY["id"]: compared(-30.0, share=0.8)})
     assert states(result)["prompt"] == explain.NOT_TESTED
     assert result["verdict"]["kind"] == explain.TIMING
+
+
+def test_an_eval_that_scored_both_weeks_is_not_what_sets_them_apart():
+    """The number is the Tone eval's pass rate. Its new version is the answer
+    only where it took over between the two weeks; one that scored much of
+    both is an open lead at most, beside the tool that broke."""
+    tone = {
+        **event("eval", ONSET - 6 * DAY, "Tone v4"),
+        "diff": {"config_id": "tone", "version": 4},
+    }
+
+    def asked(before, after, *others):
+        read = {tone["id"]: {"shares": {"before": before, "after": after}}}
+        return across([tone, *others], read, eval_config_id="tone")
+
+    both = asked(0.94, 1.0, BROKE)
+    assert states(both) == strip(eval=explain.NOT_IT, tool=explain.NOT_TESTED)
+    assert both["cause_event_id"] is None and both["family"] is None
+    assert both["verdict"]["sentence"].startswith("Search errors up landed")
+    row = next(row for row in both["sources"] if row["source"] == "eval")
+    assert row["reason"] == "Scored 94% of sessions before and 100% after"
+    assert asked(1.0, 1.0)["verdict"]["sentence"] == (
+        "Tone v4 landed within the days compared, but about the same share of "
+        "sessions had it in both periods, so it does not explain the drop."
+    )
+
+    took_over = asked(0.0, 0.9, BROKE)
+    assert took_over["verdict"]["kind"] == explain.EVAL_CHANGED
+    assert took_over["cause_event_id"] == tone["id"]
+    for before, after in ((0.6, 1.0), (0.0, 0.3)):
+        partly = asked(before, after)
+        assert partly["verdict"]["kind"] == explain.TIMING
+        assert states(partly)["eval"] == explain.NOT_TESTED
 
 
 def test_changes_that_landed_together_explain_only_what_the_later_week_ran_more():
