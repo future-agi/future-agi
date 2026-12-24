@@ -437,7 +437,8 @@ mockTest.describe('F10 background-safe eval fixture', () => {
 scopeTest('SKILLS-E2E-115: F15 inspect the changed skill on both release cards',meta(15,'Verify the skill that changed across two reviewed context releases',
   ['Release context v1, move one linked skill and refresh its link in v2', 'Independently approve the new release', 'Inspect Runtime and the receipt'],
   ['The refreshed dependency references the new immutable skill version and both cards identify that same skill']),async ({scopeActors,browser,request},info) => {
-  scopeTest.setTimeout(240000);
+  // Five page loads, each with up to UI_READY for its read, plus 180 s for the fixture.
+  scopeTest.setTimeout(480000);
   const s = await createTraceScenario(scopeActors.owners[0],request);
   const module = '../../lib/skills-r3/j6-scenario.mjs';
   const {actorOf, publicApi, publishContextVersion, moveProduction} = await import(module);
@@ -467,12 +468,18 @@ scopeTest('SKILLS-E2E-115: F15 inspect the changed skill on both release cards',
     await s.waitForTraces(2);
     const ctx = await scopeActors.openContext(browser,scopeActors.ownerA);
     const page = await ctx.newPage();
+    // Both pages draw the changed skills from this read (ContextReleaseCard.jsx).
+    const comparison = (response:Response) => {
+      const url = new URL(response.url());
+      return response.request().method() === 'GET' && url.pathname.endsWith('/model-hub/skills/comparison/')
+        && url.searchParams.get('resource_id') === s.context.id;
+    };
     for (const url of [`/dashboard/skills/contexts/${s.context.id}?tab=runtime`,`/dashboard/skills/contexts/${s.context.id}/review?request=${sent.id}`]) {
-      await page.goto(url);
+      await awaitPageRead(page,comparison,'skills-115.release-card',() => page.goto(url));
       const changed = page.locator('[data-section="changed-skills"]');
       await expect(changed).toContainText(s.refund.name);
       await expect(changed).not.toContainText(s.tone.name);
-      if (url.endsWith('tab=runtime')) await captureState(page,info,'context-runtime--release-card',() => expect(changed).toContainText(s.refund.name));
+      if (url.endsWith('tab=runtime')) await captureState(page,info,'context-runtime--release-card',() => expect(changed).toContainText(s.refund.name),comparison);
     }
   } finally { await s.revoke(); }
 });
