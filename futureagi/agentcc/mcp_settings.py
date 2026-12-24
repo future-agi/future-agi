@@ -121,6 +121,67 @@ def masked_mcp_pair(old: Any, new: Any) -> tuple[Any, Any]:
     return old_masked, new_masked
 
 
+def _not_kept(server_id: str, field: str) -> MCPCredentialNotKept:
+    return MCPCredentialNotKept(
+        f"Enter mcp.servers.{server_id}.{field} again. A saved value is kept only "
+        "for the same server and URL."
+    )
+
+
+def mcp_server_with_unsent_credentials(server_id: str, sent: Any, saved: Any) -> Any:
+    """``sent``, one edited server, with the saved credential it left out.
+
+    The edit form never holds a saved credential. It sends ``auth`` only to
+    replace it, to rename an API key's header (``auth`` without a key) or to
+    remove it (``auth.type`` "none"), so no ``auth`` means keep. Kept only at
+    the URL it was saved with, as in ``mcp_server_with_saved_credentials``;
+    anything else raises MCPCredentialNotKept instead of dropping it unsaid.
+    A connector's ``part_values``, which the form does not show, stay the same way,
+    and its catalog record always: its approvals at /mcp hold by that record.
+    """
+    if not isinstance(sent, Mapping) or not isinstance(saved, Mapping):
+        return sent
+    result = dict(sent)
+    record = {k: saved[k] for k in ("catalog_ref", "catalogRef") if k in saved}
+    if not {"catalog_ref", "catalogRef"} & set(sent):
+        result.update(record)
+    moved = sent.get("url") != saved.get("url")
+    part_values = saved.get("part_values")
+    if part_values and not moved and not {"part_values", "partValues"} & set(sent):
+        result["part_values"] = copy.deepcopy(part_values)
+    auth = sent.get("auth")
+    raw_saved_auth = saved.get("auth")
+    saved_auth = raw_saved_auth if isinstance(raw_saved_auth, Mapping) else {}
+    if isinstance(auth, Mapping):
+        renames_header = (
+            auth.get("type") == "api_key"
+            and _holds_value(auth.get("header"))
+            and not any(_holds_value(auth.get(key)) for key in MCP_CREDENTIAL_KEYS)
+        )
+        if renames_header:
+            if (
+                moved
+                or saved_auth.get("type") != "api_key"
+                or not _holds_value(saved_auth.get("key"))
+            ):
+                raise _not_kept(server_id, "auth.key")
+            result["auth"] = {**auth, "key": saved_auth["key"]}
+        return result
+    if auth is not None or sent.get("credential") is not None:
+        return result
+    held = next((k for k in MCP_CREDENTIAL_KEYS if _holds_value(saved_auth.get(k))), "")
+    if held:
+        if moved:
+            raise _not_kept(server_id, f"auth.{held}")
+        result["auth"] = copy.deepcopy(dict(saved_auth))
+    credential = saved.get("credential")
+    if isinstance(credential, Mapping):
+        if moved and credential.get("secret"):
+            raise _not_kept(server_id, "credential.secret.value")
+        result["credential"] = copy.deepcopy(dict(credential))
+    return result
+
+
 def mcp_server_with_saved_credentials(server_id: str, sent: Any, saved: Any) -> Any:
     """``sent`` server settings with each placeholder put back as ``saved`` has it.
 

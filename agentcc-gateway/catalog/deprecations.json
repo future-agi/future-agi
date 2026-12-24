@@ -1,5 +1,5 @@
 {
-  "$comment": "Model shutdown calendar (plan V3), read by modeldb.ParseDeprecations. Each key is a model id as its vendor names it (the vendor's own API), or <host>/<model id> where a host such as Azure retires the model on another day; a host entry wins for a provider of that type (its api_format, or vertex for a Gemini-format provider on Vertex AI; modeldb.DeprecationHost), whatever the provider is named. shutdown_date is the first day the model no longer serves, and a request for it from that day is refused with 410 model_expired, naming the replacement. Every date that the vendored modeldb/litellm.json also carries is checked against it by TestDeprecationsAgreeWithLiteLLM.",
+  "$comment": "Model shutdown calendar (plan V3), read by modeldb.ParseDeprecations. Each key is a model id as its vendor names it (the vendor's own API), or <host>/<model id> where a host such as Azure retires the model on another day; a host entry wins for a provider of that type (its api_format, or vertex for a Gemini-format provider on Vertex AI; modeldb.DeprecationHost), whatever the provider is named. An openai/<model id> entry holds for OpenAI's own API only, never for a reseller, a proxy or Azure, which may still serve the model: every text model is entered this way. shutdown_date is the first day the model no longer serves, and a request for it from that day is refused with 410 model_expired, naming the replacement. Every date that the vendored modeldb/litellm.json also carries is checked against it by TestDeprecationsAgreeWithLiteLLM.",
   "models": {
     "dall-e-2": {
       "shutdown_date": "2026-05-12",
@@ -86,67 +86,62 @@
       "replacement": "gemini-3.1-flash-image",
       "source": "https://ai.google.dev/gemini-api/docs/deprecations"
     },
-    "gpt-5": {
+    "openai/gpt-5": {
       "shutdown_date": "2026-12-11",
       "replacement": "gpt-6.2-sol",
       "source": "https://platform.openai.com/docs/deprecations"
     },
-    "gpt-5-mini": {
+    "openai/gpt-5-mini": {
       "shutdown_date": "2026-12-11",
       "replacement": "gpt-6.1-terra",
       "source": "https://platform.openai.com/docs/deprecations"
     },
-    "gpt-5-nano": {
+    "openai/gpt-5-nano": {
       "shutdown_date": "2026-12-11",
       "replacement": "gpt-6-luna",
       "source": "https://platform.openai.com/docs/deprecations"
     },
-    "gpt-5-pro": {
+    "openai/gpt-5-pro": {
       "shutdown_date": "2026-12-11",
       "replacement": "gpt-6.2-sol",
       "source": "https://platform.openai.com/docs/deprecations"
     },
-    "o3": {
+    "openai/o3": {
       "shutdown_date": "2026-12-11",
       "replacement": "gpt-6.2-sol",
       "source": "https://platform.openai.com/docs/deprecations"
     },
-    "o3-pro": {
+    "openai/o3-pro": {
       "shutdown_date": "2026-12-11",
       "replacement": "gpt-6.2-sol",
       "source": "https://platform.openai.com/docs/deprecations"
     },
-    "codestral-2508": {
-      "shutdown_date": "2026-12-31",
-      "replacement": "devstral-latest",
-      "source": "https://openrouter.ai/models"
-    },
-    "gpt-5-2025-08-07": {
+    "openai/gpt-5-2025-08-07": {
       "shutdown_date": "2026-12-11",
       "replacement": "gpt-6.2-sol",
       "source": "https://platform.openai.com/docs/deprecations"
     },
-    "gpt-5-mini-2025-08-07": {
+    "openai/gpt-5-mini-2025-08-07": {
       "shutdown_date": "2026-12-11",
       "replacement": "gpt-6.1-terra",
       "source": "https://platform.openai.com/docs/deprecations"
     },
-    "gpt-5-nano-2025-08-07": {
+    "openai/gpt-5-nano-2025-08-07": {
       "shutdown_date": "2026-12-11",
       "replacement": "gpt-6-luna",
       "source": "https://platform.openai.com/docs/deprecations"
     },
-    "gpt-5-pro-2025-10-06": {
+    "openai/gpt-5-pro-2025-10-06": {
       "shutdown_date": "2026-12-11",
       "replacement": "gpt-6.2-sol",
       "source": "https://platform.openai.com/docs/deprecations"
     },
-    "o3-2025-04-16": {
+    "openai/o3-2025-04-16": {
       "shutdown_date": "2026-12-11",
       "replacement": "gpt-6.2-sol",
       "source": "https://platform.openai.com/docs/deprecations"
     },
-    "o3-pro-2025-06-10": {
+    "openai/o3-pro-2025-06-10": {
       "shutdown_date": "2026-12-11",
       "replacement": "gpt-6.2-sol",
       "source": "https://platform.openai.com/docs/deprecations"

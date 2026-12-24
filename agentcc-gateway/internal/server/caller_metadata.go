@@ -270,7 +270,8 @@ func isBlockedMetadataKey(key string) bool {
 // "route_reason." is the routing evidence the router records
 // (routing.RouteReason*).
 // "license_", "inspection_", and "edge_cache" are reserved for server-managed
-// license auth, inspection dispatch, and edge-cache headers/opt-in.
+// license auth, inspection dispatch, and edge-cache headers, opt-in and worker
+// markers (applyCacheHeaders).
 var reservedMetadataPrefixes = []string{
 	"auth_", "key_", "org_", "budget_", "ratelimit_",
 	"cache_", "guardrail_", "credit_", "credits_", "rbac_",
@@ -348,11 +349,6 @@ var reservedMetadataKeys = setOf(
 	"stream_outcome", // Gateway-written cancelled stream marker
 	metadataErrorKey, // a malformed x-agentcc-metadata header's flag (parseMetadataHeader)
 	"endpoint_type", "endpoint_format", "translation_drops",
-
-	// Gmail connector trigger target keys (connectortriggers/gmail_poller.go):
-	// the gateway reads the mailbox user and label from them, so a caller
-	// must not set them.
-	"labelid", "userid",
 	"decision_format", "decision_question_count", // the decision handler's format and question count
 	"privacy_mode", "privacy_redacted", // the request's redaction mode comes from the org and the gateway, never the caller
 	"gateway_log_storage_mode", "inspection_operation", // gateway-written log storage mode (ZDR) and inspection surface
@@ -360,10 +356,10 @@ var reservedMetadataKeys = setOf(
 	"tools_requested", "tools_filtered",
 	"assistants_operation", "vector_stores_operation", "files_operation",
 	"edge_cache", "edge_cache_control", "edge_cache_etag", "edge_cache_vary",
-	// Edge worker markers, the async marker and the conditional request are
-	// set by the server from request headers (applyCacheHeaders) and gate a
-	// 304: only a current edge worker's synchronous revalidation gets one.
-	"edge_region", "edge_worker_version", "if_none_match", "async_request",
+	// The conditional request is set by the server from the If-None-Match
+	// header (applyCacheHeaders) and gates a 304: only a current edge worker's
+	// synchronous revalidation gets one.
+	"if_none_match",
 	capability.MetaNoPerfDisclosure,
 )
 

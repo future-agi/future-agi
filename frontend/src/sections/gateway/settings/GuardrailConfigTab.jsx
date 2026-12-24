@@ -1425,8 +1425,9 @@ const GuardrailConfigTab = ({
           </Typography>
         )}
         <Typography typography="s2" color="text.secondary" sx={{ mt: 1 }}>
-          Fail open never applies to a check that rewrites the request: if one
-          does not finish, the request is refused.
+          Fail open never applies to a check that rewrites the request, or to a
+          blocking check whose key or settings are wrong: the request is
+          refused.
         </Typography>
       </Section>
 

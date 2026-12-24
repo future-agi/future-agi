@@ -2,9 +2,10 @@
 
 Combines each organization's saved Data Retention policy (`gateway_logs`) with
 its gateway privacy TTL (`AgentccOrgConfig.privacy.retention.request_log_days`),
-applying the stricter window whenever both are configured. This job expires no
-log of an organization that chose neither: a window that comes from its billing
-plan counts only while `ee.usage` says plan windows are enforced. On Cloud the
+applying the stricter window whenever both are configured. A TTL saved on v1.68,
+which never applied it, waits until it is changed (`enforced_privacy`). This job
+expires no log of an organization that chose neither: a window that comes from its
+billing plan counts only while `ee.usage` says plan windows are enforced. On Cloud the
 separate `retention-soft-delete` job of `ee.cloud` applies plan windows to the
 same rows whatever that says.
 
@@ -54,6 +55,50 @@ def extract_privacy_request_log_days(privacy: Any) -> int | None:
     return _positive_int(
         privacy.get("request_log_days") or privacy.get("requestLogDays")
     )
+
+
+# The last gateway migration of the first release that applies the TTL.
+TTL_ENFORCED_SINCE_MIGRATION = ("prism", "0057_agentccapikey_version_guard")
+
+
+def enforced_privacy(org_id: Any, privacy: Any) -> Any:
+    """``privacy`` for whatever expires request logs: empty while its TTL is an old one.
+
+    v1.68 stored ``request_log_days`` and kept every log. So that the upgrade hides
+    none, a TTL from then counts only once a version saved since holds another one;
+    a save of other settings just copies it. In doubt it does not count.
+    """
+    days = extract_privacy_request_log_days(privacy)
+    if days is None:
+        return privacy
+
+    from agentcc.models import AgentccOrgConfig
+    from tfc.utils.upgrade_time import migration_applied_at
+
+    upgraded_at = migration_applied_at(*TTL_ENFORCED_SINCE_MIGRATION)
+    if upgraded_at is not None:
+        versions = AgentccOrgConfig._base_manager.filter(organization_id=org_id)
+        old = versions.filter(created_at__lt=upgraded_at)
+        # In force at the upgrade: the version saved or restored last, unless that
+        # one was deleted since.
+        last = old.filter(deleted=False).order_by("-updated_at").values("pk")[:1]
+        before = old.filter(Q(pk__in=last) | Q(deleted=True))
+        since = versions.filter(created_at__gte=upgraded_at)
+        if days not in _ttls(before) or _ttls(since) - {days}:
+            return privacy
+    logger.info(
+        "gateway_log_ttl_from_before_upgrade_not_applied",
+        org_id=str(org_id),
+        request_log_days=days,
+    )
+    return {}
+
+
+def _ttls(versions: QuerySet[Any]) -> set[int | None]:
+    return {
+        extract_privacy_request_log_days(privacy)
+        for privacy in versions.values_list("privacy", flat=True)
+    }
 
 
 def _policy_row_effective_days(row: Any, *, now: datetime) -> int | None:
@@ -260,7 +305,9 @@ def purge_expired_request_logs(
     for cfg in config_manager.filter(deleted=False, is_active=True).only(
         "organization_id", "privacy"
     ):
-        privacy_by_org[str(cfg.organization_id)] = cfg.privacy
+        privacy_by_org[str(cfg.organization_id)] = enforced_privacy(
+            cfg.organization_id, cfg.privacy
+        )
 
     policy_by_org: dict[str, Any] = {}
     entitlement_by_org: dict[str, int] = {}
@@ -380,7 +427,7 @@ def purge_expired_request_records(
     failed_orgs: list[str] = []
     for cfg in configs:
         org = cfg.organization
-        policy = retention_policy(cfg.privacy)
+        policy = retention_policy(enforced_privacy(org.pk, cfg.privacy))
         saved_days = _saved_gateway_retention_days(org.pk)
         effective_log_days = _stricter_days(policy.request_log_days, saved_days)
         effective_attempt_days = _stricter_days(policy.attempt_days, saved_days)

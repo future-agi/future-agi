@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -197,6 +199,63 @@ func TestApplyCallerMetadataRecordsEachKeyOnce(t *testing.T) {
 
 	if len(rc.CustomMetadataKeys) != 1 {
 		t.Errorf("CustomMetadataKeys = %v, want one entry", rc.CustomMetadataKeys)
+	}
+}
+
+// userId and labelId are the caller's own tags, as user_id is. Each lands
+// under the caller's spelling, which the request log, the span and routing
+// rules read; a property header's name arrives in lower case.
+func TestCallerUserIDAndLabelIDMetadataLand(t *testing.T) {
+	tests := []struct {
+		name    string
+		headers map[string]string
+		body    string
+		want    map[string]string
+	}{
+		{
+			name: "body",
+			body: `{"userId":"u_123","labelId":"vip"}`,
+			want: map[string]string{"userId": "u_123", "labelId": "vip"},
+		},
+		{
+			name:    "metadata header",
+			headers: map[string]string{"x-agentcc-metadata": `{"userId":"u_123","labelId":"vip"}`},
+			want:    map[string]string{"userId": "u_123", "labelId": "vip"},
+		},
+		{
+			name:    "property headers",
+			headers: map[string]string{"x-agentcc-property-userId": "u_123", "x-agentcc-property-labelId": "vip"},
+			want:    map[string]string{"userid": "u_123", "labelid": "vip"},
+		},
+		{
+			name:    "header wins over the body",
+			headers: map[string]string{"x-agentcc-metadata": `{"userId":"u_123"}`},
+			body:    `{"userId":"u_456","labelId":"vip"}`,
+			want:    map[string]string{"userId": "u_123", "labelId": "vip"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			for k, v := range tt.headers {
+				r.Header.Set(k, v)
+			}
+			rc := &models.RequestContext{Metadata: map[string]string{}}
+			// The request-id middleware folds the property headers into
+			// x-agentcc-metadata before any handler reads it.
+			middleware.RequestID(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				applyCallerMetadata(rc, r, json.RawMessage(tt.body))
+			})).ServeHTTP(httptest.NewRecorder(), r)
+
+			if !maps.Equal(rc.Metadata, tt.want) {
+				t.Errorf("Metadata = %v, want %v", rc.Metadata, tt.want)
+			}
+			got := slices.Sorted(slices.Values(rc.CustomMetadataKeys))
+			if want := slices.Sorted(maps.Keys(tt.want)); !slices.Equal(got, want) {
+				t.Errorf("CustomMetadataKeys = %v, want %v", got, want)
+			}
+		})
 	}
 }
 

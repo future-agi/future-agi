@@ -209,7 +209,9 @@ func orgModelMatches(registeredModel, requestedModel, providerID string) bool {
 }
 
 // applyCacheHeaders copies the cache request headers into the metadata the
-// cache plugin reads. Every route that runs the cache plugin calls it.
+// cache plugin reads. Every route that runs the cache plugin calls it. The
+// edge worker and async markers are named in the reserved edge_cache family,
+// so a caller's own edge_region or async_request stays its dimension.
 func applyCacheHeaders(rc *models.RequestContext, r *http.Request) {
 	if v := r.Header.Get("x-agentcc-cache-ttl"); v != "" {
 		rc.Metadata["cache_ttl"] = v
@@ -224,13 +226,13 @@ func applyCacheHeaders(rc *models.RequestContext, r *http.Request) {
 		rc.Metadata["cache_control"] = v
 	}
 	if v := r.Header.Get("x-agentcc-edge-region"); v != "" {
-		rc.Metadata["edge_region"] = v
+		rc.Metadata["edge_cache_region"] = v
 	}
 	if v := r.Header.Get(edge.WorkerVersionHeader); v != "" {
-		rc.Metadata["edge_worker_version"] = v
+		rc.Metadata["edge_cache_worker_version"] = v
 	}
 	if r.Header.Get("x-agentcc-async") == "true" {
-		rc.Metadata["async_request"] = "true"
+		rc.Metadata["edge_cache_async"] = "true"
 		return
 	}
 	if r.Header.Get(edge.WorkerVersionHeader) == edge.WorkerVersion {

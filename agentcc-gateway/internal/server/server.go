@@ -1896,6 +1896,9 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 			"enabled":                 cfg.MCP.Enabled,
 			"virtual_servers_enabled": cfg.MCP.VirtualServersEnabled,
 			"catalog_enabled":         cfg.MCP.CatalogEnabled,
+			"upstream_oauth_enabled":  cfg.MCP.UpstreamOAuthEnabled,
+			"client_oauth_enabled":    cfg.MCP.ClientOAuthEnabled,
+			"k2_apps_enabled":         cfg.MCP.K2AppsEnabled,
 			"managed_servers_count":   len(cfg.MCP.ManagedServers),
 		},
 		"tools": map[string]interface{}{

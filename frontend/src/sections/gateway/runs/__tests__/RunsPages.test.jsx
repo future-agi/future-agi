@@ -1,10 +1,10 @@
 import React from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { palette } from "src/theme/palette";
@@ -12,6 +12,8 @@ import { typography } from "src/theme/typography";
 
 import RunsSection from "../RunsSection";
 import RunDetailSection from "../RunDetailSection";
+import { NO_AGENT_IN_LOG } from "../../logs/explorerLabels";
+import { RUNS_URL, runsPage, serveRequests } from "./runsApi";
 import { grid, mountedGrids } from "../../logs/__tests__/fakeAgGrid";
 import {
   CELL_PADDING_PX,
@@ -33,20 +35,15 @@ const { mockGet, drawer } = vi.hoisted(() => ({
   mockGet: vi.fn(),
   drawer: { props: null },
 }));
-vi.mock("src/utils/axios", () => ({
+vi.mock("src/utils/axios", async () => ({
   default: { get: (...args) => mockGet(...args) },
-  endpoints: { gateway: { requestLogs: "/agentcc/request-logs/" } },
+  endpoints: (await import("./runsApi")).RUN_ENDPOINTS,
 }));
 vi.mock("../../logs/RequestDetailDrawer", () => ({
   default: (props) => {
     drawer.props = props;
     return props.open ? <div role="dialog">drawer {props.logId}</div> : null;
   },
-}));
-// Run links as they are once the runs pages are visible.
-vi.mock("../../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayPageHidden: () => false,
 }));
 
 const row = (over) => ({
@@ -127,28 +124,31 @@ function renderAt(url) {
   );
 }
 
+// Only this file's own mock: restoring them all would also drop the test
+// setup's matchMedia, which the time range control reads.
 beforeEach(() => {
   mockGet.mockReset();
 });
-afterEach(() => vi.restoreAllMocks());
 
 describe("Runs list", () => {
-  it("groups the newest requests by run id and says which window it read", async () => {
-    mockGet.mockResolvedValue({ data: { count: 1234, results: ROWS } });
+  it("lists the API's runs of a time range and says which range it read", async () => {
+    mockGet.mockImplementation(serveRequests(ROWS, { page: { count: 1234 } }));
     renderAt("/dashboard/gateway/runs");
     expect(
       screen.getByRole("heading", { level: 1, name: "Runs" }),
     ).toBeInTheDocument();
     await screen.findAllByRole("link", { name: "Open run" });
     const [url, { params }] = mockGet.mock.calls[0];
-    expect(url).toBe("/agentcc/request-logs/");
-    expect(params).toMatchObject({
-      limit: 500,
+    expect(url).toBe(RUNS_URL);
+    expect(params).toEqual({
+      start: expect.any(String),
+      end: expect.any(String),
+      limit: 50,
       page: 1,
-      ordering: "-started_at",
     });
+    expect(Date.parse(params.end) - Date.parse(params.start)).toBe(86400000);
     expect(
-      screen.getByText(/Runs in the newest 5 of 1,234 requests/),
+      screen.getByText(/2 of 1,234 runs with a request in the last 24 hours\./),
     ).toBeInTheDocument();
     const rows = within(screen.getByTestId("ag-grid"))
       .getAllByRole("row")
@@ -162,9 +162,79 @@ describe("Runs list", () => {
     expect(grid.props.getRowId({ data: { runId: "run-2" } })).toBe("run-2");
   });
 
+  it("asks the API for another range, a search and the next page", async () => {
+    const user = userEvent.setup();
+    mockGet.mockImplementation(serveRequests(ROWS, { page: { count: 120 } }));
+    renderAt("/dashboard/gateway/runs");
+    await screen.findAllByRole("link", { name: "Open run" });
+    const asked = () => mockGet.mock.calls.at(-1)[1].params;
+
+    expect(screen.getByText("Page 1 of 3")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+    const { end } = asked();
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("Page 2 of 3")).toBeInTheDocument();
+    // The same end, so no run moves between the pages.
+    expect(asked()).toMatchObject({ page: 2, end });
+    expect(screen.getByTestId("where")).toHaveTextContent("?page=2");
+
+    await user.click(screen.getByRole("button", { name: "Last 7 days" }));
+    expect(
+      await screen.findByText(/runs with a request in the last 7 days\./),
+    ).toBeInTheDocument();
+    expect(asked().page).toBe(1);
+    expect(Date.parse(asked().end) - Date.parse(asked().start)).toBe(
+      7 * 86400000,
+    );
+
+    await user.type(
+      screen.getByPlaceholderText(/^Search by run/),
+      " checkout ",
+    );
+    await waitFor(() => expect(asked().q).toBe("checkout"));
+    expect(asked().page).toBe(1);
+    expect(mockGet.mock.calls.length).toBeLessThan(8);
+  });
+
+  it("opens on the range, search and page of its URL", async () => {
+    mockGet.mockImplementation(serveRequests(ROWS, { page: { count: 120 } }));
+    renderAt("/dashboard/gateway/runs?range=30d&search=plan&page=2");
+    await screen.findAllByRole("link", { name: "Open run" });
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    const { params } = mockGet.mock.calls[0][1];
+    expect(params).toMatchObject({ q: "plan", page: 2 });
+    expect(Date.parse(params.end) - Date.parse(params.start)).toBe(
+      30 * 86400000,
+    );
+  });
+
+  it("never shows one range's runs under another while it loads", async () => {
+    const user = userEvent.setup();
+    mockGet.mockImplementationOnce(serveRequests(ROWS));
+    renderAt("/dashboard/gateway/runs");
+    await screen.findAllByRole("link", { name: "Open run" });
+    mockGet.mockReturnValue(new Promise(() => {}));
+    await user.click(screen.getByRole("button", { name: "Last 7 days" }));
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("link", { name: "Open run" })).toBeNull();
+    expect(screen.queryByText(/runs with a request in/)).toBeNull();
+  });
+
+  it("says how many agent requests have no run id recorded", async () => {
+    mockGet.mockResolvedValue({
+      data: runsPage([], { unrecorded_request_count: 1200 }),
+    });
+    renderAt("/dashboard/gateway/runs");
+    expect(
+      await screen.findByText(
+        /1,200 agent requests in this time range were stored before run ids were recorded/,
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("opens any run by its id, also one older than the window", async () => {
     const user = userEvent.setup();
-    mockGet.mockResolvedValue({ data: { count: 5, results: ROWS } });
+    mockGet.mockImplementation(serveRequests(ROWS));
     renderAt("/dashboard/gateway/runs");
     await screen.findAllByRole("link", { name: "Open run" });
     await user.type(
@@ -177,10 +247,18 @@ describe("Runs list", () => {
   });
 
   it("explains how runs appear when there are none", async () => {
-    mockGet.mockResolvedValue({ data: { count: 1, results: [ROWS[2]] } });
+    mockGet.mockImplementation(serveRequests([ROWS[2]]));
     renderAt("/dashboard/gateway/runs");
-    expect(await screen.findByText("No agent runs yet")).toBeInTheDocument();
-    expect(screen.getByText(/x-agentcc-run-id/)).toBeInTheDocument();
+    expect(
+      await screen.findByText("No agent runs in the last 24 hours"),
+    ).toBeInTheDocument();
+    // An agent on an API whose log keeps no run already sends the header: the
+    // page names the requests it lists, and those it cannot.
+    const hint = screen.getByText(/x-agentcc-run-id/);
+    expect(hint).toHaveTextContent(
+      /^Chat completion, embedding and rerank requests that send an x-agentcc-run-id header/,
+    );
+    expect(hint).toHaveTextContent(NO_AGENT_IN_LOG);
   });
 
   it("shows an error with Try again", async () => {
@@ -190,11 +268,44 @@ describe("Runs list", () => {
     expect(
       await screen.findByText("Runs could not be loaded"),
     ).toBeInTheDocument();
-    mockGet.mockResolvedValue({ data: { count: 5, results: ROWS } });
+    mockGet.mockImplementation(serveRequests(ROWS));
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(
       (await screen.findAllByRole("link", { name: "Open run" }))[0],
     ).toBeInTheDocument();
+  });
+
+  it("leads from a page past the last one to the first, with its range and search", async () => {
+    const user = userEvent.setup();
+    mockGet.mockRejectedValueOnce({ statusCode: 404, detail: "Invalid page." });
+    renderAt("/dashboard/gateway/runs?range=7d&search=plan&page=3");
+    expect(
+      await screen.findByText("This time range now has fewer pages of runs."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    mockGet.mockImplementation(serveRequests(ROWS));
+    await user.click(
+      screen.getByRole("button", { name: "Open the first page" }),
+    );
+    await screen.findAllByRole("link", { name: "Open run" });
+    expect(mockGet.mock.calls.at(-1)[1].params).toMatchObject({
+      q: "plan",
+      page: 1,
+    });
+    expect(screen.getByTestId("where").textContent).toBe(
+      "/dashboard/gateway/runs?range=7d&search=plan",
+    );
+  });
+
+  it("tries the same page again when it failed for another reason", async () => {
+    const user = userEvent.setup();
+    mockGet.mockRejectedValueOnce({ statusCode: 500, message: "Down" });
+    renderAt("/dashboard/gateway/runs?page=2");
+    expect(await screen.findByText("Down")).toBeInTheDocument();
+    mockGet.mockImplementation(serveRequests(ROWS, { page: { count: 120 } }));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Page 2 of 3")).toBeInTheDocument();
+    expect(mockGet.mock.calls.at(-1)[1].params.page).toBe(2);
   });
 });
 
@@ -273,6 +384,18 @@ describe("Run detail", () => {
     expect(
       await screen.findByText("No requests carry this run id"),
     ).toBeInTheDocument();
+    expect(screen.getByText(/^Check the id/)).toHaveTextContent(
+      NO_AGENT_IN_LOG,
+    );
+  });
+
+  it("never asks for several runs as one: an id with a comma names no run", async () => {
+    mockGet.mockImplementation(serveRequests(RUN));
+    renderAt("/dashboard/gateway/runs/run-1%2Crun-2");
+    expect(
+      await screen.findByText("No requests carry this run id"),
+    ).toBeInTheDocument();
+    expect(mockGet).not.toHaveBeenCalled();
   });
 
   it("puts the partial-run notice before the summary and labels loaded totals and observed time", async () => {
@@ -378,7 +501,7 @@ describe("Run detail", () => {
 
 describe("Runs grid widths", () => {
   const renderRuns = async (rows = ROWS) => {
-    mockGet.mockResolvedValue({ data: { count: rows.length, results: rows } });
+    mockGet.mockImplementation(serveRequests(rows));
     renderAt("/dashboard/gateway/runs");
     await screen.findAllByRole("link", { name: "Open run" });
     return grid.props;
@@ -514,9 +637,7 @@ describe("Runs and run detail over unpriced calls", () => {
   };
 
   it("reads a floor for a run with some unpriced calls and an em dash for one with none priced", async () => {
-    mockGet.mockResolvedValue({
-      data: { count: 4, results: [...ALL_UNPRICED, ...MIXED] },
-    });
+    mockGet.mockImplementation(serveRequests([...ALL_UNPRICED, ...MIXED]));
     renderAt("/dashboard/gateway/runs");
     await screen.findAllByRole("link", { name: "Open run" });
     const rows = within(screen.getByTestId("ag-grid"))
@@ -604,7 +725,7 @@ describe("Runs and run detail over unpriced calls", () => {
 
   it("opens a run by id with a 32 px field and an Open button", async () => {
     const user = userEvent.setup();
-    mockGet.mockResolvedValue({ data: { count: 5, results: ROWS } });
+    mockGet.mockImplementation(serveRequests(ROWS));
     renderAt("/dashboard/gateway/runs");
     await screen.findAllByRole("link", { name: "Open run" });
     const field = screen.getByLabelText("Open a run by id");

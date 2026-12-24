@@ -197,7 +197,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 			storedOK = false
 		}
 	}
-	if storedOK && p.edgeHandler != nil && p.edgeHandler.IsEnabled() && rc.Metadata["async_request"] != "true" && p.edgeHandler.IsEligible(rc) {
+	if storedOK && p.edgeHandler != nil && p.edgeHandler.IsEnabled() && rc.Metadata["edge_cache_async"] != "true" && p.edgeHandler.IsEligible(rc) {
 		if ifNoneMatch, ok := rc.Metadata["if_none_match"]; ok {
 			if p.edgeHandler.CheckConditional(rc, ifNoneMatch, stored) {
 				resp := stripServedOrigin(restoreCarriage(rc, cacheResponse(rc, stored)))

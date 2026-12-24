@@ -152,6 +152,50 @@ describe("Applied id filter chips", () => {
     ).toBeInTheDocument();
     expect(params().get("api_key_id")).toBe(KEY_ID);
   });
+
+  it("shows the start time a filter needs, and drops it with that filter", async () => {
+    const user = userEvent.setup();
+    window.history.pushState(
+      {},
+      "",
+      "/dashboard/gateway/logs?step=plan&model=gpt-4o",
+    );
+    render(<Page />);
+    const applied = within(
+      screen.getByRole("list", { name: "Applied filters" }),
+    );
+    expect(applied.getByText(/^From: /)).toBeInTheDocument();
+    // The API needs it: there is nothing to remove but the filter itself.
+    expect(applied.queryByRole("button", { name: /^Remove From/ })).toBeNull();
+    await user.click(
+      applied.getByRole("button", { name: "Remove Step: plan" }),
+    );
+    expect(Object.fromEntries(params())).toEqual({ model: "gpt-4o" });
+    expect(applied.queryByText(/^From: /)).toBeNull();
+  });
+
+  it("names a run filter without its id and copies the id", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue();
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const RUN_ID = "3f2a9c1d-7b4e-4a6f-9d2c-8e1f0a5b7c3d";
+    window.history.pushState(
+      {},
+      "",
+      `/dashboard/gateway/logs?run_id=${RUN_ID}`,
+    );
+    render(<Page />);
+    const list = screen.getByRole("list", { name: "Applied filters" });
+    expect(within(list).getByText("Run: this run")).toBeInTheDocument();
+    expect(list.textContent).not.toContain(RUN_ID);
+    await user.click(
+      within(list).getByRole("button", { name: "Copy run reference" }),
+    );
+    expect(writeText).toHaveBeenCalledWith(RUN_ID);
+  });
 });
 
 // D4: the confirmation names the thing in its title and says the consequence

@@ -13,6 +13,7 @@ from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.serializers.contracts import GatewayConfigPatchRequestSerializer
 from agentcc.services import (
     config_push,
+    connector_catalog,
     connector_virtual_bundles,
     managed_tool_usage,
     mcp_revisions,
@@ -22,7 +23,7 @@ from agentcc.services.config_push import (
     _build_payload,
     validate_org_config,
 )
-from agentcc.views import connector_catalog
+from agentcc.services.gateway_admin import mcp_probe
 from tfc.utils.serializer_fields import JsonValueField
 
 UPDATE_CONFIG = "/agentcc/gateways/default/update-config/"
@@ -280,20 +281,29 @@ def _sync_routing_policies(org, user, client):
     assert response.status_code == status.HTTP_200_OK, response.content
 
 
+_LISTING = {
+    "ok": True,
+    "era": "2025-06-18",
+    "tools": [{"name": "search", "read_only_hint": True}],
+    "tool_count": 1,
+    "tools_hash": "a" * 64,
+}
+
+
 def _connect_server(org, user, client):
-    connector_catalog._persist_org_mcp_server(
-        org,
-        server_id="linear",
-        server_entry={"url": "https://mcp.linear.app/mcp"},
-        actor=user,
-        change_description="Add connector linear",
-    )
+    with patch.object(mcp_probe, "probe", return_value=_LISTING):
+        connector_catalog.add_connector(
+            org,
+            "cloudflare-docs-mcp",
+            provider_id="vendor-mcp",
+            mode="agent",
+            url_variables={},
+            actor=user,
+        )
 
 
 def _remove_server(org, user, client):
-    connector_catalog._remove_org_mcp_servers(
-        org, canonical_app_id="github", raw_app_id="github", actor=user
-    )
+    connector_catalog.remove_connector(org, "aws-knowledge-mcp", actor=user)
 
 
 def _save_bundle(org, user, client):
@@ -340,7 +350,13 @@ class TestUnrelatedSavesKeepTheSections:
             is_active=True,
             mcp={
                 "enabled": True,
-                "servers": {"github": {"url": "https://api.github.com/mcp"}},
+                "servers": {
+                    "github": {"url": "https://api.github.com/mcp"},
+                    "aws-knowledge-mcp": {
+                        "url": "https://knowledge-mcp.global.api.aws",
+                        "catalog_ref": "aws-knowledge-mcp/vendor-mcp@1.0.0",
+                    },
+                },
             },
             **copy.deepcopy(KEPT_SECTIONS),
         )

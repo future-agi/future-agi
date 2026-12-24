@@ -1,8 +1,9 @@
 # SIEM export
 
-> **Status on `dev`:** Automated SIEM destination delivery (such as Splunk HEC
-> delivery workers and destination management endpoints) is **not shipped in
-> this branch yet**.
+> **Status:** SIEM destinations can be managed through the API, and exports of
+> MCP tool calls are queued while `AGENTCC_SIEM_EXPORT_ENABLED` is on. **Nothing
+> sends them by itself yet:** an operator has to run
+> `python manage.py agentcc_siem_deliver` regularly.
 
 ## What is available today
 
@@ -25,11 +26,8 @@ cannot turn it on.
 In the Console, Settings > General includes a **SIEM export** card that reads
 `mcp-status` `features.siem_export` and displays **Checking...**, **On**,
 **Off**, or **Could not be checked** (naming `AGENTCC_SIEM_EXPORT_ENABLED=true`
-on self-hosted deployments when Off). The MCP Management page checks the same
-flag alongside MCP enablement to show or hide its SIEM export action.
+on self-hosted deployments when Off).
 
-Because the backend SIEM destination API, delivery queue
-(`agentcc.services.siem_delivery`), and delivery worker/command are not present
-in this branch — and `mcp-status` does not yet advertise
-`features.siem_export` — setting `AGENTCC_SIEM_EXPORT_ENABLED=true` alone does
-not queue or deliver audit events to external SIEM receivers.
+Setting `AGENTCC_SIEM_EXPORT_ENABLED=true` queues exports for the saved
+destinations (`agentcc.services.siem_delivery`) but does not send them. The
+command `agentcc_siem_deliver` sends what is due, and no schedule runs it.

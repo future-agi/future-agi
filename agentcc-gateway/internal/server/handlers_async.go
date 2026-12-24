@@ -476,9 +476,9 @@ func stripEdgeRevalidation(m map[string]string) {
 		return
 	}
 	delete(m, "if_none_match")
-	delete(m, "edge_worker_version")
-	delete(m, "edge_region")
-	m["async_request"] = "true"
+	delete(m, "edge_cache_worker_version")
+	delete(m, "edge_cache_region")
+	m["edge_cache_async"] = "true"
 }
 
 func storedJobPrincipal(keyID, orgID string) string {

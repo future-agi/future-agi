@@ -17,6 +17,7 @@ from agentcc.services.key_metadata import (
     RL_SESSION_METERING_PURPOSE,
 )
 from agentcc.services.notification_filters import entry_is_error as _entry_is_error
+from agentcc.services.request_log_facts import entry_facts, with_facts
 
 logger = structlog.get_logger(__name__)
 
@@ -889,14 +890,16 @@ def _stored_payload_bytes(obj: AgentccRequestLog) -> int:
 
     Measured after truncation and header masking, as the row is saved: the
     request and response bodies, headers, metadata, guardrail results and
-    error message. The fixed-size columns are not counted.
+    error message. The fixed-size columns are not counted, and neither are the
+    gateway's own facts about the request, which are kept in metadata only
+    because they have no column: they never raise what a request's log costs.
     """
     return (
         _json_bytes(obj.request_body)
         + _json_bytes(obj.response_body)
         + _json_bytes(obj.request_headers)
         + _json_bytes(obj.response_headers)
-        + _json_bytes(obj.metadata)
+        + _json_bytes(with_facts(obj.metadata or {}, {}))
         + _json_bytes(obj.guardrail_results)
         + len((obj.error_message or "").encode("utf-8"))
     )
@@ -1029,7 +1032,9 @@ def _ingest_org_logs(org, logs):
                 user_id=entry.get("user_id", ""),
                 session_id=_sanitize_session_id(entry.get("session_id", "")),
                 routing_strategy=entry.get("routing_strategy", ""),
-                metadata=_sanitize_entry_metadata(metadata),
+                metadata=with_facts(
+                    _sanitize_entry_metadata(metadata), entry_facts(entry)
+                ),
                 request_body=_truncate_json(entry.get("request_body")),
                 response_body=_truncate_json(entry.get("response_body")),
                 request_headers=_sanitize_headers(entry.get("request_headers")),
@@ -1419,6 +1424,7 @@ _SHORTENED_COLUMNS = frozenset(
 def _retention_cutoff(org, now=None):
     """Return the request-log retention cutoff for ``org``, or ``None``."""
     from agentcc.models.org_config import AgentccOrgConfig
+    from agentcc.services.retention import enforced_privacy
 
     config = (
         AgentccOrgConfig.no_workspace_objects.filter(
@@ -1429,7 +1435,7 @@ def _retention_cutoff(org, now=None):
     )
     if config is None or not isinstance(config.privacy, dict):
         return None
-    retention = config.privacy.get("retention")
+    retention = enforced_privacy(org.pk, config.privacy).get("retention")
     if not isinstance(retention, dict):
         return None
     days = retention.get("request_log_days")

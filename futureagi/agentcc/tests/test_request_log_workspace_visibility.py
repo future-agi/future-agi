@@ -505,3 +505,32 @@ def test_no_workspace_selected_keeps_the_shared_scope(
     # Without a workspace the shared mixin decides: an Owner or Admin reads
     # the organization, anyone else reads nothing.
     assert _request_ids(view_class, request) == expected
+
+
+@pytest.mark.parametrize(
+    ("role", "level", "whole_run"),
+    [
+        (OrganizationRoles.OWNER, Level.OWNER, True),
+        (OrganizationRoles.ADMIN, Level.ADMIN, True),
+        (OrganizationRoles.MEMBER, Level.MEMBER, False),
+        (OrganizationRoles.MEMBER_VIEW_ONLY, Level.VIEWER, False),
+    ],
+)
+def test_a_run_holds_only_the_requests_logs_lists(scope, role, level, whole_run):
+    """The runs list and a run's page read the rows Logs reads, for each role."""
+    actor, membership = _actor(scope.organization, role, level)
+    if not whole_run:
+        _join(actor, membership, [scope.second])
+    for row in scope.rows.values():
+        row.metadata = {"gateway_log": {"agent": {"run_id": "run-1"}}}
+    AgentccRequestLog.no_workspace_objects.bulk_update(
+        scope.rows.values(), ["metadata"]
+    )
+    client = session_client_for(actor, scope.organization, scope.second)
+    expected = ALL_ROWS if whole_run else ["scope-second"]
+    assert _listed(client) == expected
+    assert _listed(client, run_id="run-1") == expected
+    response = client.get(f"{LOGS}runs/", WINDOW)
+    assert response.status_code == 200, response.content
+    [run] = response.json()["results"]
+    assert run["request_count"] == len(expected)

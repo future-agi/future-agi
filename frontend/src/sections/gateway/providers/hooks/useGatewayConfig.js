@@ -36,14 +36,19 @@ export function asRequestError(err, action) {
 // update a connector save makes (markMCPOnFromSave).
 export { GATEWAY_CONFIG_QUERY_KEY } from "./gatewayConfigCache";
 
+// The stored org config (useOrgConfig). Guardrail, cache and routing saves post
+// every section of it, so a copy read before another write would undo that one.
+const ORG_CONFIG_QUERY_KEY = "agentcc-org-config";
+
 // Returned from every config mutation's onSuccess, so the mutation (and the
 // dialog that closes on it) settles only once the config has been re-read:
 // otherwise Edit, clicked straight after Save, opens on the cached config from
 // before the save. The other keys are refreshed without waiting.
 export function refreshGatewayConfig(queryClient, ...alsoStaleKeys) {
-  alsoStaleKeys.forEach((queryKey) =>
-    queryClient.invalidateQueries({ queryKey }),
-  );
+  [
+    [ORG_CONFIG_QUERY_KEY],
+    ...alsoStaleKeys.filter(([name]) => name !== ORG_CONFIG_QUERY_KEY),
+  ].forEach((queryKey) => queryClient.invalidateQueries({ queryKey }));
   return queryClient.invalidateQueries({
     queryKey: [GATEWAY_CONFIG_QUERY_KEY],
   });
@@ -167,8 +172,6 @@ export function useProviderHealth(gatewayId) {
 
 const refreshWithProviderHealth = (queryClient) =>
   refreshGatewayConfig(queryClient, ["agentcc-provider-health"]);
-const refreshWithOrgConfig = (queryClient) =>
-  refreshGatewayConfig(queryClient, ["agentcc-org-config"]);
 
 async function postForResult(url, body) {
   const { data } = await axios.post(url, body, REQUEST_CONFIG);
@@ -212,7 +215,7 @@ export function useToggleGuardrail() {
         name,
         enabled,
       }),
-    refreshWithOrgConfig,
+    refreshGatewayConfig,
   );
 }
 
@@ -223,7 +226,7 @@ export function useUpdateGuardrail() {
         name,
         config,
       }),
-    refreshWithOrgConfig,
+    refreshGatewayConfig,
   );
 }
 
@@ -231,7 +234,7 @@ export function useSetBudget() {
   return useGatewayConfigWrite(
     ({ gatewayId, level, config }) =>
       postForResult(endpoints.gateway.setBudget(gatewayId), { level, config }),
-    (queryClient) => refreshGatewayConfig(queryClient),
+    refreshGatewayConfig,
   );
 }
 
@@ -239,7 +242,7 @@ export function useRemoveBudget() {
   return useGatewayConfigWrite(
     ({ gatewayId, level }) =>
       postForResult(endpoints.gateway.removeBudget(gatewayId), { level }),
-    refreshWithOrgConfig,
+    refreshGatewayConfig,
   );
 }
 

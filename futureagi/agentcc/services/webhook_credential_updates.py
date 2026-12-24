@@ -1,4 +1,9 @@
-"""Locked webhook writes: context and ciphertexts change together or not at all."""
+"""Locked webhook writes: context and ciphertexts change together or not at all.
+
+While FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false says that a release from before
+encrypted storage may still run, a write also keeps the clear columns, the only
+ones that release delivers from. This release reads the encrypted ones either way.
+"""
 
 from django.db import router, transaction
 from rest_framework.exceptions import ValidationError
@@ -12,6 +17,7 @@ from agentcc.services.webhook_credential_access import (
     read_delivery_material,
     storage_context,
 )
+from model_hub.utils.credential_encryption import fernet_writes_opted_out
 
 WEBHOOK_SECRETS_REQUIRED = (
     "Enter the header values and the signing secret again (or an empty "
@@ -48,8 +54,9 @@ def create_webhook(validated_data):
     row = AgentccWebhook(**values)
     # Credentials live only in the encrypted columns: the clear headers and
     # secret columns keep their empty defaults.
-    row.headers = {}
-    row.secret = ""
+    keep_clear = fernet_writes_opted_out()
+    row.headers = headers if keep_clear else {}
+    row.secret = secret if keep_clear else ""
     using = router.db_for_write(AgentccWebhook, instance=row)
     with transaction.atomic(using=using):
         row.encrypted_headers = codec.encrypt_for_storage(
@@ -119,6 +126,9 @@ def _credential_changes(row, changes):
         for field, value in supplied.items()
     }
     encrypted["credential_storage_version"] = codec.STORAGE_VERSION
+    if fernet_writes_opted_out():
+        encrypted.update(supplied)
+        return encrypted
     # The row now reads only from the encrypted columns (version 1), so blank
     # BOTH clear columns: no stale value is left behind in clear text.
     encrypted["headers"] = {}

@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"math"
 	"slices"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
@@ -323,8 +324,8 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 
 	if (source == models.CostSourceModelDB || source == models.CostSourceUnpriced || source == "") && (card.Source == models.PriceSourceModelDB || card.Source == "") {
 		for _, model := range candidates {
-			if cost, ok := db.CalculateProviderCostAt(model, a.Provider, table, usage.PromptTokens, usage.CompletionTokens, opts, billingTime(rc)); ok {
-				return cost * p.aliasFactor(rc), true, true
+			if price, ok := ownKeyPricing(db, model, a.Provider, table, billingTime(rc)); ok && price.InputPerToken > 0 {
+				return price.Calculate(usage.PromptTokens, usage.CompletionTokens, opts) * p.aliasFactor(rc), true, true
 			}
 		}
 		// If the modeldb card only had output pricing with zero input pricing,
@@ -344,7 +345,7 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 			}
 		}
 		for _, model := range orgCandidates {
-			if cat, ok := db.ProviderPricingAt(model, a.Provider, table, billingTime(rc)); ok && cat.InputPerToken > 0 {
+			if cat, ok := ownKeyPricing(db, model, a.Provider, table, billingTime(rc)); ok && cat.InputPerToken > 0 {
 				input := cat.OrgPromptCost(usage.PromptTokens, opts, card.Prompt)
 				output := float64(usage.CompletionTokens) * card.Completion
 				return input + output, true, true
@@ -352,6 +353,22 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 		}
 	}
 	return 0, false, false
+}
+
+// ownKeyPricing is what an own-key call is priced at: the serving provider's
+// own price, else the list price of the model's vendor. The table has no price
+// for many models a known vendor serves for another (OpenAI's newest models on
+// Azure). Left unpriced, such a call counts nothing toward a key's spend limit
+// or a warn or throttle budget, and its whole worst-case hold toward a hard
+// one. A managed call never comes here: it is billed on sourced prices only.
+func ownKeyPricing(db *modeldb.ModelDB, model, provider, table string, at time.Time) (*modeldb.PricingInfo, bool) {
+	if price, ok := db.ProviderPricingAt(model, provider, table, at); ok {
+		return price, true
+	}
+	if db.StatedFree(model, provider, table) {
+		return nil, false
+	}
+	return db.GetPricingAt(db.PriceKey(model, provider, table), at)
 }
 
 func (p *Plugin) isStatedFree(rc *models.RequestContext, a *models.Attempt, orgPricing *tenant.CostTrackingConfig) bool {

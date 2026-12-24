@@ -10,7 +10,7 @@ const DIMENSIONS = REQUEST_DIMENSION_OPTIONS.map(({ value }) => value);
 const GROUPS = {
   usage: ["", ...DIMENSIONS],
   cost: COST_DIMENSION_OPTIONS.map(({ value }) => value),
-  errors: ["status_code", ...DIMENSIONS],
+  errors: ["status_code", "error_category", ...DIMENSIONS],
 };
 
 // Links carry instants, never zone-less local dates or JS's normalized Feb 30.

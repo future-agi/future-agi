@@ -22,10 +22,10 @@ const OFF = {
 };
 
 // Once a catalog connector is added, a key reaches its tools through its own
-// virtual server, never through the organization's access default, so the
+// virtual server, and at /mcp when the organization default lists it, so the
 // drawer's Access control section says where, and whose approvals apply.
 const KEY_ACCESS =
-  "Keys reach this connector's tools through its own virtual server, which applies its approvals, and never through the organization default. Copy the endpoint from MCP > Virtual servers.";
+  "Keys reach this connector's tools through its own virtual server, and at /mcp when the organization default includes it. Its approvals apply at both. Copy the endpoint from MCP > Virtual servers.";
 // The connector's own virtual server was deleted, or edited to leave the
 // connector out. The line names it by its slug, which is the connector's
 // server id, as MCP > Virtual servers lists it, and says what restores it in

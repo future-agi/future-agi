@@ -3,28 +3,27 @@ import { describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent } from "src/utils/test-utils";
 
 import RunCards from "../RunCards";
-import { groupRuns } from "../runModel";
+import { readRuns } from "../runModel";
+import { apiRuns } from "./runsApi";
 
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
-vi.mock("../../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayPageHidden: () => false,
-}));
 
 const RUN_ID = "01HZX9-run-with-a-long-id";
 
-const RUNS = groupRuns([
-  {
-    id: "a",
-    agent_run_id: RUN_ID,
-    agent_id: "support-agent",
-    model: "gpt-4o",
-    cost: 0.12,
-    status_code: 200,
-    started_at: "2026-11-11T10:00:00Z",
-    latency_ms: 800,
-  },
-]);
+const RUNS = readRuns(
+  apiRuns([
+    {
+      id: "a",
+      agent_run_id: RUN_ID,
+      agent_id: "support-agent",
+      model: "gpt-4o",
+      cost: 0.12,
+      status_code: 200,
+      started_at: "2026-11-11T10:00:00Z",
+      latency_ms: 800,
+    },
+  ]),
+);
 
 const renderCards = (onOpen = vi.fn()) =>
   render(<RunCards rows={RUNS} onOpen={onOpen} />);

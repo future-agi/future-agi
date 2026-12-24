@@ -10,6 +10,7 @@ import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 
 import RunsSection from "../RunsSection";
+import { serveRequests } from "./runsApi";
 
 vi.mock("ag-grid-react", () => import("../../logs/__tests__/fakeAgGrid"));
 
@@ -21,15 +22,11 @@ vi.mock("react-router-dom", async (orig) => ({
   ...(await orig()),
   useNavigate: () => mockNavigate,
 }));
-vi.mock("src/utils/axios", () => ({
+vi.mock("src/utils/axios", async () => ({
   default: { get: (...args) => mockGet(...args) },
-  endpoints: { gateway: { requestLogs: "/agentcc/request-logs/" } },
+  endpoints: (await import("./runsApi")).RUN_ENDPOINTS,
 }));
 vi.mock("../../logs/RequestDetailDrawer", () => ({ default: () => null }));
-vi.mock("../../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayPageHidden: () => false,
-}));
 
 const original = window.matchMedia;
 function setNarrow(narrow) {
@@ -104,7 +101,7 @@ afterEach(() => {
 
 describe("Runs as stacked cards below 640px (g24c)", () => {
   it("renders a card per run, not the grid", async () => {
-    mockGet.mockResolvedValue({ data: { count: 2, results: ROWS } });
+    mockGet.mockImplementation(serveRequests(ROWS));
     renderPage();
     const list = await screen.findByRole("list", { name: /runs/i });
     expect(within(list).getAllByRole("listitem")).toHaveLength(2);
@@ -112,7 +109,7 @@ describe("Runs as stacked cards below 640px (g24c)", () => {
   });
 
   it("leads with the run, then agent, requests and last call", async () => {
-    mockGet.mockResolvedValue({ data: { count: 2, results: ROWS } });
+    mockGet.mockImplementation(serveRequests(ROWS));
     renderPage();
     const list = await screen.findByRole("list", { name: /runs/i });
     const card = within(within(list).getAllByRole("listitem")[0]);
@@ -127,14 +124,14 @@ describe("Runs as stacked cards below 640px (g24c)", () => {
   });
 
   it("shows an error pill for a run with errors", async () => {
-    mockGet.mockResolvedValue({ data: { count: 2, results: ROWS } });
+    mockGet.mockImplementation(serveRequests(ROWS));
     renderPage();
     const list = await screen.findByRole("list", { name: /runs/i });
     expect(within(list).getByText(/1 error/)).toBeInTheDocument();
   });
 
   it("opens the run from the card's Open run link; the card is not a button", async () => {
-    mockGet.mockResolvedValue({ data: { count: 2, results: ROWS } });
+    mockGet.mockImplementation(serveRequests(ROWS));
     renderPage();
     const list = await screen.findByRole("list", { name: /runs/i });
     const [link] = within(list).getAllByRole("link", { name: "Open run" });
@@ -153,7 +150,7 @@ describe("Runs as stacked cards below 640px (g24c)", () => {
 
   it("desktop keeps the grid", async () => {
     setNarrow(false);
-    mockGet.mockResolvedValue({ data: { count: 2, results: ROWS } });
+    mockGet.mockImplementation(serveRequests(ROWS));
     renderPage();
     await screen.findByTestId("ag-grid");
     expect(screen.queryByTestId("stacked-row-cards")).not.toBeInTheDocument();

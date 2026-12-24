@@ -12,12 +12,12 @@ import {
 import {
   BILLING_MODES,
   ERROR_CLASSES,
+  NO_AGENT_IN_LOG,
   POLICY_VARIANTS,
   STEPS,
   isKnownValue,
   labelOf,
 } from "./explorerLabels";
-import { isGatewayPageHidden, isLogFilterHidden } from "../shell/page-status";
 
 // The filter panel's agent and billing fields (explorerFilters.js). The panel
 // owns the values; each field reports a patch of the keys it edits.
@@ -140,11 +140,9 @@ const OWN_KEY_ONLY = Object.fromEntries(
 );
 
 // `managedBilling` false: no managed call can be listed, so Managed is not
-// offered (a value already applied from the URL is still listed). The
-// Policy variant field is offered only while the Policies page is shown:
-// with no policies, no request differs by its variant. An applied variant
-// is kept on Apply. A field whose filter the API does not apply is left out
-// (page-status.js HIDDEN_LOG_FILTERS).
+// offered (a value already applied from the URL is still listed). A policy
+// variant is the one that served the request: Candidate only while the org's
+// routing config runs a staged rollout, Stable otherwise.
 const AgentBillingFilters = ({ value, onChange, managedBilling = true }) => (
   <>
     <ChoiceField
@@ -153,58 +151,52 @@ const AgentBillingFilters = ({ value, onChange, managedBilling = true }) => (
       value={value.billingMode}
       onChange={(billingMode) => onChange({ billingMode })}
     />
-    {!isGatewayPageHidden("policies") &&
-      !isLogFilterHidden("policyVariant") && (
-        <ChoiceField
-          label="Policy variant"
-          options={POLICY_VARIANTS}
-          value={value.policyVariant}
-          onChange={(policyVariant) => onChange({ policyVariant })}
-        />
-      )}
-    {!isLogFilterHidden("runId") && (
-      <Field label="Run ID">
-        <TextField
-          size="small"
-          fullWidth
-          placeholder="e.g., run_42"
-          value={value.runId}
-          onChange={(event) => onChange({ runId: event.target.value })}
-        />
-      </Field>
-    )}
-    {!isLogFilterHidden("agentId") && (
-      <Field label="Agent ID">
-        <TextField
-          size="small"
-          fullWidth
-          placeholder="e.g., planner"
-          value={value.agentId}
-          onChange={(event) => onChange({ agentId: event.target.value })}
-        />
-      </Field>
-    )}
-    {!isLogFilterHidden("step") && (
-      <ManyField
-        label="Step"
-        options={STEPS}
-        getLabel={asIs}
-        value={value.step}
-        onChange={(step) => onChange({ step })}
-        placeholder="Any step"
+    <ChoiceField
+      label="Policy variant"
+      options={POLICY_VARIANTS}
+      value={value.policyVariant}
+      onChange={(policyVariant) => onChange({ policyVariant })}
+    />
+    <Field label="Run ID">
+      <TextField
+        size="small"
+        fullWidth
+        placeholder="e.g., run_42"
+        value={value.runId}
+        onChange={(event) => onChange({ runId: event.target.value })}
       />
-    )}
-    {!isLogFilterHidden("errorClass") && (
-      <ManyField
-        label="Error class"
-        options={ERROR_CLASS_KEYS}
-        getLabel={errorClassLabel}
-        value={value.errorClass}
-        onChange={(errorClass) => onChange({ errorClass })}
-        placeholder="Any error class"
-        helperText="Requests with at least one attempt in a picked class"
+    </Field>
+    <Field label="Agent ID">
+      <TextField
+        size="small"
+        fullWidth
+        placeholder="e.g., planner"
+        value={value.agentId}
+        onChange={(event) => onChange({ agentId: event.target.value })}
       />
-    )}
+    </Field>
+    <ManyField
+      label="Step"
+      options={STEPS}
+      getLabel={asIs}
+      value={value.step}
+      onChange={(step) => onChange({ step })}
+      placeholder="Any step"
+    />
+    <ManyField
+      label="Error class"
+      options={ERROR_CLASS_KEYS}
+      getLabel={errorClassLabel}
+      value={value.errorClass}
+      onChange={(errorClass) => onChange({ errorClass })}
+      placeholder="Any error class"
+      helperText="Requests with at least one attempt in a picked class"
+    />
+    <Typography typography="s2" color="text.secondary">
+      Category, policy variant, agent, step and error class search the last 30
+      days unless you choose a start time or a run. Requests stored before these
+      details were recorded do not match. {NO_AGENT_IN_LOG}
+    </Typography>
   </>
 );
 

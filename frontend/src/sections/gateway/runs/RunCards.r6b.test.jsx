@@ -3,25 +3,23 @@ import { describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent } from "src/utils/test-utils";
 
 import RunCards from "./RunCards";
-import { groupRuns } from "./runModel";
+import { readRuns } from "./runModel";
+import { apiRuns } from "./__tests__/runsApi";
 
-vi.mock("../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayPageHidden: () => false,
-}));
-
-const RUNS = groupRuns([
-  {
-    id: "a",
-    agent_run_id: "run-triage-b2",
-    agent_id: "agent-checkout",
-    model: "gpt-4o",
-    cost: 0.12,
-    status_code: 200,
-    started_at: "2026-11-11T10:00:00Z",
-    latency_ms: 800,
-  },
-]);
+const RUNS = readRuns(
+  apiRuns([
+    {
+      id: "a",
+      agent_run_id: "run-triage-b2",
+      agent_id: "agent-checkout",
+      model: "gpt-4o",
+      cost: 0.12,
+      status_code: 200,
+      started_at: "2026-11-11T10:00:00Z",
+      latency_ms: 800,
+    },
+  ]),
+);
 
 describe("Run cards at 390 px", () => {
   it("is not a button wrapping the Copy run reference button", () => {

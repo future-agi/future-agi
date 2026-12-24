@@ -108,9 +108,8 @@ def expiry_from(now: datetime) -> datetime:
 
 
 EXPIRY_FIXED = (
-    "This key belongs to Omega EE's provisioning API: it expires 90 days after "
-    "it was minted and EE rotates it, so its expiry cannot be removed or moved "
-    "later. Revoke it, or set an earlier expiry."
+    "This key belongs to Omega EE, which sets how long it lives, so its expiry "
+    "cannot be removed or moved later. Revoke it, or set an earlier expiry."
 )
 
 

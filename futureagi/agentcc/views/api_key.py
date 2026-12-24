@@ -1,5 +1,8 @@
+from collections.abc import Mapping
+
 import structlog
 from django.http import Http404
+from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import action
@@ -23,6 +26,7 @@ from agentcc.serializers.api_key import (
     AgentccAPIKeyRotateSecretResponseSerializer,
     AgentccAPIKeyRotateSecretResultSerializer,
     AgentccAPIKeyRotateSecretSerializer,
+    AgentccAPIKeyRotationSerializer,
     AgentccAPIKeySerializer,
     AgentccAPIKeyUpdateSerializer,
     AgentccAPIKeyWithWarningSerializer,
@@ -46,8 +50,11 @@ logger = structlog.get_logger(__name__)
 # Fields that decide what a key may reach. Only an organization Owner or Admin
 # changes them, also on a key that belongs to the caller.
 ADMIN_ONLY_KEY_FIELDS = frozenset(
-    {"allowed_models", "allowed_providers", "metadata_enforcement"}
+    {"allowed_models", "allowed_providers", "metadata_enforcement", "expires_at"}
 )
+
+# A create request with either field is a rotation, and never makes a new key.
+KEY_ROTATION_FIELDS = ("rotates_key_id", "revoke_rotated_key")
 
 
 class AgentccAPIKeyViewSet(
@@ -142,6 +149,10 @@ class AgentccAPIKeyViewSet(
 
     def create(self, request, *args, **kwargs):
         try:
+            if isinstance(request.data, Mapping) and any(
+                field in request.data for field in KEY_ROTATION_FIELDS
+            ):
+                return self._rotate_named_key(request)
             serializer = AgentccAPIKeyCreateSerializer(data=request.data)
             if not serializer.is_valid():
                 return self._gm.bad_request(self._format_errors(serializer.errors))
@@ -171,6 +182,7 @@ class AgentccAPIKeyViewSet(
                 metadata=data.get("metadata"),
                 metadata_enforcement=data["metadata_enforcement"],
                 organization=org,
+                expires_at=data["expires_at"],
             )
 
             from accounts.models.audit_log import AuditAction, AuditScope
@@ -201,6 +213,50 @@ class AgentccAPIKeyViewSet(
         except Exception as e:
             logger.exception("api_key_create_error", error=str(e))
             return self._gm.bad_request(str(e))
+
+    def _rotate_named_key(self, request):
+        """Give the key ``rotates_key_id`` names a new secret and end the old one.
+
+        The key keeps its row, so its limits, tags, owner, expiry, spend and
+        every budget and policy that names it stay. The old secret gets no
+        grace period, and one still running from an earlier rotation ends too.
+        """
+        serializer = AgentccAPIKeyRotationSerializer(data=request.data)
+        if not serializer.is_valid():
+            return self._gm.bad_request(self._format_errors(serializer.errors))
+        grace = "none"
+        try:
+            api_key = self.get_queryset().get(
+                pk=serializer.validated_data["rotates_key_id"]
+            )
+            if refusal := self._refuse_key_change(request, api_key):
+                return refusal
+            api_key, raw_key, gateway_failed = auth_bridge.rotate_key_secret(
+                api_key, grace=grace
+            )
+        except AgentccAPIKey.DoesNotExist:
+            return self._gm.not_found("API key not found")
+        except SecretRotationRefused as e:
+            return self._gm.bad_request(str(e))
+        except Exception as e:
+            logger.exception("api_key_rotate_error", error=str(e))
+            return self._gm.bad_request(str(e))
+        # The new secret is committed: as in rotate_secret, nothing below may
+        # turn this into an error.
+        result = dict(
+            self._rotated_secret_result(
+                request, api_key, raw_key, grace, gateway_failed
+            )
+        )
+        result["rotation"] = {
+            "status": "revoked",
+            # The expiry is the key's own and did not change.
+            "expiry_copied": True,
+            "gateway_revocation_confirmed": not gateway_failed,
+        }
+        if gateway_failed:
+            result["rotation"]["warning"] = result.get("warning", "")
+        return self._gm.create_response(result)
 
     def _refuse_key_change(self, request, api_key, updated_fields=()):
         """Return a 403 response when the caller may not change ``api_key``.
@@ -241,6 +297,26 @@ class AgentccAPIKeyViewSet(
                 request, api_key, serializer.validated_data
             ):
                 return refusal
+            # The gateway may have ended an expired key for good, so a later
+            # expiry must not show it as working again.
+            if (
+                "expires_at" in serializer.validated_data
+                and api_key.expires_at is not None
+                and api_key.expires_at <= timezone.now()
+            ):
+                return self._gm.bad_request(
+                    "This key has expired and cannot be used again. "
+                    "Create a new key instead."
+                )
+            if "expires_at" in serializer.validated_data:
+                from agentcc.services import ee_agent_key_policy
+
+                # An Omega EE agent key or a deployment grant has a fixed life:
+                # an earlier expiry is allowed, a later one or none is not.
+                if ee_agent_key_policy.extends_agent_key(
+                    api_key, serializer.validated_data["expires_at"]
+                ):
+                    return self._gm.bad_request(ee_agent_key_policy.EXPIRY_FIXED)
 
             api_key = auth_bridge.update_key(api_key, **serializer.validated_data)
             org = getattr(request, "organization", None) or api_key.organization
@@ -387,6 +463,7 @@ class AgentccAPIKeyViewSet(
             result = {
                 "id": str(api_key.id),
                 "key": raw_key,
+                "status": api_key.status,
                 "grace_period": grace,
                 "key_prefix": api_key.key_prefix,
             }

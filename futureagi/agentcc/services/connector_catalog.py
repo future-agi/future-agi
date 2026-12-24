@@ -71,7 +71,7 @@ import re
 import threading
 import time
 import typing
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import nullcontext as _nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -95,6 +95,7 @@ from agentcc.services import (
     managed_tool_pricing,
     mcp_credential_placement,
     mcp_credentials,
+    mcp_default_server,
     mcp_revisions,
     unreachable_hosts,
 )
@@ -1655,10 +1656,38 @@ def _resolve_bundle_path(configured: Path) -> Path:
     return configured
 
 
+_raw_cache: tuple[tuple, Any] | None = None
+
+
+def read_bundle_json(path: Path) -> Any:
+    """The parsed JSON of the bundle file. Kept, and never edited by its
+    readers: this module and the catalog's views both hold its records."""
+    global _raw_cache  # noqa: PLW0603 - module-level lazy cache
+    stat = path.stat()
+    key = (str(path), stat.st_mtime_ns, stat.st_size, stat.st_ino)
+    with _cache_lock:
+        if _raw_cache is not None and _raw_cache[0] == key:
+            return _raw_cache[1]
+    payload = path.read_bytes()
+    if path.suffix == ".gz":
+        payload = gzip.decompress(payload)
+    raw = json.loads(payload)
+    with _cache_lock:
+        _raw_cache = (key, raw)
+    return raw
+
+
+def _bundle_file() -> Path:
+    """The bundle the catalog's views read too: the operator's own file when
+    ``AGENTCC_CONNECTOR_CATALOG_PATH`` names one, else ``BUNDLE_PATH``."""
+    override = (os.environ.get("AGENTCC_CONNECTOR_CATALOG_PATH") or "").strip()
+    return _resolve_bundle_path(Path(override or BUNDLE_PATH))
+
+
 def load_bundle() -> Bundle:
-    """The bundle at ``BUNDLE_PATH`` (or its packaged ``.gz`` sibling), cached by file and deployment options."""
+    """The bundle at ``_bundle_file()`` (or its packaged ``.gz`` sibling), cached by file and deployment options."""
     global _cache  # noqa: PLW0603 - module-level lazy cache
-    path = _resolve_bundle_path(Path(BUNDLE_PATH))
+    path = _bundle_file()
     try:
         stat = path.stat()
         from agentcc.services.connector_k2 import rest_runtime_url, runtime_url
@@ -1676,10 +1705,7 @@ def load_bundle() -> Bundle:
         with _cache_lock:
             if _cache is not None and _cache[0] == key:
                 return _cache[1]
-        payload = path.read_bytes()
-        if path.suffix == ".gz":
-            payload = gzip.decompress(payload)
-        raw = json.loads(payload)
+        raw = read_bundle_json(path)
     except (OSError, ValueError) as exc:
         logger.warning(
             "connector_catalog_unavailable",
@@ -1855,6 +1881,8 @@ def render_url(
     variables: Mapping[str, URLVariable],
     supplied: Mapping[str, Any],
     secret: str | None = None,
+    *,
+    operator_host: bool = False,
 ) -> tuple[str, dict[str, str]]:
     """The provider URL with the org's values, and those values (a default
     fills a variable the org leaves out). Each value meets the url_variables
@@ -1863,8 +1891,10 @@ def render_url(
     unchanged; in the path or query it is percent-encoded (RFC 6570 simple
     expansion), so it can never add a path segment, a query parameter or a
     fragment. ``secret``, the credential's URL variable, stays ``{secret}``
-    for the gateway to fill; the org can never set it. Raises
-    ``ConnectorInvalid``."""
+    for the gateway to fill; the org can never set it. ``operator_host``: the
+    host is the deployment's own connector runtime, which may be an address or
+    a one-word name; a host holding an org's value is checked all the same.
+    Raises ``ConnectorInvalid``."""
     unknown = sorted(set(supplied) - set(variables))
     if unknown:
         raise ConnectorInvalid(
@@ -1908,7 +1938,8 @@ def render_url(
         tail,
     )
     url = f"{scheme}://{rendered_authority}{tail}"
-    if not _is_dns_host(url, rendered_authority):
+    trusted_host = operator_host and not _URL_VARIABLE.search(authority)
+    if not trusted_host and not _is_dns_host(url, rendered_authority):
         named = _URL_VARIABLE.findall(authority) or ["the host"]
         raise ConnectorInvalid(
             URL_VARIABLE_INVALID,
@@ -1998,7 +2029,7 @@ def catalog_for_org(
     active_vault_slots = managed_connector_catalog.active_managed_vault_slots()
     bundle_mtime = 0
     try:
-        bundle_mtime = _resolve_bundle_path(Path(BUNDLE_PATH)).stat().st_mtime_ns
+        bundle_mtime = _bundle_file().stat().st_mtime_ns
     except OSError:
         bundle_mtime = 0
 
@@ -2073,6 +2104,33 @@ def app_for_org(org: Organization, user: User, app_id: str) -> dict:
     if record is None:
         raise ConnectorNotFound(APP_NOT_FOUND, "No such app in the connector catalog.")
     return record
+
+
+def saved_servers(org: Organization, user: User) -> dict[str, dict]:
+    """The org's connector servers by server id, each with the account it uses,
+    its own virtual server and whether it is connected (``_org_connectors``)."""
+    return {
+        card["server_id"]: card
+        for cards in _org_connectors(org, user).values()
+        for card in cards
+    }
+
+
+def connect_card(
+    org: Organization,
+    app_id: str,
+    servers: list[dict],
+    *,
+    active_vault_slots: set[str] | None = None,
+) -> dict | None:
+    """The app with how the org can connect it here: each provider this
+    deployment serves with its credential, URL variables, account modes and
+    tools. None for an app without one that is not held either. ``servers`` are
+    the org's servers of it. Raises ``CatalogUnavailable``."""
+    entry = load_bundle().apps.get(app_id)
+    if entry is None:
+        return None
+    return _app_record(entry, servers, org=org, active_vault_slots=active_vault_slots)
 
 
 def _disconnected_apps(org: Organization, user: User, app_ids: list[str]) -> set[str]:
@@ -2762,6 +2820,7 @@ def add_connector(
         plan.url_variables,
         url_variables,
         plan.credential.url_variable,
+        operator_host=plan.kind == "rest",
     )
     # The org's values are in: the push's rule once more, on the URL written.
     problem = plan.credential.placement_problem(
@@ -3721,25 +3780,31 @@ def _listing(
         raise kind(e.code, f"{plan.catalog_ref}: {e}.") from None
 
 
-def remove_connector(org: Organization, app_id: str, *, actor: User) -> dict:
-    """Remove every org server whose ``catalog_ref`` names ``app_id``, revoke
-    their credentials, drop them from every virtual server's members, and
-    remove the connector's own virtual server once it has no member left.
+def remove_connector(
+    org: Organization, app_id: str, *, actor: User, retired_ids: Iterable[str] = ()
+) -> dict:
+    """Remove every org server whose ``catalog_ref`` names ``app_id`` or one of
+    its ``retired_ids``, revoke their credentials, drop them from every virtual
+    server's members, and remove the connector's own virtual server once it has
+    no member left. A ``default`` one whose members an admin chose stays, even
+    empty: without it /mcp would serve the servers the admin left out.
     Needs no catalog, so a connector the catalog dropped can still be removed.
     Raises ``ConnectorNotFound`` when the org has none."""
     from agentcc.mcp_release_gates import require_catalog_connect
 
     require_catalog_connect()
     removed: dict[str, list] = {}
+    app_ids = {app_id, *retired_ids}
 
     def updater(config: AgentccOrgConfig) -> None:
         require_catalog_connect()
         mcp = copy.deepcopy(config.mcp) if isinstance(config.mcp, dict) else {}
+        default_follows = mcp_default_server.follows_servers(mcp)
         servers = _servers(mcp)
         server_ids = sorted(
             server_id
             for server_id, entry in servers.items()
-            if _catalog_app(entry) == app_id
+            if _catalog_app(entry) in app_ids
         )
         if not server_ids:
             raise ConnectorNotFound(
@@ -3754,6 +3819,8 @@ def remove_connector(org: Organization, app_id: str, *, actor: User) -> dict:
         virtual_servers = virtual_servers if isinstance(virtual_servers, dict) else {}
         removed_vs = []
         for slug, vs in virtual_servers.items():
+            if slug == mcp_default_server.DEFAULT_SLUG and default_follows:
+                continue  # the writer brings it in line with what is left
             members = vs.get("members") if isinstance(vs, dict) else None
             if not isinstance(members, list):
                 continue
@@ -3767,6 +3834,7 @@ def remove_connector(org: Organization, app_id: str, *, actor: User) -> dict:
         for slug in removed_vs:
             del virtual_servers[slug]
         mcp["servers"] = servers
+        mcp_revisions.drop_stale_pins(mcp)
         config.mcp = mcp
         removed.update(servers=server_ids, virtual_servers=removed_vs, revoked=revoked)
 

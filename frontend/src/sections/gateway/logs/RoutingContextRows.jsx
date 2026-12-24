@@ -4,7 +4,7 @@ import { Button, Chip, Stack } from "@mui/material";
 import { formatLatency } from "../utils/formatters";
 import { asList, asNumber, asText } from "./autoDecision";
 import { DetailRow } from "../components/frame/DetailRows";
-import { isKnownValue } from "./explorerLabels";
+import { POLICY_VARIANTS, isKnownValue, labelOf } from "./explorerLabels";
 import { copyText } from "../models/copyText";
 import { isGatewayPageHidden } from "../shell/page-status";
 
@@ -100,17 +100,23 @@ AutoContextRows.propTypes = {
   decision: PropTypes.object,
 };
 
-// The policy version and variant are named only while the Policies page is
-// shown (shell/page-status.js): with no page to open a policy, "Policy v5
-// (stable)" points nowhere.
+// The policy version is named only while the Policies page is shown
+// (shell/page-status.js): with no page to open a policy, "Policy v5 (stable)"
+// points nowhere. The variant alone still reads as the Logs filter names it.
 export function PolicyRows({ routing }) {
   const policies = !isGatewayPageHidden("policies");
   const version = policies ? asText(routing?.policy_version) : "";
-  const variant = policies ? asText(routing?.policy_variant) : "";
+  const served = asText(routing?.policy_variant);
+  const variant = policies ? served : "";
   const snapshot = asText(routing?.catalog_snapshot_id);
 
   return (
     <>
+      {!policies && served && (
+        <DetailRow label="Policy variant">
+          {labelOf(POLICY_VARIANTS, served)}
+        </DetailRow>
+      )}
       {(version || variant) && (
         <DetailRow label="Policy">
           {[version, variant && `(${variant})`].filter(Boolean).join(" ")}

@@ -292,6 +292,11 @@ const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
                 Clear expiry
               </Button>
             </Stack>
+            {expiryChanged && !expiryError && (
+              <Typography typography="s2" color="text.secondary">
+                The gateway applies a changed expiry within about a minute.
+              </Typography>
+            )}
           </Stack>
           {updateErrorMessage && (
             <Alert severity={timedOut ? "warning" : "error"}>

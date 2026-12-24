@@ -10,7 +10,6 @@ import { isGatewayControlHidden } from "../shell/page-status";
 import {
   isVolumeRouteMissing,
   requestLogQueryParams,
-  useOldestRequestTime,
   useRequestVolume,
 } from "./hooks/useRequestLogs";
 import EventTime from "../components/EventTime";
@@ -33,9 +32,11 @@ import {
 // rate limit) as their own Refused series, never as errors; under every
 // filter the table has (search included; GET /agentcc/request-logs/volume/
 // applies the list's own filters), so the strip counts the requests the
-// table lists. With no start time the table lists every request, so the
-// strip runs from the oldest request that matches the table to now. A failed
-// read is one quiet line, never a toast next to the table.
+// table lists. With no start time the strip covers the last 24 hours, as its
+// title says: counting a history of tens of millions of requests is too slow
+// for a page load. For the same reason the API refuses a window with too many
+// requests, and the strip shows its reason. A failed read is one quiet line,
+// never a toast next to the table.
 
 const CHART_HEIGHT = 88;
 
@@ -65,25 +66,19 @@ export default function RequestVolumeStrip({ filters, now }) {
   const theme = useTheme();
   const volumeHidden = isGatewayControlHidden("requestLogVolume");
   const { startedAfter, startedBefore } = filters;
-  const oldest = useOldestRequestTime(filters, {
-    enabled: !volumeHidden && !startedAfter,
-  });
-  const waiting = !startedAfter && oldest.isLoading;
-  const none = !startedAfter && !oldest.isLoading && oldest.data === null;
   const range = useMemo(
     () =>
       volumeWindow(
         { startedAfter, startedBefore },
         now == null ? new Date() : new Date(now),
-        oldest.data,
       ),
-    [startedAfter, startedBefore, oldest.data, now],
+    [startedAfter, startedBefore, now],
   );
   const { data, isLoading, isError, error, isFetching, dataUpdatedAt } =
     useRequestVolume(
       filters,
       { start: range.start, end: range.end, granularity: range.granularity },
-      { meta: { errorHandled: true }, enabled: !volumeHidden && !waiting && !none },
+      { meta: { errorHandled: true }, enabled: !volumeHidden },
     );
 
   // Keep a failed moving-clock read usable, but never retain another filter's
@@ -173,18 +168,13 @@ export default function RequestVolumeStrip({ filters, now }) {
   );
 
   let body;
-  if (none) {
-    body = (
-      <Typography typography="s2" color="text.secondary">
-        No requests in this window.
-      </Typography>
-    );
-  } else if ((waiting || isLoading) && !displayed) {
+  if (isLoading && !displayed) {
     body = <Skeleton variant="rounded" height={CHART_HEIGHT} />;
-  } else if ((isError || oldest.isError) && !displayed) {
+  } else if (isError && !displayed) {
     body = (
       <Typography typography="s2" color="text.secondary">
-        Request volume could not be loaded.
+        {(error?.statusCode === 400 && error.message) ||
+          "Request volume could not be loaded."}
       </Typography>
     );
   } else if (volume.requests === 0) {
@@ -273,7 +263,7 @@ export default function RequestVolumeStrip({ filters, now }) {
             : ""}
         </Typography>
       )}
-      {(isError || oldest.isError) && displayed && (
+      {isError && displayed && (
         <Typography role="status" typography="s2" color="warning.dark">
           Request volume could not be refreshed. Showing stale data from the
           last successful load.

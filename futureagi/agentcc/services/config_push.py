@@ -75,6 +75,8 @@ from agentcc.services.credential_manager import (
     secret_keys_in,
 )
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
+from agentcc.services.mcp_default_server import with_connector_policies
+from agentcc.services.org_budget import marked_org_budget
 from agentcc.services.provider_key_hint import KEY_HINT_FIELDS
 from agentcc.services.routing_policy_merge import apply_routing_policies
 from tfc.temporal.drop_in import temporal_activity
@@ -1357,39 +1359,147 @@ def _transform_budget_levels(levels):
     }
 
 
+_THROTTLE_RPM_KEYS = ("throttle_rpm", "throttleRpm", "throttleRPM")
+_WARN_THRESHOLD_KEYS = ("warn_threshold", "warnThreshold")
+_BUDGET_LEVEL_GROUPS = ("teams", "users", "keys", "tags")
+# The largest rate sent: past it the gateway could not read the config at all.
+_MAX_THROTTLE_RPM = 2**31 - 1
+# The gateway's own default (tenant DefaultBudgetWarnThreshold).
+_DEFAULT_WARN_THRESHOLD = 0.8
+
+
+def _is_fraction(value):
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and 0 < value <= 1
+    )
+
+
+def _throttle_rpm(entry):
+    """The entry's throttle rate, or None when it has none the gateway takes.
+
+    An unusable stored rate is left out, never sent: the contract would refuse
+    the whole config, and with it every organization in a bulk sync.
+    """
+    for key in _THROTTLE_RPM_KEYS:
+        value = entry.get(key)
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+            return min(value, _MAX_THROTTLE_RPM)
+    return None
+
+
+def _budget_alert_fraction(entry):
+    """Set Budget's alert threshold, a percentage, as the gateway's fraction."""
+    percent = entry.get("alert_threshold", entry.get("alertThreshold"))
+    if not isinstance(percent, (int, float)) or isinstance(percent, bool):
+        return None
+    return percent / 100 if 0 < percent <= 100 else None
+
+
+def _apply_org_budget_action(result, entry):
+    """Set the organization budget's action from ``entry``, with the throttle
+    rate that belongs to it. False when the entry names no action."""
+    action = _extract_budget_action(entry)
+    if not action:
+        return False
+    result["action"] = action
+    result["hard_limit"] = action == "block"
+    rpm = _throttle_rpm(entry) if action == "throttle" else None
+    if rpm is not None:
+        for key in _THROTTLE_RPM_KEYS:
+            result.pop(key, None)
+        result["throttle_rpm"] = rpm
+    return True
+
+
+def _with_only_org_budget(budgets, level, entry):
+    """``budgets`` with ``entry`` as the one organization budget."""
+    result = {
+        key: value
+        for key, value in budgets.items()
+        if key not in ("organization", "org", "orgLimit")
+    }
+    if isinstance(result.get("hard_limit"), dict):
+        del result["hard_limit"]
+    if (
+        level == "hard_limit"
+        and not _extract_budget_action(entry)
+        and "hard" not in entry
+    ):
+        entry = {**entry, "action": "block"}
+    result["org_limit"] = entry
+    return result
+
+
+def _apply_org_budget_alert(result, fraction):
+    """Warn at ``fraction`` of the organization budget, and nowhere else.
+
+    The gateway's one warn_threshold is also the default of every team, user,
+    key and tag budget, so those without their own keep the one they had.
+    """
+    default = _DEFAULT_WARN_THRESHOLD
+    for key in _WARN_THRESHOLD_KEYS:
+        stored = result.pop(key, None)
+        if default == _DEFAULT_WARN_THRESHOLD and _is_fraction(stored):
+            default = stored
+    result["warn_threshold"] = fraction
+    if fraction == default:
+        return
+    for group in _BUDGET_LEVEL_GROUPS:
+        levels = result.get(group)
+        if not isinstance(levels, dict):
+            continue
+        result[group] = {
+            name: (
+                {**entry, "alert_thresholds": [default]}
+                if isinstance(entry, dict)
+                and not (entry.get("alert_thresholds") or entry.get("alertThresholds"))
+                else entry
+            )
+            for name, entry in levels.items()
+        }
+
+
 def _transform_budgets(budgets):
     """Normalize control-plane budget action modes into gateway hard flags."""
     if not budgets or not isinstance(budgets, dict):
         return budgets
 
     result = {**budgets}
+    if marked := marked_org_budget(result):
+        result = _with_only_org_budget(result, *marked)
+    alert_fraction = None
 
     flat_org_budget = result.get("org_limit")
     if isinstance(flat_org_budget, dict):
+        alert_fraction = _budget_alert_fraction(flat_org_budget)
         if flat_org_budget.get("limit") is not None:
             result["org_limit"] = flat_org_budget["limit"]
         if flat_org_budget.get("period"):
             result["org_period"] = flat_org_budget["period"]
 
-        normalized_action = _extract_budget_action(flat_org_budget)
-        if normalized_action:
-            result["action"] = normalized_action
-            result["hard_limit"] = normalized_action == "block"
-        elif "hard" in flat_org_budget and "hard_limit" not in result:
+        if (
+            not _apply_org_budget_action(result, flat_org_budget)
+            and "hard" in flat_org_budget
+            and "hard_limit" not in result
+        ):
             result["hard_limit"] = bool(flat_org_budget["hard"])
 
     flat_hard_budget = result.get("hard_limit")
     if isinstance(flat_hard_budget, dict):
         if "org_limit" not in result and flat_hard_budget.get("limit") is not None:
             result["org_limit"] = flat_hard_budget["limit"]
+            alert_fraction = _budget_alert_fraction(flat_hard_budget)
         if "org_period" not in result and flat_hard_budget.get("period"):
             result["org_period"] = flat_hard_budget["period"]
 
-        normalized_action = _extract_budget_action(flat_hard_budget)
-        if normalized_action:
-            result["action"] = normalized_action
-            result["hard_limit"] = normalized_action == "block"
-        elif "hard" in flat_hard_budget:
+        if (
+            not _apply_org_budget_action(result, flat_hard_budget)
+            and "hard" in flat_hard_budget
+        ):
             result["hard_limit"] = bool(flat_hard_budget["hard"])
 
     for org_key in ("organization", "org"):
@@ -1402,19 +1512,21 @@ def _transform_budgets(budgets):
         if "org_period" not in result and org_budget.get("period"):
             result["org_period"] = org_budget["period"]
 
-        normalized_action = _extract_budget_action(org_budget)
-        if normalized_action:
-            result["action"] = normalized_action
-            result["hard_limit"] = normalized_action == "block"
-        elif "hard" in org_budget and "hard_limit" not in result:
+        if (
+            not _apply_org_budget_action(result, org_budget)
+            and "hard" in org_budget
+            and "hard_limit" not in result
+        ):
             result["hard_limit"] = bool(org_budget["hard"])
         break
 
     top_level = _normalize_budget_action(result, "hard_limit")
     if isinstance(top_level, dict):
         result = top_level
+    if alert_fraction is not None:
+        _apply_org_budget_alert(result, alert_fraction)
 
-    for level_key in ("teams", "users", "keys", "tags"):
+    for level_key in _BUDGET_LEVEL_GROUPS:
         result[level_key] = _transform_budget_levels(result.get(level_key))
 
     return result
@@ -1950,9 +2062,11 @@ def _mcp_payload(org_id, mcp):
     ``virtual_servers[*].access``. Active shared static credentials from
     ``mcp_credentials.assemble_for_push`` and active workspace-group member user
     IDs are attached only on a copy of ``mcp``, leaving ``config.mcp`` untouched.
+    The virtual server served at /mcp also gets its connectors' own policies.
     """
     if not isinstance(mcp, dict):
         return mcp
+    mcp = with_connector_policies(mcp)
     has_creds = _has_mcp_credential_references(mcp)
     from agentcc.services.connector_virtual_bundles import (
         expand_virtual_server_group_access,

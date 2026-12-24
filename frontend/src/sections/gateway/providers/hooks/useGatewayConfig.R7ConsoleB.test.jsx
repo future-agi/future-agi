@@ -25,6 +25,7 @@ import {
   useUpdateGuardrail,
   useUpdateProvider,
 } from "./useGatewayConfig";
+import { useOrgConfig } from "./useOrgConfig";
 
 const WARNING =
   "Config saved but gateway sync failed. Changes will apply on next gateway restart.";
@@ -57,6 +58,7 @@ vi.mock("src/utils/axios", () => {
         removeBudget: p("remove-budget"),
         updateConfig: p("update-config"),
         reload: p("reload"),
+        orgConfig: { active: "/org-configs/active/" },
       },
     },
   };
@@ -162,6 +164,44 @@ describe("NG-34: useGatewayConfig writes on gateway_synced:false", () => {
       expect(
         client.getQueryState(["agentcc-gateway-config", "gw-1"]).isInvalidated,
       ).toBe(true);
+    },
+  );
+
+  // A guardrail save posts every section of the stored config it has cached, so
+  // a copy from before the write would put the old budget or rule back.
+  it.each(
+    HOOKS.flatMap(([name, useHook, vars]) => [
+      [name, "applied", useHook, vars, synced],
+      [name, "saved but not applied", useHook, vars, unsynced],
+    ]),
+  )(
+    "%s, %s: the stored org config is read again, once",
+    async (_name, _outcome, useHook, vars, answer) => {
+      const stored = { budgets: { hard_limit: { limit: 1000 } } };
+      const saved = { budgets: { hard_limit: { limit: 200 } } };
+      let current = stored;
+      get.mockImplementation(async (url) => ({
+        data: {
+          status: true,
+          result: url === "/org-configs/active/" ? current : { version: 8 },
+        },
+      }));
+      const { result } = renderHook(
+        () => ({ org: useOrgConfig(), write: useHook() }),
+        { wrapper },
+      );
+      await waitFor(() => expect(result.current.org.data).toEqual(stored));
+
+      post.mockImplementationOnce(async () => {
+        current = saved;
+        return answer({ version: 8 });
+      });
+      result.current.write.mutate(vars);
+
+      await waitFor(() => expect(result.current.org.data).toEqual(saved));
+      expect(
+        get.mock.calls.filter(([url]) => url === "/org-configs/active/"),
+      ).toHaveLength(2);
     },
   );
 

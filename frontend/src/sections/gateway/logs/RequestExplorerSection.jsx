@@ -638,6 +638,10 @@ const RequestExplorerSection = () => {
     timeWindow == null &&
     Boolean(listFilters.startedAfter || listFilters.startedBefore);
   const chips = useMemo(() => appliedFilterChips(listFilters), [listFilters]);
+  // A start another filter needs (useFilters withRequiredStart), not one the
+  // user chose: its chip says so by having nothing to remove.
+  const requiredStart =
+    Boolean(listFilters.startedAfter) && !searchParams.get("started_after");
 
   const page = parseInt(listFilters.page, 10) || 1;
   const newestFirst = !listFilters.sort || listFilters.sort === "-started_at";
@@ -1014,12 +1018,17 @@ const RequestExplorerSection = () => {
                 size="small"
                 variant="outlined"
                 label={chip.label}
-                onDelete={() =>
-                  setFilters({
-                    ...listFilters,
-                    [chip.key]: undefined,
-                    page: undefined,
-                  })
+                onDelete={
+                  requiredStart && chip.key === "startedAfter"
+                    ? undefined
+                    : () =>
+                        setFilters({
+                          ...listFilters,
+                          [chip.key]: undefined,
+                          // Not left behind when the filter it is for goes.
+                          ...(requiredStart && { startedAfter: undefined }),
+                          page: undefined,
+                        })
                 }
                 deleteIcon={
                   <Box

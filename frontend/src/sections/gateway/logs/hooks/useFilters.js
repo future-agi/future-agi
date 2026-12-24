@@ -1,7 +1,9 @@
 import { useMemo, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
-import { AGENT_BILLING_FILTER_PARAMS } from "../explorerFilters";
-import { isLogFilterHidden } from "../../shell/page-status";
+import {
+  AGENT_BILLING_FILTER_PARAMS,
+  withRequiredStart,
+} from "../explorerFilters";
 
 // ---------------------------------------------------------------------------
 // Bidirectional mapping: camelCase <-> snake_case URL param names.
@@ -85,11 +87,11 @@ export default function useFilters() {
   const filters = useMemo(() => {
     const obj = {};
     for (const [snakeKey, value] of searchParams.entries()) {
-      const camelKey = fromUrlKey(snakeKey);
-      // The API would ignore it: the page must not say it is applied.
-      if (!isLogFilterHidden(camelKey, value)) obj[camelKey] = value;
+      obj[fromUrlKey(snakeKey)] = value;
     }
-    return obj;
+    // Here, so the chips, the table, the counts and the export name and send
+    // the same start time.
+    return withRequiredStart(obj);
   }, [searchParams]);
 
   // Set a single filter. Passing null / undefined removes it.

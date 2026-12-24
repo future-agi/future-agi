@@ -1,12 +1,15 @@
-import React, { useMemo, useState } from "react";
+import React, { useContext, useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Button from "@mui/material/Button";
+import IconButton from "@mui/material/IconButton";
 import TextField from "@mui/material/TextField";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
+import { useDebounce } from "src/hooks/use-debounce";
 import { paths } from "src/routes/paths";
 
 import {
@@ -21,16 +24,21 @@ import useCardLayout from "../components/useCardLayout";
 import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 import RunLink from "../logs/RunLink";
 import CopyReference from "../logs/CopyReference";
+import { NO_AGENT_IN_LOG } from "../logs/explorerLabels";
 import EventTime from "../components/EventTime";
 import { EMPTY, formatDuration } from "../utils/formatters";
-import { RUNS_WINDOW, useRecentRequests } from "./hooks/useRunRequests";
-import { groupRuns, runAgentLabel, runCost } from "./runModel";
+import { RUNS_PAGE_SIZE, useRuns } from "./hooks/useRunRequests";
+import { readRuns, runAgentLabel, runCost } from "./runModel";
 import { GATEWAY_MONO } from "../utils/fonts";
+import SegmentedFilter from "../components/SegmentedFilter";
+import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
+import { GatewayContext } from "../context/GatewayContext";
+import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
+import { GatewayIcon } from "../shell/gateway-icons";
 
 // Agent runs that called the gateway: requests that carried a run id
-// (x-agentcc-run-id), grouped by run. Built on the request logs, newest
-// first; the page says how many requests it read, and any run, also an older
-// one, opens by its id.
+// (x-agentcc-run-id), grouped by run over a time range by the API, last
+// active first. Any run, also an older one, opens by its id.
 
 const cellText = (value) => (value === "" || value == null ? EMPTY : value);
 
@@ -218,35 +226,69 @@ const runsColumns = () => [
   },
 ];
 
+const DAY_MS = 86400000;
+const RANGES = [
+  { value: "24h", label: "Last 24 hours", period: "last 24 hours", days: 1 },
+  { value: "7d", label: "Last 7 days", period: "last 7 days", days: 7 },
+  { value: "30d", label: "Last 30 days", period: "last 30 days", days: 30 },
+];
+const SEARCH_DELAY_MS = 300;
+
+// The range, the search and the page are in the URL, so Back from a run (and
+// a copied link) opens the list it was opened from.
+function readQuery(params) {
+  const page = Number(params.get("page"));
+  return {
+    range:
+      RANGES.find(({ value }) => value === params.get("range")) || RANGES[0],
+    search: params.get("search") || "",
+    page: Number.isSafeInteger(page) && page > 0 ? page : 1,
+  };
+}
+
 export default function RunsSection() {
   const navigate = useNavigate();
   const stacked = useCardLayout();
-  const { data, isLoading, error, refetch } = useRecentRequests();
-  const [search, setSearch] = useState("");
+  const gatewayId = useContext(GatewayContext)?.gatewayId;
+  const gatewayConfig = useGatewayConfig(gatewayId, {
+    meta: { errorHandled: true },
+  });
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { range, search, page } = readQuery(searchParams);
+  const updateQuery = (patch) =>
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        // Another range or search starts at its first page.
+        next.delete("page");
+        Object.entries(patch).forEach(([key, value]) => {
+          if (value) next.set(key, String(value));
+          else next.delete(key);
+        });
+        return next;
+      },
+      { replace: true },
+    );
+  // One end per range and refresh, so the pages of a list hold the same runs.
+  const [refreshed, setRefreshed] = useState(0);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const asOf = useMemo(() => Date.now(), [range.value, refreshed]);
+  const query = useDebounce(search.trim(), SEARCH_DELAY_MS);
+  const { data, isLoading, error, refetch } = useRuns({
+    start: new Date(asOf - range.days * DAY_MS).toISOString(),
+    end: new Date(asOf).toISOString(),
+    search: query,
+    page,
+  });
   const [openId, setOpenId] = useState("");
 
-  const runs = useMemo(() => groupRuns(data?.results), [data]);
+  const runs = useMemo(() => readRuns(data?.results), [data]);
   const columns = useMemo(() => runsColumns(), []);
-  const shown = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return runs;
-    return runs.filter((run) =>
-      [
-        run.runId,
-        run.agentId,
-        runAgentLabel(run),
-        run.workflow,
-        ...run.steps,
-        ...run.models,
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(q),
-    );
-  }, [runs, search]);
-
-  const read = data?.results?.length ?? 0;
   const total = data?.count ?? 0;
+  const pages = Math.max(1, Math.ceil(total / RUNS_PAGE_SIZE));
+  const unrecorded = data?.unrecorded ?? 0;
+  // A page past the last: the window moved on, so fewer runs are left.
+  const pageGone = page > 1 && error?.statusCode === 404;
 
   const openRun = (event) => {
     event.preventDefault();
@@ -258,11 +300,26 @@ export default function RunsSection() {
     <GatewayPageFrame
       title="Runs"
       description="Agent runs that called the gateway: requests that carried a run id, grouped by run."
+      actions={
+        <Tooltip title="Refresh">
+          <IconButton
+            size="small"
+            aria-label="Refresh"
+            onClick={() => setRefreshed((count) => count + 1)}
+          >
+            <GatewayIcon name="refresh" size={16} />
+          </IconButton>
+        </Tooltip>
+      }
     >
+      <RequestLoggingOffBanner
+        logging={gatewayConfig?.data?.logging}
+        storageMode={gatewayConfig?.data?.gateway_log_storage_mode}
+      />
       <GatewayFilterBar
         search={search}
-        onSearchChange={setSearch}
-        searchPlaceholder="Filter by run, agent, step or model"
+        onSearchChange={(value) => updateQuery({ search: value })}
+        searchPlaceholder="Search by run, agent, workflow, step or model"
         actions={
           <Box
             component="form"
@@ -297,14 +354,28 @@ export default function RunsSection() {
             </Button>
           </Box>
         }
-      />
+      >
+        <SegmentedFilter
+          value={range.value}
+          options={RANGES}
+          onChange={(value) =>
+            updateQuery({ range: value === RANGES[0].value ? "" : value })
+          }
+          aria-label="Time range"
+        />
+      </GatewayFilterBar>
 
-      {!error && read > 0 && (
+      {!error && runs.length > 0 && (
         <Typography typography="s2" color="text.secondary">
-          {`Runs in the newest ${Math.min(read, RUNS_WINDOW).toLocaleString()} of ${total.toLocaleString()} requests. `}
-          {total > read
-            ? "Counts cover the requests read; open a run for all of its requests, or open an older run by its id."
-            : "Open a run for its timeline, steps and models."}
+          {`${runs.length.toLocaleString()} of ${total.toLocaleString()} ${total === 1 ? "run" : "runs"} with a request in the ${range.period}. `}
+          Counts cover the requests in this time range; open a run for all of
+          its requests, or open an older run by its id.
+          {pages > 1 && " Sorting orders the runs on this page."}
+        </Typography>
+      )}
+      {!error && unrecorded > 0 && (
+        <Typography typography="s2" color="text.secondary">
+          {`${unrecorded.toLocaleString()} agent ${unrecorded === 1 ? "request" : "requests"} in this time range ${unrecorded === 1 ? "was" : "were"} stored before run ids were recorded, so no run here counts ${unrecorded === 1 ? "it" : "them"}.`}
         </Typography>
       )}
 
@@ -312,17 +383,21 @@ export default function RunsSection() {
         <GatewayEmptyState
           icon="alertCircle"
           title="Runs could not be loaded"
-          description={error.message || "The gateway API did not answer."}
-          actionLabel="Try again"
-          onAction={() => refetch()}
+          description={
+            pageGone
+              ? "This time range now has fewer pages of runs."
+              : error.message || "The gateway API did not answer."
+          }
+          actionLabel={pageGone ? "Open the first page" : "Try again"}
+          onAction={() => (pageGone ? updateQuery({}) : refetch())}
         />
       ) : stacked && isLoading ? (
         <StackedCardsSkeleton />
-      ) : stacked && !isLoading && shown.length > 0 ? (
-        <RunCards rows={shown} />
+      ) : stacked && !isLoading && runs.length > 0 ? (
+        <RunCards rows={runs} />
       ) : (
         <GatewayGrid
-          rowData={isLoading ? undefined : shown}
+          rowData={isLoading ? undefined : runs}
           loading={isLoading}
           columnDefs={columns}
           stateKey="gateway-runs"
@@ -334,22 +409,48 @@ export default function RunsSection() {
           rowStyle={{ cursor: "pointer" }}
           rowHeight={36}
           emptyState={
-            search && runs.length > 0
+            query
               ? {
                   variant: "no-results",
                   title: "No matching runs",
-                  description: "No run in this window matches the filter.",
-                  actionLabel: "Clear filter",
-                  onAction: () => setSearch(""),
+                  description: `No run in the ${range.period} matches this search.`,
+                  actionLabel: "Clear search",
+                  onAction: () => updateQuery({ search: "" }),
                 }
               : {
                   icon: "runs",
-                  title: "No agent runs yet",
-                  description:
-                    "Requests that send an x-agentcc-run-id header (with x-agentcc-agent-id and x-agentcc-step) are grouped here by run.",
+                  title: `No agent runs in the ${range.period}`,
+                  description: `Chat completion, embedding and rerank requests that send an x-agentcc-run-id header (with x-agentcc-agent-id and x-agentcc-step) are grouped here by run, with the tool calls the gateway refused. ${NO_AGENT_IN_LOG} Choose a longer time range for older runs.`,
                 }
           }
         />
+      )}
+
+      {!error && pages > 1 && (
+        <Stack
+          direction="row"
+          spacing={1}
+          alignItems="center"
+          justifyContent="flex-end"
+        >
+          <Typography typography="s2" color="text.secondary">
+            {`Page ${page} of ${pages}`}
+          </Typography>
+          <Button
+            variant="outlined"
+            disabled={page <= 1}
+            onClick={() => updateQuery({ page: page - 1 })}
+          >
+            Previous
+          </Button>
+          <Button
+            variant="outlined"
+            disabled={page >= pages}
+            onClick={() => updateQuery({ page: page + 1 })}
+          >
+            Next
+          </Button>
+        </Stack>
       )}
     </GatewayPageFrame>
   );

@@ -59,7 +59,7 @@ func TestEdgeConditionalRespectsForceRefreshAndEligibility(t *testing.T) {
 	defer hitRC.Release()
 	hitRC.Metadata[tenant.MetadataKeyOrgID] = orgA
 	hitRC.Metadata["if_none_match"] = etag
-	hitRC.Metadata["edge_worker_version"] = EdgeWorkerVersion
+	hitRC.Metadata["edge_cache_worker_version"] = EdgeWorkerVersion
 	hitRC.Model = "gpt-4o"
 	hitRC.Request = makeReq("gpt-4o", "hello")
 	res := p.ProcessRequest(context.Background(), hitRC)
@@ -80,6 +80,23 @@ func TestEdgeConditionalRespectsForceRefreshAndEligibility(t *testing.T) {
 	}
 	if hitRC.Metadata["edge_cache_vary"] != EdgeCacheVary {
 		t.Fatalf("edge_cache_vary = %q, want %q", hitRC.Metadata["edge_cache_vary"], EdgeCacheVary)
+	}
+
+	// A caller's own dimensions of these names are not the server's markers:
+	// the current worker's revalidation still gets its conditional hit.
+	ownDimensionsRC := models.AcquireRequestContext()
+	defer ownDimensionsRC.Release()
+	ownDimensionsRC.Metadata[tenant.MetadataKeyOrgID] = orgA
+	ownDimensionsRC.Metadata["if_none_match"] = etag
+	ownDimensionsRC.Metadata["edge_cache_worker_version"] = EdgeWorkerVersion
+	ownDimensionsRC.Metadata["edge_region"] = "eu"
+	ownDimensionsRC.Metadata["edge_worker_version"] = "7"
+	ownDimensionsRC.Metadata["async_request"] = "true"
+	ownDimensionsRC.Model = "gpt-4o"
+	ownDimensionsRC.Request = makeReq("gpt-4o", "hello")
+	p.ProcessRequest(context.Background(), ownDimensionsRC)
+	if ownDimensionsRC.Metadata["cache_status"] != "hit_conditional" || ownDimensionsRC.Metadata["edge_cache_etag"] != etag {
+		t.Fatalf("caller dimensions changed the conditional hit: %v", ownDimensionsRC.Metadata)
 	}
 
 	// Different org sending Org A's ETag must miss before priming Org B, and must
@@ -183,7 +200,7 @@ func TestEdgeConditionalRespectsForceRefreshAndEligibility(t *testing.T) {
 		t.Fatalf("ineligible model metadata = %v, want hit_exact with edge SKIP/no-store", ineligibleRC.Metadata)
 	}
 
-	// Pre-v2 edge workers (edge_region without current version, or old version marker)
+	// Pre-v2 edge workers (edge_cache_region without current version, or old version marker)
 	// must not receive hit_conditional or public edge cache headers.
 	for _, tc := range []struct {
 		name    string
@@ -200,10 +217,10 @@ func TestEdgeConditionalRespectsForceRefreshAndEligibility(t *testing.T) {
 			rc.Metadata[tenant.MetadataKeyOrgID] = orgA
 			rc.Metadata["if_none_match"] = etag
 			if tc.region != "" {
-				rc.Metadata["edge_region"] = tc.region
+				rc.Metadata["edge_cache_region"] = tc.region
 			}
 			if tc.version != "" {
-				rc.Metadata["edge_worker_version"] = tc.version
+				rc.Metadata["edge_cache_worker_version"] = tc.version
 			}
 			rc.Model = "gpt-4o"
 			rc.Request = makeReq("gpt-4o", "hello")
@@ -222,7 +239,7 @@ func TestEdgeConditionalRespectsForceRefreshAndEligibility(t *testing.T) {
 	defer asyncRC.Release()
 	asyncRC.Metadata[tenant.MetadataKeyOrgID] = orgA
 	asyncRC.Metadata["if_none_match"] = etag
-	asyncRC.Metadata["async_request"] = "true"
+	asyncRC.Metadata["edge_cache_async"] = "true"
 	asyncRC.Model = "gpt-4o"
 	asyncRC.Request = makeReq("gpt-4o", "hello")
 	res = p.ProcessRequest(context.Background(), asyncRC)

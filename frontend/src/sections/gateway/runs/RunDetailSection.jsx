@@ -26,6 +26,7 @@ import RunAgentReference from "./RunAgentReference";
 import CopyReference from "../logs/CopyReference";
 import EventTime from "../components/EventTime";
 import { statusOf } from "../logs/logStatus";
+import { NO_AGENT_IN_LOG } from "../logs/explorerLabels";
 import { deniedToolOf } from "../logs/enforcement";
 import CostTotal from "../components/CostTotal";
 import {
@@ -367,7 +368,7 @@ export default function RunDetailSection() {
         <GatewayEmptyState
           icon="runs"
           title="No requests carry this run id"
-          description="Check the id, or the time it ran: the gateway keeps request logs for this organization's retention period."
+          description={`Check the id, or the time it ran: the gateway keeps request logs for this organization's retention period, and requests stored before run ids were recorded belong to no run. ${NO_AGENT_IN_LOG} A run that only called tools has its calls in MCP > Tool calls.`}
           actionLabel="All runs"
           onAction={() => navigate(paths.dashboard.gateway.runs)}
         />

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { groupRuns, summarizeRun } from "../runModel";
+import { readRuns, runAgentLabel, runCost, summarizeRun } from "../runModel";
+import { apiRuns } from "./runsApi";
 
 const row = (over) => ({
   id: over.id,
@@ -65,9 +66,11 @@ const ROWS = [
   }),
 ];
 
-describe("groupRuns", () => {
-  it("groups requests by run id, newest run first, ignoring requests with none", () => {
-    const runs = groupRuns(ROWS);
+// The API groups (futureagi/agentcc/tests/test_request_log_facts.py); this
+// reads its answer.
+describe("readRuns", () => {
+  it("reads each run's numbers as the list shows them", () => {
+    const runs = readRuns(apiRuns(ROWS));
     expect(runs.map((r) => r.runId)).toEqual(["run-2", "run-1"]);
     const [two, one] = runs;
     expect(two).toMatchObject({
@@ -93,8 +96,32 @@ describe("groupRuns", () => {
   });
 
   it("is empty when no request carries a run id", () => {
-    expect(groupRuns([row({ id: "x", agent_run_id: "" })])).toEqual([]);
-    expect(groupRuns(undefined)).toEqual([]);
+    expect(readRuns(apiRuns([row({ id: "x", agent_run_id: "" })]))).toEqual([]);
+    expect(readRuns(undefined)).toEqual([]);
+  });
+
+  it("reads a run with no agent, workflow or price without inventing one", () => {
+    const [run] = readRuns([
+      {
+        run_id: "run-1",
+        agent_id: null,
+        workflow: null,
+        env: null,
+        parent_run_id: null,
+        steps: [],
+        models: [],
+        request_count: 1,
+        error_count: 0,
+        unpriced_request_count: 1,
+        total_cost: null,
+        total_tokens: 0,
+        first_request_at: "2026-10-20T09:32:41Z",
+        last_request_at: "2026-10-20T09:32:41Z",
+        duration_ms: 0,
+      },
+    ]);
+    expect(runAgentLabel(run)).toBe("");
+    expect(runCost(run, { cell: true }).unknown).toBe(true);
   });
 });
 
@@ -142,15 +169,21 @@ describe("summarizeRun", () => {
 
 describe("totals over unpriced calls", () => {
   it("counts the calls the gateway found no price for", () => {
-    const [run] = groupRuns([
-      { agent_run_id: "r", cost: "0.002", started_at: "2026-10-20T00:00:01Z" },
-      {
-        agent_run_id: "r",
-        cost: "0",
-        cost_source: "unpriced",
-        started_at: "2026-10-20T00:00:02Z",
-      },
-    ]);
+    const [run] = readRuns(
+      apiRuns([
+        {
+          agent_run_id: "r",
+          cost: "0.002",
+          started_at: "2026-10-20T00:00:01Z",
+        },
+        {
+          agent_run_id: "r",
+          cost: "0",
+          cost_source: "unpriced",
+          started_at: "2026-10-20T00:00:02Z",
+        },
+      ]),
+    );
     expect(run).toMatchObject({ requests: 2, unpriced: 1, cost: 0.002 });
     const detail = summarizeRun([
       { agent_step: "a", cost: "0", metadata: { cost_source: "unpriced" } },

@@ -11,19 +11,16 @@ import { typography } from "src/theme/typography";
 
 import RunsSection from "./RunsSection";
 import RunDetailSection from "./RunDetailSection";
+import { serveRequests } from "./__tests__/runsApi";
 
 vi.mock("ag-grid-react", () => import("../logs/__tests__/fakeAgGrid"));
 
 const { mockGet } = vi.hoisted(() => ({ mockGet: vi.fn() }));
-vi.mock("src/utils/axios", () => ({
+vi.mock("src/utils/axios", async () => ({
   default: { get: (...args) => mockGet(...args) },
-  endpoints: { gateway: { requestLogs: "/agentcc/request-logs/" } },
+  endpoints: (await import("./__tests__/runsApi")).RUN_ENDPOINTS,
 }));
 vi.mock("../logs/RequestDetailDrawer", () => ({ default: () => null }));
-vi.mock("../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayPageHidden: () => false,
-}));
 
 const RUN_ID = "3f2a9c1d-7b4e-4a6f-9d2c-8e1f0a5b7c3d";
 const PARENT_ID = "9d2c8e1f-0a5b-4c3d-8f2a-3f2a9c1d7b4e";
@@ -78,7 +75,7 @@ function renderAt(url) {
 
 beforeEach(() => {
   mockGet.mockReset();
-  mockGet.mockResolvedValue({ data: { count: ROWS.length, results: ROWS } });
+  mockGet.mockImplementation(serveRequests(ROWS));
 });
 
 // Raw ids (A6): a run id is never content; it sits behind Copy reference.

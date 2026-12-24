@@ -368,8 +368,9 @@ class TestAgentccGatewayAPI:
             {"name": "echo", "arguments": {"message": "hello"}},
             format="json",
         )
-        assert no_mcp.status_code == status.HTTP_400_BAD_REQUEST
+        assert no_mcp.status_code == status.HTTP_404_NOT_FOUND
         mock_client.mcp_test_tool.assert_not_called()
+        mock_client.mcp_call_tool.assert_not_called()
 
     @patch("agentcc.views.gateway.get_gateway_client")
     def test_gateway_batch_submit_requires_an_organization(

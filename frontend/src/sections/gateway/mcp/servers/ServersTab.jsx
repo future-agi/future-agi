@@ -230,7 +230,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
         ))}
       </Box>
     );
-  } else if (hostedClosed) {
+  } else if (hostedClosed && empty) {
     body = (
       <GatewayEmptyState
         icon="mcp"

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -360,7 +361,7 @@ func TestEdgeCacheHeadersAndAuthenticatedConditional304(t *testing.T) {
 	wOff := send("/v1/chat/completions", "sk-agentcc-edge-off", chatBody, map[string]string{
 		"If-None-Match":          etagA,
 		edge.WorkerVersionHeader: edge.WorkerVersion,
-		"x-agentcc-metadata":     `{"edge_cache_control":"public, max-age=999","edge_cache_etag":"\"forged\"","edge_worker_version":"2"}`,
+		"x-agentcc-metadata":     `{"edge_cache_control":"public, max-age=999","edge_cache_etag":"\"forged\"","edge_cache_worker_version":"2"}`,
 	})
 	if wOff.Code != http.StatusOK {
 		t.Fatalf("org cache disabled: status = %d, want 200: %s", wOff.Code, wOff.Body.String())
@@ -658,11 +659,127 @@ func TestEdgeCacheConditional304AcrossCachedRoutes(t *testing.T) {
 	})
 }
 
+// A caller's own edge_region, edge_worker_version and async_request land
+// beside the server's markers, which the caller can neither set nor blank,
+// whichever is read first: /v1/messages reads the cache headers before the
+// caller's metadata, the other routes after it.
+func TestCallerEdgeDimensionsLandBesideTheServersMarkers(t *testing.T) {
+	const metadata = `{"edge_region":"eu","edge_worker_version":"7","async_request":"no",` +
+		`"edge_cache_region":"","edge_cache_worker_version":"2","edge_cache_async":"false"}`
+	own := map[string]string{"edge_region": "eu", "edge_worker_version": "7", "async_request": "no"}
+
+	for _, tc := range []struct {
+		name  string
+		apply func(rc *models.RequestContext, r *http.Request)
+	}{
+		{"caller metadata first", func(rc *models.RequestContext, r *http.Request) {
+			applyCallerMetadata(rc, r, nil)
+			applyCacheHeaders(rc, r)
+		}},
+		{"cache headers first", func(rc *models.RequestContext, r *http.Request) {
+			applyCacheHeaders(rc, r)
+			applyCallerMetadata(rc, r, nil)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+			r.Header.Set("x-agentcc-metadata", metadata)
+			r.Header.Set("x-agentcc-edge-region", "us-east")
+			r.Header.Set(edge.WorkerVersionHeader, "1")
+			r.Header.Set("x-agentcc-async", "true")
+			rc := &models.RequestContext{Metadata: map[string]string{}}
+			tc.apply(rc, r)
+
+			want := map[string]string{
+				"edge_cache_region":         "us-east",
+				"edge_cache_worker_version": "1",
+				"edge_cache_async":          "true",
+			}
+			maps.Copy(want, own)
+			if !maps.Equal(rc.Metadata, want) {
+				t.Errorf("Metadata = %v, want %v", rc.Metadata, want)
+			}
+
+			// An async job drops the worker's markers, not the caller's
+			// dimensions.
+			stripEdgeRevalidation(rc.Metadata)
+			want = map[string]string{"edge_cache_async": "true"}
+			maps.Copy(want, own)
+			if !maps.Equal(rc.Metadata, want) {
+				t.Errorf("async job Metadata = %v, want %v", rc.Metadata, want)
+			}
+		})
+	}
+}
+
+// A caller's dimensions never decide edge caching: tagged traffic is cached
+// and revalidated as untagged traffic is, and an old worker stays an old
+// worker whatever the caller's metadata says.
+func TestCallerEdgeDimensionsDoNotChangeEdgeCaching(t *testing.T) {
+	srv, _, _ := edgeCacheTestServer(t)
+	for _, rt := range []struct {
+		name string
+		path string
+		body string
+	}{
+		{"chat", "/v1/chat/completions", `{"model":"gpt-5.5","messages":[{"role":"user","content":"tagged edge chat"}]}`},
+		{"messages", "/v1/messages", `{"model":"gpt-5.5","max_tokens":16,"messages":[{"role":"user","content":"tagged edge messages"}]}`},
+	} {
+		t.Run(rt.name, func(t *testing.T) {
+			send := func(headers map[string]string) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(http.MethodPost, rt.path, strings.NewReader(rt.body))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Authorization", "Bearer sk-agentcc-edge-a")
+				req.Header.Set("anthropic-version", "2023-06-01")
+				for k, v := range headers {
+					req.Header.Set(k, v)
+				}
+				w := httptest.NewRecorder()
+				srv.httpServer.Handler.ServeHTTP(w, req)
+				return w
+			}
+			const tags = `{"edge_region":"eu","edge_worker_version":"7","async_request":"true"}`
+
+			prime := send(map[string]string{
+				edge.WorkerVersionHeader: edge.WorkerVersion,
+				"x-agentcc-metadata":     tags,
+			})
+			etag := prime.Header().Get("ETag")
+			if prime.Code != http.StatusOK || etag == "" {
+				t.Fatalf("tagged prime: status = %d, ETag = %q, want 200 with an ETag: %s", prime.Code, etag, prime.Body.String())
+			}
+			again := send(map[string]string{
+				"If-None-Match":          etag,
+				edge.WorkerVersionHeader: edge.WorkerVersion,
+				"x-agentcc-metadata":     tags,
+			})
+			if again.Code != http.StatusNotModified {
+				t.Fatalf("tagged revalidation: status = %d, want 304: %s", again.Code, again.Body.String())
+			}
+
+			old := send(map[string]string{
+				"If-None-Match":         etag,
+				"x-agentcc-edge-region": "us-east",
+				"x-agentcc-metadata":    `{"edge_region":"","edge_cache_region":"","edge_cache_worker_version":"2"}`,
+			})
+			if old.Code != http.StatusOK {
+				t.Fatalf("old worker: status = %d, want 200: %s", old.Code, old.Body.String())
+			}
+			if got := old.Header().Get("ETag"); got != "" {
+				t.Fatalf("old worker ETag = %q, want empty", got)
+			}
+			if got := old.Header().Get("Cache-Control"); strings.Contains(got, "public") {
+				t.Fatalf("old worker Cache-Control = %q, must not be public", got)
+			}
+		})
+	}
+}
+
 func TestIsBlockedMetadataKeyEdgeCacheFamily(t *testing.T) {
 	blocked := []string{
 		"edge_cache", "edge_cache_control", "edge_cache_vary", "edge_cache_etag",
-		"edge_region", "edge_worker_version", "if_none_match", "async_request",
-		"EDGE_CACHE_CONTROL", "Edge_Worker_Version", "If_None_Match", "Async_Request",
+		"edge_cache_region", "edge_cache_worker_version", "if_none_match", "edge_cache_async",
+		"EDGE_CACHE_CONTROL", "Edge_Cache_Worker_Version", "If_None_Match", "Edge_Cache_Async",
 	}
 	for _, k := range blocked {
 		if !isBlockedMetadataKey(k) {

@@ -30,10 +30,11 @@ import { categoryLabel } from "../logs/enforcement";
 // Constants
 // ---------------------------------------------------------------------------
 
-// Category (who stopped the request, the logs' error_category) is not offered:
-// the API does not group by it and would answer by status code.
 const GROUP_BY_OPTIONS = [
   { value: "status_code", label: "Status code" },
+  // Who stopped the request: your budget, your gateway's rate limit, the
+  // provider, or a denied tool call (the logs' error_category).
+  { value: "error_category", label: "Category" },
   ...REQUEST_DIMENSION_OPTIONS,
 ];
 

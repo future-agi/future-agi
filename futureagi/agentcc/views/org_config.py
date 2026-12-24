@@ -74,6 +74,7 @@ from agentcc.services.guardrail_sync import (
 from agentcc.services.managed_connector_catalog import (
     mcp_managed_servers_write_error,
 )
+from agentcc.services.mcp_console_save import prepared_mcp
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     credentials_changed,
@@ -371,6 +372,7 @@ class AgentccOrgConfigViewSet(
                     allow_unchanged_saved=True,
                 ):
                     raise SettingsRefused(reason)
+                mcp = prepared_mcp(mcp, saved_mcp)
                 # Likewise for the A2A, cache, alerting and audit sections: a
                 # placeholder sent back keeps the active version's value. One
                 # with nothing stored, or whose address changes, raises, and

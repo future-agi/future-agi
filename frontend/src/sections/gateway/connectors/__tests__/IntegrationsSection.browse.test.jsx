@@ -601,7 +601,7 @@ describe("Microsoft not available in this release", () => {
 
 describe("Access control says no key can reach the tools only where the calls are refused", () => {
   const KEY_ACCESS =
-    "Keys reach this connector's tools through its own virtual server, which applies its approvals, and never through the organization default. Copy the endpoint from MCP > Virtual servers.";
+    "Keys reach this connector's tools through its own virtual server, and at /mcp when the organization default includes it. Its approvals apply at both. Copy the endpoint from MCP > Virtual servers.";
   const HELD =
     "No key can reach this connector's tools: connections to this app are not available in this release.";
   const accessControl = (drawer) =>

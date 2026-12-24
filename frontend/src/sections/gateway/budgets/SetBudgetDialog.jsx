@@ -210,8 +210,8 @@ const SetBudgetDialog = ({
     if (!canSave || pending) return;
     setSaveNote("");
 
-    // saved_at tells the push which of the Organization and Hard Limit
-    // budgets was saved last: that one is enforced.
+    // saved_at is the page's "Last saved". Which of the Organization and Hard
+    // limit budgets is enforced, the server marks as it saves.
     const config = {
       limit: Number(limit),
       alert_threshold: Number(alertThreshold),

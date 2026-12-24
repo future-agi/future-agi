@@ -185,11 +185,17 @@ export default function VirtualServerDrawer({
   );
 
   // A connector's server joins only its own virtual server, the one whose
-  // slug is the server's id: the API refuses a save that adds it to another.
+  // slug is the server's id, and the organization default, which gets its
+  // approvals and denied tools: the API refuses a save that adds it to another.
   // One saved here before stays checked until unchecked, then cannot return.
   const memberNote = (id, checked) => {
     const { server } = parseMember(id);
-    if (!connectorIds.includes(server) || server === form.slug) return "";
+    if (
+      !connectorIds.includes(server) ||
+      server === form.slug ||
+      form.defaultForOrg
+    )
+      return "";
     return checked
       ? `Only ${server}'s own virtual server should include it. Uncheck it to remove it.`
       : `Connector: only its own virtual server (${server}) can include it.`;
@@ -723,7 +729,11 @@ export default function VirtualServerDrawer({
         onConfirm={remove}
         title="Delete virtual server?"
         showClose
-        message={`Clients of /mcp/v/${slug} get a 404 once the deletion is saved and synced; its tool calls stay in the log.`}
+        message={`Clients of /mcp/v/${slug} get a 404 once the deletion is saved and synced; its tool calls stay in the log.${
+          connectorIds.includes(slug)
+            ? ` ${slug}'s tools leave /mcp too, because its approvals and denied tools are stored only here.`
+            : ""
+        }`}
         confirmLabel="Delete virtual server"
         isLoading={patch.isPending}
       />

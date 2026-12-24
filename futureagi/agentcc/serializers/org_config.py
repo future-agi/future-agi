@@ -1,6 +1,7 @@
 import contextlib
 import contextvars
 import copy
+import functools
 import ipaddress
 import re
 import secrets
@@ -51,6 +52,7 @@ from agentcc.services.budget_validation import (
     match_budget_keys,
 )
 from agentcc.services.config_push import field_input_names
+from agentcc.services.mcp_default_server import policy_members
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     mask_guardrail_secrets,
@@ -797,6 +799,27 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         ]
 
 
+def _allowed_as_stored(validate):
+    """Let through a section this save sends back just as it is stored.
+
+    The guardrail, cache and routing pages send every section with their own
+    change, so a value stored before a check existed must not refuse that
+    change. A section the save edits, turns on or brings back is checked.
+    """
+    section = validate.__name__.removeprefix("validate_")
+
+    @functools.wraps(validate)
+    def checked(self, value):
+        try:
+            return validate(self, value)
+        except serializers.ValidationError:
+            if not self._is_as_stored(section, value):
+                raise
+            return value
+
+    return checked
+
+
 class AgentccOrgConfigWriteSerializer(serializers.Serializer):
     """Serializer for creating a new org config version."""
 
@@ -820,6 +843,23 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
     change_description = serializers.CharField(
         required=False, default="", allow_blank=True
     )
+
+    def _is_as_stored(self, section, value):
+        """Whether ``value`` is the active version's ``section``, as a read
+        shows it: with each credential as the placeholder."""
+        org = self.context.get("organization")
+        if org is None:
+            return False
+        stored = (
+            AgentccOrgConfig.no_workspace_objects.filter(
+                organization=org, is_active=True, deleted=False
+            )
+            .values_list(section, flat=True)
+            .first()
+        )
+        if not isinstance(stored, dict):
+            return False
+        return value == stored or value == mask_org_config_secrets(section, stored)
 
     def validate_guardrails(self, value):
         if not isinstance(value, dict):
@@ -869,6 +909,7 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError("rate_limiting must be a JSON object")
         return value
 
+    @_allowed_as_stored
     def validate_budgets(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("budgets must be a JSON object")
@@ -941,6 +982,7 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError("cost_tracking must be a JSON object")
         return normalize_cost_tracking_config(value)
 
+    @_allowed_as_stored
     def validate_ip_acl(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("ip_acl must be a JSON object")
@@ -948,6 +990,7 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError(reason)
         return value
 
+    @_allowed_as_stored
     def validate_alerting(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("alerting must be a JSON object")
@@ -958,6 +1001,7 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError(reason)
         return value
 
+    @_allowed_as_stored
     def validate_privacy(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("privacy must be a JSON object")
@@ -991,6 +1035,7 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError("a2a must be a JSON object")
         return value
 
+    @_allowed_as_stored
     def validate_audit(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("audit must be a JSON object")
@@ -1764,7 +1809,11 @@ def refuse_connector_changes(value, stored):
     - A write that puts such a server in another virtual server, a new
       member or one whose server it gives a record, answers 400
       connector_server_not_own_virtual_server. A member stored before stays,
-      so a write that leaves it as it is passes.
+      so a write that leaves it as it is passes. The virtual server served at
+      /mcp may have every connector: the push gives it their approvals and
+      denied tools (mcp_default_server.with_connector_policies). It keeps
+      none once a write stops serving it there, unless it is a bundle (it has
+      a mode), which carries its own copy of them.
 
     A section that is not an object, or is empty, reads as {}. Raises
     ConnectorConfigRefused."""
@@ -1792,13 +1841,19 @@ def refuse_connector_changes(value, stored):
         for slug, server_id in _member_pairs(stored)
         if connector_catalog_ref(held.get(server_id)) is not None
     }
-    bundle_pairs = _BUNDLE_MEMBERS.get() or set()
+    held_vs = _mapping_of(stored.get("virtual_servers"))
+    held_pairs -= {
+        (slug, server_id)
+        for slug, server_id in policy_members(stored)
+        if not _mapping_of(held_vs.get(slug)).get("mode")
+    }
+    allowed_pairs = held_pairs | (_BUNDLE_MEMBERS.get() or set())
+    allowed_pairs |= policy_members(value)
     for slug, server_id in _member_pairs(value):
         if (
             server_id != slug
             and connector_catalog_ref(servers.get(server_id)) is not None
-            and (slug, server_id) not in held_pairs
-            and (slug, server_id) not in bundle_pairs
+            and (slug, server_id) not in allowed_pairs
         ):
             raise ConnectorConfigRefused(
                 connector_member_refused(server_id),
@@ -1844,9 +1899,12 @@ def refuse_connector_changes(value, stored):
         )
 
 
+def _mapping_of(value) -> Mapping:
+    return value if isinstance(value, Mapping) else {}
+
+
 def _section_servers(mcp) -> dict:
-    servers = mcp.get("servers")
-    return dict(servers) if isinstance(servers, Mapping) else {}
+    return dict(_mapping_of(mcp.get("servers")))
 
 
 def _member_pairs(mcp) -> list[tuple[str, str]]:

@@ -41,7 +41,7 @@ from django.db.models.functions import (
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from agentcc.models.request_log import RequestLogTag
+from agentcc.models.request_log import AgentccRequestLog, RequestLogTag
 from agentcc.services.cost_pricing import (
     PRICED_LOG_Q,
     UNPRICED_LOG_Q,
@@ -52,6 +52,11 @@ from agentcc.services.provider_label import (
     MANAGED,
     MANAGED_MODE_LABEL,
     OWN_KEY_LABEL,
+)
+from agentcc.services.request_log_facts import (
+    REFUSED_CATEGORIES,
+    error_category_expression,
+    error_category_q,
 )
 
 # ---------------------------------------------------------------------------
@@ -86,6 +91,8 @@ _ERROR_FILTER = _ANALYTICS_ERROR_Q
 UNKNOWN_GROUP = "unknown"
 OTHER_GROUP = "Other"
 BILLING_MODE_GROUP = "billing_mode"
+# Offered for errors only: no other request has a category.
+ERROR_CATEGORY_GROUP = "error_category"
 # The metadata keys a request can be grouped on: the caller's tags, and the
 # billing mode the gateway stamps on it.
 TAG_GROUPS = {BILLING_MODE_GROUP, *(tag.value for tag in RequestLogTag)}
@@ -970,7 +977,14 @@ def get_error_breakdown(
     """Return error analysis with breakdown and timeseries."""
     TruncClass = get_trunc_class(granularity)
 
-    allowed_groups = {"status_code", "model", "provider", "error_message", *TAG_GROUPS}
+    allowed_groups = {
+        "status_code",
+        "model",
+        "provider",
+        "error_message",
+        ERROR_CATEGORY_GROUP,
+        *TAG_GROUPS,
+    }
     if group_by not in allowed_groups:
         group_by = "status_code"
 
@@ -995,6 +1009,12 @@ def get_error_breakdown(
     if group_by == "error_message":
         group_field = "error_truncated"
         error_qs = error_qs.annotate(error_truncated=Substr("error_message", 1, 100))
+    elif group_by == ERROR_CATEGORY_GROUP:
+        # Who stopped the request; an error stored without it is its own group.
+        group_field = group_by
+        error_qs = error_qs.annotate(
+            error_category=error_category_expression(UNKNOWN_GROUP)
+        )
     else:
         group_field = group_by
 
@@ -1402,10 +1422,10 @@ def get_guardrail_trends(queryset, start, end, granularity="hour"):
 # ---------------------------------------------------------------------------
 
 MAX_CHART_BUCKETS = 2000
+MAX_CHART_REQUESTS = 2_000_000
 MAX_ZONE_NAME_LENGTH = 64
 UTC_ZONE_NAME = "UTC"
 CALENDAR_GRANULARITIES = frozenset({"day", "week", "month"})
-REFUSED_CATEGORIES = ("denied", "budget", "rate_limit")
 
 
 class InvalidGranularity(ValueError):
@@ -1413,7 +1433,26 @@ class InvalidGranularity(ValueError):
 
 
 class ChartWindowTooLarge(ValueError):
-    """A chart window with more than MAX_CHART_BUCKETS buckets."""
+    """A chart window with more buckets or requests than a chart may read."""
+
+
+def check_volume_window(organization, period_start, period_end):
+    """Refuse a window with more than MAX_CHART_REQUESTS of the organization's
+    requests: every filter reads the window's rows, which takes too long.
+
+    The base manager reads the (organization, -started_at) index alone, so
+    looking does not cost what it refuses.
+    """
+    window = AgentccRequestLog._base_manager.filter(
+        organization=organization,
+        started_at__gte=period_start,
+        started_at__lte=period_end,
+    )
+    if window[MAX_CHART_REQUESTS : MAX_CHART_REQUESTS + 1].exists():
+        raise ChartWindowTooLarge(
+            f"This time range has more than {MAX_CHART_REQUESTS:,} requests, too "
+            "many for the chart. Choose a shorter time range."
+        )
 
 
 def parse_time_zone(query_params):
@@ -1524,15 +1563,7 @@ def get_request_volume(queryset, period_start, period_end, granularity, zone=UTC
         if granularity in CALENDAR_GRANULARITIES
         else trunc_cls("started_at", tzinfo=UTC)
     )
-    has_error_category = any(
-        f.name == "error_category" for f in queryset.model._meta.get_fields()
-    )
-    if has_error_category:
-        refused = Q(error_category__in=REFUSED_CATEGORIES)
-        not_refused = ~refused | Q(error_category__isnull=True)
-    else:
-        refused = Q(metadata__error_category__in=REFUSED_CATEGORIES)
-        not_refused = ~refused | Q(metadata__error_category__isnull=True)
+    refused = error_category_q(REFUSED_CATEGORIES)
 
     rows = list(
         queryset.filter(started_at__gte=period_start, started_at__lte=period_end)
@@ -1540,7 +1571,7 @@ def get_request_volume(queryset, period_start, period_end, granularity, zone=UTC
         .values("bucket")
         .annotate(
             request_count=Count("id"),
-            error_count=Count("id", filter=_ANALYTICS_ERROR_Q & not_refused),
+            error_count=Count("id", filter=_ANALYTICS_ERROR_Q & ~refused),
             refused_count=Count("id", filter=refused),
         )
         .order_by("bucket")

@@ -11,6 +11,7 @@ import { typography } from "src/theme/typography";
 
 import RunsSection from "./RunsSection";
 import RunDetailSection from "./RunDetailSection";
+import { serveRequests } from "./__tests__/runsApi";
 import { CARD_QUERY } from "../components/useCardLayout";
 import { grid } from "../logs/__tests__/fakeAgGrid";
 import { minimumGridWidth } from "../logs/__tests__/gridFit";
@@ -19,15 +20,11 @@ vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("ag-grid-react", () => import("../logs/__tests__/fakeAgGrid"));
 
 const { mockGet } = vi.hoisted(() => ({ mockGet: vi.fn() }));
-vi.mock("src/utils/axios", () => ({
+vi.mock("src/utils/axios", async () => ({
   default: { get: (...args) => mockGet(...args) },
-  endpoints: { gateway: { requestLogs: "/agentcc/request-logs/" } },
+  endpoints: (await import("./__tests__/runsApi")).RUN_ENDPOINTS,
 }));
 vi.mock("../logs/RequestDetailDrawer", () => ({ default: () => null }));
-vi.mock("../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayPageHidden: () => false,
-}));
 
 const RUN_ID = "3f2a9c1d-7b4e-4a6f-9d2c-8e1f0a5b7c3d";
 const PARENT_ID = "9d2c8e1f-0a5b-4c3d-8f2a-3f2a9c1d7b4e";
@@ -82,7 +79,7 @@ function renderAt(url) {
 
 beforeEach(() => {
   mockGet.mockReset();
-  mockGet.mockResolvedValue({ data: { count: ROWS.length, results: ROWS } });
+  mockGet.mockImplementation(serveRequests(ROWS));
 });
 
 describe("Runs grid Agent column", () => {
@@ -107,18 +104,15 @@ describe("Agent references on Runs", () => {
     ["the phone cards", true, false, undefined],
     ["desktop details", false, true, undefined],
     ["phone details", true, true, undefined],
-    [
-      "the desktop list with a reported name",
-      false,
-      false,
-      "Checkout assistant",
-    ],
+    // The runs list answers no agent name (AgentccRunSerializer).
     ["phone details with a reported name", true, true, "Checkout assistant"],
   ])(
     "shows a label and copies the exact reference on %s",
     async (_view, narrow, detail, name) => {
       vi.stubGlobal("matchMedia", (query) => ({
         matches: narrow && query === CARD_QUERY,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
         addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
       }));
@@ -133,7 +127,7 @@ describe("Agent references on Runs", () => {
         agent_id: agentId,
         agent_name: name,
       }));
-      mockGet.mockResolvedValue({ data: { count: results.length, results } });
+      mockGet.mockImplementation(serveRequests(results));
       const { container } = renderAt(
         `/dashboard/gateway/runs${detail ? `/${RUN_ID}` : ""}`,
       );

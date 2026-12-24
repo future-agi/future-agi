@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -182,6 +183,9 @@ def test_purge_expired_request_logs_enforces_org_policy_even_without_org_config(
             return_value={},
         ),
         patch.object(
+            gw_retention, "enforced_privacy", side_effect=lambda _org, privacy: privacy
+        ),
+        patch.object(
             gw_retention,
             "_delete_expired_request_logs_for_org",
             side_effect=fake_delete,
@@ -323,3 +327,108 @@ def test_expired_request_logs_are_marked_in_batches_once(batch_size):
     assert second == {str(org.id): {"request_logs": 0}}
     assert dict(rows.filter(deleted=True).values_list("id", "deleted_at")) == marked
     assert list(rows.filter(deleted=False).values_list("id", flat=True)) == [kept.id]
+
+
+NOW = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
+UPGRADED_AT = NOW - timedelta(days=5)
+
+
+@contextmanager
+def _upgraded(at=UPGRADED_AT):
+    with patch("tfc.utils.upgrade_time.migration_applied_at", return_value=at):
+        yield
+
+
+def _org_with_versions(before, since):
+    """An org whose saves on v1.68, then after the upgrade, held these log TTLs.
+    The last one is active. Returns the org, its versions and a 60-day-old log."""
+    from accounts.models import Organization
+    from agentcc.models import AgentccOrgConfig, AgentccRequestLog
+
+    org = Organization.objects.create(name="Retention upgraded org")
+    times = [UPGRADED_AT - timedelta(hours=n) for n in range(len(before), 0, -1)]
+    times += [UPGRADED_AT + timedelta(hours=n) for n in range(1, len(since) + 1)]
+    versions = []
+    for number, (days, saved_at) in enumerate(
+        zip([*before, *since], times, strict=True), 1
+    ):
+        version = AgentccOrgConfig.no_workspace_objects.create(
+            organization=org,
+            version=number,
+            is_active=number == len(times),
+            privacy={"retention": {"request_log_days": days}},
+        )
+        AgentccOrgConfig._base_manager.filter(pk=version.pk).update(
+            created_at=saved_at, updated_at=saved_at
+        )
+        versions.append(version)
+    log = AgentccRequestLog.no_workspace_objects.create(
+        organization=org, request_id="req-60d", started_at=NOW - timedelta(days=60)
+    )
+    return org, versions, log
+
+
+def _is_hidden(log):
+    from agentcc.models import AgentccRequestLog
+
+    return AgentccRequestLog._base_manager.get(pk=log.pk).deleted
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "before,since,hidden",
+    [
+        pytest.param([30], [], False, id="nothing-saved-since"),
+        pytest.param([30], [30, 30], False, id="copied-by-other-saves"),
+        pytest.param([30], [7], True, id="changed"),
+        pytest.param([30], [None, 30], True, id="cleared-and-set-again"),
+        pytest.param([30, None], [30], True, id="was-cleared-before-the-upgrade"),
+        pytest.param([], [30], True, id="new-org"),
+    ],
+)
+def test_a_ttl_from_before_the_upgrade_waits_for_a_change(before, since, hidden):
+    """v1.68 stored the setting and kept every log, so the upgrade hides none."""
+    from agentcc.services.log_ingestion import _retention_cutoff
+
+    org, _, log = _org_with_versions(before, since)
+
+    with _upgraded():
+        result = gw_retention.purge_expired_request_logs(now=NOW)
+        records = gw_retention.purge_expired_request_records(now=NOW)
+        cutoff = _retention_cutoff(org, now=NOW)
+
+    assert _is_hidden(log) is hidden
+    assert result == ({str(org.id): {"request_logs": 1}} if hidden else {})
+    assert bool(records) is hidden
+    assert (cutoff is not None) is hidden
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("doubt", ["restored", "deleted", "no-record"])
+def test_in_doubt_an_old_ttl_hides_no_log(doubt):
+    """The TTL of a version restored on v1.68, or deleted since, was in force at the
+    upgrade too; without a record of the upgrade every TTL may be an old one."""
+    from agentcc.models import AgentccOrgConfig
+
+    before, since = ([30, None], [30]) if doubt == "restored" else ([None, 30], [30])
+    org, versions, log = _org_with_versions(before, since)
+    version = AgentccOrgConfig._base_manager.filter(pk=versions[before.index(30)].pk)
+    if doubt == "restored":
+        version.update(updated_at=UPGRADED_AT - timedelta(minutes=1))
+    if doubt == "deleted":
+        version.update(deleted=True)
+
+    with _upgraded(None if doubt == "no-record" else UPGRADED_AT):
+        assert gw_retention.purge_expired_request_logs(now=NOW) == {}
+
+    assert _is_hidden(log) is False
+
+
+def test_the_migration_that_dates_the_upgrade_exists():
+    from pathlib import Path
+
+    import agentcc
+
+    app, name = gw_retention.TTL_ENFORCED_SINCE_MIGRATION
+    assert app == "prism"
+    assert (Path(agentcc.__file__).parent / "migrations" / f"{name}.py").is_file()

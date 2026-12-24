@@ -31,15 +31,18 @@ const FOCUS = {
   outlineOffset: 2,
 };
 
-// The gateway's MCP endpoint: its origin (the base URL without /v1) + /mcp.
-export function gatewayMcpUrl(baseUrl) {
+// The gateway's MCP endpoint: its origin (the base URL without /v1) + /mcp, or
+// the address of one virtual server. An app's own virtual server is served
+// there whatever the organization lets its keys use at /mcp.
+export function gatewayMcpUrl(baseUrl, virtualServer) {
   const base = trimBaseUrl(baseUrl) || PLACEHOLDER_BASE_URL;
-  return `${base.replace(/\/v1$/, "")}/mcp`;
+  const own = virtualServer ? `/v/${encodeURIComponent(virtualServer)}` : "";
+  return `${base.replace(/\/v1$/, "")}/mcp${own}`;
 }
 
-export function connectorSnippets(appId, baseUrl) {
+export function connectorSnippets(appId, baseUrl, virtualServer) {
   const base = trimBaseUrl(baseUrl) || PLACEHOLDER_BASE_URL;
-  const mcpUrl = gatewayMcpUrl(base);
+  const mcpUrl = gatewayMcpUrl(base, virtualServer);
   const toolsUrl = `${base}/tools`;
   const id = JSON.stringify(appId);
   return {
@@ -139,14 +142,15 @@ export default function ConnectorSnippetPanel({
   appId,
   appName,
   baseUrl,
+  virtualServer,
   placeholder = true,
 }) {
   const [tab, setTab] = useState("mcp");
   const snippets = useMemo(
-    () => connectorSnippets(appId, baseUrl),
-    [appId, baseUrl],
+    () => connectorSnippets(appId, baseUrl, virtualServer),
+    [appId, baseUrl, virtualServer],
   );
-  const mcpUrl = gatewayMcpUrl(baseUrl);
+  const mcpUrl = gatewayMcpUrl(baseUrl, virtualServer);
   const name = appName || appId;
 
   return (
@@ -309,6 +313,8 @@ ConnectorSnippetPanel.propTypes = {
   appId: PropTypes.string.isRequired,
   appName: PropTypes.string,
   baseUrl: PropTypes.string,
+  // The slug of the app's own virtual server; without one, /mcp is shown.
+  virtualServer: PropTypes.string,
   // The URL is the placeholder, not the gateway's confirmed address.
   placeholder: PropTypes.bool,
 };

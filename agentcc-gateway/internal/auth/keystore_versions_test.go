@@ -166,6 +166,78 @@ func TestSyncFromList_UnlistedKeyDropsItsVersion(t *testing.T) {
 	}
 }
 
+// The expiry of a key created here can be changed afterwards: a versioned row
+// carries what the control plane stores, so a later expiry, or none, applies.
+func TestSyncFromList_VersionedRowSetsTheExpiryOfACreatedKey(t *testing.T) {
+	ks := NewKeyStore(config.AuthConfig{})
+	created := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	key, raw := ks.CreateExpiring("k", "", nil, nil, nil, "off", &created)
+	row := func(version int64, expires *time.Time) SyncedKey {
+		return SyncedKey{ID: key.ID, KeyHash: HashKey(raw), Name: "k", Version: version, ExpiresAt: expires}
+	}
+	held := func() *time.Time { return ks.Snapshot(ks.Get(key.ID)).ExpiresAt }
+
+	ks.syncFromList([]SyncedKey{row(1, &created)}, time.Now())
+	if got := held(); got == nil || !got.Equal(created) {
+		t.Fatalf("after the first list ExpiresAt = %v, want %v", got, created)
+	}
+	later := created.Add(24 * time.Hour)
+	ks.syncFromList([]SyncedKey{row(2, &later)}, time.Now())
+	if got := held(); got == nil || !got.Equal(later) {
+		t.Fatalf("after a later expiry was saved ExpiresAt = %v, want %v", got, later)
+	}
+	ks.syncFromList([]SyncedKey{row(3, nil)}, time.Now())
+	if got := held(); got != nil {
+		t.Fatalf("after the expiry was removed ExpiresAt = %v, want none", got)
+	}
+	past := time.Now().Add(-time.Minute)
+	ks.syncFromList([]SyncedKey{row(4, &past)}, time.Now())
+	if ks.Authenticate(raw) != nil {
+		t.Fatal("a key whose saved expiry has passed still authenticates")
+	}
+}
+
+// expires_at and ttl_seconds are free names for a customer's own tags: only on
+// an ephemeral key (ephemeral=true) do they set its expiry.
+func TestCreate_TagsNamedLikeAnExpirySetNone(t *testing.T) {
+	for name, metadata := range map[string]map[string]string{
+		"ttl_seconds":     {"ttl_seconds": "3600"},
+		"expires_at":      {"expires_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)},
+		"expires_at past": {"expires_at": "2020-01-01T00:00:00Z"},
+		"ephemeral=false": {"ttl_seconds": "3600", "ephemeral": "false"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ks := NewKeyStore(config.AuthConfig{})
+			key, raw := ks.Create("k", "", nil, nil, metadata)
+			if key.ExpiresAt != nil || key.Source != "sync" {
+				t.Fatalf("created with ExpiresAt = %v, Source = %q, want none and sync", key.ExpiresAt, key.Source)
+			}
+			if ks.Authenticate(raw) == nil {
+				t.Fatal("the new key does not authenticate")
+			}
+			for _, version := range []int64{0, 1} {
+				ks.syncFromList([]SyncedKey{{ID: key.ID, KeyHash: HashKey(raw), Name: "k", Version: version, Metadata: metadata}}, time.Now())
+				if got := ks.Snapshot(ks.Get(key.ID)).ExpiresAt; got != nil {
+					t.Fatalf("after a list row at version %d ExpiresAt = %v, want none", version, got)
+				}
+			}
+		})
+	}
+}
+
+// Such a tag does not hold a real expiry in place either: once a person
+// removes the key's expiry, a versioned row ends it here too.
+func TestSyncFromList_VersionedRowRemovesTheExpiryOfATaggedKey(t *testing.T) {
+	ks := NewKeyStore(config.AuthConfig{})
+	metadata := map[string]string{"ttl_seconds": "3600"}
+	created := time.Now().Add(time.Hour)
+	key, raw := ks.CreateExpiring("k", "", nil, nil, metadata, "off", &created)
+	ks.syncFromList([]SyncedKey{{ID: key.ID, KeyHash: HashKey(raw), Name: "k", Version: 1, Metadata: metadata}}, time.Now())
+	if got := ks.Snapshot(ks.Get(key.ID)).ExpiresAt; got != nil {
+		t.Fatalf("after the expiry was removed ExpiresAt = %v, want none", got)
+	}
+}
+
 // Rollout: a list from a control plane without versions loads over a key held
 // at a version, as before versions, and clears it.
 func TestSyncFromList_UnversionedRowLoadsAsBefore(t *testing.T) {

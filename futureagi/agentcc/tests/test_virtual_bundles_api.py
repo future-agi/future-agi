@@ -268,6 +268,13 @@ class TestVirtualBundlesAPI:
                 "catalog": True,
                 "credential_vault": True,
                 "client_oauth": True,
+                "upstream_oauth": True,
+                "connector_oauth_callback_v2": True,
+                "k2_apps": True,
+                "client_installs": True,
+                "tool_call_explorer": True,
+                "tool_call_download": True,
+                "siem_export": False,
             },
         }
 

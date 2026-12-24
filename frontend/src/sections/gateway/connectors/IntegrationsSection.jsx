@@ -59,6 +59,8 @@ import {
 } from "../mcp/hooks/useMCPReleaseFeatures";
 import Typography from "@mui/material/Typography";
 import { MCP_SETUP_GUIDE } from "../mcp/MCPOffState";
+import { MCP_SAVED_SERVERS } from "../mcp/runtimeStrings";
+import ServersTab from "../mcp/servers/ServersTab";
 import { isMCPRuntimeOff } from "../mcp/hooks/mcpRuntimeState";
 import {
   HOSTED_UNAVAILABLE_MESSAGE,
@@ -1616,6 +1618,20 @@ export default function IntegrationsSection() {
       )}
     </>
   );
+  // The page is closed where the gateway does not serve MCP, and every MCP
+  // address leads here: servers saved in the organization's config stay below
+  // it, so an Owner or Admin can still check, change or remove them.
+  const savedServers = mcpStatus?.servers?.length > 0 && (
+    <Box sx={{ mt: 3, display: "flex", flexDirection: "column", gap: 1.5 }}>
+      <Typography component="h2" typography="s1">
+        {MCP_SAVED_SERVERS}
+      </Typography>
+      <ServersTab
+        gatewayId={gatewayId}
+        runtimeOff={mcpOff || hostedSurfaceClosed}
+      />
+    </Box>
+  );
   if (hostedDeployment && (statusError || mcpStatus?.reason === "gateway_unreachable")) {
     return (
       <GatewayPageFrame
@@ -1663,6 +1679,7 @@ export default function IntegrationsSection() {
             </Box>
           }
         />
+        {savedServers}
       </GatewayPageFrame>
     );
   }
@@ -1713,6 +1730,7 @@ export default function IntegrationsSection() {
             </Box>
           }
         />
+        {savedServers}
       </GatewayPageFrame>
     );
   }

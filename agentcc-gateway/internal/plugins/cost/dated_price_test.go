@@ -96,16 +96,71 @@ func TestModelDBCostPricesAtTheRequestStart(t *testing.T) {
 	})
 }
 
-// A known vendor serving another vendor's scheduled model has no sourced
-// price: the schedule prices it at neither date.
-func TestUnsourcedProviderStaysUnpricedAcrossTheChange(t *testing.T) {
+// A known vendor serving another vendor's scheduled model has no price of its
+// own: an own-key call is priced at the model vendor's list price, at the
+// request's start.
+func TestUnsourcedProviderIsPricedAtTheListPriceAcrossTheChange(t *testing.T) {
 	db := modeldb.New(modeldb.BundledModels, nil)
 	p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
-	runDated(t, straddleCases("", ""), func(start time.Time) *models.RequestContext {
+	runDated(t, straddleCases(flashCost2026, flashCost2027), func(start time.Time) *models.RequestContext {
 		rc := flashRC("groq", "gemini-3.7-flash", start)
 		p.ProcessResponse(context.Background(), rc)
 		return rc
 	})
+}
+
+// Azure sells OpenAI, xAI and Anthropic models the table has no Azure price
+// for. An own-key call to one keeps a cost, which key limits and budgets
+// count, as before the release; a managed call stays unpriced.
+func TestOwnKeyCallWithoutAProviderPriceKeepsTheListPrice(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	for _, model := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "grok-4.7", "claude-sonnet-4.5"} {
+		if _, ok := db.ProviderPricing(model, "azure", ""); ok {
+			t.Errorf("%s has an Azure price now: this case no longer shows the list price", model)
+		}
+		list, ok := db.CalculateCost(model, 1000, 100, modeldb.CostOptions{})
+		if !ok {
+			t.Fatalf("%s has no list price", model)
+		}
+		rc := newRC(model, 1000, 100)
+		rc.Provider = "azure"
+		p.ProcessResponse(context.Background(), rc)
+		if want := fmt.Sprintf("%.6f", list); rc.Metadata["cost"] != want || rc.Metadata["cost_source"] != "catalogue" {
+			t.Errorf("%s on Azure: cost %q (%s), want %s (catalogue)", model, rc.Metadata["cost"], rc.Metadata["cost_source"], want)
+		}
+
+		managed := newRC(model, 1000, 100)
+		managed.Provider = "azure"
+		managed.Metadata["billing_mode"] = models.BillingModeManaged
+		p.ProcessResponse(context.Background(), managed)
+		if managed.Metadata["cost_source"] != "unpriced" || managed.Billing.BilledMicros != 0 {
+			t.Errorf("managed %s on Azure: cost_source %q, billed %d micros, want unpriced and 0", model, managed.Metadata["cost_source"], managed.Billing.BilledMicros)
+		}
+	}
+}
+
+// An org's own price for such a model still discounts cached tokens by the
+// list price's cache ratio.
+func TestOrgPriceWithoutAProviderPriceKeepsTheCacheDiscount(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	list, ok := db.GetPricing("gpt-6.2-sol")
+	if !ok || list.CachedInputPerToken <= 0 || list.CachedInputPerToken >= list.InputPerToken {
+		t.Fatalf("gpt-6.2-sol list price %+v (%t) shows no cache discount", list, ok)
+	}
+	store := tenant.NewStore()
+	store.Set("org-1", &tenant.OrgConfig{CostTracking: &tenant.CostTrackingConfig{Enabled: true,
+		CustomPricing: map[string]*tenant.CustomPricing{"gpt-6.2-sol": {InputPerMTok: 1, OutputPerMTok: 1}}}})
+	p := New(true, func() *modeldb.ModelDB { return db }, store, nil)
+	rc := newRC("gpt-6.2-sol", 1000, 100)
+	rc.Provider = "azure"
+	rc.Response.Usage.PromptDetails.CachedTokens = 500
+	rc.Metadata[tenant.MetadataKeyOrgID] = "org-1"
+	p.ProcessResponse(context.Background(), rc)
+	want := fmt.Sprintf("%.6f", (500+500*list.CachedInputPerToken/list.InputPerToken+100)/1e6)
+	if rc.Metadata["cost"] != want || rc.Metadata["cost_source"] != "org_custom" {
+		t.Errorf("cost %q (%s), want %s (org_custom)", rc.Metadata["cost"], rc.Metadata["cost_source"], want)
+	}
 }
 
 // An org's own input price on a cached call is scaled by the catalogue's

@@ -197,11 +197,7 @@ describe("ToolCallsTab", () => {
     );
   });
 
-  // The Runs page is hidden (shell/page-status.js): a link would only lead to
-  // the unfiltered logs.
-  it("copies the recorded run id, with no link to a run page", async () => {
-    const writeText = vi.fn().mockResolvedValue();
-    Object.assign(navigator, { clipboard: { writeText } });
+  it("run link preserves the recorded run id", async () => {
     const run = "run/recorded?step=1#done";
     routeGets({
       calls: () => ({
@@ -210,13 +206,12 @@ describe("ToolCallsTab", () => {
       }),
     });
     renderMcp(<ToolCallsTab gatewayId="gw-1" />);
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Copy run reference" }),
-    );
-    expect(writeText).toHaveBeenCalledWith(run);
     expect(
-      screen.queryByRole("link", { name: "View run" }),
-    ).not.toBeInTheDocument();
+      await screen.findByRole("link", { name: "View run" }),
+    ).toHaveAttribute(
+      "href",
+      `/dashboard/gateway/runs/${encodeURIComponent(run)}`,
+    );
   });
 
   it("inspector shows no content when not stored", async () => {

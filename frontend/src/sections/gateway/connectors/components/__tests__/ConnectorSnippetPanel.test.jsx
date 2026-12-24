@@ -22,6 +22,26 @@ describe("the connector snippet panel", () => {
     expect(gatewayMcpUrl()).toBe("https://YOUR_GATEWAY_URL/mcp");
   });
 
+  it("gives an app with its own virtual server that server's address", async () => {
+    const address = "https://gw.example.com/mcp/v/github";
+    expect(gatewayMcpUrl("https://gw.example.com/v1", "github")).toBe(address);
+    const user = userEvent.setup();
+    render(
+      <ConnectorSnippetPanel
+        appId="github"
+        appName="GitHub"
+        baseUrl="https://gw.example.com/v1"
+        virtualServer="github"
+        placeholder={false}
+      />,
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Copy Virtual MCP snippet" }),
+    );
+    const copied = JSON.parse(await navigator.clipboard.readText());
+    expect(copied.mcpServers["futureagi-gateway"].url).toBe(address);
+  });
+
   it("lists the app's tools from the gateway's /v1/tools in every language", () => {
     const snippets = connectorSnippets("github", "https://gw.example.com/v1");
     expect(JSON.parse(snippets.mcp).mcpServers["futureagi-gateway"]).toEqual({

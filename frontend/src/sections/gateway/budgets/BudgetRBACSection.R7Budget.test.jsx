@@ -325,7 +325,12 @@ describe("BudgetRBACSection (R7-BUDGET)", () => {
   it("says which org-level budget is in force when both are set", () => {
     mockConfig.budgets = {
       org_limit: { limit: 100, on_exceed: "warn", saved_at: T1 },
-      hard_limit: { limit: 50, on_exceed: "block", saved_at: T2 },
+      hard_limit: {
+        limit: 50,
+        on_exceed: "block",
+        saved_at: T2,
+        in_force: true,
+      },
     };
     renderTab();
     const orgRow = screen.getByTestId("budget-row-org_limit");
@@ -336,6 +341,22 @@ describe("BudgetRBACSection (R7-BUDGET)", () => {
     expect(
       within(hardRow).queryByText(/Not in force/i),
     ).not.toBeInTheDocument();
+  });
+
+  it("says a Hard limit saved before the server marked saves is not enforced", () => {
+    mockConfig.budgets = {
+      org_limit: { limit: 100, on_exceed: "warn", saved_at: T1 },
+      hard_limit: { limit: 50, on_exceed: "block", saved_at: T2 },
+    };
+    renderTab();
+    const hardRow = screen.getByTestId("budget-row-hard_limit");
+    expect(
+      within(hardRow).getByText(
+        "Not in force: the Organization budget is enforced instead. Save it again to enforce this one.",
+      ),
+    ).toBeInTheDocument();
+    const orgRow = screen.getByTestId("budget-row-org_limit");
+    expect(within(orgRow).queryByText(/Not in force/i)).not.toBeInTheDocument();
   });
 
   it("team, user, key and tag budgets are listed per entry, not as one 'teams' bar", () => {

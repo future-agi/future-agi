@@ -93,11 +93,10 @@ describe("unbacked Gateway UI route gating", () => {
 
     expect(Object.keys(HIDDEN_GATEWAY_CONTROLS).sort()).toEqual([
       "connectorConnection",
-      "requestLogVolume",
     ]);
     expect(isGatewayControlHidden("connectorConnection")).toBe(true);
     expect(isGatewayControlHidden("mcpServedTools")).toBe(false);
-    expect(isGatewayControlHidden("requestLogVolume")).toBe(true);
+    expect(isGatewayControlHidden("requestLogVolume")).toBe(false);
     expect(isGatewayControlHidden("managedCredits")).toBe(false);
   });
 
@@ -154,12 +153,24 @@ describe("unbacked Gateway UI route gating", () => {
     ).toBeInTheDocument();
   });
 
-  it("does not request request-logs/volume in RequestVolumeStrip when hidden, while preserving direct hook tz forwarding", async () => {
-    const wrapper = makeWrapper();
-    const { container } = render(<RequestVolumeStrip filters={{}} />, { wrapper });
-    expect(container.firstChild).toBeNull();
-    expect(getMock).not.toHaveBeenCalled();
+  it("counts only the last 24 hours in RequestVolumeStrip, with one read and no look for the oldest request", async () => {
+    getMock.mockResolvedValue({
+      data: { status: true, result: { series: [], time_zone: "UTC" } },
+    });
+    render(<RequestVolumeStrip filters={{}} />, { wrapper: makeWrapper() });
+    expect(
+      await screen.findByText("No requests in this window."),
+    ).toBeInTheDocument();
+    expect(getMock).toHaveBeenCalledTimes(1);
+    const [url, { params }] = getMock.mock.calls[0];
+    expect(url).toBe("/agentcc/request-logs/volume/");
+    expect(Date.parse(params.end) - Date.parse(params.start)).toBe(
+      24 * 60 * 60 * 1000,
+    );
+  });
 
+  it("recognizes a missing volume route, and forwards the zone from the hook", async () => {
+    const wrapper = makeWrapper();
     expect(isVolumeRouteMissing({ statusCode: 404 })).toBe(true);
     expect(isVolumeRouteMissing({ response: { status: 501 } })).toBe(true);
     expect(isVolumeRouteMissing({ statusCode: 500 })).toBe(false);

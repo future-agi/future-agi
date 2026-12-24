@@ -541,7 +541,12 @@ def provision_key(
 def update_key(api_key, **kwargs):
     """
     Update an API key on the Go gateway and update the local record.
-    Accepted kwargs: name, owner, models, providers, metadata.
+    Accepted kwargs: name, owner, models, providers, metadata,
+    metadata_enforcement, expires_at.
+
+    The gateway's key update takes no expiry. A changed one is stored here,
+    which raises the row's version, and every gateway replica applies it with
+    its next key list, at most a minute later.
     """
     if "metadata" in kwargs:
         # The gateway merges metadata into the key, so every update re-sends
@@ -602,6 +607,7 @@ def update_key(api_key, **kwargs):
         "allowed_providers",
         "metadata",
         "metadata_enforcement",
+        "expires_at",
     ):
         if field in kwargs:
             setattr(api_key, field, kwargs[field])
@@ -749,7 +755,12 @@ def _push_rotated_key(client, api_key) -> bool:
     # GatewayClientError (a transport error, a 2xx that is not JSON), is the
     # gateway missing the change, never an error that loses the new secret.
     try:
-        client.import_keys([gateway_key_payload(api_key)])
+        # The gateway replaces the whole key with this payload, so it carries
+        # the platform's own limits too (scopes, spend budget), as a sync does.
+        server_metadata = server_metadata_for_keys([api_key]).get(api_key.pk)
+        client.import_keys(
+            [gateway_key_payload(api_key, server_metadata=server_metadata)]
+        )
     except Exception as exc:  # noqa: BLE001 - call into the gateway after the commit: logged, reported as gateway_failed
         logger.exception(
             "gateway_unreachable_on_secret_rotation",

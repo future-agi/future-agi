@@ -6,12 +6,6 @@ import { BUILTIN_COLUMNS } from "./columns/columnModel";
 import { GATEWAY_COLUMNS } from "./columns/gatewayColumns";
 
 vi.mock("ag-grid-react", () => import("./__tests__/fakeAgGrid"));
-// These tests cover run links as the routed Runs pages take them. RunLink.test
-// covers a hidden Runs page (shell/page-status.js), as in this build.
-vi.mock("../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayPageHidden: () => false,
-}));
 
 const list = vi.hoisted(() => ({
   state: {

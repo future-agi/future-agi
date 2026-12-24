@@ -1,7 +1,7 @@
 // Agent runs, built from the request logs that carried a run id (the
-// x-agentcc-run-id header). There is no runs endpoint: the list groups the
-// newest requests by run, and a run's page reads every request with its id
-// through the logs API's run_id filter.
+// x-agentcc-run-id header). The API groups the list by run over a time range;
+// a run's page reads the requests with its id through the logs API's run_id
+// filter and sums them here.
 
 import { sumMoneyValues } from "src/sections/common/format/money";
 import { costTotal, isUnpriced } from "../utils/formatters";
@@ -47,11 +47,6 @@ const time = (iso) => {
 };
 
 const isError = (row) => Boolean(row.is_error) || num(row.status_code) >= 400;
-
-function pushUnique(list, value) {
-  const v = text(value);
-  if (v && !list.includes(v)) list.push(v);
-}
 
 function oldestFirst(rows) {
   return [...rows].sort(
@@ -100,50 +95,26 @@ export function runCost(totalsRow, { cell = false } = {}) {
   });
 }
 
-/** Runs in these requests, newest first. */
-export function groupRuns(rows) {
-  const byRun = new Map();
-  (Array.isArray(rows) ? rows : []).forEach((row) => {
-    const runId = text(row.agent_run_id);
-    if (!runId) return;
-    if (!byRun.has(runId)) byRun.set(runId, []);
-    byRun.get(runId).push(row);
-  });
-
-  const runs = [...byRun.entries()].map(([runId, calls]) => {
-    const ordered = oldestFirst(calls);
-    const steps = [];
-    const models = [];
-    let workflow = "";
-    let env = "";
-    let parentRunId = "";
-    ordered.forEach((row) => {
-      pushUnique(steps, row.agent_step);
-      pushUnique(models, row.model);
-      workflow = workflow || text(row.agent_workflow);
-      env = env || text(row.agent_env);
-      parentRunId = parentRunId || text(row.agent_parent_run_id);
-    });
-    const { start, end, durationMs } = span(ordered);
-    return {
-      runId,
-      ...runAgent(ordered),
-      workflow,
-      env,
-      parentRunId,
-      steps,
-      models,
-      ...totals(ordered),
-      startedAt: ordered[0]?.started_at ?? null,
-      lastAt: ordered[ordered.length - 1]?.started_at ?? null,
-      durationMs,
-      _sort: end ?? start ?? 0,
-    };
-  });
-
-  return runs
-    .sort((a, b) => (time(b.lastAt) ?? 0) - (time(a.lastAt) ?? 0))
-    .map(({ _sort, ...run }) => run);
+/** The API's runs (GET /agentcc/request-logs/runs/) as the list reads them. */
+export function readRuns(results) {
+  return (Array.isArray(results) ? results : []).map((run) => ({
+    runId: text(run.run_id),
+    agentId: text(run.agent_id),
+    workflow: text(run.workflow),
+    env: text(run.env),
+    parentRunId: text(run.parent_run_id),
+    steps: run.steps ?? [],
+    models: run.models ?? [],
+    requests: num(run.request_count),
+    errors: num(run.error_count),
+    unpriced: num(run.unpriced_request_count),
+    // A number, so the grid sorts it as one.
+    cost: num(cleanCost(run.total_cost)),
+    tokens: num(run.total_tokens),
+    startedAt: run.first_request_at ?? null,
+    lastAt: run.last_request_at ?? null,
+    durationMs: num(run.duration_ms),
+  }));
 }
 
 function breakdown(rows, keyOf) {

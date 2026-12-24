@@ -89,8 +89,10 @@ type APIKey struct {
 
 	// createdExpiresAt is the expiry the admin API set when it created this
 	// key (CreateExpiring); nil for other keys. A key sync that rebuilds the
-	// key keeps it: a list that carries no expiry for the key, or a later
-	// one, never lengthens the key's life past it. Guarded by KeyStore.mu.
+	// key from an unversioned row keeps it: a list that carries no expiry for
+	// the key, or a later one, never lengthens the key's life past it. A
+	// versioned row carries the expiry the control plane stores, which a
+	// person can change, so it replaces this one. Guarded by KeyStore.mu.
 	createdExpiresAt *time.Time
 }
 
@@ -650,12 +652,14 @@ func (ks *KeyStore) create(name, owner string, models, providers []string, metad
 	now := ks.now()
 	// A platform-minted ephemeral key (a sandbox run's key) may carry its
 	// expiry in metadata instead of the admin API's expires_at: honour
-	// metadata expires_at (RFC 3339) or ttl_seconds when none was passed.
-	if expiresAt == nil {
+	// metadata expires_at (RFC 3339) or ttl_seconds when none was passed. On
+	// any other key these names are the customer's own tags and set no expiry.
+	ephemeral := strings.EqualFold(strings.TrimSpace(metadata["ephemeral"]), "true")
+	if ephemeral && expiresAt == nil {
 		expiresAt = metadataExpiry(metadata, now)
 	}
 	source := "sync"
-	if expiresAt != nil && strings.EqualFold(strings.TrimSpace(metadata["ephemeral"]), "true") {
+	if ephemeral && expiresAt != nil {
 		// Kept through key syncs until it expires (the control plane never
 		// lists it); an ephemeral key always has an expiry, so it cannot
 		// outlive a sync forever.
@@ -1237,7 +1241,8 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 // comes back: the control plane never re-activates a key, so a set that still
 // lists it was read before the revoke reached it (Django revokes a key here
 // before it drops the key from the set). A key the admin API created with an
-// expiry keeps that expiry when the set lists it with none or a later one. A
+// expiry keeps that expiry when an unversioned row lists it with none or a
+// later one; a versioned row sets the expiry (see APIKey.createdExpiresAt). A
 // set fetched before the last one applied is older than what the store holds
 // and is ignored. An empty set loads
 // nothing and keeps the keys in both indexes (it still counts as an applied
@@ -1488,8 +1493,8 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 	// store holds for its key puts the key back instead of loading.
 	removedByID := make(map[string]*APIKey)
 	prevCreatedAt := make(map[string]time.Time)
-	// The expiry the admin API set on a key it created: the reloaded key keeps
-	// it whatever the list says (see APIKey.createdExpiresAt).
+	// The expiry the admin API set on a key it created: a key reloaded from an
+	// unversioned row keeps it (see APIKey.createdExpiresAt).
 	createdExpiry := make(map[string]time.Time)
 	// Ephemeral keys made here are never listed: they stay until they expire.
 	ks.pruneExpiredEphemeralLocked(fetchedAt)
@@ -1576,7 +1581,7 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 		if (sk.CreatedAt == nil || sk.CreatedAt.IsZero()) && !prevCreatedAt[sk.KeyHash].IsZero() {
 			key.CreatedAt = prevCreatedAt[sk.KeyHash]
 		}
-		if expires, held := createdExpiry[sk.KeyHash]; held {
+		if expires, held := createdExpiry[sk.KeyHash]; held && sk.Version == 0 {
 			key.createdExpiresAt = &expires
 			if key.ExpiresAt == nil || expires.Before(*key.ExpiresAt) {
 				key.ExpiresAt = &expires

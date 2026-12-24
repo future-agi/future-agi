@@ -11,20 +11,8 @@ const usage = vi.hoisted(() => ({
   calls: [],
   result: { isLoading: false, isError: false, data: undefined },
 }));
-const oldest = vi.hoisted(() => ({
-  calls: [],
-  result: { isLoading: false, data: "2026-10-20T09:38:06.404Z" },
-}));
-vi.mock("../../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayControlHidden: () => false,
-}));
 vi.mock("../hooks/useRequestLogs", async (importOriginal) => ({
   ...(await importOriginal()),
-  useOldestRequestTime: (filters, options) => {
-    oldest.calls.push({ filters, options });
-    return oldest.result;
-  },
   useRequestVolume: (filters, window, options) => {
     usage.calls.push({ filters, params: window, options });
     return usage.result;
@@ -46,12 +34,9 @@ const SERIES = [
 const LIGHT = createTheme({ palette: palette("light") });
 
 beforeEach(() => {
-  // The fixed oldest-request fixture must not age from hourly to daily buckets
-  // as the real clock advances. Leave async timers real for RTL and MUI.
+  // A fixed clock for the window's end. Leave async timers real for RTL and MUI.
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-22T08:00:00.000Z"));
-  oldest.calls = [];
-  oldest.result = { isLoading: false, data: "2026-10-20T09:38:06.404Z" };
   usage.calls = [];
   usage.result = {
     isLoading: false,
@@ -85,15 +70,19 @@ describe("Logs request volume strip", () => {
     expect(screen.getByText("Errors")).toBeInTheDocument();
     expect(
       screen.getByRole("img", {
-        name: /^Requests per hour, since .*: 15 requests, 2 errors\.$/,
+        name: "Requests per hour, last 24 hours: 15 requests, 2 errors.",
       }),
     ).toBeInTheDocument();
   });
 
-  it("uses daily buckets when the oldest request is more than seven days old", () => {
+  it("uses daily buckets when the start is more than seven days back", () => {
     vi.setSystemTime(new Date("2026-10-28T08:00:00.000Z"));
     usage.result.data = { granularity: "day", series: SERIES };
-    render(<RequestVolumeStrip filters={{}} />);
+    render(
+      <RequestVolumeStrip
+        filters={{ startedAfter: "2026-10-20T09:38:06.404Z" }}
+      />,
+    );
     expect(lastParams()).toMatchObject({
       start: "2026-10-20T09:38:06.404Z",
       end: "2026-10-28T08:00:00.000Z",
@@ -101,7 +90,7 @@ describe("Logs request volume strip", () => {
     });
     expect(
       screen.getByRole("img", {
-        name: /^Requests per day, since .*: 15 requests, 2 errors\.$/,
+        name: /^Requests per day, Oct 20, .* to .*: 15 requests, 2 errors\.$/,
       }),
     ).toBeInTheDocument();
   });
@@ -131,7 +120,11 @@ describe("Logs request volume strip", () => {
   // Dates (A13, X-3): the window's time is a <time> element titled with the
   // full timestamp, in the ruled "Oct 20, 09:38 AM" shape.
   it("shows the window's start as a <time> element", () => {
-    render(<RequestVolumeStrip filters={{}} />);
+    render(
+      <RequestVolumeStrip
+        filters={{ startedAfter: "2026-10-20T09:38:06.404Z" }}
+      />,
+    );
     const time = document.querySelector("time");
     expect(time).not.toBeNull();
     expect(time).toHaveAttribute("datetime", "2026-10-20T09:38:06.404Z");
@@ -139,38 +132,44 @@ describe("Logs request volume strip", () => {
     expect(time.textContent).toMatch(/^Oct 20, \d\d:\d\d [AP]M$/);
   });
 
-  // The strip said "last 24 hours" while the table
-  // under it listed every request back to Oct 20.
-  it("with no time filter, covers the table's window: the oldest matching request to now", () => {
-    const before = Date.now();
-    const filters = { model: "gpt-4o", apiKeyId: "key-1" };
-    render(<RequestVolumeStrip filters={filters} />);
-    // The oldest request that matches the table's own filters.
-    expect(oldest.calls.at(-1).filters).toEqual(filters);
-    expect(oldest.calls.at(-1).options.enabled).toBe(true);
-    const { start, end, gatewayId } = lastParams();
-    expect(start).toBe("2026-10-20T09:38:06.404Z");
-    expect(Date.parse(end)).toBeGreaterThanOrEqual(before - 1000);
-    // The usage contract's gateway_id is never sent from here.
-    expect(gatewayId).toBeUndefined();
-    expect(screen.getByText(/^Requests per \w+, since$/)).toBeInTheDocument();
+  // Counting the whole history of an organization with tens of millions of
+  // requests is too slow for a page load, whatever the table lists.
+  it("with no start time, covers the last 24 hours and never the whole history", () => {
+    render(<RequestVolumeStrip filters={{ model: "gpt-4o" }} />);
+    expect(lastParams()).toEqual({
+      start: "2026-10-21T08:00:00.000Z",
+      end: "2026-10-22T08:00:00.000Z",
+      granularity: "hour",
+    });
+    expect(
+      screen.getByText("Requests per hour, last 24 hours"),
+    ).toBeInTheDocument();
+  });
+
+  it("with only an end time, covers the 24 hours before it", () => {
+    render(
+      <RequestVolumeStrip
+        filters={{ startedBefore: "2026-09-10T00:00:00.000Z" }}
+      />,
+    );
+    expect(lastParams()).toMatchObject({
+      start: "2026-09-09T00:00:00.000Z",
+      end: "2026-09-10T00:00:00.000Z",
+    });
     expect(screen.queryByText(/last 24 hours/)).toBeNull();
   });
 
-  it("does not look for the oldest request when the table has a start time", () => {
-    render(
-      <RequestVolumeStrip
-        filters={{ startedAfter: "2026-10-21T06:00:00.000Z" }}
-      />,
-    );
-    expect(oldest.calls.at(-1).options.enabled).toBe(false);
-    expect(lastParams().start).toBe("2026-10-21T06:00:00.000Z");
-  });
-
-  it("says there are no requests when the table has none", () => {
-    oldest.result = { isLoading: false, data: null };
+  it("gives the API's reason when the window has too many requests", () => {
+    const message =
+      "This time range has more than 2,000,000 requests, too many for the chart. Choose a shorter time range.";
+    usage.result = {
+      isLoading: false,
+      isError: true,
+      error: { statusCode: 400, message },
+      data: undefined,
+    };
     render(<RequestVolumeStrip filters={{}} />);
-    expect(screen.getByText("No requests in this window.")).toBeInTheDocument();
+    expect(screen.getByText(message)).toBeInTheDocument();
     expect(charts.props).toBeNull();
   });
 

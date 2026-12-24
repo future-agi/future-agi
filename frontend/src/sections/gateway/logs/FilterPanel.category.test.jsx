@@ -1,5 +1,5 @@
 import React from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   renderWithRouter,
   screen,
@@ -24,18 +24,7 @@ vi.mock("./hooks/useMetadataValues", () => ({
 // Rate limited by your gateway or Provider error. It writes the API's
 // error_category param, so the URL, the list, the volume strip and the export
 // (one shared query) all carry it, and a shared link opens with the category
-// picked. This build hides it (shell/page-status.js): only a denied tool call
-// is stored with its category (mcp_tool_call_ingestion.py _project_denials),
-// and the Denied quick filter lists those.
-const hidden = vi.hoisted(() => ({ asShipped: false }));
-vi.mock("../shell/page-status", async (importOriginal) => {
-  const actual = await importOriginal();
-  return {
-    ...actual,
-    isLogFilterHidden: (key, value) =>
-      hidden.asShipped && actual.isLogFilterHidden(key, value),
-  };
-});
+// picked.
 
 const CATEGORIES = [
   ["denied", "Denied"],
@@ -74,37 +63,29 @@ const openCategory = async (user) => {
   return screen.getAllByRole("option").map((o) => o.textContent.trim());
 };
 
-describe("the Category filter in this build", () => {
-  beforeEach(() => {
-    hidden.asShipped = true;
-  });
-  afterEach(() => {
-    hidden.asShipped = false;
-  });
-
-  it.each(["budget", "rate_limit", "provider", "denied,budget"])(
-    "drops error_category=%s from a link: no field, no chip, no request param",
+describe("a link with a category", () => {
+  it.each(["denied", "budget", "rate_limit", "provider", "denied,budget"])(
+    "opens with error_category=%s applied: the field, a chip or quick filter, the request",
     (category) => {
       renderWithRouter(<LogsFilters />, {
         route: `${LOGS}?error_category=${category}&model=gpt-4o`,
       });
-      expect(screen.queryByText(/^Category$/)).toBeNull();
-      expect(seen.filters).toEqual({ model: "gpt-4o" });
-      expect(appliedFilterChips(seen.filters).map((c) => c.key)).toEqual([
-        "model",
-      ]);
-      expect(requestLogQueryParams(seen.filters)).not.toHaveProperty(
-        "error_category",
+      expect(categoryControl()).not.toHaveTextContent("Any");
+      // Denied alone is the page's own quick filter, and needs no start time.
+      const alone = category === "denied";
+      expect(seen.filters).toEqual({
+        errorCategory: category,
+        model: "gpt-4o",
+        ...(!alone && { startedAfter: expect.any(String) }),
+      });
+      expect(appliedFilterChips(seen.filters).map((c) => c.key)).toEqual(
+        alone ? ["model"] : ["errorCategory", "model", "startedAfter"],
       );
+      const params = requestLogQueryParams(seen.filters);
+      expect(params.error_category).toBe(category);
+      expect(Boolean(params.started_after)).toBe(!alone);
     },
   );
-
-  it("keeps error_category=denied, which the API applies", () => {
-    renderWithRouter(<LogsFilters />, {
-      route: `${LOGS}?error_category=denied`,
-    });
-    expect(requestLogQueryParams(seen.filters).error_category).toBe("denied");
-  });
 });
 
 describe("the filter panel's Category control", () => {
@@ -145,6 +126,8 @@ describe("the filter panel's Category control", () => {
       error_category: "rate_limit",
       model: "gpt-4o",
       user_id: "user-1",
+      // The start time the category needs, shown in the panel and applied.
+      started_after: expect.any(String),
     });
     expect(requestLogQueryParams(seen.filters)).toEqual(
       expect.objectContaining({ error_category: "rate_limit" }),

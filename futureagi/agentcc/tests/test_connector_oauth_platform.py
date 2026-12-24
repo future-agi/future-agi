@@ -305,9 +305,16 @@ def test_mcp_status_preserves_features_contract_and_hosted_client_oauth_default(
         "AGENTCC_MCP_CATALOG_ENABLED",
         "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED",
         "AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED",
+        mcp_features.UPSTREAM_OAUTH,
+        mcp_features.K2_APPS,
+        mcp_features.CLIENT_INSTALLS,
+        mcp_features.TOOL_CALL_EXPLORER,
+        mcp_features.TOOL_CALL_DOWNLOAD,
+        "AGENTCC_SIEM_EXPORT_ENABLED",
     ):
         monkeypatch.delenv(var, raising=False)
 
+    runtime = {"reason": "gateway_unreachable"}
     view = AgentccGatewayViewSet()
     fake_req = SimpleNamespace(
         user=SimpleNamespace(organization_id="org-1"),
@@ -320,7 +327,7 @@ def test_mcp_status_preserves_features_contract_and_hosted_client_oauth_default(
             patch("agentcc.views.gateway.AgentccOrgConfig") as mock_cfg,
             patch(
                 "agentcc.views.gateway.probe_gateway_runtime_capabilities",
-                return_value={"reason": "gateway_unreachable"},
+                return_value=runtime,
             ),
             patch(
                 "agentcc.views.gateway.virtual_servers_enabled",
@@ -332,25 +339,69 @@ def test_mcp_status_preserves_features_contract_and_hosted_client_oauth_default(
         assert resp.status_code == 200
         return resp.data["result"]["features"]
 
-    # Self-hosted default matches the existing 5-key mcp_status features contract.
-    assert _call_features() == {
+    # Self-hosted default: every switch the console waits for is answered.
+    self_hosted = {
         "approvals": True,
         "virtual_servers": True,
         "catalog": True,
         "credential_vault": True,
         "client_oauth": True,
+        "upstream_oauth": True,
+        "connector_oauth_callback_v2": True,
+        "k2_apps": True,
+        "client_installs": True,
+        "tool_call_explorer": True,
+        "tool_call_download": True,
+        "siem_export": False,
     }
+    assert _call_features() == self_hosted
 
-    # Hosted profile defaults client_oauth to False while keeping the same 5 keys.
+    # Hosted profile defaults client_oauth to False while keeping the same keys.
     monkeypatch.setenv("AGENTCC_DEPLOYMENT_PROFILE", "hosted")
-    assert _call_features() == {
-        "approvals": True,
-        "virtual_servers": True,
-        "catalog": True,
-        "credential_vault": True,
-        "client_oauth": False,
-    }
+    assert _call_features() == {**self_hosted, "client_oauth": False}
 
     # Explicit override re-enables client_oauth on hosted.
     monkeypatch.setenv(mcp_features.CLIENT_OAUTH, "true")
     assert _call_features()["client_oauth"] is True
+
+    # Each switch follows the setting the server itself checks.
+    for name, feature in (
+        (mcp_features.UPSTREAM_OAUTH, "upstream_oauth"),
+        (mcp_features.K2_APPS, "k2_apps"),
+        (mcp_features.CATALOG, "catalog"),
+        (mcp_features.CREDENTIAL_VAULT, "credential_vault"),
+        (mcp_features.CLIENT_INSTALLS, "client_installs"),
+        (mcp_features.TOOL_CALL_EXPLORER, "tool_call_explorer"),
+        (mcp_features.TOOL_CALL_DOWNLOAD, "tool_call_download"),
+    ):
+        monkeypatch.setenv(name, "false")
+        assert _call_features()[feature] is False, name
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("AGENTCC_SIEM_EXPORT_ENABLED", "true")
+    assert _call_features()["siem_export"] is True
+
+    # A switch the gateway reports off is off for the console too.
+    runtime["mcp_features_off"] = ["upstream_oauth", "catalog"]
+    offered = _call_features()
+    assert offered["upstream_oauth"] is False
+    assert offered["catalog"] is False
+    assert offered["client_oauth"] is True
+
+
+def test_the_gateways_own_switches_are_read_from_its_config():
+    from agentcc.services.gateway_runtime import probe_gateway_runtime_capabilities
+
+    config = {
+        "deployment_profile": "self-hosted",
+        "mcp": {
+            "enabled": True,
+            "catalog_enabled": True,
+            "upstream_oauth_enabled": False,
+        },
+    }
+    client = SimpleNamespace(get_config=lambda: config)
+    caps = probe_gateway_runtime_capabilities(client)
+    assert caps["mcp_features_off"] == ["upstream_oauth"]
+    # An older gateway reports none of them: nothing is taken as off.
+    config["mcp"] = {"enabled": True}
+    assert "mcp_features_off" not in probe_gateway_runtime_capabilities(client)

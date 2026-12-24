@@ -233,6 +233,7 @@ describe("Budgets over-limit spend cell", () => {
           on_exceed: "block",
           alert_threshold: 80,
           saved_at: "2026-10-22T08:00:00.000Z",
+          in_force: true,
         },
       },
       org_sections_enforced: ["budgets"],

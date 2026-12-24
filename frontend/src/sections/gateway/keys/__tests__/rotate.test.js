@@ -51,6 +51,23 @@ describe("rotateApiKey", () => {
     });
     noLegacy(calls);
   });
+  it("shows the new secret of a key the server rotated in place", async () => {
+    // The create endpoint's answer to a rotation: the same key, its new secret.
+    const calls = api();
+    calls.replaceAtomically.mockResolvedValueOnce({
+      id: OLD.id, name: OLD.name, owner: OLD.owner, status: "active",
+      expires_at: "2027-01-01T00:00:00Z", previous_secret_active: false,
+      key: "synthetic-only", grace_period: "none",
+      rotation: { status: "revoked", expiry_copied: true, gateway_revocation_confirmed: true },
+    });
+    const result = await rotateApiKey(OLD, calls);
+    expect(result).toMatchObject({
+      secret: "synthetic-only", expiryCopied: true, oldRevoked: true,
+      gatewayRevoked: true, revokeWarning: null,
+    });
+    expect(result.created.id).toBe(OLD.id);
+    noLegacy(calls);
+  });
   it("does not issue a follow-up when replacement creation is rejected", async () => {
     const calls = api();
     calls.replaceAtomically.mockRejectedValueOnce(new Error("fixture error"));

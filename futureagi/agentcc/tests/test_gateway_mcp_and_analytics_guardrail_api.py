@@ -82,6 +82,13 @@ class TestGatewayMCPStatus:
                 "catalog": True,
                 "credential_vault": True,
                 "client_oauth": True,
+                "upstream_oauth": True,
+                "connector_oauth_callback_v2": True,
+                "k2_apps": True,
+                "client_installs": True,
+                "tool_call_explorer": True,
+                "tool_call_download": True,
+                "siem_export": False,
             },
             "reason": "gateway_unreachable",
         }
@@ -318,8 +325,8 @@ class TestGatewayMCPUpdates:
             {"name": "qa-catalog_ping", "arguments": {}},
             format="json",
         )
-        assert test.status_code == 400
-        assert "does not connect" in test.json()["message"]
+        assert test.status_code == 404
+        assert test.json()["code"] == "mcp_tool_not_found"
         # Neither a matching server name nor knowledge of a tool name permits
         # reading or dispatching into the operator's startup catalog.
         # mcp-status probes GET /-/config once for runtime capability flags;

@@ -11,6 +11,7 @@ import { typography } from "src/theme/typography";
 
 import RunsSection from "../RunsSection";
 import RunDetailSection from "../RunDetailSection";
+import { serveRequests } from "./runsApi";
 
 // Dates A13/X-3: the runs list's Last call and the run page's Started /
 // Earliest loaded call are ruled event times: absolute, in a <time> with the
@@ -19,15 +20,11 @@ import RunDetailSection from "../RunDetailSection";
 vi.mock("ag-grid-react", () => import("../../logs/__tests__/fakeAgGrid"));
 
 const { mockGet } = vi.hoisted(() => ({ mockGet: vi.fn() }));
-vi.mock("src/utils/axios", () => ({
+vi.mock("src/utils/axios", async () => ({
   default: { get: (...args) => mockGet(...args) },
-  endpoints: { gateway: { requestLogs: "/agentcc/request-logs/" } },
+  endpoints: (await import("./runsApi")).RUN_ENDPOINTS,
 }));
 vi.mock("../../logs/RequestDetailDrawer", () => ({ default: () => null }));
-vi.mock("../../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayPageHidden: () => false,
-}));
 
 // "Today" is 2026-11-24 12:00 local.
 const NOW = new Date(2026, 10, 24, 12, 0, 0);
@@ -92,7 +89,7 @@ const timeFor = (scope, date) =>
 
 describe("Runs times (G2b)", () => {
   it("the runs list's Last call is a ruled <time>", async () => {
-    mockGet.mockResolvedValue({ data: { count: 2, results: RUN_ROWS } });
+    mockGet.mockImplementation(serveRequests(RUN_ROWS));
     renderAt("/dashboard/gateway/runs");
     await screen.findAllByRole("link", { name: "Open run" });
     const grid = screen.getByTestId("ag-grid");
@@ -104,15 +101,12 @@ describe("Runs times (G2b)", () => {
   });
 
   it("Last call carries the year when the call is not from this year", async () => {
-    mockGet.mockResolvedValue({
-      data: {
-        count: 1,
-        results: [
-          row({ id: "o", started_at: OLD.toISOString() }),
-          row({ id: "p", started_at: OLD.toISOString() }),
-        ],
-      },
-    });
+    mockGet.mockImplementation(
+      serveRequests([
+        row({ id: "o", started_at: OLD.toISOString() }),
+        row({ id: "p", started_at: OLD.toISOString() }),
+      ]),
+    );
     renderAt("/dashboard/gateway/runs");
     await screen.findAllByRole("link", { name: "Open run" });
     const time = timeFor(screen.getByTestId("ag-grid"), OLD);

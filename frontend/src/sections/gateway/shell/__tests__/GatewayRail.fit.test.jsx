@@ -50,7 +50,7 @@ describe("GatewayRail spacing contract (browser fit pending)", () => {
     const rail = renderRail();
     expect(rail.firstElementChild).toBe(within(rail).getAllByRole("group")[0]);
     expect(within(rail).queryByRole("button")).toBeNull();
-    expect(within(rail).getAllByRole("link")).toHaveLength(18);
+    expect(within(rail).getAllByRole("link")).toHaveLength(19);
   });
 
   it("renders no finder button in the mini rail", () => {
@@ -66,13 +66,13 @@ describe("GatewayRail spacing contract (browser fit pending)", () => {
     ).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
   });
-  it("has 18 items in 6 groups, Connected accounts, Connectors & MCP among them, Runs and Billing & credits not", () => {
+  it("has 19 items in 6 groups, Connected accounts, Connectors & MCP and Runs among them, Billing & credits not", () => {
     const groups = gatewayRailGroups({ integrations: true });
     expect(groups).toHaveLength(6);
     const titles = groups.flatMap((group) => group.items.map((i) => i.title));
-    expect(titles).toHaveLength(18);
+    expect(titles).toHaveLength(19);
     expect(titles).toContain("Connectors & MCP");
-    expect(titles).not.toContain("Runs");
+    expect(titles).toContain("Runs");
     expect(titles).not.toContain("Billing & credits");
   });
 

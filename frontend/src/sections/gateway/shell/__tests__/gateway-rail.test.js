@@ -93,6 +93,7 @@ describe("gateway rail", () => {
       gw.analytics,
       gw.monitoring,
       gw.sessions,
+      gw.runs,
       gw.customProperties,
       gw.webhooks,
       gw.budgets,
@@ -109,7 +110,6 @@ describe("gateway rail", () => {
       gw.capabilities,
       gw.policies.root,
       gw.billing.root,
-      gw.runs,
     ]) {
       expect(reachable.some((p) => p.startsWith(path))).toBe(false);
     }

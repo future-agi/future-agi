@@ -248,7 +248,7 @@ def test_connector_catalog_attaches_live_discovery_and_unreachable_state(
 
     with (
         patch(
-            "agentcc.views.connector_catalog.AgentccOrgConfig.objects.filter",
+            "agentcc.views.connector_catalog.AgentccOrgConfig.no_workspace_objects.filter",
             return_value=_FakeQS(),
         ),
         patch(
@@ -376,7 +376,7 @@ def test_connector_catalog_server_cards_carry_trusted_annotations(
     }
     with (
         patch(
-            "agentcc.views.connector_catalog.AgentccOrgConfig.objects.filter",
+            "agentcc.views.connector_catalog.AgentccOrgConfig.no_workspace_objects.filter",
             return_value=_FakeQS(),
         ),
         patch(
@@ -854,7 +854,7 @@ def test_connector_catalog_idle_server_without_error_stays_connected(
 
     with (
         patch(
-            "agentcc.views.connector_catalog.AgentccOrgConfig.objects.filter",
+            "agentcc.views.connector_catalog.AgentccOrgConfig.no_workspace_objects.filter",
             return_value=_FakeQS(),
         ),
         patch(
@@ -1112,7 +1112,7 @@ def test_org_catalog_servers_by_app_with_stubbed_live_status():
     def cards(client):
         with (
             patch(
-                "agentcc.views.connector_catalog.AgentccOrgConfig.objects.filter",
+                "agentcc.views.connector_catalog.AgentccOrgConfig.no_workspace_objects.filter",
                 return_value=_FakeQS(),
             ),
             patch(

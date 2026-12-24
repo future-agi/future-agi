@@ -20,6 +20,14 @@ def _validate_key_metadata(value):
     return value
 
 
+def _validate_key_expiry(value):
+    # A key past its expiry authenticates nothing: the gateway refuses to
+    # create one, and a stored key would stop at once.
+    if value is not None and value <= timezone.now():
+        raise serializers.ValidationError("Choose a future expiry.")
+    return value
+
+
 class AgentccAPIKeySerializer(serializers.ModelSerializer):
     # Whether the secret the last rotation replaced still authenticates. The
     # previous secret's hash is never returned.
@@ -130,6 +138,8 @@ class AgentccAPIKeyUpdateSerializer(StrictInputSerializer):
     metadata_enforcement = serializers.ChoiceField(
         choices=AgentccAPIKey.METADATA_ENFORCEMENT_CHOICES, required=False
     )
+    # Null removes the expiry; left out, the stored one stays.
+    expires_at = serializers.DateTimeField(required=False, allow_null=True)
 
     def validate_name(self, value):
         try:
@@ -139,6 +149,9 @@ class AgentccAPIKeyUpdateSerializer(StrictInputSerializer):
 
     def validate_metadata(self, value):
         return _validate_key_metadata(value)
+
+    def validate_expires_at(self, value):
+        return _validate_key_expiry(value)
 
 
 class AgentccAPIKeyCreateSerializer(serializers.Serializer):
@@ -159,6 +172,9 @@ class AgentccAPIKeyCreateSerializer(serializers.Serializer):
         required=False,
         default="off",
     )
+    expires_at = serializers.DateTimeField(
+        required=False, allow_null=True, default=None
+    )
 
     def validate_name(self, value):
         try:
@@ -168,6 +184,27 @@ class AgentccAPIKeyCreateSerializer(serializers.Serializer):
 
     def validate_metadata(self, value):
         return _validate_key_metadata(value)
+
+    def validate_expires_at(self, value):
+        return _validate_key_expiry(value)
+
+
+class AgentccAPIKeyRotationSerializer(serializers.Serializer):
+    """The two fields that make a create request a rotation of ``rotates_key_id``.
+
+    The page sends its copy of the key's settings beside them. Those are not
+    read: the key keeps its stored settings.
+    """
+
+    rotates_key_id = serializers.UUIDField()
+    revoke_rotated_key = serializers.BooleanField()
+
+    def validate_revoke_rotated_key(self, value):
+        if not value:
+            raise serializers.ValidationError(
+                "Rotating a key ends its old secret, so this must be true."
+            )
+        return value
 
 
 class AgentccAPIKeyRotateSecretSerializer(StrictInputSerializer):

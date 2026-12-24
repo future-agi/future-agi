@@ -47,6 +47,7 @@ from agentcc.services.keyword_blocklist_rules import (
     section_blocklist_configs,
 )
 from agentcc.services.managed_models_default import initial_managed_models
+from agentcc.services.mcp_default_server import with_default_server
 from agentcc.services.model_fallback_bounds import collapse_stored_fallback_aliases
 from agentcc.services.routing_key_rules import (
     check_routing_keys,
@@ -290,6 +291,9 @@ def write_config_version_with(
             )
     with collect_sync_warnings() as warnings, transaction.atomic():
         lock_org(org.pk)
+        # The console's own saves take only this lock. Always after the org's
+        # row, so the two never wait on each other.
+        config_push.lock_org_payload(org.pk)
         active = (
             AgentccOrgConfig.no_workspace_objects.select_for_update()
             .filter(organization=org, is_active=True, deleted=False)
@@ -311,6 +315,9 @@ def write_config_version_with(
         config.change_description = description or f"Config update v{version}"
         updater(config)
         require_capture_admin(active, config, user)
+        config.mcp = with_default_server(
+            config.mcp, active.mcp if active is not None else {}
+        )
         config.mcp = _enforced_mcp(active, config)
         _revoke_server_clients_left_behind(org, config.mcp, active)
         _enforce_tools(active, config)

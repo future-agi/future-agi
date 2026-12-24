@@ -314,6 +314,16 @@ func defaultProviderEndpoint(providerID string) (baseURL, apiFormat string, ok b
 	}
 }
 
+// EffectiveBaseURL is the address of an org's own provider that config.yaml
+// has no entry for: its base_url, else the known address of the vendor it is
+// named after (defaultProviderEndpoint), else "".
+func EffectiveBaseURL(providerID, baseURL string) string {
+	if baseURL == "" {
+		baseURL, _, _ = defaultProviderEndpoint(providerID)
+	}
+	return baseURL
+}
+
 // orgInstanceID is the ID of the instance GetOrCreateWithTenantConfig builds
 // from an org's own config for providerID. The gateway's own instances (the
 // registry's) carry the provider ID alone.

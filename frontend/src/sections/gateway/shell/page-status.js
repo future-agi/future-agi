@@ -26,23 +26,6 @@ export const HIDDEN_GATEWAY_PAGES = Object.freeze({
   // Access, data, presets, versions and rollout policy views are not
   // registered in agentcc/urls.py: the guardrails page is the nearest one.
   policies: Object.freeze({ redirectTo: gw.guardrails.root }),
-  // The request log keeps no run id and has no run_id filter, so a run's page
-  // would list other requests as its own.
-  runs: Object.freeze({ redirectTo: gw.logs }),
-});
-
-// Logs filters, by filter key (logs/hooks/useFilters.js), each with the values
-// the API does apply. The request log does not keep these, and the API ignores
-// a filter it does not know, so it would answer with every request. A hidden
-// filter has no field in the panel, and a link that carries it opens without
-// it. Only a tool call the gateway denied is stored with its category.
-export const HIDDEN_LOG_FILTERS = Object.freeze({
-  runId: Object.freeze([]),
-  agentId: Object.freeze([]),
-  step: Object.freeze([]),
-  policyVariant: Object.freeze([]),
-  errorClass: Object.freeze([]),
-  errorCategory: Object.freeze(["denied"]),
 });
 
 // MCP tabs, by their ?tab= slug. A hidden tab is left out of the tab bar and
@@ -72,16 +55,14 @@ export const HIDDEN_MCP_TABS = Object.freeze({
 // still excludes both sections, independently of their navigation visibility.
 export const HIDDEN_ORG_CONFIG_TABS = Object.freeze({});
 
-// Controls hidden wherever they appear, by name, because their backing routes
-// are not served by the current API.
+// Controls hidden wherever they appear, by name. The one left, switching a
+// connected app between Personal and Workspace scope, stays hidden although
+// the API serves PATCH /agentcc/connectors/apps/{app_id}/connection/.
 // Credits are served by the billing API. Organization roles and explicit
 // organization enablement gate new credit surfaces in useCentralBilling;
 // purchase also needs billing_available. Existing cloud billing stays visible.
 export const HIDDEN_GATEWAY_CONTROLS = Object.freeze({
-  // PATCH /agentcc/connectors/apps/{app_id}/connection/ is not served.
   connectorConnection: true,
-  // GET /agentcc/request-logs/volume/ is not served.
-  requestLogVolume: true,
 });
 
 // Gateway settings tabs, by their ?tab= slug. A hidden tab is left out of the
@@ -97,13 +78,6 @@ export function isGatewayPageHidden(pageId) {
 
 export function hiddenPageRedirect(pageId) {
   return HIDDEN_GATEWAY_PAGES[pageId]?.redirectTo ?? null;
-}
-
-/** Whether Logs leaves a filter out; without a value, whether its field is. */
-export function isLogFilterHidden(key, value) {
-  return (
-    has(HIDDEN_LOG_FILTERS, key) && !HIDDEN_LOG_FILTERS[key].includes(value)
-  );
 }
 
 export function isMcpTabHidden(slug) {

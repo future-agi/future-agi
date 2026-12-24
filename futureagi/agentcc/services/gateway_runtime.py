@@ -11,6 +11,15 @@ logger = structlog.get_logger(__name__)
 
 _VALID_PROFILES = frozenset({"hosted", "self-hosted"})
 
+# The gateway's own MCP switches, by the name the MCP status gives each.
+_MCP_FEATURES = (
+    "catalog",
+    "virtual_servers",
+    "upstream_oauth",
+    "client_oauth",
+    "k2_apps",
+)
+
 
 def hosted_profile_from_env() -> bool:
     """Return True when the backend process explicitly runs the hosted profile."""
@@ -36,6 +45,17 @@ def extract_gateway_surface_capabilities(gw_cfg: Any) -> dict[str, Any]:
     return caps
 
 
+def _mcp_features_off(gw_cfg: Any) -> list[str]:
+    """The MCP switches the gateway reports off; one it does not report (an
+    older gateway) is not listed."""
+    mcp = gw_cfg.get("mcp") if isinstance(gw_cfg, dict) else None
+    return [
+        name
+        for name in _MCP_FEATURES
+        if isinstance(mcp, dict) and mcp.get(f"{name}_enabled") is False
+    ]
+
+
 def probe_gateway_runtime_capabilities(client=None) -> dict[str, Any]:
     """Read runtime capabilities from GET /-/config without leaking operator servers.
 
@@ -57,6 +77,8 @@ def probe_gateway_runtime_capabilities(client=None) -> dict[str, Any]:
         probe_failed = True
         logger.debug("gateway_runtime_probe_failed", error_type=type(exc).__name__)
     caps = extract_gateway_surface_capabilities(gw_cfg)
+    if features_off := _mcp_features_off(gw_cfg):
+        caps["mcp_features_off"] = features_off
     if hosted_profile_from_env():
         caps.setdefault("deployment_profile", "hosted")
     if probe_failed:

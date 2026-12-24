@@ -304,6 +304,8 @@ ADMIN_ONLY_WRITE_IDS = frozenset(
                 "update-mcp-server",
                 "remove-mcp-server",
                 "update-mcp-guardrails",
+                # Runs a tool with the organization's own MCP keys.
+                "test-mcp-tool",
                 "reload",
             )
         ),

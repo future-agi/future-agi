@@ -302,13 +302,13 @@ describe("Logs page frame", () => {
       screen.getByRole("list", { name: "Applied filters" }),
     );
     expect(applied.getByText("Session: this session")).toBeInTheDocument();
+    expect(applied.getByText("Run: this run")).toBeInTheDocument();
     expect(applied.getByText("Model: gpt-4o")).toBeInTheDocument();
-    // The API has no run_id filter: no chip may say the rows are one run's.
-    expect(applied.queryByText(/^Run/)).toBeNull();
     await user.click(
       applied.getByRole("button", { name: "Remove Session: this session" }),
     );
     expect(params().get("session_id")).toBeNull();
+    expect(params().get("run_id")).toBe("run-7");
     expect(params().get("model")).toBe("gpt-4o");
     expect(table.props.onClearFilters).toBeInstanceOf(Function);
   });

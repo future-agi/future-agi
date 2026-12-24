@@ -186,6 +186,7 @@ func TestOME1444_ConfigEndpointReportsEffectiveMCPAndTools(t *testing.T) {
 		c.MCP.Enabled = true
 		c.MCP.VirtualServersEnabled = true
 		c.MCP.CatalogEnabled = true
+		c.MCP.UpstreamOAuthEnabled = true
 		c.MCP.ManagedServers = map[string]config.ManagedMCPServerConfig{
 			"search": {URL: "https://search.example.com/mcp"},
 		}
@@ -197,6 +198,9 @@ func TestOME1444_ConfigEndpointReportsEffectiveMCPAndTools(t *testing.T) {
 		Enabled               *bool `json:"enabled"`
 		VirtualServersEnabled *bool `json:"virtual_servers_enabled"`
 		CatalogEnabled        *bool `json:"catalog_enabled"`
+		UpstreamOAuthEnabled  *bool `json:"upstream_oauth_enabled"`
+		ClientOAuthEnabled    *bool `json:"client_oauth_enabled"`
+		K2AppsEnabled         *bool `json:"k2_apps_enabled"`
 		ManagedServersCount   *int  `json:"managed_servers_count"`
 	}
 	if err := json.Unmarshal(out["mcp"], &mcpBlock); err != nil {
@@ -205,6 +209,9 @@ func TestOME1444_ConfigEndpointReportsEffectiveMCPAndTools(t *testing.T) {
 	if mcpBlock.Enabled == nil || !*mcpBlock.Enabled ||
 		mcpBlock.VirtualServersEnabled == nil || !*mcpBlock.VirtualServersEnabled ||
 		mcpBlock.CatalogEnabled == nil || !*mcpBlock.CatalogEnabled ||
+		mcpBlock.UpstreamOAuthEnabled == nil || !*mcpBlock.UpstreamOAuthEnabled ||
+		mcpBlock.ClientOAuthEnabled == nil || *mcpBlock.ClientOAuthEnabled ||
+		mcpBlock.K2AppsEnabled == nil || *mcpBlock.K2AppsEnabled ||
 		mcpBlock.ManagedServersCount == nil || *mcpBlock.ManagedServersCount != 1 {
 		t.Fatalf("unexpected mcp block: %s", out["mcp"])
 	}

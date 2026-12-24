@@ -299,6 +299,13 @@ class GatewayMCPFeaturesSerializer(serializers.Serializer):
     catalog = serializers.BooleanField(required=False)
     credential_vault = serializers.BooleanField(required=False)
     client_oauth = serializers.BooleanField(required=False)
+    upstream_oauth = serializers.BooleanField(required=False)
+    connector_oauth_callback_v2 = serializers.BooleanField(required=False)
+    k2_apps = serializers.BooleanField(required=False)
+    client_installs = serializers.BooleanField(required=False)
+    tool_call_explorer = serializers.BooleanField(required=False)
+    tool_call_download = serializers.BooleanField(required=False)
+    siem_export = serializers.BooleanField(required=False)
 
 
 class GatewayMCPStatusResultSerializer(serializers.Serializer):
@@ -350,6 +357,9 @@ class GatewayMCPToolTestResultSerializer(serializers.Serializer):
     )
     error = serializers.CharField(required=False, allow_blank=True)
     server = serializers.CharField(required=False, allow_blank=True)
+    server_id = serializers.CharField(required=False, allow_blank=True)
+    code = serializers.CharField(required=False, allow_blank=True)
+    rule = serializers.CharField(required=False, allow_blank=True)
 
 
 class GatewayMCPToolTestResponseSerializer(serializers.Serializer):

@@ -27,10 +27,13 @@ function renderLink() {
 }
 
 describe("RunLink", () => {
-  it("links to no run page in this build", () => {
+  it("links to the run page in this build", () => {
     hidden.runs = null;
     renderLink();
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "run/7 a" })).toHaveAttribute(
+      "href",
+      "/dashboard/gateway/runs/run%2F7%20a",
+    );
   });
 
   it("is plain text while the runs pages are hidden", () => {

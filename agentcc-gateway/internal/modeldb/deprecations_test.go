@@ -155,7 +155,15 @@ func TestDeprecationHostIsTheProviderType(t *testing.T) {
 		{"openai", "https://api.openai.com", "openai"},
 		{"gemini", "https://generativelanguage.googleapis.com", "gemini"},
 		{"gemini", "https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1", "vertex"},
-		{"openai", "https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1/endpoints/openapi", "openai"},
+		{"openai", "https://eu.api.openai.com/v1", "openai"},
+		{"openai", "", "openai"},
+		// Others that speak OpenAI's format are not OpenAI.
+		{"openai", "https://openrouter.ai/api", "openai-compatible"},
+		{"openai", "https://ai-gateway.vercel.sh/v1", "openai-compatible"},
+		{"openai", "https://llm.example.com/openai.com/v1", "openai-compatible"},
+		{"openai", "https://models.inference.ai.azure.com", "openai-compatible"},
+		{"openai", "https://acme.openai.azure.com/openai/v1", "azure"},
+		{"openai", "https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1/endpoints/openapi", "openai-compatible"},
 		// "google" is the registry's alias of the Gemini adapter.
 		{"google", "https://generativelanguage.googleapis.com", "gemini"},
 		{"google", "https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1", "vertex"},
@@ -354,6 +362,46 @@ func TestShutdownOpenAIRetiredTextModels(t *testing.T) {
 	for _, current := range []string{"gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-5.4", "gpt-5.4-mini"} {
 		if d, gone := cal.ShutDown("openai", current, after); gone {
 			t.Errorf("%s unexpectedly refused: %+v", current, d)
+		}
+	}
+}
+
+// OpenAI's shutdown of a text model is no news about any other service that
+// speaks its format: a reseller, a customer's proxy and Azure may still serve
+// it, and answer for themselves when they do not. An unknown host ("") is not
+// OpenAI for a model named "openai/...", as every reseller names it.
+func TestOpenAITextShutdownHoldsForOpenAIOnly(t *testing.T) {
+	cal := loadCalendar(t)
+	release := day("2026-12-24T00:00:00Z")
+	models := []string{
+		"gpt-5", "gpt-5-2025-08-07", "gpt-5-mini", "gpt-5-mini-2025-08-07", "gpt-5-nano", "gpt-5-nano-2025-08-07",
+		"gpt-5-pro", "gpt-5-pro-2025-10-06", "o3", "o3-2025-04-16", "o3-pro", "o3-pro-2025-06-10",
+	}
+	for _, model := range models {
+		for _, name := range []string{model, "openai/" + model} {
+			if _, gone := cal.ShutDown(DeprecationHost("openai", "https://api.openai.com/v1"), name, release); !gone {
+				t.Errorf("%s not refused on OpenAI's own API", name)
+			}
+			for _, host := range []string{
+				DeprecationHost("openai", "https://openrouter.ai/api"),
+				DeprecationHost("openai", "https://ai-gateway.vercel.sh/v1"),
+				DeprecationHost("openai", "https://acme.openai.azure.com/openai/v1"),
+				DeprecationHost("openai", "http://litellm.internal:4000"),
+				DeprecationHost("azure", "https://acme.openai.azure.com"),
+				DeprecationHost("anthropic", "https://openrouter.ai/api"),
+				"openrouter", "vercel", "",
+			} {
+				if d, gone := cal.ShutDown(host, name, release); gone {
+					t.Errorf("%s refused on host %q: %s", name, host, d.Reason())
+				}
+			}
+		}
+	}
+
+	// An entry without a host holds everywhere, so no text model has one.
+	for key := range cal.byKey {
+		if !strings.Contains(key, "/") && !strings.Contains(key, "image") && !strings.HasPrefix(key, "dall-e") && !strings.HasPrefix(key, "imagen") {
+			t.Errorf("%s is a text model entered without the host that retires it", key)
 		}
 	}
 }

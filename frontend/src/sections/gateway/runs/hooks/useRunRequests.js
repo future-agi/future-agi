@@ -2,29 +2,44 @@ import { useQuery } from "@tanstack/react-query";
 
 import axiosInstance, { endpoints } from "src/utils/axios";
 
-// The request logs behind the Runs pages. There is no runs endpoint, so the
-// list reads the newest RUNS_WINDOW requests and groups them by run id, and a
-// run's page reads up to RUNS_WINDOW of its requests through the run_id
-// filter. Both say on the page when there is more than one read holds.
+// The Runs pages' reads. The list is grouped by the API over a time range, a
+// page of runs at a time; a run's page reads up to RUN_REQUESTS_LIMIT of its
+// requests through the logs' run_id filter, and says when it has more.
 
-export const RUNS_WINDOW = 500;
+export const RUN_REQUESTS_LIMIT = 500;
+export const RUNS_PAGE_SIZE = 50;
+
+// The API reads run_id as a comma-separated list. The gateway takes no comma
+// in a run id, so an id with one names no run, never several runs as one.
+const isRunId = (runId) => Boolean(runId) && !String(runId).includes(",");
 
 const read = (data) => ({
   results: data?.result?.results ?? data?.results ?? [],
   count: data?.result?.count ?? data?.count ?? 0,
 });
 
-/** The newest requests, for the runs list. */
-export function useRecentRequests() {
+/** The runs with a request between `start` and `end`, last active first. */
+export function useRuns({ start, end, search = "", page = 1 }) {
   return useQuery({
-    queryKey: ["gateway-runs", "recent"],
+    queryKey: ["gateway-runs", "list", start, end, search, page],
     queryFn: async () => {
-      const res = await axiosInstance.get(endpoints.gateway.requestLogs, {
-        params: { page: 1, limit: RUNS_WINDOW, ordering: "-started_at" },
+      const res = await axiosInstance.get(endpoints.gateway.requestLogRuns(), {
+        params: {
+          start,
+          end,
+          ...(search && { q: search }),
+          page,
+          limit: RUNS_PAGE_SIZE,
+        },
       });
-      return read(res.data);
+      return {
+        ...read(res.data),
+        unrecorded: res.data?.unrecorded_request_count ?? 0,
+      };
     },
     staleTime: 30000,
+    // The page reports a failed read itself, so the app shows no toast too.
+    meta: { errorHandled: true },
   });
 }
 
@@ -33,11 +48,12 @@ export function useRunRequests(runId) {
   return useQuery({
     queryKey: ["gateway-runs", "run", runId],
     queryFn: async () => {
+      if (!isRunId(runId)) return { results: [], count: 0 };
       const res = await axiosInstance.get(endpoints.gateway.requestLogs, {
         params: {
           run_id: runId,
           page: 1,
-          limit: RUNS_WINDOW,
+          limit: RUN_REQUESTS_LIMIT,
           ordering: "started_at",
         },
       });
@@ -45,5 +61,7 @@ export function useRunRequests(runId) {
     },
     enabled: Boolean(runId),
     staleTime: 30000,
+    // The page reports a failed read itself, so the app shows no toast too.
+    meta: { errorHandled: true },
   });
 }

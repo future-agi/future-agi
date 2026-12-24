@@ -1,6 +1,6 @@
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
@@ -26,6 +26,11 @@ const gwState = vi.hoisted(() => ({
   status: { enabled: false, reason: "gateway_mcp_disabled", deployment_profile: "hosted" },
   isError: false,
   isLoading: false,
+  savedServers: {},
+}));
+
+vi.mock("ag-grid-react", async () => ({
+  AgGridReact: (await import("./testing/agGridMock")).MockAgGrid,
 }));
 
 vi.mock("src/auth/hooks", () => ({
@@ -58,7 +63,7 @@ vi.mock("./hooks/useMCPConfig", async (original) => ({
 vi.mock("../providers/hooks/useGatewayConfig", async (importOriginal) => ({
   ...(await importOriginal()),
   useGatewayConfig: () => ({
-    data: { mcp: { enabled: true, servers: {} } },
+    data: { mcp: { enabled: true, servers: gwState.savedServers } },
     isLoading: false,
     isError: false,
     refetch: vi.fn(),
@@ -103,6 +108,7 @@ afterEach(() => {
   gwState.status = { enabled: false, reason: "gateway_mcp_disabled", deployment_profile: "hosted" };
   gwState.isError = false;
   gwState.isLoading = false;
+  gwState.savedServers = {};
 });
 
 describe("hosted vs self-hosted availability helpers and surfaces", () => {
@@ -215,6 +221,37 @@ describe("hosted vs self-hosted availability helpers and surfaces", () => {
     expect(screen.getByText(HOSTED_UNKNOWN_MESSAGE)).toBeInTheDocument();
     expect(screen.queryByTestId("open-universal-mcp-btn")).toBeNull();
     expect(screen.queryByRole("link", { name: /Custom MCP server/i })).toBeNull();
+  });
+
+  // Every old MCP address leads to this page, so what is saved must stay
+  // reachable on it where the gateway runs without MCP.
+  it.each([
+    ["hosted", "gateway_mcp_disabled", false],
+    ["hosted", "gateway_unreachable", false],
+    ["self-hosted", "gateway_mcp_disabled", true],
+  ])("keeps saved servers editable and removable on the closed page (%s, %s)", (profile, reason, canAdd) => {
+    gwState.savedServers = {
+      docs: { url: "https://mcp.example.com/mcp", transport: "http" },
+    };
+    gwState.status = {
+      enabled: false,
+      reason,
+      deployment_profile: profile,
+      servers: [{ id: "docs", status: "configured" }],
+    };
+    renderWithGateway(<IntegrationsSection />, { hosted: profile === "hosted" });
+
+    expect(screen.getByTestId("connectors-off-state")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Saved servers" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit docs" })).toBeEnabled();
+    expect(Boolean(screen.queryByRole("button", { name: "Add server" }))).toBe(canAdd);
+    fireEvent.click(screen.getByRole("button", { name: "Remove docs" }));
+    expect(screen.getByText(/removes "docs" from the saved configuration/)).toBeInTheDocument();
+  });
+
+  it("shows no saved servers on the closed page when there are none", () => {
+    renderWithGateway(<IntegrationsSection />);
+    expect(screen.queryByText("Saved servers")).toBeNull();
   });
 
   it("stays closed on confirmed Cloud when Django had no hosted env and gateway probe reports gateway_unreachable", () => {

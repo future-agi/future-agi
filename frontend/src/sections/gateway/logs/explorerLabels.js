@@ -106,6 +106,12 @@ export const STEPS = [
   "other",
 ];
 
+// The gateway logs the agent headers of chat completions, embeddings, rerank
+// and capability calls. On these APIs it reads them for cost limits only, so a
+// request that sent a run id has none in its log.
+export const NO_AGENT_IN_LOG =
+  "Requests to the Messages, Responses, text completion, Gemini, image and audio APIs record no run, agent or step.";
+
 export const POLICY_VARIANTS = { stable: "Stable", candidate: "Candidate" };
 
 export const isKnownValue = (map, value) =>

@@ -27,6 +27,7 @@ RUNTIME_URL_ENV = "AGENTCC_CONNECTORS_RUNTIME_URL"
 REST_RUNTIME_URL_ENV = "AGENTCC_REST_CONNECTORS_RUNTIME_URL"
 _TEMPLATE_VAR_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]{0,31})\}")
 _URL_VAR_VALUE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+_SERVICE_NAME = re.compile(r"[a-z]([a-z0-9-]{0,61}[a-z0-9])?")
 _FORBIDDEN_AUTHORIZE_PARAMS = frozenset(
     {
         "client_id",
@@ -67,13 +68,15 @@ def rest_runtime_url() -> str | None:
     raw = (
         getattr(settings, REST_RUNTIME_URL_ENV, None)
         or os.environ.get(REST_RUNTIME_URL_ENV, "")
-        or runtime_url()
-        or ""
+        or getattr(settings, RUNTIME_URL_ENV, None)
+        or os.environ.get(RUNTIME_URL_ENV, "")
     )
-    return _normalize_base_url(raw)
+    return _normalize_base_url(raw, allow_service_name=True)
 
 
-def _normalize_base_url(raw: object) -> str | None:
+def _normalize_base_url(raw: object, *, allow_service_name: bool = False) -> str | None:
+    """``allow_service_name``: also plain http to a one-word host, which only
+    the operator's own container network resolves (http://connectors:8090)."""
     if not isinstance(raw, str):
         return None
     cleaned = raw.strip().rstrip("/")
@@ -82,7 +85,12 @@ def _normalize_base_url(raw: object) -> str | None:
     parts = urlsplit(cleaned)
     if parts.scheme not in ("https", "http") or not parts.netloc:
         return None
-    if parts.scheme == "http" and not _is_allowed_http_host(parts.hostname or ""):
+    host = parts.hostname or ""
+    if (
+        parts.scheme == "http"
+        and not _is_allowed_http_host(host)
+        and not (allow_service_name and _SERVICE_NAME.fullmatch(host))
+    ):
         return None
     return cleaned
 

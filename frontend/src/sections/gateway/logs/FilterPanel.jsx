@@ -15,7 +15,6 @@ import {
   Chip,
 } from "@mui/material";
 import { GatewayIcon } from "../shell/gateway-icons";
-import { isLogFilterHidden } from "../shell/page-status";
 import GatewayDateTimeField from "../components/GatewayDateTimeField";
 import { useAvailableModels } from "../hooks/useAvailableModels";
 import { CUSTOM_TAG_SEPARATOR } from "../constants/requestTags";
@@ -516,12 +515,10 @@ const FilterPanel = ({
             </Stack>
           </Box>
 
-          {!isLogFilterHidden("errorCategory") && (
-            <CategoryField
-              value={local.errorCategory}
-              onChange={handleList("errorCategory")}
-            />
-          )}
+          <CategoryField
+            value={local.errorCategory}
+            onChange={handleList("errorCategory")}
+          />
 
           {/* Latency range */}
           <Box>

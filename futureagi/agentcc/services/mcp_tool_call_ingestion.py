@@ -21,8 +21,24 @@ from accounts.models import Organization
 from agentcc.models import AgentccRequestLog, AgentccToolCall
 from agentcc.models.mcp_tool_call import URL_MAX_LENGTH
 from agentcc.services.mcp_refused_arguments import is_refused, withheld_marker
+from agentcc.services.request_log_facts import entry_facts, with_facts
 
 logger = structlog.get_logger(__name__)
+
+# A tool call's agent columns, by the name the log entry's agent block uses.
+_AGENT_COLUMNS = {
+    "framework": "agent_framework",
+    "agent_id": "agent_id",
+    "agent_version": "agent_version",
+    "run_id": "agent_run_id",
+    "parent_run_id": "agent_parent_run_id",
+    "root_run_id": "agent_root_run_id",
+    "task_id": "agent_task_id",
+    "trace_id": "agent_trace_id",
+    "workflow": "agent_workflow",
+    "step": "agent_step",
+    "turn": "agent_turn",
+}
 
 _DENYING_LAYERS = frozenset({"policy", "registry", "run_guard", "budget", "rate_limit"})
 
@@ -236,7 +252,22 @@ def _project_denials(organization, calls):
                 api_key_id=call.api_key_id,
                 user_id=call.user_id,
                 session_id=call.session_id,
-                metadata={key: value for key, value in metadata.items() if value},
+                metadata=with_facts(
+                    {key: value for key, value in metadata.items() if value},
+                    entry_facts(
+                        {
+                            # The same shape a model request's entry has, so a
+                            # run lists its denied calls and Logs filters them.
+                            "agent": {
+                                field: getattr(call, column)
+                                for field, column in _AGENT_COLUMNS.items()
+                            },
+                            "error_category": "denied",
+                            "error_source": "gateway",
+                            "error_code": call.error_code,
+                        }
+                    ),
+                ),
             )
         )
     if logs:

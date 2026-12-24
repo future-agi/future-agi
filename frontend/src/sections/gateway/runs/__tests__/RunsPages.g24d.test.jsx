@@ -11,6 +11,7 @@ import { typography } from "src/theme/typography";
 
 import RunsSection from "../RunsSection";
 import RunDetailSection from "../RunDetailSection";
+import { apiRuns, serveRequests } from "./runsApi";
 
 // g24d: float-noise costs and card durations.
 // Dates A13/X-3: the runs list's Last call and the run page's Started /
@@ -20,15 +21,11 @@ import RunDetailSection from "../RunDetailSection";
 vi.mock("ag-grid-react", () => import("../../logs/__tests__/fakeAgGrid"));
 
 const { mockGet } = vi.hoisted(() => ({ mockGet: vi.fn() }));
-vi.mock("src/utils/axios", () => ({
+vi.mock("src/utils/axios", async () => ({
   default: { get: (...args) => mockGet(...args) },
-  endpoints: { gateway: { requestLogs: "/agentcc/request-logs/" } },
+  endpoints: (await import("./runsApi")).RUN_ENDPOINTS,
 }));
 vi.mock("../../logs/RequestDetailDrawer", () => ({ default: () => null }));
-vi.mock("../../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayPageHidden: () => false,
-}));
 
 // "Today" is 2026-11-24 12:00 local.
 const NOW = new Date(2026, 10, 24, 12, 0, 0);
@@ -118,8 +115,8 @@ describe("Runs numbers (g24d)", () => {
 
   it("run cards print a rounded spend and a human duration", async () => {
     const { default: RunCards } = await import("../RunCards");
-    const { groupRuns } = await import("../runModel");
-    const runs = groupRuns(ROWS);
+    const { readRuns } = await import("../runModel");
+    const runs = readRuns(apiRuns(ROWS));
     const { container } = render(
       <MemoryRouter>
         <ThemeProvider
@@ -136,7 +133,7 @@ describe("Runs numbers (g24d)", () => {
   });
 
   it("the runs grid prints the rounded spend", async () => {
-    mockGet.mockResolvedValue({ data: { count: 3, results: ROWS } });
+    mockGet.mockImplementation(serveRequests(ROWS));
     renderAt("/dashboard/gateway/runs");
     await screen.findAllByRole("link", { name: "Open run" });
     expect(screen.getByTestId("ag-grid").textContent).toContain("$0.12");
