@@ -80,6 +80,9 @@ func (s *Store) uploadToDir(f *StoredFile) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.dir.Size(name) == 0 {
+		return fmt.Errorf("file store upload: %w", statedir.ErrOwnerRemoved) // meanwhile
+	}
 	s.files[f.Meta.ID] = &StoredFile{Meta: f.Meta, OrgID: f.OrgID}
 	return nil
 }

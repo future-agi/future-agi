@@ -82,6 +82,19 @@ const STATUS_CONFIG = {
 // Invoices nobody can or needs to pay.
 const NOT_PAYABLE = new Set(["paid", "void", "draft"]);
 
+// A payment stays "paid" when the bank questions it, and when it is given back,
+// in whole or in part.
+function invoiceStatus(inv) {
+  if (inv.disputed) return { ...STATUS_CONFIG.open, label: "Disputed" };
+  if (inv.amount_refunded > 0) {
+    return {
+      ...STATUS_CONFIG.draft,
+      label: inv.amount_refunded < inv.total ? "Partly refunded" : "Refunded",
+    };
+  }
+  return STATUS_CONFIG[inv.status] || STATUS_CONFIG.draft;
+}
+
 export function formatBillingPeriod(period) {
   if (typeof period !== "string") return period ?? "";
   const match = /^(\d{4})-(\d{2})$/.exec(period.trim());
@@ -346,6 +359,7 @@ function formatInvoicePlans(inv, detail = null) {
       return labels.join(" → ");
     }
   }
+  if (inv?.kind === "credits") return "Credits";
   const single = formatPlanLabel(detail?.plan ?? inv?.plan);
   return single || "—";
 }
@@ -357,10 +371,14 @@ function formatInvoicePeriod({ period_start: start, period_end: end }) {
 
 function InvoiceRow({ inv }) {
   const [expanded, setExpanded] = useState(false);
-  const status = STATUS_CONFIG[inv.status] || STATUS_CONFIG.draft;
-  // Paid invoices keep their Stripe page too (it is the receipt), so the
+  const status = invoiceStatus(inv);
+  // Paid invoices keep their Stripe page too (the receipt is on it), so the
   // status decides, not the address.
   const payUrl = NOT_PAYABLE.has(inv.status) ? null : inv.hosted_invoice_url;
+  const receiptUrl =
+    inv.status === "paid" && inv.total > 0
+      ? inv.receipt_url || inv.hosted_invoice_url
+      : null;
 
   const { data: detail, isFetching } = useQuery({
     queryKey: ["v2-invoice-detail", inv.id],
@@ -448,6 +466,18 @@ function InvoiceRow({ inv }) {
               onClick={(e) => e.stopPropagation()}
             >
               Pay invoice
+            </Button>
+          )}
+          {receiptUrl && (
+            <Button
+              {...replayBlockProps()}
+              size="small"
+              href={receiptUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+            >
+              Receipt
             </Button>
           )}
           {inv.stripe_pdf_url && (
@@ -583,6 +613,10 @@ InvoiceRow.propTypes = {
     status: PropTypes.string,
     hosted_invoice_url: PropTypes.string,
     stripe_pdf_url: PropTypes.string,
+    kind: PropTypes.string,
+    receipt_url: PropTypes.string,
+    amount_refunded: PropTypes.number,
+    disputed: PropTypes.bool,
   }).isRequired,
 };
 
@@ -681,6 +715,12 @@ function InvoiceHistory() {
           ))}
         </TableBody>
       </Table>
+      {history.older_payments_left_out && (
+        <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
+          Only the most recent payments are listed. Ask support for the receipt
+          of an older one.
+        </Typography>
+      )}
     </TableContainer>
   );
 }

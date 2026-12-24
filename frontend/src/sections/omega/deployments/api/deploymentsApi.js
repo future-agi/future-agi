@@ -1,3 +1,4 @@
+import { isRouteRefusedByGateway } from "src/sections/omega/sandboxes/lib/routeCapabilities";
 import {
   omegaFetch as sharedOmegaFetch,
   omegaJson as sharedOmegaJson,
@@ -219,9 +220,22 @@ export function createDeploymentsApi({
       omegaJson(deploymentRoutes.list()).then((body) =>
         requireList(body, "deployments"),
       ),
-    /** -> what the server allows (lib/useDeploymentLimits.js); {} on an older one */
+    /**
+     * -> what the server itself allows (lib/useDeploymentLimits.js), or {} when
+     * it does not say. Only `server` holds that: `limits` and the rest of the
+     * answer are the table of the plan. A server that does not offer this path
+     * does not say either. {} is kept for a while; an error is not, so the page
+     * would ask again each time the person comes back to the tab.
+     */
     limits: () =>
-      omegaJson(deploymentRoutes.list()).then((body) => body?.limits || {}),
+      omegaJson(deploymentRoutes.limits()).then(
+        (body) => body?.server || {},
+        (error) => {
+          if (error?.status === 404 || isRouteRefusedByGateway(error))
+            return {};
+          throw error;
+        },
+      ),
     /** -> detail (revisions newest first, history, health) */
     get: (id) =>
       omegaJson(deploymentRoutes.one(id)).then((body) => body?.deployment || body),
