@@ -691,14 +691,23 @@ func TestTriggerQuickAttemptsTakeTwoMinutes(t *testing.T) {
 
 // Also when nothing else is due at that moment.
 func TestTriggerGivesUpALateEventWithoutAPlace(t *testing.T) {
-	o := newOutage(t, 0)
+	o := newOutage(t, time.Minute)
 	o.queued(o.sub.ID, ownWaitingEvents, 1, o.start.Add(3*time.Hour))
-	id := o.mustAccept("late", `{}`)
+	tried := o.mustAccept("tried", `{}`)
+	workerStep(t, o.Worker, o.scope.Org, true)
+	untried := o.mustAccept("untried", `{}`)
 	*o.now = o.start.Add(newFor + time.Second)
 	workerStep(t, o.Worker, o.scope.Org, false)
 	page := o.page()
-	if page.WaitingCount != ownWaitingEvents || len(page.Items) != 1 || page.Items[0].ID != id || page.Items[0].Status != "failed" {
+	if page.WaitingCount != ownWaitingEvents || len(page.Items) != 2 {
 		t.Fatalf("page=%+v", page)
+	}
+	// The page says why the last attempt failed, if there was one.
+	want := map[string]string{tried: "receiver_unavailable", untried: "delivery_expired"}
+	for _, item := range page.Items {
+		if item.Status != "failed" || item.Error != want[item.ID] {
+			t.Fatalf("item=%+v want %v", item, want)
+		}
 	}
 }
 
