@@ -19,6 +19,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from tracer.services.clickhouse.query_builders.dashboard import (
+    _PRESENCE_FILTER_OP_ALIAS,
     InvalidMetricCombinationError,
 )
 from tracer.services.clickhouse.query_builders.dashboard_base import (
@@ -30,6 +31,9 @@ from tracer.services.clickhouse.query_builders.dashboard_base import (
     _generate_time_buckets,
     _parse_dt,
     rescale_rate_to_percent,
+)
+from tracer.services.clickhouse.query_builders.filters import (
+    build_null_test_predicate,
 )
 
 _SAFE_KEY_RE = re.compile(r"^[a-zA-Z0-9._\-]+$")
@@ -329,6 +333,36 @@ SIMULATION_BREAKDOWN_COLUMNS: dict[str, str] = {
     "test_execution": "toString(c.test_execution_id)",
 }
 
+# Numeric columns — needed so range operators (>, <, between, …) on
+# call.duration / latencies / costs actually filter instead of being
+# silently dropped. JSON-derived latencies use the nullable extractor
+# so missing keys don't compare against 0.
+SIMULATION_NUMERIC_FILTER_COLUMNS: dict[str, str] = {
+    "duration": "c.duration_seconds",
+    "response_time": "c.response_time_ms",
+    "agent_latency": "c.avg_agent_latency_ms",
+    "stt_latency": _CUSTOMER_LATENCY_FIELD_NULLABLE("transcriber"),
+    "tts_latency": _CUSTOMER_LATENCY_FIELD_NULLABLE("voice"),
+    "llm_latency": _CUSTOMER_LATENCY_FIELD_NULLABLE("model"),
+    "total_cost": "c.cost_cents",
+    "stt_cost": "c.stt_cost_cents",
+    "llm_cost": "c.llm_cost_cents",
+    "tts_cost": "c.tts_cost_cents",
+    "customer_cost": "c.customer_cost_cents",
+    "overall_score": "c.overall_score",
+    "message_count": "c.message_count",
+    "user_interruptions": "c.user_interruption_count",
+    "user_interruption_rate": "c.user_interruption_rate",
+    "ai_interruptions": "c.ai_interruption_count",
+    "ai_interruption_rate": "c.ai_interruption_rate",
+    "user_wpm": "c.user_wpm",
+    "bot_wpm": "c.bot_wpm",
+    # Filter on the raw stored ratio (unbounded) — the SYSTEM_METRICS
+    # entry only converts to a percentage for display/aggregation.
+    "talk_ratio": "c.talk_ratio",
+    "stop_time_after_interruption": "c.avg_stop_time_after_interruption_ms",
+}
+
 # Filter dimensions for simulation
 SIMULATION_FILTER_COLUMNS: dict[str, str] = {
     "simulation": _SIMULATION_NAME_EXPR,
@@ -363,33 +397,7 @@ SIMULATION_FILTER_COLUMNS: dict[str, str] = {
     # Test & Run dimensions
     "run_test": _SIMULATION_NAME_EXPR,
     "test_execution": "toString(c.test_execution_id)",
-    # Numeric columns — needed so range operators (>, <, between, …) on
-    # call.duration / latencies / costs actually filter instead of being
-    # silently dropped. JSON-derived latencies use the nullable extractor
-    # so missing keys don't compare against 0.
-    "duration": "c.duration_seconds",
-    "response_time": "c.response_time_ms",
-    "agent_latency": "c.avg_agent_latency_ms",
-    "stt_latency": _CUSTOMER_LATENCY_FIELD_NULLABLE("transcriber"),
-    "tts_latency": _CUSTOMER_LATENCY_FIELD_NULLABLE("voice"),
-    "llm_latency": _CUSTOMER_LATENCY_FIELD_NULLABLE("model"),
-    "total_cost": "c.cost_cents",
-    "stt_cost": "c.stt_cost_cents",
-    "llm_cost": "c.llm_cost_cents",
-    "tts_cost": "c.tts_cost_cents",
-    "customer_cost": "c.customer_cost_cents",
-    "overall_score": "c.overall_score",
-    "message_count": "c.message_count",
-    "user_interruptions": "c.user_interruption_count",
-    "user_interruption_rate": "c.user_interruption_rate",
-    "ai_interruptions": "c.ai_interruption_count",
-    "ai_interruption_rate": "c.ai_interruption_rate",
-    "user_wpm": "c.user_wpm",
-    "bot_wpm": "c.bot_wpm",
-    # Filter on the raw stored ratio (unbounded) — the SYSTEM_METRICS
-    # entry only converts to a percentage for display/aggregation.
-    "talk_ratio": "c.talk_ratio",
-    "stop_time_after_interruption": "c.avg_stop_time_after_interruption_ms",
+    **SIMULATION_NUMERIC_FILTER_COLUMNS,
 }
 
 
@@ -913,9 +921,13 @@ LEFT JOIN simulate_run_test AS exact_run_test FINAL
                 )
 
             if op in ("is_set", "is_not_set"):
-                op_tpl = FILTER_OPERATORS.get(op)
-                if op_tpl:
-                    clauses.append(f"{col} {op_tpl}")
+                if f_name in SIMULATION_NUMERIC_FILTER_COLUMNS:
+                    clauses.append(
+                        build_null_test_predicate(col, _PRESENCE_FILTER_OP_ALIAS[op])
+                        or "0 = 1"
+                    )
+                else:
+                    clauses.append(f"{col} {FILTER_OPERATORS[op]}")
                 continue
 
             if val is None or val == "" or val == []:

@@ -15,6 +15,8 @@ import uuid
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
+import pytest
+
 from tracer.serializers.dashboard import DashboardQuerySerializer
 from tracer.services.clickhouse.query_builders.dashboard import (
     InvalidMetricCombinationError,
@@ -404,6 +406,47 @@ class TestSimulationQueryBuilderFilters(unittest.TestCase):
         sql, params, _ = queries[0]
         self.assertIn("simulate_run_test_dict", sql)
         self.assertEqual(params["sf_0_val"], "Regression suite")
+
+    def test_numeric_presence_filters_use_null_tests(self):
+        for name, column in (
+            ("duration", "c.duration_seconds"),
+            ("total_cost", "c.cost_cents"),
+            ("overall_score", "c.overall_score"),
+            ("stt_latency", SIMULATION_FILTER_COLUMNS["stt_latency"]),
+        ):
+            for operator, suffix in (
+                ("is_set", "IS NOT NULL"),
+                ("is_not_set", "IS NULL"),
+            ):
+                with self.subTest(name=name, operator=operator):
+                    config = self._make_config(
+                        [
+                            {
+                                "metric_type": "system_metric",
+                                "metric_name": name,
+                                "operator": operator,
+                                "value": None,
+                            }
+                        ]
+                    )
+                    sql, _, _ = SimulationQueryBuilder(config).build_all_queries()[0]
+                    self.assertIn(f"{column} {suffix}", sql)
+                    self.assertNotIn(f"{column} != ''", sql)
+                    self.assertNotIn(f"{column} = ''", sql)
+
+    def test_string_presence_filter_keeps_string_template(self):
+        config = self._make_config(
+            [
+                {
+                    "metric_type": "system_metric",
+                    "metric_name": "status",
+                    "operator": "is_set",
+                    "value": None,
+                }
+            ]
+        )
+        sql, _, _ = SimulationQueryBuilder(config).build_all_queries()[0]
+        self.assertIn("c.status != ''", sql)
 
     def test_non_system_simulation_filter_fails_closed(self):
         config = self._make_config(
@@ -1024,6 +1067,47 @@ class TestSimulationQueryBuilderSecurity(unittest.TestCase):
         self.assertEqual(
             len(f_keys), 0, "Should not have bare f_ prefix params in simulation"
         )
+
+
+@pytest.mark.parametrize(
+    "operator,expected_ids", [("is_set", [1, 3]), ("is_not_set", [2])]
+)
+@pytest.mark.parametrize("name", ["duration", "total_cost"])
+def test_numeric_presence_selects_the_right_calls_in_clickhouse(
+    name, operator, expected_ids
+):
+    from conftest import _ch_test_native_client
+
+    builder = SimulationQueryBuilder(
+        TestSimulationQueryBuilderFilters()._make_config([])
+    )
+    (predicate,) = builder._apply_filters(
+        [],
+        [
+            {
+                "metric_type": "system_metric",
+                "metric_name": name,
+                "operator": operator,
+                "value": None,
+            }
+        ],
+        {},
+    )
+    # Call 3 holds 0 for both: a stored 0 is set, NULL is not.
+    calls = (
+        "SELECT 1 AS id, toNullable(42.0) AS duration_seconds, "
+        "toNullable(7.0) AS cost_cents "
+        "UNION ALL SELECT 2, CAST(NULL AS Nullable(Float64)), "
+        "CAST(NULL AS Nullable(Float64)) "
+        "UNION ALL SELECT 3, toNullable(0.0), toNullable(0.0)"
+    )
+
+    with _ch_test_native_client() as client:
+        rows = client.execute(
+            f"SELECT id FROM ({calls}) AS c WHERE {predicate} ORDER BY id"
+        )
+
+    assert [row[0] for row in rows] == expected_ids
 
 
 if __name__ == "__main__":

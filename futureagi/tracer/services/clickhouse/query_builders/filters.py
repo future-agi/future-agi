@@ -982,6 +982,17 @@ def build_literal_text_predicate(
     return f"{function}({haystack}, {needle})"
 
 
+def build_null_test_predicate(expression: str, filter_op: str | None) -> str | None:
+    """``IS NULL`` / ``IS NOT NULL`` for a presence op; None for any other op."""
+
+    normalized_op = normalize_filter_op(filter_op)
+    if normalized_op == "is_null":
+        return f"{expression} IS NULL"
+    if normalized_op == "is_not_null":
+        return f"{expression} IS NOT NULL"
+    return None
+
+
 def build_numeric_filter_predicate(
     expression: str,
     filter_op: str | None,
@@ -997,12 +1008,11 @@ def build_numeric_filter_predicate(
     shapes fail closed instead of emitting malformed ClickHouse SQL.
     """
 
-    normalized_op = normalize_filter_op(filter_op)
-    if normalized_op == "is_null":
-        return f"{expression} IS NULL"
-    if normalized_op == "is_not_null":
-        return f"{expression} IS NOT NULL"
+    null_test = build_null_test_predicate(expression, filter_op)
+    if null_test is not None:
+        return null_test
 
+    normalized_op = normalize_filter_op(filter_op)
     if normalized_op in RANGE_OPS:
         if not isinstance(filter_value, (list, tuple)) or len(filter_value) != 2:
             return "0 = 1"

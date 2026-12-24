@@ -13,6 +13,7 @@ Covers:
 import hashlib
 import inspect
 import json
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from threading import Lock
@@ -15868,3 +15869,213 @@ class TestDashboardResolveWorkspace:
         )
         assert response.status_code == 404
         assert "workspace_id" not in response.content.decode()
+
+
+_NUMERIC_PRESENCE_COLUMNS = [
+    ("latency", "latency_ms"),
+    ("error_rate", "CASE WHEN status='ERROR' THEN 1.0 ELSE 0.0 END"),
+    ("tokens", "total_tokens"),
+    ("total_tokens", "total_tokens"),
+    ("input_tokens", "prompt_tokens"),
+    ("prompt_tokens", "prompt_tokens"),
+    ("output_tokens", "completion_tokens"),
+    ("completion_tokens", "completion_tokens"),
+    ("cost", "cost"),
+]
+# TTFT_FILTER_EXPRESSION: NULL when the span carries no time to first token.
+_TTFT_PRESENCE_RE = (
+    r"if\(mapContains\((?:s\.)?(?:span_attr_num|attrs_number), "
+    r"'gen_ai\.server\.time_to_first_token'\), .*, null\) IS "
+)
+
+
+def _presence_filter(name, operator):
+    return {
+        "metric_type": "system_metric",
+        "metric_name": name,
+        "operator": operator,
+        "value": None,
+    }
+
+
+@pytest.mark.parametrize(
+    "builder_cls", [DashboardQueryBuilder, DashboardQueryBuilderV2]
+)
+class TestNumericSystemMetricPresenceFilters:
+    @staticmethod
+    def _trace_sql(builder_cls, filter_item, placement="global"):
+        metric = {
+            "name": "trace_count",
+            "type": "system_metric",
+            "aggregation": "count",
+        }
+        config = _single_metric_config(metric)
+        if placement == "global":
+            config["filters"] = [filter_item]
+        else:
+            metric["filters"] = [filter_item]
+        sql, _ = builder_cls(config).build_metric_query(metric)
+        return sql
+
+    @staticmethod
+    def _eval_sql(builder_cls, filter_item):
+        metric = {
+            "type": "eval_metric",
+            "name": str(uuid.uuid4()),
+            "aggregation": "count",
+        }
+        config = _single_metric_config(metric)
+        config["filters"] = [filter_item]
+        sql, _ = builder_cls(config).build_metric_query(metric)
+        return sql
+
+    @pytest.mark.parametrize("placement", ["global", "per-metric"])
+    @pytest.mark.parametrize(
+        "operator,suffix", [("is_set", "IS NOT NULL"), ("is_not_set", "IS NULL")]
+    )
+    @pytest.mark.parametrize("name,column", _NUMERIC_PRESENCE_COLUMNS)
+    def test_trace_numeric_presence_uses_null_test(
+        self, builder_cls, name, column, operator, suffix, placement
+    ):
+        sql = self._trace_sql(builder_cls, _presence_filter(name, operator), placement)
+
+        assert f"{column} {suffix}" in sql
+        assert f"{column} != ''" not in sql
+        assert f"{column} = ''" not in sql
+
+    def test_trace_time_to_first_token_presence_uses_the_filter_expression(
+        self, builder_cls
+    ):
+        set_sql = self._trace_sql(
+            builder_cls, _presence_filter("time_to_first_token", "is_set")
+        )
+        unset_sql = self._trace_sql(
+            builder_cls, _presence_filter("time_to_first_token", "is_not_set")
+        )
+
+        assert re.search(_TTFT_PRESENCE_RE + "NOT NULL", set_sql)
+        assert re.search(_TTFT_PRESENCE_RE + "NULL", unset_sql)
+        assert "time_to_first_token'] != ''" not in set_sql
+        assert "time_to_first_token'] = ''" not in unset_sql
+
+    def test_trace_string_presence_keeps_string_templates(self, builder_cls):
+        model_sql = self._trace_sql(builder_cls, _presence_filter("model", "is_set"))
+        env_sql = self._trace_sql(
+            builder_cls, _presence_filter("environment", "is_set")
+        )
+
+        assert "model != ''" in model_sql
+        assert "model IS NOT NULL" not in model_sql
+        assert "!= 'default')" in env_sql
+
+    @pytest.mark.parametrize(
+        "operator,suffix",
+        [
+            ("is_set", "IS NOT NULL"),
+            ("is_not_null", "IS NOT NULL"),
+            ("is_not_set", "IS NULL"),
+            ("is_null", "IS NULL"),
+        ],
+    )
+    def test_eval_widget_applies_numeric_presence_on_matched_spans(
+        self, builder_cls, operator, suffix
+    ):
+        sql = self._eval_sql(builder_cls, _presence_filter("latency", operator))
+
+        assert f"s.latency_ms {suffix}" in sql
+        assert "ifNull(s.span_matched, 0) = 1" in sql
+
+    def test_eval_widget_presence_on_ttft_string_and_environment(self, builder_cls):
+        ttft_sql = self._eval_sql(
+            builder_cls, _presence_filter("time_to_first_token", "is_not_set")
+        )
+        model_sql = self._eval_sql(builder_cls, _presence_filter("model", "is_set"))
+        env_sql = self._eval_sql(builder_cls, _presence_filter("environment", "is_set"))
+        qualified_ttft = _TTFT_PRESENCE_RE.replace(r"(?:s\.)?", r"s\.")
+
+        assert re.search(qualified_ttft + "NULL", ttft_sql)
+        assert "s.model != ''" in model_sql
+        assert "!= 'default')" in env_sql
+        for sql in (ttft_sql, model_sql, env_sql):
+            assert "ifNull(s.span_matched, 0) = 1" in sql
+
+    @pytest.mark.parametrize(
+        "operator,suffix", [("is_set", "IS NOT NULL"), ("is_not_set", "IS NULL")]
+    )
+    def test_annotation_widget_numeric_presence_uses_null_test(
+        self, builder_cls, operator, suffix
+    ):
+        sql = self._annotation_sql(builder_cls, _presence_filter("latency", operator))
+
+        assert f"s.latency_ms {suffix}" in sql
+        assert "s.latency_ms != ''" not in sql
+        assert "s.latency_ms = ''" not in sql
+
+    @staticmethod
+    def _annotation_sql(builder_cls, filter_item):
+        label_id = "44444444-4444-4444-4444-444444444444"
+        config = _single_metric_config(
+            {
+                "id": label_id,
+                "name": "quality",
+                "type": "annotation_metric",
+                "label_id": label_id,
+                "output_type": "text",
+                "aggregation": "count",
+            }
+        )
+        config["filters"] = [filter_item]
+        sql, _, _ = builder_cls(config).build_all_queries()[0]
+        return sql
+
+
+# Span 1 has both values, span 2 neither (TTFT key missing), span 3 holds 0 for
+# both: a stored 0 is set, a missing map key is not.
+_PRESENCE_SPAN_ROWS = (
+    "SELECT 1 AS id, toNullable(toInt32(120)) AS latency_ms, "
+    "map('gen_ai.server.time_to_first_token', 42.0) AS span_attr_num, "
+    "map('x', '') AS span_attr_str "
+    "UNION ALL SELECT 2, CAST(NULL AS Nullable(Int32)), map('x', 1.0), map('x', '') "
+    "UNION ALL SELECT 3, toNullable(toInt32(0)), "
+    "map('gen_ai.server.time_to_first_token', 0.0), map('x', '')"
+)
+
+
+@pytest.mark.parametrize(
+    "operator,expected_ids", [("is_set", [1, 3]), ("is_not_set", [2])]
+)
+@pytest.mark.parametrize(
+    "name,column",
+    [("latency", "latency_ms"), ("time_to_first_token", "time_to_first_token")],
+)
+def test_numeric_presence_selects_the_right_spans_in_clickhouse(
+    name, column, operator, expected_ids
+):
+    from conftest import _ch_test_native_client
+
+    filter_item = _presence_filter(name, operator)
+    metric = {"name": "trace_count", "type": "system_metric", "aggregation": "count"}
+    config = _single_metric_config(metric)
+    config["filters"] = [filter_item]
+    builder = DashboardQueryBuilder(config)
+    clauses, _ = builder._build_where_clauses("spans", "start_time", [], {})
+    trace_predicate = next(clause for clause in clauses if column in clause)
+    # The eval and annotation widgets compile the same predicate on alias s.
+    span_predicate = builder._system_metric_presence_predicate(
+        name,
+        builder._system_metric_expression(name, alias="s"),
+        operator,
+        is_string=False,
+        alias="s",
+    )
+    sinks = TestNumericSystemMetricPresenceFilters
+    assert span_predicate in sinks._eval_sql(DashboardQueryBuilder, filter_item)
+    assert span_predicate in sinks._annotation_sql(DashboardQueryBuilder, filter_item)
+
+    with _ch_test_native_client() as client:
+        for predicate in (trace_predicate, span_predicate):
+            rows = client.execute(
+                f"SELECT id FROM ({_PRESENCE_SPAN_ROWS}) AS s "
+                f"WHERE {predicate} ORDER BY id"
+            )
+            assert [row[0] for row in rows] == expected_ids, predicate
