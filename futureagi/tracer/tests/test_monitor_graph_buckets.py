@@ -10,6 +10,7 @@ from tracer.models.monitor import (
     MonitorMetricTypeChoices,
     ThresholdCalculationMethodChoices,
 )
+from tracer.services.clickhouse.query_builders.base import _parse_dt
 from tracer.utils.monitor_graphs import (
     _get_frequency_seconds,
     _get_graph_bucket_seconds,
@@ -410,3 +411,60 @@ def test_non_additive_graph_rows_unchanged():
         {"timestamp": raw_rows[0]["timestamp"].isoformat(), "value": 12.5},
         {"timestamp": raw_rows[1]["timestamp"].isoformat(), "value": 18.0},
     ]
+
+
+def test_parse_dt_normalizes_utc_iso_with_milliseconds_to_naive_utc():
+    expected = datetime(2026, 12, 23, 8, 0, 0)
+    assert _parse_dt("2026-12-23T08:00:00.000Z") == expected
+    assert _parse_dt(datetime(2026, 12, 23, 8, 0, 0, tzinfo=UTC)) == expected
+
+
+@pytest.mark.django_db
+def test_monitor_graph_views_parse_utc_iso_bounds_as_aware_utc(
+    auth_client,
+    observe_project,
+):
+    from tracer.models.monitor import UserAlertMonitor
+
+    monitor = UserAlertMonitor.objects.create(
+        name="UTC ISO Bounds Monitor",
+        project=observe_project,
+        metric_type=MonitorMetricTypeChoices.SPAN_RESPONSE_TIME,
+        threshold_type=ThresholdCalculationMethodChoices.STATIC,
+        threshold_operator=ComparisonOperatorChoices.GREATER_THAN,
+        critical_threshold_value=10.0,
+        alert_frequency=60,
+    )
+    start_iso = "2026-12-23T08:00:00.000Z"
+    end_iso = "2026-12-24T08:00:00.000Z"
+    expected_start = datetime(2026, 12, 23, 8, 0, 0, tzinfo=UTC)
+    expected_end = datetime(2026, 12, 24, 8, 0, 0, tzinfo=UTC)
+
+    with patch("tracer.views.monitor.get_graph_data", return_value=[]) as mock_graph:
+        resp = auth_client.get(
+            f"/tracer/user-alerts/{monitor.id}/graph/",
+            {"start_date": start_iso, "end_date": end_iso, "bucket_seconds": 900},
+        )
+        assert resp.status_code == 200, resp.data
+        kwargs = mock_graph.call_args.kwargs
+        assert kwargs["time_window_start"] == expected_start
+        assert kwargs["time_window_end"] == expected_end
+
+        mock_graph.reset_mock()
+        preview = auth_client.post(
+            f"/tracer/user-alerts/preview-graph/"
+            f"?start_date={start_iso}&end_date={end_iso}&bucket_seconds=900",
+            {
+                "project": str(observe_project.id),
+                "metric_type": MonitorMetricTypeChoices.SPAN_RESPONSE_TIME,
+                "threshold_type": ThresholdCalculationMethodChoices.STATIC,
+                "threshold_operator": ComparisonOperatorChoices.GREATER_THAN,
+                "critical_threshold_value": 10.0,
+                "alert_frequency": 60,
+            },
+            format="json",
+        )
+        assert preview.status_code == 200, preview.data
+        p_kwargs = mock_graph.call_args.kwargs
+        assert p_kwargs["time_window_start"] == expected_start
+        assert p_kwargs["time_window_end"] == expected_end
