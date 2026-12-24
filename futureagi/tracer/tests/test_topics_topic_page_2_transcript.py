@@ -428,6 +428,12 @@ def test_e12_a_call_broke_at_the_reply_its_reading_quotes(
     assert [t["status"] for t in result["timeline"]] == ["ok", "broke", "ok", "ok"]
     assert [t["text"] for t in result["turns"] if t["broke"]] == ["You get 90 back."]
 
+    # No quote holds the agent's words: no reply is said to be where it broke.
+    fact.quotes = [{"quote": "No, I paid 40.", "turn": 1}]
+    fact.save(update_fields=["quotes"])
+    result = read(auth_client, observe_project, SID).json()["result"]
+    assert [t["status"] for t in result["timeline"]] == ["ok"] * 4
+
 
 @pytest.mark.django_db
 def test_e12_a_unit_with_no_text_is_not_found(
