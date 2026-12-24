@@ -38,7 +38,7 @@ describe("how much there is to draw", () => {
     expect(canBeDrawn(image(30_000, 30_000))).toBe(false);
   });
 
-  it("counts a mark again for every line, or every point, that has it", () => {
+  it("counts the marks on a line", () => {
     const mark = '<marker id="m"><path d="M0 0L9 3L0 6z"/></marker>';
     const drawn = (line) => partsOf(svg(mark + line)) - partsOf(svg(mark));
     // The line and one mark of 2 parts at its end, however it is written.
@@ -61,22 +61,22 @@ describe("how much there is to draw", () => {
       true,
     ],
     [
-      "a mark at each point of a long line",
+      "a long line with marks",
       `<marker id="m">${"<g/>".repeat(500)}</marker><path d="M0 0${"h1".repeat(500)}" marker-mid="url(#m)"/>`,
       false,
     ],
     [
-      "marks on the lines of marks",
+      "marks with marks",
       `<marker id="m0"><path/></marker>${Array.from({ length: 4 }, (_, n) => `<marker id="m${n + 1}"><polyline points="${"1 1 ".repeat(20)}" marker-mid="url(#m${n})"/></marker>`).join("")}`,
       false,
     ],
     [
-      "a mark for all lines of a group",
+      "a group with marks",
       '<marker id="m"/><g marker-mid="url(#m)"><path/></g>',
       false,
     ],
     [
-      "a reference under a name of its own",
+      "marks under a name of their own",
       '<marker id="m"/><path style="--a: url(#m); marker-mid: var(--a)"/>',
       false,
     ],
