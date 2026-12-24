@@ -5539,6 +5539,13 @@ export interface GatewayProviderStatusApi {
   request_count?: number;
   avg_latency?: number;
   error_rate?: number;
+  /** Whether the config sent to the gateway includes this provider. It does not confirm that the gateway has applied it. */
+  pushed?: boolean;
+  /**
+   * Why the provider is left out; present only when pushed is false.
+   * @minLength 1
+   */
+  status_reason?: string;
 }
 
 export type GatewayProvidersResultApiGatewayModelsItem = {
