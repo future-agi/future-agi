@@ -43,7 +43,9 @@ import {
   recordEdits,
   redeployBase,
 } from "./lib/redeploy";
+import { replicaCapOf } from "./lib/scalingTracing";
 import { settingsProblems } from "./lib/settingsForm";
+import { useDeploymentLimits } from "./lib/useDeploymentLimits";
 import { useDeploymentPlan } from "./lib/useDeploymentPlan";
 import {
   CreateError,
@@ -106,6 +108,12 @@ function useRedeployTarget(linked, name) {
 function Wizard({ linked = null, initialBundle = null }) {
   const navigate = useNavigate();
   const workspacePlan = useDeploymentPlan();
+  const { limits: serverLimits, reread: rereadLimits } = useDeploymentLimits();
+  const replicaLimit = serverLimits.maxReplicas;
+  const currentCap = useMemo(
+    () => replicaCapOf({ limit: replicaLimit, plan: workspacePlan }),
+    [replicaLimit, workspacePlan],
+  );
   const [step, setStep] = useHubDraftState("wizard.step", 0);
   const [bundle, setBundle] = useHubDraftState("wizard.bundle", initialBundle);
   const [edits, setEdits] = useHubDraftState("wizard.edits", () =>
@@ -119,15 +127,21 @@ function Wizard({ linked = null, initialBundle = null }) {
     base: current,
     lookup,
   } = useRedeployTarget(linked, edits.name);
-  // The review shows, and Deploy sends, the settings as they were read when the
-  // review opened; a version that appears meanwhile is said, not mixed in.
+  // The review shows, and Deploy sends, the settings and the server's limits as
+  // they were read when the review opened; a version that appears meanwhile is
+  // said, not mixed in, and the server still decides over its limits.
   const [reviewed, setReviewed] = useHubDraftState("wizard.reviewed", null);
   const reviewing = step === 2 && reviewed !== null;
-  const base = reviewing ? reviewed.base : current;
-  const id = (reviewing ? base?.id : existing?.id) ?? null;
+  const now = {
+    id: existing?.id ?? null,
+    base: current,
+    replicaCap: currentCap,
+    envTotalBytes: serverLimits.envTotalBytes,
+  };
+  const { id, base, replicaCap, envTotalBytes } = reviewing ? reviewed : now;
   const settings = useMemo(
-    () => formSettings(edits, base, workspacePlan, id),
-    [edits, base, workspacePlan, id],
+    () => formSettings(edits, base, replicaCap, id),
+    [edits, base, replicaCap, id],
   );
   const [tracked, setTracked] = useHubDraftState("wizard.tracked", null);
   const canManage = useCanManageDeployments();
@@ -137,10 +151,12 @@ function Wizard({ linked = null, initialBundle = null }) {
     () =>
       settingsProblems({
         ...settings,
-        plan: workspacePlan,
+        planCap: replicaCap.cap,
+        capFrom: replicaCap.from,
         existingMaxReplicas,
+        envTotalBytes,
       }),
-    [settings, workspacePlan, existingMaxReplicas],
+    [settings, replicaCap, existingMaxReplicas, envTotalBytes],
   );
   const input = useMemo(
     () => deployInput({ bundle, settings, checks }),
@@ -159,19 +175,21 @@ function Wizard({ linked = null, initialBundle = null }) {
         }
         setTracked({ id: detail.id, revision: detail.revision });
       },
+      // The limits the review was held to may be the reason: Settings shows
+      // today's. Not awaited, so the refusal shows at once.
+      onError: () => {
+        rereadLimits();
+      },
     },
   );
 
-  const change = (next, how) => {
-    setEdits((previous) => recordEdits(previous, settings, next, how));
+  const change = (next) => {
+    setEdits((previous) => recordEdits(previous, settings, next));
     create.reset();
   };
 
   const togglePreflightTracing = (enabled) =>
-    change({
-      ...settings,
-      tracing: { ...settings.tracing, enabled: Boolean(enabled) },
-    });
+    change({ ...settings, tracing: { ...settings.tracing, enabled } });
 
   const chooseBundle = (next) => {
     setBundle(next);
@@ -236,6 +254,7 @@ function Wizard({ linked = null, initialBundle = null }) {
             value={settings}
             checks={checks}
             plan={workspacePlan}
+            replicaLimit={replicaLimit}
             grandfatheredMaxReplicas={existingMaxReplicas}
             nameLocked={Boolean(linked)}
             existing={existing}
@@ -269,7 +288,10 @@ function Wizard({ linked = null, initialBundle = null }) {
                   Settings to see what it runs with now, then deploy.
                 </Alert>
               )}
-              <CreateError error={create.error} />
+              <CreateError
+                error={create.error}
+                names={[...Object.keys(checks.env), ...settings.secretRefs]}
+              />
             </Box>
           ))}
       </Box>
@@ -290,7 +312,12 @@ function Wizard({ linked = null, initialBundle = null }) {
               size="small"
               disabled={!canContinue}
               onClick={() => {
-                if (step === 1) setReviewed({ base: current });
+                // A review opened again asks for a new answer: an earlier
+                // refusal was for the request as it was then.
+                if (step === 1) {
+                  setReviewed(now);
+                  create.reset();
+                }
                 setStep(step + 1);
               }}
               data-testid="wizard-continue"

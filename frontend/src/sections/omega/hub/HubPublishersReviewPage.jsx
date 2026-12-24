@@ -3,6 +3,8 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Checkbox from "@mui/material/Checkbox";
+import FormControlLabel from "@mui/material/FormControlLabel";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
@@ -24,11 +26,43 @@ import MaintainerGate from "./components/MaintainerGate";
 import { SortTabsLite } from "./components/SortTabsLite";
 import TierBadge from "./components/TierBadge";
 
+// The most entries the box names one by one.
+const NAMED = 8;
+const named = (names) =>
+  `${names.slice(0, NAMED).join(", ")}${names.length > NAMED ? ` and ${names.length - NAMED} more` : ""}`;
+
+// The dialog in front of each action that cannot be undone with one click.
+const CONFIRM = {
+  unverify: {
+    title: (handle) => `Remove verification from @${handle}?`,
+    text: "The publisher returns to the Community tier without a verified badge, and your message is emailed to them.",
+    button: "Remove verification",
+    color: "error",
+  },
+  suspend: {
+    title: (handle) => `Suspend publisher @${handle}?`,
+    text: MODERATION_CONSEQUENCES.suspend_publisher,
+    more: "You can bring the entries back when you end the suspension within 90 days. After that their files may be deleted, and nothing comes back by itself.",
+    button: "Suspend publisher",
+    color: "error",
+  },
+  unsuspend: {
+    title: (handle) => `Unsuspend publisher @${handle}?`,
+    text: "The publisher can publish again and gets an email. Their old publishing tokens stay revoked; they create new ones.",
+    button: "Unsuspend publisher",
+    color: "primary",
+  },
+};
+
 function Actions({ publisher }) {
   const [note, setNote] = useState("");
   const [message, setMessage] = useState("");
   const act = usePublisherAction();
   const [confirming, setConfirming] = useState(null);
+  const [bringBack, setBringBack] = useState(true);
+  const removed = publisher.removedBySuspension || [];
+  const tooLate = publisher.tooLateToBringBack || [];
+  const box = CONFIRM[confirming];
   const disabled = !note.trim() || act.isPending;
   const verificationDisabled = !message.trim() || act.isPending;
   const verificationField = MODERATION_NOTE_FIELDS.ask_publisher;
@@ -45,6 +79,9 @@ function Actions({ publisher }) {
         handle: publisher.handle,
         action,
         note: value,
+        ...(action === "unsuspend" && removed.length
+          ? { restoreEntries: bringBack }
+          : {}),
       });
       if (action === "verify" || action === "unverify") setMessage("");
       else setNote("");
@@ -136,7 +173,15 @@ function Actions({ publisher }) {
               size="small"
               variant="outlined"
               disabled={disabled}
-              onClick={() => run("unsuspend")}
+              onClick={() => {
+                if (!removed.length && !tooLate.length) {
+                  run("unsuspend");
+                  return;
+                }
+                act.reset();
+                setBringBack(true);
+                setConfirming("unsuspend");
+              }}
             >
               Unsuspend
             </Button>
@@ -159,35 +204,68 @@ function Actions({ publisher }) {
       {!confirming && actionError}
       <ConfirmDialog
         open={Boolean(confirming)}
-        title={
-          confirming === "unverify"
-            ? `Remove verification from @${publisher.handle}?`
-            : `Suspend publisher @${publisher.handle}?`
-        }
+        title={box?.title(publisher.handle)}
         onClose={() => !act.isPending && setConfirming(null)}
         closeDisabled={act.isPending}
         content={
           <>
-            <Typography typography="s2">
-              {confirming === "unverify"
-                ? "The publisher returns to the Community tier without a verified badge, and your message is emailed to them."
-                : MODERATION_CONSEQUENCES.suspend_publisher}
-            </Typography>
+            <Typography typography="s2">{box?.text}</Typography>
+            {box?.more && (
+              <Typography typography="s2" sx={{ mt: 1 }}>
+                {box.more}
+              </Typography>
+            )}
+            {confirming === "unsuspend" && tooLate.length > 0 && (
+              <Typography
+                typography="s2"
+                sx={{ mt: 1, overflowWrap: "anywhere" }}
+              >
+                {`The suspension lasted more than 90 days, so the files of ${tooLate.length === 1 ? "the entry" : `the ${tooLate.length} entries`} that it removed may be deleted. ${tooLate.length === 1 ? "It stays" : "They stay"} removed: ${named(tooLate)}`}
+              </Typography>
+            )}
+            {confirming === "unsuspend" && removed.length > 0 && (
+              <Box sx={{ mt: 1 }}>
+                <FormControlLabel
+                  sx={{ ml: 0 }}
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={bringBack}
+                      onChange={(e) => setBringBack(e.target.checked)}
+                    />
+                  }
+                  label={`Bring back the ${removed.length === 1 ? "entry" : `${removed.length} entries`} that the suspension removed`}
+                />
+                <Typography
+                  typography="s2"
+                  color="text.secondary"
+                  sx={{ overflowWrap: "anywhere" }}
+                >
+                  {named(removed)}
+                </Typography>
+                <Typography
+                  typography="s2"
+                  color="text.secondary"
+                  sx={{ mt: 1 }}
+                >
+                  Files of an entry that stays removed may be deleted 90 days
+                  after the suspension began. Then nothing comes back by itself.
+                </Typography>
+              </Box>
+            )}
             {actionError}
           </>
         }
         action={
           <Button
             variant="contained"
-            color="error"
+            color={box?.color}
             disabled={
               confirming === "unverify" ? verificationDisabled : disabled
             }
             onClick={() => run(confirming)}
           >
-            {confirming === "unverify"
-              ? "Remove verification"
-              : "Suspend publisher"}
+            {box?.button}
           </Button>
         }
       />

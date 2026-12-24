@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import hmac
 import json
 import re
 import time
@@ -1880,6 +1881,24 @@ class _AccessTokenCache:
             return None
 
 
+def access_token_cache_digest(token: str) -> str:
+    """Return the hex SHA-256 digest stored in cache instead of the raw bearer token."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _cached_token_matches(cache_data: dict[str, Any], token_digest: str) -> bool:
+    """Compare a cached access-token digest in constant time.
+
+    Rejects legacy cache entries that stored raw ``"token"`` without
+    ``"token_digest"`` so they are evicted, re-validated against the database,
+    and rewritten in digest-only form.
+    """
+    stored = cache_data.get("token_digest")
+    if not isinstance(stored, str) or not stored:
+        return False
+    return hmac.compare_digest(stored, token_digest)
+
+
 def decode_token(
     token: str, *, transport: str = "http", touch: bool = True, scope_request=None
 ):
@@ -1914,6 +1933,7 @@ def decode_token(
             raise AuthenticationFailed("Invalid auth token")
 
         now = timezone.now()
+        token_digest = access_token_cache_digest(token)
         cache_key = f"access_token_{token_id}"
         # Even a cache read may evict an expired entry, so bypass it entirely
         # in no-touch mode rather than just suppressing set/delete calls.
@@ -1927,7 +1947,7 @@ def decode_token(
                 user is not None
                 and str(user.pk) == str(user_id)
                 and user.is_active
-                and cache_data.get("token") == token
+                and _cached_token_matches(cache_data, token_digest)
             ):
                 if scope_request is not None and cache_data.get("scope") is not None:
                     saved = _current_rest_scope(cache_data, token_id, user, now)
@@ -1954,7 +1974,11 @@ def decode_token(
                         token_cache.call(
                             "set",
                             cache_key,
-                            {"token": token, "user": user, "non_saml_v1": True},
+                            {
+                                "token_digest": token_digest,
+                                "user": user,
+                                "non_saml_v1": True,
+                            },
                             timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
                         )
                     outcome = "authenticated"
@@ -2066,7 +2090,11 @@ def decode_token(
         ):
             raise AuthenticationFailed("Invalid auth token")
 
-        entry: dict[str, Any] = {"token": token, "user": user, "non_saml_v1": True}
+        entry: dict[str, Any] = {
+            "token_digest": token_digest,
+            "user": user,
+            "non_saml_v1": True,
+        }
         if scope_request is not None:
             entry["user_revisions"] = (scoped_user.user_rev, scoped_user.primary_rev)
             scope_request._rest_scope_cache = {

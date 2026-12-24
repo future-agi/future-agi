@@ -100,13 +100,14 @@ export const deploymentRequest = {
     json: { min, max, expectedGeneration },
     idempotent: "scaling",
   }),
-  updateTracing: (id, tracing) => ({
+  updateTracing: (id, { enabled, captureContent, expectedRevision } = {}) => ({
     id: "deployments.updateTracing",
-    title: "Update Observe tracing configuration",
-    route: `PATCH ${DEPLOYMENT}/tracing`,
-    method: "PATCH",
-    path: deploymentRoutes.tracing(id),
-    json: tracing,
+    title: "Turn tracing on or off",
+    route: `PUT ${DEPLOYMENT}/observe`,
+    method: "PUT",
+    path: deploymentRoutes.observe(id),
+    json: { enabled, captureContent, expectedRevision },
+    idempotent: "observe",
   }),
   credentials: () => ({
     id: "credentials.list",

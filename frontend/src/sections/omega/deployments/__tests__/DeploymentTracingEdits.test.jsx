@@ -10,6 +10,7 @@ import {
   recordEdits,
   redeployBase,
 } from "../lib/redeploy";
+import { replicaCapOf } from "../lib/scalingTracing";
 import { settingsProblems } from "../lib/settingsForm";
 import {
   ID,
@@ -35,17 +36,6 @@ vi.mock("src/sections/omega/shared", async (importOriginal) => ({
 vi.mock("../lib/useDeploymentPlan", async (importOriginal) => ({
   ...(await importOriginal()),
   useDeploymentPlan: () => "enterprise",
-}));
-// The page picks the first project of the workspace by itself.
-vi.mock("../api/observeProjectsApi", async (importOriginal) => ({
-  ...(await importOriginal()),
-  useObserveProjects: () => ({
-    data: [
-      { id: "proj-1", name: "first-project" },
-      { id: "proj-2", name: "second-project" },
-    ],
-    isLoading: false,
-  }),
 }));
 
 beforeEach(() => {
@@ -99,6 +89,7 @@ const tick = () =>
   userEvent.click(screen.getByTestId("preflight-tracing-checkbox"));
 const next = () => userEvent.click(screen.getByTestId("wizard-continue"));
 const traced = () => screen.findByTestId("tracing-enable-switch");
+const content = () => screen.getByTestId("tracing-content-checkbox");
 const flip = async () => userEvent.click(await traced());
 const review = () => screen.getByTestId("deploy-review");
 const nameField = () => screen.getByTestId("deployment-name");
@@ -141,8 +132,6 @@ describe("Tracing nobody touched", () => {
     await openSettings(engine);
     expect(nameField()).toHaveValue(filledIn);
     expect(await traced()).toBeChecked();
-    // The project the page picked shows, and is no choice of the person.
-    expect(screen.getByTestId("tracing-project-select")).toHaveValue("proj-1");
     await typeName("brand-new");
     expect(await traced()).not.toBeChecked();
     expect(screen.queryByTestId("tracing-left-out")).toBeNull();
@@ -167,9 +156,7 @@ describe("Tracing nobody touched", () => {
     );
     expect(await traced()).not.toBeChecked();
     await next();
-    expect(review()).toHaveTextContent(
-      "Off ($0 zero-retention) · stays as it is",
-    );
+    expect(review()).toHaveTextContent("Observe tracingOff · stays as it is");
     expect(await deploy(engine)).not.toHaveProperty("observe");
   });
 });
@@ -180,7 +167,7 @@ describe("Tracing the person changed", () => {
     await openSettings(engine, { first: tick });
     await typeName("private-bot");
     expect(await traced()).toBeChecked();
-    await userEvent.click(screen.getByTestId("tracing-sample-10%"));
+    expect(content()).not.toBeChecked();
     await next();
     expect(review()).toHaveTextContent(
       "On → deploy/private-bot · without inputs and outputs · stays as it is",
@@ -222,7 +209,21 @@ describe("Tracing the person changed", () => {
     await openSettings(engine, { first: tick });
     await typeName("brand-new");
     await next();
-    expect(review()).toHaveTextContent("· with inputs and outputs · Sample");
+    expect(review()).toHaveTextContent(
+      "On → deploy/brand-new · with inputs and outputs",
+    );
+    expect((await deploy(engine)).observe).toEqual(ON);
+  });
+
+  it("records content where it was off only when the person ticks that", async () => {
+    const engine = engineWith(named("greeter", NO_CONTENT));
+    await openSettings(engine, link);
+    await traced();
+    await userEvent.click(content());
+    await next();
+    expect(review()).toHaveTextContent(
+      "with inputs and outputs · changed, was on without inputs and outputs",
+    );
     expect((await deploy(engine)).observe).toEqual(ON);
   });
 
@@ -248,44 +249,28 @@ describe("Tracing the person changed", () => {
 });
 
 describe("An edit of tracing", () => {
-  const change = (edits, base, tracing, how) => {
-    const settings = formSettings(edits, base, "enterprise");
-    return recordEdits(
-      edits,
-      settings,
-      { ...settings, tracing: { ...settings.tracing, ...tracing } },
-      how,
-    );
+  const cap = replicaCapOf({ limit: undefined, plan: "enterprise" });
+  const change = (edits, base, tracing) => {
+    const settings = formSettings(edits, base, cap);
+    return recordEdits(edits, settings, {
+      ...settings,
+      tracing: { ...settings.tracing, ...tracing },
+    });
   };
 
   it("holds only the fields the person changed, and for which deployment", () => {
     const base = redeployBase(named("greeter", NO_CONTENT));
-    let edits = change(noEdits("greeter"), base, { sampleRate: 0.1 });
-    expect(edits.tracing).toEqual({ of: ID, fields: { sampleRate: 0.1 } });
-    edits = change(edits, base, {
-      projectId: "proj-2",
-      projectName: "second-project",
+    const edits = change(noEdits("greeter"), base, { enabled: true });
+    expect(edits.tracing).toEqual({ of: ID, fields: {} });
+    expect(change(edits, base, { enabled: false }).tracing).toEqual({
+      of: ID,
+      fields: { enabled: false },
     });
-    expect(edits.tracing.fields).toEqual({
-      sampleRate: 0.1,
-      projectId: "proj-2",
-      projectName: "second-project",
-    });
-    const settings = formSettings(edits, base, "enterprise");
+    const settings = formSettings(edits, base, cap);
     expect(settings.tracing).toMatchObject(NO_CONTENT);
-    const checks = settingsProblems({ ...settings, plan: "enterprise" });
+    const checks = settingsProblems(settings);
     expect(deployInput({ bundle: {}, settings, checks })).not.toHaveProperty(
       "observe",
-    );
-  });
-
-  it("is not the project the page picked by itself", () => {
-    const project = { projectId: "proj-1", projectName: "first-project" };
-    const on = change(noEdits("greeter"), null, { enabled: true });
-    const edits = change(on, null, project, { byPage: true });
-    expect(edits.tracing).toEqual({ of: null, fields: { enabled: true } });
-    expect(formSettings(edits, null, "enterprise").tracing).toMatchObject(
-      project,
     );
   });
 });
