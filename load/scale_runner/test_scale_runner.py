@@ -3020,8 +3020,14 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
     def test_seed_adapter_bootstrap_works_from_tmp_and_requires_scale_stack_flag(
         self,
     ) -> None:
-        # seed_adapter copied to /tmp/<name>.py (only 2 parents) must not raise IndexError.
-        tmp_copy = pathlib.Path(f"/tmp/scale_seed_adapter_h1_{os.getpid()}.py")
+        # seed_adapter copied to /tmp/<name>.py (only 2 parents on Linux) must not raise IndexError.
+        self.assertIsNone(
+            seed_adapter._resolve_django_backend_dir(
+                script_path=pathlib.Path("/scale_seed_adapter.py"),
+                container_backend=pathlib.Path("/nonexistent-scale-backend"),
+            )
+        )
+        tmp_copy = pathlib.Path(f"/tmp/scale_seed_adapter_tmp_{os.getpid()}.py")
         tmp_copy.write_text(
             (REPO_ROOT / "load" / "scale_runner" / "seed_adapter.py").read_text(
                 encoding="utf-8"
@@ -3411,6 +3417,60 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
             self.assertEqual(c_map["worker-simulation-runner"]["status"], "exited")
             self.assertEqual(c_map["worker-simulation-runner"]["exit_code"], 1)
 
+            # Long-running worker that vanishes from subsequent non-empty snapshots must be marked missing and fail stop().
+            vanish_calls = [0]
+            inspect_only_init = json.dumps(
+                [
+                    {
+                        "Id": "cid-init",
+                        "Name": "/proj-scale-preflight-1",
+                        "Config": {
+                            "Labels": {"com.docker.compose.service": "scale-preflight"}
+                        },
+                        "State": {
+                            "Status": "exited",
+                            "Running": False,
+                            "ExitCode": 0,
+                            "OOMKilled": False,
+                            "Pid": 0,
+                        },
+                        "RestartCount": 0,
+                        "HostConfig": {"Memory": 0},
+                    }
+                ]
+            )
+
+            def vanish_runner(argv: list[str], _t: float) -> tuple[int, str]:
+                if argv[:2] == ["docker", "ps"]:
+                    return 0, (
+                        "cid-init\ncid-worker\n"
+                        if vanish_calls[0] == 0
+                        else "cid-init\n"
+                    )
+                if argv[:2] == ["docker", "inspect"]:
+                    vanish_calls[0] += 1
+                    return 0, (
+                        inspect_running if vanish_calls[0] == 1 else inspect_only_init
+                    )
+                if "psql" in argv:
+                    return 0, "5,1\n"
+                return 0, ""
+
+            vanish_sampler = resources.ResourceSampler(
+                compose_project="futureagi-scale-smoke",
+                pg_container="pg",
+                runner=vanish_runner,
+                proc_root=proc_root,
+                clock=lambda: 10.0,
+                final_read_retries=0,
+            )
+            vanish_sampler.sample_once()
+            with self.assertRaises(resources.ResourceCoverageError) as vctx:
+                vanish_sampler.stop(require_reads=True)
+            self.assertIn("worker-simulation-runner", str(vctx.exception))
+            v_map = {c["name"]: c for c in vctx.exception.resources["containers"]}
+            self.assertEqual(v_map["worker-simulation-runner"]["status"], "missing")
+
     def test_fi_collector_lag_fails_on_dead_or_lost_rows_and_kafka_handles_empty_partition(
         self,
     ) -> None:
@@ -3428,6 +3488,16 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
                 b"fi_collector_writer_rows_accepted_total 10\n"
                 b"fi_collector_writer_rows_inserted_total 8\n"
                 b"fi_collector_writer_rows_lost_total 2\n"
+            ),
+            (
+                b"fi_collector_writer_rows_accepted_total 10\n"
+                b"fi_collector_writer_rows_inserted_total 10\n"
+                b"fi_collector_writer_rows_lost_total NaN\n"
+            ),
+            (
+                b"fi_collector_writer_rows_accepted_total 10\n"
+                b"fi_collector_writer_rows_inserted_total 10\n"
+                b"fi_collector_writer_rows_dead_lettered_total -1\n"
             ),
         ):
             payload = body

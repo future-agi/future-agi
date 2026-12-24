@@ -367,6 +367,13 @@ class ResourceTracker:
     ) -> None:
         with self._lock:
             hold_active = self._in_hold if in_hold is None else bool(in_hold)
+            if containers:
+                seen_in_sample = {item.name for item in containers}
+                for name, entry in self._containers.items():
+                    if name not in seen_in_sample and (
+                        name in self._seen_running or _is_long_running_service(name)
+                    ):
+                        entry["status"] = "missing"
             for item in containers:
                 entry = self._containers.get(item.name)
                 status = str(item.status or "running").strip().lower()
