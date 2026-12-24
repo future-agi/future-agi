@@ -9212,6 +9212,8 @@ export const AgentccGatewaysGetBatchResponse = zod.object({
     max_concurrency: zod.number(),
     created_at: zod.iso.datetime({ offset: true }),
     completed_at: zod.iso.datetime({ offset: true }).optional(),
+    expires_at: zod.iso.datetime({ offset: true }).optional(),
+    error_code: zod.string().min(1).optional(),
     results: zod.array(zod.looseObject({})).optional(),
     summary: zod
       .object({
@@ -9513,6 +9515,19 @@ export const AgentccGatewaysProvidersResponse = zod.object({
         request_count: zod.number().optional(),
         avg_latency: zod.number().optional(),
         error_rate: zod.number().optional(),
+        pushed: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Whether the config sent to the gateway includes this provider. It does not confirm that the gateway has applied it.",
+          ),
+        status_reason: zod
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "Why the provider is left out; present only when pushed is false.",
+          ),
       }),
     ),
     gateway_models: zod.array(zod.looseObject({})).optional(),

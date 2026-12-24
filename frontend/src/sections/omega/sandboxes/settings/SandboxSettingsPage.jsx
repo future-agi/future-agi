@@ -30,6 +30,7 @@ import { sandboxKeys, useSandboxSettings } from "../api/queries";
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import CreateRefusalBanner from "../components/CreateRefusalBanner";
 import SandboxErrorState from "../components/SandboxErrorState";
+import SeePlans from "../components/SeePlans";
 import SandboxesUnavailable, {
   sandboxesUnavailable,
   useSandboxesUnavailable,
@@ -42,6 +43,7 @@ import { SANDBOX_SETTINGS_PATH } from "../lib/links";
 import { joinNames, sizeReason, templateReason } from "../lib/offerCopy";
 import { PLACE_CHANGED, requestPlace } from "../lib/requestPlace";
 import { formatSeconds } from "../lib/runOptions";
+import { PLAN_ALLOWS_NONE, PLAN_COUNTS } from "../lib/runningLimit";
 import { useMayEditSandboxSettings } from "../lib/settingsRole";
 import {
   buildSettingsPayload,
@@ -508,6 +510,39 @@ function explainSizes(choices, locked, maxLimits) {
   return { items, sharedReasons };
 }
 
+/** What the limit of running sandboxes counts, how high it goes and why. */
+function MaxActiveHelp({ view }) {
+  const {
+    maxActiveCeiling: max,
+    by,
+    clampedByDeployment,
+  } = effectiveMaxActiveCeiling(view);
+  const counts = "Hibernated sandboxes do not count.";
+  if (max === null && by === "plan")
+    return (
+      <>
+        {PLAN_ALLOWS_NONE}
+        <SeePlans testId="settings-see-plans" />
+      </>
+    );
+  if (max === null)
+    return view.settings?.maxActive === undefined
+      ? `${counts} Empty: this workspace sets no limit of its own.`
+      : counts;
+  if (by === "plan")
+    return (
+      <>
+        {counts} Up to {max}, which is what your plan allows {PLAN_COUNTS}.
+        <SeePlans testId="settings-see-plans" />
+      </>
+    );
+  return clampedByDeployment
+    ? `${counts} Up to ${max} on this deployment (set by deployment ceiling).`
+    : `${counts} Up to ${max} on this deployment.`;
+}
+
+MaxActiveHelp.propTypes = { view: PropTypes.object.isRequired };
+
 function SettingsForm({ view, onCheckAgain }) {
   const api = useSandboxesApi();
   const queryClient = useQueryClient();
@@ -540,11 +575,7 @@ function SettingsForm({ view, onCheckAgain }) {
   const errors = validateSettings(form, view);
   const invalid = Object.keys(errors).length > 0;
   const limit = commandLimit(view);
-  const { maxActiveCeiling, clampedByDeployment } =
-    effectiveMaxActiveCeiling(view);
-  const maxActiveHelper = clampedByDeployment
-    ? `Hibernated sandboxes do not count. Up to ${maxActiveCeiling} on this deployment (set by deployment ceiling).`
-    : `Hibernated sandboxes do not count. Up to ${maxActiveCeiling} on this deployment.`;
+  const { maxActiveCeiling } = effectiveMaxActiveCeiling(view);
   const payload = buildSettingsPayload(form, view);
   const dirty =
     JSON.stringify(payload) !==
@@ -845,10 +876,10 @@ function SettingsForm({ view, onCheckAgain }) {
             disabled={locked}
             error={Boolean(errors.maxActive)}
             {...warningErrorProps}
-            helperText={errors.maxActive || maxActiveHelper}
+            helperText={errors.maxActive || <MaxActiveHelp view={view} />}
             inputProps={{
               min: 1,
-              max: maxActiveCeiling,
+              max: maxActiveCeiling ?? undefined,
               "data-testid": "settings-max-active",
             }}
           />

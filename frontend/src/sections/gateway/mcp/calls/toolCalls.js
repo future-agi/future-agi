@@ -201,13 +201,22 @@ export function cursorFrom(nextUrl) {
   }
 }
 
-// vs_ id -> the virtual server's title (or slug), from the org's mcp config.
+// A virtual server's id as the gateway reads it -> its title (or slug), from
+// the org's mcp config. A server's stored id comes first. A server is also
+// known by its name (its slug), unless another server has that name as its
+// stored id.
 export function virtualServerNames(mcp) {
   const names = {};
   const servers = mcp?.virtual_servers;
   if (!servers || typeof servers !== "object") return names;
-  Object.entries(servers).forEach(([slug, entry]) => {
-    if (entry?.id) names[entry.id] = entry.title || slug;
+  const entries = Object.entries(servers);
+  const nameOf = (slug, entry) =>
+    (typeof entry?.title === "string" ? entry.title.trim() : "") || slug;
+  entries.forEach(([slug, entry]) => {
+    if (entry?.id) names[entry.id] = nameOf(slug, entry);
+  });
+  entries.forEach(([slug, entry]) => {
+    if (!Object.hasOwn(names, slug)) names[slug] = nameOf(slug, entry);
   });
   return names;
 }

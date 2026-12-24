@@ -27,7 +27,10 @@ import {
   quoted,
 } from "src/sections/projects/LLMTracing/InstantEval/instantEvalAnswers";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
-import { useCanStartRuns } from "src/sections/projects/runPermission";
+import {
+  VIEWER_CANT_ADD_TOPICS,
+  useCanStartRuns,
+} from "src/sections/projects/runPermission";
 import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
 import { useTopicsTabEnabled } from "src/sections/topics/topicsTabFlag";
 import { invalidateTopics } from "src/sections/topics/explore/api/topicsKeys";
@@ -58,7 +61,6 @@ const MAX_TOPIC_NAME = 255;
 const MAX_DESCRIPTION = 2000;
 const LENS_QUESTION_CHARS = 28;
 
-const VIEWER = "Viewers can't add topics.";
 const TRACK_LABEL = "Track as topic";
 const OPEN_TOPIC = "Open topic";
 const OPEN_GROUPING = "Open in Topics";
@@ -218,7 +220,7 @@ export function categoryPlan({ task, config, canAdd = true }) {
     (lens) => typeof lens === "string" || !lens?.map_only,
   );
   let blocked = null;
-  if (!canAdd) blocked = VIEWER;
+  if (!canAdd) blocked = VIEWER_CANT_ADD_TOPICS;
   else if (labels.length < 2) blocked = "Needs at least 2 labels.";
   else if (labels.length > MAX_LENS_LABELS)
     blocked = `A grouping holds up to ${MAX_LENS_LABELS} labels.`;
@@ -273,7 +275,7 @@ export function useTrackAsTopicDone({ projectId, run, task }) {
 }
 
 // Disabled items keep their hover so the tooltip can say why.
-const ITEM_SX = {
+export const ITEM_SX = {
   "&.Mui-disabled": { pointerEvents: "auto" },
   "&.Mui-disabled:hover": { bgcolor: "transparent" },
 };
@@ -544,7 +546,7 @@ function YesNoTrackItem({
   };
 
   const blocked = !canAdd
-    ? VIEWER
+    ? VIEWER_CANT_ADD_TOPICS
     : !(count > 0)
       ? `No ${units.many} answered ${quotedAnswer} yet.`
       : null;

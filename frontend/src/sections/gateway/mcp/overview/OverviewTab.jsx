@@ -18,7 +18,7 @@ import { useGatewayContext } from "../../context/useGatewayContext";
 import { reachableGatewayUrl } from "../../utils/gatewayEndpoint";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import { formatLatency } from "../../utils/formatters";
-import { useMCPStatus } from "../hooks/useMCPConfig";
+import { useMCPStatus, useMCPTools } from "../hooks/useMCPConfig";
 import { useMCPReleaseFeatures } from "../hooks/useMCPReleaseFeatures";
 import { NOT_AVAILABLE_IN_DEPLOYMENT } from "src/sections/omega/shell/agent-infrastructure-nav";
 import { useMCPToolCalls } from "../hooks/useMCPToolCalls";
@@ -39,8 +39,10 @@ import { mcpEndpoint } from "../virtual/virtualServers";
 import {
   getMCPServerId,
   getMCPServerToolCount,
+  knownToolCount,
   plural,
   serverHealth,
+  totalToolCount,
   urlHost,
 } from "../utils";
 import { GATEWAY_MONO } from "../../utils/fonts";
@@ -128,6 +130,14 @@ export default function OverviewTab({ gatewayId }) {
     isMCPRuntimeOff(status) ||
     isGatewayRuntimeSurfaceOff(status) ||
     hostedClosed;
+  const countMissing = (status?.servers || []).some(
+    (row) => getMCPServerToolCount(row) === null,
+  );
+  const { data: tools, isLoading: toolsLoading } = useMCPTools(gatewayId, {
+    enabled: countMissing && !statusError && !runtimeOff,
+    meta: { errorHandled: true },
+  });
+  const toolTotal = statusError ? null : totalToolCount(status, tools);
   const configQuery = useGatewayConfig(gatewayId, {
     meta: { errorHandled: true },
   });
@@ -253,11 +263,11 @@ export default function OverviewTab({ gatewayId }) {
             }),
             kpi({
               label: "Tools",
-              value: statusError ? COUNT_UNKNOWN : Number(status?.tools || 0),
+              value: toolTotal ?? COUNT_UNKNOWN,
               hint: statusError
                 ? "Refresh needed"
                 : `${plural(status?.resources, "resource")}, ${plural(status?.prompts, "prompt")}`,
-              loading: statusLoading,
+              loading: statusLoading || toolsLoading,
             }),
             virtualServers &&
               kpi({
@@ -323,6 +333,7 @@ export default function OverviewTab({ gatewayId }) {
             )}
             {serverIds.map((id) => {
               const row = health[id];
+              const toolCount = row ? knownToolCount(row, tools) : null;
               const verdict = serverHealth(row, configured[id], {
                 statusRead: !statusError,
               });
@@ -361,7 +372,12 @@ export default function OverviewTab({ gatewayId }) {
                       color="text.secondary"
                       sx={{ overflowWrap: "anywhere" }}
                     >
-                      {`${urlHost(configured[id]?.url)}${row ? ` · ${getMCPServerToolCount(row)} tools` : ""}`}
+                      {[
+                        urlHost(configured[id]?.url),
+                        toolCount !== null && plural(toolCount, "tool"),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </Typography>
                     {row?.last_error && (
                       <Typography
