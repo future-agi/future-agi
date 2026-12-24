@@ -390,9 +390,17 @@ Proof: `test_csv_holds_the_agent_the_key_and_the_custom_properties`,
   Latency, Errors and Models read the stored logs only, so they showed less than
   the header above them. They now count all requests.
 - The gateway counts by model, provider and key. In any other grouping, requests
-  without a stored log are in the group "unknown", and a line says how many.
+  without a stored log are in the group "unknown". On Cost and Errors a line says
+  how many.
 - Percentiles still need stored logs. The Latency tab says how many requests
   they are from. Where no log is stored, they read "—" and not 0 ms.
+- Two ranges that meet, such as two months, no longer both count the minute that
+  begins there.
+- **View requests** on Models says how many requests of the row have a stored log,
+  and is left out when none has.
+- Settings > Usage Summary says how many requests are not in the **Own key**
+  amount because they have no stored log. When none has one, the amount reads "—"
+  and not $0.00.
 
 In the API, `cost-breakdown` has the new field `unstored_requests`,
 `error-breakdown` has `unstored_errors`, `latency-stats` has
@@ -403,7 +411,8 @@ percentiles are `null` for a period with requests and no stored log, and so is
 
 Proof: `test_every_tab_agrees_with_the_overview`,
 `test_the_average_counts_all_and_the_percentiles_the_stored`,
-`unstoredNote.test.jsx`, GW-E2E-089.
+`test_ranges_that_meet_count_a_minute_once`, `unstoredNote.test.jsx`,
+`GatewayUsageSplit.withoutLog.test.jsx`, GW-E2E-089.
 
 **Who notices:** organizations that turned request logging off, for a part of
 the period or all of it. **What to do:** nothing. API callers that calculate
