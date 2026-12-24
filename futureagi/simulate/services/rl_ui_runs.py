@@ -62,6 +62,11 @@ def pass_rate(passed: int, scored: int) -> float | None:
     return round(passed / scored, 4) if scored > 0 else None
 
 
+def not_scored(attempts: int, scored: int, running: int) -> int:
+    """Attempts that ended without a score; one still being played is not counted yet."""
+    return attempts - scored - running
+
+
 def session_result(session: RlSession) -> tuple[str, bool, bool, str | None]:
     """Return ``(result, scored, passed, not_scored_reason)`` for an ``RlSession``."""
     outcome = session.outcome
@@ -320,10 +325,11 @@ class _AttemptPoint:
     passed: bool
     finished: bool
     opened_at: datetime
+    running: bool = False
 
 
 def _session_point(session: RlSession) -> _AttemptPoint:
-    _, scored, passed, _ = session_result(session)
+    result, scored, passed, _ = session_result(session)
     finished = session.finished_at is not None or session.state in (
         RlSession.State.CLOSED,
         RlSession.State.EXPIRED,
@@ -337,6 +343,7 @@ def _session_point(session: RlSession) -> _AttemptPoint:
         passed=passed,
         finished=finished,
         opened_at=session.created_at,
+        running=result == "running",
     )
 
 
@@ -348,7 +355,7 @@ def _job_points(job: HostedHarnessJob) -> list[_AttemptPoint]:
     for execution in job.scenario_executions.all():
         receipt = getattr(execution, "receipt", None)
         call_exec = getattr(execution, "call_execution", None)
-        _, _, scored, passed, _ = hosted_result(job, execution)
+        result, _, scored, passed, _ = hosted_result(job, execution)
         opened_at = (
             getattr(call_exec, "started_at", None)
             or getattr(call_exec, "created_at", None)
@@ -363,6 +370,7 @@ def _job_points(job: HostedHarnessJob) -> list[_AttemptPoint]:
                 passed=passed,
                 finished=receipt is not None,
                 opened_at=opened_at,
+                running=result == "running",
             )
         )
     return points
@@ -877,7 +885,9 @@ def _entries_from(
         entry["attempts"] = attempts
         entry["scored"] = scored
         entry["passed"] = passed
-        entry["not_scored"] = attempts - scored
+        entry["not_scored"] = not_scored(
+            attempts, scored, sum(1 for p in pts if p.running)
+        )
         entry["training_pass_rate"] = pass_rate_val
         entry["rounds"] = len(round_rows)
         entry["trend"] = trend

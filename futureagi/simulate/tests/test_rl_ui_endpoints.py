@@ -912,7 +912,7 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "credits_partial",
     }
     assert "change_vs_previous" not in detail["tiles"]
-    assert detail["tiles"]["not_scored"] == 1
+    assert detail["tiles"]["not_scored"] == 0
     assert set(detail["by_round"][0].keys()) == {
         "round",
         "date",
@@ -1006,6 +1006,63 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "pass_rate",
         "scored",
     }
+
+
+def test_not_scored_leaves_out_attempts_still_being_played(
+    signed_in_client, user, lock
+):
+    from simulate.models.harness_versioning import TaskSplit
+    from simulate.services.harness_versioning.locked_versions import (
+        locked_version_splits,
+    )
+
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    task = next(
+        name
+        for name, split in locked_version_splits(lock.id).splits.items()
+        if split == TaskSplit.TRAIN
+    )
+    run = _training_run(env, key, "unscored-run")
+
+    def attempt(**kwargs):
+        return _make_session(lock, api_key=key, task=task, training_run=run, **kwargs)
+
+    # 4 passed, 2 failed, 1 grading error and 5 still being played.
+    for reward in (1.0, 1.0, 1.0, 1.0, 0.0, 0.0):
+        attempt(reward=reward)
+    RlSession.no_workspace_objects.filter(id=attempt().id).update(
+        grading=None, reward=None
+    )
+    for _ in range(5):
+        attempt(scored=False)
+
+    def not_scored():
+        row = next(
+            r
+            for r in signed_in_client.get(_ui_url(env.id, "runs/")).json()["results"]
+            if r["name"] == "unscored-run"
+        )
+        tiles = signed_in_client.get(_ui_url(env.id, f"runs/tr_{run.id}/")).json()[
+            "tiles"
+        ]
+        scenario = next(
+            r
+            for r in signed_in_client.get(_ui_url(env.id, "scenarios/")).json()[
+                "results"
+            ]
+            if r["scenario"] == task
+        )
+        assert row["attempts"] == tiles["attempts"] == scenario["attempts"]
+        return row["not_scored"], tiles["not_scored"], scenario["not_scored"]
+
+    assert not_scored() == (1, 1, 1)
+
+    # A cancelled attempt is over, so it is still counted.
+    RlSession.no_workspace_objects.filter(id=attempt(scored=False).id).update(
+        state=RlSession.State.EXPIRED
+    )
+    assert not_scored() == (2, 2, 2)
 
 
 def test_test_evaluation_sessions_excluded_from_all_endpoints(
