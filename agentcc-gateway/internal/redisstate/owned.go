@@ -3,6 +3,7 @@ package redisstate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -51,6 +52,9 @@ func (s *ManagedCreditStore) ReserveOwned(ctx context.Context, org, request, att
 	if err == nil && billing.ReserveStatus(status) == billing.ReserveOK {
 		if fenceErr := s.checkCatalogueFence(ctx, model); fenceErr != nil {
 			s.cancelProvisional(ctx, org, request, attempt)
+			if errors.Is(fenceErr, billing.ErrNotSent) {
+				fenceErr = billing.ErrUnavailable // only this check: the hold was sent
+			}
 			return billing.ReserveResult{}, fenceErr
 		}
 	}

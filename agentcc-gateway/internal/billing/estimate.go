@@ -3,6 +3,8 @@ package billing
 import (
 	"encoding/json"
 	"math"
+	"slices"
+	"sync"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tokenizer"
@@ -20,15 +22,47 @@ const (
 // defaultMaxOut, which the caller sets to min(the model's max output, the
 // org's managed_models.default_max_tokens_estimate or
 // managed.reserve_default_output_tokens). The credits plugin holds a managed
-// request at this amount; agent budgets reuse it.
+// request at this amount; agent budgets reuse it. A card with steps is held at
+// the dearest one the prompt can reach, and output at the dearest kind.
 func EstimateWorstCaseMicros(req *models.ChatCompletionRequest, price models.PriceCard, markupBps int, defaultMaxOut int) int64 {
-	in := float64(EstimateInputTokens(req))
+	return sizeOf(req, defaultMaxOut).worstCase(price, markupBps)
+}
+
+// chatSize is what a request can use. It is read once for all the cards of an
+// endpoint set.
+type chatSize struct {
+	in, out   float64
+	reachable func(models.PriceCard) []models.PriceCard
+}
+
+func sizeOf(req *models.ChatCompletionRequest, defaultMaxOut int) chatSize {
 	n := 1
 	if req != nil && req.N != nil && *req.N > 1 {
 		n = *req.N
 	}
-	out := float64(OutputCap(req, defaultMaxOut)) * float64(n)
-	usd := in*price.Prompt + out*price.Completion + price.Request
+	return chatSize{in: float64(EstimateInputTokens(req)), out: float64(OutputCap(req, defaultMaxOut)) * float64(n), reachable: Reachable(req)}
+}
+
+// Reachable is the cards of a price that req can be charged by. A hold on
+// credits counts the prompt at the most it can be, so that it covers the
+// charge. An estimate for an own key counts it as the rest of the estimate
+// does: a budget must not refuse a call for a price its prompt is far below.
+func Reachable(req *models.ChatCompletionRequest) func(models.PriceCard) []models.PriceCard {
+	most := sync.OnceValue(req.MaxPromptTokens)
+	counted := sync.OnceValue(func() int { return EstimateInputTokens(req) })
+	return func(price models.PriceCard) []models.PriceCard {
+		if price.OwnKey {
+			return price.Reachable(counted)
+		}
+		return price.Reachable(most)
+	}
+}
+
+func (s chatSize) worstCase(price models.PriceCard, markupBps int) int64 {
+	usd := 0.0
+	for _, card := range s.reachable(price) {
+		usd = max(usd, s.in*card.Prompt+s.out*card.DearestOutput()+card.Request)
+	}
 	if !(usd > 0) {
 		return 0
 	}
@@ -46,8 +80,8 @@ func EstimateWorstCaseMicros(req *models.ChatCompletionRequest, price models.Pri
 }
 
 // EstimateInputTokens is the request's prompt size in tokens: its messages
-// (tokenizer.EstimateTokens) and its tool definitions, about four bytes of
-// JSON to a token.
+// (tokenizer.EstimateTokens) and its tool definitions (tools, and the legacy
+// functions), about four bytes of JSON to a token.
 func EstimateInputTokens(req *models.ChatCompletionRequest) int {
 	if req == nil {
 		return 0
@@ -57,6 +91,9 @@ func EstimateInputTokens(req *models.ChatCompletionRequest) int {
 		if b, err := json.Marshal(req.Tools); err == nil {
 			n += (len(b) + 3) / 4
 		}
+	}
+	if functions := req.Extra["functions"]; len(functions) > 0 {
+		n += (len(functions) + 3) / 4
 	}
 	if req.ResponseFormat != nil {
 		if b, err := json.Marshal(req.ResponseFormat); err == nil {
@@ -124,16 +161,57 @@ func OrgDefaultMaxOut(stored int) int {
 // from any endpoint in the set is held at the dearest. ok is false
 // for an empty set or any card that cannot represent a managed charge.
 func HighestCard(set []models.EndpointRef, req *models.ChatCompletionRequest, markupBps, defaultMaxOut int) (card models.PriceCard, micros int64, ok bool) {
+	size := sizeOf(req, defaultMaxOut)
 	for i, ref := range set {
 		if !ref.Price.Billable() {
 			return models.PriceCard{}, 0, false
 		}
-		m := EstimateWorstCaseMicros(req, ref.Price, markupBps, defaultMaxOut)
+		m := size.worstCase(ref.Price, markupBps)
 		if i == 0 || m > micros {
 			card, micros, ok = ref.Price, m, true
 		}
 	}
 	return card, micros, ok
+}
+
+// UnansweredMicros is what a call held at hold for the dearest card in set is
+// charged when it was sent and its usage is never known: the highest estimate
+// at the base text prices. The price steps and the dearer kinds of output
+// raise the hold because they may apply; nothing shows that they did. nil
+// means that the hold is the charge.
+func UnansweredMicros(set []models.EndpointRef, req *models.ChatCompletionRequest, hold int64, markupBps, defaultMaxOut int) *int64 {
+	base, lower := make([]models.PriceCard, len(set)), false
+	for i, ref := range set {
+		base[i] = ref.Price
+		base[i].Steps, base[i].ImageOutput, base[i].AudioOutput = nil, 0, 0
+		lower = lower || ref.Price.Steps != nil || ref.Price.DearestOutput() > ref.Price.Completion
+	}
+	if !lower {
+		return nil
+	}
+	size, most := sizeOf(req, defaultMaxOut), int64(0)
+	for _, card := range base {
+		most = max(most, size.worstCase(card, markupBps))
+	}
+	most = min(most, hold)
+	return &most
+}
+
+// LongPromptReason is what a refusal on an estimate says when LongPrompt holds.
+const LongPromptReason = "This request's estimated cost uses the model's higher price for long prompts: by our count, the prompt may be that long."
+
+// LongPrompt reports whether micros, req's worst case on price, would be lower
+// without the prices that start at a prompt size.
+func LongPrompt(req *models.ChatCompletionRequest, price models.PriceCard, micros int64, markupBps, defaultMaxOut int) bool {
+	if price.Steps == nil {
+		return false
+	}
+	steps := slices.DeleteFunc(slices.Clone(price.Steps.List), func(s models.PriceStep) bool { return s.MinPromptTokens > 0 })
+	if len(steps) == len(price.Steps.List) {
+		return false
+	}
+	price.Steps = &models.PriceSteps{List: steps}
+	return EstimateWorstCaseMicros(req, price, markupBps, defaultMaxOut) < micros
 }
 
 // USDToMicros is usd in whole micros, rounded half up; 0 for a non-positive

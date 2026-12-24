@@ -53,7 +53,7 @@ def _csv_rows(client):
 
 
 def _json_rows(client):
-    return [json.loads(line) for line in _export(client, "json").splitlines()]
+    return json.loads(_export(client, "json"))
 
 
 @pytest.fixture
@@ -69,6 +69,7 @@ def logs(organization, workspace):
         agent_id="support-bot",
         agent_step="plan",
         agent_run_id="run-7",
+        generation_id="gen-agent",
         attempt_count=2,
         metadata={
             "application": "checkout",
@@ -176,3 +177,66 @@ def test_a_formula_in_a_custom_property_is_not_run_by_a_spreadsheet(
 
     assert row["metadata.team"] == "'=1+1"
     assert row["api_key_name"] == "'@key"
+
+
+def test_a_refused_tool_call_names_the_tool_and_who_refused_it(
+    auth_client, organization, workspace
+):
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        request_id="req-refused",
+        started_at=timezone.now(),
+        provider="mcp",
+        error_message="tool_not_allowed",
+        error_category="denied",
+        metadata={"mcp_tool": "shop__delete_order", "denied_by": "key"},
+    )
+    wanted = {
+        "error_category": "denied",
+        "mcp_tool": "shop__delete_order",
+        "denied_by": "key",
+    }
+
+    for (row,) in (_csv_rows(auth_client), _json_rows(auth_client)):
+        assert {name: row[name] for name in wanted} == wanted
+
+
+def test_attempts_are_empty_where_none_were_recorded(auth_client, logs):
+    """The older row holds the column's default of 1, which counts nothing."""
+    assert [row["attempt_count"] for row in _csv_rows(auth_client)] == ["2", ""]
+    assert [row["attempt_count"] for row in _json_rows(auth_client)] == [2, None]
+
+
+@pytest.mark.parametrize(
+    "stored,written",
+    [
+        ("-5", "-5"),
+        ("-0.250", "-0.250"),
+        ("007", "007"),
+        (-5, "-5"),
+        ("-5+cmd", "'-5+cmd"),
+        ("=1+1", "'=1+1"),
+        ("-٥", "'-٥"),
+    ],
+)
+def test_a_negative_number_stays_a_number(
+    auth_client, organization, workspace, stored, written
+):
+    AgentccCustomPropertySchema.no_workspace_objects.create(
+        organization=organization,
+        name="balance",
+        property_type=AgentccCustomPropertySchema.TYPE_NUMBER,
+    )
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        request_id="req-number",
+        started_at=timezone.now(),
+        metadata={"balance": stored},
+    )
+
+    (row,) = _csv_rows(auth_client)
+    assert row["metadata.balance"] == written
+    (row,) = _json_rows(auth_client)
+    assert row["metadata"]["balance"] == stored

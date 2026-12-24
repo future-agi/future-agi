@@ -3,9 +3,11 @@ package server
 import (
 	"context"
 	"log/slog"
+	"slices"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -177,10 +179,22 @@ func (h *Handlers) recordCrossModeSkip(rc *models.RequestContext, kind models.At
 // failover's), as before the guard; but when the chain refused a cross-mode
 // candidate (skipsBefore is the request's skipped-hop count when the chain
 // began), the error of the last attempt it made, last. A refused candidate is
-// never sent, so the last same-mode attempt's error is the request's.
+// never sent, so the last same-mode attempt's error is the request's. last is
+// also the answer when the run before the chain sent nothing, only skipped its
+// targets, and the chain did send an attempt.
 func chainError(rc *models.RequestContext, skipsBefore int, first, last error) error {
 	if rc.SkippedHopCount() > skipsBefore {
 		return last
 	}
+	if _, prev, skipped := routing.SkippedHop(first); skipped && prev == nil && sentAttempt(rc) {
+		return last
+	}
 	return first
+}
+
+// sentAttempt reports whether any attempt of rc was sent to a provider.
+func sentAttempt(rc *models.RequestContext) bool {
+	return slices.ContainsFunc(rc.AttemptsSnapshot(), func(a models.Attempt) bool {
+		return a.Outcome != models.OutcomeSkipped && a.Outcome != models.OutcomeCircuitOpen
+	})
 }

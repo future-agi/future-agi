@@ -18,7 +18,14 @@ from omega_hub.models import (
     Publisher,
     Report,
 )
-from omega_hub.services import blocklist, community, moderation, moves, waiting
+from omega_hub.services import (
+    blocklist,
+    community,
+    find_publishers,
+    moderation,
+    moves,
+    waiting,
+)
 
 
 def _entry(handle, name) -> Entry:
@@ -210,7 +217,12 @@ class AppealsView(MaintainerView):
             outcome=data.get("outcome"),
             note=data.get("note"),
         )
-        return Response({"id": str(event.pk), "action": event.action}, status=201)
+        target = community.appealed(event.target_type, event.target_id)
+        if data.get("outcome") != "granted":
+            target["nextStep"] = None
+        return Response(
+            {"id": str(event.pk), "action": event.action, **target}, status=201
+        )
 
 
 @workspace_read_only
@@ -221,6 +233,18 @@ class MaintainerYankView(MaintainerView):
             raise HubError("OMEGA_HUB_NOT_FOUND", 404)
         found = moderation.yank_version(
             request.user, found, body(request).get("reason"), by_maintainer=True
+        )
+        return Response({"version": found.version, "status": found.status})
+
+
+@workspace_read_only
+class MaintainerUnyankView(MaintainerView):
+    def post(self, request, publisher, name, version):
+        found = _entry(publisher, name).versions.filter(version=version).first()
+        if found is None:
+            raise HubError("OMEGA_HUB_NOT_FOUND", 404)
+        found = moderation.unyank_version(
+            request.user, found, body(request).get("note")
         )
         return Response({"version": found.version, "status": found.status})
 
@@ -268,12 +292,33 @@ class ReviewPickView(MaintainerView):
 
 class ReviewPublishersView(MaintainerView):
     def get(self, request):
+        """By handle. `q` finds publishers by handle or name; `limit` ends the list there."""
         rows = Publisher.objects.all()
         if request.query_params.get("verification") == "requested":
             rows = rows.filter(verification_request__isnull=False)
-        return Response(
-            [{**owned(p), "verificationRequest": p.verification_request} for p in rows]
-        )
+        limit = request.query_params.get("limit")
+        if limit is not None:
+            if not limit.isdecimal() or len(limit) > 9 or int(limit) < 1:
+                raise HubError(
+                    "OMEGA_HUB_INVALID", 400, "limit is a whole number above 0"
+                )
+            limit = int(limit)
+        rows = find_publishers.find(rows, request.query_params.get("q") or "", limit)
+        if limit:
+            rows = rows[:limit]
+        return Response([self._row(p) for p in rows])
+
+    @staticmethod
+    def _row(publisher) -> dict:
+        names = [entry.name for entry in moderation.removed_by_suspension(publisher)]
+        gone = moderation.files_may_be_gone(publisher)
+        return {
+            **owned(publisher),
+            "verificationRequest": publisher.verification_request,
+            # What an unsuspend can bring back, and what it no longer can.
+            "removedBySuspension": [] if gone else names,
+            "tooLateToBringBack": names if gone else [],
+        }
 
 
 @workspace_read_only
@@ -282,9 +327,10 @@ class PublisherActionView(MaintainerView):
     hub_action = ""
 
     def post(self, request, handle):
+        data = body(request)
         publisher, note, user = (
             community.publisher_by_handle(handle),
-            body(request).get("note"),
+            data.get("note"),
             request.user,
         )
         if self.hub_action in ("verify", "unverify"):
@@ -294,7 +340,12 @@ class PublisherActionView(MaintainerView):
         elif self.hub_action == "suspend":
             publisher = moderation.suspend_publisher(user, publisher, note)
         elif self.hub_action == "unsuspend":
-            publisher = moderation.unsuspend_publisher(user, publisher, note)
+            publisher = moderation.unsuspend_publisher(
+                user,
+                publisher,
+                note,
+                restore_entries=data.get("restoreEntries") is True,
+            )
         return Response(owned(publisher))
 
 

@@ -418,3 +418,67 @@ class TestLangfuseDropInIngestion:
         assert project is not None
         assert Trace.no_workspace_objects.filter(project=project).exists()
         assert ObservationSpan.no_workspace_objects.filter(project=project).exists()
+
+    def test_span_update_after_trace_delete_is_acknowledged(
+        self, monkeypatch, api_client, auth_client, organization, workspace
+    ):
+        monkeypatch.setattr(
+            langfuse_upsert,
+            "langfuse_pii_redaction_enabled",
+            lambda _project: False,
+        )
+        key = _create_org_key(organization, workspace)
+        api_client.credentials(
+            HTTP_AUTHORIZATION=_basic_auth_header(key.api_key, key.secret_key)
+        )
+
+        ext_trace_id = f"lf-del-{uuid.uuid4().hex[:8]}"
+        span_id = f"span-del-{uuid.uuid4().hex[:8]}"
+        create_payload = {
+            "batch": [
+                {
+                    "id": "evt-create-trace",
+                    "type": "trace-create",
+                    "body": {"id": ext_trace_id, "name": "to-delete"},
+                },
+                {
+                    "id": "evt-create-span",
+                    "type": "span-create",
+                    "body": {
+                        "id": span_id,
+                        "traceId": ext_trace_id,
+                        "name": "child-span",
+                        "startTime": "2026-06-15T10:00:00Z",
+                        "endTime": "2026-06-15T10:00:01Z",
+                    },
+                },
+            ]
+        }
+        create_resp = api_client.post(INGESTION_URL, create_payload, format="json")
+        assert create_resp.status_code == 207, create_resp.content
+        assert len(create_resp.json()["successes"]) == 2
+
+        trace = Trace.no_workspace_objects.get(external_id=ext_trace_id)
+        del_resp = auth_client.delete(f"/tracer/trace/{trace.id}/")
+        assert del_resp.status_code == 204, del_resp.content
+
+        update_payload = {
+            "batch": [
+                {
+                    "id": "evt-late-update",
+                    "type": "span-update",
+                    "timestamp": "2026-06-15T10:05:00Z",
+                    "body": {
+                        "id": span_id,
+                        "traceId": ext_trace_id,
+                        "output": "done",
+                    },
+                }
+            ]
+        }
+        update_resp = api_client.post(INGESTION_URL, update_payload, format="json")
+        assert update_resp.status_code == 207, update_resp.content
+        body = update_resp.json()
+        assert body["errors"] == []
+        assert [s["id"] for s in body["successes"]] == ["evt-late-update"]
+        assert not Trace.no_workspace_objects.filter(external_id=ext_trace_id).exists()

@@ -20,7 +20,11 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
-import { useGetProjectDetails } from "../project-detail";
+import {
+  fetchProjectDetailWithTraces,
+  projectDetailWithTracesQueryKey,
+  useGetProjectDetails,
+} from "../project-detail";
 
 const detailResponse = (source) => ({
   data: { status: true, result: { id: "project", source } },
@@ -92,5 +96,62 @@ describe("useGetProjectDetails placeholder flags", () => {
     expect(result.current.isPlaceholderData).toBe(false);
     expect(result.current.isSuccess).toBe(false);
     expect(result.current.data).toBeUndefined();
+  });
+});
+
+describe("project detail with traces helpers", () => {
+  it("requests include_has_traces while preserving caller config", async () => {
+    const controller = new AbortController();
+    mocks.get.mockResolvedValueOnce(detailResponse("observe"));
+
+    await fetchProjectDetailWithTraces("project-1", {
+      signal: controller.signal,
+    });
+
+    expect(mocks.get).toHaveBeenCalledWith("/tracer/project/project-1/", {
+      signal: controller.signal,
+      params: { include_has_traces: true },
+    });
+  });
+
+  it("shares the trace-included cache key with useGetProjectDetails", async () => {
+    mocks.get.mockResolvedValueOnce({
+      data: {
+        status: true,
+        result: { id: "project-1", source: "observe", has_traces: true },
+      },
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: 0 } },
+    });
+    function Wrapper({ children }) {
+      return (
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      );
+    }
+    Wrapper.propTypes = { children: PropTypes.node };
+
+    const { result } = renderHook(
+      () =>
+        useGetProjectDetails("project-1", true, false, {
+          includeHasVoiceCalls: true,
+        }),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(mocks.get).toHaveBeenCalledWith("/tracer/project/project-1/", {
+      params: { include_has_traces: true },
+    });
+    expect(
+      queryClient.getQueryData(projectDetailWithTracesQueryKey("project-1")),
+    ).toBeDefined();
+    expect(projectDetailWithTracesQueryKey("project-1")).toEqual([
+      "project-detail",
+      "project-1",
+      "voice",
+    ]);
   });
 });

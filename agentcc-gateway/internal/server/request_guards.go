@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -119,9 +120,23 @@ func rejectDisabledCORSPreflight(next http.Handler) http.Handler {
 	})
 }
 
-// bodyReadRefusal answers a request whose body could not be read: a 408 when it
-// did not arrive within the server's read limit, else a 400 with code and message.
+// bodyReadRefusal answers a request whose body could not be read: a 503 when
+// the in-flight request body byte budget was exceeded, a 408 when it did not
+// arrive within the server's read limit, a 500 when its handler had already taken
+// it, else a 400 with code and message.
 func bodyReadRefusal(err error, code, message string) *models.APIError {
+	if errors.Is(err, middleware.ErrInFlightBodyBudgetExceeded) {
+		return &models.APIError{
+			Status:     http.StatusServiceUnavailable,
+			Type:       models.ErrTypeServer,
+			Code:       "server_overloaded",
+			Message:    "Gateway in-flight request body limit exceeded; please retry after backoff",
+			RetryAfter: "1",
+		}
+	}
+	if errors.Is(err, errBodyTaken) {
+		return models.ErrInternal("The gateway could not read the request body")
+	}
 	if common.ReadTimedOut(err) {
 		return models.ErrRequestTimeout("The request body did not arrive in time. Check your connection and send the request again.")
 	}
@@ -153,13 +168,12 @@ func enforceCallerMetadataLimits(maxBodySize int64) func(http.Handler) http.Hand
 				if limit <= 0 {
 					limit = 10 << 20 // 10 MiB safety bound
 				}
-				raw, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+				raw, err := peekBody(r, limit)
 				if err != nil {
 					models.WriteError(w, bodyReadRefusal(err, "invalid_request", "failed to read request body"))
 					return
 				}
 				r.Body.Close()
-				r.Body = io.NopCloser(bytes.NewReader(raw))
 
 				if int64(len(raw)) <= limit && len(raw) > 0 {
 					var envelope struct {

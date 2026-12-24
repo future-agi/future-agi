@@ -10,20 +10,35 @@ import {
 import Iconify from "src/components/iconify";
 
 export const VOICE_ACTIONS = [
-  { id: "annotate", label: "Annotate", icon: "solar:chat-round-line-linear" },
+  {
+    id: "annotate",
+    label: "Annotate",
+    icon: "solar:chat-round-line-linear",
+    write: true,
+  },
   {
     id: "queue",
     label: "Add to annotation queue",
     icon: "solar:list-plus-linear",
+    write: true,
   },
-  { id: "dataset", label: "Move to dataset", icon: "solar:database-linear" },
-  { id: "tags", label: "Add tags", icon: "solar:tag-linear" },
+  {
+    id: "dataset",
+    label: "Move to dataset",
+    icon: "solar:database-linear",
+    write: true,
+  },
+  { id: "tags", label: "Add tags", icon: "solar:tag-linear", write: true },
   {
     id: "download",
     label: "Download raw data",
     icon: "solar:download-minimalistic-linear",
   },
 ];
+
+export const VOICE_WRITE_ACTION_IDS = new Set(
+  VOICE_ACTIONS.filter((a) => a.write).map((a) => a.id),
+);
 
 const VoiceActionsDropdown = ({ onAction, actions = VOICE_ACTIONS }) => {
   const [open, setOpen] = useState(false);

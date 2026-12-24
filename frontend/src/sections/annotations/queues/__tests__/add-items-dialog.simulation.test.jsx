@@ -19,7 +19,10 @@ import {
   buildSimulationSelectorColumnDefs,
   buildSimulationSelectorFilterFields,
   assertExactEnumerationComplete,
+  DATASET_ENUMERATION_MAX_ROWS,
+  DATASET_ENUMERATION_PAGE_SIZE,
   DatasetRowSelector,
+  fetchAllDatasetRowIds,
   ExactSelectorReadFailureNotice,
   getSelectorPageTotalState,
   getSelectorSelectAllTotalState,
@@ -307,6 +310,230 @@ describe("annotation select-all exactness", () => {
         sourceLabel: "dataset rows",
       }),
     ).toBeUndefined();
+  });
+
+  const makeRowGuid = (index) =>
+    `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`;
+
+  const makeDatasetPageResponse = ({
+    pageIndex,
+    serverPageSize,
+    totalRows,
+    reportedPageSize = serverPageSize,
+    overrideRows = null,
+    omitPagination = false,
+  }) => {
+    const start = pageIndex * serverPageSize;
+    const end = Math.min(start + serverPageSize, totalRows);
+    const rows =
+      overrideRows ??
+      Array.from({ length: Math.max(0, end - start) }, (_, offset) => ({
+        row_id: makeRowGuid(start + offset),
+      }));
+    const hasMore = end < totalRows;
+    const totalPages = Math.max(1, Math.ceil(totalRows / reportedPageSize));
+    const metadata = {
+      dataset_name: "Support Prompts",
+      total_rows: totalRows,
+      current_page_index: pageIndex,
+      ...(omitPagination
+        ? {}
+        : {
+            page_size: reportedPageSize,
+            total_pages: totalPages,
+            has_more: hasMore,
+            next_page_index: hasMore ? pageIndex + 1 : null,
+          }),
+    };
+    return {
+      data: {
+        status: true,
+        result: {
+          metadata,
+          column_config: [],
+          table: rows,
+        },
+      },
+    };
+  };
+
+  it("resolves all 1,200 dataset rows in 3 calls at page size 500 under an enumerate key suffix", async () => {
+    const excluded = new Set([makeRowGuid(0), makeRowGuid(1199)]);
+    const seenKeys = [];
+    const mockQueryClient = {
+      fetchQuery: vi.fn(async (opts) => {
+        seenKeys.push(opts.queryKey);
+        const pageIndex = opts.queryKey[2];
+        return makeDatasetPageResponse({
+          pageIndex,
+          serverPageSize: DATASET_ENUMERATION_PAGE_SIZE,
+          totalRows: 1200,
+        });
+      }),
+    };
+
+    const ids = await fetchAllDatasetRowIds(
+      mockQueryClient,
+      "ds-1200",
+      excluded,
+      [],
+      "",
+    );
+
+    expect(mockQueryClient.fetchQuery).toHaveBeenCalledTimes(3);
+    expect(ids).toHaveLength(1198);
+    expect(ids).not.toContain(makeRowGuid(0));
+    expect(ids).not.toContain(makeRowGuid(1199));
+    seenKeys.forEach((key) => {
+      expect(key.slice(-2)).toEqual([
+        "enumerate",
+        DATASET_ENUMERATION_PAGE_SIZE,
+      ]);
+    });
+  });
+
+  it("follows server-clamped page_size=100 across 12 calls without losing rows", async () => {
+    const mockQueryClient = {
+      fetchQuery: vi.fn(async (opts) =>
+        makeDatasetPageResponse({
+          pageIndex: opts.queryKey[2],
+          serverPageSize: 100,
+          totalRows: 1200,
+        }),
+      ),
+    };
+
+    const ids = await fetchAllDatasetRowIds(
+      mockQueryClient,
+      "ds-clamped",
+      new Set(),
+      [],
+      "",
+    );
+
+    expect(mockQueryClient.fetchQuery).toHaveBeenCalledTimes(12);
+    expect(ids).toHaveLength(1200);
+  });
+
+  it("rejects a short non-final page when server reports a larger page_size", async () => {
+    const mockQueryClient = {
+      fetchQuery: vi.fn(async (opts) =>
+        makeDatasetPageResponse({
+          pageIndex: opts.queryKey[2],
+          serverPageSize: 100,
+          reportedPageSize: 500,
+          totalRows: 1200,
+        }),
+      ),
+    };
+
+    await expect(
+      fetchAllDatasetRowIds(
+        mockQueryClient,
+        "ds-short-page",
+        new Set(),
+        [],
+        "",
+      ),
+    ).rejects.toThrow(
+      "All matching dataset rows could not be resolved safely. Narrow the filters and retry.",
+    );
+  });
+
+  it("rejects responses missing pagination metadata", async () => {
+    const mockQueryClient = {
+      fetchQuery: vi.fn(async (opts) =>
+        makeDatasetPageResponse({
+          pageIndex: opts.queryKey[2],
+          serverPageSize: 500,
+          totalRows: 1200,
+          omitPagination: true,
+        }),
+      ),
+    };
+
+    await expect(
+      fetchAllDatasetRowIds(
+        mockQueryClient,
+        "ds-missing-meta",
+        new Set(),
+        [],
+        "",
+      ),
+    ).rejects.toThrow("Dataset list response is missing pagination metadata");
+  });
+
+  it("rejects when total_rows changes between pages", async () => {
+    const mockQueryClient = {
+      fetchQuery: vi.fn(async (opts) => {
+        const pageIndex = opts.queryKey[2];
+        return makeDatasetPageResponse({
+          pageIndex,
+          serverPageSize: 500,
+          totalRows: pageIndex === 0 ? 1200 : 1201,
+        });
+      }),
+    };
+
+    await expect(
+      fetchAllDatasetRowIds(
+        mockQueryClient,
+        "ds-drift",
+        new Set(),
+        [],
+        "",
+      ),
+    ).rejects.toThrow(
+      "All matching dataset rows could not be resolved safely. Narrow the filters and retry.",
+    );
+  });
+
+  it("rejects after one call when total_rows exceeds DATASET_ENUMERATION_MAX_ROWS", async () => {
+    const mockQueryClient = {
+      fetchQuery: vi.fn(async (opts) =>
+        makeDatasetPageResponse({
+          pageIndex: opts.queryKey[2],
+          serverPageSize: 500,
+          totalRows: DATASET_ENUMERATION_MAX_ROWS + 1,
+        }),
+      ),
+    };
+
+    await expect(
+      fetchAllDatasetRowIds(
+        mockQueryClient,
+        "ds-too-large",
+        new Set(),
+        [],
+        "",
+      ),
+    ).rejects.toThrow(
+      "All matching dataset rows could not be resolved safely. Narrow the filters and retry.",
+    );
+    expect(mockQueryClient.fetchQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects an empty page while has_more is true", async () => {
+    const mockQueryClient = {
+      fetchQuery: vi.fn(async (opts) =>
+        makeDatasetPageResponse({
+          pageIndex: opts.queryKey[2],
+          serverPageSize: 500,
+          totalRows: 1200,
+          overrideRows: [],
+        }),
+      ),
+    };
+
+    await expect(
+      fetchAllDatasetRowIds(
+        mockQueryClient,
+        "ds-empty-page",
+        new Set(),
+        [],
+        "",
+      ),
+    ).rejects.toThrow("Dataset list pagination did not make progress");
   });
 });
 

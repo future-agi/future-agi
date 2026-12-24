@@ -124,6 +124,12 @@ def _custom_property_names(organization):
     )
 
 
+def _number_property_names(organization):
+    return _custom_property_names(organization).filter(
+        property_type=AgentccCustomPropertySchema.TYPE_NUMBER
+    )
+
+
 # Query param: column of the log entry v2 list filters.
 V2_LIST_FILTERS = {
     "credential_type": "credential_type",
@@ -700,7 +706,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
                     stream_while_member(
                         export_json(queryset, property_names), request, organization
                     ),
-                    content_type="application/x-ndjson",
+                    content_type="application/json",
                 )
                 response["Content-Disposition"] = (
                     'attachment; filename="agentcc-logs.json"'
@@ -708,7 +714,13 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             else:
                 response = IncrementalStreamingHttpResponse(
                     stream_while_member(
-                        export_csv(queryset, property_names), request, organization
+                        export_csv(
+                            queryset,
+                            property_names,
+                            number_names=set(_number_property_names(organization)),
+                        ),
+                        request,
+                        organization,
                     ),
                     content_type="text/csv",
                 )

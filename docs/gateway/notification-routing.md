@@ -12,11 +12,11 @@ still the default.
 
 A filter has three optional parts:
 
-| Part             | Matches                                                                                           |
-| ---------------- | ------------------------------------------------------------------------------------------------- |
-| `api_keys`       | The gateway key the request used, by its gateway key id (see below).                              |
+| Part             | Matches                                                                                              |
+| ---------------- | ---------------------------------------------------------------------------------------------------- |
+| `api_keys`       | The gateway key the request used, by its gateway key id (see below).                                 |
 | `metadata`       | `x-agentcc-metadata` values, by key: `application`, `service`, or any other key such as `featureId`. |
-| `status_classes` | How the request failed: `4xx`, `5xx` or `provider`.                                                |
+| `status_classes` | How the request failed: `4xx`, `5xx` or `provider`.                                                  |
 
 - A part that is absent or empty matches every request.
 - A request must match **every** part that is set.
@@ -57,11 +57,11 @@ x-agentcc-metadata: {"application": "checkout", "service": "cart", "featureId": 
 
 A request that did not fail has no status class.
 
-| Class      | The request                                                                                       |
-| ---------- | ------------------------------------------------------------------------------------------------- |
-| `4xx`      | The gateway refused it: bad input, a key that may not use the model, a rate or budget limit.       |
-| `5xx`      | The gateway failed while serving it.                                                              |
-| `provider` | The provider returned an error, or answered badly or not at all. This holds whatever the status.  |
+| Class      | The request                                                                                      |
+| ---------- | ------------------------------------------------------------------------------------------------ |
+| `4xx`      | The gateway refused it: bad input, a key that may not use the model, a rate or budget limit.     |
+| `5xx`      | The gateway failed while serving it.                                                             |
+| `provider` | The provider returned an error, or answered badly or not at all. This holds whatever the status. |
 
 A client that ends the request itself (499) is not a failure.
 
@@ -94,7 +94,11 @@ Each webhook delivery names whose request it was:
   "service": "cart",
   "status_class": "provider",
   "error_code": "upstream_error",
-  "metadata": { "application": "checkout", "service": "cart", "featureId": "f-42" }
+  "metadata": {
+    "application": "checkout",
+    "service": "cart",
+    "featureId": "f-42"
+  }
 }
 ```
 
@@ -127,17 +131,39 @@ The org config push carries the filter on the rule:
         "threshold": 5,
         "window": "5m",
         "channels": ["checkout-teams"],
-        "filters": { "metadata": { "application": ["checkout"] }, "status_classes": ["5xx"] }
+        "filters": {
+          "metadata": { "application": ["checkout"] },
+          "status_classes": ["5xx"]
+        }
       }
     ],
-    "channels": [{ "name": "checkout-teams", "type": "webhook", "url": "https://…" }]
+    "channels": [
+      { "name": "checkout-teams", "type": "webhook", "url": "https://…" }
+    ]
   }
 }
 ```
 
+A request that the gateway refuses itself counts too when it has a row in the
+request log: for example an unknown model (`4xx`), a provider that the
+organization's provider lock excludes, a budget or a rate limit. A request with
+a key that is not valid counts for no organization.
+
 A rule with a status-class filter counts only requests that failed with that
 class, whatever its metric. The alert's webhook payload carries the rule's
 `filters`, and its Slack message ends with a `Filter:` line.
+
+Rules are checked each time a request ends. A rule that no traffic can meet,
+such as `request_count < 1`, is also checked every 10 seconds, once it has
+counted one whole window, unless a request is still running. Without a cooldown
+(`0s`) it sends one alert per window.
+
+On a gateway with Redis (`redis.enabled`) there is no such timer, because each
+gateway counts its own requests and one of several can be idle while the others
+work. There, a rule for too little traffic says nothing while traffic is
+stopped. A pause of at least two windows is reported when traffic is back, as
+soon as the first request after it begins. With several gateways, that alert can
+mean that only the gateway that sends it was idle.
 
 Organization alert rules run in the gateway's `alerting` plugin, which must be
 loaded (`alerting.enabled` in the gateway config).

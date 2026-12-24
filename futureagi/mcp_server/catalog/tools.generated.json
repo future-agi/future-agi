@@ -4396,6 +4396,12 @@
             "default": 30,
             "minimum": 1,
             "maximum": 100
+          },
+          "source_type": {
+            "type": "string",
+            "enum": [
+              "dataset"
+            ]
           }
         },
         "additionalProperties": false
@@ -4417,7 +4423,8 @@
             "filters",
             "sort_params",
             "page_number",
-            "page_size"
+            "page_size",
+            "source_type"
           ],
           "body": []
         }
@@ -23762,6 +23769,9 @@
             },
             "default": []
           },
+          "group_by": {
+            "$ref": "#/definitions/DashboardGroupBy"
+          },
           "allow_sampled": {
             "title": "Allow sampled",
             "description": "Deprecated compatibility parameter; accepted but ignored. The response explicitly labels exact, rollup, or unavailable provenance.",
@@ -23878,6 +23888,36 @@
                   "date"
                 ],
                 "default": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "DashboardGroupBy": {
+            "required": [
+              "type",
+              "key"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "title": "Type",
+                "type": "string",
+                "enum": [
+                  "attribute",
+                  "tag"
+                ]
+              },
+              "key": {
+                "title": "Key",
+                "type": "string",
+                "minLength": 1
+              },
+              "limit": {
+                "title": "Limit",
+                "type": "integer",
+                "default": 5,
+                "maximum": 10,
+                "minimum": 1
               }
             },
             "additionalProperties": false
@@ -24162,6 +24202,7 @@
             "metrics",
             "filters",
             "breakdowns",
+            "group_by",
             "allow_sampled"
           ]
         }

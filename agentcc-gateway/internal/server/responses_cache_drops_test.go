@@ -174,40 +174,33 @@ func TestResponsesDropNotesSurviveCacheHitTranslated(t *testing.T) {
 	}
 }
 
-// stop is not part of the cache key, so requests that differ only in stop
-// share a cached answer. The notes describe the request being answered: a
-// caller whose stop the Responses route omits is told so even when the entry
-// came from a request without stop, and a caller without stop is not told
-// about another caller's.
+// The route is not part of the cache key, so /v1/chat/completions and
+// /v1/messages requests that ask the same share a cached answer. The notes
+// describe the request being answered: each caller reads about its own
+// settings, under the names of its own route.
 func TestResponsesDropNotesFollowCachedRequest(t *testing.T) {
-	const without = `"seed":7,`
-	const with = `"seed":7,"stop":["END"],`
+	type call struct{ path, body, want string }
+	chat := call{"/v1/chat/completions", `{"model":"gpt-5.6-terra","max_tokens":100,"stop":["secret"],"tools":[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object"}}}],"messages":[{"role":"user","content":"Hi"}]}`, "stop_unsupported"}
+	translated := call{"/v1/messages", `{"model":"gpt-5.6-terra","max_tokens":100,"top_k":7,"stop_sequences":["secret"],"tools":[{"name":"get_weather","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":"Hi"}]}`, "top_k_unsupported,stop"}
 	for _, tc := range []struct {
-		name          string
-		first, second string
-		wantFirst     string
-		wantSecond    string
+		name  string
+		calls [2]call
 	}{
-		{"A without stop then B with stop", without, with, "seed_unsupported", "stop_unsupported,seed_unsupported"},
-		{"A with stop then B without stop", with, without, "stop_unsupported,seed_unsupported", "seed_unsupported"},
+		{"chat then messages", [2]call{chat, translated}},
+		{"messages then chat", [2]call{translated, chat}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs, wantLog := observeLogInput(t)
 			srv, upstream := newCachedResponsesBridgeServer(t, logs)
-			for i, step := range []struct{ extra, cache, want string }{
-				{tc.first, "miss", tc.wantFirst},
-				{tc.second, "hit_exact", tc.wantSecond},
-			} {
-				label := fmt.Sprintf("caller %c", 'A'+i)
-				w := postCachedBridge(t, srv, "/v1/chat/completions", chatToolBody("gpt-5.6-terra", false, step.extra))
-				if got := w.Result().Header.Get("x-agentcc-cache"); got != step.cache {
-					t.Fatalf("%s: x-agentcc-cache=%q, want %q", label, got, step.cache)
+			for i, c := range tc.calls {
+				w := postCachedBridge(t, srv, c.path, c.body)
+				if got, want := w.Result().Header.Get("x-agentcc-cache"), [2]string{"miss", "hit_exact"}[i]; got != want {
+					t.Fatalf("%s: x-agentcc-cache=%q, want %q", c.path, got, want)
 				}
-				checkToolCompletion(t, w.Body.Bytes())
-				if got := w.Result().Header.Get("x-agentcc-translation-drops"); got != step.want {
-					t.Errorf("%s: x-agentcc-translation-drops=%q, want %q", label, got, step.want)
+				if got := w.Result().Header.Get("x-agentcc-translation-drops"); got != c.want {
+					t.Errorf("%s: x-agentcc-translation-drops=%q, want %q", c.path, got, c.want)
 				}
-				wantLog(step.want)
+				wantLog(c.want)
 				checkHits(t, upstream, 0, 1)
 			}
 		})
