@@ -437,7 +437,9 @@ describe("What moved", () => {
     expect(screen.queryByText("New")).toBeNull();
     fireEvent.mouseOver(step);
     const tip = await screen.findByRole("tooltip");
-    expect(tip).toHaveTextContent("None in the period before");
+    expect(tip).toHaveTextContent(
+      "Nothing to compare with in the period before",
+    );
     expect(tip).not.toHaveTextContent(/new kind of request|Got worse/);
   });
 
