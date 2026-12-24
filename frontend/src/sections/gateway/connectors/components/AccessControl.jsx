@@ -319,10 +319,9 @@ function ToolFacts({
   handingOff,
 }) {
   const stored = Array.isArray(server?.tools);
-  const tools = stored ? server.tools : provider?.tools || [];
-  const declared = new Map(
-    (provider?.tools || []).map((tool) => [tool.name, tool]),
-  );
+  const catalogTools = Array.isArray(provider?.tools) ? provider.tools : [];
+  const tools = stored ? server.tools : catalogTools;
+  const declared = new Map(catalogTools.map((tool) => [tool.name, tool]));
   const total = tools.length;
   const readd =
     mayReadd &&

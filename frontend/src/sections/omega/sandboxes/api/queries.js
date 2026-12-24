@@ -647,6 +647,13 @@ export function useFileBlob(id, relPath, enabled) {
 }
 
 /**
+ * Something that is pressed starts now or not at all. The library would keep
+ * it while there is no connection, with the button turning, and start it by
+ * itself when the connection is back, even hours later on another page.
+ */
+const NOW = { networkMode: "always" };
+
+/**
  * One mutation per sandbox verb. Each success refreshes everything under the
  * workspace's sandbox keys (list, detail, files, snapshots, activity).
  */
@@ -658,6 +665,7 @@ export function useSandboxMutation(run, options = {}) {
     mutationFn: (variables) => run(api, variables),
     // A retried (idempotent) mutation is re-sent soon; the user is waiting on it.
     retryDelay: 400,
+    ...NOW,
     ...options,
     onSuccess: async (data, variables, context) => {
       await queryClient.invalidateQueries({ queryKey: sandboxKeys.all(scope) });
@@ -678,6 +686,7 @@ export function useSaveFile(sandboxId, path, run, { onSaved } = {}) {
   const scope = useScope();
   const queryClient = useQueryClient();
   return useMutation({
+    ...NOW,
     mutationFn: (variables) => run(api, variables),
     onSuccess: ({ file, saved }, variables) => {
       if (file)
@@ -722,6 +731,7 @@ export function usePathMutation(sandboxId, path, run, options = {}) {
   return useMutation({
     mutationFn: (variables) => run(api, variables),
     retryDelay: 400,
+    ...NOW,
     ...options,
     onSuccess: async (data, variables, context) => {
       await options.onSuccess?.(data, variables, context);
@@ -750,6 +760,7 @@ export function useDeleteSandbox(id, { onDeleted, onError } = {}) {
   const scope = useScope();
   const queryClient = useQueryClient();
   return useMutation({
+    ...NOW,
     mutationFn: () => api.destroy(id),
     retryDelay: 400,
     onError,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	alertpkg "github.com/futureagi/agentcc-gateway/internal/alerting"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -80,7 +81,8 @@ type wiringDeps struct {
 	events      models.EventSink                  // the log flusher
 
 	// Set before the afterServer callbacks run. main remains the OTel shutdown owner.
-	otelPlugin *otelplugin.Plugin
+	alertSender *alertpkg.Sender
+	otelPlugin  *otelplugin.Plugin
 	metrics    *metrics.Registry
 	engine     *pipeline.Engine
 	server     *server.Server
