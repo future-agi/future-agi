@@ -22,6 +22,12 @@ from simulate.models import (
     HostedHarnessJob,
     TestExecution,
 )
+from simulate.services.hosted_harness_read_scrub import (
+    ReadScrubContext,
+    redact_structured_text,
+    resolve_job_read_scrub_context,
+    scrub_value_for_read,
+)
 
 DEFAULT_LIVE_EVENTS_LIMIT = 200
 MAX_LIVE_EVENTS_LIMIT = 500
@@ -196,23 +202,39 @@ def _strip_listen_keys(value: Any) -> Any:
     return value
 
 
-def _sanitize_event_payload(event_type: str, raw_payload: Any) -> dict[str, Any]:
+def _sanitize_event_payload(
+    event_type: str,
+    raw_payload: Any,
+    *,
+    scrub_ctx: ReadScrubContext | None = None,
+) -> dict[str, Any]:
     if not isinstance(raw_payload, dict):
         return {}
     if event_type == _CALL_MONITOR_EVENT_TYPE:
         scenario_key = raw_payload.get("scenario_key")
+        provider = raw_payload.get("provider")
+        secret_values = scrub_ctx.secret_values if scrub_ctx is not None else ()
         return {
             "scenario_key": (
-                scenario_key[:_MAX_SCENARIO_KEY_LENGTH]
+                redact_structured_text(
+                    scenario_key[:_MAX_SCENARIO_KEY_LENGTH], secret_values
+                )
                 if isinstance(scenario_key, str) and scenario_key
                 else None
             ),
-            "provider": raw_payload.get("provider"),
+            "provider": (
+                redact_structured_text(provider, secret_values)
+                if isinstance(provider, str)
+                else provider
+            ),
             "expires_at": raw_payload.get("expires_at"),
             "redacted": True,
         }
     sanitized = _strip_listen_keys(raw_payload)
-    return sanitized if isinstance(sanitized, dict) else {}
+    if not isinstance(sanitized, dict):
+        return {}
+    scrubbed = scrub_value_for_read(sanitized, scrub_ctx)
+    return scrubbed if isinstance(scrubbed, dict) else {}
 
 
 def _extract_scenario_key(payload: Mapping[str, Any]) -> str | None:
@@ -222,9 +244,13 @@ def _extract_scenario_key(payload: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _project_event_row(row: Mapping[str, Any]) -> LiveRunEventItem:
+def _project_event_row(
+    row: Mapping[str, Any],
+    *,
+    scrub_ctx: ReadScrubContext | None = None,
+) -> LiveRunEventItem:
     event_type = str(row["event_type"])
-    payload = _sanitize_event_payload(event_type, row["payload"])
+    payload = _sanitize_event_payload(event_type, row["payload"], scrub_ctx=scrub_ctx)
     return {
         "seq": int(row["live_seq"]),
         "type": event_type,
@@ -308,7 +334,12 @@ def list_live_run_events(
     )
     has_more = len(rows) > limit
     page_rows = rows[:limit]
-    events = [_project_event_row(row) for row in page_rows]
+    scrub_ctx = resolve_job_read_scrub_context(
+        job,
+        attempt_id=attempt_ids[-1] if attempt_ids else None,
+        has_attempt=bool(attempt_ids),
+    )
+    events = [_project_event_row(row, scrub_ctx=scrub_ctx) for row in page_rows]
     cursor = str(events[-1]["seq"]) if events else _empty_page_cursor(after_sequence)
     return {
         "events": events,
