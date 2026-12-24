@@ -1,8 +1,15 @@
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 
+// Does not say that nothing was charged: an earlier yes may have been, although
+// its answer got lost.
 const NO_AMOUNT =
-  "The exact amount cannot be shown right now, so this cannot be confirmed. Nothing has been charged. Please try again in a few minutes.";
+  "The exact amount cannot be shown right now, so this cannot be confirmed. Please try again in a few minutes.";
+
+/** After a yes without an answer, or with a failure of the server. */
+export const OUTCOME_UNKNOWN =
+  "It is not known whether the payment went through. Please check whether your plan has this add-on before you confirm again.";
 
 /** Only an amount from Stripe is the amount that will be charged. The server's
  * own estimate can say "no charge" for a change that is invoiced at once. */
@@ -51,13 +58,18 @@ export const ASK_AGAIN_AFTER_MS = 3 * 60 * 1000;
 /** Asks the server what a change costs today. The answer is never kept: each
  * time the window opens the amount is asked for again, also when the window
  * stays open or the person comes back to it later. `accepts` says which answers
- * are good enough to be confirmed. */
+ * are good enough to be confirmed.
+ *
+ * When asking again by itself finds another amount, `isChanged` is true and
+ * there is no `charge` until the person asks to see it with `showChanged`: a
+ * yes must not land on an amount that was swapped in the same moment. */
 export function useExactCharge({
   url,
   request,
   enabled,
   accepts = isExactCharge,
 }) {
+  const [seen, setSeen] = useState(null);
   const query = useQuery({
     queryKey: ["v2-exact-charge", url, request],
     queryFn: async () => {
@@ -68,6 +80,9 @@ export function useExactCharge({
     retry: false,
     staleTime: 0,
     gcTime: 0,
+    // Without a connection the question fails, and the last answer does not
+    // stand in for it.
+    networkMode: "always",
     refetchInterval: ({ state }) =>
       state.status === "success" ? ASK_AGAIN_AFTER_MS : false,
     refetchOnWindowFocus: ({ state }) =>
@@ -78,13 +93,26 @@ export function useExactCharge({
     meta: { errorHandled: true },
   });
   const isLoading = query.isFetching;
-  const charge =
-    !isLoading && !query.isError && accepts(query.data) ? query.data : null;
+  const found =
+    enabled && !isLoading && !query.isError && accepts(query.data)
+      ? query.data
+      : null;
+  const amount = found && Number(found.estimated_charge_today_usd);
+  const isChanged = found !== null && seen !== null && amount !== seen;
+  useEffect(() => {
+    if (!enabled) setSeen(null);
+    else if (amount !== null) setSeen((before) => before ?? amount);
+  }, [enabled, amount]);
   return {
-    charge,
+    charge: isChanged ? null : found,
+    isChanged,
+    showChanged: () => setSeen(amount),
     isLoading,
     problem:
-      isLoading || charge ? null : refusalReason(query.error) || NO_AMOUNT,
-    askAgain: query.refetch,
+      isLoading || found ? null : refusalReason(query.error) || NO_AMOUNT,
+    askAgain: () => {
+      setSeen(null);
+      return query.refetch();
+    },
   };
 }

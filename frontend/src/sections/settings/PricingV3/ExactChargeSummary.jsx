@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -8,42 +9,80 @@ import {
   Typography,
   alpha,
 } from "@mui/material";
+import { visuallyHidden } from "@mui/utils";
 import { formatUsdCents } from "src/sections/common/format/money";
 
-/** The amount of a change before it is confirmed, or why there is none. */
-export default function ExactChargeSummary({ notice = null, ...amount }) {
-  if (!notice) return <Amount {...amount} />;
+/** The amount of a change before it is confirmed, or why there is none. The box
+ * with the amount has the `id`, for the button that confirms it. */
+export default function ExactChargeSummary({
+  id,
+  notice = null,
+  charge,
+  isChanged = false,
+  isLoading,
+  problem,
+  onAskAgain,
+  onShowChanged,
+  every,
+}) {
+  const box = useRef(null);
+  // The button that was pressed goes away: the focus stays in the window, on
+  // what the person asked for.
+  const press = (action) => () => {
+    box.current?.focus();
+    action();
+  };
   return (
-    <Stack spacing={1}>
-      <Alert severity="warning">{notice}</Alert>
-      <Amount {...amount} />
+    <Stack spacing={notice || problem || isChanged ? 1 : 0}>
+      {notice && <Alert severity="warning">{notice}</Alert>}
+      {isChanged && (
+        <Alert
+          severity="warning"
+          data-testid="exact-charge-changed"
+          action={
+            <Button color="inherit" size="small" onClick={press(onShowChanged)}>
+              Show the new amount
+            </Button>
+          }
+        >
+          The amount has changed since you looked at it. Please look at the new
+          amount before you confirm.
+        </Alert>
+      )}
+      {problem && (
+        <Alert
+          severity="warning"
+          data-testid="exact-charge-problem"
+          action={
+            <Button color="inherit" size="small" onClick={press(onAskAgain)}>
+              Try again
+            </Button>
+          }
+        >
+          {problem}
+        </Alert>
+      )}
+      {/* Always there, so that a screen reader says the amount when it comes. */}
+      <Box
+        id={id}
+        ref={box}
+        role="status"
+        tabIndex={-1}
+        sx={{ outline: "none" }}
+      >
+        {isLoading && (
+          <>
+            <Skeleton variant="rounded" height={72} />
+            <span style={visuallyHidden}>Asking for the exact amount</span>
+          </>
+        )}
+        {charge && <Amount charge={charge} every={every} />}
+      </Box>
     </Stack>
   );
 }
 
-function Amount({ charge, isLoading, problem, onAskAgain, every }) {
-  if (isLoading) {
-    return (
-      <Box role="status" aria-label="Asking for the exact amount">
-        <Skeleton variant="rounded" height={72} />
-      </Box>
-    );
-  }
-  if (!charge) {
-    return (
-      <Alert
-        severity="warning"
-        data-testid="exact-charge-problem"
-        action={
-          <Button color="inherit" size="small" onClick={() => onAskAgain()}>
-            Try again
-          </Button>
-        }
-      >
-        {problem}
-      </Alert>
-    );
-  }
+function Amount({ charge, every }) {
   const today = Number(charge.estimated_charge_today_usd);
   return (
     <Box
@@ -95,17 +134,22 @@ function Amount({ charge, isLoading, problem, onAskAgain, every }) {
   );
 }
 
-const amountPropTypes = {
+const everyPropType = PropTypes.oneOf(["month", "year"]).isRequired;
+
+Amount.propTypes = {
+  charge: PropTypes.object.isRequired,
+  every: everyPropType,
+};
+ExactChargeSummary.propTypes = {
+  id: PropTypes.string,
+  /** Why the person is asked again, for example a changed amount. */
+  notice: PropTypes.string,
   charge: PropTypes.object,
+  /** Asking again by itself found another amount than the one on the screen. */
+  isChanged: PropTypes.bool,
   isLoading: PropTypes.bool,
   problem: PropTypes.string,
   onAskAgain: PropTypes.func.isRequired,
-  every: PropTypes.oneOf(["month", "year"]).isRequired,
-};
-
-Amount.propTypes = amountPropTypes;
-ExactChargeSummary.propTypes = {
-  ...amountPropTypes,
-  /** Why the person is asked again, for example a changed amount. */
-  notice: PropTypes.string,
+  onShowChanged: PropTypes.func.isRequired,
+  every: everyPropType,
 };

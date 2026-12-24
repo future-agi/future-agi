@@ -11,7 +11,7 @@
 
 import LoadFailedState from "src/components/load-failed-state";
 import PageHeader from "src/components/page-header";
-import React, { useState, useCallback, useEffect } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -66,7 +66,13 @@ import {
   isSalesOnlyPlan,
 } from "./salesPlan";
 import ExactChargeSummary from "./ExactChargeSummary";
-import { agreedCharge, refusalReason, useExactCharge } from "./exactCharge";
+import {
+  OUTCOME_UNKNOWN,
+  agreedCharge,
+  isRefusal,
+  refusalReason,
+  useExactCharge,
+} from "./exactCharge";
 import {
   FEATURE_LABELS,
   ADDON_ICONS,
@@ -124,6 +130,7 @@ const CHARGED_ON_CONFIRM_IF_SAVED =
 
 const V2_PLAN_KEYS = ["developer", "team", "business", "enterprise"];
 const V2_ADDON_KEYS = ["security_pack", "sandbox_burst"];
+const ADDON_CHARGE_ID = "addon-exact-charge";
 
 function isV2AddonKey(key, pricingV2) {
   if (!key) return false;
@@ -1346,6 +1353,7 @@ export default function PricingPage() {
     accepts: agreedCharge,
   });
   const [chargeNotice, setChargeNotice] = useState(null);
+  const isAddonSent = useRef(false);
 
   const closeDialog = () => {
     setAddonDialog({ open: false, plan: null, action: null });
@@ -1403,6 +1411,9 @@ export default function PricingPage() {
   });
 
   const addonMutation = useMutation({
+    // Without a connection it fails and does not wait for one: by then the
+    // person can have changed their mind.
+    networkMode: "always",
     mutationFn: async ({ plan, agreed }) => {
       try {
         return await axios.post(endpoints.settings.v2.addAddon, {
@@ -1410,18 +1421,28 @@ export default function PricingPage() {
           ...agreed,
         });
       } catch (err) {
+        if (!isRefusal(err)) return { askAgainBecause: OUTCOME_UNKNOWN };
         // The amount is not what was shown, or somebody else changes the plan
-        // right now. Nothing was charged: an answer, not a failure.
+        // right now: an answer, not a failure.
         const reason = refusalReason(err);
         if (agreed && reason && err?.statusCode === 409)
           return { askAgainBecause: reason };
         throw err;
       }
     },
-    onSuccess: (res) => {
+    onSuccess: (res, { agreed }) => {
       if (res.askAgainBecause) {
-        setChargeNotice(res.askAgainBecause);
-        securityPackCharge.askAgain();
+        // The plan can have the add-on by now.
+        queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+        queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
+        queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
+        if (agreed) {
+          setChargeNotice(res.askAgainBecause);
+          securityPackCharge.askAgain();
+        } else {
+          enqueueSnackbar(res.askAgainBecause, { variant: "warning" });
+          closeDialog();
+        }
         return;
       }
       const result = res.data?.result;
@@ -1441,6 +1462,9 @@ export default function PricingPage() {
     onError: () => {
       enqueueSnackbar("Failed to add add-on", { variant: "error" });
       closeDialog();
+    },
+    onSettled: () => {
+      isAddonSent.current = false;
     },
   });
 
@@ -1589,6 +1613,10 @@ export default function PricingPage() {
     if (addonDialog.action === "add" && !canConfirmAddon) return;
     const { plan, action } = addonDialog;
     if (action === "add") {
+      // A double click comes before the button is drawn as disabled.
+      if (isAddonSent.current) return;
+      isAddonSent.current = true;
+      setChargeNotice(null);
       addonMutation.mutate({
         plan,
         agreed: isAddingSecurityPack
@@ -2583,6 +2611,7 @@ export default function PricingPage() {
             ? `Add for ${fCurrency(dialogAddon?.platform_fee_monthly || 0)}/mo`
             : "Remove"
         }
+        actionDescribedBy={isAddingSecurityPack ? ADDON_CHARGE_ID : undefined}
         color={addonDialog.action === "remove" ? "error" : "primary"}
         onClickAction={handleDialogConfirm}
         isData={addonDialog.action === "add" ? canConfirmAddon : true}
@@ -2626,11 +2655,14 @@ export default function PricingPage() {
               {isAddingSecurityPack && (
                 <Box my={2}>
                   <ExactChargeSummary
+                    id={ADDON_CHARGE_ID}
                     charge={securityPackCharge.charge}
+                    isChanged={securityPackCharge.isChanged}
                     isLoading={securityPackCharge.isLoading}
                     problem={securityPackCharge.problem}
                     notice={chargeNotice}
                     onAskAgain={securityPackCharge.askAgain}
+                    onShowChanged={securityPackCharge.showChanged}
                     every="month"
                   />
                 </Box>
