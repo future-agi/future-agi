@@ -491,7 +491,7 @@ function EventsUsersChart({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isDark, eventsData.length]);
+  }, [isDark, data, deployMarkersProp]);
 
   const inner = (
     <Box
@@ -2997,7 +2997,6 @@ export default function OverviewTab({
               <EventsUsersChart
                 flat
                 data={eventsOverTime}
-                deployMarkers={[]}
                 loading={isOverviewLoading && !overview}
               />
             ) : (
@@ -3173,6 +3172,7 @@ export default function OverviewTab({
               >
                 {isVoice && !shared ? (
                   <VoiceEvalPanel
+                    key={trace.id}
                     trace={trace}
                     evalScore={trace?.eval_score}
                     successTraceId={currentError?.success_trace?.trace_id}
