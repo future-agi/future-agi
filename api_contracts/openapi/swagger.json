@@ -96744,6 +96744,13 @@
                                 },
                                 "remixOf": {
                                     "type": "string"
+                                },
+                                "fileHashes": {
+                                    "description": "The SHA-256 of each code file of the upload. codeHashes then names only the listed entries that hold one of them. It is empty for a new version of an entry, which is not compared.",
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
                                 }
                             }
                         }
@@ -98591,7 +98598,7 @@
         "/omega-hub/v1/review/publishers": {
             "get": {
                 "operationId": "omega-hub_v1_review_publishers_list",
-                "description": "",
+                "description": "By handle. `q` finds publishers by handle or name; `limit` ends the list there.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -170133,7 +170140,7 @@
             },
             "put": {
                 "operationId": "usage_v2_add-addon_update",
-                "description": "Reinstate a previously-scheduled add-on cancellation.",
+                "description": "Undo a scheduled cancellation, of a plan or of an older add-on.",
                 "parameters": [
                     {
                         "name": "data",
@@ -170332,7 +170339,7 @@
             },
             "put": {
                 "operationId": "usage_v2_addon_update",
-                "description": "Reinstate a previously-scheduled add-on cancellation.",
+                "description": "Undo a scheduled cancellation, of a plan or of an older add-on.",
                 "parameters": [
                     {
                         "name": "data",
@@ -172376,7 +172383,7 @@
             },
             "put": {
                 "operationId": "usage_v2_reinstate-addon_update",
-                "description": "Reinstate a previously-scheduled add-on cancellation.",
+                "description": "Undo a scheduled cancellation, of a plan or of an older add-on.",
                 "parameters": [
                     {
                         "name": "data",
@@ -172575,7 +172582,7 @@
             },
             "put": {
                 "operationId": "usage_v2_remove-addon_update",
-                "description": "Reinstate a previously-scheduled add-on cancellation.",
+                "description": "Undo a scheduled cancellation, of a plan or of an older add-on.",
                 "parameters": [
                     {
                         "name": "data",
@@ -190085,6 +190092,16 @@
                     "type": "string",
                     "format": "date-time"
                 },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string",
+                    "minLength": 1
+                },
                 "results": {
                     "type": "array",
                     "items": {
@@ -190729,6 +190746,17 @@
                 "error_rate": {
                     "title": "Error rate",
                     "type": "number"
+                },
+                "pushed": {
+                    "title": "Pushed",
+                    "description": "Whether the config sent to the gateway includes this provider. It does not confirm that the gateway has applied it.",
+                    "type": "boolean"
+                },
+                "status_reason": {
+                    "title": "Status reason",
+                    "description": "Why the provider is left out; present only when pushed is false.",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -417234,6 +417262,21 @@
                     "type": "string",
                     "maxLength": 128,
                     "minLength": 1
+                },
+                "agreed_amount_cents": {
+                    "title": "Agreed amount cents",
+                    "type": "integer"
+                },
+                "agreed_currency": {
+                    "title": "Agreed currency",
+                    "type": "string",
+                    "maxLength": 3,
+                    "minLength": 1
+                },
+                "proration_date": {
+                    "title": "Proration date",
+                    "type": "integer",
+                    "minimum": 1
                 }
             }
         },

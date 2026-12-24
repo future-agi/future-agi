@@ -11,6 +11,7 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 import { useQueryClient } from "@tanstack/react-query";
+import { useSnackbar } from "notistack";
 import { Link as RouterLink } from "react-router-dom";
 
 import { buildObserveLink } from "src/sections/omega/shared/observeLinks";
@@ -27,11 +28,26 @@ import { useSecrets } from "../secrets/useSecrets";
 import ObserveCard from "../components/ObserveCard";
 import ScalingControlsSection from "../components/ScalingControlsSection";
 import DeploymentSettingsSections from "./settings/DeploymentSettingsSections";
+import { ConfirmDangerDialog } from "./settings/SettingsPrimitives";
 import { deploymentPath } from "../lib/links";
 import { TRACING, tracingStateOf } from "../lib/observeState";
-import { normalizeScaling, readScaleContract } from "../lib/scalingTracing";
+import {
+  cannotBeAsked,
+  holdsConversations,
+  lowerMaximumQuestion,
+} from "../lib/lowerMaximum";
+import {
+  normalizeScaling,
+  planMaxReplicasFor,
+  readScaleContract,
+  replicaCapOf,
+} from "../lib/scalingTracing";
 import { useDeploymentPlan } from "../lib/useDeploymentPlan";
-import { SCALE_CONFLICT_COPY, isConflict } from "./actions/actionCopy";
+import {
+  SCALE_CONFLICT_COPY,
+  isConflict,
+  isRetryable,
+} from "./actions/actionCopy";
 import TracingCard from "./TracingCard";
 
 const MONO = '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
@@ -197,9 +213,13 @@ DeploymentTracesPane.propTypes = {
   deployment: PropTypes.object.isRequired,
 };
 
+const isRefusedNumber = (error) =>
+  error?.status === 400 && error.code === "validation";
+
 export function DeploymentEnvSecretsPane({ deployment, plan }) {
   const api = useDeploymentsApi();
   const queryClient = useQueryClient();
+  const { enqueueSnackbar } = useSnackbar();
   const scope = useScope();
   const workspacePlan = useDeploymentPlan(
     plan || deployment?.plan || deployment?.planTier,
@@ -211,60 +231,119 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
   }, [deployment]);
   const effectiveDeployment = refreshedDeployment ?? deployment;
 
+  // By value: the page reads the deployment again every few seconds, and what
+  // somebody has typed stays until the saved numbers themselves change.
+  const { min, max, generation } = readScaleContract(effectiveDeployment) ?? {};
   const scaleContract = useMemo(
-    () => readScaleContract(effectiveDeployment),
-    [effectiveDeployment],
+    () => (generation === undefined ? null : { min, max, generation }),
+    [min, max, generation],
   );
   const savedScaling = useMemo(
     () => normalizeScaling(scaleContract ?? {}),
     [scaleContract],
   );
 
+  // A server that says whose limit it is names exactly what it takes for this
+  // deployment: nothing above it can be saved. An older one can mean another
+  // number than it takes, and the plan the page reads can be another one than
+  // the server counts with, so there the server decides when the change is sent.
+  const { limits } = effectiveDeployment;
+  const isLimitKnown =
+    ["server", "plan"].includes(limits?.limitedBy) ||
+    limits?.maxReplicas === null;
+  // The card and the question before a lower maximum go by the same limit.
+  const knownLimit = {
+    plan: null,
+    limit: isLimitKnown ? limits.maxReplicas : undefined,
+    limitedBy: limits?.limitedBy,
+  };
+  // The answer to a change does not repeat the limits.
+  const withLimits = (updated) => ({ ...(limits && { limits }), ...updated });
+
   const [scalingDraft, setScalingDraft] = useState(savedScaling);
   const [scalingSaving, setScalingSaving] = useState(false);
   const [scalingNotice, setScalingNotice] = useState("");
   const [scalingError, setScalingError] = useState(null);
-  const scalingIntentRef = useRef({ fingerprint: null, key: null });
+  // The question before a lower maximum; its words stay while it fades out.
+  const [scalingQuestion, setScalingQuestion] = useState(null);
+  // One key for each change that was sent, so that sending it again after a
+  // lost answer is the same change.
+  const scalingKeysRef = useRef(new Map());
+  // The change that was sent without the question and got no answer.
+  const unansweredRef = useRef("");
+  const isOpenRef = useRef(false);
+  useEffect(() => {
+    isOpenRef.current = true;
+    return () => {
+      isOpenRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setScalingDraft(savedScaling);
   }, [savedScaling]);
+
+  // The server's words about a number go with that number: another one can be
+  // typed after the answer, or while it is still on its way.
+  const [sentScaling, setSentScaling] = useState(null);
+  const refusal =
+    isRefusedNumber(scalingError) &&
+    sentScaling?.min === scalingDraft.minReplicas &&
+    sentScaling?.max === scalingDraft.maxReplicas
+      ? scalingError.message
+      : "";
 
   const scalingDirty =
     Boolean(scaleContract) &&
     (scalingDraft.minReplicas !== savedScaling.minReplicas ||
       scalingDraft.maxReplicas !== savedScaling.maxReplicas);
 
-  const handleSaveScaling = async (nextScaling) => {
-    if (!scaleContract) return;
-    const payload = {
-      min: nextScaling.minReplicas,
-      max: nextScaling.maxReplicas,
-      expectedGeneration: scaleContract.generation,
-    };
-    const fingerprint = JSON.stringify(payload);
-    if (scalingIntentRef.current.fingerprint !== fingerprint) {
-      scalingIntentRef.current = {
-        fingerprint,
-        key: newIdempotencyKey("scaling"),
-      };
+  const putScaling = (payload) => {
+    const keys = scalingKeysRef.current;
+    const change = JSON.stringify(payload);
+    if (!keys.has(change)) keys.set(change, newIdempotencyKey("scaling"));
+    return api.updateScaling(effectiveDeployment.id, payload, {
+      idempotencyKey: keys.get(change),
+    });
+  };
+
+  const putWithoutQuestion = async (payload) => {
+    unansweredRef.current = "";
+    try {
+      return await putScaling(payload);
+    } catch (err) {
+      if (isRetryable(err)) unansweredRef.current = JSON.stringify(payload);
+      throw err;
     }
+  };
+
+  const lowerScaling = async (payload) => {
+    // It may be saved: asked anew, the server would only see that the numbers
+    // have changed. Its key makes it the same change.
+    if (unansweredRef.current === JSON.stringify(payload))
+      return putWithoutQuestion(payload);
+    try {
+      return await putScaling({ ...payload, keepConversations: true });
+    } catch (err) {
+      if (!cannotBeAsked(err)) throw err;
+      return putWithoutQuestion(payload);
+    }
+  };
+
+  const saveScaling = async (payload, send) => {
+    setSentScaling(payload);
     setScalingSaving(true);
     setScalingError(null);
     setScalingNotice("");
     try {
-      const updated = await api.updateScaling(
-        effectiveDeployment.id,
-        payload,
-        { idempotencyKey: scalingIntentRef.current.key },
-      );
-      scalingIntentRef.current = { fingerprint: null, key: null };
+      const updated = await send(payload);
+      scalingKeysRef.current.clear();
       if (updated?.id) {
         queryClient.setQueryData(
           deploymentKeys.one(scope, effectiveDeployment.id),
-          updated,
+          withLimits(updated),
         );
-        setRefreshedDeployment(updated);
+        setRefreshedDeployment(withLimits(updated));
       }
       await Promise.all([
         queryClient.invalidateQueries({
@@ -274,14 +353,57 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
       ]);
       setScalingNotice("Scaling settings saved.");
     } catch (err) {
-      setScalingError(err);
+      if (holdsConversations(err)) {
+        // Asked again later, the server counts again.
+        scalingKeysRef.current.clear();
+        if (!isOpenRef.current)
+          enqueueSnackbar(
+            `The maximum of ${effectiveDeployment.name} is not lowered yet: there is a question to answer first. Save it again in the settings.`,
+            { variant: "warning" },
+          );
+        setScalingQuestion({
+          open: true,
+          payload,
+          ...lowerMaximumQuestion({
+            name: effectiveDeployment.name,
+            from: savedScaling.maxReplicas,
+            to: payload.max,
+            detail: err.detail,
+            replicaCap: replicaCapOf(knownLimit),
+          }),
+        });
+      } else setScalingError(err);
     } finally {
       setScalingSaving(false);
     }
   };
 
+  const handleSaveScaling = (nextScaling) => {
+    if (!scaleContract) return undefined;
+    const payload = {
+      min: nextScaling.minReplicas,
+      max: nextScaling.maxReplicas,
+      expectedGeneration: scaleContract.generation,
+    };
+    return saveScaling(
+      payload,
+      payload.max < scaleContract.max ? lowerScaling : putScaling,
+    );
+  };
+
+  const closeScalingQuestion = () =>
+    setScalingQuestion((question) => ({ ...question, open: false }));
+
+  const handleLowerAnyway = () => {
+    // It can still be pressed while it fades out: answered once.
+    if (!scalingQuestion?.open) return;
+    closeScalingQuestion();
+    saveScaling(scalingQuestion.payload, putWithoutQuestion);
+  };
+
   const handleRefreshScaling = async () => {
-    scalingIntentRef.current = { fingerprint: null, key: null };
+    scalingKeysRef.current.clear();
+    unansweredRef.current = "";
     setScalingError(null);
     setScalingNotice("");
     if (typeof api?.get === "function") {
@@ -324,9 +446,9 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
     if (updated?.id) {
       queryClient.setQueryData(
         deploymentKeys.one(scope, effectiveDeployment.id),
-        updated,
+        withLimits(updated),
       );
-      setRefreshedDeployment(updated);
+      setRefreshedDeployment(withLimits(updated));
     }
     await Promise.all([
       queryClient.invalidateQueries({
@@ -357,10 +479,17 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
       >
         <ScalingControlsSection
           value={scalingDraft}
-          plan={workspacePlan}
+          {...knownLimit}
+          usualMaxReplicas={
+            workspacePlan ? planMaxReplicasFor(workspacePlan) : undefined
+          }
           grandfatheredMaxReplicas={
             scaleContract ? savedScaling.maxReplicas : undefined
           }
+          savedMinReplicas={
+            scaleContract ? savedScaling.minReplicas : undefined
+          }
+          replicaFiles={effectiveDeployment.replicaFiles}
           onChange={setScalingDraft}
           onSave={handleSaveScaling}
           saving={scalingSaving}
@@ -369,8 +498,9 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
           scaleMissing={!scaleContract}
           savedNotice={scalingNotice}
           saveConflict={isConflict(scalingError, "scaling")}
+          refusal={refusal}
           saveError={
-            scalingError
+            scalingError && !isRefusedNumber(scalingError)
               ? isConflict(scalingError, "scaling")
                 ? SCALE_CONFLICT_COPY
                 : scalingError?.message || "Failed to save scaling settings."
@@ -513,6 +643,16 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
       </Box>
         </Box>
       </DeploymentSettingsSections>
+      {/* Beside the sections: it comes also when another one is open by then. */}
+      <ConfirmDangerDialog
+        open={Boolean(scalingQuestion?.open)}
+        title={scalingQuestion?.title ?? ""}
+        description={scalingQuestion?.description ?? ""}
+        confirmLabel="Lower the maximum"
+        onClose={closeScalingQuestion}
+        onConfirm={handleLowerAnyway}
+        testId="scaling-lower-dialog"
+      />
     </Box>
   );
 }

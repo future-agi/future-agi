@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -34,11 +34,14 @@ import DeploymentErrorState from "./components/DeploymentErrorState";
 import DeploymentPreviewNotice from "./components/DeploymentPreviewNotice";
 import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
+import { ConfirmDangerDialog } from "./detail/settings/SettingsPrimitives";
 import { deploymentNameFrom } from "./lib/bundle";
 import { deploymentPath, deploymentsPath } from "./lib/links";
+import { lowerMaximumQuestion } from "./lib/lowerMaximum";
 import {
   deployInput,
   formSettings,
+  loweredMaximum,
   noEdits,
   recordEdits,
   redeployBase,
@@ -165,6 +168,7 @@ function Wizard({ linked = null, initialBundle = null }) {
     [bundle, settings, checks],
   );
   const [key, renewKey] = useRequestKey(input);
+  const replicaFiles = base?.replicaFiles ?? newLimits.replicaFiles;
 
   const create = useDeploymentMutation(
     (api) => api.create(input, { idempotencyKey: key }),
@@ -186,6 +190,25 @@ function Wizard({ linked = null, initialBundle = null }) {
       },
     },
   );
+
+  // Asked once for each request: the same one is sent again without a word.
+  // The server counts what the replicas keep only for a change of the limits
+  // alone, so the question names no numbers here.
+  const lowered = loweredMaximum(settings);
+  const [question, setQuestion] = useState({ open: false, answered: null });
+  const handleDeploy = () => {
+    if (!lowered || question.answered === key) create.mutate();
+    else setQuestion({ open: true, answered: null });
+  };
+  const handleDeployAnyway = () => {
+    // It can still be pressed while it fades out: answered once.
+    if (!question.open) return;
+    setQuestion({ open: false, answered: key });
+    if (ready) create.mutate();
+  };
+  const words =
+    lowered &&
+    lowerMaximumQuestion({ name: settings.name, replicaCap, ...lowered });
 
   const change = (next) => {
     setEdits((previous) => recordEdits(previous, settings, next));
@@ -260,6 +283,7 @@ function Wizard({ linked = null, initialBundle = null }) {
             plan={workspacePlan}
             replicaLimit={replicaLimit}
             grandfatheredMaxReplicas={existingMaxReplicas}
+            replicaFiles={replicaFiles}
             nameLocked={Boolean(linked)}
             existing={existing}
             lookup={lookup}
@@ -285,6 +309,7 @@ function Wizard({ linked = null, initialBundle = null }) {
                 bundle={bundle}
                 settings={settings}
                 checks={checks}
+                replicaFiles={replicaFiles}
               />
               {outdated && (
                 <Alert severity="warning" data-testid="review-outdated">
@@ -330,13 +355,22 @@ function Wizard({ linked = null, initialBundle = null }) {
             </Button>
           ) : (
             <DeployButton
-              onClick={() => create.mutate()}
+              onClick={handleDeploy}
               pending={create.isPending}
               disabled={!bundle || !ready || !canManage}
             />
           )}
         </Box>
       )}
+      <ConfirmDangerDialog
+        open={question.open}
+        title={words?.title ?? ""}
+        description={words?.description ?? ""}
+        confirmLabel="Deploy and lower the maximum"
+        onClose={() => setQuestion({ open: false, answered: null })}
+        onConfirm={handleDeployAnyway}
+        testId="deploy-lower-dialog"
+      />
       {/* One panel for every step, so it stays open and follows each
           change on Source and Settings, below the step's own buttons; it sends the wizard's own key. */}
       {!tracked && (

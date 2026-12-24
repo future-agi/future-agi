@@ -5289,6 +5289,9 @@ export interface GatewayBatchDetailResultApi {
   max_concurrency: number;
   created_at: string;
   completed_at?: string;
+  expires_at?: string;
+  /** @minLength 1 */
+  error_code?: string;
   results?: GatewayBatchDetailResultApiResultsItem[];
   summary?: GatewayBatchSummaryApi;
 }
@@ -5539,6 +5542,13 @@ export interface GatewayProviderStatusApi {
   request_count?: number;
   avg_latency?: number;
   error_rate?: number;
+  /** Whether the config sent to the gateway includes this provider. It does not confirm that the gateway has applied it. */
+  pushed?: boolean;
+  /**
+   * Why the provider is left out; present only when pushed is false.
+   * @minLength 1
+   */
+  status_reason?: string;
 }
 
 export type GatewayProvidersResultApiGatewayModelsItem = {
@@ -94647,6 +94657,14 @@ export interface AddonV2RequestApi {
    * @maxLength 128
    */
   idempotency_key?: string;
+  agreed_amount_cents?: number;
+  /**
+   * @minLength 1
+   * @maxLength 3
+   */
+  agreed_currency?: string;
+  /** @minimum 1 */
+  proration_date?: number;
 }
 
 export interface AddonPostResultApi {
@@ -102626,6 +102644,8 @@ export type OmegaHubInternalCheckerJobsContextCreateBody = {
   name?: string;
   version?: string;
   remixOf?: string;
+  /** The SHA-256 of each code file of the upload. codeHashes then names only the listed entries that hold one of them. It is empty for a new version of an entry, which is not compared. */
+  fileHashes?: string[];
 };
 
 /**

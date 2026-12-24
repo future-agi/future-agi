@@ -27,6 +27,7 @@ const state = vi.hoisted(() => ({
   params: {},
   totalCost: undefined,
   captureCoverage: undefined,
+  canEdit: false,
 }));
 vi.mock("react-router", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -75,6 +76,9 @@ vi.mock("src/utils/axios", () => ({
 }));
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({ currentWorkspaceId: state.workspace }),
+}));
+vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
+  default: () => ({ canEdit: state.canEdit }),
 }));
 // The real hook binds the listener; state.scroll lets a test call the latest
 // callback directly.
@@ -988,4 +992,20 @@ describe("Session conversation paging", () => {
     expect(state.annotator.projectId).toBe("p1");
     expect(state.history.traces).toEqual([]);
   });
+
+  it.each([false, true])(
+    "passes canEdit=%s from useObserveProjectPermissions to InlineAnnotator",
+    (canEdit) => {
+      state.canEdit = canEdit;
+      render(
+        <TracesDrawer
+          open
+          onClose={vi.fn()}
+          projectId="p1"
+          rowData={{ session_id: "session-1" }}
+        />,
+      );
+      expect(state.annotator.canEdit).toBe(canEdit);
+    },
+  );
 });

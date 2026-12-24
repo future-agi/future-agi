@@ -15,6 +15,7 @@ from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
+from evaluations.usage_step import step_event_id, usage_event_id_kwargs
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation, StatusChoices
 from model_hub.tasks.user_evaluation import trigger_error_localization_for_standalone
@@ -919,15 +920,24 @@ def run_billed_eval(
                 event_props["raw_cost_usd"] = str(actual_cost)
                 if cost_unknown:
                     event_props["pricing_source"] = "unknown"
-                usage_event_kwargs: dict[str, Any] = {
-                    "org_id": str(organization.id),
-                    "event_type": event_type,
-                    "amount": credits,
-                    "properties": event_props,
-                }
-                if evaluation_id:
-                    usage_event_kwargs["event_id"] = f"standalone-eval:{evaluation_id}"
-                emit(UsageEvent(**usage_event_kwargs))
+                # A stored evaluation is run once, so a retry of its run is the
+                # same step.
+                event_id = step_event_id(
+                    {
+                        "evaluated": evaluation_id,
+                        "run": evaluation_id,
+                        "evaluator": eval_template.id,
+                    }
+                )
+                emit(
+                    UsageEvent(
+                        org_id=str(organization.id),
+                        event_type=event_type,
+                        amount=credits,
+                        properties=event_props,
+                        **usage_event_id_kwargs(event_id),
+                    )
+                )
 
     except Exception:
         pass  # Metering failure must not break the action

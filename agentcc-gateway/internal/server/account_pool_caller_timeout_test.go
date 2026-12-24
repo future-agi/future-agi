@@ -251,7 +251,7 @@ func TestAccountPoolCooldownIsOnlyForTheAccountsOwnFailure(t *testing.T) {
 				// Without the deadline, the gateway's timeout ends the call.
 				wantCooling := tc.wantCooling || (tc.name == ownDeadline && !route.hasDeadline)
 				view := poolOutcomeView(t, srv, ids[0])
-				if got := srv.accountPoolMgr.Quota().IsCooling(ids[0]); got != wantCooling {
+				if got := srv.accountPoolMgr.Quota().IsResting(ids[0], "grok-4.5"); got != wantCooling {
 					t.Errorf("cooling = %v, want %v (answer %d %s)", got, wantCooling, w.Code, w.Body)
 				}
 				if got := view.Quota.ConsecutiveFailures > 0; got != wantCooling {
@@ -295,7 +295,7 @@ func TestAccountPoolBusyAccountFailsOverWithoutCooldown(t *testing.T) {
 	if w.Code != http.StatusOK || up.callsOf(second) != 1 {
 		t.Fatalf("answered %d with %d calls on the second account, want 200 from it: %s", w.Code, up.callsOf(second), w.Body)
 	}
-	if srv.accountPoolMgr.Quota().IsCooling(ids[0]) {
+	if srv.accountPoolMgr.Quota().IsResting(ids[0], "grok-4.5") {
 		t.Error("the busy account is cooling, though nothing was sent to it")
 	}
 	<-held
@@ -322,7 +322,7 @@ func TestAccountPoolFailoverPastTheDeadlineCoolsOnlyTheCalledAccount(t *testing.
 			w.Code, up.callsOf(first), up.callsOf(second), up.callsOf(third), w.Body)
 	}
 	for i, id := range ids {
-		if got, want := srv.accountPoolMgr.Quota().IsCooling(id), i == 0; got != want {
+		if got, want := srv.accountPoolMgr.Quota().IsResting(id, "grok-4.5"), i == 0; got != want {
 			t.Errorf("account %d: cooling = %v, want %v", i+1, got, want)
 		}
 		if failures := poolOutcomeView(t, srv, id).Quota.ConsecutiveFailures; (failures > 0) != (i == 0) {

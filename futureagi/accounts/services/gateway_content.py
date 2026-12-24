@@ -38,6 +38,16 @@ def _why(error: Exception) -> tuple[str, bool]:
     return reason, code not in _NOT_BEGUN
 
 
+def still_refused(organization_id: object) -> str:
+    """What an operator needs when the gateway may go on refusing the
+    organization's files after an erasure that did not happen."""
+    return (
+        "The gateway can refuse new files and responses of the organization for up "
+        "to an hour. To end that, send it POST "
+        f"/-/orgs/{organization_id}/stored-content/resume with its admin token"
+    )
+
+
 def remove_gateway_content(organization_id: object) -> dict[str, Any]:
     """Remove the organization's uploaded files and stored responses from the
     gateway, and return its answer.
@@ -77,7 +87,7 @@ def remove_gateway_content(organization_id: object) -> dict[str, Any]:
         else:
             text += "Run this again to finish"
         if not resume_gateway_content(org_id):
-            text += ". Until then the gateway can refuse its new files for an hour"
+            text += f". {still_refused(org_id)}"
         raise HardEraseRefused(text) from error
     except BaseException:
         resume_gateway_content(org_id)

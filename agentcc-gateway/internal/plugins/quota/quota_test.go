@@ -140,6 +140,21 @@ func TestQuotaPlugin_FloatQuotaValues(t *testing.T) {
 	}
 }
 
+func TestQuotaPlugin_NoPublishedLimitIsNoLimit(t *testing.T) {
+	for name, store := range map[string]fakeRedisHook{
+		"expired while idle": {"usage:org-idle:gateway_requests:lifetime": "100001"},
+		"unreadable":         {"usage:org-idle:gateway_requests:lifetime": "100001", "quota:org-idle:gateway_requests": "n/a"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := New(newFakeRedis(t, store), true)
+			rc := &models.RequestContext{Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-idle"}}
+			if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
+				t.Fatalf("got %+v, want the request to pass", res.Error)
+			}
+		})
+	}
+}
+
 // fakeQuotaRedis answers the plugin's pipelined GETs from a map.
 type fakeQuotaRedis struct {
 	kv map[string]string

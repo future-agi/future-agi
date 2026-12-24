@@ -201,7 +201,7 @@ func TestManagedClientCancelledRequestKeepsItsChargeAndCountsTowardNoHealth(t *t
 	defer cancel()
 	go cancelOnDispatch(dispatched, cancel)
 
-	w := atHoldChat(ctx, g, chatBody("anthropic/claude-sonnet-5.5"), nil)
+	w := atHoldChat(ctx, g, heldChatBody("anthropic/claude-sonnet-5.5"), nil)
 
 	if w.Code == http.StatusOK {
 		t.Fatalf("a cancelled call answered 200: %s", w.Body)

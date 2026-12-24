@@ -986,6 +986,8 @@ function Integrations({
   projectId,
   externalIssueUrl,
   externalIssueId,
+  readOnly = false,
+  canTriage = true,
 }) {
   const theme = useTheme();
   const navigate = useNavigate();
@@ -1015,6 +1017,7 @@ function Integrations({
       openExternal(externalIssueUrl);
       return;
     }
+    if (readOnly) return;
     if (!linearConnected) {
       navigate(paths.dashboard.settings.integrations);
       return;
@@ -1024,7 +1027,7 @@ function Integrations({
 
   const handleSlackAction = () => {
     const q = new URLSearchParams();
-    if (matchingAlertRules.length === 0) {
+    if (canTriage && matchingAlertRules.length === 0) {
       q.set("create", "1");
       if (projectId) q.set("project_id", projectId);
     }
@@ -1047,7 +1050,11 @@ function Integrations({
     }
     return parts.length > 0 ? parts.join(" · ") : "Active";
   })();
-  const alertAction = matchingAlertRules.length > 0 ? "Manage" : "Set up";
+  const alertAction = !canTriage
+    ? "View"
+    : matchingAlertRules.length > 0
+      ? "Manage"
+      : "Set up";
 
   const linearSubtitle = linked
     ? externalIssueId
@@ -1060,7 +1067,7 @@ function Integrations({
           : "Not connected";
   const linearAction = linked
     ? `View ${externalIssueId ?? "issue"}`
-    : linearLoading
+    : readOnly || linearLoading
       ? null
       : linearConnected
         ? "Create issue"
@@ -1109,6 +1116,8 @@ Integrations.propTypes = {
   projectId: PropTypes.string,
   externalIssueUrl: PropTypes.string,
   externalIssueId: PropTypes.string,
+  readOnly: PropTypes.bool,
+  canTriage: PropTypes.bool,
 };
 
 // Backend returns `"llm_judge" | "deterministic"` — EvalRow expects
@@ -1494,6 +1503,8 @@ export default function ErrorMetadataPanel({ error }) {
               projectId={error?.project_id}
               externalIssueUrl={error?.external_issue_url}
               externalIssueId={error?.external_issue_id}
+              readOnly={readOnlyTriage}
+              canTriage={canTriage}
             />
           )}
         </Stack>

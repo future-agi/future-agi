@@ -512,23 +512,26 @@ def _revoke_server_clients_left_behind(
 
 
 def lock_org(org_id: Any) -> None:
-    """Take the org's config-write lock for the rest of the transaction.
+    """Take the org's config-write locks for the rest of the transaction.
 
-    Every config writer takes it first, before reading the active version,
-    and a caller that locks other rows in the same transaction before it
-    writes (a guardrail policy, say) calls this first, so every path takes
-    the org lock before any other. Locking the active row instead does not
-    serialize writers: once the first commits, the row no longer matches
-    ``is_active=True``, so the second reads no active version and its insert
-    breaks the one-active-version constraint.
+    Every config writer acquires locks in one canonical order:
+      1. Organization row (FOR NO KEY UPDATE)
+      2. Payload advisory lock (``config_push.lock_org_payload``)
+      3. Writer advisory lock (``guardrail_sync.lock_org_config_writer``)
+      4. Active ``AgentccOrgConfig`` row (FOR UPDATE, taken by callers)
 
-    The lock is FOR NO KEY UPDATE on the Organization row. It conflicts with
-    itself and with FOR UPDATE, so writers still run one at a time, but not
-    with the FOR KEY SHARE that inserting a row with a foreign key to the org
-    takes. The write holds it across the gateway push, and request logs and
-    other org rows keep being inserted meanwhile.
+    Locking the organization row with FOR NO KEY UPDATE conflicts with itself
+    and with FOR UPDATE, so writers run one at a time without blocking
+    FOR KEY SHARE inserts into child tables. Taking the payload and writer
+    advisory locks immediately after ensures saves through this writer
+    serialize cleanly with paths that lock on the payload or writer advisory
+    lock, with no lock-order inversion.
     """
+    from agentcc.services.guardrail_sync import lock_org_config_writer
+
     Organization.objects.select_for_update(no_key=True).only("pk").get(pk=org_id)
+    config_push.lock_org_payload(org_id)
+    lock_org_config_writer(org_id)
 
 
 def is_gateway_synced(warnings: list[ConfigWarning]) -> bool:
