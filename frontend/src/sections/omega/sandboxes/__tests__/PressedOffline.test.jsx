@@ -180,18 +180,17 @@ describe("a button that is pressed without a connection", () => {
       onlineManager.setOnline(false);
     };
     await click("sandbox-fork");
-    await pass(8_000);
+    await pass(15_000);
     expect(net.sent).toHaveLength(1);
-    expect(
-      screen.getByText(
-        "Your browser has no connection, and no answer has come yet. The page waits for the connection.",
-      ),
-    ).toBeInTheDocument();
+    const waits =
+      "Your browser has no connection, and no answer has come yet. The page waits for the connection.";
+    expect(screen.getByText(waits)).toBeInTheDocument();
     await connection(true);
     await pass(1_000);
     await waitFor(() =>
       expect(screen.getByTestId("location")).toHaveTextContent(copy.id),
     );
+    await waitFor(() => expect(screen.queryByText(waits)).toBeNull());
     expect(net.sent).toHaveLength(2);
     expect(net.sent[1].key).toBe(net.sent[0].key);
   });

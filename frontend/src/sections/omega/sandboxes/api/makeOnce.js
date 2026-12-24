@@ -176,7 +176,7 @@ export function useMakeOnce(
   { subject, isForm = false, onMade, onFailed } = {},
 ) {
   const queryClient = useQueryClient();
-  const { enqueueSnackbar } = useSnackbar();
+  const { enqueueSnackbar, closeSnackbar } = useSnackbar();
   const scope = useScope();
   const last = useRef({});
   const open = useRef({ mounted: true, subject });
@@ -240,8 +240,13 @@ export function useMakeOnce(
 
   const waits = mutation.isPaused;
   useEffect(() => {
-    if (waits) enqueueSnackbar(WAITS, { variant: "warning" });
-  }, [waits, enqueueSnackbar]);
+    if (!waits) return undefined;
+    const notice = enqueueSnackbar(WAITS, {
+      variant: "warning",
+      persist: true,
+    });
+    return () => closeSnackbar(notice);
+  }, [waits, enqueueSnackbar, closeSnackbar]);
 
   const press = (input) => {
     const before = last.current;
