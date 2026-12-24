@@ -385,8 +385,8 @@ def test_a_model_that_took_over_is_credited_the_same_whatever_the_hour(hour):
     assert result["cause_event_id"] == switch["id"]
     [part] = [step for step in result["waterfall"] if step["kind"] == "step"]
     assert part["d"] == pytest.approx(26.65, abs=0.1)
-    # A change that took no other's place keeps its share of the same days: a
-    # model with no diff, or a prompt version, whose diff is a list of lines.
+    # So is any other kind of change: a model that took no other's place, or a
+    # prompt version, whose diff is a list of lines.
     lines = [{"kind": "add", "text": "Check the policy first."}]
     for kind, diff in (("model", None), ("prompt", lines)):
         other = {**switch, "kind": kind, "diff": diff}
@@ -394,6 +394,11 @@ def test_a_model_that_took_over_is_credited_the_same_whatever_the_hour(hour):
         result = explain.explain(
             moved, connected, [other], {other["id"]: found}, unit="%"
         )
+        [part] = [step for step in result["waterfall"] if step["kind"] == "step"]
+        assert part["d"] == pytest.approx(26.65, abs=0.1)
+        # With no later share read, what it held on the same days stands in.
+        unread = {other["id"]: {**found, "later_share": None}}
+        result = explain.explain(moved, connected, [other], unread, unit="%")
         [part] = [step for step in result["waterfall"] if step["kind"] == "step"]
         assert part["d"] == pytest.approx(27 * (24 - hour) / 24, abs=0.3)
 

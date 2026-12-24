@@ -4,8 +4,9 @@ A topic's sessions, a few every hour, run one model after another, and the
 question is asked days later, read and decided as a run reads and decides it:
 a model taken back after two and a half days, or followed by another, good or
 bad, is named with nearly the whole move on whatever day the question is
-asked; a switch on a Friday is not ruled out by a weekend with no session of
-its own; and a question that sets two weeks apart counts the whole second."""
+asked, and so is a prompt version or a release at whatever hour it ships; a
+switch on a Friday is not ruled out by a weekend with no session of its own;
+and a question that sets two weeks apart counts the whole second."""
 
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -13,9 +14,11 @@ from uuid import uuid4
 import pytest
 from django.db import connection
 
+from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tracer.models.topics import Topic, TopicAssignment, TopicConfig, TopicSessionFact
 from tracer.models.why import WhyExplanation
 from tracer.services.why import explain, explanations, lanes, topic_series
+from tracer.services.why.collectors import agent as agent_lane
 from tracer.services.why.collectors import model as model_lane
 
 pytestmark = pytest.mark.django_db
@@ -173,6 +176,52 @@ def test_a_model_of_two_days_is_named_with_the_whole_move_on_any_day(
     assert {("hour", days) for days in range(10, 15)} | {("day", 10)} <= set(told)
     assert {(way, named) for way, named, _ in told.values()} == {("down", True)}, told
     assert min(part for _, _, part in told.values()) >= 0.9, told
+
+
+@pytest.mark.parametrize("lane", ["prompt", "agent"])
+def test_a_version_or_a_release_is_credited_alike_at_whatever_hour_it_ships(
+    observe_project, organization, user, workspace, lane
+):
+    """A prompt version and a release reach every session at once, at 01:00 or
+    at 18:00, and hold for a week or are followed the next day by another as
+    bad: each is named with nearly the whole move, as a model is."""
+    template = PromptTemplate.objects.create(
+        name="Support", organization=organization, workspace=workspace, created_by=user
+    )
+    refs = {
+        version: str(
+            PromptVersion.objects.create(
+                original_template=template, template_version=version
+            ).id
+        )
+        for version in ("v1", "v2", "v3")
+    }
+
+    def shipped(version, hour):
+        at = _hour(hour)
+        if lane == "prompt":
+            ref = refs[version]
+            return lanes.event(lane, ref, at, f"Prompt {version}", "from Prompts", ref)
+        name = f"version:{version}"
+        return lanes.event(lane, name, at, version, agent_lane.FROM_SPANS, version)
+
+    key = {"prompt": "prompt_version", "agent": "service_version"}[lane]
+    told = {}
+    for hour in (1, 18):
+        first = 7 * 24 + hour
+        for followed in (False, True):
+            runs = [(0, "v1"), (first, "v2")]
+            runs += [(first + 24, "v3")] if followed else []
+            ran = _one_after_another(*runs)
+            metric = _topic(observe_project, key, ran, {"v1": 18, "v2": 12, "v3": 12})
+            found = [shipped(version, at) for at, version in runs[1:]]
+            result = _asked(observe_project, metric, lane, found, 14, "hour")
+            told[hour, followed] = (
+                result["cause_event_id"] == found[0]["id"],
+                round(_explained(result, found[0]), 2),
+            )
+    assert {named for named, _ in told.values()} == {True}, told
+    assert min(part for _, part in told.values()) >= 0.9, told
 
 
 def test_a_weekend_without_the_agent_does_not_rule_out_a_switch_on_friday(
