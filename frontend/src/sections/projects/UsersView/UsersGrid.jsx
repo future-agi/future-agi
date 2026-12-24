@@ -12,6 +12,7 @@ import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
 import useUsersStore from "./Store/usersStore";
 import { isUnsupportedUsersAttributeKey } from "./userAttributeFilter";
+import { userDetailPath } from "./userDetailLink";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import {
   getUsersColumnConfig,
@@ -20,7 +21,7 @@ import {
 } from "./common";
 import { mergeCellStyle } from "../LLMTracing/common";
 import { readQuery, endpoints } from "src/utils/axios";
-import { useNavigate, useParams } from "react-router";
+import { useNavigate, useParams, useSearchParams } from "react-router";
 import { useDebounce } from "src/hooks/use-debounce";
 import PropTypes from "prop-types";
 import ErrorState from "src/components/error-state";
@@ -192,6 +193,10 @@ const UsersGrid = React.forwardRef(
     );
 
     const navigate = useNavigate();
+    // Read at click time so onCellClicked keeps a stable identity.
+    const [searchParams] = useSearchParams();
+    const searchParamsRef = useRef(searchParams);
+    searchParamsRef.current = searchParams;
 
     const refreshRows = useCallback(() => {
       const api = gridApiRef.current?.api;
@@ -815,7 +820,7 @@ const UsersGrid = React.forwardRef(
         // All user-detail navigation goes through the cross-project page.
         // It accepts a single user id and shows that user's traces +
         // sessions across every project in the org.
-        navigate(`/dashboard/users/${encodeURIComponent(userId)}`);
+        navigate(userDetailPath(userId, "sessions", searchParamsRef.current));
       },
       [navigate],
     );
