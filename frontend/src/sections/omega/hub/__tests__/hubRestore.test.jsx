@@ -1,0 +1,102 @@
+import React from "react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+
+import { capabilitiesAnswer } from "src/sections/omega/shell/__tests__/rollout-answer";
+
+import official from "../__fixtures__/entry-official.json";
+import meMaintainer from "../__fixtures__/me-maintainer.json";
+import HubEntryPage from "../HubEntryPage";
+import { calls, respond } from "./mockAxios";
+import { renderAt } from "./render";
+
+vi.mock("src/utils/axios", () => import("./mockAxios"));
+vi.mock("src/config-global", () => ({ HOST_API: "http://localhost:8000" }));
+
+const ENTRY = "/omega-hub/v1/entries/future-agi/first-agent";
+const RESTORE = "/omega-hub/v1/review/entries/future-agi/first-agent/restore";
+const gone = (category) =>
+  Object.assign(new Error("gone"), {
+    error: { code: "OMEGA_HUB_GONE", message: "Removed" },
+    tombstone: {
+      ref: "future-agi/first-agent",
+      category,
+      at: "2026-10-14T09:00:00Z",
+    },
+    statusCode: 410,
+  });
+
+// A removed entry; each restore moves it on to the next state.
+function serve(...states) {
+  let at = 0;
+  respond([
+    ["get", "/api/capabilities/", capabilitiesAnswer({ parts: [] })],
+    ["get", "/omega-hub/v1/me", meMaintainer],
+    [
+      "post",
+      RESTORE,
+      () => {
+        at += 1;
+        return { ref: "future-agi/first-agent", status: states[at] };
+      },
+    ],
+    [
+      "get",
+      ENTRY,
+      () => {
+        if (states[at] === "removed") throw gone("breaks Hub rules");
+        if (states[at] === "unlisted") throw gone("publisher's request");
+        return structuredClone(official);
+      },
+    ],
+    ["get", `${ENTRY}/versions`, []],
+    ["get", `${ENTRY}/remixes`, []],
+    ["get", /^\/omega-hub\/v1\/publishers\//, official.publisher],
+  ]);
+}
+const open = () =>
+  renderAt(<HubEntryPage />, {
+    path: "/dashboard/hub/:publisher/:name/:tab?",
+    at: "/dashboard/hub/future-agi/first-agent",
+  });
+const restore = async () => {
+  fireEvent.change(
+    await screen.findByLabelText("Private note for the restore"),
+    { target: { value: "The appeal was granted." } },
+  );
+  fireEvent.click(screen.getByTestId("hub-restore-button"));
+};
+
+describe("a maintainer restores an entry on its page", () => {
+  it("shows the entry again after the restore", async () => {
+    serve("removed", "listed");
+    open();
+    expect(await screen.findByTestId("hub-tombstone")).toHaveTextContent(
+      "it breaks the Hub rules",
+    );
+    await restore();
+    await waitFor(() =>
+      expect(screen.queryByTestId("hub-tombstone")).toBeNull(),
+    );
+    expect(await screen.findByTestId("hub-more-button")).toBeInTheDocument();
+  });
+
+  it("says that an entry which its publisher had unlisted stays unlisted", async () => {
+    serve("removed", "unlisted", "listed");
+    open();
+    await restore();
+    expect(await screen.findByTestId("hub-restore-unlisted")).toHaveTextContent(
+      "The removal is undone. The publisher had unlisted this entry before, so it is not public. Restore it once more to list it.",
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("hub-tombstone")).toHaveTextContent(
+        "Removed at the publisher's request.",
+      ),
+    );
+    await restore();
+    expect(await screen.findByTestId("hub-more-button")).toBeInTheDocument();
+    expect(
+      calls.filter(({ method, path }) => method === "post" && path === RESTORE),
+    ).toHaveLength(2);
+  });
+});
