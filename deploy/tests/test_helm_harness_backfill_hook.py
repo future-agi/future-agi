@@ -174,8 +174,9 @@ def test_backfill_hook_stops_slow_command_before_deadline_and_exits_zero(tmp_pat
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     python = bin_dir / "python"
+    # One process, as the real command is: not every `timeout` stops a child of it too.
     python.write_text(
-        "#!/bin/sh\ntrap '' TERM\nsleep 60\n",
+        "#!/bin/sh\ntrap '' TERM\nexec sleep 60\n",
         encoding="utf-8",
     )
     python.chmod(0o755)
