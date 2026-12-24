@@ -6,7 +6,6 @@ import React, {
   useEffect,
   useMemo,
 } from "react";
-import { getRequestErrorMessage } from "src/utils/errorUtils";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -44,15 +43,11 @@ import TraceDisplayPanel, { DEFAULT_VIEW_CONFIG } from "./TraceDisplayPanel";
 import { useTabStore } from "src/sections/projects/LLMTracing/tabStore";
 import {
   useGetSavedViews,
-  useCreateSavedView,
-  useUpdateSavedView,
   useDeleteSavedView,
   useReorderSavedViews,
-  getOwnViewNames,
   DEFAULT_VIEW_NAME,
   findOwnDefaultView,
 } from "src/api/project/saved-views";
-import { useAuthContext } from "src/auth/hooks";
 import { useResponsive } from "src/hooks/use-responsive";
 import SpanTreeTimeline from "./SpanTreeTimeline";
 import SpanDetailPane from "./SpanDetailPane";
@@ -77,7 +72,6 @@ import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnav
 import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
 import { buildTraceAnnotationSources } from "src/components/voiceAnnotationSources";
 import AddTagsPopover from "./AddTagsPopover";
-import SaveViewPopover from "./SaveViewDialog";
 import {
   buildPromptConfigFromSpan,
   PROMPT_SEED_UNAVAILABLE_MESSAGE,
@@ -703,8 +697,6 @@ const TraceDetailDrawerV2 = ({
   const { data: savedViewsData } = useGetSavedViews(
     readOnly ? null : projectId,
   );
-  const { mutate: createSavedView } = useCreateSavedView(projectId);
-  const { mutate: updateSavedView } = useUpdateSavedView(projectId);
   const { mutate: deleteSavedView } = useDeleteSavedView(projectId);
   const { mutate: reorderSavedViews } = useReorderSavedViews(projectId);
 
@@ -714,10 +706,6 @@ const TraceDetailDrawerV2 = ({
     () => savedViewsData?.custom_views ?? [],
     [savedViewsData],
   );
-  const { user } = useAuthContext();
-  // Inline duplicate-guard input: the current user's own view names.
-  const ownViewNames = getOwnViewNames(customViews, user?.id);
-
   const [activeDrawerTab, setActiveDrawerTab] = useState("trace");
   const [deleteTabId, setDeleteTabId] = useState(null);
   // The Conversation view is layered over the Trace tab: saved views, their
@@ -795,39 +783,22 @@ const TraceDetailDrawerV2 = ({
     [drawerTabs, savedDefault],
   );
 
-  // Auto-save display settings when they change (debounced)
-  const autoSaveTimerRef = React.useRef(null);
+  // Persist the Trace tab's display settings to localStorage; Imagine views
+  // save through their own Save View button.
   useEffect(() => {
-    if (activeDrawerTab === "trace") {
-      // For default tab, persist to localStorage (display + filters)
-      const config = {
-        viewMode,
-        spanTypeFilter,
-        visibleMetrics,
-        showAgentGraph,
-        filters: spanFilters,
-      };
-      try {
-        localStorage?.setItem(storageKey, JSON.stringify(config));
-      } catch {
-        // Storage can be unavailable in restricted/private environments.
-      }
-      return;
-    }
-    // Skip auto-save for imagine tabs (they save via their own Save View button)
-    if (isImagineActive) return;
-    // For custom tabs, auto-save to backend (debounced)
-    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
-    autoSaveTimerRef.current = setTimeout(() => {
-      const config = {
-        display: { viewMode, spanTypeFilter, visibleMetrics, showAgentGraph },
-        filters: spanFilters,
-      };
-      updateSavedView({ id: activeDrawerTab, config });
-    }, 1000);
-    return () => {
-      if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    if (activeDrawerTab !== "trace") return;
+    const config = {
+      viewMode,
+      spanTypeFilter,
+      visibleMetrics,
+      showAgentGraph,
+      filters: spanFilters,
     };
+    try {
+      localStorage?.setItem(storageKey, JSON.stringify(config));
+    } catch {
+      // Storage can be unavailable in restricted/private environments.
+    }
   }, [
     viewMode,
     spanTypeFilter,
@@ -836,7 +807,6 @@ const TraceDetailDrawerV2 = ({
     spanFilters,
     activeDrawerTab,
     storageKey,
-    updateSavedView,
   ]);
 
   // Reset view to defaults
@@ -853,60 +823,6 @@ const TraceDetailDrawerV2 = ({
     if (readOnly) return;
     useTabStore.getState().requestSaveAsNew();
   }, [readOnly]);
-
-  // Create new view from current config (called from "+" button or filter save)
-  // Save View popover state
-  const [saveViewAnchor, setSaveViewAnchor] = useState(null);
-  const [isSavingView, setIsSavingView] = useState(false);
-
-  const handleCreateView = useCallback((e) => {
-    setSaveViewAnchor(e?.currentTarget || e || document.body);
-  }, []);
-
-  const handleSaveViewConfirm = useCallback(
-    (name) => {
-      setIsSavingView(true);
-      const config = {
-        display: { viewMode, spanTypeFilter, visibleMetrics, showAgentGraph },
-        filters: spanFilters,
-      };
-      createSavedView(
-        {
-          project_id: projectId,
-          name,
-          tab_type: "traces",
-          config,
-        },
-        {
-          onSuccess: (res) => {
-            enqueueSnackbar("View created", { variant: "success" });
-            const newId = res?.data?.result?.id;
-            if (newId) setActiveDrawerTab(newId);
-            setSaveViewAnchor(null);
-            setIsSavingView(false);
-          },
-          onError: (err) => {
-            enqueueSnackbar(
-              getRequestErrorMessage(err, "Failed to create view"),
-              {
-                variant: "error",
-              },
-            );
-            setIsSavingView(false);
-          },
-        },
-      );
-    },
-    [
-      viewMode,
-      spanTypeFilter,
-      visibleMetrics,
-      showAgentGraph,
-      spanFilters,
-      projectId,
-      createSavedView,
-    ],
-  );
 
   // Close (delete) a custom view tab
   const handleCloseTab = useCallback((tabId) => {
@@ -1486,7 +1402,6 @@ const TraceDetailDrawerV2 = ({
           readOnly={readOnly}
           onTabChange={handleToolbarTabChange}
           onCloseTab={handleCloseTab}
-          onCreateTab={handleCreateView}
           onCreateImagineTab={handleCreateImagineTab}
           onReorderTabs={(orderedIds) => {
             // orderedIds are the new order for imagine tabs only. Merge with the
@@ -2266,16 +2181,6 @@ const TraceDetailDrawerV2 = ({
             }
           />
         )}
-
-        {/* Save View Popover */}
-        <SaveViewPopover
-          anchorEl={saveViewAnchor}
-          open={Boolean(saveViewAnchor)}
-          onClose={() => setSaveViewAnchor(null)}
-          onSave={handleSaveViewConfirm}
-          isLoading={isSavingView}
-          existingNames={ownViewNames}
-        />
 
         {/* Delete tab confirmation dialog */}
         <ConfirmDialog
