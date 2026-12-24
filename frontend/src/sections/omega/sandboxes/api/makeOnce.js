@@ -4,7 +4,7 @@ import { useSnackbar } from "notistack";
 
 import { OMEGA_STATE } from "../../shared/omegaStates";
 import { formatDateTime } from "../lib/format";
-import { wouldWait } from "../lib/notSent";
+import { wasNotSent, wouldWait } from "../lib/notSent";
 import { isSandboxMachineDown, sandboxErrorText } from "../lib/offerCopy";
 import { PLACE_CHANGED, requestPlace } from "../lib/requestPlace";
 import {
@@ -22,6 +22,9 @@ import {
  * seconds, OMEGA_WRITE_TIMEOUT_MS) and would do the same request a second time.
  */
 const SAME_REQUEST_MS = 25_000;
+
+/** After a wait this long for a sign-in key, nobody waits for another one. */
+const LONG_WITHOUT_KEY_MS = 10_000;
 
 /** Sends after a lost connection, over about ten seconds: Wi-Fi, VPN, train. */
 const SENDS_WHEN_LOST = 5;
@@ -119,6 +122,7 @@ export function maySendAgain(count, error, sinceSentMs) {
   if (sinceSentMs + sendAgainDelay(count) > SAME_REQUEST_MS) return false;
   if (isStillWorking(error)) return true;
   if (connectionLost(error)) return count < SENDS_WHEN_LOST;
+  if (wasNotSent(error) && sinceSentMs > LONG_WITHOUT_KEY_MS) return false;
   const begun = gatewayGaveUp(error) || error?.status === 502;
   return count < 1 && isTransient(error) && !begun;
 }

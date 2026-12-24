@@ -21,10 +21,16 @@ const isOffline = () => !onlineManager.isOnline();
 export const NO_CONNECTION =
   "Your browser has no connection, so nothing was sent. Try again when it is back.";
 
-/** The failure of an action, in the words that fit a browser that is offline. */
-export function sayWhenOffline(error) {
-  if (wasNotSent(error) && error.status == null && isOffline())
-    error.message = NO_CONNECTION;
+const NOT_REACHED =
+  "Your browser couldn't reach Future AGI, so nothing was sent. Try again in a moment.";
+
+/** The failure of an action: when it had no connection, that nothing was sent. */
+export function sayNotSent(error) {
+  if (wasNotSent(error) && error.status == null) {
+    if (isOffline()) error.message = NO_CONNECTION;
+    else if (error.code === "session_exchange_unavailable")
+      error.message = NOT_REACHED;
+  }
   return error;
 }
 

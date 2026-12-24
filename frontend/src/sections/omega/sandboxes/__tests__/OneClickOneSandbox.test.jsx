@@ -826,6 +826,11 @@ describe("a create that was pressed in one workspace", () => {
 });
 
 describe("when a request may be sent again", () => {
+  it("asks for another sign-in key only when the first one failed soon", () => {
+    expect(maySendAgain(0, noSignInKey(), 500)).toBe(true);
+    expect(maySendAgain(0, noSignInKey(), 20_000)).toBe(false);
+  });
+
   const failure = (facts) => new OmegaError({ message: "x", ...facts });
   const { UNAVAILABLE, ERROR, REFUSED } = OMEGA_STATE;
   const machineOut = failure({

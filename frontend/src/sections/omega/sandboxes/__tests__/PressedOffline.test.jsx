@@ -157,6 +157,21 @@ describe("a button that is pressed without a connection", () => {
     },
   );
 
+  it("a dead line that the browser has not noticed: nothing is sent either", async () => {
+    renderSandboxes(actions, { api: realClient() });
+    net.noKey = true;
+    await click("sandbox-fork");
+    await pass(3_000);
+    expect(
+      screen.getByText(
+        "Your browser couldn't reach Future AGI, so nothing was sent. Try again in a moment.",
+      ),
+    ).toBeInTheDocument();
+    net.noKey = false;
+    await pass(60_000);
+    expect(net.sent).toEqual([]);
+  });
+
   it("a copy whose answer was lost waits for the connection, with its own key", async () => {
     renderSandboxes(actions, { api: realClient() });
     net.onSend = async () => {

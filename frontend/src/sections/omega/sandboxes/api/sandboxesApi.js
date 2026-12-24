@@ -22,7 +22,7 @@ import {
 
 import { sandboxMessageFacts } from "../lib/offStateCopy";
 import { isSandboxesOff, SANDBOXES_UNAVAILABLE } from "../lib/offerCopy";
-import { leftBefore, sayWhenOffline } from "../lib/notSent";
+import { leftBefore, sayNotSent } from "../lib/notSent";
 import { onlyHere } from "../lib/requestPlace";
 
 /**
@@ -602,7 +602,7 @@ export function createSandboxesApi({
       return await (watched ? request(path, watched) : request(path));
     } catch (error) {
       if ((init?.method ?? "GET") === "GET") throw error;
-      throw left ? leftBefore(error) : sayWhenOffline(error);
+      throw left ? leftBefore(error) : sayNotSent(error);
     }
   };
   // Creates, restores and snapshots carry an Idempotency-Key when the caller
