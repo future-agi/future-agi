@@ -461,7 +461,6 @@ READERS = {
     # Reports of a config already found through the pair or observe_project_configs.
     ("insights.py", "InsightRun", "_config_list"),
     ("insights.py", "InsightRun", "InsightConfigDetailView.delete"),
-    ("insights.py", "InsightRun", "InsightRunDetailView.get"),
     # Hub bridge lookup: workspace-scoped and excludes simulation runs (test_execution__isnull=True).
     ("insights_bridge.py", "InsightRun", "_readable_run"),
     # A run's views: writes, and the delete of a config found through the pair.
