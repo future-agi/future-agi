@@ -8,7 +8,7 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urljoin, urlsplit
 
 import requests
 import structlog
@@ -35,6 +35,10 @@ logger = structlog.get_logger(__name__)
 
 VAPI_PAGE_LIMIT = 100
 VAPI_MAX_PAGES = 10
+PULL_PROVIDER_PAGE_LIMIT = 100
+PULL_PROVIDER_MAX_PAGES = 10
+TWILIO_PAGE_SIZE = 1000
+PULL_PROVIDER_FIRST_POLL_LOOKBACK = timedelta(days=7)
 OBSERVABILITY_VERIFY_TIMEOUT_SECONDS = 30
 RETELL_LIST_PAGE_LIMIT = 100
 RETELL_REQUEST_TIMEOUT_SECONDS = 30
@@ -210,6 +214,59 @@ class RetellCursorRejected(Exception):
     def __init__(self, *, cause: str):
         super().__init__(cause)
         self.cause = cause
+
+
+class ProviderFetchTruncated(Exception):
+    """A pull provider poll stopped at the page cap or deadline with rows remaining."""
+
+    def __init__(
+        self,
+        logs: list[dict],
+        *,
+        resume_at: datetime | None,
+        reason: str = "page_cap",
+    ):
+        super().__init__(reason)
+        self.logs = logs
+        self.resume_at = resume_at
+        self.reason = reason
+
+
+def _parse_pull_timestamp(value: Any) -> datetime | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if not math.isfinite(value):
+            return None
+        try:
+            return datetime.fromtimestamp(value, tz=UTC)
+        except (OverflowError, OSError, ValueError):
+            return None
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        return parsed
+    return None
+
+
+def _monotonic_resume_at(rows: list[Any], field: str) -> datetime | None:
+    """Return ``max(start time) - 1s`` when read rows are non-decreasing, else None."""
+    timestamps: list[datetime] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        parsed = _parse_pull_timestamp(row.get(field))
+        if parsed is None:
+            return None
+        timestamps.append(parsed)
+    if not timestamps:
+        return None
+    for prev, curr in zip(timestamps, timestamps[1:], strict=False):
+        if curr < prev:
+            return None
+    return timestamps[-1] - timedelta(seconds=1)
 
 
 def _normalize_voice_call_status(value: object) -> str | None:
@@ -604,6 +661,7 @@ class ObservabilityService:
         end_time: datetime | None = None,
         *,
         vapi_configuration: VapiConfiguration | None = None,
+        deadline: datetime | None = None,
     ):
         """
         Fetches call logs from the specified provider.
@@ -618,15 +676,15 @@ class ObservabilityService:
             )
         elif provider.provider == ProviderChoices.ELEVEN_LABS:
             return ObservabilityService._fetch_eleven_labs_logs(
-                provider, start_time, end_time
+                provider, start_time, end_time, deadline=deadline
             )
         elif provider.provider == ProviderChoices.BLAND:
             return ObservabilityService._fetch_bland_logs(
-                provider, start_time, end_time
+                provider, start_time, end_time, deadline=deadline
             )
         elif provider.provider == ProviderChoices.TWILIO:
             return ObservabilityService._fetch_twilio_logs(
-                provider, start_time, end_time
+                provider, start_time, end_time, deadline=deadline
             )
         elif provider.provider == ProviderChoices.LIVEKIT:
             # LiveKit has no hosted call history; [] avoids a crash-loop.
@@ -1350,6 +1408,8 @@ class ObservabilityService:
         provider: ObservabilityProvider,
         start_time: datetime | None = None,
         end_time: datetime | None = None,
+        *,
+        deadline: datetime | None = None,
     ):
         """
         Lists all conversations for a given ElevenLabs agent.
@@ -1365,25 +1425,53 @@ class ObservabilityService:
             return []
 
         headers = {"xi-api-key": api_key}
-        params = {
+        base_params: dict[str, Any] = {
             # Using assistant_id as the agent identifier
             "agent_id": getattr(agent, "assistant_id", None),
-            "page_size": 50,
+            "page_size": PULL_PROVIDER_PAGE_LIMIT,
             "summary_mode": "include",
+            "sort_direction": "asc",
         }
         if start_time:
-            params["call_start_after_unix"] = int(start_time.timestamp())
+            base_params["call_start_after_unix"] = int(start_time.timestamp())
         if end_time:
-            params["call_start_before_unix"] = int(end_time.timestamp())
+            base_params["call_start_before_unix"] = int(end_time.timestamp())
 
-        response = requests.get(
-            ObservabilityRoutes.ELEVEN_LABS_CONVERSATIONS_URL.value,
-            headers=headers,
-            params=params,
-            timeout=30,
+        conversations: list[dict] = []
+        cursor: str | None = None
+        for _page in range(PULL_PROVIDER_MAX_PAGES):
+            if deadline is not None and timezone.now() >= deadline:
+                raise ProviderFetchTruncated(
+                    conversations,
+                    resume_at=_monotonic_resume_at(
+                        conversations, "start_time_unix_secs"
+                    ),
+                    reason="deadline",
+                )
+            params = dict(base_params)
+            if cursor:
+                params["cursor"] = cursor
+            response = requests.get(
+                ObservabilityRoutes.ELEVEN_LABS_CONVERSATIONS_URL.value,
+                headers=headers,
+                params=params,
+                timeout=30,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            batch = payload.get("conversations", []) or []
+            conversations.extend(batch)
+            has_more = bool(payload.get("has_more"))
+            next_cursor = payload.get("next_cursor")
+            if not has_more or not next_cursor:
+                return conversations
+            cursor = next_cursor
+
+        raise ProviderFetchTruncated(
+            conversations,
+            resume_at=_monotonic_resume_at(conversations, "start_time_unix_secs"),
+            reason="page_cap",
         )
-        response.raise_for_status()
-        return response.json().get("conversations", [])
 
     @staticmethod
     def _fetch_eleven_labs_conversation_details(
@@ -1413,6 +1501,8 @@ class ObservabilityService:
         provider: ObservabilityProvider,
         start_time: datetime | None = None,
         end_time: datetime | None = None,
+        *,
+        deadline: datetime | None = None,
     ):
         """Pull Bland.ai calls + per-call detail. Auth: ``authorization: <api_key>`` (no Bearer)."""
         agent = ObservabilityService._get_agent_definition(provider)
@@ -1424,30 +1514,82 @@ class ObservabilityService:
             return []
 
         headers = {"authorization": api_key}
-        params: dict = {"limit": 100, "ascending": False}
+        base_params: dict[str, Any] = {
+            "limit": PULL_PROVIDER_PAGE_LIMIT,
+            "ascending": True,
+        }
         if start_time:
-            params["start_date"] = start_time.strftime("%Y-%m-%d")
+            start_utc = (
+                start_time.replace(tzinfo=UTC)
+                if start_time.tzinfo is None
+                else start_time.astimezone(UTC)
+            )
+            base_params["start_date"] = start_utc.isoformat()
         if end_time:
             # end_date is date-granular and exclusive; send day+1 to keep same-day calls.
-            params["end_date"] = (end_time + timedelta(days=1)).strftime("%Y-%m-%d")
+            base_params["end_date"] = (end_time + timedelta(days=1)).strftime(
+                "%Y-%m-%d"
+            )
 
-        response = requests.get(
-            ObservabilityRoutes.BLAND_CALLS_URL.value,
-            headers=headers,
-            params=params,
-            timeout=30,
-        )
-        response.raise_for_status()
-        calls = response.json().get("calls", []) or []
+        unique_calls: list[dict] = []
+        seen_ids: set[str] = set()
+        truncated = False
+        truncate_reason = "page_cap"
+        for page in range(PULL_PROVIDER_MAX_PAGES):
+            if deadline is not None and timezone.now() >= deadline:
+                truncated = True
+                truncate_reason = "deadline"
+                break
+            offset = page * PULL_PROVIDER_PAGE_LIMIT
+            params = {
+                **base_params,
+                "from": offset,
+                "to": offset + PULL_PROVIDER_PAGE_LIMIT,
+            }
+            response = requests.get(
+                ObservabilityRoutes.BLAND_CALLS_URL.value,
+                headers=headers,
+                params=params,
+                timeout=30,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            batch = payload.get("calls", []) or []
+            for call in batch:
+                call_id = call.get("call_id") or call.get("c_id")
+                if not call_id:
+                    continue
+                call_id_str = str(call_id)
+                if call_id_str in seen_ids:
+                    continue
+                seen_ids.add(call_id_str)
+                unique_calls.append(call)
 
-        detailed_logs = []
-        for call in calls:
+            total_count = payload.get("total_count")
+            next_offset = offset + len(batch)
+            if len(batch) < PULL_PROVIDER_PAGE_LIMIT:
+                break
+            if isinstance(total_count, int) and next_offset >= total_count:
+                break
+            if page == PULL_PROVIDER_MAX_PAGES - 1:
+                truncated = True
+                truncate_reason = "page_cap"
+
+        detailed_logs: list[dict] = []
+        fetched_rows: list[dict] = []
+        for call in unique_calls:
             call_id = call.get("call_id") or call.get("c_id")
             if not call_id:
                 continue
             listed_pathway = call.get("pathway_id")
             if listed_pathway and listed_pathway != pathway_id:
                 continue
+            if deadline is not None and timezone.now() >= deadline:
+                raise ProviderFetchTruncated(
+                    detailed_logs,
+                    resume_at=_monotonic_resume_at(fetched_rows, "created_at"),
+                    reason="deadline",
+                )
             detail_resp = requests.get(
                 f"{ObservabilityRoutes.BLAND_CALLS_URL.value}/{call_id}",
                 headers=headers,
@@ -1463,12 +1605,22 @@ class ObservabilityService:
                 # Fall back to the listing row only when its pathway matches.
                 if listed_pathway == pathway_id:
                     detailed_logs.append(call)
+                    fetched_rows.append(call)
                 continue
             detail = detail_resp.json()
+            fetched_rows.append(
+                detail if detail.get("created_at") is not None else call
+            )
             if detail.get("pathway_id") != pathway_id:
                 continue
             detailed_logs.append(detail)
 
+        if truncated:
+            raise ProviderFetchTruncated(
+                detailed_logs,
+                resume_at=_monotonic_resume_at(fetched_rows, "created_at"),
+                reason=truncate_reason,
+            )
         return detailed_logs
 
     @staticmethod
@@ -1476,6 +1628,8 @@ class ObservabilityService:
         provider: ObservabilityProvider,
         start_time: datetime | None = None,
         end_time: datetime | None = None,
+        *,
+        deadline: datetime | None = None,
     ):
         """Pull Twilio Call resources (metadata only). ``api_key`` is ``"<AccountSid>:<AuthToken>"`` for basic auth."""
         agent = ObservabilityService._get_agent_definition(provider)
@@ -1497,27 +1651,85 @@ class ObservabilityService:
             return []
 
         account_sid, auth_token = api_key.split(":", 1)
-        params: dict = {"PageSize": 100}
+        base_url = ObservabilityRoutes.TWILIO_CALLS_URL.value.format(
+            account_sid=account_sid
+        )
+        parsed_base = urlsplit(base_url)
+        origin = f"{parsed_base.scheme}://{parsed_base.netloc}"
+        params: dict[str, Any] = {"PageSize": TWILIO_PAGE_SIZE}
         if start_time:
             params["StartTime>"] = start_time.strftime("%Y-%m-%d")
         if end_time:
             # StartTime< is date-granular and exclusive; send day+1 to keep same-day calls.
             params["StartTime<"] = (end_time + timedelta(days=1)).strftime("%Y-%m-%d")
 
-        response = requests.get(
-            ObservabilityRoutes.TWILIO_CALLS_URL.value.format(account_sid=account_sid),
-            auth=(account_sid, auth_token),
-            params=params,
-            timeout=30,
+        all_calls: list[dict] = []
+        next_url: str | None = None
+        for page in range(PULL_PROVIDER_MAX_PAGES):
+            if deadline is not None and timezone.now() >= deadline:
+                raise ProviderFetchTruncated(
+                    all_calls,
+                    resume_at=None,
+                    reason="deadline",
+                )
+            if page == 0:
+                response = requests.get(
+                    base_url,
+                    auth=(account_sid, auth_token),
+                    params=params,
+                    timeout=30,
+                )
+            else:
+                response = requests.get(
+                    next_url or base_url,
+                    auth=(account_sid, auth_token),
+                    timeout=30,
+                )
+            response.raise_for_status()
+            payload = response.json()
+            all_calls.extend(payload.get("calls", []) or [])
+            next_page_uri = payload.get("next_page_uri")
+            if not next_page_uri:
+                return all_calls
+            invalid_uri = (
+                not isinstance(next_page_uri, str)
+                or not next_page_uri.startswith("/")
+                or next_page_uri.startswith("//")
+                or "\\" in next_page_uri
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in next_page_uri)
+            )
+            candidate_url = "" if invalid_uri else urljoin(origin, next_page_uri)
+            parsed_next = urlsplit(candidate_url) if candidate_url else None
+            if (
+                invalid_uri
+                or parsed_next is None
+                or (parsed_next.scheme, parsed_next.netloc)
+                != (parsed_base.scheme, parsed_base.netloc)
+            ):
+                logger.warning(
+                    "twilio_next_page_uri_rejected",
+                    provider_id=str(provider.id),
+                )
+                raise ProviderFetchTruncated(
+                    all_calls,
+                    resume_at=None,
+                    reason="invalid_next_page_uri",
+                )
+            next_url = candidate_url
+
+        raise ProviderFetchTruncated(
+            all_calls,
+            resume_at=None,
+            reason="page_cap",
         )
-        response.raise_for_status()
-        return response.json().get("calls", []) or []
 
     @staticmethod
     def _fetch_eleven_labs_logs(
         provider: ObservabilityProvider,
         start_time: datetime | None = None,
         end_time: datetime | None = None,
+        *,
+        deadline: datetime | None = None,
     ):
         """
         Fetches call logs from ElevenLabs by first listing conversations
@@ -1526,18 +1738,43 @@ class ObservabilityService:
         Returns:
             List of detailed logs, or empty list if API key is missing.
         """
-        conversations = ObservabilityService._list_eleven_labs_conversations(
-            provider, start_time, end_time
-        )
+        truncated = False
+        truncate_reason = "page_cap"
+        list_resume_at: datetime | None = None
+        try:
+            conversations = ObservabilityService._list_eleven_labs_conversations(
+                provider, start_time, end_time, deadline=deadline
+            )
+        except ProviderFetchTruncated as cut:
+            truncated = True
+            truncate_reason = cut.reason
+            list_resume_at = cut.resume_at
+            conversations = cut.logs
 
-        detailed_logs = []
+        detailed_logs: list[dict] = []
+        hydrated_convs: list[dict] = []
         for conv in conversations:
+            if deadline is not None and timezone.now() >= deadline:
+                raise ProviderFetchTruncated(
+                    detailed_logs,
+                    resume_at=_monotonic_resume_at(
+                        hydrated_convs, "start_time_unix_secs"
+                    ),
+                    reason="deadline",
+                )
             details = ObservabilityService._fetch_eleven_labs_conversation_details(
                 provider, conv["conversation_id"]
             )
+            hydrated_convs.append(conv)
             if details:  # Skip None results
                 detailed_logs.append(details)
 
+        if truncated:
+            raise ProviderFetchTruncated(
+                detailed_logs,
+                resume_at=list_resume_at,
+                reason=truncate_reason,
+            )
         return detailed_logs
 
     @staticmethod

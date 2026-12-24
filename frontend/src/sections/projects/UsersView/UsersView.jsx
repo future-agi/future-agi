@@ -60,7 +60,8 @@ import UsersGrid from "./UsersGrid";
 import { sanitizeUserColumnState } from "./userSortContract";
 import UsersEmptyScreen from "./UsersEmptyScreen";
 import { useShallow } from "zustand/react/shallow";
-import { filtersContentEqual } from "../saved-view-utils";
+import { dateFilterEqual, filtersContentEqual } from "../saved-view-utils";
+import { resolvePresetDateFilter } from "../timeWindowPresets";
 import { useCursorAttributeInventory } from "../LLMTracing/useCursorAttributeInventory";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import {
@@ -330,6 +331,7 @@ const UsersView = ({
     return {
       display: {
         cellHeight,
+        showCompare,
         showErrors,
         showNonAnnotated,
         hasEvalFilter,
@@ -339,15 +341,24 @@ const UsersView = ({
         ...(customColumns.length > 0 ? { customColumns } : {}),
       },
       extra_filters: extraFilters || [],
+      ...(showCompare
+        ? {
+            compare_date_filter: compareDateFilter,
+            compare_extra_filters: compareExtraFilters || [],
+          }
+        : {}),
     };
   }, [
     columns,
     cellHeight,
+    showCompare,
     showErrors,
     showNonAnnotated,
     hasEvalFilter,
     extraFilters,
     dateFilter,
+    compareDateFilter,
+    compareExtraFilters,
     gridApi,
   ]);
 
@@ -447,10 +458,13 @@ const UsersView = ({
         // Reset to defaults
         setExtraFilters([]);
         setCellHeight("Short");
+        setShowCompare(false);
         setShowErrors(false);
         setShowNonAnnotated(false);
         setHasEvalFilter(false);
         setDateFilter(getDefaultDateRange());
+        setCompareDateFilter(getDefaultDateRange());
+        setCompareExtraFilters([]);
         pendingColumnStateRef.current = null;
         const currentCustomIds = (columns || [])
           .filter((c) => c.groupBy === "Custom Columns")
@@ -505,6 +519,7 @@ const UsersView = ({
       }
       const display = config.display || {};
       if (display.cellHeight) setCellHeight(display.cellHeight);
+      setShowCompare(Boolean(display.showCompare));
       if (typeof display.showErrors === "boolean")
         setShowErrors(display.showErrors);
       if (typeof display.showNonAnnotated === "boolean")
@@ -561,13 +576,26 @@ const UsersView = ({
       if (display.dateFilter) {
         setDateFilter(display.dateFilter);
       }
+      if (config.compare_date_filter) {
+        setCompareDateFilter(
+          resolvePresetDateFilter(config.compare_date_filter),
+        );
+      } else {
+        setCompareDateFilter(getDefaultDateRange());
+      }
+      setCompareExtraFilters(
+        hydrateStoredFilterList(config.compare_extra_filters),
+      );
     },
     [
       setCellHeight,
+      setShowCompare,
       setShowErrors,
       setShowNonAnnotated,
       setHasEvalFilter,
       setDateFilter,
+      setCompareDateFilter,
+      setCompareExtraFilters,
       setExtraFilters,
       updateColumnVisibility,
       addCustomColumns,
@@ -646,6 +674,24 @@ const UsersView = ({
     ) {
       return true;
     }
+    if (Boolean(baselineDisplay.showCompare) !== Boolean(showCompare)) {
+      return true;
+    }
+    if (showCompare) {
+      const baselineCompareDate =
+        activeViewConfig.compare_date_filter ?? defaultDateFilter;
+      if (!dateFilterEqual(compareDateFilter, baselineCompareDate)) {
+        return true;
+      }
+      const baselineCompareExtraFilters = hydrateStoredFilterList(
+        activeViewConfig.compare_extra_filters,
+      );
+      if (
+        !filtersContentEqual(compareExtraFilters, baselineCompareExtraFilters)
+      ) {
+        return true;
+      }
+    }
     if (
       baselineDisplay.showErrors !== undefined &&
       baselineDisplay.showErrors !== showErrors
@@ -712,6 +758,10 @@ const UsersView = ({
     extraFilters,
     dateFilter,
     cellHeight,
+    showCompare,
+    compareDateFilter,
+    compareExtraFilters,
+    defaultDateFilter,
     showErrors,
     showNonAnnotated,
     hasEvalFilter,

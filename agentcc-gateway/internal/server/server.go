@@ -552,6 +552,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		if rl, ok := engine.Plugin("ratelimit").(*ratelimitplugin.Plugin); ok && rl != nil {
 			if tenantStore != nil {
 				rl.SetTenantStore(tenantStore)
+				rl.SetModelProviders(handlers.providersListing)
 			}
 			if modelDBPtr != nil {
 				rl.SetModelDB(func() *modeldb.ModelDB { return modelDBPtr.Load() })

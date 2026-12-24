@@ -27,16 +27,23 @@ type ToolCallBudgetStore struct{ client *Client }
 
 func NewToolCallBudgetStore(client *Client) *ToolCallBudgetStore { return &ToolCallBudgetStore{client} }
 
+// ErrToolCallsNeedRedis is every operation of a store that has no Redis.
+var ErrToolCallsNeedRedis = errors.New("tool-call limits need Redis, and this gateway has none")
+
 type ToolCallLimit struct {
 	Key   string
 	Limit int64
+
+	// ends is when the minute ends that Rate counted the call in, by the clock
+	// of the store. GiveBack takes the call out of that minute only.
+	ends int64
 }
 
 // do runs fn detached from the caller's cancellation and deadline, which are not
 // Redis failures and must not count against the shared breaker.
 func (s *ToolCallBudgetStore) do(ctx context.Context, fn func(context.Context, redis.UniversalClient) error) error {
 	if s == nil || s.client == nil {
-		return errors.New("tool limits unavailable")
+		return ErrToolCallsNeedRedis
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 500*time.Millisecond)
 	defer cancel()
@@ -44,20 +51,32 @@ func (s *ToolCallBudgetStore) do(ctx context.Context, fn func(context.Context, r
 }
 
 // Rate checks all matching ceilings atomically. Redis owns the clock/window;
-// replicas cannot overshoot or extend a window by disagreeing about time.
-var toolRate = redis.NewScript(`
+// replicas cannot overshoot or extend a window by disagreeing about time. An
+// admitted call gets the end of each window.
+var toolRate = redis.NewScript(redisNowMsLua + `
 for i,key in ipairs(KEYS) do
  local used=tonumber(redis.call('GET',key) or '0')
  if used >= tonumber(ARGV[i]) then
   return {i, math.max(1,math.ceil(redis.call('PTTL',key)/1000))}
  end
 end
+local answer={0,0}
 for i,key in ipairs(KEYS) do
  local n=redis.call('INCR',key)
  if n==1 then redis.call('PEXPIRE',key,60000) end
+ answer[i+2]=nowMs+redis.call('PTTL',key)
 end
-return {0,0}
+return answer
 `)
+
+// redisNowMsLua is the time by the clock of Redis, in milliseconds.
+const redisNowMsLua = `
+local now=redis.call('TIME')
+local nowMs=now[1]*1000+math.floor(now[2]/1000)
+`
+
+// Rate counts the call in every limit, or in none when one of them is full, and
+// notes in limits which minute that was, for GiveBack.
 
 func (s *ToolCallBudgetStore) Rate(ctx context.Context, limits []ToolCallLimit) (index int, retry int64, err error) {
 	keys, args := limitArgs(limits)
@@ -70,10 +89,39 @@ func (s *ToolCallBudgetStore) Rate(ctx context.Context, limits []ToolCallLimit) 
 		if e == nil {
 			index = int(values[0]) - 1
 			retry = values[1]
+			for i, ends := range values[2:] {
+				limits[i].ends = ends
+			}
 		}
 		return e
 	})
 	return
+}
+
+// toolRateGiveBack takes one call from each counter whose minute, the one given,
+// still runs, and keeps its expiry. The end of a minute is worked out from two
+// readings of the clock, so it can differ by a millisecond or two.
+var toolRateGiveBack = redis.NewScript(redisNowMsLua + `
+for i,key in ipairs(KEYS) do
+ local ends=nowMs+redis.call('PTTL',key)
+ if tonumber(redis.call('GET',key) or '0') > 0 and math.abs(ends-tonumber(ARGV[i])) < 10 then redis.call('DECR',key) end
+end
+return 0
+`)
+
+// GiveBack takes back what Rate added to limits for a call that was refused after
+// it. A minute that has ended keeps its count, and the next one is not touched.
+func (s *ToolCallBudgetStore) GiveBack(ctx context.Context, limits []ToolCallLimit) error {
+	keys, minutes := limitArgs(limits)
+	if len(keys) == 0 {
+		return nil
+	}
+	for i, limit := range limits {
+		minutes[i] = limit.ends
+	}
+	return s.do(ctx, func(ctx context.Context, r redis.UniversalClient) error {
+		return toolRateGiveBack.Run(ctx, r, keys, minutes...).Err()
+	})
 }
 
 // toolReserve: KEYS are calls, searches, state; ARGV are hold field, TTL,
