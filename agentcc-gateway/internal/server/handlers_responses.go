@@ -18,6 +18,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/openai"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
+	"github.com/futureagi/agentcc-gateway/internal/statedir"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/toolview"
@@ -108,7 +109,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve timeout.
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, req.Stream)
 	defer cancel()
 	rc.Metadata["timeout_ms"] = fmt.Sprintf("%d", timeout.Milliseconds())
 
@@ -852,6 +853,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 relay:
 	for {
 		ev, readErr := events.Next()
+		if !keepsAlive(ev) {
+			models.StreamStarted(ctx)
+		}
 		if readErr != nil && readErr != io.EOF {
 			slog.Warn("error reading response stream",
 				"request_id", rc.RequestID,
@@ -1076,6 +1080,10 @@ func (h *Handlers) GetResponse(w http.ResponseWriter, r *http.Request) {
 	}
 	// Another org's response answers 404, the same as a missing one.
 	stored, err := h.responsesStore.GetErr(responseID, orgID)
+	if errors.Is(err, statedir.ErrDamaged) {
+		models.WriteError(w, damagedAPIError("response_damaged", "This stored response is damaged on the gateway's disk", err))
+		return
+	}
 	if err != nil {
 		writeStoreUnavailable(w, "responses", err)
 		return
