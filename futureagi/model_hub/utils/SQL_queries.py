@@ -281,30 +281,7 @@ class SQLQueryHandler:
     def search_cells_by_text(cls, search_key, dataset_id):
         """Searches for cells containing the search_key in their value and returns match indices."""
 
-        # SQL to create the function if it doesn't exist
-        create_function_sql = """
-        CREATE OR REPLACE FUNCTION get_substring_positions(main_text TEXT, sub_text TEXT)
-        RETURNS TABLE(start_pos INT) AS $$
-        DECLARE
-            pos INT := 1;
-            sub_text_len INT := LENGTH(sub_text);
-            main_text_len INT := LENGTH(main_text);
-        BEGIN
-            WHILE pos <= main_text_len - sub_text_len + 1 LOOP
-                IF LOWER(SUBSTRING(main_text FROM pos FOR sub_text_len)) = LOWER(sub_text) THEN
-                    start_pos := pos;
-                    RETURN NEXT;
-                END IF;
-                pos := pos + 1;
-            END LOOP;
-        END;
-        $$ LANGUAGE plpgsql IMMUTABLE;
-        """
-
-        # Execute the function creation query
-        cls.execute_query(create_function_sql, fetch_results=False)
-
-        # Main query to search cells
+        # Every start position is checked, so overlapping matches are included
         pattern = cls.build_ilike_pattern(search_key)
         query = """
         SELECT
@@ -314,7 +291,10 @@ class SQLQueryHandler:
                 SELECT
                     ARRAY[start_pos - 1, start_pos + LENGTH(%s) - 1]
                     FROM
-                        get_substring_positions(value, %s)
+                        generate_series(1, LENGTH(value) - LENGTH(%s) + 1) AS start_pos
+                    WHERE
+                        LOWER(SUBSTRING(value FROM start_pos FOR LENGTH(%s))) = LOWER(%s)
+                    ORDER BY start_pos
                 ) AS indices
         FROM
             model_hub_cell
@@ -325,7 +305,8 @@ class SQLQueryHandler:
             AND status = 'pass';
         """
 
-        return cls.execute_query(query, (search_key, search_key, pattern, dataset_id))
+        params = (search_key,) * 4 + (pattern, dataset_id)
+        return cls.execute_query(query, params)
 
     @classmethod
     def get_all_templates(
