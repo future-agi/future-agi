@@ -350,7 +350,13 @@ const ContentCard = ({
           ) : effectiveViewMode === "json" ||
             (isJson && effectiveViewMode !== "markdown") ? (
             /* JSON/Raw — clamped preview + plain-text fallback above MAX_HIGHLIGHT */
-            <CodeBlock text={jsonPretty} language="json" bare maxHeight={0} />
+            <CodeBlock
+              text={jsonPretty}
+              language="json"
+              bare
+              maxHeight={0}
+              showAll={previewLimit != null ? showAll : undefined}
+            />
           ) : (
             /* Plain text / Markdown (GFM table support) */
             <Box
