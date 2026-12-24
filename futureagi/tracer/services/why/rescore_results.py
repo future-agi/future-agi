@@ -306,3 +306,10 @@ def latest(explanation) -> dict | None:
         return None
     metric = (explanation.request or {}).get("metric") or {}
     return read(found, str(metric.get("output") or "").upper())
+
+
+def allowed(state: dict | None) -> bool:
+    """Whether a new re-score may start, given ``latest``'s state: there is
+    none yet, or the newest failed (a stopped or late run that still answered
+    every row reads completed)."""
+    return state is None or bool(state["status"] == FAILED)

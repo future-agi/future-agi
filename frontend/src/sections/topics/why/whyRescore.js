@@ -24,12 +24,9 @@ const isText = (value) => typeof value === "string" && value.trim() !== "";
 const isRow = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
-/**
- * The re-score an explanation offers, `{ label, newLabel }` ("Re-score with
- * v4"), or null: only for a change in how the number is measured that the
- * eval itself caused, whose change names the version it made the default.
- */
-export function rescoreOffer(explanation) {
+// The re-score's label for a change in how the number is measured that the
+// eval itself caused, whose change names the version it made the default.
+function offerLabel(explanation) {
   const result = explanation?.result;
   if (explanation?.status !== "completed") return null;
   if (result?.family !== "measurement") return null;
@@ -45,6 +42,16 @@ export function rescoreOffer(explanation) {
 }
 
 /**
+ * The re-score an explanation offers, `{ label, newLabel }` ("Re-score with
+ * v4"), or null: only for the eval's own change (see `offerLabel`), and only
+ * while the server allows a new one (`rescore_allowed`).
+ */
+export function rescoreOffer(explanation) {
+  if (explanation?.rescore_allowed === false) return null;
+  return offerLabel(explanation);
+}
+
+/**
  * The ⋯ menu's re-score once one has finished: a toggle between the
  * re-scored ruler and the original scores, as the design's "Re-score with
  * v4" toggles, under the same label ("Showing the original scores
@@ -53,7 +60,7 @@ export function rescoreOffer(explanation) {
  * pick then shows), or null while no finished re-score is saved.
  */
 export function rescoreToggle(explanation, showsOriginal = false) {
-  const offer = rescoreOffer(explanation);
+  const offer = offerLabel(explanation);
   const model = rescoreModel(explanation);
   if (!offer || model?.status !== RESCORE_STATUS.COMPLETED) return null;
   return {
