@@ -462,7 +462,7 @@ func (d *Dir) RemoveOwner(owner string) (removed, others int, err error) {
 			continue
 		}
 		if readErr != nil {
-			return 0, 0, fmt.Errorf("a record that may be the owner's cannot be read: %w", readErr)
+			return 0, 0, unknownOwner(readErr)
 		}
 		switch is, known := ownerIn(line, owner); {
 		case is:
@@ -508,7 +508,7 @@ func (d *Dir) removeSetAside(owner string) (removed, others int, err error) {
 			continue
 		}
 		if readErr != nil {
-			err = readErr
+			err = unknownOwner(readErr)
 			continue
 		}
 		is, known := ownerIn(line, owner)
@@ -527,10 +527,17 @@ func (d *Dir) removeSetAside(owner string) (removed, others int, err error) {
 	return removed, others, err
 }
 
+// unknownOwner is the error of a record that the disk does not give: it can be
+// anybody's.
+func unknownOwner(err error) error {
+	return fmt.Errorf("a record cannot be read, so its organization is unknown: %w", err)
+}
+
 // RecordsOf counts owner's records in the state folder at path, and the damaged
-// ones that do not say whose they are. It is for a folder that this gateway does
-// not use: it only reads, and does not ask for the lock. kinds are the names of
-// its Dirs. A folder that does not exist holds none.
+// ones that do not say whose they are. Among them are writes that a kill cut off:
+// they stay until a gateway opens the folder. It is for a folder that this gateway
+// does not use: it only reads, and does not ask for the lock. kinds are the names
+// of its Dirs. A folder that does not exist holds none.
 func RecordsOf(path, owner string, kinds ...string) (records, others int, err error) {
 	for _, kind := range kinds {
 		for _, folder := range []string{filepath.Join(path, kind), filepath.Join(path, kind, unreadableDir)} {
@@ -543,7 +550,7 @@ func RecordsOf(path, owner string, kinds ...string) (records, others int, err er
 			}
 			var names []string
 			for _, e := range entries {
-				if strings.HasSuffix(e.Name(), recordSuffix) {
+				if strings.HasSuffix(e.Name(), recordSuffix) || strings.HasPrefix(e.Name(), tempPrefix) {
 					names = append(names, e.Name())
 				}
 			}
@@ -551,7 +558,7 @@ func RecordsOf(path, owner string, kinds ...string) (records, others int, err er
 				switch is, known := ownerIn(r.header, owner); {
 				case errors.Is(r.err, os.ErrNotExist): // removed meanwhile
 				case r.err != nil:
-					err = r.err
+					err = unknownOwner(r.err)
 				case is:
 					records++
 				case !known:

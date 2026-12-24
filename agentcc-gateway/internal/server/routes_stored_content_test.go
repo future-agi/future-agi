@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -163,11 +164,48 @@ func TestStoredContentInAFolderLeftBehindByAMoveToRedis(t *testing.T) {
 	if w := doReplicaHTTP(srv, http.MethodGet, "/v1/files/"+inRedis, replicaOwnerToken, nil, nil); w.Code != http.StatusOK {
 		t.Errorf("a refused removal took the file in Redis: %d", w.Code)
 	}
-	if err := os.Remove(left); err != nil {
+	content, err := os.ReadFile(left)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if status, code := removeContent(srv); status != http.StatusOK {
-		t.Fatalf("once the old folder holds none of its files: %d %s", status, code)
+
+	// A kill during the upload leaves the file under a name that begins so.
+	cutOff := filepath.Join(filepath.Dir(left), ".tmp-1")
+	if err := os.Rename(left, cutOff); err != nil {
+		t.Fatal(err)
+	}
+	if status, code := removeContent(srv); status != http.StatusServiceUnavailable || code != codeStateFolderLeftBehind {
+		t.Fatalf("with an upload that a kill cut off: %d %s", status, code)
+	}
+
+	// What cannot be read may be its own.
+	for _, unreadable := range []string{left, filepath.Join(path, "responses")} {
+		if err := errors.Join(os.RemoveAll(cutOff), os.RemoveAll(unreadable)); err != nil {
+			t.Fatal(err)
+		}
+		if unreadable == left {
+			err = os.Mkdir(unreadable, 0o700)
+		} else {
+			err = os.WriteFile(unreadable, nil, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status, code := removeContent(srv); status != http.StatusServiceUnavailable || code != codeStateFolderNotInUse {
+			t.Errorf("%s cannot be read: %d %s", unreadable, status, code)
+		}
+		if err := os.Remove(unreadable); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Cut off before it says whose it is.
+	if err := os.WriteFile(cutOff, content[:bytes.Index(content, []byte("alpha"))+2], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := doReplicaHTTP(srv, http.MethodDelete, "/-/orgs/alpha/stored-content", replicaAdminToken, nil, nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"damaged_left":1`) {
+		t.Fatalf("once the old folder holds none of its files: %d %s", w.Code, w.Body)
 	}
 	if records, _, err := statedir.RecordsOf(path, "beta", "files"); records != 1 || err != nil {
 		t.Errorf("the other organization's files in the old folder: %d, %v", records, err)

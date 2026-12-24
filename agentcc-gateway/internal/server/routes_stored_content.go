@@ -108,7 +108,7 @@ func (s *Server) unusedStateDir(orgID string) (damaged int, code, reason string)
 	}
 	records, damaged, err := statedir.RecordsOf(path, orgID, filesStateDir, responsesStateDir)
 	if err != nil {
-		return 0, codeStateFolderNotInUse, fmt.Sprintf("the state folder %s, which the gateway does not use with Redis, cannot be read: %v", path, err)
+		return 0, codeStateFolderNotInUse, fmt.Sprintf("the state folder %s, which the gateway does not use with Redis, cannot be looked through: %v", path, err)
 	}
 	if records > 0 {
 		return 0, codeStateFolderLeftBehind, fmt.Sprintf("the state folder %s, which the gateway does not use with Redis, still holds %d records of the organization. "+
