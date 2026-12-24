@@ -1320,3 +1320,241 @@ def test_platform_landing_pending_sees_committed_settlement_with_stale_job(
         )
         is False
     )
+
+
+@pytest.mark.django_db
+def test_recover_stalled_conversations_skips_received_jobs(
+    organization, settings
+) -> None:
+    from simulate.services.harness_design_review import (
+        AWAITING_APPROVAL,
+        READING,
+        REVIEW_KEY,
+    )
+    from simulate.services.harness_held_builds import HOLD_KEY
+    from simulate.services.hosted_harness_conversation import (
+        recover_stalled_conversations,
+    )
+
+    settings.ALK_HOSTED_BUILDER_SESSION = True
+    conv_ids: list[str] = []
+    cases = [
+        ("received-reading", {REVIEW_KEY: {"status": READING}}),
+        ("received-awaiting", {REVIEW_KEY: {"status": AWAITING_APPROVAL}}),
+        ("received-held", {HOLD_KEY: {"agent_version_id": str(uuid4())}}),
+    ]
+    for key, metadata in cases:
+        payload = _payload()
+        payload["metadata"] = {**(payload.get("metadata") or {}), **metadata}
+        job, _ = create_hosted_job(organization, payload, idempotency_key=key)
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            state=HostedHarnessJob.State.RECEIVED
+        )
+        conv = ensure_conversation(job)
+        conv_ids.append(str(conv.id))
+
+    scheduled: list[str] = []
+    recover_stalled_conversations(scheduled.append)
+    for conv_id in conv_ids:
+        assert conv_id not in scheduled
+
+
+@pytest.mark.django_db
+def test_ensure_conversation_runtime_never_boots_sandbox_after_reading_failed(
+    organization,
+) -> None:
+    from simulate.services.harness_design_review import READING_FAILED, REVIEW_KEY
+
+    payload = _payload()
+    payload["metadata"] = {
+        **(payload.get("metadata") or {}),
+        REVIEW_KEY: {"status": READING_FAILED},
+    }
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="reading-failed-no-sandbox"
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        state=HostedHarnessJob.State.FAILED,
+        current_attempt_number=0,
+    )
+    job.refresh_from_db()
+    conv = ensure_conversation(job)
+
+    provider = _Provider()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = provider
+    with patch.object(
+        gateway,
+        "_start_chat_sandbox",
+        side_effect=AssertionError("_start_chat_sandbox must not be called"),
+    ):
+        assert (
+            gateway.ensure_conversation_runtime(
+                job, conversation=conv, endpoint_base_url=URL
+            )
+            is None
+        )
+    assert provider.uploads == {}
+
+    # Also verify the in-lock race: stale in-memory job says FAILED without reading_failed
+    # while DB is FAILED + reading_failed, AND an existing orphan chat lease is retired.
+    orphan = Lease.no_workspace_objects.create(
+        conversation=conv,
+        attempt=None,
+        provider_ref="stale-orphan-sandbox",
+        state=Lease.State.ACTIVE,
+        token_hash="h",
+        fence_hash="f",
+        expires_at=timezone.now() + timedelta(minutes=10),
+        heartbeat_at=timezone.now(),
+    )
+    stale_job = HostedHarnessJob.no_workspace_objects.get(pk=job.id)
+    stale_job.state = HostedHarnessJob.State.FAILED
+    stale_job.payload = {**stale_job.payload, "metadata": {}}
+    with patch.object(
+        gateway,
+        "_start_chat_sandbox",
+        side_effect=AssertionError(
+            "_start_chat_sandbox must not be called on stale read"
+        ),
+    ):
+        assert (
+            gateway.ensure_conversation_runtime(
+                stale_job, conversation=conv, endpoint_base_url=URL
+            )
+            is None
+        )
+    orphan.refresh_from_db()
+    assert orphan.state == Lease.State.EXPIRED
+    assert provider.deleted == ["stale-orphan-sandbox"]
+
+
+@pytest.mark.django_db
+def test_ensure_conversation_runtime_never_boots_sandbox_after_held_build_failed(
+    organization,
+) -> None:
+    from simulate.services.harness_held_builds import HOLD_STAGE
+
+    payload = _payload()
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="held-failed-no-sandbox"
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        state=HostedHarnessJob.State.FAILED,
+        current_attempt_number=0,
+        failure={"code": "agent_check_failed", "stage": HOLD_STAGE},
+    )
+    job.refresh_from_db()
+    conv = ensure_conversation(job)
+
+    provider = _Provider()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = provider
+    with patch.object(
+        gateway,
+        "_start_chat_sandbox",
+        side_effect=AssertionError("_start_chat_sandbox must not be called"),
+    ):
+        assert (
+            gateway.ensure_conversation_runtime(
+                job, conversation=conv, endpoint_base_url=URL
+            )
+            is None
+        )
+    assert provider.uploads == {}
+
+
+@pytest.mark.django_db
+def test_launched_attempt_failed_at_understanding_agent_still_allows_chat(
+    organization,
+) -> None:
+    from simulate.services.harness_design_review import READING_STAGE
+    from simulate.services.hosted_harness_conversation import (
+        serialize_conversation,
+        unbuilt_prelaunch_closed,
+    )
+
+    payload = _payload()
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="launched-understanding-failed"
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        state=HostedHarnessJob.State.FAILED,
+        current_attempt_number=1,
+        failure={"code": "seed_not_accepted", "stage": READING_STAGE},
+    )
+    job.refresh_from_db()
+    conv = ensure_conversation(job)
+    conv.latest_workspace_object_key = "ws/checkpoint.tar.gz"
+    conv.save(update_fields=["latest_workspace_object_key"])
+
+    assert unbuilt_prelaunch_closed(job) is False
+    assert serialize_conversation(conv)["runtime"]["available"] is True
+    _, msg, created = enqueue_message(
+        job,
+        content="Please retry the build",
+        client_request_id="req-launched-1",
+        base_url=URL,
+    )
+    assert created is True
+    assert msg.content == "Please retry the build"
+
+
+@pytest.mark.django_db
+def test_enqueue_message_refuses_reading_failed_and_discarded_but_allows_post_retry(
+    organization,
+) -> None:
+    from simulate.services.harness_design_review import (
+        APPROVED,
+        DISCARDED,
+        READING_FAILED,
+        REVIEW_KEY,
+    )
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.hosted_harness_conversation import serialize_conversation
+
+    payload = _payload()
+    payload["metadata"] = {
+        **(payload.get("metadata") or {}),
+        REVIEW_KEY: {"status": READING_FAILED},
+    }
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="enqueue-reading-failed-retry"
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        state=HostedHarnessJob.State.FAILED,
+        current_attempt_number=0,
+    )
+    job.refresh_from_db()
+    conv = ensure_conversation(job)
+    assert serialize_conversation(conv)["runtime"]["available"] is False
+
+    with pytest.raises(HostedHarnessError) as exc_rf:
+        enqueue_message(job, content="hello", client_request_id="req-rf", base_url=URL)
+    assert exc_rf.value.status_code == 409
+    assert exc_rf.value.code == "conversation_closed"
+
+    job.payload["metadata"][REVIEW_KEY]["status"] = DISCARDED
+    job.save(update_fields=["payload"])
+    assert serialize_conversation(conv)["runtime"]["available"] is False
+    with pytest.raises(HostedHarnessError) as exc_disc:
+        enqueue_message(
+            job, content="hello", client_request_id="req-disc", base_url=URL
+        )
+    assert exc_disc.value.status_code == 409
+    assert exc_disc.value.code == "conversation_closed"
+
+    # After retry succeeds (approved + attempt ran + completed), chat works again.
+    job.payload["metadata"][REVIEW_KEY]["status"] = APPROVED
+    job.state = HostedHarnessJob.State.COMPLETED
+    job.current_attempt_number = 1
+    job.save(update_fields=["payload", "state", "current_attempt_number"])
+    conv.latest_workspace_object_key = "ws/post-retry.tar.gz"
+    conv.save(update_fields=["latest_workspace_object_key"])
+    conv.refresh_from_db()
+    assert serialize_conversation(conv)["runtime"]["available"] is True
+    _, msg, created = enqueue_message(
+        job, content="post retry chat", client_request_id="req-ok", base_url=URL
+    )
+    assert created is True
+    assert msg.content == "post retry chat"

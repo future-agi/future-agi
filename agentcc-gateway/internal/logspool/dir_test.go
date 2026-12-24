@@ -225,20 +225,86 @@ func TestFolderSpoolPassesOverABatchTheDiskDoesNotGive(t *testing.T) {
 	}
 }
 
+// The order is that of writing, which is not that of the batches' times: the sends
+// of one flush make theirs at the same time.
 func TestFolderSpoolKeepsTheOrderOverARestart(t *testing.T) {
 	s, restart := openSpool(t, t.TempDir(), 1<<20)
 	now := time.Now()
 	var want []string
-	for i := range 12 { // the names of the files are in no order
-		id := fmt.Sprintf("req-%02d", i)
-		b := batch(t, entry("org-a", id, 1, now))
-		b.SpooledAt = now.Add(time.Duration(i) * time.Second)
-		b.Seal(testKey)
-		putBatch(t, s, b)
-		want = append(want, id)
+	add := func(from, to int) {
+		for i := from; i < to; i++ { // the names of the files are in no order
+			id := fmt.Sprintf("req-%02d", i)
+			b := batch(t, entry("org-a", id, 1, now))
+			b.SpooledAt = now.Add(-time.Duration(i) * time.Second)
+			b.Seal(testKey)
+			putBatch(t, s, b)
+			want = append(want, id)
+		}
 	}
+	add(0, 12)
+	// A batch that is written again keeps its place.
+	l, first := lease(t, s), oldest(t, s)
+	first.Attempts++
+	first.Seal(testKey)
+	if err := l.Update(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	s = restart()
+	add(12, 15)
 	if got := requestIDs(t, restart()); !reflect.DeepEqual(got, want) {
 		t.Fatalf("after a restart the oldest is not first: %v", got)
+	}
+}
+
+func oldest(t *testing.T, s Spool) *Batch {
+	t.Helper()
+	got, err := s.Oldest(context.Background(), 1)
+	if err != nil || len(got) != 1 || got[0].Batch == nil {
+		t.Fatalf("the oldest batch: %+v, %v", got, err)
+	}
+	return got[0].Batch
+}
+
+// The gateway is killed while it sends the oldest batch that the disk gives. The
+// control plane may have that one, so the next gateway has to know which it was.
+func TestTheBatchThatWasBeingSentIsFoundAfterAKill(t *testing.T) {
+	for name, unreadable := range map[string]bool{"written in another order than their times": false, "the disk does not give the oldest": true} {
+		t.Run(name, func(t *testing.T) {
+			path, now := t.TempDir(), time.Now()
+			s, restart := openSpool(t, path, 1<<20)
+			for i, id := range []string{"req-1", "req-2", "req-3"} {
+				b := batch(t, entry("org-a", id, 1, now))
+				b.SpooledAt = now.Add(-time.Duration(i) * time.Second)
+				b.Seal(testKey)
+				putBatch(t, s, b)
+			}
+			file := filepath.Join(path, "logs", statedir.Name(oldest(t, s).ID)+".rec")
+			if unreadable {
+				if err := os.Rename(file, file+".away"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(file, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sent := oldest(t, s)
+			if err := lease(t, s).Sending(context.Background(), sent.ID); err != nil {
+				t.Fatal(err)
+			}
+			if unreadable {
+				if err := errors.Join(os.Remove(file), os.Rename(file+".away", file)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s = restart()
+			ids, err := s.Unsure(context.Background())
+			if err != nil || !slices.Contains(ids, sent.ID) {
+				t.Errorf("the next gateway takes %d batches for those that the control plane may have (%v), and not the one that was on its way", len(ids), err)
+			}
+			if got := requestIDs(t, s); !reflect.DeepEqual(got, []string{"req-1", "req-2", "req-3"}) {
+				t.Errorf("the spool holds %v after it", got)
+			}
+		})
 	}
 }
 
