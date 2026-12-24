@@ -124,6 +124,7 @@ export default function AutoReloadForm({ summary, canBuy }) {
     : reloadReasonText(reason.code, {
         enabled: reason.enabled,
         canTurnOn: canBuy,
+        hasCard: !reload || !!card,
       });
   // Turning off an existing preference is independent of buying credits.
   // Keep the switch visible after an unsaved revocation, but never offer

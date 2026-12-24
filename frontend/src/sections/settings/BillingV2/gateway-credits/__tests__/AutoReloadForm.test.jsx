@@ -422,7 +422,7 @@ describe("AutoReloadForm and the card it agrees to", () => {
   });
 
   it.each([
-    ["no card is saved", { data: { ...RELOAD, enabled: false, next_payment_method: null } }, /^Add a payment method/],
+    ["no card is saved", { data: { ...RELOAD, enabled: false, next_payment_method: null } }, /add a card or make a saved one the default/],
     ["the card cannot be read", { data: undefined, isError: true }, /could not be read/],
     ["the card is still being read", { data: undefined }, /^Reading your saved card/],
   ])("offers no agreement while %s, but reload can be turned off", async (_when, answer, words) => {
@@ -438,18 +438,26 @@ describe("AutoReloadForm and the card it agrees to", () => {
     expect(save.mutate.mock.calls[0][0].auto_reload.enabled).toBe(false);
   });
 
-  it("says that the card was removed, which only cloud billing knows", () => {
-    reload.data = {
-      ...RELOAD,
-      enabled: false,
-      last_failure_reason: "payment_method_removed",
-      reload_payment_method: null,
-    };
-    render(<AutoReloadForm summary={ENABLED} canBuy />);
-    expect(
-      screen.getByText(/turned off because the card it charged was removed/),
-    ).toBeInTheDocument();
-  });
+  it.each([
+    ["another card is left", CARD, /Turn it on again to use your default card/],
+    ["no card is left", null, /Add a card, then turn it on again/],
+  ])(
+    "says that the card was removed, which only cloud billing knows: %s",
+    (_when, left, advice) => {
+      reload.data = {
+        ...RELOAD,
+        enabled: false,
+        last_failure_reason: "payment_method_removed",
+        reload_payment_method: null,
+        next_payment_method: left,
+      };
+      render(<AutoReloadForm summary={ENABLED} canBuy />);
+      const notice = screen.getByText(
+        /turned off because the card it charged was removed/,
+      );
+      expect(notice).toHaveTextContent(advice);
+    },
+  );
 });
 
 // This release runs no automatic reload, and the server says so for every

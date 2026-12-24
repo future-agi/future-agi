@@ -27,7 +27,7 @@ export const CONSENT_INCOMPLETE_TEXT =
   "Set the reload threshold and amount to see the charge you authorize.";
 export const CARD_READING_TEXT = "Reading your saved card…";
 export const CARD_MISSING_TEXT =
-  "Add a payment method on the Billing page before you turn on auto-reload.";
+  "On the Billing page, add a card or make a saved one the default before you turn on auto-reload.";
 export const CARD_UNREADABLE_TEXT =
   "Your saved card could not be read, so auto-reload cannot be agreed to right now. Reload this page to try again.";
 export const CONSENT_EVERY_SAVE_NOTE =
