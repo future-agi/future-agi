@@ -48,9 +48,10 @@ vi.mock("../VoiceRightPanel", () => ({
 vi.mock(
   "src/sections/annotations/queues/components/add-to-queue-dialog",
   () => ({
-    default: ({ sourceType, sourceIds }) => (
+    default: ({ anchorEl, sourceType, sourceIds }) => (
       <div
         data-testid="add-to-queue-dialog"
+        data-open={String(Boolean(anchorEl))}
         data-source-type={sourceType}
         data-source-ids={sourceIds.join(",")}
       />
@@ -355,7 +356,7 @@ describe("VoiceDetailDrawerV2 viewer write guard", () => {
     mocks.canEdit = true;
   });
 
-  it("ignores write actions when canEdit is false", async () => {
+  it("ignores write actions when canEdit is false", () => {
     mocks.canEdit = false;
     const onAnnotate = vi.fn();
     renderWithClient(
@@ -380,6 +381,9 @@ describe("VoiceDetailDrawerV2 viewer write guard", () => {
     });
 
     expect(onAnnotate).not.toHaveBeenCalled();
-    expect(screen.queryByTestId("add-to-queue-dialog")).not.toBeInTheDocument();
+    expect(screen.getByTestId("add-to-queue-dialog")).toHaveAttribute(
+      "data-open",
+      "false",
+    );
   });
 });
