@@ -45,7 +45,9 @@ _BEGIN = re.compile(
 )
 
 # What happened, when it stands directly behind the step.
-_STATUS = re.compile(r"(?:HTTP\+SSE stream: |HTTP\+SSE message endpoint: )?http (\d{3})\b")
+_STATUS = re.compile(
+    r"(?:HTTP\+SSE stream: |HTTP\+SSE message endpoint: )?http (\d{3})\b"
+)
 _RPC = re.compile(r"JSON-RPC error(?: (-32[0-7]\d\d))?\Z")
 _EGRESS = "egress refused: "
 _WORDS = (
@@ -108,10 +110,10 @@ _ADDRESS = re.compile(
 def shown_error(text: str, address: object) -> str:
     """The error of a server, for every member to read.
 
-    A server can repeat its key when it refuses, in any spelling. So nothing it
-    wrote is shown: the answer is put together here from the step that failed,
-    the scheme and host of the server's own ``address``, and "http" with the
-    status or the kind of fault. A text that is not the gateway's is "failed".
+    What the server itself wrote is not shown. The answer is put together here
+    from the step that failed, the scheme and host of the server's ``address``,
+    and "http" with the status or the kind of fault. A text that is not the
+    gateway's is "failed".
     """
     for sentence in _SENTENCES:
         # An older gateway puts a code or a cause behind it.
@@ -146,7 +148,7 @@ def _what_happened(text: str) -> str:
 
 
 def _place(address: object) -> str:
-    """" https://host" of ``address``, or "" when its host is not certain."""
+    """Where the server is, or nothing when the host of ``address`` is not certain."""
     if not isinstance(address, str):
         return ""
     try:

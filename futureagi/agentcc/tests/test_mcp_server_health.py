@@ -237,7 +237,10 @@ def test_the_gateways_own_words_are_shown_as_they_are(text):
         (f"JSON-RPC error {KEY}", f"connect {AT}: failed"),
         (f"refused by the gateway ({KEY})", f"connect {AT}: failed"),
         (f"egress refused: a {KEY} address", f"connect {AT}: failed"),
-        (f"config_invalid: url {IN_PATH} does not do", f"config_invalid: url {AT} does not do"),
+        (
+            f"config_invalid: url {IN_PATH} does not do",
+            f"config_invalid: url {AT} does not do",
+        ),
     ],
 )
 def test_nothing_that_the_server_wrote_is_shown(text, shown):

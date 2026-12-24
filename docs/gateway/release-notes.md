@@ -1286,14 +1286,23 @@ refused for those other reasons. **What to do:** nothing.
   could not be reached.
 - A server that the gateway has not called yet, or that waits for a person's own
   sign-in, still reads "Configured".
-- The error names a server by the scheme and host of its address only.
+- The error is in the gateway's words: the step that failed, the scheme and host
+  of the server's address, and the HTTP status or the kind of network fault, such
+  as `initialize https://mcp.example.com: http 401`. What the server itself
+  answered is not passed on. The gateway's log lines about a server that does not
+  connect, and about a lost connection, follow the same rule.
+- When the settings of a working server are changed and the new ones do not
+  connect, the gateway goes on with the earlier ones. The page says "Healthy, the
+  new settings do not connect".
 - `GET /agentcc/gateways/{id}/mcp-status/` returns `healthy`, `tool_count`,
   `last_error` and `last_refreshed_at` with each server, and the totals of
   tools, resources and prompts. They were always 0.
 
-Proof: `test_mcp_server_health.py`.
+Proof: `test_mcp_server_health.py`, `mcp_failure_words_test.go`,
+`entry_redact_test.go`.
 
-**Who notices:** everybody who opens these pages. **What to do:** look at a
+**Who notices:** everybody who opens these pages, and an operator who searches
+the log for the text of a server's answer. **What to do:** look at a
 server that now reads Unhealthy: its error is shown with it.
 
 ### Alert rules count the requests that the gateway refuses before routing

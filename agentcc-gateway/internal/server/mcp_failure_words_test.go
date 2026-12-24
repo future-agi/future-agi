@@ -15,9 +15,9 @@ import (
 
 const storedMCPKey = "Ab3xK9mQ7tRz2LwV5nYc8HdJ"
 
-// A server that refuses repeats what it was sent, and these repeat it in every
-// place an answer has. The status and the log say which step failed, where, and
-// how, in the gateway's words, and nothing the server wrote.
+// These servers write what they were sent into every place an answer has. The
+// status and the log say which step failed, where, and how, in the gateway's
+// words, and nothing the server wrote.
 func TestMCPStatusSaysNothingTheServerWrote(t *testing.T) {
 	// echoed is the credential as the server got it, and as it can write it.
 	echoed := func(r *http.Request) string {

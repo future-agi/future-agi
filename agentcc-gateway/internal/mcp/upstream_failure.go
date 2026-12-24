@@ -20,10 +20,10 @@ import (
 )
 
 // upstream_failure.go says how an MCP server failed, for a server's last_error
-// and for the log. What the server itself wrote never stands in it: a server
-// can repeat a credential it was sent, in any spelling. So the words are not
-// the error's text with something taken out; they are chosen here by what the
-// error is, and an error that nothing here knows is only "failed".
+// and for the log. What the server itself wrote is not the gateway's to pass on.
+// So the words are not the error's text with something taken out: they are
+// chosen here by what the error is, and an error that nothing here knows is only
+// "failed".
 //
 // The backend rebuilds a last_error from the same words before a member reads
 // it (agentcc/services/mcp_server_health.py): new words need a line there too.
