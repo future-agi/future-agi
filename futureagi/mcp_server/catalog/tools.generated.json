@@ -18109,13 +18109,21 @@
               "yes",
               "no"
             ]
+          },
+          "change_kind": {
+            "title": "Change kind",
+            "description": "A fix skips the rebuild; a policy change rebuilds.",
+            "type": "string",
+            "enum": [
+              "fix",
+              "policy"
+            ]
           }
         },
         "additionalProperties": false,
         "required": [
           "id",
-          "nudge_id",
-          "answer"
+          "nudge_id"
         ]
       },
       "annotations": {
@@ -18134,7 +18142,8 @@
           ],
           "query": [],
           "body": [
-            "answer"
+            "answer",
+            "change_kind"
           ]
         }
       },

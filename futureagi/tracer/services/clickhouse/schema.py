@@ -1619,6 +1619,7 @@ CREATE TABLE IF NOT EXISTS simulate_agent_version (
     description Nullable(String),
     release_notes Nullable(String),
     configuration_snapshot String DEFAULT '{}',
+    rule_change_kind Nullable(String),
     commit_message Nullable(String),
     agent_definition_id UUID,
     organization_id UUID,
