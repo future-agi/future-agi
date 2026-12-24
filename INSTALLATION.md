@@ -2045,6 +2045,13 @@ topics are other topics even where a name is the same: a link, an alert or a
 saved explanation about an old one no longer finds it. Reading the last 30 days
 again uses AI credits as the first time did.
 
+Turning Topics on reads at most 20,000 sessions of the last 30 days, the newest
+week first, and nothing older. A project that took in more than that day by day
+gets only those back. So the command counts the readings of the last 30 days
+first, and checks the month's AI credits: with more than 20,000 of them, or no
+credits left, it says so and erases nothing. Add `--accept-loss` to erase all
+the same.
+
 ```bash
 docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py topics_erase --organization <organization-id> --project <project-id> --scope project
 ```

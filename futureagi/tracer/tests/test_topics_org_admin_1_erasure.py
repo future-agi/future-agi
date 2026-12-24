@@ -313,7 +313,7 @@ def test_only_a_whole_project_is_erased_without_a_subjects_file(
 
 
 # ─── A whole project, to be read from the start ──────────────────────────────
-def _erase_project(project) -> str:
+def _erase_project(project, *more) -> str:
     out = StringIO()
     call_command(
         "topics_erase",
@@ -323,6 +323,7 @@ def _erase_project(project) -> str:
         str(project.id),
         "--scope",
         "project",
+        *more,
         stdout=out,
     )
     return out.getvalue().strip()
@@ -475,6 +476,66 @@ def test_a_project_whose_topics_is_on_is_not_erased(observe_project, enabled, st
         _erase_project(observe_project)
 
     assert _topics_rows(observe_project) == held
+
+
+def test_readings_a_start_would_not_read_again_are_kept(observe_project, monkeypatch):
+    """A start reads the last 30 days up to a limit. With more readings of
+    them than that, the command says so and erases nothing unless told to."""
+    from tracer.services.topics import setup_preview
+
+    _made_by_topics(observe_project)
+    _fact(observe_project, str(uuid.uuid4()))
+    # Not of the last 30 days, which no start reads: not counted.
+    long_ago = timezone.now() - timedelta(days=31)
+    _fact(observe_project, str(uuid.uuid4()), started_at=long_ago)
+    held = _topics_rows(observe_project)
+    monkeypatch.setattr(setup_preview, "BACKFILL_MAX_UNITS", 1)
+
+    with pytest.raises(CommandError, match="holds 2 readings.*at most 1.*accept-loss"):
+        _erase_project(observe_project)
+    assert _topics_rows(observe_project) == held
+
+    assert _erase_project(observe_project, "--accept-loss").startswith("Erased ")
+    assert not any(_topics_rows(observe_project).values())
+
+
+def test_a_project_with_no_credits_left_is_kept(observe_project, monkeypatch):
+    """A start is refused once the month's credits are used up, so what was
+    read stays. Basic reading uses none."""
+    from tracer.models.topics import TopicConfig
+
+    config = _made_by_topics(observe_project)
+    held = _topics_rows(observe_project)
+    monkeypatch.setattr(erasure, "_credits_used_up", lambda project_id: True)
+
+    with pytest.raises(CommandError, match="AI credits.*accept-loss"):
+        _erase_project(observe_project)
+    assert _topics_rows(observe_project) == held
+
+    TopicConfig.objects.filter(pk=config.pk).update(basic_only=True)
+    assert _erase_project(observe_project).startswith("Erased ")
+
+
+def test_accepting_a_loss_goes_with_a_whole_project(observe_project, tmp_path):
+    with pytest.raises(CommandError, match="goes with --scope project"):
+        call_command(
+            "topics_erase",
+            "--organization",
+            str(observe_project.organization_id),
+            "--project",
+            str(observe_project.id),
+            "--scope",
+            "sessions",
+            "--subjects-file",
+            _subjects(tmp_path, ["x"]),
+            "--accept-loss",
+        )
+
+
+def test_the_days_a_start_reads_are_the_ones_counted():
+    from tfc.temporal.topics import enable
+
+    assert erasure.READ_AGAIN_DAYS == enable.WINDOW_DAYS
 
 
 def test_topics_erase_is_an_operator_command():
