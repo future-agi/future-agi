@@ -224,6 +224,29 @@ def test_a_version_or_a_release_is_credited_alike_at_whatever_hour_it_ships(
     assert min(part for _, part in told.values()) >= 0.9, told
 
 
+def test_a_model_that_reaches_a_few_more_each_day_is_all_of_what_moved(
+    observe_project,
+):
+    """A quarter of the sessions the first day, half the second, then all of
+    them; and one that stays at a quarter, whose move is a quarter as big."""
+
+    def ran(reached):
+        def sessions(hour):
+            day = max(0, (hour - SHIPPED) // 24)
+            new = 0 if hour < SHIPPED else reached[min(day, len(reached) - 1)]
+            return [(OLD, HOURLY - new)] * (new < HOURLY) + [(NEW, new)] * (new > 0)
+
+        return sessions
+
+    for reached in ((5, 10, HOURLY), (5,)):
+        rollout = ran(reached)
+        metric = _topic(observe_project, "model", rollout, {OLD: 20, NEW: 8})
+        found = [event for event in _models(rollout, 14) if event["ref"].endswith(NEW)]
+        result = _asked(observe_project, metric, "model", found, 14, "hour")
+        assert result["cause_event_id"] == found[0]["id"], reached
+        assert _explained(result, found[0]) >= 0.9, reached
+
+
 def test_a_weekend_without_the_agent_does_not_rule_out_a_switch_on_friday(
     observe_project,
 ):
