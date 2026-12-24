@@ -134,6 +134,23 @@ const V2_PLAN_KEYS = ["developer", "team", "business", "enterprise"];
 const V2_ADDON_KEYS = ["security_pack", "sandbox_burst"];
 const ADDON_CHARGE_ID = "addon-exact-charge";
 
+// The bank wants the customer to confirm the payment, so nothing has changed
+// yet. Sends them to the confirmation page, or passes on the server's message
+// when there is none. True when the reply was such a request.
+function handlePaymentConfirmation(result) {
+  if (result?.requires_action !== true) return false;
+  const confirmUrl = result.checkout_url || result.hosted_invoice_url;
+  if (confirmUrl) {
+    window.location.href = confirmUrl;
+  } else {
+    enqueueSnackbar(
+      result.message || "Your bank needs you to confirm this payment.",
+      { variant: "warning" },
+    );
+  }
+  return true;
+}
+
 function isV2AddonKey(key, pricingV2) {
   if (!key) return false;
   if (V2_ADDON_KEYS.includes(key) || isWarmPoolAddonKey(key)) return true;
@@ -1292,6 +1309,7 @@ export default function PricingPage() {
             );
             return;
           }
+          if (handlePaymentConfirmation(result)) return;
           enqueueSnackbar("Plan upgraded successfully!", {
             variant: "success",
           });
@@ -1397,6 +1415,10 @@ export default function PricingPage() {
     },
     onSuccess: (result) => {
       if (result?.checkout_url) return;
+      if (handlePaymentConfirmation(result)) {
+        closeUpgradeDialog();
+        return;
+      }
       // A 202 for a contract plan (Enterprise): the plan did not change, so
       // pass on the server's message instead of a success.
       if (result?.contact_sales === true) {
@@ -1440,7 +1462,7 @@ export default function PricingPage() {
         throw err;
       }
     },
-    onSuccess: (res, { agreed }) => {
+    onSuccess: (res, { plan, agreed }) => {
       if (res.askAgainBecause) {
         // The plan can have the add-on by now.
         queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
@@ -1456,7 +1478,13 @@ export default function PricingPage() {
         return;
       }
       const result = res.data?.result;
-      enqueueSnackbar(`${result?.plan || "Add-on"} add-on activated!`, {
+      if (handlePaymentConfirmation(result)) {
+        closeDialog();
+        return;
+      }
+      // The reply's own `plan` is the plan the add-on sits on.
+      const addonName = data?.addons?.find((a) => a.key === plan)?.display_name;
+      enqueueSnackbar(`${addonName || "Add-on"} add-on activated!`, {
         variant: "success",
       });
       if (result?.hard_cap_warning?.message) {
