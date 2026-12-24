@@ -50,7 +50,7 @@ from ee.agenthub.insights.llm import InsightModelError, Spend
 from ee.agenthub.topics import assign, choose, design, discover, drain, summarise
 from ee.agenthub.topics.naming import is_leftover
 from ee.agenthub.topics.refit import _next_version, _unit
-from tracer.services.topics import same, store
+from tracer.services.topics import analytics, same, store
 
 logger = structlog.get_logger(__name__)
 
@@ -240,6 +240,10 @@ def grow(
             looked_at += len(pool.facts)
             added += made
             placed += moved
+            if made or moved:
+                # Sessions that go to a topic there was change no topic: the
+                # reads that keep copies are told.
+                analytics.note_moved(project)
             if down:
                 logger.warning(
                     "topics_grow_model_unavailable", project_id=str(project.id)

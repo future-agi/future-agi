@@ -26,7 +26,7 @@ from tracer.models.topics import (
     TopicReviewItem,
     TopicTaxonomyVersion,
 )
-from tracer.services.topics import same, store
+from tracer.services.topics import analytics, same, store
 
 pytestmark = pytest.mark.django_db
 
@@ -486,6 +486,22 @@ def test_what_fits_a_topic_is_sorted_although_no_new_one_can_be_made(
     assert grow.grow(project.pk, "want") == 3
     assert not any("money back" in prompt for prompt in asked)
     assert len(prompts) == (1 if fails == "the design" else 2)
+
+
+def test_sorting_into_a_topic_there_was_moves_the_stamp_the_kept_reads_rest_on(
+    project, refunds, monkeypatch
+):
+    """No topic is touched and no edit made. A night that places nothing
+    drops no copy."""
+    models(monkeypatch, {"money": "Refunds"}, [])
+    add(project, 60, "money back", E1)
+    before = analytics.lens_stamp(project, "want")
+    assert grow.grow(project.pk, "want") == 0
+    assert set(where(project).values()) == {("Refunds", None)}
+    after = analytics.lens_stamp(project, "want")
+    assert after != before
+    assert grow.grow(project.pk, "want") == 0
+    assert analytics.lens_stamp(project, "want") == after
 
 
 def test_what_no_topic_fits_is_not_asked_about_every_night(
