@@ -600,3 +600,98 @@ def test_the_turns_keep_the_marked_one_in_a_long_conversation():
     assert len(turns) == pairs.MAX_TURNS
     assert [turn["text"] for turn in turns if turn["differs"]] == ["t9"]
     assert turns[-1]["text"] == "t10"
+
+
+def _billing(story, organization, workspace, user, *, linked):
+    """A second template whose versions have the same names as Support's,
+    with sessions on the same day and models: every v2.4 one failed. With
+    ``linked`` the sessions keep the version they linked, as facts built
+    now do; without, only the name, as facts built before."""
+    template = PromptTemplate.objects.create(
+        name="Billing", organization=organization, workspace=workspace, created_by=user
+    )
+    ids = {
+        v: str(
+            PromptVersion.objects.create(
+                original_template=template, template_version=v
+            ).id
+        )
+        for v in ("v2.3", "v2.4")
+    }
+    units = set()
+    for k in range(MODELS):
+        at = DAY + timedelta(hours=1, minutes=k)
+        for version, outcome in (("v2.3", "resolved"), ("v2.4", "unresolved")):
+            attrs = {"prompt_version": version, "model": f"m{k}"}
+            if linked:
+                attrs["prompt_version_id"] = ids[version]
+            units.add(_fact(story["project"], story["topic"], at, outcome, attrs))
+    return units
+
+
+def _link_support(story):
+    """Support's sessions keep the version they linked, by its name."""
+    ids = {"v2.3": story["peers"][0], "v2.4": story["event"]["ref"]}
+    for fact in TopicSessionFact.no_workspace_objects.filter(project=story["project"]):
+        version = fact.attrs.get("prompt_version")
+        if version in ids:
+            fact.attrs = {**fact.attrs, "prompt_version_id": ids[version]}
+            fact.save(update_fields=["attrs"])
+
+
+def test_another_templates_version_of_the_same_name_is_never_paired(
+    pairs_story, organization, workspace, user, monkeypatch
+):
+    _link_support(pairs_story)
+    billing = _billing(pairs_story, organization, workspace, user, linked=True)
+    present = set(pairs_story["units"].values())
+    run, texts = _loaded(pairs_story, present)
+    monkeypatch.setattr(topic_pairs, "_texts", texts)
+    found = _compare(pairs_story, run)
+    assert found["flips"] == {
+        "worse": len(WORSE),
+        "better": len(BETTER),
+        "same": MODELS - len(WORSE) - len(BETTER),
+        "matched_on": "same day, topic and model",
+    }
+    example = found["example_pair"]
+    # The example names the versions, never their ids.
+    assert example["before"]["label"] == "v2.3 · Resolved"
+    assert example["after"]["label"] == "v2.4 · Unresolved"
+    failing = topic_pairs.failing_units(
+        pairs_story["project"],
+        pairs_story["metric"],
+        DAY,
+        NEXT,
+        pairs_story["event"],
+        pairs_story["peers"],
+        limit=200,
+    )
+    units = pairs_story["units"]
+    saved = {units[(k, "b")] for k in WORSE} | {pairs_story["unpaired"]}
+    assert {item["unit_id"] for item in failing} == saved
+    assert not billing & {item["unit_id"] for item in failing}
+
+
+def test_a_name_two_templates_share_is_on_neither_side_without_the_link(
+    pairs_story, organization, workspace, user
+):
+    run, _ = _loaded(pairs_story, set())
+    # While the names are Support's alone, its sessions pair by name.
+    assert _compare(pairs_story, run, worse_change=False)["flips"] is not None
+    _billing(pairs_story, organization, workspace, user, linked=False)
+    found = _compare(pairs_story, run)
+    # Sessions that kept only a shared name are on neither side: no pairs,
+    # never Billing's failures counted against Support.
+    assert found["flips"] is None
+    assert found["pairs_reason"] == pairs.TOO_FEW_PAIRS
+    failing = topic_pairs.failing_units(
+        pairs_story["project"],
+        pairs_story["metric"],
+        DAY,
+        NEXT,
+        pairs_story["event"],
+        pairs_story["peers"],
+        limit=200,
+    )
+    assert failing == []

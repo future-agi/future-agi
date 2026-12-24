@@ -20,6 +20,7 @@ from tracer.services.clickhouse.v2.query_builders.why_events import (
     bounded_params,
 )
 from tracer.services.clickhouse.v2.query_builders.why_series import scope_predicate
+from tracer.services.topics.observe_filter import NIL_ID
 
 # The canonical spelling is also accepted for configured report attributes.
 _ALIASES = {
@@ -82,7 +83,12 @@ _ALIASES = {
 }
 CHANGE_KEYS = tuple(_ALIASES)
 _BY_KEY = {key: dim for dim, names in _ALIASES.items() for key in (dim, *names)}
-_FALLBACK = {"gen_ai.request.model": "model", "prompt_version_id": "prompt_version"}
+# The span's linked prompt version: labels (v1, v2) repeat across templates,
+# the id does not.
+PROMPT_VERSION_ID = "prompt_version_id"
+_FALLBACK = {"gen_ai.request.model": "model", PROMPT_VERSION_ID: "prompt_version"}
+# Fact attributes that hold a linked id: matched on, never listed or grouped.
+LINKED_ID_KEYS = frozenset({PROMPT_VERSION_ID})
 ATTRIBUTE_KEYS = frozenset((*_BY_KEY, *_FALLBACK))
 _IDENTIFIER = re.compile(r"[\w][\w./:+@-]{0,127}", re.ASCII)
 _SHA = re.compile(r"[0-9a-fA-F]{7,40}|[0-9a-fA-F]{64}")
@@ -151,11 +157,15 @@ def span_dimensions(row):
         fields["provider"] = row["vendor"]
     if row.get("tool") and not any(fields.get(k) for k in _ALIASES["tool_name"]):
         fields["tool_name"] = row["tool"]
-    if row.get("prompt_id"):
-        fields["prompt_version_id"] = row["prompt_id"]
+    prompt_id = str(row.get("prompt_id") or "")
+    linked = prompt_id not in ("", NIL_ID)
+    if linked:
+        fields[PROMPT_VERSION_ID] = prompt_id
     if row.get("project_version_id"):
         fields["project_version"] = row["project_version_id"]
     attrs = canonical_dimensions(fields)
+    if linked:
+        attrs[PROMPT_VERSION_ID] = prompt_id
     _merge(attrs, canonical_dimensions(row.get("resources")))
     return attrs
 

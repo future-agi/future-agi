@@ -79,6 +79,7 @@ def reader(monkeypatch):
 
 def test_attrs_keep_scalars_and_system_dims_from_the_last_root(reader):
     session = str(uuid.uuid4())
+    linked = str(uuid.uuid4())
     reader(
         [
             span("t1", session, minutes=0, attrs_string={"plan": "free"}),
@@ -97,6 +98,7 @@ def test_attrs_keep_scalars_and_system_dims_from_the_last_root(reader):
                 attrs_number={"retries": 2.0, "score": 0.5},
                 attrs_bool={"vip": 1},
                 resource_attrs='{"service.version": "1.8.0"}',
+                prompt_version_id=linked,
             ),
         ]
     )
@@ -106,6 +108,7 @@ def test_attrs_keep_scalars_and_system_dims_from_the_last_root(reader):
     assert attrs["retries"] == 2 and attrs["score"] == 0.5 and attrs["vip"] is True
     assert attrs["model"] == "gpt-x" and attrs["provider"] == "openai"
     assert attrs["prompt_version"] == "v2.4"
+    assert attrs["prompt_version_id"] == linked
     assert attrs["service_version"] == "1.8.0"
     assert attrs["environment"] == "production"
     assert attrs["user_id"] == "user-u9"
@@ -115,11 +118,24 @@ def test_attrs_keep_scalars_and_system_dims_from_the_last_root(reader):
 
 def test_attrs_are_capped_at_64_keys_with_system_dims_first(reader):
     many = {f"k{i:03d}": str(i) for i in range(100)}
-    reader([span("t1", "s1", attrs_string=many)])
+    linked = str(uuid.uuid4())
+    reader(
+        [
+            span(
+                "t1",
+                "s1",
+                attrs_string={**many, "prompt.version": "v2"},
+                prompt_version_id=linked,
+            )
+        ]
+    )
     attrs = unit_data.attrs_for_units("p1", "sessions", ["s1"], WINDOW)["s1"]
     assert len(attrs) == unit_data.MAX_ATTRS
     assert list(attrs)[:2] == ["model", "provider"]
     assert "k000" in attrs and "k099" not in attrs
+    # The version the root linked is kept next to its name, cap or not.
+    assert attrs["prompt_version"] == "v2"
+    assert attrs["prompt_version_id"] == linked
 
 
 def test_annotations_join_the_attrs(reader, monkeypatch):

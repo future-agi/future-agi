@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from datetime import date
 from typing import cast
 
+from tracer.services.topics.change_dimensions import LINKED_ID_KEYS
+
 # ─── Constants ───────────────────────────────────────────────────────────────
 THIS_WEEK = range(7, 14)
 BAD = frozenset({"unresolved", "escalated"})
@@ -45,7 +47,7 @@ MAX_LOBES = 2
 # its dots are drawn as the first part's.
 CONTAINED_MAX = 0.5
 MAX_DISTINCT = 50
-SKIP_KEYS = frozenset({"user_id"})
+SKIP_KEYS = frozenset({"user_id", *LINKED_ID_KEYS})
 SCATTER = 0.85
 LINK_LENS = {"want": "short"}  # every other lens pairs with "want"
 MIN_RADIUS = 0.4

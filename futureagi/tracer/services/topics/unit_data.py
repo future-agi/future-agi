@@ -45,6 +45,7 @@ SYSTEM_DIMS = (
     "model",
     "provider",
     "prompt_version",
+    versions.PROMPT_VERSION_ID,
     "service_version",
     "environment",
     "user_id",

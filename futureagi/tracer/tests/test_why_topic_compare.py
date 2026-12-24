@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import pytest
 
+from accounts.models.workspace import Workspace
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tracer.models.topics import Topic, TopicAssignment, TopicConfig, TopicSessionFact
 from tracer.models.why import WhyExplanation
@@ -230,6 +231,117 @@ def test_a_version_the_project_does_not_have_is_not_compared(story):
     project, metric = story["project"], story["metric"]
     found = topic_compare.compare_change(project, metric, DAY, END, event, [])
     assert found is None
+
+
+def test_a_version_name_another_template_shares_is_matched_by_its_id_only(
+    story, organization, workspace, user
+):
+    project, old, new = story["project"], story["old"], story["new"]
+    peers = [str(old.id)]
+    # One template has these names: a session that kept only the name is
+    # still told apart.
+    assert topic_compare.prompt_values(project, str(new.id), peers) == (
+        {str(new.id), "v2"},
+        {str(old.id), "v1"},
+    )
+    billing = PromptTemplate.objects.create(
+        name="Billing", organization=organization, workspace=workspace, created_by=user
+    )
+    PromptVersion.objects.create(original_template=billing, template_version="v2")
+    assert topic_compare.prompt_values(project, str(new.id), peers) == (
+        {str(new.id)},
+        {str(old.id), "v1"},
+    )
+
+    # Support's sessions keep the version they linked, as facts built now do.
+    ids = {"v1": str(old.id), "v2": str(new.id)}
+    for fact in TopicSessionFact.no_workspace_objects.filter(project=project):
+        version = fact.attrs.get("prompt_version")
+        if version in ids:
+            fact.attrs = {**fact.attrs, "prompt_version_id": ids[version]}
+            fact.save(update_fields=["attrs"])
+    # Billing's v2 sessions linked their version too, on the same days: every
+    # one failed and cost more.
+    billing_v2 = {
+        "prompt_version": "v2",
+        "prompt_version_id": str(
+            PromptVersion.objects.get(original_template=billing).id
+        ),
+        "model": "gpt-5.1-mini",
+    }
+    refunds, charges = (
+        Topic.no_workspace_objects.get(project=project, name=name)
+        for name in ("Refunds", "Charges")
+    )
+    for day in range(7, DAYS):
+        for i in range(30):
+            at = DAY + timedelta(days=day, minutes=10 + i)
+            _fact(project, refunds, at, "unresolved", billing_v2, cost=0.5)
+    # Charges: its 14 linked Support v2 sessions failed; 20 more resolved, 30
+    # on v1 resolved, and 30 of Billing's v2 failed.
+    at = ONSET + timedelta(hours=1)
+    support_v1 = {"prompt_version": "v1", "prompt_version_id": ids["v1"]}
+    support_v2 = {"prompt_version": "v2", "prompt_version_id": ids["v2"]}
+    for attrs, outcome, n in (
+        (support_v2, "resolved", 20),
+        (support_v1, "resolved", 30),
+        (billing_v2, "unresolved", 30),
+    ):
+        for _ in range(n):
+            _fact(project, charges, at, outcome, attrs)
+
+    found = topic_compare.compare_change(
+        project, story["metric"], DAY, END, _prompt_event(new), peers
+    )
+    # Only Support's sessions are on either side, as before Billing's came.
+    with_it, without = found["with"], found["without"]
+    assert with_it["n"] == 7 * 30 and with_it["value"] == pytest.approx(50.0, abs=0.5)
+    assert without["n"] == 7 * 10
+    moved = {row["metric"]: row for row in found["also_moved"]}
+    assert moved["cost_per_session"]["with"] == pytest.approx(0.02)
+    assert moved["ended_badly"]["with"] == pytest.approx(50.0, abs=0.5)
+    (row,) = found["elsewhere"]
+    assert row["topic_id"] == str(charges.pk)
+    assert (row["n_with"], row["n"]) == (14 + 20, 14 + 20 + 30)
+    assert row["with"] == pytest.approx(100.0 * 20 / 34, abs=0.01)
+    assert row["without"] == pytest.approx(100.0)
+
+
+def test_a_name_only_hidden_templates_share_still_matches_by_name(
+    story, organization, workspace, user
+):
+    project, old, new = story["project"], story["old"], story["new"]
+    next_door = Workspace.objects.create(
+        name="Next door", organization=organization, created_by=user
+    )
+    deleted = PromptTemplate.objects.create(
+        name="Old billing",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+        deleted=True,
+    )
+    hidden = PromptTemplate.objects.create(
+        name="Billing", organization=organization, workspace=next_door, created_by=user
+    )
+    unseen = [
+        PromptVersion.objects.create(original_template=template, template_version=v)
+        for template in (deleted, hidden)
+        for v in ("v2", "v9")
+    ]
+    # A deleted template, or one the project's workspace does not see, does
+    # not make the name shared.
+    assert topic_compare.prompt_values(project, str(new.id), [str(old.id)]) == (
+        {str(new.id), "v2"},
+        {str(old.id), "v1"},
+    )
+    # Their own versions match only by id, even a name no visible template
+    # has ("v9"): the project cannot tell the name is theirs.
+    for version in unseen:
+        assert topic_compare.prompt_values(project, str(version.id), []) == (
+            {str(version.id)},
+            set(),
+        )
 
 
 def test_only_means_of_the_sessions_are_compared():
