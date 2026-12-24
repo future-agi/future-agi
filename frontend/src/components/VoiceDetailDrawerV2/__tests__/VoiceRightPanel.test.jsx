@@ -1,16 +1,27 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { fireEvent, render, screen } from "src/utils/test-utils";
 import VoiceRightPanel from "../VoiceRightPanel";
+
+const perms = vi.hoisted(() => ({ canEdit: true }));
+
+vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
+  default: () => ({ canEdit: perms.canEdit, canDelete: false }),
+}));
 
 vi.mock("src/sections/falcon-ai/helpers/openFixWithFalcon", () => ({
   openFixWithFalcon: vi.fn(),
 }));
 
 vi.mock("src/components/ScoresListSection/ScoresListSection", () => ({
-  default: () => <div>Annotations</div>,
+  default: ({ renderActions }) => (
+    <div>
+      Annotations
+      {renderActions}
+    </div>
+  ),
 }));
 
 const renderWithQueryClient = (ui) => {
@@ -24,6 +35,10 @@ const renderWithQueryClient = (ui) => {
 };
 
 describe("VoiceRightPanel", () => {
+  beforeEach(() => {
+    perms.canEdit = true;
+  });
+
   it("falls back to simulation attributes when the linked span has empty attributes", async () => {
     renderWithQueryClient(
       <VoiceRightPanel
@@ -355,6 +370,44 @@ describe("VoiceRightPanel", () => {
     renderWithQueryClient(<VoiceRightPanel data={call} hideAnnotationTab />);
     expect(screen.queryByRole("tab", { name: "Annotations" })).toBeNull();
     expect(screen.queryByText("Add Label")).toBeNull();
+  });
+
+  it("hides Add Label on the Annotations tab for viewers", async () => {
+    const call = {
+      id: "call-1",
+      module: "project",
+      status: "completed",
+      transcript: [],
+    };
+    perms.canEdit = false;
+    const { unmount } = renderWithQueryClient(
+      <VoiceRightPanel data={call} onAction={vi.fn()} />,
+    );
+    await userEvent.click(screen.getByRole("tab", { name: "Annotations" }));
+    expect(screen.queryByText("Add Label")).toBeNull();
+    unmount();
+
+    perms.canEdit = true;
+    renderWithQueryClient(<VoiceRightPanel data={call} onAction={vi.fn()} />);
+    await userEvent.click(screen.getByRole("tab", { name: "Annotations" }));
+    expect(screen.getByText("Add Label")).toBeInTheDocument();
+  });
+
+  it("drops the lifecycle Status chip when the host hides it", () => {
+    const call = {
+      id: "call-1",
+      module: "simulate",
+      call_type: "voice",
+      status: "completed",
+      transcript: [],
+    };
+    const { unmount } = renderWithQueryClient(<VoiceRightPanel data={call} />);
+    expect(screen.getByText("Status : completed")).toBeInTheDocument();
+    unmount();
+
+    renderWithQueryClient(<VoiceRightPanel data={call} hideStatusChip />);
+    expect(screen.queryByText(/^Status :/)).toBeNull();
+    expect(screen.getByText("Type : voice")).toBeInTheDocument();
   });
 
   it("shows the Scenario tab for a call with a persona but no scenario columns", () => {

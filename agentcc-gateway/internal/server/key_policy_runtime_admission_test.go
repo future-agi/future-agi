@@ -75,7 +75,7 @@ func (a *runtimePolicyAudit) snapshot() ([]models.GuardrailResult, *models.Usage
 	return append([]models.GuardrailResult(nil), a.results...), a.usage
 }
 
-func runtimePolicyServer(t *testing.T, upstreamURL string, cfg *tenant.GuardrailConfig, static map[string]guardrails.Guardrail) (*Server, *runtimePolicyAudit) {
+func runtimePolicyServer(t *testing.T, upstreamURL string, cfg *tenant.GuardrailConfig, static map[string]guardrails.Guardrail, configure ...func(*config.Config)) (*Server, *runtimePolicyAudit) {
 	t.Helper()
 	c := config.DefaultConfig()
 	c.Auth.Enabled = true
@@ -89,6 +89,9 @@ func runtimePolicyServer(t *testing.T, upstreamURL string, cfg *tenant.Guardrail
 	c.Providers["gemini"] = config.ProviderConfig{BaseURL: upstreamURL, APIKey: "synthetic", APIFormat: "gemini", Models: []string{"gemini-3.8-flash"}}
 	// No static rules and no persistent/captured stream bodies.
 	c.Guardrails = config.GuardrailsConfig{Enabled: true, DefaultTimeout: time.Second}
+	for _, change := range configure {
+		change(c)
+	}
 	store := tenant.NewStore()
 	store.Set("org-runtime", &tenant.OrgConfig{Guardrails: cfg})
 	engine := guardrails.NewEngine(c.Guardrails, static)

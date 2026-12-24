@@ -1,0 +1,19 @@
+case_key: vapi_existing_voice
+name: Vapi connected voice assistant
+tiers:
+- full
+source:
+  kind: provider
+agent:
+  connector: vapi
+  mode: connect_only
+  credentials:
+  - vapi
+  config:
+    assistant_id: 8ea1e33d-c4b7-4288-8e3c-50fa2cb539fa
+    inbound: true
+    target_speaks_first: false
+    voice_call_timeout_seconds: 300
+authorization: provider_test
+expect:
+  outcome: completed

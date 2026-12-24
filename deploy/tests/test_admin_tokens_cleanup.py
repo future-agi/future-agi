@@ -64,13 +64,12 @@ def test_admin_environment_removes_projection_dir_on_sigterm(tmp_path):
     env_file.chmod(0o600)
 
     script = (
-        "import sys, time; "
-        "from pathlib import Path; "
-        "from deploy.update.admin_tokens import DIRECTORY, admin_environment; "
-        "p = Path(sys.argv[1]); "
-        "with admin_environment(p, {}, installed=True) as env: "
-        "    print(env[DIRECTORY], flush=True); "
-        "    time.sleep(30)"
+        "import sys, time\n"
+        "from pathlib import Path\n"
+        "from deploy.update.admin_tokens import DIRECTORY, admin_environment\n"
+        "with admin_environment(Path(sys.argv[1]), {}, installed=True) as env:\n"
+        "    print(env[DIRECTORY], flush=True)\n"
+        "    time.sleep(30)\n"
     )
     repo_root = Path(__file__).resolve().parents[2]
     proc = subprocess.Popen(

@@ -70,13 +70,15 @@ func TestProviderRateLimit_OperatorFailoverSkipsSaturatedProviderAndReturns429Wh
 	cfg := config.DefaultConfig()
 	cfg.Auth.Enabled = true
 	cfg.RateLimiting.Enabled = true
-	cfg.Routing.DefaultStrategy = "weighted"
+	// Without prices this is the order of the priorities, so every request tries
+	// primary first. By weight, one in fifty runs had no fallback to count.
+	cfg.Routing.DefaultStrategy = "cost-optimized"
 	cfg.Routing.Failover.Enabled = true
 	cfg.Routing.Failover.MaxAttempts = 2
 	cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
 		"gpt-4o": {
-			{Provider: "primary", Weight: 100},
-			{Provider: "backup", Weight: 1},
+			{Provider: "primary", Priority: 1},
+			{Provider: "backup", Priority: 2},
 		},
 	}
 	cfg.Providers["primary"] = config.ProviderConfig{
@@ -124,12 +126,12 @@ func TestProviderRateLimit_OperatorFailoverSkipsSaturatedProviderAndReturns429Wh
 		return w
 	}
 
-	// Request 1 succeeds on one provider; Request 2 fails over to the other
-	// provider when the first hits RPM=1; Request 3 gets HTTP 429 (not 503!)
+	// Request 1 succeeds on primary; Request 2 fails over to backup because
+	// primary is at RPM=1; Request 3 gets HTTP 429 (not 503!)
 	// because every candidate provider is at capacity.
 	w1 := send()
-	if w1.Code != http.StatusOK {
-		t.Fatalf("req #1: %d %s, want 200", w1.Code, w1.Body.String())
+	if w1.Code != http.StatusOK || primaryHits.Load() != 1 {
+		t.Fatalf("req #1: %d %s, want 200 from primary", w1.Code, w1.Body.String())
 	}
 	w2 := send()
 	if w2.Code != http.StatusOK {
@@ -155,12 +157,10 @@ func TestProviderRateLimit_OperatorFailoverSkipsSaturatedProviderAndReturns429Wh
 	}
 
 	rendered := reg.Render()
-	if !strings.Contains(rendered, `agentcc_ratelimit_provider_fallback_total{dimension="rpm",provider="primary"} 1`) &&
-		!strings.Contains(rendered, `agentcc_ratelimit_provider_fallback_total{dimension="rpm",provider="backup"} 1`) {
+	if !strings.Contains(rendered, `agentcc_ratelimit_provider_fallback_total{dimension="rpm",provider="primary"} 1`) {
 		t.Errorf("prometheus metrics missing single actual provider fallback:\n%s", rendered)
 	}
-	if strings.Contains(rendered, `agentcc_ratelimit_provider_fallback_total{dimension="rpm",provider="primary"} 2`) ||
-		strings.Contains(rendered, `agentcc_ratelimit_provider_fallback_total{dimension="rpm",provider="backup"} 2`) {
+	if strings.Contains(rendered, `agentcc_ratelimit_provider_fallback_total{dimension="rpm",provider="backup"}`) {
 		t.Errorf("total-exhaustion 429 must not increment provider_fallback_total:\n%s", rendered)
 	}
 	if !strings.Contains(rendered, `agentcc_ratelimit_rejections_total{dimension="rpm",scope="provider"} 1`) {
@@ -961,9 +961,9 @@ func TestProviderRateLimit_Gateway429NeverPoisonsAccountPoolAndPoolHopEnforcesLi
 	if w := send(srv1, k1); w.Code != http.StatusTooManyRequests || w.Header().Get("x-agentcc-ratelimit-scope") != "provider:xai" {
 		t.Fatalf("case 1 req #2: %d scope=%q %s, want 429 provider:xai", w.Code, w.Header().Get("x-agentcc-ratelimit-scope"), w.Body.String())
 	}
-	if srv1.accountPoolMgr.Quota().IsCooling(a1ID) || srv1.accountPoolMgr.Quota().IsCooling(a2ID) {
+	if srv1.accountPoolMgr.Quota().IsResting(a1ID, "grok-4.5") || srv1.accountPoolMgr.Quota().IsResting(a2ID, "grok-4.5") {
 		t.Fatalf("gateway local 429 poisoned account pool cooldown: a1=%v a2=%v",
-			srv1.accountPoolMgr.Quota().IsCooling(a1ID), srv1.accountPoolMgr.Quota().IsCooling(a2ID))
+			srv1.accountPoolMgr.Quota().IsResting(a1ID, "grok-4.5"), srv1.accountPoolMgr.Quota().IsResting(a2ID, "grok-4.5"))
 	}
 	if acct2Calls.Load() != 0 {
 		t.Fatalf("gateway local 429 triggered bogus pool failover to acct2 (calls=%d)", acct2Calls.Load())
@@ -983,10 +983,10 @@ func TestProviderRateLimit_Gateway429NeverPoisonsAccountPoolAndPoolHopEnforcesLi
 	if acct1Calls.Load() != 1 || acct2Calls.Load() != 0 {
 		t.Fatalf("case 2 hits = acct1:%d acct2:%d, want 1 and 0 (hop bypassed provider RL!)", acct1Calls.Load(), acct2Calls.Load())
 	}
-	if !srv2.accountPoolMgr.Quota().IsCooling(b1ID) {
+	if !srv2.accountPoolMgr.Quota().IsResting(b1ID, "grok-4.5") {
 		t.Errorf("acct1 should be cooling after real upstream 429")
 	}
-	if srv2.accountPoolMgr.Quota().IsCooling(b2ID) {
+	if srv2.accountPoolMgr.Quota().IsResting(b2ID, "grok-4.5") {
 		t.Errorf("acct2 must NOT be cooling after gateway-local 429 blocked the hop")
 	}
 }

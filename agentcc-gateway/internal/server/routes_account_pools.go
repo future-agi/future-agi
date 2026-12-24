@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -27,6 +28,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -217,14 +219,14 @@ func (s *Server) matchesAdminHeaderToken(r *http.Request) bool {
 		return false
 	}
 	cfg := s.currentConfig()
-	if cfg == nil {
+	if cfg == nil || cfg.Admin.Token == "" {
 		return false
 	}
 	hdr := strings.TrimSpace(r.Header.Get("X-Gateway-Admin-Token"))
 	if hdr == "" {
 		return false
 	}
-	if cfg.Admin.Token != "" && subtle.ConstantTimeCompare([]byte(hdr), []byte(cfg.Admin.Token)) == 1 {
+	if subtle.ConstantTimeCompare([]byte(hdr), []byte(cfg.Admin.Token)) == 1 {
 		return true
 	}
 	if cfg.Admin.PreviousToken != "" && subtle.ConstantTimeCompare([]byte(hdr), []byte(cfg.Admin.PreviousToken)) == 1 {
@@ -445,10 +447,17 @@ func (h *Handlers) resolveAccountPoolProvider(ctx context.Context, rc *models.Re
 }
 
 // resolveAccountPoolProviderWithErr selects a caller-accessible pooled account for model.
-// When all matching pooled accounts are exhausted/rate-limited and the workspace policy
-// disables FallbackToBYOK, it returns a 429 APIError so the caller does not silently fall
-// back to BYOK / Credits.
+// When no matching pooled account can take the request and the workspace policy
+// disables FallbackToBYOK, it returns why (accountHoldError), so the caller does not silently fall
+// back to BYOK / Credits. With fallback on it returns an accountsRestingError.
 func (h *Handlers) resolveAccountPoolProviderWithErr(ctx context.Context, rc *models.RequestContext, orgID, model string) (providers.Provider, string, bool, error) {
+	return h.resolveAccountPoolProviderExcluding(ctx, rc, orgID, model, nil, nil)
+}
+
+// resolveAccountPoolProviderExcluding is resolveAccountPoolProviderWithErr
+// without the accounts in excludeIDs and, when allowed is set, those it reports
+// false for.
+func (h *Handlers) resolveAccountPoolProviderExcluding(ctx context.Context, rc *models.RequestContext, orgID, model string, excludeIDs map[string]bool, allowed func(*accountpool.SelectedAccount) bool) (providers.Provider, string, bool, error) {
 	if h.accountPoolMgr == nil || h.orgProviderCache == nil || model == "" {
 		return nil, "", false, nil
 	}
@@ -526,16 +535,71 @@ func (h *Handlers) resolveAccountPoolProviderWithErr(ctx context.Context, rc *mo
 		UserID:      userID,
 		KeyID:       id.KeyID,
 	}
-	return h.selectAccountPoolProvider(ctx, rc, caller, model, nil)
+	return h.selectAccountPoolProvider(ctx, rc, caller, model, excludeIDs, allowed)
 }
 
-func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.RequestContext, caller accountpool.Caller, model string, excludeIDs map[string]bool) (providers.Provider, string, bool, error) {
+// codeAccountPoolExhausted is the code of a 429 for a model whose connected
+// accounts are all resting or at a cap.
+const codeAccountPoolExhausted = "account_pool_exhausted"
+
+// accountsRestingError is a selection that found only resting accounts while the
+// pool may fall back. The caller tries every other provider first and gives
+// answer only when none serves the model (resolveProviderOrgFirst).
+type accountsRestingError struct{ answer *models.APIError }
+
+func (e *accountsRestingError) Error() string { return e.answer.Error() }
+func (e *accountsRestingError) Unwrap() error { return e.answer }
+
+// accountHoldError is the answer for a model whose connected accounts are all
+// held, when nothing else serves it. nil when the caller has none.
+func accountHoldError(hold accountpool.AccountHold) *models.APIError {
+	switch hold.Reason {
+	case accountpool.HoldNotAllowed:
+		return errKeyNoAllowedProvider()
+	case accountpool.HoldReauth:
+		// The code of the account's own live 401, without a provider status: this
+		// request made no call.
+		return &models.APIError{
+			Status:   http.StatusBadGateway,
+			Type:     models.ErrTypeUpstream,
+			Code:     codeProviderAuthFailed,
+			Message:  fmt.Sprintf("Your connected %q OAuth account needs a new sign-in. Re-authenticate it on the Connected Accounts page; your gateway API key is valid.", hold.Provider),
+			Metadata: map[string]any{"provider": hold.Provider, "error_class": routing.ClientClassProviderAuth},
+		}
+	case accountpool.HoldCapped:
+		// As a used-up budget: no Retry-After, because a person can raise the cap.
+		return &models.APIError{
+			Status: http.StatusTooManyRequests,
+			Type:   models.ErrTypeInsufficientQuota,
+			Code:   codeAccountPoolExhausted,
+			Message: fmt.Sprintf("The connected account for this model has reached its %s, which resets at %s. Raise the cap on the Connected Accounts page or wait for the reset.",
+				hold.Cap, hold.ResetsAt.Format("2006-01-02 15:04 UTC")),
+		}
+	case accountpool.HoldResting:
+		message := "All connected accounts for this model are currently rate-limited or cooling down. Retry after the time in the Retry-After header."
+		if hold.Wait <= 0 {
+			message = "The connected accounts for this model have no room right now: calls in flight hold what is left of their caps. Retry shortly."
+		}
+		return &models.APIError{
+			Status:        http.StatusTooManyRequests,
+			Type:          models.ErrTypeRateLimit,
+			Code:          codeAccountPoolExhausted,
+			Message:       message,
+			RetryAfterSec: max(1, int(math.Ceil(hold.Wait.Seconds()))),
+		}
+	}
+	return nil
+}
+
+func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.RequestContext, caller accountpool.Caller, model string, excludeIDs map[string]bool, allowed func(*accountpool.SelectedAccount) bool) (providers.Provider, string, bool, error) {
 	if !h.accountPoolMgr.HasWorkspaceAccounts(caller.WorkspaceID) {
 		return nil, "", false, nil
 	}
 	selReq := accountpool.SelectRequest{
 		Model:      model,
 		ExcludeIDs: excludeIDs,
+		Allowed:    allowed,
+		Peek:       rc != nil && rc.Flags.AdmissionDryRun != nil,
 	}
 	if rc != nil && rc.Request != nil {
 		selReq.SystemPrompt, selReq.Tools, selReq.OpeningMessages = extractAccountPoolPrefixSignals(rc.Request)
@@ -546,13 +610,24 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 	sel, err := h.accountPoolMgr.Select(ctx, caller, selReq)
 	if err != nil || sel == nil || sel.Account == nil {
 		if errors.Is(err, accountpool.ErrNoEligibleAccount) {
-			policy := h.accountPoolMgr.GetPolicy(caller.WorkspaceID)
-			if !policy.FallbackToBYOK && h.accountPoolMgr.HasMatchingAccount(caller, model) {
-				return nil, "", false, &models.APIError{
-					Status:  http.StatusTooManyRequests,
-					Type:    models.ErrTypeRateLimit,
-					Code:    "account_pool_exhausted",
-					Message: "All connected accounts for this model are currently rate-limited or cooling down, and BYOK/Credits fallback is disabled.",
+			var key *auth.APIKey
+			if id, ok := middleware.KeyIdentity(ctx); ok && h.keyStore != nil {
+				key = h.keyStore.Snapshot(h.keyStore.Get(id.KeyID))
+			}
+			hold := h.accountPoolMgr.Hold(caller, model, func(provider string) bool { return keyAllowsProvider(key, provider) })
+			if answer := accountHoldError(hold); answer != nil {
+				if !h.accountPoolMgr.GetPolicy(caller.WorkspaceID).FallbackToBYOK {
+					// Nothing past here reads the key's model list.
+					if rc != nil {
+						if restricted := keyModelRestriction(rc, rc.Model); restricted != nil {
+							return nil, "", false, restricted
+						}
+					}
+					return nil, "", false, answer
+				}
+				// Waiting frees no other hold, so those stay the answer for a model nothing serves.
+				if hold.Reason >= accountpool.HoldCapped {
+					return nil, "", false, &accountsRestingError{answer: answer}
 				}
 			}
 		}
@@ -575,10 +650,7 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 		return nil, "", false, nil
 	}
 
-	upstreamModel := model
-	if _, suffix, hasPrefix := strings.Cut(model, "/"); hasPrefix && strings.EqualFold(sel.Account.Provider, strings.SplitN(model, "/", 2)[0]) {
-		upstreamModel = suffix
-	}
+	upstreamModel := accountUpstreamModel(sel.Account.Provider, model)
 	if rc != nil {
 		rc.Provider = sel.Account.Provider
 		if rc.Metadata == nil {
@@ -588,6 +660,7 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 		rc.Metadata["account_pool_id"] = sel.Account.ID
 		rc.Metadata["account_pool_scope"] = string(sel.Account.Scope)
 		rc.Metadata["account_pool_workspace_id"] = caller.WorkspaceID
+		rc.Metadata[metaAccountPoolModel] = sel.ModelKey
 		if sel.ReservationID != "" {
 			rc.Metadata[accountPoolReservationKey] = sel.ReservationID
 			reserved = false
@@ -599,11 +672,26 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 	return p, upstreamModel, true, nil
 }
 
+// accountUpstreamModel is model as an account of provider is sent it, without
+// that provider's prefix.
+func accountUpstreamModel(provider, model string) string {
+	if prefix, suffix, ok := strings.Cut(model, "/"); ok && strings.EqualFold(provider, prefix) {
+		return suffix
+	}
+	return model
+}
+
 // extractAccountPoolPrefixSignals pulls stable prompt-prefix inputs (system
 // prompt, tool names, opening user messages) so ManagedPromptCaching sticky
 // account affinity operates on real production inference traffic (Truth F3).
 // accountPoolReservationKey holds the request's connected-account quota reservation id.
 const accountPoolReservationKey = "account_pool_reservation_id"
+
+// metaAccountPoolModel holds the asked model's key on the connected account, which a rate limit rests.
+const metaAccountPoolModel = "account_pool_model"
+
+// metaAccountPoolNextServed is set when the next call for the model, which rests on the account after a 429, is served elsewhere.
+const metaAccountPoolNextServed = "account_pool_next_served"
 
 // estimateAccountPoolReservation is the pre-dispatch estimate reserved against a pooled account's
 // caps: counted prompt tokens plus requested output limit (max_completion_tokens, max_tokens, or
@@ -735,9 +823,14 @@ func isRetryableAccountPoolError(err error) (int, http.Header, bool) {
 }
 
 // failoverAccountPoolAttempt observes a retryable 429/529/503 on the failed
-// pooled account (setting cooldown and incrementing failover counters) and
-// selects the next healthy eligible pooled account for in-request failover.
-func (h *Handlers) failoverAccountPoolAttempt(ctx context.Context, rc *models.RequestContext, orgID, model string, excludeIDs map[string]bool, failedErr error) (providers.Provider, bool) {
+// pooled account (setting cooldown, unless the gateway itself refused the
+// call, and incrementing failover counters; neither for an account that was
+// not called) and selects the next healthy eligible pooled account for in-request failover.
+// An account is skipped when the eligibility rules under orgCfg, the config the
+// request runs with, or the plugins that judge the provider refuse it. The rules
+// judge the account's own instance: the gateway's or the organization's provider
+// of the same name may be of another type.
+func (h *Handlers) failoverAccountPoolAttempt(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string, excludeIDs map[string]bool, failedErr error) (providers.Provider, bool) {
 	if h == nil || h.accountPoolMgr == nil || rc == nil || rc.Metadata == nil {
 		return nil, false
 	}
@@ -749,13 +842,26 @@ func (h *Handlers) failoverAccountPoolAttempt(ctx context.Context, rc *models.Re
 	if !retryable {
 		return nil, false
 	}
-	wsID := strings.TrimSpace(rc.Metadata["account_pool_workspace_id"])
-	h.accountPoolMgr.Quota().ObserveResponse(failedAcctID, status, hdrs)
-	h.accountPoolMgr.RecordFailover(wsID, failedAcctID)
+	// An attempt that was never sent comes back with the error of the account
+	// called before it, which says nothing about this one.
+	if own, known := accountPoolOutcomeOwner(rc, failedAcctID); own || !known {
+		if !h.isAccountPoolGatewayError(failedErr) {
+			h.accountPoolMgr.Quota().ObserveResponse(failedAcctID, accountpool.RestingModel(rc.Metadata[metaAccountPoolModel], failedErr), status, hdrs)
+		}
+		h.accountPoolMgr.RecordFailover(strings.TrimSpace(rc.Metadata["account_pool_workspace_id"]), failedAcctID)
+	}
 	excludeIDs[failedAcctID] = true
 
-	// Re-resolve next eligible pooled account (with failedAcctID now cooling/excluded).
-	nextProv, _, ok, selErr := h.resolveAccountPoolProviderWithErr(ctx, rc, orgID, model)
+	// Re-resolve next eligible pooled account (with failedAcctID now excluded).
+	nextProv, _, ok, selErr := h.resolveAccountPoolProviderExcluding(ctx, rc, orgID, model, excludeIDs, func(next *accountpool.SelectedAccount) bool {
+		p, err := buildAccountPoolProviderWithOptions(h.orgProviderCache, h.copilotPoolCache, next.Account.WorkspaceID, next, next.Credentials.ActiveSecret(), h.allowConfigBaseURLForOAuth)
+		if err != nil {
+			return false
+		}
+		provider := next.Account.Provider
+		return h.judge(rc, orgCfg, provider, accountUpstreamModel(provider, model), rc.Model, false, p).OK &&
+			h.engine.AdmitProvider(ctx, rc, provider) == nil
+	})
 	if selErr != nil || !ok || nextProv == nil {
 		return nil, false
 	}
@@ -1035,6 +1141,22 @@ func accountPoolOutcomeOwner(rc *models.RequestContext, accountID string) (own, 
 	return false, false
 }
 
+// nextCallServed reports whether something else would take rc's request if it
+// came again now, while the account's model rests: it asks the resolver and the
+// rules that the next call meets, on a copy, without a call or a hold.
+func (h *Handlers) nextCallServed(ctx context.Context, rc *models.RequestContext) bool {
+	next := rc.CloneRequest()
+	defer next.Release()
+	next.Flags.AdmissionDryRun = &models.AdmissionDryRun{}
+	for _, key := range []string{accountPoolReservationKey, "account_pool_id", "billing_mode"} {
+		delete(next.Metadata, key)
+	}
+	orgID, orgCfg := h.resolveOrgConfig(next)
+	p, upstream, err := h.resolveProviderOrgFirst(ctx, next, orgID, orgCfg, next.Model)
+	return err == nil && p != nil && h.judge(next, orgCfg, next.Provider, upstream, next.Model, false, p).OK &&
+		h.engine.AdmitProvider(ctx, next, next.Provider) == nil
+}
+
 // markAccountPoolReauth flags pooled account accountID reauth_required after
 // an upstream 401, only when own says the 401 came from that account's own
 // upstream call (accountPoolOutcomeOwner). A 401 that cannot be tied to the
@@ -1046,15 +1168,31 @@ func (h *Handlers) markAccountPoolReauth(accountID string, own bool) {
 	h.accountPoolMgr.MarkReauthRequired(accountID, true)
 }
 
+// isAccountPoolGatewayError reports whether err is the gateway's own, not the
+// pooled account's: a rate limit, a busy or open-circuit provider, a budget or
+// a guardrail. The gateway's timeout for a call it sent is the account's.
+func (h *Handlers) isAccountPoolGatewayError(err error) bool {
+	if models.IsGatewayRateLimit(err) || h.isProviderRateLimitErr(err) || models.IsProviderBusy(err) ||
+		routing.DispatchRejection(err) != nil {
+		return true
+	}
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) || apiErr == nil || apiErr.ProviderStatus != 0 || apiErr.UpstreamStatus != 0 {
+		return false
+	}
+	return apiErr.IsLocalAdmission() || apiErr.Refusal != nil || models.IsGatewayCode(apiErr.Code) ||
+		apiErr.Type == models.ErrTypeGuardrail || apiErr.Code == models.CodeGuardrailUnavailable
+}
+
 // recordAccountPoolOutcome feeds real inference traffic outcomes (tokens used,
 // estimated/settled USD cost, and HTTP 429/5xx cooldowns) back into the
 // Connected Accounts QuotaTracker so daily_token_cap, monthly_usd_cap, and
 // 429/5xx cooldowns are actively enforced on live traffic (F3).
-func (h *Handlers) recordAccountPoolOutcome(rc *models.RequestContext, err error) {
-	h.recordAccountPoolStatusOutcome(rc, 0, err)
+func (h *Handlers) recordAccountPoolOutcome(ctx context.Context, rc *models.RequestContext, err error) {
+	h.recordAccountPoolStatusOutcome(ctx, rc, 0, err)
 }
 
-func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, explicitStatus int, err error) {
+func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *models.RequestContext, explicitStatus int, err error) {
 	if h == nil || h.accountPoolMgr == nil || rc == nil || rc.Metadata == nil {
 		return
 	}
@@ -1074,10 +1212,16 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 	if err == nil && len(rc.Errors) > 0 {
 		err = rc.Errors[len(rc.Errors)-1]
 	}
-	// Gateway-local rate-limit refusals happen before dispatching to the
-	// pooled upstream account and must never cool down or mark the pool recorded.
-	if err != nil && (models.IsGatewayRateLimit(err) || h.isProviderRateLimitErr(err)) {
-		return
+	// An error the account did not cause must never cool it down or mark the
+	// pool recorded: the gateway refused the call or withheld its answer, or
+	// the caller ended the request before the account answered.
+	if err != nil {
+		// The caller's deadline bounds each attempt's context, not ctx.
+		bounded, release := withRequestDeadline(ctx, rc)
+		defer release()
+		if models.NotDispatched(ctx) || h.isAccountPoolGatewayError(err) || models.CallEndedByCaller(bounded, err) {
+			return
+		}
 	}
 	rc.Metadata["account_pool_recorded"] = "true"
 
@@ -1110,23 +1254,26 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 			}
 		}
 		if status > 0 {
-			h.accountPoolMgr.Quota().ObserveResponse(accountID, status, hdrs)
+			h.accountPoolMgr.Quota().ObserveResponse(accountID, accountpool.RestingModel(rc.Metadata[metaAccountPoolModel], err), status, hdrs)
 			if status == http.StatusUnauthorized {
 				h.markAccountPoolReauth(accountID, own)
+			}
+			if status == http.StatusTooManyRequests && h.nextCallServed(ctx, rc) {
+				rc.Metadata[metaAccountPoolNextServed] = "true"
 			}
 		}
 		return
 	}
 
 	if explicitStatus >= 400 {
-		h.accountPoolMgr.Quota().ObserveResponse(accountID, explicitStatus, nil)
+		h.accountPoolMgr.Quota().ObserveResponse(accountID, rc.Metadata[metaAccountPoolModel], explicitStatus, nil)
 		if explicitStatus == http.StatusUnauthorized {
 			h.markAccountPoolReauth(accountID, own)
 		}
 		return
 	}
 
-	h.accountPoolMgr.Quota().ObserveResponse(accountID, http.StatusOK, nil)
+	h.accountPoolMgr.Quota().ObserveResponse(accountID, rc.Metadata[metaAccountPoolModel], http.StatusOK, nil)
 
 	if rc.Response == nil || rc.Response.Usage == nil {
 		return

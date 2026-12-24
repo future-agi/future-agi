@@ -12,6 +12,7 @@ import sys
 import types
 import uuid
 from collections.abc import Iterable, Mapping
+from contextlib import nullcontext
 from typing import Any, NamedTuple, Union, get_args, get_origin
 
 import httpx
@@ -1198,10 +1199,55 @@ def provider_row_error(cred):
     return None
 
 
+class ProviderLeftOut(ValueError):
+    def __init__(self, event, reason, **log_fields):
+        self.event = event
+        self.log_fields = log_fields
+        super().__init__(reason)
+
+
+def _pushed_provider_entry(cred):
+    from integrations.services.credentials import CredentialManager
+
+    try:
+        decrypted: object = CredentialManager.decrypt(bytes(cred.encrypted_credentials))
+    except Exception:
+        decrypted = None
+    if not isinstance(decrypted, dict):
+        raise ProviderLeftOut(
+            "provider_credential_decrypt_failed",
+            "the stored credential cannot be read",
+        )
+
+    raw, unsupported = _provider_raw(cred, decrypted)
+    if unsupported:
+        raise ProviderLeftOut(
+            "provider_credential_fields_unsupported",
+            f"unsupported credential field: {', '.join(unsupported)}",
+            fields=unsupported,
+        )
+    try:
+        return _provider_entry(cred.provider_name, raw)
+    except ProviderConfigRefused as e:
+        raise ProviderLeftOut(
+            "provider_config_refused",
+            "the gateway cannot accept the value of: "
+            f"{', '.join(e.fields) or 'its config'}",
+            fields=list(e.fields),
+        ) from None
+
+
+def provider_left_out_reason(cred):
+    try:
+        _pushed_provider_entry(cred)
+    except ProviderLeftOut as e:
+        return f"not pushed: {e}"
+    return None
+
+
 def _assemble_providers(org_id):
     """Build providers dict from AgentccProviderCredential rows for an org."""
     from agentcc.models.provider_credential import AgentccProviderCredential
-    from integrations.services.credentials import CredentialManager
 
     credentials = AgentccProviderCredential.no_workspace_objects.filter(
         organization_id=org_id,
@@ -1211,40 +1257,14 @@ def _assemble_providers(org_id):
     providers = {}
     for cred in credentials:
         try:
-            decrypted = CredentialManager.decrypt(bytes(cred.encrypted_credentials))
-        except Exception:
+            providers[cred.provider_name] = _pushed_provider_entry(cred)
+        except ProviderLeftOut as e:
             logger.warning(
-                "provider_credential_decrypt_failed",
+                e.event,
                 org_id=str(org_id),
                 provider=cred.provider_name,
+                **e.log_fields,
             )
-            continue
-
-        raw, unsupported = _provider_raw(cred, decrypted)
-        if unsupported:
-            # A credential name the gateway has no field for (api_secret, or
-            # another spelling of a key) may hold the row's only key, so the
-            # row is not sent without it. Its names only, never the values.
-            logger.warning(
-                "provider_credential_fields_unsupported",
-                org_id=str(org_id),
-                provider=cred.provider_name,
-                fields=unsupported,
-            )
-            continue
-        try:
-            providers[cred.provider_name] = _provider_entry(cred.provider_name, raw)
-        except ProviderConfigRefused as e:
-            # One row the contract refuses (one saved before its values were
-            # checked) is left out, so the organization's other providers
-            # still push.
-            logger.warning(
-                "provider_config_refused",
-                org_id=str(org_id),
-                provider=cred.provider_name,
-                fields=list(e.fields),
-            )
-            continue
     return providers
 
 
@@ -1944,6 +1964,12 @@ def _assemble_mcp_credentials(org_id) -> dict[str, dict[str, Any]]:
     return mcp_credentials.assemble_for_push(org_id)
 
 
+def _takes_secret(reference: dict[str, Any]) -> bool:
+    """An active reference that names its grant revision. The gateway matches
+    a removal by the revision, so a secret is never sent without it."""
+    return reference.get("state") == "active" and bool(reference.get("revision"))
+
+
 def _mcp_payload(org_id, mcp):
     """Return org MCP config for push with vault secrets and group members resolved.
 
@@ -1952,6 +1978,8 @@ def _mcp_payload(org_id, mcp):
     ``virtual_servers[*].access``. Active shared static credentials from
     ``mcp_credentials.assemble_for_push`` and active workspace-group member user
     IDs are attached only on a copy of ``mcp``, leaving ``config.mcp`` untouched.
+    Each shared credential also carries its vault state, expiry and grant
+    revision (``_takes_secret``). A failed lookup raises: nothing is sent.
     """
     if not isinstance(mcp, dict):
         return mcp
@@ -1966,6 +1994,9 @@ def _mcp_payload(org_id, mcp):
         return mcp
     result = copy.deepcopy(mcp)
     if has_creds:
+        from agentcc.services import mcp_credentials
+
+        result = mcp_credentials.with_current_lifetimes(org_id, mcp)
         servers = result.get("servers")
         if isinstance(servers, dict):
             for server in servers.values():
@@ -1985,20 +2016,18 @@ def _mcp_payload(org_id, mcp):
                         entry.pop("secret", None)
                 managed_creds_maps.append(creds)
 
-        from agentcc.services import mcp_credentials
-
         secrets = _assemble_mcp_credentials(org_id)
         for server_id, secret in secrets.items():
             if mcp_credentials.is_managed(server_id):
                 for creds in managed_creds_maps:
                     entry = creds.get(server_id)
-                    if isinstance(entry, dict) and entry.get("state") == "active":
+                    if isinstance(entry, dict) and _takes_secret(entry):
                         entry["secret"] = secret
                         break
             elif isinstance(servers, dict):
                 server = servers.get(server_id)
                 cred = server.get("credential") if isinstance(server, dict) else None
-                if isinstance(cred, dict) and cred.get("state") == "active":
+                if isinstance(cred, dict) and _takes_secret(cred):
                     cred["secret"] = secret
     if has_groups:
         result = expand_virtual_server_group_access(org_id, result)
@@ -2043,13 +2072,16 @@ def _build_payload(org_id, config, *, refuse_collisions=False, with_upstream_key
         "ip_acl": config.ip_acl,
         "alerting": _normalize_alerting(config.alerting),
         "privacy": _privacy_payload(org_id, config.privacy),
-        "tool_policy": config.tool_policy,
+        "tool_policy": _tool_policy_payload(config.tool_policy),
         "mcp": _mcp_payload(org_id, config.mcp),
         "a2a": config.a2a,
         "audit": config.audit,
         "model_database": config.model_database,
         "model_map": config.model_map,
     }
+    tools_payload = _tools_payload(config)
+    if tools_payload is not None:
+        payload["tools"] = tools_payload
     managed_models = _managed_models_payload(
         org_id, config, with_upstream_keys=with_upstream_keys
     )
@@ -2449,7 +2481,11 @@ def push_org_config(org_id, config, *, replica_only=False):
     """
     try:
         client = get_gateway_client()
-        built = _built_for_push(org_id, config)
+        # A caller that pushes in its save's transaction gets a savepoint: a
+        # database error here is answered with False, and the save stays usable.
+        in_transaction = transaction.get_connection().in_atomic_block
+        with transaction.atomic() if in_transaction else nullcontext():
+            built = _built_for_push(org_id, config)
         if built is None:
             return False
         payload, size = built
@@ -3118,6 +3154,28 @@ def _pushed_rollout_managed_models(org_id, routing, *, floor_estimate):
                     rollout_key: {**pushed[rollout_key], managed_key: cleaned},
                 }
     return pushed
+
+
+def _tool_policy_payload(tool_policy):
+    """Return ``tool_policy`` without legacy ``managed`` key forbidden by contract."""
+    if not isinstance(tool_policy, dict) or "managed" not in tool_policy:
+        return tool_policy
+    return {k: v for k, v in tool_policy.items() if k != "managed"}
+
+
+def _tools_payload(config):
+    """Return the ``tools`` section for the gateway payload, carrying legacy
+    ``tool_policy.managed`` forward when ``config.tools`` has no ``managed`` entry."""
+    stored_tools = getattr(config, "tools", None)
+    tools = copy.deepcopy(stored_tools) if isinstance(stored_tools, dict) else {}
+    tool_policy = getattr(config, "tool_policy", None)
+    if (
+        "managed" not in tools
+        and isinstance(tool_policy, dict)
+        and isinstance(tool_policy.get("managed"), dict)
+    ):
+        tools["managed"] = copy.deepcopy(tool_policy["managed"])
+    return tools or None
 
 
 def _managed_models_payload(org_id, config, *, with_upstream_keys=True):

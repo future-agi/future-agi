@@ -4,10 +4,10 @@ import "context"
 
 // RedactForCallerWithSecrets is RedactForCaller with extra request-scoped
 // provider credentials removed verbatim and JSON-escaped alongside the
-// gateway's configured secrets, leaving other text (including key-shaped
-// tokens belonging to the caller) unchanged.
+// gateway's configured secrets and recognized key-shaped values.
 func RedactForCallerWithSecrets(message string, secrets ...string) string {
-	return removeNamed(RedactCredentials(message), namedSecrets(secrets))
+	message = removeNamed(RedactCredentials(message), namedSecrets(secrets))
+	return keyShapes.ReplaceAllString(message, "${1}"+redacted)
 }
 
 // CallerRedactor captures a detached snapshot of the request's provider
