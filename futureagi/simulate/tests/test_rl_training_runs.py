@@ -538,6 +538,23 @@ def test_an_evaluation_of_the_other_kind_is_refused_for_a_run(
     assert not RlEvaluation.no_workspace_objects.exists()
 
 
+def test_finish_with_a_policy_is_refused_for_a_run_that_trains_an_agent(
+    trainer, released_chat_agent, provider, started, settings
+):
+    settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+    _start(trainer, {"env_name": RELEASED, "training_run": "agent-run"})
+
+    refused = _finish(trainer, "agent-run")
+
+    assert (refused.status_code, refused.json()["error"]) == (
+        409,
+        "training_run_kind_mismatch",
+    )
+    assert not RlEvaluation.no_workspace_objects.exists()
+    run = RlTrainingRun.no_workspace_objects.get(name="agent-run")
+    assert run.state == RlTrainingRun.State.RUNNING
+
+
 def test_test_evaluation_sessions_are_isolated_from_trainer_reads(
     user, trainer, lock, provider, settings, monkeypatch
 ):
