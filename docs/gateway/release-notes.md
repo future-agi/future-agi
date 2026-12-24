@@ -143,6 +143,7 @@ each batch that has to run.
     -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
     app python manage.py hard_erase_organization --organization-id ORGANIZATION_ID
   ```
+
 - A file or a response that got damaged on the disk answers 410 with
   `file_damaged` or `response_damaged`, and the log names its record. After the
   next start of the gateway it answers 404. A damaged response is deleted 24
@@ -1661,6 +1662,37 @@ or credits are exhausted) or `provider_auth` (a provider 401 or 403). Codes,
 types and statuses are unchanged; a plain rate limit and the gateway's own
 refusals carry none. A stream that fails after it started carries the same
 metadata in its error event.
+
+### A resting connected account answers 429 with the time to wait
+
+After a provider's rate limit a connected account rests for a while. If nothing
+else could serve the model, requests in that time answered 404
+`model_not_found`, or 403 when only Future AGI credits that are off or the
+gateway's own provider had it. They now answer 429 `account_pool_exhausted`
+with a `Retry-After` header: the time until the first account that the caller
+may use is free.
+
+- **An account at its own daily or monthly cap** answers as a used-up budget
+  does: 429 of type `insufficient_quota`, with the cap and the time of its reset
+  in the message, and no `Retry-After`. The code is `account_pool_exhausted`
+  here too.
+- **Fallback is unchanged and also covers the rest.** A provider key of the
+  organization or Future AGI credits that serve the model still get the request.
+  After them come the request's `models[]` and the fallback models of the
+  organization and of `config.yaml`, as after a live 429. These models do not
+  move the request to credits, unless the gateway allows mixed chains. The
+  exception is `models[]` when no provider knows the first model: that move may
+  use credits, as today.
+- **With the pool's fallback off** the 429 was already there and now has the
+  header. An account that needs a new sign-in answers 502
+  `provider_auth_failed`, and a key that may not use the model or the account's
+  provider answers 403. All were called rate-limited before.
+
+A model that no account and no provider has stays a 404. With the fallback on, so
+does one whose only account belongs to another person or needs a new sign-in.
+
+**Who notices:** a client that handled this 404 or 403. **What to do:** wait for
+the time in `Retry-After`, then send the request again.
 
 ### Org config loads: a failed page is asked for again, and a size limit
 

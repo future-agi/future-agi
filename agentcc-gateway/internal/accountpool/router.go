@@ -643,25 +643,54 @@ func (m *Manager) UpdatePolicy(caller Caller, req UpdatePolicyRequest) (PoolPoli
 	return p, nil
 }
 
-// HasMatchingAccount reports whether caller has at least one active pooled account
-// matching model (even if currently rate-limited / cooled down / exhausted).
-func (m *Manager) HasMatchingAccount(caller Caller, model string) bool {
+// HoldReason is why no account of a caller can take a request, from the reason
+// that waiting helps least with to the one it helps most with.
+type HoldReason int
+
+const (
+	HoldNone       HoldReason = iota // the caller has no account for the model
+	HoldNotAllowed                   // only accounts of providers the key may not use
+	HoldReauth                       // needs a new sign-in
+	HoldCapped                       // at its own daily or monthly cap until ResetsAt
+	HoldResting                      // rate-limited, cooling down or full of calls in flight for Wait
+)
+
+// AccountHold is what keeps an account from taking a request.
+type AccountHold struct {
+	Reason   HoldReason
+	Provider string
+	Wait     time.Duration
+	Cap      string
+	ResetsAt time.Time
+}
+
+// Hold is why Select found no eligible account for caller and model: of all
+// the accounts that match, the hold that waiting helps most with, and the
+// shortest wait of those. Paused accounts do not count.
+func (m *Manager) Hold(caller Caller, model string, allowed func(provider string) bool) AccountHold {
+	var best AccountHold
 	wantModel := strings.TrimSpace(model)
-	if !caller.Valid() || wantModel == "" {
-		return false
-	}
-	if !m.HasWorkspaceAccounts(caller.WorkspaceID) {
-		return false
+	if !caller.Valid() || wantModel == "" || !m.HasWorkspaceAccounts(caller.WorkspaceID) {
+		return best
 	}
 	for _, a := range m.store.List(caller.WorkspaceID) {
-		if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) {
+		if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) || !accountSupportsModel(a, wantModel) {
 			continue
 		}
-		if accountSupportsModel(a, wantModel) {
-			return true
+		var h AccountHold
+		switch {
+		case !allowed(a.Provider):
+			h.Reason = HoldNotAllowed
+		case a.ReauthRequired:
+			h = AccountHold{Reason: HoldReauth, Provider: a.Provider}
+		default:
+			h = m.quota.hold(a)
+		}
+		if h.Reason > best.Reason || (h.Reason == best.Reason && h.Wait < best.Wait) {
+			best = h
 		}
 	}
-	return false
+	return best
 }
 
 // RecordUsage records token, spend, and prompt-cache telemetry for an account.

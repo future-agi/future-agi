@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -446,9 +447,9 @@ func (h *Handlers) resolveAccountPoolProvider(ctx context.Context, rc *models.Re
 }
 
 // resolveAccountPoolProviderWithErr selects a caller-accessible pooled account for model.
-// When all matching pooled accounts are exhausted/rate-limited and the workspace policy
-// disables FallbackToBYOK, it returns a 429 APIError so the caller does not silently fall
-// back to BYOK / Credits.
+// When no matching pooled account can take the request and the workspace policy
+// disables FallbackToBYOK, it returns why (accountHoldError), so the caller does not silently fall
+// back to BYOK / Credits. With fallback on it returns an accountsRestingError.
 func (h *Handlers) resolveAccountPoolProviderWithErr(ctx context.Context, rc *models.RequestContext, orgID, model string) (providers.Provider, string, bool, error) {
 	return h.resolveAccountPoolProviderExcluding(ctx, rc, orgID, model, nil)
 }
@@ -536,6 +537,59 @@ func (h *Handlers) resolveAccountPoolProviderExcluding(ctx context.Context, rc *
 	return h.selectAccountPoolProvider(ctx, rc, caller, model, excludeIDs)
 }
 
+// codeAccountPoolExhausted is the code of a 429 for a model whose connected
+// accounts are all resting or at a cap.
+const codeAccountPoolExhausted = "account_pool_exhausted"
+
+// accountsRestingError is a selection that found only resting accounts while the
+// pool may fall back. The caller tries every other provider first and gives
+// answer only when none serves the model (resolveProviderOrgFirst).
+type accountsRestingError struct{ answer *models.APIError }
+
+func (e *accountsRestingError) Error() string { return e.answer.Error() }
+func (e *accountsRestingError) Unwrap() error { return e.answer }
+
+// accountHoldError is the answer for a model whose connected accounts are all
+// held, when nothing else serves it. nil when the caller has none.
+func accountHoldError(hold accountpool.AccountHold) *models.APIError {
+	switch hold.Reason {
+	case accountpool.HoldNotAllowed:
+		return errKeyNoAllowedProvider()
+	case accountpool.HoldReauth:
+		// The code of the account's own live 401, without a provider status: this
+		// request made no call.
+		return &models.APIError{
+			Status:   http.StatusBadGateway,
+			Type:     models.ErrTypeUpstream,
+			Code:     codeProviderAuthFailed,
+			Message:  fmt.Sprintf("Your connected %q OAuth account needs a new sign-in. Re-authenticate it on the Connected Accounts page; your gateway API key is valid.", hold.Provider),
+			Metadata: map[string]any{"provider": hold.Provider, "error_class": routing.ClientClassProviderAuth},
+		}
+	case accountpool.HoldCapped:
+		// As a used-up budget: no Retry-After, because a person can raise the cap.
+		return &models.APIError{
+			Status: http.StatusTooManyRequests,
+			Type:   models.ErrTypeInsufficientQuota,
+			Code:   codeAccountPoolExhausted,
+			Message: fmt.Sprintf("The connected account for this model has reached its %s, which resets at %s. Raise the cap on the Connected Accounts page or wait for the reset.",
+				hold.Cap, hold.ResetsAt.Format("2006-01-02 15:04 UTC")),
+		}
+	case accountpool.HoldResting:
+		message := "All connected accounts for this model are currently rate-limited or cooling down. Retry after the time in the Retry-After header."
+		if hold.Wait <= 0 {
+			message = "The connected accounts for this model have no room right now: calls in flight hold what is left of their caps. Retry shortly."
+		}
+		return &models.APIError{
+			Status:        http.StatusTooManyRequests,
+			Type:          models.ErrTypeRateLimit,
+			Code:          codeAccountPoolExhausted,
+			Message:       message,
+			RetryAfterSec: max(1, int(math.Ceil(hold.Wait.Seconds()))),
+		}
+	}
+	return nil
+}
+
 func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.RequestContext, caller accountpool.Caller, model string, excludeIDs map[string]bool) (providers.Provider, string, bool, error) {
 	if !h.accountPoolMgr.HasWorkspaceAccounts(caller.WorkspaceID) {
 		return nil, "", false, nil
@@ -553,13 +607,24 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 	sel, err := h.accountPoolMgr.Select(ctx, caller, selReq)
 	if err != nil || sel == nil || sel.Account == nil {
 		if errors.Is(err, accountpool.ErrNoEligibleAccount) {
-			policy := h.accountPoolMgr.GetPolicy(caller.WorkspaceID)
-			if !policy.FallbackToBYOK && h.accountPoolMgr.HasMatchingAccount(caller, model) {
-				return nil, "", false, &models.APIError{
-					Status:  http.StatusTooManyRequests,
-					Type:    models.ErrTypeRateLimit,
-					Code:    "account_pool_exhausted",
-					Message: "All connected accounts for this model are currently rate-limited or cooling down, and BYOK/Credits fallback is disabled.",
+			var key *auth.APIKey
+			if id, ok := middleware.KeyIdentity(ctx); ok && h.keyStore != nil {
+				key = h.keyStore.Snapshot(h.keyStore.Get(id.KeyID))
+			}
+			hold := h.accountPoolMgr.Hold(caller, model, func(provider string) bool { return keyAllowsProvider(key, provider) })
+			if answer := accountHoldError(hold); answer != nil {
+				if !h.accountPoolMgr.GetPolicy(caller.WorkspaceID).FallbackToBYOK {
+					// Nothing past here reads the key's model list.
+					if rc != nil {
+						if restricted := keyModelRestriction(rc, rc.Model); restricted != nil {
+							return nil, "", false, restricted
+						}
+					}
+					return nil, "", false, answer
+				}
+				// Waiting frees no other hold, so those stay the answer for a model nothing serves.
+				if hold.Reason >= accountpool.HoldCapped {
+					return nil, "", false, &accountsRestingError{answer: answer}
 				}
 			}
 		}
