@@ -140,7 +140,7 @@ func (p *speechDeadlineSpyPlugin) ProcessRequest(ctx context.Context, _ *models.
 		p.remaining = time.Until(dl)
 	}
 	p.mu.Unlock()
-	return pipeline.PluginResult{ShortCircuit: true, Error: models.ErrForbidden("stop after deadline capture")}
+	return pipeline.ResultError(models.ErrForbidden("stop after deadline capture"))
 }
 func (p *speechDeadlineSpyPlugin) ProcessResponse(context.Context, *models.RequestContext) pipeline.PluginResult {
 	return pipeline.PluginResult{}
