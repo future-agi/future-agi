@@ -19,7 +19,7 @@ export default function SiemExportPanel({ gatewayId, hosted = false }) {
   let body;
   if (known) {
     const note = flag
-      ? "Add a destination under MCP when MCP is enabled to send audit events."
+      ? "Add a destination under Connectors & MCP when MCP is enabled to send audit events."
       : hosted
         ? "SIEM export is controlled at the deployment level and is currently off for this hosted gateway."
         : "To turn it on, set AGENTCC_SIEM_EXPORT_ENABLED=true for the platform and restart it.";

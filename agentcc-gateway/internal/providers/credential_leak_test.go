@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -143,4 +146,75 @@ func supportedAPIFormats(t *testing.T) []string {
 		t.Fatalf("only %d formats discovered, which cannot be right: %q", len(formats), list)
 	}
 	return formats
+}
+
+// TestTwelveLabsUpstreamErrorBodyRedactsCredential verifies that when a
+// TwelveLabs upstream responds with an error body echoing the configured key,
+// ChatCompletion, StreamChatCompletion, and CreateEmbedding all reach the
+// upstream and scrub the configured key before returning the error.
+func TestTwelveLabsUpstreamErrorBodyRedactsCredential(t *testing.T) {
+	models.AddConfigSecrets(sentinel)
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"code":    "parameter_invalid",
+			"message": "rejected key " + sentinel + " in upstream request",
+		})
+	}))
+	t.Cleanup(srv.Close)
+
+	provider, err := createProvider("twelvelabs-echo-test", configFor("twelvelabs", srv.URL))
+	if err != nil {
+		t.Fatalf("createProvider(twelvelabs) failed: %v", err)
+	}
+
+	content, err := json.Marshal([]map[string]any{
+		{"type": "text", "text": "Describe."},
+		{"type": "video_url", "video_url": map[string]string{"url": "https://example.com/v.mp4"}},
+	})
+	if err != nil {
+		t.Fatalf("marshal video content: %v", err)
+	}
+	chatReq := &models.ChatCompletionRequest{
+		Model:    "pegasus1.5",
+		Messages: []models.Message{{Role: "user", Content: content}},
+	}
+
+	_, chatErr := provider.ChatCompletion(context.Background(), chatReq)
+	if chatErr == nil {
+		t.Fatal("ChatCompletion succeeded against 400 upstream, want error")
+	}
+	assertNoSentinel(t, "TwelveLabs ChatCompletion error", chatErr.Error())
+	var apiErr *models.APIError
+	if asAPIError(chatErr, &apiErr) {
+		assertNoSentinel(t, "TwelveLabs ChatCompletion error message", apiErr.Message)
+	}
+
+	chunks, errs := provider.StreamChatCompletion(context.Background(), chatReq)
+	drainForError(t, chunks, errs)
+
+	embedProvider, ok := provider.(EmbeddingProvider)
+	if !ok {
+		t.Fatal("twelvelabs provider does not implement EmbeddingProvider")
+	}
+	_, embedErr := embedProvider.CreateEmbedding(context.Background(), &models.EmbeddingRequest{
+		Model: "marengo3.0",
+		Input: json.RawMessage(`"a person riding a bicycle"`),
+	})
+	if embedErr == nil {
+		t.Fatal("CreateEmbedding succeeded against 400 upstream, want error")
+	}
+	assertNoSentinel(t, "TwelveLabs CreateEmbedding error", embedErr.Error())
+	var embedAPIErr *models.APIError
+	if asAPIError(embedErr, &embedAPIErr) {
+		assertNoSentinel(t, "TwelveLabs CreateEmbedding error message", embedAPIErr.Message)
+	}
+
+	if got := hits.Load(); got < 3 {
+		t.Fatalf("expected all 3 TwelveLabs calls to reach the echoing upstream server, got %d hit(s)", got)
+	}
 }
