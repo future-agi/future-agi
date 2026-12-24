@@ -277,7 +277,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			return
 		}
 
-		resp, err := p.httpClient.Do(httpReq)
+		resp, err := common.DoStream(p.httpClient, httpReq)
 		if err != nil {
 			if common.TimedOut(ctx, err) {
 				errs <- models.ErrGatewayTimeout("bedrock: request timed out")
@@ -325,8 +325,8 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					"error", models.RedactForContext(ctx, err.Error(), p.logSecrets()...),
 					"provider", p.id,
 				)
-				// Bedrock exceptions are fatal.
-				if msg.Headers[":message-type"] == "exception" {
+				// Bedrock exceptions and malformed chunk events are fatal.
+				if msg.Headers[":message-type"] == "exception" || msg.Headers[":event-type"] == "chunk" {
 					errs <- models.ErrUpstreamProvider(0, err.Error())
 					return
 				}

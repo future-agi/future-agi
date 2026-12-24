@@ -114,6 +114,26 @@ describe("the gateway playground URL opens the Prompts playground", () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
+  it("names the model of a failed connected-account run, and the served model of one that worked", async () => {
+    api.get.mockResolvedValue({ data: {} });
+    api.post
+      .mockResolvedValueOnce({
+        data: { status: "ok", reply: "Hi", model: "claude-haiku-5-5-20261001" },
+      })
+      .mockRejectedValueOnce({ statusCode: 502 });
+    renderHandoff(
+      "/dashboard/gateway/playground?connectedModel=pool:anthropic/claude-haiku-5-5",
+    );
+    const run = await screen.findByTestId("connected-playground-run-btn");
+    await userEvent.click(run);
+    await screen.findByTestId("connected-test-reply");
+    await userEvent.click(run);
+    const history = await screen.findByTestId("connected-playground-history");
+    const [failed, served] = history.querySelectorAll("tbody tr");
+    expect(failed.cells[0]).toHaveTextContent(/· claude-haiku-5-5$/);
+    expect(served.cells[0]).toHaveTextContent(/· claude-haiku-5-5-20261001$/);
+  });
+
   it("creates one prompt with the model, system and user message preset", async () => {
     api.get.mockImplementation(async (_url, options) =>
       modelListResponse([AZURE_GPT_4O, GPT_4O], options),

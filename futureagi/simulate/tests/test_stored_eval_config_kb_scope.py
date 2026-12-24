@@ -36,6 +36,7 @@ from model_hub.utils.eval_knowledge_base import (
 )
 from model_hub.views.eval_runner import EvalTemplateCreateView
 from simulate.models import AgentDefinition, RunTest, Scenarios, SimulateEvalConfig
+from simulate.models.eval_config import resolve_eval_config_kb_id
 from simulate.services.eval_config_edit import EvalConfigEditRefused, update_eval_config
 from tfc.middleware.workspace_context import clear_workspace_context
 
@@ -815,3 +816,102 @@ def test_inactive_workspace_endpoint_rejects_kb(
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
     assert "Knowledge base not found in this workspace." in str(response.data)
     assert EvalTemplate.no_workspace_objects.count() == before_count
+
+
+def test_create_run_test_stores_top_level_kb_id(
+    auth_client, agent_and_scenario, eval_template, scoped_kbs
+):
+    agent, scenario = agent_and_scenario
+    own_kb = scoped_kbs["own"]
+    run_name = f"kb-store-run-{uuid.uuid4().hex[:8]}"
+
+    resp = auth_client.post(
+        "/simulate/run-tests/create/",
+        {
+            "name": run_name,
+            "agent_definition_id": str(agent.id),
+            "scenario_ids": [str(scenario.id)],
+            "evaluations_config": [
+                {
+                    "template_id": str(eval_template.id),
+                    "name": "kb eval",
+                    "kb_id": str(own_kb.id),
+                    "config": {},
+                },
+                {
+                    "template_id": str(eval_template.id),
+                    "name": "no kb eval",
+                    "config": {},
+                },
+            ],
+        },
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_201_CREATED, resp.data
+
+    created_run = RunTest.no_workspace_objects.get(name=run_name)
+    kb_cfg = SimulateEvalConfig.objects.get(run_test=created_run, name="kb eval")
+    no_kb_cfg = SimulateEvalConfig.objects.get(run_test=created_run, name="no kb eval")
+    assert kb_cfg.kb_id_id == own_kb.id
+    assert resolve_eval_config_kb_id(kb_cfg) == str(own_kb.id)
+    assert no_kb_cfg.kb_id_id is None
+
+
+def test_add_eval_configs_stores_top_level_kb_id(
+    auth_client, run_test, eval_template, scoped_kbs
+):
+    own_kb = scoped_kbs["own"]
+    resp = auth_client.post(
+        f"/simulate/run-tests/{run_test.id}/eval-configs/",
+        {
+            "evaluations_config": [
+                {
+                    "template_id": str(eval_template.id),
+                    "name": "added kb eval",
+                    "kb_id": str(own_kb.id),
+                    "config": {},
+                }
+            ]
+        },
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_201_CREATED, resp.data
+
+    created = SimulateEvalConfig.objects.get(run_test=run_test, name="added kb eval")
+    assert created.kb_id_id == own_kb.id
+    assert resolve_eval_config_kb_id(created) == str(own_kb.id)
+
+
+def test_prompt_simulation_create_stores_top_level_kb_id(
+    auth_client, agent_and_scenario, eval_template, prompt_fixtures, scoped_kbs
+):
+    _, scenario = agent_and_scenario
+    prompt_template, prompt_version = prompt_fixtures
+    own_kb = scoped_kbs["own"]
+    sim_name = f"prompt-kb-store-{uuid.uuid4().hex[:8]}"
+
+    resp = auth_client.post(
+        f"/simulate/prompt-templates/{prompt_template.id}/simulations/",
+        {
+            "name": sim_name,
+            "prompt_version_id": str(prompt_version.id),
+            "scenario_ids": [str(scenario.id)],
+            "evaluations_config": [
+                {
+                    "template_id": str(eval_template.id),
+                    "name": "prompt kb eval",
+                    "kb_id": str(own_kb.id),
+                    "config": {},
+                }
+            ],
+        },
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_201_CREATED, resp.data
+
+    created_run = RunTest.no_workspace_objects.get(name=sim_name)
+    created = SimulateEvalConfig.objects.get(
+        run_test=created_run, name="prompt kb eval"
+    )
+    assert created.kb_id_id == own_kb.id
+    assert resolve_eval_config_kb_id(created) == str(own_kb.id)

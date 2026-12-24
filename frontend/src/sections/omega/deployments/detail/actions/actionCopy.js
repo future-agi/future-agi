@@ -5,20 +5,6 @@ export const REASON_MAX = 500;
 export const isStopped = (d) =>
   Boolean(d) && (d.status === "stopped" || Boolean(d.stopped));
 
-const STATUS_LABELS = {
-  live: "Live",
-  stopped: "Stopped",
-  deploying: "Deploying",
-  building: "Building",
-  queued: "Queued",
-  failed: "Failed",
-  none: "Not deployed",
-};
-
-/** The status word for any answer status, "Unknown" for one it does not list. */
-export const actionStatusLabel = (status) =>
-  Object.hasOwn(STATUS_LABELS, status) ? STATUS_LABELS[status] : "Unknown";
-
 export function stoppedBy(stopped) {
   const by = stopped?.by;
   if (!by) return "";
@@ -44,14 +30,19 @@ export function stoppedLine(stopped, when = relativeTime) {
 export const isRetryable = (error) =>
   !error?.status || error.status >= 500 || error.status === 429;
 
+/**
+ * The deployment is no longer the one on screen, so only reading it again
+ * helps. Any other 409 is a refusal with a reason of its own (a change is
+ * running, it is paused, a limit is reached) and is shown in those words.
+ */
 export const isConflict = (error, kind) =>
   error?.code === "scale_conflict" ||
   error?.code === "revision_conflict" ||
   (error?.status === 409 &&
-    (kind === "restart" ||
-      kind === "redeploy" ||
-      kind === "rollback" ||
-      kind === "scaling"));
+    !error.code &&
+    ["pause", "start", "restart", "redeploy", "rollback", "scaling"].includes(
+      kind,
+    ));
 
 export const CONFLICT_COPY = "This deployment changed; refresh and try again";
 export const SCALE_CONFLICT_COPY =
