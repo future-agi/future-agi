@@ -520,6 +520,7 @@ const GuardrailCheckDialog = ({
           <Autocomplete
             key={key}
             multiple
+            disableCloseOnSelect
             loading={loading}
             options={optionValues}
             getOptionLabel={(v) => labelMap[v] || v}
@@ -564,6 +565,7 @@ const GuardrailCheckDialog = ({
           <Autocomplete
             key={key}
             multiple
+            disableCloseOnSelect
             options={options || []}
             value={Array.isArray(value) ? value : field.defaultValue || []}
             onChange={(_, newVal) => handleFieldChange(key, newVal)}

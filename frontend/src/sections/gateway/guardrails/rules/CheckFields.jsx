@@ -56,6 +56,7 @@ function AsyncMultiSelect({ field, value, onChange, disabled }) {
   return (
     <Autocomplete
       multiple
+      disableCloseOnSelect
       size="small"
       disabled={disabled}
       loading={isLoading}
@@ -194,6 +195,7 @@ export default function CheckField({
       return (
         <Autocomplete
           multiple
+          disableCloseOnSelect
           size="small"
           disabled={disabled}
           options={field.options || []}

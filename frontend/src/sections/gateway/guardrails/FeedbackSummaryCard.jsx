@@ -103,7 +103,7 @@ const FeedbackSummaryCard = () => {
         title="No feedback recorded"
         description="Open a matched request in Logs and mark whether the rule was right. Accuracy per check appears here."
         actionLabel="Open logs"
-        onAction={() => navigate(paths.dashboard.gateway.logs)}
+        onAction={() => navigate(paths.dashboard.gateway.guardrails.logs)}
       />
     );
   }

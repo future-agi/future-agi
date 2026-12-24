@@ -308,6 +308,65 @@ describe("SimulationTestMode exact snapshot pagination", () => {
     expect(ready).toHaveBeenLastCalledWith(true, { output: selectedId });
   });
 
+  it("keeps a cleared variable empty when the next call loads", async () => {
+    const variable = `scenario.columns.${columnName}`;
+    const column = (name, id) => ({
+      [name]: { column_name: name, dataset_column_id: id, value: name },
+    });
+    const columnsByCall = {
+      "call-1": column(columnName, selectedId),
+      "call-2": {
+        ...column(columnName, selectedId),
+        ...column("Second call only", otherId),
+      },
+    };
+    const original = mocks.get.getMockImplementation();
+    mocks.get.mockImplementation((url, config) => {
+      const id = Object.keys(columnsByCall).find(
+        (callId) => url === endpoints.runTests.callExecutionDetail(callId),
+      );
+      return id
+        ? Promise.resolve({
+            data: { ...call(id), scenario_columns: columnsByCall[id] },
+          })
+        : original(url, config);
+    });
+    const ready = vi.fn();
+    render(
+      <SimulationTestMode
+        initialRunTestId="run-1"
+        variables={[variable]}
+        onReadyChange={ready}
+      />,
+    );
+    await waitFor(() =>
+      expect(ready).toHaveBeenLastCalledWith(true, { [variable]: selectedId }),
+    );
+
+    fireEvent.change(screen.getByPlaceholderText("Search field..."), {
+      target: { value: "" },
+    });
+    expect(ready).toHaveBeenLastCalledWith(false, { [variable]: "" });
+
+    await goToSecondCall();
+    await waitFor(() =>
+      expect(
+        mocks.get.mock.calls.some(
+          ([url]) => url === endpoints.runTests.callExecutionDetail("call-2"),
+        ),
+      ).toBe(true),
+    );
+    const input = await screen.findByPlaceholderText("Search field...");
+    fireEvent.mouseDown(input);
+    expect(
+      await screen.findByRole("option", {
+        name: "scenario.columns.Second call only",
+      }),
+    ).toBeVisible();
+    expect(input).toHaveValue("");
+    expect(ready).toHaveBeenLastCalledWith(false, { [variable]: "" });
+  });
+
   const dottedPath = "scenario.columns.profile.name";
 
   function mockDottedScenarioColumns({ firstMissing = false } = {}) {
