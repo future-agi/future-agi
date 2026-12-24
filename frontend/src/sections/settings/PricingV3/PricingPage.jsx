@@ -1212,6 +1212,11 @@ export default function PricingPage() {
     stopWaiting();
   };
   const isPurchaseLate = usePurchaseClock(purchase?.since, stopWaiting);
+  const changeInterval = (isNowAnnual) => {
+    // The last choice counts, not the one of a card page that was left.
+    if (!readPurchase()?.since) forgetPurchase();
+    setIsAnnual(isNowAnnual);
+  };
 
   // The answer to a later change names its limit itself, so the second look for
   // the limit of the purchase ends.
@@ -1316,7 +1321,9 @@ export default function PricingPage() {
     };
     const lookForPlan = async (id, attempt) => {
       // The answer can reach the page that was left, which keeps what it says.
-      const known = isResumed ? readPurchase() : bought;
+      const stored = isResumed ? readPurchase() : bought;
+      // Without a return the card page is still open, and nothing is set up.
+      const known = stored?.since ? stored : null;
       if (isResumed && known) {
         bought = known;
         setPurchase(known);
@@ -1531,7 +1538,10 @@ export default function PricingPage() {
         });
       const result = res.data?.result;
       if (result?.checkout_url) {
-        // Redirect to Stripe Checkout when no default payment method is on file
+        // Redirect to Stripe Checkout when no default payment method is on file.
+        // The browser can show this page again as it was left: it must not wait
+        // for the purchase from before, and nothing is being set up for this one.
+        endPurchase();
         savePurchase({
           plan: payload.plan,
           interval: payload.billing_interval,
@@ -2170,7 +2180,7 @@ export default function PricingPage() {
                   control={
                     <Switch
                       checked={isAnnual}
-                      onChange={(e) => setIsAnnual(e.target.checked)}
+                      onChange={(e) => changeInterval(e.target.checked)}
                     />
                   }
                   label={

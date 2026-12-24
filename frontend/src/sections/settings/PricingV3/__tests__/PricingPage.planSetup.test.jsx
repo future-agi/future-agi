@@ -650,6 +650,46 @@ describe("Plans page after the card page", () => {
       ]);
     });
 
+    it("keeps the billing period that was chosen last, also when the page is opened again", async () => {
+      plans = plansWithYearlyPrices;
+      await buy("Team", { yearly: true });
+      const { unmount } = await openPage("");
+      expect(yearlySwitch()).toBeChecked();
+      fireEvent.click(yearlySwitch());
+      unmount();
+
+      await openPage("");
+      expect(yearlySwitch()).not.toBeChecked();
+    });
+
+    // The browser keeps the page that is left and shows it again as it was.
+    it.each(["Team", "Business"])(
+      "offers the plans again after going back from the card page or the bank for %s",
+      async (name) => {
+        await buy("Team");
+        mockPut.mockResolvedValue(stillPending("team"));
+        const { unmount } = await comeBackFromTheCardPage();
+        await tick(70_000);
+        unmount();
+
+        await openPage("");
+        await tick(5_000);
+        onChoosing(() =>
+          Promise.resolve({ data: { result: { checkout_url: "#bank" } } }),
+        );
+        await choose(name);
+        expect(window.location.hash).toBe("#bank");
+
+        await tick(90_000);
+        expect(notice()).not.toBeInTheDocument();
+        // The window of the choice is still open in front of them.
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        await tick(500);
+        expect(upgradeTo("Team")).toBeEnabled();
+        expect(upgradeTo("Business")).toBeEnabled();
+      },
+    );
+
     it("stops waiting for the first plan when another one is chosen", async () => {
       await buy("Team");
       await answers["the server was busy"]();
