@@ -4164,8 +4164,9 @@ OSS_AVAILABLE_MODELS = [
         },
         "latency": 90,
         "pricing": {
-            "input_per_1k_characters": 0.000125,
-            "output_per_1k_characters": 0.001,
+            "input_per_1M_tokens": 1.25,
+            "cached_input_per_1M_tokens": 0.125,
+            "output_per_1M_tokens": 10.0,
         },
         "notes": "Highest performance and price among Gemini models; excels at reasoning and code. "
         "Latest update: June 2025.",
@@ -4189,8 +4190,9 @@ OSS_AVAILABLE_MODELS = [
         },
         "latency": 40,
         "pricing": {
-            "input_per_1k_characters": 3.5e-05,
-            "output_per_1k_characters": 0.00014,
+            "input_per_1M_tokens": 0.3,
+            "cached_input_per_1M_tokens": 0.03,
+            "output_per_1M_tokens": 2.5,
         },
         "notes": "Best price and performance for production chat and agentic use. Latest update: June "
         "2025.",
@@ -4210,8 +4212,9 @@ OSS_AVAILABLE_MODELS = [
         },
         "latency": 30,
         "pricing": {
-            "input_per_1k_characters": 1e-05,
-            "output_per_1k_characters": 4e-05,
+            "input_per_1M_tokens": 0.1,
+            "cached_input_per_1M_tokens": 0.01,
+            "output_per_1M_tokens": 0.4,
         },
         "notes": "Cheapest Gemini model; ideal for massive scale and quick responses. Latest update: "
         "July 2025.",
@@ -4231,8 +4234,9 @@ OSS_AVAILABLE_MODELS = [
         },
         "latency": 30,
         "pricing": {
-            "input_per_1k_characters": 1e-05,
-            "output_per_1k_characters": 4e-05,
+            "input_per_1M_tokens": 0.1,
+            "cached_input_per_1M_tokens": 0.025,
+            "output_per_1M_tokens": 0.4,
         },
         "notes": "Low latency and lowest cost for Gemini 2.0; ideal for speed. Latest update: Feb "
         "2025.",
@@ -4252,8 +4256,9 @@ OSS_AVAILABLE_MODELS = [
         },
         "latency": 20,
         "pricing": {
-            "input_per_1k_characters": 1e-05,
-            "output_per_1k_characters": 4e-05,
+            "input_per_1M_tokens": 0.075,
+            "cached_input_per_1M_tokens": 0.01875,
+            "output_per_1M_tokens": 0.3,
         },
         "notes": "Lite version for cost-effective, speedy processing at scale. Latest update: Feb "
         "2025.",

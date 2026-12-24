@@ -83,6 +83,7 @@ from analytics.utils import (
 from common.utils.page_limits import API_MAX_PAGE_SIZE
 from evaluations.api_call_log import record_eval_call_error
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from evaluations.engine.billing import own_key_fee_event
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
@@ -3745,15 +3746,19 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         UsageEvent(
                             org_id=str(org.id),
                             event_type=BillingEventType.EVAL_EXPLANATION,
-                            properties={
-                                "source": "prompt_template",
-                                "source_id": str(eval_template.id),
-                                **token_usage_properties(metadata.get("usage", {})),
-                            },
+                            **own_key_fee_event(
+                                eval_instance,
+                                {
+                                    "source": "prompt_template",
+                                    "source_id": str(eval_template.id),
+                                    **token_usage_properties(metadata.get("usage", {})),
+                                },
+                            ),
                         )
                     )
             except Exception:
-                pass  # Metering failure must not break the action
+                # Metering failure must not break the action
+                logger.warning("prompt_eval_usage_event_failed", exc_info=True)
 
             return value, response
 

@@ -4,6 +4,7 @@ import structlog
 
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from evaluations.engine.billing import own_key_fee_event
 from model_hub.utils.eval_usage_log_config import merge_under_server_fields
 from model_hub.views.eval_runner import EvaluationRunner
 from sdk.utils.helpers import (
@@ -156,6 +157,7 @@ def _emit_external_eval_usage(
     *,
     eval_template=None,
     api_call_type: str | None = None,
+    evaluator=None,
 ):
     """Emit the usage event for a non-Jev external eval run."""
     log_config = config.config if config.config else {}
@@ -196,15 +198,19 @@ def _emit_external_eval_usage(
                 UsageEvent(
                     org_id=str(config.organization.id),
                     event_type=resolved_api_call_type,
-                    properties={
-                        "source": "tracer",
-                        "source_id": str(config.id),
-                        **token_usage_properties(log_config.get("token_usage", {})),
-                    },
+                    **own_key_fee_event(
+                        evaluator,
+                        {
+                            "source": "tracer",
+                            "source_id": str(config.id),
+                            **token_usage_properties(log_config.get("token_usage", {})),
+                        },
+                    ),
                 )
             )
     except Exception:
-        pass  # Metering failure must not break the action
+        # Metering failure must not break the action
+        logger.warning("external_eval_usage_event_failed", exc_info=True)
 
 
 def _validate_external_platform_destination(config: ExternalEvalConfig) -> None:
@@ -451,6 +457,7 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
                 config,
                 eval_template=eval_template,
                 api_call_type=reconciled_type,
+                evaluator=eval_instance,
             )
     if jev:
         try:
