@@ -14,9 +14,7 @@ NEW_URL = "https://other.example.net"
 
 
 def _serializer(payload, token=STORED, url=OLD_URL):
-    instance = SimpleNamespace(
-        dynatrace_api_token=token, dynatrace_environment_url=url
-    )
+    instance = SimpleNamespace(dynatrace_api_token=token, dynatrace_environment_url=url)
     return UserAlertMonitorSerializer(instance=instance, data=payload, partial=True)
 
 
