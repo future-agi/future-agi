@@ -18,7 +18,7 @@ import ConfirmDialog from "src/sections/common/ux/ConfirmDialog";
 
 import SandboxIcon from "../components/SandboxIcon";
 import Section from "../components/Section";
-import { CODE_FONT, isCellLive } from "../lib/codeCells";
+import { CODE_FONT, CODE_START, isCellLive } from "../lib/codeCells";
 import {
   gatewayRefusalCopy,
   isRouteRefusedByGateway,
@@ -30,7 +30,7 @@ import CodeCell from "./CodeCell";
 import useCodeCells from "./useCodeCells";
 
 const CAPTION =
-  "Run Python, JavaScript or Bash in this sandbox, cell by cell. Charts and tables show here.";
+  "Run Python, JavaScript or Bash in this sandbox, cell by cell. In a Python data sandbox, charts and tables show here.";
 
 const RESTART_HELPS = new Set(["busy", "broken", "restart"]);
 
@@ -121,13 +121,32 @@ export default function CodeInterpreterPanel({
     pressedStop.current = true;
     stop();
   }, [stop]);
+  // Text that was not run yet and that "Edit" has replaced: it can come back.
+  const [replaced, setReplaced] = useState(null);
+  const latest = useRef(null);
+  latest.current = { text, language: code.language, cells: code.cells };
   const editCell = useCallback(
     ({ language, code: source }) => {
+      const { cells, ...draft } = latest.current;
+      const typed = draft.text.trim();
+      if (
+        typed &&
+        typed !== CODE_START.code &&
+        typed !== source &&
+        !cells.some((cell) => cell.code === typed)
+      )
+        setReplaced(draft);
       change({ language });
       write(source);
     },
     [change, write],
   );
+  const bringBack = () => {
+    setReplaced(null);
+    change({ language: replaced.language });
+    write(replaced.text);
+    field.current?.focus();
+  };
   // The Stop button goes away with the run, and the keyboard's place with it.
   useEffect(() => {
     if (live || !pressedStop.current) return;
@@ -279,6 +298,19 @@ export default function CodeInterpreterPanel({
           inputProps={{ "aria-label": "Code interpreter cell" }}
         />
 
+        {replaced && (
+          <Box
+            sx={{ display: "flex", flexWrap: "wrap", alignItems: "center" }}
+            data-testid="code-interpreter-replaced"
+          >
+            <Typography typography="s2" color="text.secondary">
+              The code you had typed was replaced.
+            </Typography>
+            <Button size="small" color="inherit" onClick={bringBack}>
+              Bring it back
+            </Button>
+          </Box>
+        )}
         {asleep && code.language === "python" && !code.problem && !live && (
           <Typography typography="s2" color="text.secondary">
             This sandbox is hibernated. Running a cell resumes it first; its
@@ -298,7 +330,12 @@ export default function CodeInterpreterPanel({
             onRestart={code.restart ? () => setRestarting(true) : null}
           />
         )}
-        {code.restarted && (
+        {code.restarting && (
+          <Typography typography="s2" color="text.secondary" role="status">
+            Restarting Python…
+          </Typography>
+        )}
+        {code.restarted && !code.restarting && (
           <Typography
             typography="s2"
             color="text.secondary"

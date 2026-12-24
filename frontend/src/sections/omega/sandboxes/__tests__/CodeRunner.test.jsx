@@ -186,7 +186,7 @@ it("leads from the cells to the terminal below them", async () => {
   await runCell("print(1)");
   await last().start();
   fireEvent.click(link());
-  expect(screen.getByTestId("interactive-terminal")).toHaveFocus();
+  expect(screen.getByLabelText("Interactive terminal command")).toHaveFocus();
 });
 
 it("keeps the cells of each person apart", async () => {
@@ -302,6 +302,7 @@ describe("a running cell", () => {
     await step(() => fireEvent.click(screen.getByTestId("code-cell-stop")));
     await last().end({ exitCode: null, cancelled: true });
     expect(status()).toHaveTextContent("may still run");
+    expect(screen.getByText("You asked this cell to stop.")).toBeVisible();
     expect(screen.getByText(/did not confirm that the code/)).toBeVisible();
     expect(screen.queryByText(/that are kept/)).toBeNull();
   });
@@ -439,7 +440,13 @@ describe("a running cell", () => {
     await last().end({ exitCode: null, timedOut: true });
     expect(status()).toHaveTextContent("timed out");
     expect(screen.getAllByTestId("code-cell-note")[0]).toHaveTextContent(
-      /Stopped after 1 min\..*pick another time under "Stop after"/,
+      /Told to stop after 1 min\..*pick another time under "Stop after"/,
+    );
+    await runCell("train(1)");
+    await last().start();
+    await last().end({ exitCode: null, timedOut: true, executionCount: 2 });
+    expect(screen.getAllByTestId("code-cell-note")[0]).toHaveTextContent(
+      /^Stopped after 1 min\./,
     );
   });
 
@@ -846,7 +853,87 @@ describe("a cell that prints to both outputs in turn", () => {
   });
 });
 
+it("gives code back that was typed and not run when Edit replaced it", async () => {
+  const { api, last } = python();
+  show(api);
+  await runCell("print(1)");
+  await last().start();
+  await last().end();
+  const field = screen.getByLabelText("Code interpreter cell");
+  const edit = () => fireEvent.click(screen.getByTestId("code-cell-edit"));
+  // It holds the text of that cell: nothing is lost.
+  edit();
+  expect(screen.queryByTestId("code-interpreter-replaced")).toBeNull();
+  fireEvent.change(field, { target: { value: "my long draft" } });
+  edit();
+  expect(field).toHaveValue("print(1)");
+  fireEvent.click(screen.getByRole("button", { name: "Bring it back" }));
+  expect(field).toHaveValue("my long draft");
+  expect(field).toHaveFocus();
+  expect(screen.queryByTestId("code-interpreter-replaced")).toBeNull();
+});
+
+it("says while Python restarts that it does", async () => {
+  let done;
+  const { api, last } = python({
+    restartCode: vi.fn(
+      () =>
+        new Promise((resolve) => {
+          done = resolve;
+        }),
+    ),
+  });
+  show(api);
+  await runCell("x = 1");
+  await last().start();
+  await last().end({ executionCount: 1 });
+  fireEvent.click(screen.getByTestId("code-interpreter-restart"));
+  const ask = await screen.findByRole("dialog");
+  await step(() =>
+    fireEvent.click(
+      within(ask).getByRole("button", { name: "Restart Python" }),
+    ),
+  );
+  expect(screen.getByText("Restarting Python…")).toBeInTheDocument();
+  await step(() => done({}));
+  expect(screen.queryByText("Restarting Python…")).toBeNull();
+  expect(screen.getByTestId("code-interpreter-restarted")).toBeInTheDocument();
+});
+
 describe("the end of a cell", () => {
+  it.each([
+    [{ exitCode: null, signal: "SIGKILL" }, "no exit code", /SIGKILL/],
+    [{ exitCode: null, signal: "SIGTERM" }, "no exit code", /SIGTERM/],
+    [{ exitCode: null }, "no exit code", /^Ended without an exit code\.$/],
+    [{ exitCode: 137 }, "exit 137", /out of memory/],
+  ])("is no good one when it was killed (%j)", async (end, label, note) => {
+    const { api, run, start } = bash();
+    show(api);
+    await start("copy");
+    await run.end(end);
+    await waitFor(() => expect(status()).toHaveTextContent(label));
+    expect(screen.queryByText("(no output)")).toBeNull();
+    const notes = screen.getAllByTestId("code-cell-note");
+    expect(notes[0]).toHaveTextContent(note);
+    expect(notes[notes.length - 1].textContent.includes("out of memory")).toBe(
+      end.signal === "SIGKILL" || end.exitCode === 137,
+    );
+  });
+
+  it("shows text as a terminal would, without its codes", async () => {
+    const { api, run, start } = bash();
+    show(api);
+    await start("copy");
+    await print(() => {
+      run.tell("stdout", { data: "\u001b[31mred\u001b[0m\n10%\r" });
+      run.tell("stdout", { data: "100%\n" });
+    });
+    await run.end({});
+    expect(screen.getByTestId("code-cell-stdout").textContent).toBe(
+      "red\n100%\n",
+    );
+  });
+
   it("shows the sandbox's own reason when the way to it broke", async () => {
     const { api, run, start } = bash();
     show(api);

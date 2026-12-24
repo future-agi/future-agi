@@ -2,6 +2,7 @@ import { INCOMPLETE_RUN_MESSAGE } from "../api/sandboxesApi";
 import { richResult, showsSomething } from "./richResult";
 import { formatSeconds } from "./runOptions";
 import { isRouteRefusedByGateway } from "./routeCapabilities";
+import { isKilled, OUT_OF_MEMORY } from "./terminalText";
 
 /**
  * The cells of the Code runner, folded from what a run streams back. Pure, so
@@ -224,8 +225,11 @@ export function finishCell(cell, said, elapsedMs) {
   ]);
   const raised = outputs.some((output) => output.kind === "error");
   let exitCode = typeof answer.exitCode === "number" ? answer.exitCode : null;
-  if (exitCode === null && !incomplete)
-    exitCode = raised || failure || timedOut || stopped ? 1 : 0;
+  // Python's session gives no exit code. A process without one was killed.
+  if (exitCode === null && !incomplete) {
+    if (raised || failure || timedOut || stopped) exitCode = 1;
+    else if (cell.kernel) exitCode = 0;
+  }
   return {
     ...cell,
     status: "done",
@@ -234,6 +238,7 @@ export function finishCell(cell, said, elapsedMs) {
       typeof answer.executionCount === "number" ? answer.executionCount : null,
     end: {
       exitCode,
+      signal: typeof answer.signal === "string" ? answer.signal : null,
       durationMs:
         typeof answer.durationMs === "number" ? answer.durationMs : elapsedMs,
       timedOut,
@@ -285,6 +290,7 @@ export function cellStatus(cell) {
   if (failure) return { label: "Python stopped", good: false };
   const raised = cell.outputs.some((output) => output.kind === "error");
   if (cell.kernel && raised) return { label: "error", good: false };
+  if (exitCode === null) return { label: "no exit code", good: false };
   return { label: `exit ${exitCode}`, good: exitCode === 0 && !raised };
 }
 
@@ -316,6 +322,8 @@ export function cellNotes(cell) {
     incomplete,
     gaveUp,
     durationMs,
+    exitCode,
+    signal,
   } = cell.end;
   const limit = cell.limit ? formatSeconds(cell.limit) : null;
   const notes = [];
@@ -331,14 +339,20 @@ export function cellNotes(cell) {
     notes.push(
       `That was about its time limit of ${limit}, so it was most likely stopped then.`,
     );
+  if (!incomplete && exitCode === null)
+    notes.push(`Ended without an exit code${signal ? ` (${signal})` : ""}.`);
+  if (!cell.kernel && !stopped && !timedOut && isKilled(cell.end))
+    notes.push(OUT_OF_MEMORY);
+  // Python may go on although it was told to stop.
+  const mayRun = cell.kernel && !isEndKnown(cell);
   if (timedOut)
     notes.push(
-      `Stopped after ${limit ?? "its time limit"}. To give it longer, pick another time under "Stop after" and run it again.`,
+      `${mayRun ? "Told to stop" : "Stopped"} after ${limit ?? "its time limit"}. To give it longer, pick another time under "Stop after" and run it again.`,
     );
   if (stopped)
     notes.push(
       cell.stopAsked
-        ? "You stopped this cell."
+        ? `You ${mayRun ? "asked this cell to stop" : "stopped this cell"}.`
         : "This cell was stopped from outside this page, or its sandbox went to sleep, which clears the variables.",
     );
   if (cell.kernel && (timedOut || (stopped && cell.stopAsked)))
@@ -405,7 +419,7 @@ export function runProblem(error) {
     return {
       kind: "busy",
       message:
-        "Python in this sandbox is still running another cell: in another window, or one that did not stop yet. This cell was not run.",
+        "Python in this sandbox is still running another cell: in another window, or one that did not stop yet. This cell was not run, unless the connection broke just now: then it may be the one that runs.",
     };
   if (PYTHON_FAILED.has(reason))
     return {
