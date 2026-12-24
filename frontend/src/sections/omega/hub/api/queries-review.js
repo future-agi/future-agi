@@ -70,9 +70,15 @@ export const useReviewReports = (status = "open", enabled = true) =>
 export const useReviewPicks = (enabled = true) =>
   useRead(reviewKeys.picks(), () => hubGet(R.picks), { enabled });
 
+// While a longer list or another search loads, the rows on the page stay. The
+// other tab is another list, so its rows are never shown for this one.
 export const useReviewPublishers = (params, enabled = true) =>
   useRead(reviewKeys.publishers(params), () => hubGet(R.publishers, params), {
     enabled,
+    placeholderData: (rows, query) =>
+      query?.queryKey[3]?.verification === params.verification
+        ? rows
+        : undefined,
   });
 
 export const useReviewBlocklist = (enabled = true) =>

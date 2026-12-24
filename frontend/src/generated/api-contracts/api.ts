@@ -109382,6 +109382,9 @@ export const getOmegaHubV1ReviewPublishersListUrl = () => {
   return `/omega-hub/v1/review/publishers`;
 };
 
+/**
+ * By handle. `q` finds publishers by handle or name; `limit` ends the list there.
+ */
 export const omegaHubV1ReviewPublishersList = async (
   options?: RequestInit,
 ): Promise<omegaHubV1ReviewPublishersListResponse> => {

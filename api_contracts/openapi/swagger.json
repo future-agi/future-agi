@@ -98573,7 +98573,7 @@
         "/omega-hub/v1/review/publishers": {
             "get": {
                 "operationId": "omega-hub_v1_review_publishers_list",
-                "description": "",
+                "description": "By handle. `q` finds publishers by handle or name; `limit` ends the list there.",
                 "parameters": [],
                 "responses": {
                     "200": {
