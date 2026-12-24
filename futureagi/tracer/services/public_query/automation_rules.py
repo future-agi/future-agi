@@ -65,9 +65,11 @@ def safe_rule_select_related(*fields: str) -> tuple[str, ...]:
 
 
 def project_rules(project):
-    """The project's live rules, one project and organization only."""
+    """The live rules whose source project is ``project``."""
+    from model_hub.services.automation_destinations import source_project_q
+
     return AutomationRule.no_workspace_objects.filter(
-        queue__project_id=project.id,
+        source_project_q(project),
         organization_id=project.organization_id,
         deleted=False,
     )

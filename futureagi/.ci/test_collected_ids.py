@@ -24,6 +24,9 @@ from unittest.mock import MagicMock, patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CI = ROOT / "futureagi/.ci"
+# The day the expiry dates in runtime-skips.json were last set. The tests read the
+# committed rules as of it, so they do not age.
+RULES_DAY = datetime.date(2026, 12, 24)
 WORKFLOW = (ROOT / ".github/workflows/backend-ci.yml").read_text(encoding="utf-8")
 
 
@@ -316,8 +319,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
     OWNED_SESSIONS = frozenset(
         (CI / "owned-session-modules.txt").read_text().splitlines()
     )
-    # The measurement date; rules are read as of it so these tests do not age.
-    DAY = datetime.date(2026, 11, 22)
+    DAY = RULES_DAY
 
     def rules(self, path=None, today=None):
         today = today or self.DAY
@@ -739,7 +741,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                 runs,
             )
 
-    def test_every_committed_rule_expires_within_45_days_of_the_measurement(self):
+    def test_every_committed_rule_expires_within_45_days_of_the_day_it_was_set(self):
         for rule in self.rules():
             days = (datetime.date.fromisoformat(rule["expires"]) - self.DAY).days
             self.assertTrue(0 <= days <= checker.MAX_RUNTIME_SKIP_DAYS, rule)
@@ -748,7 +750,11 @@ class RuntimeSkipRulesTest(unittest.TestCase):
 
     def test_an_expired_rule_allows_nothing_and_fails_the_check(self):
         pair = self.measured("test_derived_metric_user_rules_clickhouse")
-        rules = self.rules(today=datetime.date(2027, 1, 7))
+        last = max(rule["expires"] for rule in self.rules())
+        rules = self.rules(
+            today=datetime.date.fromisoformat(last) + datetime.timedelta(days=1)
+        )
+        rule = next(rule for rule in rules if pair["file"] in rule["files"])
         self.assertTrue(all(rule["expired"] for rule in rules))
         error, report, out = self.report(
             self.rows([(pair["file"], pair["reason"])]), rules=rules, files=set()
@@ -758,7 +764,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             "1 eligible tests reported unexpected runtime skips; 1 runtime-skip rule problems",
         )
         self.assertEqual(report["allowed"], [])
-        self.assertIn("expired on 2027-01-06", report["rule_problems"][0])
+        self.assertIn(f"expired on {rule['expires']}", report["rule_problems"][0])
         self.assertIn("::error title=Backend run-time skip rule::", out)
 
     def test_a_scheduled_rule_file_that_matched_nothing_fails(self):
@@ -802,7 +808,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                         "why": "Earlier tests on the shard decide it.",
                         "issue": "TH-1",
                         "owner": "tracer",
-                        "expires": "2027-01-06",
+                        "expires": RULES_DAY.isoformat(),
                     }
                 ]
             )
@@ -894,7 +900,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             "why": "100%\nsecond line",
             "issue": "TH-1",
             "owner": "a",
-            "expires": "2026-12-01",
+            "expires": RULES_DAY.isoformat(),
         }
         rules = self.rules(self.rule_file([good]))
         _, _, out = self.report([], rules=rules, files={"a/tests/test_a.py"})
@@ -912,6 +918,8 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             "owner": "a",
             "expires": "2026-12-01",
         }
+        longest = RULES_DAY + datetime.timedelta(days=checker.MAX_RUNTIME_SKIP_DAYS)
+        too_long = longest + datetime.timedelta(days=1)
         with tempfile.TemporaryDirectory() as temp:
             path = pathlib.Path(temp) / "rules.json"
             for bad in (
@@ -927,7 +935,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                 ),
                 json.dumps([{**good, "owner": " "}]),
                 json.dumps([{k: v for k, v in good.items() if k != "expires"}]),
-                json.dumps([{**good, "expires": "2027-01-07"}]),  # 46 days after DAY
+                json.dumps([{**good, "expires": too_long.isoformat()}]),
                 json.dumps([{**good, "expires": "1 Jan 2027"}]),
                 json.dumps([{**good, "reason": "x"}]),  # unanchored
                 json.dumps([{**good, "files": "a/tests/*.py"}]),
@@ -953,7 +961,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                         good,
                         {
                             **good,
-                            "expires": "2027-01-06",
+                            "expires": longest.isoformat(),
                             "runs": "oss",
                             "tests": ["a/tests/test_a.py::TestA::test_a[1-x]"],
                         },
@@ -1197,7 +1205,7 @@ class ProducerIdentityTest(unittest.TestCase):
                 side_effect=lambda _, field: jobs if field == "jobs" else artifacts,
             ),
             patch.object(checker, "verify_artifact", side_effect=artifact),
-            patch.object(checker, "run_date", return_value=datetime.date(2026, 11, 22)),
+            patch.object(checker, "run_date", return_value=RULES_DAY),
             # A producer the listings do not show is read again after a pause.
             patch.object(checker.time, "sleep") as slept,
             contextlib.redirect_stdout(io.StringIO()),
@@ -1386,9 +1394,7 @@ class ProducerIdentityTest(unittest.TestCase):
             patch.dict(os.environ, env),
             patch.object(checker, "pages", side_effect=pages),
             patch.object(checker, "verify_artifact", side_effect=artifact),
-            patch.object(
-                checker, "run_date", return_value=datetime.date(2026, 11, 22)
-            ) as dated,
+            patch.object(checker, "run_date", return_value=RULES_DAY) as dated,
             patch.object(checker.time, "sleep"),
             contextlib.redirect_stdout(io.StringIO()),
         ):
@@ -1512,7 +1518,7 @@ class ProducerIdentityTest(unittest.TestCase):
             patch.object(checker, "pages", side_effect=pages),
             patch.object(checker, "gh_api", side_effect=own_api),
             patch.object(checker, "verify_artifact", side_effect=artifact),
-            patch.object(checker, "run_date", return_value=datetime.date(2026, 11, 22)),
+            patch.object(checker, "run_date", return_value=RULES_DAY),
             patch.object(checker.time, "sleep") as slept,
             contextlib.redirect_stdout(io.StringIO()),
         ):
@@ -1589,9 +1595,7 @@ class ProducerIdentityTest(unittest.TestCase):
                 patch.dict(os.environ, env),
                 patch.object(checker, "pages", side_effect=pages),
                 patch.object(checker.subprocess, "run", side_effect=refused),
-                patch.object(
-                    checker, "run_date", return_value=datetime.date(2026, 11, 22)
-                ),
+                patch.object(checker, "run_date", return_value=RULES_DAY),
                 patch.object(checker.time, "sleep") as slept,
                 contextlib.redirect_stdout(io.StringIO()),
                 self.assertRaises(checker.GhApiError),
@@ -1807,7 +1811,7 @@ class ProducerIdentityTest(unittest.TestCase):
                 side_effect=lambda _, field: jobs if field == "jobs" else listed,
             ),
             patch.object(checker, "verify_artifact", side_effect=artifact),
-            patch.object(checker, "run_date", return_value=datetime.date(2026, 11, 25)),
+            patch.object(checker, "run_date", return_value=RULES_DAY),
             patch.object(checker.time, "sleep") as slept,
             contextlib.redirect_stdout(io.StringIO()) as output,
         ):
@@ -3848,7 +3852,7 @@ class HybridAndPerSuiteParityTest(unittest.TestCase):
             patch.object(
                 checker, "verify_artifact", side_effect=lambda a, _r: by_id[a["id"]]
             ),
-            patch.object(checker, "run_date", return_value=datetime.date(2026, 12, 9)),
+            patch.object(checker, "run_date", return_value=RULES_DAY),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             # Mode B main (2 shards) + Mode A metrics (1 shard) qualifies cleanly.

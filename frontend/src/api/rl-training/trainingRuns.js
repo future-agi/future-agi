@@ -253,7 +253,12 @@ export const useTrainingRun = (envId, runRef, { enabled = true } = {}) =>
     meta: { errorHandled: true },
   });
 
-export const useWorkspaceRuns = ({ page = 1, pageSize, enabled = true } = {}) =>
+export const useWorkspaceRuns = ({
+  page = 1,
+  pageSize,
+  enabled = true,
+  refetchInterval,
+} = {}) =>
   useQuery({
     queryKey: rlTrainingKeys.workspaceRuns(page, pageSize),
     queryFn: async () =>
@@ -264,6 +269,7 @@ export const useWorkspaceRuns = ({ page = 1, pageSize, enabled = true } = {}) =>
       ).data,
     select: workspaceRunsFromApi,
     enabled,
+    refetchInterval,
     // The page being left stays up while the next one loads.
     placeholderData: keepPreviousData,
     meta: { errorHandled: true },

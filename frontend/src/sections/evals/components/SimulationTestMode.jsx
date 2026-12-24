@@ -1325,7 +1325,7 @@ const SimulationTestMode = React.forwardRef(
           }
         }
         variables.forEach((v) => {
-          if (next[v]?.field) return;
+          if (next[v]?.field != null) return;
           const exact = fieldNames.find((f) => f === v);
           const ci =
             !exact &&

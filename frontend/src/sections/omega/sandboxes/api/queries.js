@@ -24,6 +24,7 @@ import {
   validateForm,
 } from "../lib/createForm";
 import { SANDBOXES_UNAVAILABLE, isSandboxMachineDown } from "../lib/offerCopy";
+import { runningLimitOf } from "../lib/runningLimit";
 import {
   buildSettingsPayload,
   offeredIds,
@@ -89,14 +90,6 @@ const retry = (count, error) =>
   !isRouteRefusedByGateway(error) &&
   (isTransient(error) || isSandboxMachineDown(error)) &&
   count < (error.status === 401 ? 1 : 2);
-
-/**
- * Mutations that carry an Idempotency-Key may be re-sent once, with the same
- * key. Never when the sandbox machine was out: it may have done the work
- * before its answer was lost, and a second send could do it again.
- */
-export const retryIdempotent = (count, error) =>
-  count < 1 && isTransient(error);
 
 /** A fresh Idempotency-Key for one user action. */
 export function newIdempotencyKey() {
@@ -239,6 +232,8 @@ export function useSnapshots(id, enabled = true) {
     queryKey: sandboxKeys.sub(scope, id, "snapshots"),
     queryFn: () => api.snapshots(id),
     enabled: Boolean(id) && enabled,
+    // One that took long, or that somebody else took, appears by itself.
+    refetchInterval: pollIntervalUnlessGatewayRefused(LIST_POLL_MS),
     retry,
   });
 }
@@ -1448,8 +1443,13 @@ const listRow = (row) =>
 const knownListRows = (rows) =>
   Array.isArray(rows) && Array.from(rows).every(listRow);
 
+// Stands for a number that the server sends without saying who sets it: it may
+// not hold (lib/runningLimit.js), so no count reaches it and nothing is off.
+const NOT_REACHED = Number.MAX_SAFE_INTEGER;
+
 export function recoveryCapFor(listData) {
   const rows = listData?.sandboxes;
+  const sent = knownCount(listData?.caps?.maxActiveSandboxes);
   // A valid list can still lack a usable count. Running rows may omit pausedAt;
   // other malformed fields must not silently include or exclude a row.
   const countable =
@@ -1470,7 +1470,8 @@ export function recoveryCapFor(listData) {
             !row.pausedAt,
         ).length
       : null,
-    maxActiveSandboxes: knownCount(listData?.caps?.maxActiveSandboxes),
+    maxActiveSandboxes:
+      sent === null || runningLimitOf(listData.caps) ? sent : NOT_REACHED,
   };
 }
 
