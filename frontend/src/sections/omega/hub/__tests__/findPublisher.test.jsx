@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { configure, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import HubPublishersReviewPage from "../HubPublishersReviewPage";
@@ -8,6 +8,9 @@ import { calls, respond } from "./mockAxios";
 import { renderAt } from "./render";
 
 vi.mock("src/utils/axios", () => import("./mockAxios"));
+
+// A search waits for the end of the typing first; on a busy machine that and the drawing pass one second.
+configure({ asyncUtilTimeout: 5000 });
 
 const BASE = "/omega-hub/v1/review/publishers";
 const all = Array.from({ length: 45 }, (_, n) => ({
