@@ -511,7 +511,7 @@ describe("LockedVersionCard", () => {
     rerender(<LockedVersionCard envId="env" />);
     expect(screen.getAllByText(/^Lock 2026\.10/)).toHaveLength(3);
     await userEvent.click(
-      screen.getByRole("button", { name: "Show all 5 · 2 still locked" }),
+      screen.getByRole("button", { name: "Show all 5 · 5 still locked" }),
     );
     expect(screen.getAllByText(/^Lock 2026\.10/)).toHaveLength(5);
   });

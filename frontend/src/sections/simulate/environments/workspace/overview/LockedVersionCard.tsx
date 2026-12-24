@@ -330,7 +330,7 @@ export default function LockedVersionCard({
   const confirmUnlock = confirm && "unlock" in confirm ? confirm.unlock : null;
   const latestEarlier = earlier.slice(0, EARLIER_LOCKS_SHOWN);
   const olderEarlier = earlier.slice(EARLIER_LOCKS_SHOWN);
-  const olderStillLocked = olderEarlier.filter(
+  const earlierStillLocked = earlier.filter(
     (lockedVersion) => !lockedVersion.unlockedAt,
   ).length;
   const earlierRow = (lockedVersion: LockedVersion) => (
@@ -624,7 +624,7 @@ export default function LockedVersionCard({
                 >
                   {showAllEarlier
                     ? LOCK_COPY.showFewer
-                    : LOCK_COPY.showAll(earlier.length, olderStillLocked)}
+                    : LOCK_COPY.showAll(earlier.length, earlierStillLocked)}
                 </TextLink>
               </Box>
             </>
