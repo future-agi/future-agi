@@ -12,6 +12,7 @@ import PropTypes from "prop-types";
 import {
   DialogTitle,
   DialogContent,
+  DialogContentText,
   DialogActions,
   Button,
   TextField,
@@ -228,6 +229,21 @@ const asSentence = (text) => {
 const KEY_FETCH_FAILED =
   "Couldn't load any models with this key. Check that it is valid for this " +
   "provider, or add model IDs manually below.";
+
+// The code a model lookup is answered with when the provider itself refused
+// the key (its 401 or 403), as opposed to a lookup that could not be made.
+const PROVIDER_REFUSED_KEY_CODE = "provider_auth_rejected";
+
+// How long Save waits for the provider's answer about a key that replaces a
+// saved one. A lookup that takes longer says nothing about the key, and does
+// not hold the save.
+const KEY_ANSWER_WAIT_MS = 10000;
+
+const KEY_REFUSED =
+  "The provider refused this key. Check that it is complete and has the " +
+  "right permissions.";
+
+const KEY_REFUSED_SAVED_KEY_KEPT = `${KEY_REFUSED} The saved key stays in use until you save a new one.`;
 
 const SAVED_BASE_URL_MODEL_NOTE =
   "Model loading uses the saved Base URL. Save the URL change, then reopen this dialog to load models, or enter an API key to test the edited URL before saving.";
@@ -504,6 +520,12 @@ const AddProviderDialog = ({
   const [hasFetched, setHasFetched] = useState(false);
   // Kept out of `errors` so a failed fetch does not raise the Save-time summary.
   const [keyFetchError, setKeyFetchError] = useState("");
+  // The connection whose typed key the provider refused, or null. Compared
+  // with the fields as they are now, so an edited key is never blamed.
+  const [refusedLookup, setRefusedLookup] = useState(null);
+  const [refusedKeyConfirmOpen, setRefusedKeyConfirmOpen] = useState(false);
+  // Save was pressed while the lookup with the typed key was still open.
+  const [saveWaitsForKey, setSaveWaitsForKey] = useState(false);
   // A debounced fetch is armed but has not fired yet.
   const [fetchScheduled, setFetchScheduled] = useState(false);
   const fetchSeqRef = useRef(0);
@@ -538,6 +560,7 @@ const AddProviderDialog = ({
       setFetchError("");
       setKeyFetchError("");
       setHasFetched(false);
+      setRefusedLookup(null);
       // A by-name fetch uses the stored credential; no key here to blame.
       const blameKey = !usingSavedKey;
       fetchModels.mutate(
@@ -564,6 +587,8 @@ const AddProviderDialog = ({
                 : "";
             setFetchError(emptyReason);
             if (emptyReason && blameKey) setKeyFetchError(KEY_FETCH_FAILED);
+            if (authRejected && blameKey)
+              setRefusedLookup({ key, url, format, prefix });
             fetched.forEach((m) => offeredModels.current.add(m));
             setModelOptions(fetched);
             const hasVerdict =
@@ -583,6 +608,11 @@ const AddProviderDialog = ({
             // A request that failed reached no verdict on the key, so
             // `hasFetched` stays false and the API Key field is left alone.
             const message = err?.message || "Failed to fetch models";
+            // Unless the provider answered that it does not accept the key
+            // typed here: Save then asks before it replaces a working one.
+            if (blameKey && err?.code === PROVIDER_REFUSED_KEY_CODE) {
+              setRefusedLookup({ key, url, format, prefix });
+            }
             setFetchError(message);
             setModelOptions([]);
             setHasFetched(false);
@@ -664,6 +694,9 @@ const AddProviderDialog = ({
       setIsUpdatingKey(false);
       setIsKeyDeleted(false);
       setDeleteKeyConfirmOpen(false);
+      setRefusedLookup(null);
+      setRefusedKeyConfirmOpen(false);
+      setSaveWaitsForKey(false);
       // "typesafe" is the gateway's alias for System One; the select only
       // offers the canonical name. A decision preset's name only ever means
       // System One, so a credential pushed under it with another format (the
@@ -781,6 +814,13 @@ const AddProviderDialog = ({
     ) {
       updateProvider.reset?.();
     }
+    // What is saved is what stood there when Save was pressed.
+    if (
+      prevInputKeyRef.current !== null &&
+      prevInputKeyRef.current !== inputSignature
+    ) {
+      setSaveWaitsForKey(false);
+    }
     prevInputKeyRef.current = inputSignature;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inputSignature]);
@@ -819,6 +859,15 @@ const AddProviderDialog = ({
     apiKeyTouched && !isEditMode && !keyIsOptional && !apiKey.trim()
       ? "Enter an API key to continue"
       : "";
+
+  const typedKeyRefused =
+    refusedLookup !== null &&
+    Boolean(apiKey.trim()) &&
+    refusedLookup.key === apiKey.trim() &&
+    comparableBaseUrl(refusedLookup.url) === comparableBaseUrl(baseUrl) &&
+    refusedLookup.format === apiFormat &&
+    String(refusedLookup.prefix ?? "").trim() ===
+      String(apiPathPrefix ?? "").trim();
 
   // Auto-fetch when an API key is entered (debounced). Edit mode included: a
   // typed key replaces the stored one, so it has to list models before Save.
@@ -981,6 +1030,9 @@ const AddProviderDialog = ({
     setSaveOmittedCount(0);
     setFetchError("");
     setKeyFetchError("");
+    setRefusedLookup(null);
+    setRefusedKeyConfirmOpen(false);
+    setSaveWaitsForKey(false);
     setFetchScheduled(false);
     setHasFetched(false);
     setTimeoutVal("");
@@ -1331,8 +1383,12 @@ const AddProviderDialog = ({
     return Object.keys(newErrors).length === 0;
   };
 
-  const handleSave = () => {
+  const handleSave = ({
+    saveRefusedKey = false,
+    keyWasAwaited = false,
+  } = {}) => {
     if (
+      updateProvider.isPending ||
       disabledExistingProvider ||
       missingConnectedConfig ||
       savedModelsPending ||
@@ -1343,6 +1399,18 @@ const AddProviderDialog = ({
     if (!validate(timeoutSeconds)) {
       // scrollTo is missing in jsdom — never throw on a cosmetic scroll.
       contentRef.current?.scrollTo?.({ top: 0, behavior: "smooth" });
+      return;
+    }
+    // The answer about a key typed a moment ago is still on its way. A new
+    // provider has no working key to lose, so its save does not wait.
+    if (hasSavedApiKey && typedKeyLookupOpen && !keyWasAwaited) {
+      setSaveWaitsForKey(true);
+      return;
+    }
+    // A refused key can still be right (one limited to certain calls may not
+    // list models), so this asks instead of holding Save.
+    if (typedKeyRefused && !saveRefusedKey) {
+      setRefusedKeyConfirmOpen(true);
       return;
     }
 
@@ -1484,6 +1552,27 @@ const AddProviderDialog = ({
     !isSystemOne &&
     !requiresDeploymentIds &&
     (Boolean(apiKey.trim()) || (isEditMode && Boolean(provider?.name)));
+
+  const typedKeyLookupOpen =
+    canRefreshModels &&
+    Boolean(apiKey.trim()) &&
+    (fetchScheduled || fetchModels.isPending);
+
+  const handleSaveRef = useRef(handleSave);
+  handleSaveRef.current = handleSave;
+  useEffect(() => {
+    if (!saveWaitsForKey) return undefined;
+    const save = () => {
+      setSaveWaitsForKey(false);
+      handleSaveRef.current({ keyWasAwaited: true });
+    };
+    if (!typedKeyLookupOpen) {
+      save();
+      return undefined;
+    }
+    const timer = setTimeout(save, KEY_ANSWER_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [saveWaitsForKey, typedKeyLookupOpen]);
 
   // A typed key answered with an empty list; hand-entered models lift it.
   const typedKeyUnverified = !isSystemOne && !!keyFetchError && !manualModels;
@@ -1995,12 +2084,20 @@ const AddProviderDialog = ({
                     }
                     onBlur={() => setApiKeyTouched(true)}
                     error={
-                      !!errors.apiKey || !!apiKeyBlurError || typedKeyUnverified
+                      !!errors.apiKey ||
+                      !!apiKeyBlurError ||
+                      typedKeyUnverified ||
+                      typedKeyRefused
                     }
                     helperText={
                       errors.apiKey ||
                       apiKeyBlurError ||
                       keyFetchError ||
+                      (typedKeyRefused
+                        ? hasSavedApiKey
+                          ? KEY_REFUSED_SAVED_KEY_KEPT
+                          : KEY_REFUSED
+                        : undefined) ||
                       (isKeyDeleted && !apiKey.trim()
                         ? "Saved API key will be removed when you save changes."
                         : undefined) ||
@@ -2562,13 +2659,14 @@ const AddProviderDialog = ({
           <Button
             variant="contained"
             color="primary"
-            onClick={handleSave}
+            onClick={() => handleSave()}
             disabled={
               !name.trim() ||
               disabledExistingProvider ||
               missingConnectedConfig ||
               (isAwsAuth && !awsRegion) ||
               updateProvider.isPending ||
+              saveWaitsForKey ||
               saveBlockedByModelLookup ||
               savedModelsFailed ||
               typedKeyUnverified ||
@@ -2580,13 +2678,15 @@ const AddProviderDialog = ({
           >
             {saveBlockedByModelLookup
               ? "Loading models..."
-              : updateProvider.isPending
-                ? isEditMode
-                  ? "Saving..."
-                  : "Adding..."
-                : isEditMode
-                  ? "Save changes"
-                  : "Add provider"}
+              : saveWaitsForKey
+                ? "Checking the key..."
+                : updateProvider.isPending
+                  ? isEditMode
+                    ? "Saving..."
+                    : "Adding..."
+                  : isEditMode
+                    ? "Save changes"
+                    : "Add provider"}
           </Button>
         </DialogActions>
       </ClosableDialog>
@@ -2606,6 +2706,34 @@ const AddProviderDialog = ({
         confirmLabel="Delete key"
         confirmColor="error"
       />
+      <ConfirmDialog
+        open={refusedKeyConfirmOpen}
+        onClose={() => setRefusedKeyConfirmOpen(false)}
+        onConfirm={() => {
+          // Its button can still be pressed while the question closes.
+          if (!refusedKeyConfirmOpen) return;
+          setRefusedKeyConfirmOpen(false);
+          handleSave({ saveRefusedKey: true });
+        }}
+        title={
+          hasSavedApiKey
+            ? "Replace the saved key with a refused one?"
+            : "Save a key the provider refused?"
+        }
+        message={
+          hasSavedApiKey
+            ? "The provider refused the new key when its models were looked up. If the key is wrong, every request to this provider fails once you save, and the key saved now cannot be brought back."
+            : "The provider refused this key when its models were looked up. If the key is wrong, every request to this provider fails."
+        }
+        confirmLabel="Save this key anyway"
+        cancelLabel="Go back"
+        confirmColor="error"
+      >
+        <DialogContentText sx={{ mt: 1.5 }}>
+          Save it only if you know that it works, for example a key that is
+          limited to certain calls and may not list models.
+        </DialogContentText>
+      </ConfirmDialog>
     </>
   );
 };

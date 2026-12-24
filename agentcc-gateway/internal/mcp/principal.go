@@ -29,7 +29,6 @@ const ErrCodeUnauthorized = -32001
 const (
 	AuthMissingCredentials = "missing_credentials"
 	AuthInvalidAPIKey      = "invalid_api_key"
-	AuthKeyExpired         = "key_expired"
 	AuthIPNotAllowed       = "ip_not_allowed"
 	AuthInvalidToken       = "invalid_token"
 	// AuthStoreUnavailable is not a 401: the key's revocation state could
@@ -94,17 +93,10 @@ func (ia *identityAuth) resolveKey(r *http.Request, rawKey string) (*auth.APIKey
 		return nil, &authFailure{AuthInvalidAPIKey, "invalid API key"}
 	}
 	key := ia.keys.Snapshot(ia.keys.Lookup(rawKey))
-	switch {
-	case key == nil:
+	if key == nil || key.Status == "revoked" || key.Status == "expired" || key.IsExpired() || !key.IsActive() {
+		// Unknown, expired, revoked, and inactive keys all get the same code and
+		// message so the response stays uniform across rejected key states.
 		return nil, &authFailure{AuthInvalidAPIKey, "invalid API key"}
-	case key.Status == "revoked":
-		return nil, &authFailure{AuthInvalidAPIKey, "API key has been revoked"}
-	case key.Status == "expired" || key.IsExpired():
-		// A key past its expiry gets the unknown key's answer, code and
-		// message alike, so the answer never tells that the key exists.
-		return nil, &authFailure{AuthInvalidAPIKey, "invalid API key"}
-	case !key.IsActive():
-		return nil, &authFailure{AuthInvalidAPIKey, "API key is not active"}
 	}
 	if len(key.AllowedIPs) > 0 {
 		var ip net.IP
@@ -126,7 +118,7 @@ func (ia *identityAuth) resolveKey(r *http.Request, rawKey string) (*auth.APIKey
 		return nil, storeUnavailable()
 	}
 	if authed == nil {
-		return nil, &authFailure{AuthInvalidAPIKey, "API key is not active"}
+		return nil, &authFailure{AuthInvalidAPIKey, "invalid API key"}
 	}
 	return key, nil
 }

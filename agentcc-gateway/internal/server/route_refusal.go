@@ -34,8 +34,9 @@ import (
 // and error code, error_source "gateway", and no request or response body
 // (RequestFlags.RouteRefused). A refusal that gets a row is also counted by
 // the prometheus plugin (agentcc_requests_total with status "error",
-// agentcc_errors_total), as a refusal inside the pipeline is. When auth passed, routeRefused returns nil and
-// the caller answers with err as before.
+// agentcc_errors_total) and in the alert rules, as a refusal inside the
+// pipeline is. When auth passed, routeRefused returns nil and the caller
+// answers with err as before.
 func (h *Handlers) routeRefused(ctx context.Context, rc *models.RequestContext, err error) *models.APIError {
 	if rc.Flags.AdmissionDryRun != nil {
 		return nil
@@ -60,7 +61,7 @@ func (h *Handlers) recordRouteRefusal(ctx context.Context, rc *models.RequestCon
 	// One call per plugin: RunResponsePlugins stops after the first plugin
 	// once the request holds an error and no answer (WithheldAnswerError),
 	// which a refusal always does.
-	for _, name := range []string{"logging", "prometheus"} {
+	for _, name := range []string{"logging", "alerting", "prometheus"} {
 		h.engine.RunResponsePlugins(ctx, rc, name)
 	}
 }

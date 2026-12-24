@@ -112,9 +112,13 @@ func newBudgetedKeyServer(t *testing.T, upstreamURL, budgetUSD string) (*Server,
 // release's pricing.
 const unbudgetedStreamKey = "sk-agentcc-budget-stream-key-0000000000003"
 
+// unscopedBudgetKey is a fourth key of the same org (cfg_4), with the budget
+// but no scopes: /v1/completions is outside "mcp,models".
+const unscopedBudgetKey = "sk-agentcc-budget-stream-key-0000000000004"
+
 // newBudgetedKeyServerProbed is newBudgetedKeyServer with unbudgetedStreamKey
-// added, and a probe (responses_stream_pricing_test.go's costProbe) of each
-// call's cost, usage and usage_estimated after the cost plugin priced it.
+// and unscopedBudgetKey added, and a probe
+// (responses_stream_pricing_test.go's costProbe) of each call's cost, usage and usage_estimated after the cost plugin priced it.
 func newBudgetedKeyServerProbed(t *testing.T, upstreamURL, budgetUSD string) (*Server, *ks.Spend, *costProbe) {
 	t.Helper()
 	meta := func() map[string]string {
@@ -129,6 +133,8 @@ func newBudgetedKeyServerProbed(t *testing.T, upstreamURL, budgetUSD string) (*S
 		{Name: "two", Key: budgetStreamKey2, KeyType: "internal", Metadata: meta()},
 		{Name: "three", Key: unbudgetedStreamKey, KeyType: "internal",
 			Metadata: map[string]string{"org_id": budgetStreamOrg, "scopes": "mcp,models"}},
+		{Name: "four", Key: unscopedBudgetKey, KeyType: "internal", Metadata: map[string]string{
+			"org_id": budgetStreamOrg, "budget_limit_usd": budgetUSD, "budget_period": "monthly"}},
 	}
 	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: upstreamURL, APIKey: "dummy", APIFormat: "openai", Models: []string{"gpt-4o"}}
 	registry, err := providers.NewRegistry(cfg)
@@ -147,8 +153,11 @@ func newBudgetedKeyServerProbed(t *testing.T, upstreamURL, budgetUSD string) (*S
 	return srv, spend, probe
 }
 
-func postAs(srv *Server, key, path, body string) *httptest.ResponseRecorder {
+func postAs(srv *Server, key, path, body string, headers ...string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	for i := 0; i < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
@@ -221,23 +230,75 @@ func TestScopedKeyBudgetCountsAStreamedResponseCutBeforeItsUsage(t *testing.T) {
 	}
 }
 
-// R-CN22c-3: a budgeted key's chat stream on a BYOK upstream that ends with no
+// chunkStreamBodies are the routes that send a stream of chat chunks.
+var chunkStreamBodies = map[string]string{
+	"/v1/chat/completions": `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hello there"}]}`,
+	"/v1/completions":      `{"model":"gpt-4o","stream":true,"prompt":"hello there"}`,
+}
+
+// R-CN22c-3: a budgeted key's stream on a BYOK upstream that ends with no
 // usage chunk is priced on an estimate, as a managed stream is, so the key's
 // spend moves and the next call past the budget is refused.
 func TestScopedKeyBudgetCountsABYOKChatStreamWithNoUsage(t *testing.T) {
-	mock := startMockOpenAI(t) // streams content, then [DONE], with no usage chunk
-	t.Cleanup(mock.Close)
-	srv, spend := newBudgetedKeyServer(t, mock.URL, "0.000001")
-	body := `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hello there"}]}`
+	for path, body := range chunkStreamBodies {
+		t.Run(path, func(t *testing.T) {
+			mock := startMockOpenAI(t) // streams content, then [DONE], with no usage chunk
+			t.Cleanup(mock.Close)
+			srv, spend := newBudgetedKeyServer(t, mock.URL, "0.000001")
 
-	if w := postAs(srv, budgetStreamKey, "/v1/chat/completions", body); w.Code != http.StatusOK {
-		t.Fatalf("first streamed chat: %d %.200s", w.Code, w.Body.String())
+			if w := postAs(srv, unscopedBudgetKey, path, body); w.Code != http.StatusOK {
+				t.Fatalf("first stream: %d %.200s", w.Code, w.Body.String())
+			}
+			if spent := keySpent(spend, "cfg_4", "0.000001"); spent <= 0 {
+				t.Fatalf("a BYOK stream with no usage chunk spent %d micros", spent)
+			}
+			if w := postAs(srv, unscopedBudgetKey, path, body); w.Code != http.StatusPaymentRequired {
+				t.Fatalf("the next stream: %d %.200s, want 402", w.Code, w.Body.String())
+			}
+		})
 	}
-	if spent := keySpent(spend, "cfg_1", "0.000001"); spent <= 0 {
-		t.Fatalf("a BYOK stream with no usage chunk spent %d micros", spent)
-	}
-	if w := postAs(srv, budgetStreamKey, "/v1/chat/completions", body); w.Code != http.StatusPaymentRequired {
-		t.Fatalf("the next streamed chat: %d %.200s, want 402", w.Code, w.Body.String())
+}
+
+// A stream that ends before the model has said anything did not start: its
+// prompt is not estimated, and the key can go on.
+func TestScopedKeyBudgetDoesNotCountAStreamThatBroughtNothing(t *testing.T) {
+	for end, finish := range map[string]func(w http.ResponseWriter, r *http.Request){
+		"provider error": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, "data: {\"error\":{\"message\":\"overloaded\",\"type\":\"server_error\",\"code\":503}}\n\n")
+		},
+		"lost connection": func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
+		"time limit":      func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
+	} {
+		for path, body := range chunkStreamBodies {
+			t.Run(end+path, func(t *testing.T) {
+				var calls atomic.Int32
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method != http.MethodPost {
+						return
+					}
+					calls.Add(1)
+					_, _ = io.Copy(io.Discard, r.Body)
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprint(w, "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n")
+					w.(http.Flusher).Flush()
+					finish(w, r)
+				}))
+				t.Cleanup(upstream.Close)
+				srv, spend, probe := newBudgetedKeyServerProbed(t, upstream.URL, "0.000001")
+				for call := range int32(2) {
+					w := postAs(srv, unscopedBudgetKey, path, body, "x-agentcc-timeout", "300ms")
+					if w.Code == http.StatusPaymentRequired || calls.Load() != call+1 {
+						t.Fatalf("call %d: %d %.200s, want it sent to the provider", call+1, w.Code, w.Body.String())
+					}
+				}
+				if spent := keySpent(spend, "cfg_4", "0.000001"); spent != 0 {
+					t.Errorf("the key spent %d micros, want 0", spent)
+				}
+				if run := probe.last(t, 2); run.usage != nil || run.cost != "" || run.usageEstimated != "" {
+					t.Errorf("usage %+v, cost %q, usage_estimated %q; want none", run.usage, run.cost, run.usageEstimated)
+				}
+			})
+		}
 	}
 }
 

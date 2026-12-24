@@ -901,7 +901,7 @@ paths:
         - $ref: "#/components/parameters/submissionId"
   /omega-hub/v1/submissions/{submissionId}/withdraw:
     post:
-      summary: Withdraw (received, checking or in_review)
+      summary: Withdraw (received, checking, in_review or check_error)
       tags:
         - publishing
       security:
@@ -1159,17 +1159,16 @@ paths:
         - $ref: "#/components/parameters/submissionId"
   /omega-hub/v1/review/submissions/{submissionId}/files/{path}:
     get:
-      summary: A submission file as plain text
+      summary: A whole submission file (text/plain, or image bytes with CSP default-src 'none')
       tags: *id003
       security:
         - bearerJwt: []
       responses:
         "200":
-          description: OK
+          description: File
           content:
-            application/json:
-              schema:
-                type: object
+            text/plain: {}
+            image/png: {}
         default:
           $ref: "#/components/responses/Error"
       parameters:
@@ -1229,8 +1228,9 @@ paths:
         default:
           $ref: "#/components/responses/Error"
       description:
-        409 OMEGA_HUB_RULES_CHANGED when rulesVersion or the checklist keys are not current. The approver can never
-        be the submitter.
+        409 OMEGA_HUB_RULES_CHANGED when rulesVersion or the checklist keys are not current. 409
+        OMEGA_HUB_REVIEW_LOCKED while another maintainer holds the review, until somebody takes it over. The approver
+        can never be the submitter.
       parameters:
         - $ref: "#/components/parameters/submissionId"
       requestBody:
@@ -1241,7 +1241,7 @@ paths:
               $ref: "#/components/schemas/Decision"
   /omega-hub/v1/review/submissions/{submissionId}/recheck:
     post:
-      summary: Queue a new check job (in_review or check_error)
+      summary: Queue a new check job (in_review or check_error); 503 while no checker is running
       tags: *id003
       security:
         - bearerJwt: []
@@ -1254,6 +1254,8 @@ paths:
                 type: object
         default:
           $ref: "#/components/responses/Error"
+      description:
+        409 OMEGA_HUB_REVIEW_LOCKED while another maintainer holds the review, until somebody takes it over.
       parameters:
         - $ref: "#/components/parameters/submissionId"
   /omega-hub/v1/review/reports:
@@ -1282,7 +1284,7 @@ paths:
               - dismissed
   /omega-hub/v1/review/reports/{reportId}/resolve:
     post:
-      summary: Resolve a report
+      summary: Resolve a report (ask_publisher keeps it open and records when the publisher was asked)
       tags: *id003
       security:
         - bearerJwt: []
@@ -1613,7 +1615,7 @@ paths:
             format: uuid
   /omega-hub/v1/review/appeals:
     post:
-      summary: Record an emailed appeal's outcome (not by the original decider)
+      summary: Record an emailed appeal's outcome (not by the original decider); the answer says what a granted one still needs
       tags: *id003
       security:
         - bearerJwt: []
@@ -1682,6 +1684,36 @@ paths:
                   type: string
               required:
                 - reason
+  /omega-hub/v1/review/versions/{publisher}/{name}/{version}/unyank:
+    post:
+      summary: Undo a yank
+      tags: *id003
+      security:
+        - bearerJwt: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: "#/components/responses/Error"
+      parameters:
+        - $ref: "#/components/parameters/publisher"
+        - $ref: "#/components/parameters/name"
+        - $ref: "#/components/parameters/version"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+              required:
+                - note
   /omega-hub/v1/review/picks:
     get:
       summary: Picks
@@ -1880,6 +1912,9 @@ paths:
               properties:
                 note:
                   type: string
+                restoreEntries:
+                  type: boolean
+                  description: Bring back the entries that this suspension removed, as they were
               required:
                 - note
   /omega-hub/v1/review/audit:
