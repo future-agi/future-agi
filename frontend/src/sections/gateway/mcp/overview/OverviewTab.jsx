@@ -37,19 +37,16 @@ import MetricStrip from "src/components/metric-strip";
 import { callOutcomeOf, toolLabel } from "../calls/toolCalls";
 import { mcpEndpoint } from "../virtual/virtualServers";
 import {
-  getMCPServerId,
-  getMCPServerToolCount,
-  knownToolCount,
-  plural,
-  serverHealth,
-  totalToolCount,
-  urlHost,
-} from "../utils";
+  serversById,
+  serverToolCount,
+  toolCountsByServer,
+} from "../servers/catalog";
+import { plural, serverHealth, urlHost } from "../utils";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import { PageLink } from "../../components/frame";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-// A count the failed status read would have given.
+// A count that a failed read would have given.
 const COUNT_UNKNOWN = "Unknown";
 
 function Panel({ children, sx }) {
@@ -73,6 +70,25 @@ function Panel({ children, sx }) {
   );
 }
 Panel.propTypes = { children: PropTypes.node, sx: PropTypes.object };
+
+// The servers that are turned on, and how they are. The status API can say only
+// that a server is configured, without its health: "0 of 1 healthy" would call
+// such a server broken. One that is reported broken is always named.
+function countServers(ids, configured, health) {
+  const on = ids.filter((id) => configured[id]?.enabled !== false);
+  if (!on.length && ids.length) return { value: ids.length, hint: "disabled" };
+  const tones = on.map(
+    (id) => serverHealth(health.get(id), configured[id]).tone,
+  );
+  const count = (tone) => tones.filter((other) => other === tone).length;
+  if (!count("pending"))
+    return { value: `${count("healthy")} of ${on.length}`, hint: "healthy" };
+  const broken = count("error");
+  return {
+    value: on.length,
+    hint: broken ? `configured, ${broken} unhealthy` : "configured",
+  };
+}
 
 // Configuration and call history recover independently. Retained query data
 // remains useful, but an unsuccessful refresh is never a current empty result.
@@ -130,14 +146,6 @@ export default function OverviewTab({ gatewayId }) {
     isMCPRuntimeOff(status) ||
     isGatewayRuntimeSurfaceOff(status) ||
     hostedClosed;
-  const countMissing = (status?.servers || []).some(
-    (row) => getMCPServerToolCount(row) === null,
-  );
-  const { data: tools, isLoading: toolsLoading } = useMCPTools(gatewayId, {
-    enabled: countMissing && !statusError && !runtimeOff,
-    meta: { errorHandled: true },
-  });
-  const toolTotal = statusError ? null : totalToolCount(status, tools);
   const configQuery = useGatewayConfig(gatewayId, {
     meta: { errorHandled: true },
   });
@@ -146,6 +154,21 @@ export default function OverviewTab({ gatewayId }) {
     isLoading: configLoading,
     isError: configError,
   } = configQuery;
+  const {
+    data: tools,
+    isLoading: toolsLoading,
+    isError: toolsError,
+  } = useMCPTools(gatewayId, {
+    // Without a status the tools are "Unknown" here, and the page says why.
+    enabled: !runtimeOff && Boolean(status) && !statusError,
+    meta: { errorHandled: true },
+  });
+  const toolCounts = useMemo(
+    () => (statusError ? null : toolCountsByServer(tools)),
+    [statusError, tools],
+  );
+  // A list that was never read (the browser is offline) is no count of 0.
+  const toolsUnknown = statusError || toolsError || !Array.isArray(tools);
   // One page of the last day's calls: a full page is a floor ("100+").
   const since = useMemo(() => new Date(Date.now() - DAY_MS).toISOString(), []);
   const callsQuery = useMCPToolCalls(
@@ -161,17 +184,8 @@ export default function OverviewTab({ gatewayId }) {
   const configured =
     mcp.servers && typeof mcp.servers === "object" ? mcp.servers : {};
   const serverIds = Object.keys(configured).sort();
-  const health = useMemo(() => {
-    const map = {};
-    (status?.servers || []).forEach((row) => {
-      const id = getMCPServerId(row);
-      if (id) map[id] = row;
-    });
-    return map;
-  }, [status]);
-  const healthy = serverIds.filter(
-    (id) => serverHealth(health[id], configured[id]).tone === "healthy",
-  ).length;
+  const health = useMemo(() => serversById(status), [status]);
+  const serverCount = countServers(serverIds, configured, health);
   const virtualSlugs = virtualServers
     ? Object.keys(mcp.virtual_servers || {}).sort()
     : [];
@@ -186,7 +200,7 @@ export default function OverviewTab({ gatewayId }) {
     ? "Unavailable"
     : statusError
       ? COUNT_UNKNOWN
-      : `${healthy} of ${serverIds.length}`;
+      : serverCount.value;
   const goTab = (slug, extra = "") =>
     navigate(`${paths.dashboard.gateway.mcp}?tab=${slug}${extra}`);
   const endpoints = config
@@ -258,15 +272,18 @@ export default function OverviewTab({ gatewayId }) {
             kpi({
               label: "Servers",
               value: serversValue,
-              hint: configError || statusError ? "Refresh needed" : "healthy",
+              hint:
+                configError || statusError
+                  ? "Refresh needed"
+                  : serverCount.hint,
               loading: configLoading || statusLoading,
             }),
             kpi({
               label: "Tools",
-              value: toolTotal ?? COUNT_UNKNOWN,
-              hint: statusError
+              value: toolsUnknown ? COUNT_UNKNOWN : tools.length,
+              hint: toolsUnknown
                 ? "Refresh needed"
-                : `${plural(status?.resources, "resource")}, ${plural(status?.prompts, "prompt")}`,
+                : `from ${plural(toolCounts?.size, "server")}`,
               loading: statusLoading || toolsLoading,
             }),
             virtualServers &&
@@ -330,8 +347,8 @@ export default function OverviewTab({ gatewayId }) {
               </Typography>
             )}
             {serverIds.map((id) => {
-              const row = health[id];
-              const toolCount = row ? knownToolCount(row, tools) : null;
+              const row = health.get(id);
+              const toolCount = serverToolCount(row, toolCounts, id);
               const verdict = serverHealth(row, configured[id], {
                 statusRead: !statusError,
               });

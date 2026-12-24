@@ -18,6 +18,7 @@ import {
   retryIdempotent,
   useDeploymentMutation,
 } from "../../api/queries";
+import { startWaitOf } from "../../lib/holdState";
 import { computeRevisionDiff } from "../../lib/revisionDiff";
 import ActionError from "./ActionError";
 import KeepTrafficChoice from "./KeepTrafficChoice";
@@ -104,8 +105,10 @@ export default function RollbackDialog({
         sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
       >
         <Typography id={bodyId} typography="s1" color="text.secondary">
-          Revision {expected.current} is live now. Revision {target.revision}{" "}
-          starts again with the bundle and settings it was deployed with.{" "}
+          Revision {expected.current} is{" "}
+          {startWaitOf(deployment) ? "down" : "live"} now. Revision{" "}
+          {target.revision} starts again with the bundle and settings it was
+          deployed with.{" "}
           <span data-testid="switchover-note">{switchover.sentence}</span> If
           anything changed since you opened this, nothing happens.
         </Typography>

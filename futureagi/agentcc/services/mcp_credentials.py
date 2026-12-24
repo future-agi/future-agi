@@ -54,7 +54,7 @@ import re
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -421,6 +421,34 @@ def new_secret(kind, value, header_name=None, *, placement=None, name=None) -> S
             "header_name must be an HTTP header name the gateway does not set itself"
         )
     return Secret(str(kind), value, header_name)
+
+
+def secret_from_form(form: dict[str, Any]) -> Secret:
+    """The checked ``Secret`` of an MCPCredentialSecret, which
+    ``Secret.push_form`` writes. Raises ``MCPCredentialError`` for one the
+    vault cannot hold."""
+    placement = form.get("in") or HEADER
+    parts = form.get("parts") or []
+    if not isinstance(form.get("header") or "", str) or not isinstance(parts, list):
+        raise MCPCredentialError("header must be a text and parts a list")
+    secret = new_secret(
+        form.get("type"),
+        form.get("value"),
+        form.get("header"),
+        placement=placement,
+        name=form.get("name"),
+    )
+    if not parts:
+        return secret
+    if placement != HEADER or not all(
+        isinstance(part, dict) and (part.get("in") or HEADER) == HEADER
+        for part in parts
+    ):
+        raise MCPCredentialError("a credential of several parts goes in headers only")
+    others = [
+        new_secret(Kind.API_KEY, part.get("value"), part.get("name")) for part in parts
+    ]
+    return replace(secret, parts=tuple((o.header_name, o.value) for o in others))
 
 
 def _placed_secret(kind, value, header_name, placement, name) -> Secret:
@@ -1000,6 +1028,28 @@ def pasted_prefix_problem(secret: Secret, catalog_ref, catalog) -> str | None:
     return None
 
 
+def unplaceable(mcp: dict[str, Any], server_id: str, secret: Secret) -> bool:
+    """Whether the gateway would refuse ``secret`` for the server ``server_id``
+    of the mcp section ``mcp``, and with it the whole config: its url or its
+    catalog record does not take a key there. Raises ``MCPCredentialError``
+    when the catalog cannot be read: that says nothing about the key."""
+    entry = _server_entries(mcp).get(server_id) or {}
+    catalog_ref, catalog = _server_catalog_ref(entry), _connector_catalog_parts()
+    if catalog_ref and catalog is None:
+        raise MCPCredentialError("the connector catalog could not be read")
+    try:
+        problem = pushed_placement_problem(
+            secret.push_form(),
+            configured_url(mcp, server_id),
+            catalog_ref=catalog_ref,
+            catalog=catalog,
+            part_values=entry.get("part_values"),
+        )
+    except ValueError:  # a url that does not parse: the gateway refuses it too
+        return True
+    return problem is not None
+
+
 def refuse_pasted_prefix(secret: Secret, entry) -> None:
     """Refuse ``secret`` for the server config ``entry`` when it was added
     from the catalog and the value carries the prefix the gateway places
@@ -1541,12 +1591,21 @@ def store(
 
 
 def rotate_in_place(row: AgentccMCPCredential, secret: Secret, *, origin: str) -> None:
-    """Give a locked row a new secret, bound to ``origin``: ``version`` plus
-    one, ``rotated_at`` now, and for a shared one its slot's next grant
-    revision. The caller evicts the replaced one (``evict_shared``)."""
+    """Give a locked row a new static secret, bound to ``origin``: ``version``
+    plus one, ``rotated_at`` now, any OAuth metadata and expiry cleared, and
+    for a shared one its slot's next grant revision. The caller evicts the
+    replaced one (``evict_shared``)."""
     row.kind = secret.kind
     row.header_name = secret.stored_header_name
     row.encrypted_secret = encrypt_token(secret.sealed())
+    row.encrypted_refresh = None
+    row.token_expires_at = None
+    row.expiry_alerted_at = None
+    row.oauth_issuer = ""
+    row.oauth_client_id = ""
+    row.oauth_resource = None
+    row.oauth_org_only = False
+    row.scopes = []
     row.origin = origin
     row.version += 1
     row.rotated_at = timezone.now()
@@ -1557,6 +1616,14 @@ def rotate_in_place(row: AgentccMCPCredential, secret: Secret, *, origin: str) -
             "kind",
             "header_name",
             "encrypted_secret",
+            "encrypted_refresh",
+            "token_expires_at",
+            "expiry_alerted_at",
+            "oauth_issuer",
+            "oauth_client_id",
+            "oauth_resource",
+            "oauth_org_only",
+            "scopes",
             "origin",
             "version",
             "rotated_at",
@@ -1964,7 +2031,10 @@ def legacy_secret(entry) -> Secret | None:
     credential = entry.get("credential")
     secret = credential.get("secret") if isinstance(credential, dict) else None
     if isinstance(secret, dict):
-        return _usable(secret.get("type"), secret.get("value"), secret.get("header"))
+        try:
+            return secret_from_form(secret)
+        except MCPCredentialError:
+            return None
     auth = entry.get("auth")
     if not isinstance(auth, dict):
         return None

@@ -8,31 +8,6 @@ export function getMCPServerToolCount(server) {
   return known ? Number(count) : null;
 }
 
-function listedToolCount(serverId, tools) {
-  const listed = (tools || []).filter(
-    (tool) => (tool.server_id || tool.server) === serverId,
-  );
-  return listed.length || null;
-}
-
-export function knownToolCount(server, tools) {
-  return (
-    getMCPServerToolCount(server) ??
-    listedToolCount(getMCPServerId(server), tools)
-  );
-}
-
-export function totalToolCount(status, tools) {
-  const servers = status?.servers || [];
-  if (servers.every((server) => getMCPServerToolCount(server) !== null)) {
-    return Number(status?.tools || 0);
-  }
-  const counts = servers.map((server) => knownToolCount(server, tools));
-  return counts.includes(null)
-    ? null
-    : counts.reduce((total, count) => total + count, 0);
-}
-
 export function getMCPServerStatusLabel(server) {
   if (!server) return "Unknown";
   if (server.healthy === true) return "Healthy";
