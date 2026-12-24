@@ -201760,6 +201760,7 @@ metrics.
 export const tracerTraceAgentGraphQueryFiltersDefault = `[]`;
 
 export const tracerTraceAgentGraphQueryRefreshDefault = false;
+export const tracerTraceAgentGraphQueryTopicMax = 128;
 
 export const TracerTraceAgentGraphQueryParams = zod.object({
   page: zod
@@ -201780,6 +201781,13 @@ export const TracerTraceAgentGraphQueryParams = zod.object({
     .default(tracerTraceAgentGraphQueryRefreshDefault)
     .describe(
       "Recompute and atomically replace the last exact graph snapshot.",
+    ),
+  topic: zod
+    .string()
+    .max(tracerTraceAgentGraphQueryTopicMax)
+    .optional()
+    .describe(
+      "A topic from Insights › Topics as <lens>:<topic id>: the graph is of every trace of that topic in the window.",
     ),
 });
 
@@ -202016,6 +202024,7 @@ metrics.
 export const tracerTraceAgentGraphCreateBodyFiltersDefault = `[]`;
 
 export const tracerTraceAgentGraphCreateBodyRefreshDefault = false;
+export const tracerTraceAgentGraphCreateBodyTopicMax = 128;
 
 export const TracerTraceAgentGraphCreateBody = zod.object({
   project_id: zod.guid(),
@@ -202029,6 +202038,13 @@ export const TracerTraceAgentGraphCreateBody = zod.object({
     .default(tracerTraceAgentGraphCreateBodyRefreshDefault)
     .describe(
       "Recompute and atomically replace the last exact graph snapshot.",
+    ),
+  topic: zod
+    .string()
+    .max(tracerTraceAgentGraphCreateBodyTopicMax)
+    .optional()
+    .describe(
+      "A topic from Insights › Topics as <lens>:<topic id>: the graph is of every trace of that topic in the window.",
     ),
 });
 
@@ -202178,6 +202194,7 @@ export const tracerTraceGetGraphMethodsBodyIntervalDefault = `day`;
 export const tracerTraceGetGraphMethodsBodyPropertyDefault = `average`;
 export const tracerTraceGetGraphMethodsBodyObserveTypeDefault = `trace`;
 export const tracerTraceGetGraphMethodsBodyRemoveSimulationCallsDefault = false;
+export const tracerTraceGetGraphMethodsBodyTopicMax = 128;
 
 export const TracerTraceGetGraphMethodsBody = zod.object({
   project_id: zod.guid(),
@@ -202295,6 +202312,13 @@ export const TracerTraceGetGraphMethodsBody = zod.object({
     .optional()
     .describe(
       "Controls visibility of simulated traces/calls in graph counts ('exclude', 'include', or 'only'). Defaults to 'exclude' for trace/span graphs and 'include' for voice graphs (preserving remove_simulation_calls). Takes precedence over remove_simulation_calls when set.",
+    ),
+  topic: zod
+    .string()
+    .max(tracerTraceGetGraphMethodsBodyTopicMax)
+    .optional()
+    .describe(
+      "A topic from Insights › Topics as <lens>:<topic id>: the chart is of every trace of that topic in the window, however many the list shows.",
     ),
 });
 

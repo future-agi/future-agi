@@ -89065,6 +89065,11 @@ export interface TraceAgentGraphQueryApi {
   filters?: string;
   /** Recompute and atomically replace the last exact graph snapshot. */
   refresh?: boolean;
+  /**
+   * A topic from Insights › Topics as <lens>:<topic id>: the graph is of every trace of that topic in the window.
+   * @maxLength 128
+   */
+  topic?: string;
 }
 
 export type TraceEvalOptionApiOutputType =
@@ -89222,6 +89227,11 @@ export interface TraceGraphDataRequestApi {
   remove_simulation_calls?: boolean;
   /** Controls visibility of simulated traces/calls in graph counts ('exclude', 'include', or 'only'). Defaults to 'exclude' for trace/span graphs and 'include' for voice graphs (preserving remove_simulation_calls). Takes precedence over remove_simulation_calls when set. */
   simulation_filter?: TraceGraphDataRequestApiSimulationFilter;
+  /**
+   * A topic from Insights › Topics as <lens>:<topic id>: the chart is of every trace of that topic in the window, however many the list shows.
+   * @maxLength 128
+   */
+  topic?: string;
 }
 
 export interface TracePropertiesResponseApi {
@@ -108277,6 +108287,11 @@ export type TracerTraceAgentGraphParams = {
    * Recompute and atomically replace the last exact graph snapshot.
    */
   refresh?: boolean;
+  /**
+   * A topic from Insights › Topics as <lens>:<topic id>: the graph is of every trace of that topic in the window.
+   * @maxLength 128
+   */
+  topic?: string;
 };
 
 export type TracerTraceGetEvalNamesParams = {
