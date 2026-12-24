@@ -1305,6 +1305,9 @@ paths:
                   entryStatus:
                     type: string
                     description: What the entry is now (listed, unlisted or removed)
+                  publisherDeleted:
+                    type: boolean
+                    description: Whether the account of the entry's publisher was deleted
         default:
           $ref: "#/components/responses/Error"
       parameters:

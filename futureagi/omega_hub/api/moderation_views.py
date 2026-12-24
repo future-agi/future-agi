@@ -96,13 +96,15 @@ class ReportResolveView(MaintainerView):
             reason=data.get("reason"),
             version=data.get("version"),
         )
+        entry = Entry.objects.select_related("publisher").get(pk=report.entry_id)
         return Response(
             {
                 "id": str(report.pk),
                 "status": report.status,
                 "resolution": report.resolution,
                 # A restore leaves an entry off the Hub that its publisher had unlisted.
-                "entryStatus": Entry.objects.get(pk=report.entry_id).status,
+                "entryStatus": entry.status,
+                "publisherDeleted": entry.publisher.erased_at is not None,
             }
         )
 

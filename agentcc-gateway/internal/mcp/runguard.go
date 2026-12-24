@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strconv"
 	"sync"
@@ -36,7 +37,8 @@ type RunStates interface {
 }
 
 // RunCallCounter counts a run's tool calls under a cap, atomically across
-// replicas (redisstate.ToolCallBudgetStore). Reserve returns -1 when the
+// replicas (redisstate.ToolCallBudgetStore), or in the memory of the only
+// gateway (redisstate.MemoryToolCallCounts). Reserve returns -1 when the
 // call is admitted, a nonnegative index when the cap is reached, -2 when the
 // hold id was already used. Finish settles (executed) or voids a hold once.
 type RunCallCounter interface {
@@ -149,9 +151,13 @@ func runGuardDenial(d *Denial) *Denial {
 
 // runStateUnavailable is the closed answer to a run state that cannot be
 // read: the MCP contract's policy_unavailable, with nothing sent.
-func runStateUnavailable() *Denial {
-	return &Denial{Type: models.ErrTypeServer, Code: CodePolicyUnavailable,
+func runStateUnavailable(err error) *Denial {
+	d := &Denial{Type: models.ErrTypeServer, Code: CodePolicyUnavailable,
 		Message: "The run's state could not be checked. No tool call was sent. Retry shortly."}
+	if errors.Is(err, redisstate.ErrToolCallsNeedRedis) {
+		d.Message = limitsNeedRedis
+	}
+	return d
 }
 
 // unavailable is nil (served unchecked) when the org sets
@@ -162,7 +168,9 @@ func (g *EnvelopeRunGuard) unavailable(cc *CallContext, scope, what string, err 
 			"request_id", cc.RequestID, "org_id", cc.Principal.OrgID, "scope", scope, "check", what, "error", err)
 		return nil
 	}
-	return runStateUnavailable()
+	slog.Warn("mcp run guard: run state unavailable; tool call refused",
+		"request_id", cc.RequestID, "org_id", cc.Principal.OrgID, "scope", scope, "check", what, "error", err)
+	return runStateUnavailable(err)
 }
 
 // errNoRunCounter is the count step's error when no counter is wired.
@@ -195,7 +203,7 @@ func (g *EnvelopeRunGuard) count(cc *CallContext, org, scope string, max int64, 
 	}
 	if index >= 0 {
 		if onBreach != "warn" {
-			return envelopeBreach(scope, max, onBreach)
+			return envelopeBreach(scope, max, onBreach, g.cfg.States != nil)
 		}
 		slog.Warn("mcp run guard: tool call past the run's envelope served (on_breach=warn)",
 			"request_id", cc.RequestID, "org_id", cc.Principal.OrgID, "scope", scope, "max_calls", max)
@@ -210,7 +218,7 @@ func (g *EnvelopeRunGuard) count(cc *CallContext, org, scope string, max int64, 
 		}
 	}
 	h := &runEnvelopeHold{calls: g.cfg.Calls, id: hold, limits: limits, ttl: ttl}
-	cc.Defer("run-envelope", func() { h.finish(cc.Dispatched || cc.Executed) })
+	cc.Defer("run-envelope", func() { h.finish(cc.reachedTool()) })
 	return nil
 }
 
@@ -249,14 +257,19 @@ func envelopeRecovery(max int64) string {
 // own code, and nothing is held for a person to approve, so agent_run_paused
 // carries no approval link (no approve_url). All run guard refusals share the
 // type payment_required (error-402-v1). The limit is read on every call,
-// so the message names the limit, not a count of calls made.
-func envelopeBreach(scope string, max int64, onBreach string) *Denial {
+// so the message names the limit, not a count of calls made. resumable is
+// whether the gateway has the run store that a resume needs.
+func envelopeBreach(scope string, max int64, onBreach string, resumable bool) *Denial {
 	limit := "(routing.agents.envelopes.defaults.max_calls = " + strconv.FormatInt(max, 10) + "). No tool call was sent. "
 	if onBreach == "pause" {
+		recovery := envelopeRecovery(max)
+		if resumable {
+			recovery = runResumeRecovery(scope) + " " + recovery
+		}
 		return &Denial{Type: models.ErrTypePaymentRequired, Code: CodeRunPaused,
 			Message: "This run is paused: it has reached its tool-call limit " + limit +
 				"This refusal did not create an approval, and the Approvals page cannot release the run. " +
-				runResumeRecovery(scope) + " " + envelopeRecovery(max),
+				recovery,
 			Metadata: map[string]any{"limit_source": limitSourceRunEnvelope, "dimension": envelopeDimensionCalls, "limit": max}}
 	}
 	meta := map[string]any{"limit_source": limitSourceRunEnvelope, "scope": "run:" + scope,

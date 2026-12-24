@@ -126,7 +126,7 @@ describe("a maintainer restores an entry on its page", () => {
 
   it("reads the page again when somebody else was faster, and says so", async () => {
     let changed = false;
-    const refused = "Somebody else has changed this entry";
+    const refused = "This entry has changed since you opened its page.";
     respond([
       [
         "post",
@@ -157,5 +157,9 @@ describe("a maintainer restores an entry on its page", () => {
       await screen.findByTestId("hub-restore-for-publisher"),
     ).toBeInTheDocument();
     expect(screen.getByText(refused)).toBeInTheDocument();
+    // What was written is not lost.
+    expect(screen.getByLabelText("Private note for the restore")).toHaveValue(
+      "The appeal was granted.",
+    );
   });
 });

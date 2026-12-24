@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -12,15 +12,15 @@ import { useRestoreEntry } from "../api/queries";
 // that state, so the page keeps a tombstone. What it says next to the button
 // comes from that tombstone: the page reads the entry again after a restore
 // and mounts this anew, and the next maintainer to open it reads the same. For
-// the same reason the page keeps what a refused restore said (`refused`).
-export default function RestoreButton({ publisher, name, forPublisher = false, removedAt, refused = "", onRefused }) {
-  const [note, setNote] = useState("");
+// the same reason the page keeps the note, and what a refused restore said
+// (`refused`).
+export default function RestoreButton({ publisher, name, forPublisher = false, removedAt, note, onNote, refused = "", onRefused }) {
   const restore = useRestoreEntry(publisher, name, onRefused);
   const submit = () => {
     onRefused("");
     restore.mutate(
       { note: note.trim(), ...(removedAt ? { removedAt } : {}) },
-      { onSuccess: () => setNote("") },
+      { onSuccess: () => onNote("") },
     );
   };
   return (
@@ -30,7 +30,7 @@ export default function RestoreButton({ publisher, name, forPublisher = false, r
           This entry is off the Hub because its publisher wanted that, not because it breaks a rule. Restore it only when they want it public again.
         </Alert>
       )}
-      <TextField size="small" fullWidth label="Private note for the restore" value={note} onChange={(e) => setNote(e.target.value)} />
+      <TextField size="small" fullWidth label="Private note for the restore" value={note} onChange={(e) => onNote(e.target.value)} />
       <Button
         variant="outlined"
         size="small"
@@ -50,6 +50,8 @@ RestoreButton.propTypes = {
   name: PropTypes.string.isRequired,
   forPublisher: PropTypes.bool,
   removedAt: PropTypes.string,
+  note: PropTypes.string.isRequired,
+  onNote: PropTypes.func.isRequired,
   refused: PropTypes.string,
   onRefused: PropTypes.func.isRequired,
 };

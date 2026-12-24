@@ -595,7 +595,7 @@ def test_a_restore_decided_on_an_old_page_is_refused(world):
     assert _done(world.a, f"{C_ENTRY}/restore", removedAt=read)["status"] == "unlisted"
     late = world.b.post(f"{C_ENTRY}/restore", {**WHY, "removedAt": read}, format="json")
     assert late.status_code == 409, late.content
-    assert "Somebody else has changed this entry" in late.json()["error"]["message"]
+    assert "This entry has changed since you opened" in late.json()["error"]["message"]
     assert Entry.objects.get().status == "unlisted"
     read = world.c.get(public).json()["tombstone"]["at"]
     assert _done(world.b, f"{C_ENTRY}/restore", removedAt=read)["status"] == "listed"
@@ -624,6 +624,7 @@ def test_a_report_says_that_its_restore_left_the_entry_off(world):
     path = f"/omega-hub/v1/review/reports/{report.pk}/resolve"
     answer = _done(world.a, path, action="restore")
     assert (answer["status"], answer["entryStatus"]) == ("actioned", "unlisted")
+    assert answer["publisherDeleted"] is False
 
 
 def test_the_steps_for_a_version_and_an_upload(world):

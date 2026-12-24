@@ -99,11 +99,16 @@ func (s *Session) Close(reason string) {
 
 	close(s.stopCh)
 
-	// Best-effort close frames.
+	// Best-effort close frames. Many clients take 1000 for the end and connect
+	// again after 1012.
 	closeMsg := websocket.FormatCloseMessage(websocket.CloseNormalClosure, reason)
 	deadline := time.Now().Add(2 * time.Second)
 	if s.ClientConn != nil {
-		s.ClientConn.WriteControl(websocket.CloseMessage, closeMsg, deadline)
+		clientMsg := closeMsg
+		if reason == "server_shutdown" {
+			clientMsg = websocket.FormatCloseMessage(websocket.CloseServiceRestart, reason)
+		}
+		s.ClientConn.WriteControl(websocket.CloseMessage, clientMsg, deadline)
 		s.ClientConn.Close()
 	}
 	if s.ProviderConn != nil {

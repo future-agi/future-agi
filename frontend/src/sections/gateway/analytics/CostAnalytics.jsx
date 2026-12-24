@@ -17,6 +17,7 @@ import {
 import { COST_DIMENSION_OPTIONS } from "./costDimensions";
 import ChartPanel, { AnalyticsQueryState } from "./ChartPanel";
 import { buildLogsDrilldown } from "./logsDrilldown";
+import { unstoredGroupNote } from "./unstoredNote";
 import Link from "@mui/material/Link";
 import { GatewayGrid } from "../components/frame";
 import GroupByToggle from "./GroupByToggle";
@@ -431,6 +432,20 @@ const CostAnalytics = ({
     }
   };
 
+  const note =
+    isLoading || isPlaceholderData
+      ? null
+      : unstoredGroupNote({
+          count: data?.unstored_requests,
+          noun: "request",
+          groupBy,
+          // The API's name for the group without a value; the lowest cost
+          // groups are summed as Other.
+          groupName: breakdown.some((item) => item.name === "unknown")
+            ? "unknown"
+            : "Other",
+        });
+
   const groupColumns = [
     {
       field: "name",
@@ -552,6 +567,11 @@ const CostAnalytics = ({
           />
         </Box>
       </Box>
+      {note && (
+        <Typography typography="s2" color="text.secondary">
+          {note}
+        </Typography>
+      )}
       <Box
         sx={{
           display: "grid",

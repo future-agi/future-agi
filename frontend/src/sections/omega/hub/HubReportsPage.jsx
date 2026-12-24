@@ -88,7 +88,7 @@ function Resolve({ report, onStillOff }) {
         ...(yank ? { version: yankVersion } : {}),
       });
       if (action === "restore" && answer?.entryStatus === "unlisted")
-        onStillOff(report.entry);
+        onStillOff({ ref: report.entry, deleted: answer.publisherDeleted });
       setConfirming(false);
       // A report whose publisher was asked stays here, with an empty form.
       setAction("dismiss");
@@ -224,7 +224,7 @@ export default function HubReportsPage() {
   // The entry of the last report whose restore left it off the Hub. The report
   // is closed then and leaves the list, so the page says it.
   const [stillOff, setStillOff] = useState(null);
-  const offPage = stillOff && splitRef(stillOff);
+  const offPage = stillOff && splitRef(stillOff.ref);
   const reports = useReviewReports(status, Boolean(me.data?.isMaintainer));
   const rows = reports.data || [];
   return (
@@ -254,10 +254,11 @@ export default function HubReportsPage() {
             component={RouterLink}
             href={hubPaths.entry(offPage.publisher, offPage.name)}
           >
-            {stillOff}
+            {stillOff.ref}
           </Link>{" "}
-          is still off the Hub: its publisher had unlisted it before. Restore it
-          on its page only when they want it public again.
+          is still off the Hub: its publisher had unlisted it before.
+          {!stillOff.deleted &&
+            " Restore it on its page only when they want it public again."}
         </Alert>
       )}
       {reports.isLoading ? (

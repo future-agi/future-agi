@@ -181,11 +181,25 @@ export const useRestoreEntry = (publisher, name, onRefused) => {
   });
 };
 
+// Refused: somebody else changed the version or the entry after the page was
+// read, so the page reads them again.
+const useVersionAction = (post) => {
+  const client = useQueryClient();
+  return useReviewMutation(post, [publicAll], (error) => {
+    if (error?.status === 409) {
+      client.invalidateQueries({ queryKey: publicAll });
+    }
+  });
+};
+
 export const useMaintainerYank = (publisher, name) =>
-  useReviewMutation(
-    ({ version, reason }) =>
-      hubPost(R.yank(publisher, name, version), { reason }),
-    [publicAll],
+  useVersionAction(({ version, reason }) =>
+    hubPost(R.yank(publisher, name, version), { reason }),
+  );
+
+export const useMaintainerUnyank = (publisher, name) =>
+  useVersionAction(({ version, note }) =>
+    hubPost(R.unyank(publisher, name, version), { note }),
   );
 
 export const useAddPick = () =>
@@ -215,19 +229,3 @@ export const useAddBlock = () =>
 
 export const useLiftBlock = () =>
   useReviewMutation((id) => hubPost(R.liftBlock(id)), [reviewKeys.blocklist()]);
-
-export const useMaintainerUnyank = (publisher, name) => {
-  const client = useQueryClient();
-  return useReviewMutation(
-    ({ version, note }) =>
-      hubPost(R.unyank(publisher, name, version), { note }),
-    [publicAll],
-    // Refused: somebody else changed the version or the entry after the page
-    // was read, so the page reads them again.
-    (error) => {
-      if (error?.status === 409) {
-        client.invalidateQueries({ queryKey: publicAll });
-      }
-    },
-  );
-};

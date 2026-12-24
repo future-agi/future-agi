@@ -60,8 +60,8 @@ func TestManagedBillabilityRedisSettlement(t *testing.T) {
 					// key and settles nothing on Future AGI credits. A managed
 					// call leaves one record: a void when it is free, else a
 					// spend of its catalogue estimate. A paid managed stream
-					// the upstream drops before its usage is charged at its own
-					// hold, catalog_max; one its client leaves keeps the
+					// the upstream drops before its usage is charged for its
+					// output limit, catalog_max; one its client leaves keeps the
 					// estimate of what was received.
 					cut := end.name == "the upstream fails mid-stream" && tc.spent > 0 && !tc.byok
 					wantStatus, wantCalls, wantRecords := http.StatusOK, 1, 1
@@ -108,11 +108,13 @@ func TestManagedBillabilityRedisSettlement(t *testing.T) {
 						}
 						hold, upstream, markup, recBilled := micros("hold_micros"), micros("upstream_micros"), micros("markup_micros"), micros("billed_micros")
 						if cut {
-							// Charged at its own hold; upstream is the hold less
-							// the 5% markup it was reserved with.
-							wantSpent = hold
-							if upstream != hold*10000/10500 {
-								t.Errorf("upstream_micros=%d; want %d, the hold %d less the markup", upstream, hold*10000/10500, hold)
+							// Upstream is the charge less its 5% markup.
+							wantSpent = unansweredCharge(surface)
+							if tc.id == "acme/request" {
+								wantSpent = tc.spent
+							}
+							if hold < wantSpent || upstream != wantSpent*10000/10500 {
+								t.Errorf("hold=%d upstream_micros=%d; want at least %d and %d", hold, upstream, wantSpent, wantSpent*10000/10500)
 							}
 						}
 						if r["kind"] != wantKind || r["usage_estimated"] != "1" || recBilled != wantSpent || r["cost_source"] != wantSource {

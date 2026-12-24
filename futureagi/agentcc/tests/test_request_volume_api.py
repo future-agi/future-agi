@@ -11,6 +11,8 @@ counts per bucket.
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
 from accounts.models import Organization
@@ -340,6 +342,41 @@ class TestCalendarVolumeBuckets:
             datetime(2026, 11, 3, 5, 0, tzinfo=UTC),
             datetime(2026, 11, 7, 5, 0, tzinfo=UTC),
         ]
+
+    @pytest.mark.parametrize(
+        ("sent", "current", "midnight"),
+        [
+            ("Asia/Calcutta", "Asia/Kolkata", "18:30"),
+            ("Asia/Saigon", "Asia/Ho_Chi_Minh", "17:00"),
+            ("Asia/Katmandu", "Asia/Kathmandu", "18:15"),
+            ("Europe/Kiev", "Europe/Kyiv", "22:00"),
+            ("America/Buenos_Aires", "America/Argentina/Buenos_Aires", "03:00"),
+        ],
+    )
+    def test_the_database_gets_the_current_name_of_an_old_zone(
+        self, auth_client, user, sent, current, midnight
+    ):
+        # Browsers send old names, and not every database knows them.
+        _log(user.organization, "old-zone", datetime(2026, 11, 10, 12, 0, tzinfo=UTC))
+        with CaptureQueriesContext(connection) as queries:
+            response = auth_client.get(
+                URL,
+                {
+                    "start": "2026-11-01T00:00:00Z",
+                    "end": "2026-11-20T00:00:00Z",
+                    "granularity": "day",
+                    "tz": sent,
+                },
+            )
+        assert response.status_code == status.HTTP_200_OK, response.content
+        result = response.json()["result"]
+        assert result["time_zone"] == current
+        counted = [p["bucket"] for p in result["series"] if p["request_count"]]
+        assert len(counted) == 1
+        assert f"T{midnight}:00" in counted[0]
+        sql = "\n".join(query["sql"] for query in queries)
+        assert current in sql
+        assert f"'{sent}'" not in sql
 
     def test_month_buckets_in_utc_jan_to_jun_return_all_six_buckets(
         self, auth_client, user

@@ -232,6 +232,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			data := strings.TrimPrefix(line, "data: ")
 
 			chunk, done, err := state.parseStreamData(data)
+			if state.begun {
+				models.StreamStarted(ctx)
+			}
 			if err != nil {
 				slog.Warn("cohere: error parsing stream event",
 					models.ErrorTypeAttr(err),

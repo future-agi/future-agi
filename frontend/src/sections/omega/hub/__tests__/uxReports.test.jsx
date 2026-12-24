@@ -225,11 +225,12 @@ describe("HUB-UX-04 report resolution", () => {
   });
 
   it.each([
-    ["unlisted", true],
-    ["listed", false],
+    ["unlisted", true, false],
+    ["unlisted", true, true],
+    ["listed", false, false],
   ])(
-    "says after a restore that the entry is %s, if it is still off: %s",
-    async (entryStatus, said) => {
+    "says after a restore that the entry is %s, if it is still off: %s (publisher deleted: %s)",
+    async (entryStatus, said, publisherDeleted) => {
       let open = true;
       respond([
         ["get", "/omega-hub/v1/me", me],
@@ -239,7 +240,12 @@ describe("HUB-UX-04 report resolution", () => {
           RESOLVE,
           () => {
             open = false;
-            return { status: "actioned", resolution: "restore", entryStatus };
+            return {
+              status: "actioned",
+              resolution: "restore",
+              entryStatus,
+              publisherDeleted,
+            };
           },
         ],
       ]);
@@ -251,6 +257,10 @@ describe("HUB-UX-04 report resolution", () => {
       if (!said) return;
       expect(line).toHaveTextContent(
         "The report is closed, but test-publisher/test-entry is still off the Hub: its publisher had unlisted it before.",
+      );
+      // Nobody is left who could want it public again.
+      expect(line.textContent.includes("only when they want it")).toBe(
+        !publisherDeleted,
       );
       expect(within(line).getByRole("link")).toHaveAttribute(
         "href",
