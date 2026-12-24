@@ -341,6 +341,50 @@ func (s *Store) DeleteErr(id, orgID string) (bool, error) {
 	return true, nil
 }
 
+// RefuseOrg makes a folder take no new file of orgID for an hour, or take them
+// again. The other stores know no such refusal.
+func (s *Store) RefuseOrg(orgID string, refuse bool) {
+	if s.dir != nil {
+		s.dir.RefuseOwner(orgID, refuse)
+	}
+}
+
+// RemoveOrg removes every file of orgID. others is the number of damaged records
+// in the folder that do not say whose they are. After an error the files that
+// could not be removed are still listed, and the call can be repeated.
+func (s *Store) RemoveOrg(orgID string) (removed, others int, err error) {
+	if s.redis != nil {
+		files, err := s.redis.list(orgID, "")
+		for _, f := range files {
+			ok, deleteErr := s.redis.delete(f.ID, orgID)
+			if deleteErr != nil {
+				return removed, 0, deleteErr
+			}
+			if ok {
+				removed++
+			}
+		}
+		return removed, 0, err
+	}
+	if s.dir != nil {
+		if removed, others, err = s.dir.RemoveOwner(orgID); err != nil {
+			err = fmt.Errorf("file store remove: %w", err)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, f := range s.files {
+		if f.OrgID != orgID || s.dir != nil && s.dir.Size(statedir.Name(id)) > 0 {
+			continue
+		}
+		delete(s.files, id)
+		if s.dir == nil {
+			removed++
+		}
+	}
+	return removed, others, err
+}
+
 // Count returns the number of files in the store.
 func (s *Store) Count() int {
 	if s.redis != nil {

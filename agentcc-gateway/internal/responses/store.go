@@ -42,6 +42,9 @@ type StoredResponse struct {
 	deleted bool
 	// bodyOnDisk is set when Body is empty here and in the store's folder.
 	bodyOnDisk bool
+	// recorded is set when the store's folder has the id and the binding of a
+	// streamed response, whose body follows once it is checked.
+	recorded bool
 	// ContinuationBinding is an opaque upstream namespace, never sent to callers.
 	// An empty binding permits retrieval only, not native continuation.
 	ContinuationBinding string
@@ -187,6 +190,9 @@ func (s *Store) PutWithRefreshErr(id, orgID, binding string, body []byte, refres
 		s.mu.Unlock()
 		return false, nil
 	}
+	if current := s.responses[key]; current != nil && current.recorded && current.ContinuationBinding == binding && !time.Now().After(current.ExpiresAt) {
+		rec.recorded = len(body) == 0 && refresh == nil
+	}
 	s.responses[key] = rec
 	s.mu.Unlock()
 	if s.dir != nil {
@@ -318,6 +324,47 @@ func (s *Store) DeleteErr(id, orgID string) (bool, error) {
 	return true, nil
 }
 
+// RefuseOrg makes a folder take no new response of orgID for an hour, or take
+// them again. The other stores know no such refusal.
+func (s *Store) RefuseOrg(orgID string, refuse bool) {
+	if s.dir != nil {
+		s.dir.dir.RefuseOwner(orgID, refuse)
+	}
+}
+
+// RemoveOrg removes every response of orgID. others is the number of damaged
+// records in the folder that do not say whose they are. After an error the call
+// can be repeated. In Redis the responses stay until they expire; only this
+// process's copies go.
+func (s *Store) RemoveOrg(orgID string) (removed, others int, err error) {
+	inFolder := map[storeKey]bool{}
+	if s.dir != nil {
+		s.mu.RLock()
+		for key := range s.responses {
+			if key.orgID == orgID && s.dir.dir.Size(key.recordName()) > 0 {
+				inFolder[key] = true
+			}
+		}
+		s.mu.RUnlock()
+		if removed, others, err = s.dir.dir.RemoveOwner(orgID); err != nil {
+			err = fmt.Errorf("responses store remove: %w", err)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, r := range s.responses {
+		if key.orgID != orgID || s.dir != nil && s.dir.dir.Size(key.recordName()) > 0 {
+			continue
+		}
+		delete(s.responses, key)
+		// With Redis this was a copy. In the folder it is counted already.
+		if s.redis == nil && !r.deleted && !inFolder[key] {
+			removed++
+		}
+	}
+	return removed, others, err
+}
+
 // KeepClean calls CleanExpired at every interval until ctx ends.
 func (s *Store) KeepClean(ctx context.Context, every time.Duration) {
 	tick := time.NewTicker(every)
@@ -372,6 +419,11 @@ func (s *Store) cleanExpired(ctx context.Context) int {
 		removed++
 		if s.dir != nil {
 			s.removeExpired(k)
+		}
+	}
+	if s.dir != nil {
+		if err := s.dir.dir.RemoveSetAside(now.Add(-s.ttl)); err != nil {
+			slog.Warn("damaged responses cannot be removed from the disk", "error", err)
 		}
 	}
 	if s.dir != nil && removed > 0 {
