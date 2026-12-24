@@ -594,7 +594,9 @@ def _first_row_by_name(rows, group_field):
     """The first row of each group name; an empty value and "unknown" share one."""
     by_name = {}
     for row in rows:
-        by_name.setdefault(_group_name(row, group_field), row)
+        name = _group_name(row, group_field)
+        if name not in by_name:
+            by_name[name] = row
     return by_name
 
 
