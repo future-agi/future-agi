@@ -370,5 +370,6 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		}
 		return nil, err
 	}
+	models.StreamStarted(ctx)
 	return &routedStream{chunks: chunks, errors: errCh, first: firstChunk, prefixes: streamPrefixes, provider: servingProvider, lease: servingLease, ctx: upstreamStreamCtx, cancel: upstreamStreamCancel, firstChunkLatency: firstChunkLatency}, nil
 }

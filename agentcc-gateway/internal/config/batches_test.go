@@ -22,10 +22,21 @@ func TestBatchRetention(t *testing.T) {
 	if set.Retention(true) != 72*time.Hour || set.Retention(false) != 72*time.Hour {
 		t.Errorf("with %s=72h: %s and %s", EnvBatchResultRetention, set.Retention(true), set.Retention(false))
 	}
-	t.Setenv(EnvBatchResultRetention, "3 days")
-	set.loadEnv()
-	if set.ResultRetention != 72*time.Hour {
-		t.Errorf("a value that is no duration changed the setting to %s", set.ResultRetention)
+}
+
+// The gateway does not start with another time than the one in its environment.
+func TestBatchRetentionRefusesABadEnvironment(t *testing.T) {
+	for _, v := range []string{"0", "0s", "7d", "3 days", "30s", "721h", "-1h"} {
+		t.Setenv(EnvBatchResultRetention, v)
+		if _, err := Load(""); err == nil || !strings.Contains(err.Error(), EnvBatchResultRetention) {
+			t.Errorf("with %q the settings load with %v, want an error that names the setting", v, err)
+		}
+	}
+	for _, v := range []string{"", " ", "1m", "720h"} {
+		t.Setenv(EnvBatchResultRetention, v)
+		if _, err := Load(""); err != nil {
+			t.Errorf("with %q: %v", v, err)
+		}
 	}
 }
 
