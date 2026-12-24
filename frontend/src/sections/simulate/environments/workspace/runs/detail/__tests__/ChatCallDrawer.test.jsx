@@ -134,7 +134,9 @@ describe("ChatCallDrawer outcome reason", () => {
         onClose={vi.fn()}
       />,
     );
-    expect(screen.getByText("Evidence missing · not scored")).toBeInTheDocument();
+    expect(
+      screen.getByText("Evidence missing · not scored"),
+    ).toBeInTheDocument();
     expect(screen.getByText(reason)).toBeInTheDocument();
     expect(screen.queryByText(/simulated caller/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/simulator policy/i)).not.toBeInTheDocument();
@@ -153,7 +155,9 @@ describe("ChatCallDrawer outcome reason", () => {
         onClose={vi.fn()}
       />,
     );
-    expect(screen.getByText("Evidence missing · not scored")).toBeInTheDocument();
+    expect(
+      screen.getByText("Evidence missing · not scored"),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/simulated caller/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/simulator policy/i)).not.toBeInTheDocument();
   });

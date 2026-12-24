@@ -118,6 +118,7 @@ _ENDED_REASON_TEXT_BY_CODE: dict[str, str] = {
     "result_not_received": "The trial ended before its result was recorded.",
     "terminal_delivery_incomplete": "The trial result was not delivered before shutdown.",
     "actor_missing": "Trial could not be graded because a required actor was missing.",
+    "evidence_missing": "Trial could not be graded because required tool evidence was missing.",
     "worker_limits_not_enforced": "Trial could not be graded because worker limits were not enforced.",
     "agent_failed": "The agent failed during the trial.",
     "no_score": "Trial finished without a score.",

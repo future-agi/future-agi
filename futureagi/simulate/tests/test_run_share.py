@@ -1912,3 +1912,45 @@ def test_derive_trial_outcome_no_evals_receipt_passed_returns_passed():
     assert state == LiveTrialState.DONE
     assert share_verdict == LiveTrialVerdict.PASSED
     assert reason is None
+
+
+@pytest.mark.parametrize(
+    "stored_domain,state,verdict",
+    [
+        ("simulator", LiveTrialState.INTERRUPTED, None),
+        ("artifact", LiveTrialState.DONE, LiveTrialVerdict.UNMEASURED),
+    ],
+)
+def test_missing_evidence_never_reads_as_a_simulator_error_in_the_shared_report(
+    stored_domain, state, verdict
+):
+    from types import SimpleNamespace
+
+    from simulate.selectors.run_share import _derive_trial_outcome
+
+    receipt = {
+        "status": "errored",
+        "failure": {"domain": stored_domain, "code": "evidence_missing"},
+    }
+    call = SimpleNamespace(
+        status=CallExecution.CallStatus.COMPLETED,
+        started_at=timezone.now(),
+        eval_outputs={},
+        call_metadata={"hosted_harness_receipt": receipt},
+    )
+
+    shown_state, shown_verdict, reason = _derive_trial_outcome(
+        call=call,
+        outcome="error",
+        receipt_body=receipt,
+        job=None,
+        eval_configs={},
+        eval_specs={},
+    )
+
+    assert (shown_state, shown_verdict) == (state, verdict)
+    assert reason == {
+        "code": "evidence_missing",
+        "domain": stored_domain,
+        "text": "Trial could not be graded because required tool evidence was missing.",
+    }
