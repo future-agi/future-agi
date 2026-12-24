@@ -317,6 +317,8 @@ def cloud(monkeypatch, settings):
         payment_method=payment_method,
         daily_limits=lambda account, amount: (3, 3 * amount),
         refusal=lambda org: billing.reason,
+        older_stopped=[],
+        stop_older_reload=lambda org: billing.older_stopped.append(org.pk),
     )
     name = "ee.cloud.billing.managed_reload_settings"
     monkeypatch.setitem(sys.modules, name, billing)
@@ -459,6 +461,27 @@ def test_turning_off_keeps_the_amounts_for_the_next_time(cloud):
 
 
 @pytest.mark.django_db
+def test_on_and_off_replace_the_reload_of_the_older_wallet(cloud):
+    org, _, owner = _make_org_user("card-j", Level.OWNER)
+
+    _save(org, owner)
+    assert cloud.older_stopped == [org.pk]
+    _save(org, owner, enabled=False)
+    assert cloud.older_stopped == [org.pk, org.pk]
+
+    # Both are off, or neither when that write fails.
+    _save(org, owner)
+
+    def broken(_org):
+        raise RuntimeError("the older wallet cannot be written")
+
+    cloud.stop_older_reload = broken
+    with pytest.raises(RuntimeError):
+        _save(org, owner, enabled=False)
+    assert ManagedCreditAccount.objects.get(organization=org).autoreload_enabled is True
+
+
+@pytest.mark.django_db
 def test_a_reason_that_cannot_be_read_does_not_hide_the_settings(cloud):
     org, _, owner = _make_org_user("card-h", Level.OWNER)
     _save(org, owner)
@@ -478,7 +501,7 @@ def test_an_older_cloud_billing_is_not_asked(cloud):
     """It has the reason but not yet the card and the limits: the save behaves
     as before, a refusal in words and not an error."""
     org, _, owner = _make_org_user("card-i", Level.OWNER)
-    del cloud.NotPossible, cloud.payment_method, cloud.daily_limits
+    del cloud.stop_older_reload, cloud.payment_method, cloud.daily_limits
 
     with pytest.raises(managed_credits.ManagedCreditsApiError) as refused:
         _save(org, owner)

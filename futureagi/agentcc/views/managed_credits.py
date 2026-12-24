@@ -283,12 +283,13 @@ def _checkout() -> ModuleType:
 
 def _cloud_reload() -> ModuleType | None:
     """Cloud billing's answers about auto-reload, or None where cloud billing is
-    missing or older than they are: RELOAD_MODULE. ``NotPossible`` came last."""
+    missing or older than they are: RELOAD_MODULE. ``stop_older_reload`` came
+    last."""
     try:
         module = importlib.import_module(RELOAD_MODULE)
     except ImportError:
         return None
-    return module if hasattr(module, "NotPossible") else None
+    return module if hasattr(module, "stop_older_reload") else None
 
 
 def _idle_reload_reason(org: Organization) -> str:
@@ -822,9 +823,9 @@ def save_settings(
         alert_enabled = True
     if alert_enabled is not None:
         fields["low_balance_alert_enabled"] = alert_enabled
-    reload = _cloud_reload() if auto["enabled"] else None
+    reload = _cloud_reload()
     payment_method = ""
-    if reload:
+    if reload and auto["enabled"]:
         with _refused_in_words(reload):
             reload.check_amounts(auto["threshold_usd"], auto["amount_usd"])
             # This asks the payment provider, so before the row is locked.
@@ -881,6 +882,10 @@ def save_settings(
             if auto.get("amount_usd") is not None:
                 fields["autoreload_amount_micros"] = micros(auto["amount_usd"])
         accounts.filter(pk=account.pk).update(**fields)
+        if reload:
+            # Cloud billing's older wallet has a reload of its own. On or off,
+            # this one replaces it.
+            reload.stop_older_reload(org)
     if created and opted_in:
         # GET / reads a version-0 account with no spend as in step with the
         # gateway's zeros, so it would never push the account made here.
