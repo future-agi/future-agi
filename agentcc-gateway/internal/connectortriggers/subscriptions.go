@@ -21,6 +21,9 @@ import (
 )
 
 const MaxStateBytes = 16 << 20
+
+// maxTriggers is how many triggers an organization can have.
+const maxTriggers = 100
 const triggerStatePurpose = "connector_trigger" // mcp.StatePurposeConnectorTrigger; interface avoids an import cycle.
 type Scope struct{ Org, Agent, Actor string }   // Authenticated control-plane scope, never request-body fields.
 type Endpoint struct{ Org, Account, ConnectorID, ProviderID, ID, KeyEpoch, Event string }
@@ -81,7 +84,8 @@ type Delivery struct {
 	Status string    `json:"status"`
 	RunID  string    `json:"runId,omitempty"`
 	Error  string    `json:"error,omitempty"`
-	// ReceivedAt and Attempts are missing in receipts from before they were kept.
+	// ReceivedAt and Attempts are missing when the first attempt delivered the
+	// event, and in receipts from before they were kept.
 	ReceivedAt time.Time `json:"receivedAt,omitzero"`
 	Attempts   int       `json:"attempts,omitempty"`
 }
@@ -215,7 +219,7 @@ func (s *Service) update(ctx context.Context, org string, maxBytes int, tooBig *
 		if state.ReplayAt == nil {
 			state.ReplayAt = map[string]time.Time{}
 		}
-		ephemeralBefore := 0
+		jobsBefore, ephemeralBefore := len(state.Jobs), 0
 		for k := range state.Replays {
 			if !(state.StickyReplays[k] && isReplayKeyActiveEpoch(state.Endpoints, k)) {
 				ephemeralBefore++
@@ -303,12 +307,19 @@ func (s *Service) update(ctx context.Context, org string, maxBytes int, tooBig *
 				ephemeralAfter++
 			}
 		}
-		if len(state.Jobs) > maxWaitingEvents || ephemeralAfter > 10000 || (len(state.Replays) > 10000 && ephemeralAfter > ephemeralBefore) {
+		if (len(state.Jobs) > maxKeptEvents+firstWaitingEvents && len(state.Jobs) > jobsBefore) || ephemeralAfter > 10000 || (len(state.Replays) > 10000 && ephemeralAfter > ephemeralBefore) {
 			return queueFull
 		}
 		next, err := json.Marshal(state)
 		if err != nil {
 			return unavailable
+		}
+		// Old receipts make room for new work. A little more than needed goes, so
+		// that this is not done again for every event.
+		for len(next) > maxBytes && state.dropReceipts(now, len(next)-maxBytes+receiptsDropped) {
+			if next, err = json.Marshal(state); err != nil {
+				return unavailable
+			}
 		}
 		if len(next) > maxBytes {
 			return tooBig
@@ -555,7 +566,7 @@ func (s *Service) Create(ctx context.Context, scope Scope, raw []byte) (Subscrip
 				count++
 			}
 		}
-		if len(state.Subscriptions) >= 100 || count >= 20 {
+		if len(state.Subscriptions) >= maxTriggers || count >= 20 {
 			return &Error{429, "trigger_limit_reached"}
 		}
 		if old, ok := state.Endpoints[b.Endpoint.ID]; ok && old != b.Endpoint {
@@ -722,10 +733,10 @@ func (s *Service) Accept(ctx context.Context, ep Endpoint, event VerifiedEvent) 
 	if !validID(event.ID) || err != nil || len(digest) != 32 || len(event.Envelope) > MaxBodyBytes || decodeTrigger(event.Envelope, &envelope) != nil || envelope.Data == nil || envelope.Event != ep.Event || envelope.ConnectorID != ep.ConnectorID {
 		return nil, false, &Error{400, "event_invalid"}
 	}
-	var ids, matched []string
+	var ids, matched, full []string
 	duplicate := false
 	err = s.update(ctx, ep.Org, acceptStateBytes, queueFull, func(state *State) error {
-		ids, matched, duplicate = nil, nil, false
+		ids, matched, full, duplicate = nil, nil, nil, false
 		if bound, ok := state.Endpoints[ep.ID]; !ok || bound != ep {
 			return notFound
 		}
@@ -748,8 +759,7 @@ func (s *Service) Accept(ctx context.Context, ep Endpoint, event VerifiedEvent) 
 				return nil
 			}
 		}
-		at, sealedBytes := s.now(), 0
-		var queued []Job
+		at := s.now()
 		for id, r := range state.Subscriptions {
 			if !r.DTO.Enabled || !r.Binding.Active || r.Binding.Endpoint != ep || !filterMatches(envelope.Data, r.DTO.Filter) {
 				continue
@@ -764,16 +774,20 @@ func (s *Service) Accept(ctx context.Context, ep Endpoint, event VerifiedEvent) 
 			if err != nil {
 				return unavailable
 			}
-			matched, sealedBytes = append(matched, id), sealedBytes+len(sealed)
-			queued = append(queued, Job{ID: jobID, SubscriptionID: id, Org: ep.Org, Agent: r.Scope.Agent, Version: r.Version, Sealed: sealed, StartedAt: at, DueAt: at, Deadline: at.Add(keep)})
+			matched = append(matched, id)
+			if !state.hasRoom(id, len(sealed)) {
+				full = append(full, id)
+				continue
+			}
+			ids = append(ids, jobID)
+			state.Jobs[jobID] = Job{ID: jobID, SubscriptionID: id, Org: ep.Org, Agent: r.Scope.Agent, Version: r.Version, Sealed: sealed, StartedAt: at, DueAt: at, Deadline: at.Add(keep)}
 		}
-		if !state.roomFor(len(queued), sealedBytes) {
+		// A trigger over its share keeps the event from nobody else. The sender
+		// is asked to send it again only when no trigger could take it.
+		if len(full) > 0 && len(ids) == 0 {
 			return queueFull
 		}
-		for _, job := range queued {
-			state.Jobs[job.ID] = job
-			ids = append(ids, job.ID)
-		}
+		state.turnAway(at, full)
 		if state.ReplayAt == nil {
 			state.ReplayAt = map[string]time.Time{}
 		}
@@ -794,7 +808,12 @@ func (s *Service) Accept(ctx context.Context, ep Endpoint, event VerifiedEvent) 
 	})
 	if err != nil {
 		if isQueueFull(err) {
-			s.noteTurnedAway(ctx, ep.Org, matched)
+			_ = s.Update(ctx, ep.Org, func(state *State) error {
+				if !state.turnAway(s.now(), matched) {
+					return unchanged
+				}
+				return nil
+			})
 		}
 		return nil, false, err
 	}
@@ -823,8 +842,11 @@ func (s *Service) Complete(ctx context.Context, org, id, lease string, receipt D
 		if !ok || lease == "" || job.Lease != lease || !s.now().Before(job.LeaseUntil) {
 			return &Error{409, "lease_lost"}
 		}
-		receipt.ID, receipt.At = id, s.now()
-		receipt.ReceivedAt, receipt.Attempts = job.StartedAt, job.Attempts
+		// A receipt is kept for days, so it says no more than there is to say.
+		receipt.ID, receipt.At = id, s.now().Truncate(time.Millisecond)
+		if receipt.Status != "delivered" || job.Attempts > 1 {
+			receipt.ReceivedAt, receipt.Attempts = job.StartedAt.Truncate(time.Millisecond), job.Attempts
+		}
 		delete(state.Jobs, id)
 		// Never resurrect zombie receipts for subscriptions that were deleted
 		// while a delivery was in flight (DJ-005).

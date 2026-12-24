@@ -14,15 +14,28 @@ no test is not listed here as a feature.
   then every hour up to 24 hours. Before, it gave the event up after 30 seconds.
   A test event is still given up after two minutes.
 - Every attempt has the same delivery id. When only the answer was late, the
-  receiver answers for the run it has already started, and no second one starts.
-- At most 1,000 events and 32 MiB of sealed events of one organization wait. An
-  event over either limit is answered 503 `trigger_queue_full`, so that the
-  sending app knows that it has to send it again.
+  receiver answers for the run it has already started, as long as it still knows
+  the first attempt. A receiver that is stopped in the middle of an attempt may
+  not know it, and then a second run can start.
+- The triggers of one organization share the places for 1,000 events and 32 MiB
+  of sealed events that wait. One trigger holds at most a quarter of them, so a
+  trigger whose receiver is away does not keep out the events of the others, and
+  a trigger with nothing waiting always finds a place. Events of a trigger that
+  is switched off take no place of the others.
+- An event that finds no place is answered 503 `trigger_queue_full`, so that the
+  sending app knows that it has to send it again. When another trigger takes the
+  same event, the answer is 202.
+- When the stored state of an organization is nearly full, its oldest delivery
+  records go first, but none younger than a day. Before, new events were refused
+  then.
+- After a restart, events that wait are sent once the settings of the
+  organizations are loaded. An event that comes in before that is answered 503
+  `trigger_unavailable`, not 404.
 - The list of a trigger's deliveries also names the events that wait
   (`waiting`, `waitingCount`), with the reason of the last attempt and the time
   of the next one, and says since when events were turned away (`turnedAway`). A
-  delivery says when the event came (`receivedAt`) and how often it was sent
-  (`attempts`).
+  delivery that the first attempt did not settle says when the event came
+  (`receivedAt`) and how often it was sent (`attempts`).
 - The sealed body of an event that waits is kept in Redis until it is delivered
   or given up, for a day at most. Records from before this version stay
   readable.
@@ -33,8 +46,9 @@ no test is not listed here as a feature.
   another one than when they came.
 
 Proof: `TestTriggerEventOutlivesAnOutage`, `TestTriggerWaitsGrowForADay`,
-`TestTriggerQueueHasLimits`, `TestTriggerFullQueueCanBeWorkedOff`,
-`TestTriggerPageSaysWhatWaits`,
+`TestTriggerQueueHasLimits`, `TestTriggerQueueIsShared`,
+`TestTriggerFullQueueCanBeWorkedOff`, `TestTriggerOldReceiptsMakeRoom`,
+`TestControlPlaneWaitsForTheSettings`, `TestTriggerPageSaysWhatWaits`,
 `TestTriggerWaitingBodyLeavesTheSnapshot`,
 `TestTriggerWaitingEventsGoOnAfterAChange`,
 `test_a_late_answer_is_asked_for_again_with_the_same_key`,

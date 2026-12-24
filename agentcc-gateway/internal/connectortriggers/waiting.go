@@ -2,7 +2,9 @@ package connectortriggers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"time"
 )
@@ -19,17 +21,32 @@ const (
 	// sealGrace is how long a body stays readable after its job's deadline.
 	sealGrace = time.Minute
 
-	// At most this many events of an organization wait, with at most this many
-	// bytes of sealed bodies. An event over either limit is not accepted, so
-	// its sender knows that it has to send it again.
+	// The triggers of an organization share the places for this many waiting
+	// events, with this many bytes of sealed bodies. An event that finds no
+	// place is not accepted, so its sender knows that it has to send it again.
 	maxWaitingEvents = 1000
 	maxWaitingBytes  = 32 << 20
+	// One trigger holds at most a quarter, so that one whose receiver is away
+	// does not take the places of the others.
+	ownWaitingEvents = maxWaitingEvents / 4
+	ownWaitingBytes  = maxWaitingBytes / 4
+	// These places are free for triggers that have nothing waiting. Those always
+	// find one: an organization has no more triggers than this (see Create).
+	firstWaitingEvents = maxTriggers
+	// The events of a trigger that is switched off take no place of the others.
+	// This bounds all that is kept, also when many triggers are switched off.
+	maxKeptEvents = 2 * maxWaitingEvents
+	maxKeptBytes  = 2 * maxWaitingBytes
 	// acceptStateBytes leaves room in the snapshot for the leases, receipts
 	// and reasons that later updates write: a full queue can always be worked off.
 	acceptStateBytes = MaxStateBytes - 1<<20
 
-	// receiptRetention is how long the page shows what became of an event.
+	// receiptRetention is how long the page shows what became of an event. The
+	// oldest receipts go earlier when the snapshot is full, but none that is
+	// younger than receiptMinimum.
 	receiptRetention = 7 * 24 * time.Hour
+	receiptMinimum   = 24 * time.Hour
+	receiptsDropped  = 256 << 10
 	// turnedAwayEvery bounds the writes that note events turned away.
 	turnedAwayEvery   = 30 * time.Second
 	maxWaitingRows    = 50
@@ -131,12 +148,13 @@ func (s *Service) forgetBodies(ctx context.Context, org string, ids ...string) {
 // its body leaves the snapshot. The body is written first: a committed job
 // always has one, and one without a job expires.
 func (s *Service) wait(ctx context.Context, job Job, due time.Time, reason string) error {
-	moved := false
+	moved, gone := false, false
 	if store, ok := s.bodies(); ok && job.waits() && job.Sealed != "" {
 		moved = store.PutBody(ctx, job.Org, job.ID, job.Sealed, job.Deadline.Add(sealGrace).Sub(s.now())) == nil
 	}
-	return s.Update(ctx, job.Org, func(state *State) error {
+	err := s.Update(ctx, job.Org, func(state *State) error {
 		j, ok := state.Jobs[job.ID]
+		gone = !ok
 		if !ok || j.Lease != job.Lease || !s.now().Before(j.LeaseUntil) {
 			return &Error{409, "lease_lost"}
 		}
@@ -147,45 +165,89 @@ func (s *Service) wait(ctx context.Context, job Job, due time.Time, reason strin
 		state.Jobs[j.ID] = j
 		return nil
 	})
-}
-
-// roomFor reports whether the organization may let this much more wait.
-func (state *State) roomFor(events, bytes int) bool {
-	for _, job := range state.Jobs {
-		bytes += job.bodyBytes()
+	if moved && gone {
+		// The trigger was deleted during the attempt, and its bodies with it.
+		s.forgetBodies(ctx, job.Org, job.ID)
 	}
-	return len(state.Jobs)+events <= maxWaitingEvents && bytes <= maxWaitingBytes
+	return err
 }
 
-// TurnedAway says from when to when events were not accepted because the
-// organization's queue was full. Their senders may have sent them again.
+// hasRoom reports whether one more event of this size may wait for the trigger.
+func (state *State) hasRoom(subscription string, size int) bool {
+	type load struct{ events, bytes int }
+	var own, shared, all load
+	add := func(to *load, job Job) { to.events, to.bytes = to.events+1, to.bytes+job.bodyBytes() }
+	for _, job := range state.Jobs {
+		add(&all, job)
+		if job.SubscriptionID == subscription {
+			add(&own, job)
+		}
+		if r, ok := state.Subscriptions[job.SubscriptionID]; !ok || r.DTO.Enabled {
+			add(&shared, job)
+		}
+	}
+	fits := func(in load, events, bytes int) bool { return in.events < events && in.bytes+size <= bytes }
+	return own.events == 0 || fits(own, ownWaitingEvents, ownWaitingBytes) &&
+		fits(shared, maxWaitingEvents-firstWaitingEvents, maxWaitingBytes) && fits(all, maxKeptEvents, maxKeptBytes)
+}
+
+// dropReceipts forgets the oldest receipts of the organization, about this many
+// bytes of them, and reports whether there was one old enough.
+func (state *State) dropReceipts(now time.Time, size int) bool {
+	cutoff := now.Add(-receiptMinimum)
+	var old []Delivery
+	for _, rows := range state.Receipts {
+		for _, row := range rows {
+			if !row.At.After(cutoff) {
+				old = append(old, row)
+			}
+		}
+	}
+	if len(old) == 0 {
+		return false
+	}
+	sort.Slice(old, func(i, j int) bool { return old[i].At.Before(old[j].At) })
+	last := 0
+	for ; last < len(old)-1 && size > 0; last++ {
+		raw, _ := json.Marshal(old[last])
+		size -= len(raw) + 1
+	}
+	for id, rows := range state.Receipts {
+		state.Receipts[id] = slices.DeleteFunc(rows, func(row Delivery) bool { return !row.At.After(old[last].At) })
+		if len(state.Receipts[id]) == 0 {
+			delete(state.Receipts, id)
+		}
+	}
+	return true
+}
+
+// TurnedAway says from when to when events of a trigger were not accepted
+// because too many waited. Their senders may have sent them again, except when
+// another trigger took the same event.
 type TurnedAway struct {
 	FirstAt time.Time `json:"firstAt"`
 	LastAt  time.Time `json:"lastAt"`
 }
 
-func (s *Service) noteTurnedAway(ctx context.Context, org string, subscriptions []string) {
-	_ = s.Update(ctx, org, func(state *State) error {
-		now, changed := s.now(), false
-		for _, id := range subscriptions {
-			row, seen := state.TurnedAway[id]
-			if _, ok := state.Subscriptions[id]; !ok || (seen && now.Sub(row.LastAt) < turnedAwayEvery) {
-				continue
-			}
-			if !seen {
-				row.FirstAt = now
-			}
-			row.LastAt, changed = now, true
-			if state.TurnedAway == nil {
-				state.TurnedAway = map[string]TurnedAway{}
-			}
-			state.TurnedAway[id] = row
+// turnAway notes this for the subscriptions, and reports whether that changed
+// anything.
+func (state *State) turnAway(now time.Time, subscriptions []string) bool {
+	changed := false
+	for _, id := range subscriptions {
+		row, seen := state.TurnedAway[id]
+		if _, ok := state.Subscriptions[id]; !ok || (seen && now.Sub(row.LastAt) < turnedAwayEvery) {
+			continue
 		}
-		if !changed {
-			return unchanged
+		if !seen {
+			row.FirstAt = now
 		}
-		return nil
-	})
+		row.LastAt, changed = now, true
+		if state.TurnedAway == nil {
+			state.TurnedAway = map[string]TurnedAway{}
+		}
+		state.TurnedAway[id] = row
+	}
+	return changed
 }
 
 func isQueueFull(err error) bool {
