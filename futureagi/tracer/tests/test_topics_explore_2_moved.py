@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from tracer.services.topics.explore import moved
+from tracer.services.topics.first_seen import Seen
 
 WEEK = (datetime(2026, 12, 1, tzinfo=UTC), datetime(2026, 12, 8, tzinfo=UTC))
 PRIOR = (datetime(2026, 11, 24, tzinfo=UTC), datetime(2026, 12, 1, tzinfo=UTC))
@@ -110,6 +111,7 @@ def fakes(monkeypatch):
         why_error=None,
         matched=[],
         base=0.8,
+        seen=Seen(history=PRIOR[0] - timedelta(days=30)),
     )
 
     def gather(project, config, row_lens, window, unit_ids, measure_id, topic_id=None):
@@ -150,6 +152,7 @@ def fakes(monkeypatch):
 
     monkeypatch.setattr(moved, "load_config", lambda project: state.config)
     monkeypatch.setattr(moved, "load_topic", lambda project, topic_id: state.topic)
+    monkeypatch.setattr(moved, "load_seen", lambda project, lens, ids: state.seen)
     monkeypatch.setattr(moved, "gather_rows", gather)
     monkeypatch.setattr(
         moved, "project_value", lambda project, config, window, unit_ids, m: state.base
@@ -601,6 +604,16 @@ def test_topic_on_short_counts_sessions(fakes):
     assert sum(i["value"] for i in shown) == 90
     assert out["answer"]["text"].startswith("350 → 440 sessions (+26%)")
     assert all(g["topic_id"] == "t-short" for g in fakes.gathered)
+    # Three days of last week are held: more than in those is no growth, and
+    # fewer than in them are fewer all the same.
+    fakes.seen = Seen(history=PRIOR[1] - timedelta(days=3))
+    out = run(lens="short", topic_id="t-short", measure_id="ended_badly")
+    assert out["answer"]["text"] == "350 → 440 sessions"
+    assert out["answer"]["tone"] == "neutral"
+    fakes.rows = {WEEK: fakes.rows[PRIOR], PRIOR: fakes.rows[WEEK]}
+    out = run(lens="short", topic_id="t-short", measure_id="ended_badly")
+    assert out["answer"]["text"].startswith("440 → 350 sessions (−20%)")
+    assert out["answer"]["tone"] == "good"
 
 
 def test_new_topic_pulls_from_the_project_average(fakes):

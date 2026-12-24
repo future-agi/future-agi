@@ -41,6 +41,7 @@ from tracer.models.topics import Topic, TopicConfig
 from tracer.serializers.topics import BUILTIN_LENSES
 from tracer.services.topics import (
     analytics,
+    first_seen,
     freshness,
     hour_counts,
     measures,
@@ -268,6 +269,10 @@ def load_topic(project, topic_id: str):
     if topic is not None and topic.status == "merged":
         topic = store.resolve_topic(topic)
     return topic
+
+
+def load_seen(project, row_lens: str, topic_ids) -> first_seen.Seen:
+    return first_seen.read(project, row_lens, topic_ids)
 
 
 def project_value(project, config, window, unit_ids, measure_id) -> float | None:
@@ -708,9 +713,12 @@ def answer_for(
     unit: str,
     hib: bool,
     unit_many: str = "sessions",
+    growth: bool = True,
 ) -> dict:
     """The one-line answer (explore.js:718-737). ``steps`` are the named
-    step items; ``start`` and ``end`` are the anchors in their item units."""
+    step items; ``start`` and ``end`` are the anchors in their item units.
+    ``growth``: whether more units than before are growth
+    (``first_seen.Seen.tells_growth``); else the two counts are named alone."""
     named = sorted(
         [s for s in steps if not s.get("np")], key=lambda s: -abs(s["value"])
     )
@@ -735,6 +743,8 @@ def answer_for(
         up = d >= 0
         top = max(named, key=lambda s: s["value"] if up else -s["value"], default=None)
         text = f"{start:,} → {end:,} {unit_many}"
+        if d > 0 and not growth:
+            return {"text": text, "value": d, "tone": "neutral"}
         if start:
             change = round(d / start * 100)
             text += f" ({'+' if change >= 0 else '−'}{abs(change)}%)"
@@ -1170,6 +1180,8 @@ def _compute(
         unit="count" if count_mode else meta["unit"],
         hib=False if count_mode else hib,
         unit_many=many,
+        growth=not count_mode
+        or load_seen(project, row_lens, [tid]).tells_growth(cw or {}),
     )
     compare_range = None
     if cw and mode in ("compare", "count") and cw.get("start") and cw.get("end"):

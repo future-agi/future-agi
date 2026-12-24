@@ -179,6 +179,7 @@ def test_a_falls_short_topic_that_grew_goes_back_to_the_level_before(
     failed = make_topic(observe_project, "Said done but tool failed", lens="short")
     add_facts(observe_project, failed, 140, outcome="unresolved")
     add_facts(observe_project, failed, 70, days_ago=9, outcome="unresolved")
+    add_facts(observe_project, failed, 1, days_ago=20, outcome="unresolved")
 
     result = read(observe_project, failed)
 

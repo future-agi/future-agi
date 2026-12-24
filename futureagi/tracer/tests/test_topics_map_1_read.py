@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from django.core.cache import cache
 
-from tracer.services.topics import map_read
+from tracer.services.topics import map_explain, map_read
 from tracer.services.topics.map_read import (
     MIN_DOTS,
     MIN_DOTS_LAST,
@@ -552,6 +552,37 @@ def test_no_did_topics_is_sorting(live_project, monkeypatch):
     assert result["meta"]["state"] == "sorting"
     assert result["meta"]["sorting_pct"] == 0.41
     assert result["meta"]["caption"] == map_read.DID_CAPTION
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("first, grew", [(10, False), (20, True)])
+def test_a_group_grew_only_against_a_last_week_that_is_held(
+    live_project, no_map_lobes, first, grew
+):
+    """20 sessions a week after 6 is growth, unless the project's sessions
+    begin partway through the week before: then it says that only a part of
+    that week is there, for the map's badge and its panel."""
+    from tracer.tests._topics import topic
+
+    refunds = topic(live_project, "Said done", lens="short")
+    layout(live_project, "short")
+    group(live_project, "short", refunds, 20, prefix="r")
+    group(live_project, "short", refunds, 6, prefix="r-last", days_ago=10)
+    if first > 14:
+        group(live_project, "short", refunds, 1, prefix="r-old", days_ago=first)
+
+    result = model_for(live_project, "short")
+
+    (cluster,) = result["clusters"]
+    assert (cluster["prev_size"], cluster["size"]) == (6, 20)
+    assert cluster["flags"]["grew"] is grew
+    assert cluster["flags"]["part_before"] is not grew
+    assert ("last week" in result["meta"]["answer"]["text"]) is grew
+    # The panel's words for its change.
+    change = map_explain._change(cluster)
+    assert change == ({"label": "+233%", "dir": "up"} if grew else None)
+    fewer = map_explain._change({**cluster, "size": 3})
+    assert fewer == {"label": "−50%", "dir": "down"}
 
 
 @pytest.mark.django_db

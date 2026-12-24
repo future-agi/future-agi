@@ -116,10 +116,10 @@ def fact(project, owner, *, lens="want", started_at=THIS_WEEK, **fields):
     return made
 
 
-def weeks_ago(project, owner=None):
+def weeks_ago(project, owner=None, lens="want"):
     """A session three weeks old (of ``owner``), so that a topic first seen this
-    week is one What users want did not see before."""
-    return fact(project, owner, started_at=NOW - timedelta(days=21))
+    week is one the lens did not see before, and more than last week is growth."""
+    return fact(project, owner, lens=lens, started_at=NOW - timedelta(days=21))
 
 
 def many(
@@ -724,6 +724,7 @@ def test_a_count_story_leads_though_its_rate_fell(observe_project):
     broke = topic(observe_project, "Said done, tool failed", lens="short")
     many(observe_project, broke, 100, 50, lens="short")
     many(observe_project, broke, 40, 4, lens="short", started_at=LAST_WEEK)
+    weeks_ago(observe_project, broke, lens="short")
     result = cards(observe_project, lens="short")
     first = result["cards"][0]
     assert first["kind"] == "regression"
@@ -737,6 +738,7 @@ def test_a_count_drop_on_falls_short(observe_project):
     broke = topic(observe_project, "Said done, tool failed", lens="short")
     many(observe_project, broke, 100, 0, lens="short")
     many(observe_project, broke, 40, 0, lens="short", started_at=LAST_WEEK)
+    weeks_ago(observe_project, broke, lens="short")
     first = cards(observe_project, lens="short")["cards"][0]
     assert first["kind"] == "regression"
     assert first["title"] == "Said done, tool failed: 2.5×"
@@ -754,6 +756,7 @@ def test_the_custom_lens_generator(observe_project):
     peak = topic(observe_project, "Card declined", lens="reason")
     grew = topic(observe_project, "Bigger", lens="reason")
     weeks_ago(observe_project)
+    weeks_ago(observe_project, grew, lens="reason")
     gift = topic(observe_project, "Gift cards", first_seen_at=NOW - timedelta(days=1))
     billing = topic(observe_project, "Billing")
 

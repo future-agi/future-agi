@@ -893,9 +893,12 @@ def _cards_body(
     days = max(1.0, (end - start).total_seconds() / 86400)
     prev_days = days
     if compared["start"] is not None:
-        prev_days = max(
+        # The days of it that hold data, where its counts are set against those.
+        prev_days = compared.get("days_with_data") or max(
             1.0, (compared["end"] - compared["start"]).total_seconds() / 86400
         )
+    # Every topic has more than in a part of the period before.
+    growth = seen.tells_growth(compared)
     project_rates = context.get("base_rates") or analytics.project_rates(now)
     goal_before = goal_before_words(window, compared)
 
@@ -960,6 +963,9 @@ def _cards_body(
         if lens == "short":
             per = n_of(tid) / days
             prev_per = n_of(tid, prev) / prev_days if prev else None
+            if prev_per is not None and prev_per < per and not growth:
+                # No level to go back to, and no change to show.
+                prev_per = None
             goal: float | None = count_goal(per, prev_per)
             return {
                 "goal": goal,
@@ -1023,6 +1029,8 @@ def _cards_body(
         if lens == "short":
             per, prev_per = n / days, (n0 / prev_days if n0 else 0)
             if n0 < MIN_N or not prev_per or per < prev_per * COUNT_RATIO:
+                continue
+            if not growth:
                 continue
             ratio = per / prev_per
             add(
@@ -1260,7 +1268,7 @@ def _cards_body(
         if not n0:
             continue
         r = (n - n0) / n0
-        if abs(r) >= VOLUME_CHANGE:
+        if abs(r) >= VOLUME_CHANGE and (r < 0 or growth):
             volume.append((abs(r), tid, r, n, n0))
     volume.sort(key=lambda v: (-v[0], v[1]))
     for _, tid, r, n, n0 in volume[:1]:

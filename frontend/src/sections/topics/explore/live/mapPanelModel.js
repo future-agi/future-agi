@@ -149,13 +149,17 @@ export function groupChip(topic) {
   return null;
 }
 
-/** A group's change in size against last week, or null when flat. */
+/**
+ * A group's change in size against last week, or null when flat, or when it
+ * only has more than in the part of last week there is (`part_before`).
+ */
 export function sizeChange(topic) {
-  if (topic.flags?.new) return { label: "New", dir: "new" };
-  const { size, prevSize } = topic;
+  const { size, prevSize, flags } = topic;
+  if (flags?.new) return { label: "New", dir: "new" };
   if (!Number.isFinite(size) || !(prevSize > 0)) return null;
   const change = (size - prevSize) / prevSize;
-  if (Math.abs(change) < 0.005) return null;
+  if (Math.abs(change) < 0.005 || (change > 0 && flags?.part_before))
+    return null;
   return {
     label: `${change > 0 ? "+" : "−"}${Math.round(Math.abs(change) * 100)}%`,
     dir: change > 0 ? "up" : "down",

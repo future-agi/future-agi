@@ -49,14 +49,14 @@ export function nextWindow(start, dayCount) {
 
 /**
  * With Compare on, a group that grew by half or more says so, and Other
- * how much it shrank as suggestions were split out of it.
+ * how much it shrank as suggestions were split out of it. Against a part of
+ * last week (`part_before`) no group grew: every one has more than in a part.
  */
 export function compareBadge(topic) {
-  const { size, prevSize } = topic;
-  if (topic.flags?.new || !Number.isFinite(size) || !(prevSize > 0))
-    return null;
+  const { size, prevSize, flags } = topic;
+  if (flags?.new || !Number.isFinite(size) || !(prevSize > 0)) return null;
   const change = (size - prevSize) / prevSize;
-  if (topic.kind !== "other" && change >= 0.5)
+  if (topic.kind !== "other" && change >= 0.5 && !flags?.part_before)
     return { text: `Grew +${Math.round(change * 100)}%`, up: true };
   if (topic.kind === "other" && change <= -0.1)
     return { text: `−${Math.round(-change * 100)}%`, up: false };

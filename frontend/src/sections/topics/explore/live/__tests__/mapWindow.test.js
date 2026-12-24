@@ -46,6 +46,12 @@ describe("the map's window of days", () => {
     expect(
       compareBadge(topic({ size: 9, prevSize: 1, flags: { new: true } })),
     ).toBeNull();
+    // More than in a part of last week is no growth.
+    expect(
+      compareBadge(
+        topic({ size: 84, prevSize: 36, flags: { part_before: true } }),
+      ),
+    ).toBeNull();
   });
 
   it("keeps both weeks' dots, counting the first window, filtered apart", () => {

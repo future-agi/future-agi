@@ -271,6 +271,41 @@ describe("live conversation map", () => {
     ).toBeNull();
   });
 
+  it("lists each group's change as its panel words it", () => {
+    const groupOf = (id, extra) => ({
+      ...payload.clusters.find((c) => c.id === id),
+      ...extra,
+    });
+    const weeks = semanticCloud(
+      {
+        ...payload,
+        clusters: [
+          groupOf("Refunds", { size: 150, prev_size: 100 }),
+          // Only a part of last week is there: no growth, and nothing new.
+          groupOf("Promo code", {
+            size: 84,
+            prev_size: 36,
+            flags: { part_before: true },
+          }),
+          groupOf("other", { size: 9, prev_size: 0 }),
+        ],
+        points: payload.points.filter((p) => p.cluster_id !== "sug:1"),
+      },
+      7,
+    );
+    view({ model: weeks, shown: weeks.groups.map((g) => g.topic) });
+    fireEvent.click(screen.getByRole("button", { name: "More map options" }));
+    fireEvent.click(
+      screen.getByRole("menuitemcheckbox", { name: /List groups/ }),
+    );
+    const list = screen.getByRole("listbox", { name: "Groups" });
+    expect(
+      within(list)
+        .getAllByRole("option")
+        .map((option) => option.title.split(" · ").at(-1)),
+    ).toEqual(["+50%", "–", "–"]);
+  });
+
   it("gives a group's panel its exact size, change and outcomes", () => {
     view();
     fireEvent.click(

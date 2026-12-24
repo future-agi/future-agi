@@ -10,7 +10,9 @@ session is in, and for one whose first sessions have been removed since.
 A topic is new when it was first seen within the window *and* the lens holds
 enough of the time before the window for its absence there to mean something
 (``Seen.new``): a project whose sessions begin with the window has nothing to
-call new.
+call new. For the same reason a topic grew only against a period before that
+the lens holds (``Seen.tells_growth``); fewer sessions than in a part of it are
+fewer all the same.
 
 One statement reads any number of topics: one probe of the (project, lens,
 topic, started_at) index each, one for the lens's first session, and one for
@@ -32,6 +34,10 @@ from django.db.models.functions import Least
 # week. Not all of it: sessions kept or sorted by whole days start partway into
 # the week before a window that ends partway through a day.
 BEFORE = timedelta(days=6)
+# How much of the period before the lens has to hold for more sessions than in
+# it to be growth. Against seven eighths a topic as busy as ever reads a seventh
+# up, less than the smallest change any page calls out.
+WHOLE = 7 / 8
 
 
 @dataclass(frozen=True)
@@ -55,6 +61,22 @@ class Seen:
     def new(self, topic_id, window) -> bool:
         at = self.of(topic_id)
         return at is not None and at >= window[0] and self.comparable(window)
+
+    def tells_growth(self, compared: dict) -> bool:
+        """Whether more sessions than in the compare window (``start`` and
+        ``end``) are growth: the lens holds all of it but an eighth. In a
+        project's first weeks it holds less, and every topic has more sessions
+        than in a part. A window whose counts are set against the days it holds
+        (``days_with_data``, ``analytics._held_scale``) takes most of a week
+        of them."""
+        start, end = compared.get("start"), compared.get("end")
+        if start is None or end is None or self.history is None:
+            return False
+        held = end - max(start, self.history)
+        days = compared.get("days_with_data")
+        if days:
+            return held >= max(BEFORE, WHOLE * timedelta(days=days))
+        return held >= WHOLE * (end - start)
 
 
 def _first_session(project_id: str, **where):

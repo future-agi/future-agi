@@ -47,7 +47,7 @@ def rows(project, lens="want", **kwargs):
         project,
         lens,
         window=kwargs.pop("window", WINDOW),
-        compare="prev7",
+        compare=kwargs.pop("compare", "prev7"),
         measure_id="resolution_rate",
         unit_ids=None,
         **kwargs,
@@ -70,12 +70,12 @@ def trends_of(project):
     return out, {item["name"]: item for item in out["items"]}
 
 
-def cards_of(project):
+def cards_of(project, lens="want", window=WINDOW, compare="prev7"):
     found = changes.cards(
         project,
-        "want",
-        window=WINDOW,
-        compare="prev7",
+        lens,
+        window=window,
+        compare=compare,
         measure_id="resolution_rate",
         unit_ids=None,
         filters=[],
@@ -205,6 +205,105 @@ def test_a_topic_as_busy_as_ever_does_not_grow_out_of_a_part_of_last_week(projec
     assert parcel_row["kind"] == "fade" and parcel_row["pct_change"] is None
     assert out["extra"]["counts"]["growing"] == 0
     assert out["answer"]["text"] == "Lost parcel fading"
+
+
+MONTH = (NOW - timedelta(days=30), NOW)
+
+
+@pytest.mark.parametrize(
+    "window, days, before, now",
+    [
+        # Three of the 7 days before, and ten of the 30: what turning Topics on
+        # over a month of sessions holds of them ten days later.
+        (WINDOW, 10, 36, 84),
+        (MONTH, 40, 120, 360),
+    ],
+)
+def test_no_page_calls_it_growth_against_a_part_of_the_period_before(
+    project, window, days, before, now
+):
+    """The same number every day, in a period of which too little is held to
+    say what it held: no page says the topic grew."""
+    refunds = topic(project, "Refunds", first_seen_at=NOW)
+    broke = topic(project, "Said done", lens="short", first_seen_at=NOW)
+    sessions(project, refunds, range(days), each=12, short=broke)
+
+    for owner in (refunds, broke):
+        row = rows(project, owner.lens, window=window)[owner.name]
+        assert row["sessions"] == now
+        assert not {"grew", "new"} & set(row["chips"])
+        # Nor a card for its growth, or on Where AI falls short a drop.
+        kinds = {c["kind"] for c in cards_of(project, owner.lens, window=window)}
+        assert not {"grew", "new", "regression"} & kinds
+        page = topic_detail.detail(
+            project,
+            owner,
+            window=window,
+            compare="prev7",
+            measure_id="ended_badly" if owner is broke else "resolution_rate",
+            unit_ids=None,
+        )
+        strip = {cell["id"]: cell for cell in page["metrics"]}
+        assert (strip["sessions"]["previous"], strip["sessions"]["value"]) == (
+            before,
+            now,
+        )
+        assert strip["sessions"]["delta"] is None
+        assert strip["sessions"]["significant"] is False
+    # The goal it is given is no level it had.
+    assert page["count_goal"]["now"] == 12 and page["count_goal"]["previous"] is None
+    assert page["count_goal"]["why"].startswith("a starting goal")
+
+
+@pytest.mark.parametrize("each, chips, card", [(12, [], None), (30, ["grew"], "grew")])
+def test_a_baseline_set_against_the_days_it_holds_tells_growth(
+    project, each, chips, card
+):
+    """A week against the 30 days before it, of which nine are held: the list,
+    its cards and the topic's page all set it against those nine."""
+    refunds = topic(project, "Refunds", first_seen_at=NOW)
+    sessions(project, refunds, range(7), each=each)
+    sessions(project, refunds, range(7, 16), each=12)
+    assert rows(project, compare="prev30")["Refunds"]["chips"] == chips
+    kinds = [c["kind"] for c in cards_of(project, compare="prev30")]
+    assert kinds == ([card] if card else [])
+    page = topic_detail.detail(
+        project,
+        refunds,
+        window=WINDOW,
+        compare="prev30",
+        measure_id="resolution_rate",
+        unit_ids=None,
+    )
+    cell = next(cell for cell in page["metrics"] if cell["id"] == "sessions")
+    assert cell["previous"] == 84
+    assert cell["delta"] == pytest.approx(each / 12 - 1)
+
+
+@pytest.mark.parametrize(
+    "held, compared, told",
+    [
+        # A week, all but an eighth of it, and less.
+        (timedelta(days=7), {}, True),
+        (timedelta(days=6, hours=3), {}, True),
+        (timedelta(days=6, hours=2), {}, False),
+        # Ten days are more than a week, and a third of a month.
+        (timedelta(days=10), {"start": NOW - timedelta(days=30)}, False),
+        (timedelta(days=27), {"start": NOW - timedelta(days=30)}, True),
+        # Set against the days it holds: a week or so of them.
+        (timedelta(days=7, hours=1), {"days_with_data": 8}, True),
+        (timedelta(days=1, hours=1), {"days_with_data": 2}, False),
+        (timedelta(days=1, hours=23), {"days_with_data": 2}, False),
+        # The lens began after the period, and no period at all.
+        (timedelta(days=-1), {}, False),
+        (timedelta(days=60), {"start": None, "end": None}, False),
+    ],
+)
+def test_growth_takes_the_period_before(held, compared, told):
+    seen = first_seen.Seen(history=NOW - held)
+    week = {"start": NOW - timedelta(days=7), "end": NOW}
+    assert seen.tells_growth({**week, **compared}) is told
+    assert first_seen.Seen().tells_growth(week) is False
 
 
 def test_two_weeks_of_whole_days_are_enough_to_call_something_new(project):

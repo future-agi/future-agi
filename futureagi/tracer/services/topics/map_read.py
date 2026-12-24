@@ -1462,7 +1462,8 @@ def answer(
         else:
             bad = f"{_fmt(pick['size'])} {many}"
         text = f"{pick['short_name'] or pick['name']} · {bad}"
-        if pick["prev_size"] and pick["size"] / pick["prev_size"] >= GREW:
+        times = pick["size"] / pick["prev_size"] if pick["prev_size"] else 0
+        if times >= GREW and not pick["flags"].get("part_before"):
             text += f" · {round(pick['size'] / pick['prev_size'], 1)}x last week"
         return {"text": text, "bad": bad, "cluster_id": pick["id"]}
     elif lens == "feel":
@@ -2710,6 +2711,7 @@ def _date_of(at) -> str | None:
 def _cluster(cid, kind, topic, name, size, prev, total, mix, no_tool, seen, day0, days):
     """``seen``: when the lens's topics were first seen (``first_seen.Seen``)."""
     week = (day0 + timedelta(days=DAYS - WEEK), day0 + timedelta(days=DAYS))
+    growth = seen.tells_growth({"start": day0, "end": week[0]})
     sorting = _sorting(topic) if topic else False
     status = getattr(topic, "status", "") if topic else ""
     new = bool(topic) and seen.new(topic.id, week)
@@ -2735,7 +2737,9 @@ def _cluster(cid, kind, topic, name, size, prev, total, mix, no_tool, seen, day0
         "flags": {
             "new": new,
             "no_tool": bool(size and no_tool >= NO_TOOL_SHARE * size),
-            "grew": bool(prev and size / prev >= GREW),
+            "grew": bool(growth and prev and size / prev >= GREW),
+            # ``prev_size`` is of a part of last week: more is no growth.
+            "part_before": not growth,
             "handoff_expected": bool(getattr(topic, "expected_handoff", False)),
             "hidden": status == "hidden",
             "merged": status == "merged",

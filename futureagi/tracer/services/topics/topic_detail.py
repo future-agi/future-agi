@@ -694,7 +694,21 @@ class _Context:
     def cw(self) -> dict:
         if self.compare == "none":
             return _local_compare(self.window, "none")
-        return compare_window(self.project, self.window, self.compare)
+        cw = compare_window(self.project, self.window, self.compare)
+        if cw.get("scale", 1.0) >= 1.0:
+            return cw
+        # Set against the days the 30 hold, as the topic's row is.
+        held: dict = _optional("analytics")._held_scale(
+            self.project, self.config, cw, self.window
+        )
+        return held
+
+    def tells_growth(self, cw: dict) -> bool:
+        """Whether more units than in the compare window ``cw`` are growth, as
+        the topic's row says it (``first_seen.Seen.tells_growth``)."""
+        seen = (self.row_context or {}).get("seen") or _seen(self.topic)
+        told: bool = seen.tells_growth(cw)
+        return told
 
     @_read_once
     def prev_window(self):
@@ -1327,11 +1341,15 @@ def _analytics_row(ctx):
     return None
 
 
-def _seen_at(topic) -> str | None:
-    """When the topic was first seen: when its first session started."""
+def _seen(topic):
     from tracer.services.topics import first_seen
 
-    at = first_seen.read(topic.project_id, topic.lens, [topic.id]).of(topic.id)
+    return first_seen.read(topic.project_id, topic.lens, [topic.id])
+
+
+def _seen_at(topic) -> str | None:
+    """When the topic was first seen: when its first session started."""
+    at = _seen(topic).of(topic.id)
     return None if at is None else at.isoformat()
 
 
@@ -1528,8 +1546,12 @@ def _metrics(ctx, row: dict) -> list[dict]:
     words = ctx.unit_label
     cells = []
 
-    # 1. Units: only a falls-short topic's volume takes a tone.
+    # 1. Units: only a falls-short topic's volume takes a tone. More than in a
+    # part of the period before is no change, of them or of their users.
     rel = (n_now / units_before - 1) if compare_on and units_before else None
+    growth = not rel or rel < 0 or ctx.tells_growth(ctx.cw)
+    if not growth:
+        rel = None
     cells.append(
         _cell(
             "sessions",
@@ -1587,6 +1609,7 @@ def _metrics(ctx, row: dict) -> list[dict]:
             "count",
             higher_is_better=True,
             compare_on=compare_on,
+            delta=_AUTO if growth else None,
         )
     )
     # 5. Escalated: the count, moved by its rate in points. A topic with no
@@ -1909,11 +1932,13 @@ def _goal_before(ctx, changes) -> str:
     return f"of the {COMPARE_DAYS[goal_compare(ctx.window)]} days before"
 
 
-def _count_previous(ctx):
+def _count_previous(ctx, per: float):
     """The topic's units a day in the window before, as the change cards
     count them: the compare window's, or with no compare the period the
-    goal reads (``goal_compare``). None with none before."""
+    goal reads (``goal_compare``). None with none before, or with fewer than
+    ``per`` in a part of it, which is no level to go back to."""
     if ctx.compare != "none":
+        cw = ctx.cw
         start, end = ctx.prev_window or (None, None)
         n = ctx.n_prev
     else:
@@ -1926,7 +1951,9 @@ def _count_previous(ctx):
         )
     if not n or start is None or end is None:
         return None
-    return n / max(1.0, (end - start).total_seconds() / 86400)
+    days = max(1.0, (end - start).total_seconds() / 86400)
+    previous = n / (cw.get("days_with_data") or days)
+    return previous if previous >= per or ctx.tells_growth(cw) else None
 
 
 def _count_goal(ctx, changes) -> dict | None:
@@ -1936,7 +1963,7 @@ def _count_goal(ctx, changes) -> dict | None:
         return None
     days = max(1.0, (ctx.window[1] - ctx.window[0]).total_seconds() / 86400)
     per = ctx.n_now / days
-    previous = _count_previous(ctx)
+    previous = _count_previous(ctx, per)
     return {
         "now": round(per, 2),
         "previous": round(previous, 2) if previous is not None else None,

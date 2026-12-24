@@ -1939,11 +1939,13 @@ def _chips(
     silent,
     costs_most,
     scale: float = 1.0,
+    growth: bool = True,
 ) -> list:
     """The row's chips in CHIP_ORDER, at most MAX_CHIPS. ``new``: the topic was
     first seen in the window (``first_seen.Seen.new``). ``scale`` sets the
     compare window's count against the window's (a week against the 30 days
-    before it) for Grew and Fewer."""
+    before it) for Grew and Fewer; ``growth``: whether more units than there
+    are growth (``first_seen.Seen.tells_growth``)."""
     n = int(now_group.get("n") or 0) if now_group else 0
     found = set()
     if _sorting(topic):
@@ -1966,7 +1968,7 @@ def _chips(
     if prev_n >= MIN_N:
         expected = prev_n * scale
         jump = (n - expected) / expected
-        if jump >= VOLUME_CHANGE:
+        if growth and jump >= VOLUME_CHANGE:
             found.add("grew")
         elif jump <= -VOLUME_CHANGE:
             found.add("fewer")
@@ -2229,6 +2231,7 @@ def topic_rows(
 
     series = read_series()
     seen = first_seen.read(project, lens, ids)
+    growth = seen.tells_growth(compared)
     parents = {
         str(p)
         for p in Topic.objects.filter(
@@ -2294,6 +2297,7 @@ def topic_rows(
                     silent=bool(silent_signal(now_group, lens_rates)),
                     costs_most=costs_most_id == tid,
                     scale=count_scale(compared),
+                    growth=growth,
                 ),
                 # The No errors chip's signal and its rates, for its words.
                 "silent": silent_detail(now_group, lens_rates),
