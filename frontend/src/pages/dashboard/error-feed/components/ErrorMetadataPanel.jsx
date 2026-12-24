@@ -1111,11 +1111,10 @@ Integrations.propTypes = {
   externalIssueId: PropTypes.string,
 };
 
-// Backend returns `"llm_judge" | "deterministic"` — EvalRow expects
-// `"llm" | "pass" | "deterministic"`. Translate on the way in.
-const EVAL_TYPE_MAP = {
-  llm_judge: "llm",
-  deterministic: "deterministic",
+// Keyed on the sidebar API's `result`; "unscored" and anything else is neutral.
+const CHECK_RESULT_COLOR = {
+  passed: "status.success.fg",
+  failed: "status.danger.fg",
 };
 
 export default function ErrorMetadataPanel({ error }) {
@@ -1209,9 +1208,7 @@ export default function ErrorMetadataPanel({ error }) {
 
   const qualityScores = (sidebar?.evaluations ?? []).map((ev) => ({
     label: ev.label,
-    type: EVAL_TYPE_MAP[ev.type] ?? ev.type,
     result: ev.result,
-    score: ev.score ?? undefined,
     value: ev.value ?? undefined,
   }));
   const coOccurringIssues = sidebar?.co_occurring_issues ?? [];
@@ -1376,7 +1373,7 @@ export default function ErrorMetadataPanel({ error }) {
           </Stack>
         </Section>
 
-        {/* ── Verification Checks (calm semantic colours, never red-washed) ── */}
+        {/* ── Verification Checks (coloured by the API's verdict) ── */}
         {sidebarPending ? (
           <Section title="Checks">
             <Stack gap={0.75}>
@@ -1389,35 +1386,18 @@ export default function ErrorMetadataPanel({ error }) {
           qualityScores.length > 0 && (
             <Section title="Checks">
               <Stack gap={0.65}>
-                {qualityScores.map((qs) => {
-                  const isConfirmed = qs.result === "CONFIRMED" || qs.value === "Confirmed";
-                  const isPath = qs.result === "INFO" || qs.type === "info";
-                  return (
-                    <FieldRow key={qs.label} label={qs.label}>
-                      <Typography
-                        typography="s3"
-                        fontWeight={500}
-                        color={
-                          isPath
-                            ? "text.primary"
-                            : isConfirmed
-                              ? "status.warning.fg"
-                              : qs.result === "FAIL"
-                                ? "status.danger.fg"
-                                : "status.success.fg"
-                        }
-                        sx={
-                          isPath
-                            ? { fontFamily: "ui-monospace, SFMono-Regular, monospace" }
-                            : undefined
-                        }
-                        noWrap
-                      >
-                        {qs.value || qs.result}
-                      </Typography>
-                    </FieldRow>
-                  );
-                })}
+                {qualityScores.map((qs) => (
+                  <FieldRow key={qs.label} label={qs.label}>
+                    <Typography
+                      typography="s3"
+                      fontWeight={500}
+                      color={CHECK_RESULT_COLOR[qs.result] ?? "text.primary"}
+                      noWrap
+                    >
+                      {qs.value || qs.result}
+                    </Typography>
+                  </FieldRow>
+                ))}
               </Stack>
             </Section>
           )

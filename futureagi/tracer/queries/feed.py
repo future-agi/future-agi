@@ -4437,7 +4437,8 @@ def _fetch_sidebar_evaluations(
             passed = sum(1 for b in g["bools"] if b) >= (len(g["bools"]) + 1) // 2
             result_str = "passed" if passed else "failed"
         else:
-            result_str = "failed"
+            # A label-only eval (output_str) carries no pass/fail verdict.
+            result_str = "unscored"
 
         score: float | None = (
             round(statistics.fmean(g["floats"]), 4) if has_floats else None
