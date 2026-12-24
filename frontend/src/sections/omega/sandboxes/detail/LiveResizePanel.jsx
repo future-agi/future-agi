@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -123,14 +123,19 @@ function formatAppliedMemory(memoryMb) {
   return `${Math.round(memoryMb)} MiB`;
 }
 
-/** No answer, or the gateway gave up: the server may have done it all the same. */
+/**
+ * No answer, one that broke off (the browser's TypeError), or a gateway that
+ * gave up: the server may have done it all the same.
+ */
 const NO_ANSWER_CODES = new Set([
   "network_error",
+  "malformed_response",
   "omega_remote_timeout",
   "omega_remote_unreachable",
   "omega_gateway_failure",
 ]);
 const isUnanswered = (err) =>
+  err?.name === "TypeError" ||
   err?.status === 504 ||
   (err?.status === 502 && !err.code) ||
   NO_ANSWER_CODES.has(err?.code);
@@ -200,6 +205,13 @@ export default function LiveResizePanel({
   const asleep = Boolean(sandbox?.state) && sandbox.state !== "active";
   // Nothing can be picked then, so the box shows the size the sandbox has.
   const closed = fixed || asleep;
+  const canMakeAnother =
+    !caps?.createRefusal &&
+    (caps?.sizes ?? [{}]).some(
+      (size) =>
+        size.available !== false &&
+        (size.cpus !== initialCpu || size.memoryMb !== initialGib * 1024),
+    );
   const cpuChoices = choices(CPU_OPTIONS, initialCpu, caps?.limits?.max?.cpus);
   const ramChoices = choices(
     RAM_GIB_OPTIONS,
@@ -248,6 +260,16 @@ export default function LiveResizePanel({
   const direction =
     delta > 0.0001 ? "Upscale" : delta < -0.0001 ? "Downscale" : "Unchanged";
 
+  // Once the sandbox has what was picked, whoever changed it, no choice is
+  // left. A message about a change was about the size before.
+  useEffect(() => {
+    const unlessItIs = (current) => (picked) =>
+      picked === current ? null : picked;
+    setCpu(unlessItIs(initialCpu));
+    setRamGib(unlessItIs(initialGib));
+    setGpu(unlessItIs(initialGpu));
+    setResizeError(null);
+  }, [initialCpu, initialGib, initialGpu]);
   /** Picking the size it has is no choice, also when that size changes later. */
   const pick = (set, current) => (value) => {
     set(value === current ? null : value);
@@ -495,9 +517,9 @@ export default function LiveResizePanel({
             color="text.secondary"
             data-testid="resize-fixed"
           >
-            {caps.createRefusal
-              ? "The size of a sandbox can't be changed here. It keeps the size it has now."
-              : "Only the named sizes are offered here, so a sandbox keeps the size it has now. To get another size, make a new sandbox."}
+            {canMakeAnother
+              ? "Only the named sizes are offered here, so a sandbox keeps the size it has now. To get another size, make a new sandbox."
+              : "The size of a sandbox can't be changed here. It keeps the size it has now."}
           </Typography>
         )}
         {newGib !== null && newGib < initialGib && (
@@ -512,7 +534,7 @@ export default function LiveResizePanel({
           </Typography>
         )}
 
-        {/* Not once the sandbox has the size that was picked. */}
+        {/* Not when the sandbox got the size before the message came. */}
         {resizeError && changed && (
           <Alert severity="error" data-testid="resize-error">
             {resizeError}

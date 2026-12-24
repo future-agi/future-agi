@@ -201,6 +201,15 @@ describe("the size of a running sandbox", () => {
     expect(says).not.toHaveTextContent("new sandbox");
   });
 
+  it("doesn't advise a new sandbox where only this size is offered", () => {
+    const [small] = CAPS_V2.sizes;
+    const caps = { ...CAPS_V2, customLimits: false, sizes: [small] };
+    show(SMALL, resized, caps);
+    expect(box().getByTestId("resize-fixed")).not.toHaveTextContent(
+      "new sandbox",
+    );
+  });
+
   it("says before less memory is applied what that can do", async () => {
     show(sandboxView({ limits: { cpus: 1, memoryMb: 4096, pidsLimit: 256 } }));
     expect(box().queryByTestId("resize-less-memory")).toBeNull();
@@ -252,6 +261,22 @@ describe("the size of a running sandbox", () => {
     set({ sandbox: { ...SMALL, limits: { cpus: 2, memoryMb: 1024 } } });
     expect(screen.queryByTestId("resize-error")).toBeNull();
     expect(button()).toBeDisabled();
+    // Somebody else changes it again: nothing is picked here any more.
+    set({ sandbox: { ...SMALL, limits: { cpus: 1, memoryMb: 1024 } } });
+    expect(cpu()).toHaveTextContent("1 vCPU");
+    expect(button()).toBeDisabled();
+    expect(screen.queryByTestId("resize-error")).toBeNull();
+  });
+
+  it("says that it is not known when the answer broke off", async () => {
+    show(SMALL, async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    await pick(cpu(), "2 vCPU");
+    apply();
+    expect(await screen.findByTestId("resize-error")).toHaveTextContent(
+      "It is not known whether the size was changed.",
+    );
   });
 
   it("takes a refusal away once another size is picked", async () => {
