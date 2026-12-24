@@ -3489,8 +3489,7 @@ func TestTranslateRequest_TrailingModelTurnAppendsUserTurn(t *testing.T) {
 }
 
 // The time to build the turns grows with the number of messages. It is compared
-// with messages that never share a turn. With a scan of the last turn for each
-// message, each case takes more than forty times as long as those.
+// with messages that never share a turn.
 func TestTranslateRequest_ManyMessagesInOneTurn(t *testing.T) {
 	const n = 60_000
 	text := func(role string) models.Message {
