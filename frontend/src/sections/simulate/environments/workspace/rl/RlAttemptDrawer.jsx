@@ -365,6 +365,7 @@ function ReplayPointer({ kind, onReplay }) {
       sx={{
         typography: "s2",
         color: "text.secondary",
+        "& button": { mr: 0.25 },
         "& button:focus-visible": { outlineOffset: 0 },
       }}
     >
