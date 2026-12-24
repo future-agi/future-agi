@@ -27,12 +27,14 @@ def test_soft_delete_projects_disables_observability_provider(
         organization=organization,
         workspace=workspace,
         model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
     )
     project_b = Project.no_workspace_objects.create(
         name="Voice live B",
         organization=organization,
         workspace=workspace,
         model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
     )
     other_ws = Workspace.objects.create(
         name="Other WS",
@@ -81,12 +83,14 @@ def test_scheduled_and_manual_fetch_skip_providers_on_deleted_projects(
         organization=organization,
         workspace=workspace,
         model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
     )
     deleted_project = Project.no_workspace_objects.create(
         name="Deleted poll project",
         organization=organization,
         workspace=workspace,
         model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
     )
     live_prov = ObservabilityProvider.no_workspace_objects.create(
         project=live_project,
