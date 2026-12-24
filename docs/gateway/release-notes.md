@@ -92,6 +92,80 @@ Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
 **Who notices:** a client that matches the old status or code. **What to do:**
 match the new ones.
 
+### With the default limit, a full gateway keeps places for the other organizations
+
+An organization with a slow or failing provider could hold every place under
+`server.max_in_flight`. Every other organization then got 503
+`server_overloaded`. With `max_in_flight` not set, this now holds:
+
+- Below `max_in_flight` nothing changes: one organization may use every place.
+- At `max_in_flight`, an organization that already holds its share gets 503
+  `org_overloaded` with `Retry-After: 1`. An organization below its share is
+  still served, up to 50% above `max_in_flight`.
+- The share is a quarter of `max_in_flight`. The platform's own key, from
+  `AGENTCC_INTERNAL_API_KEY` or `auth.keys` with type `internal` and no
+  organization, keeps half. At the default of 512 places an organization keeps
+  128 and the platform's key 256, and at most 768 calls run at once.
+
+A `max_in_flight` that you set, in the file or with `AGENTCC_MAX_IN_FLIGHT`, is
+never exceeded. Without a positive `server.max_in_flight_per_org`
+(`AGENTCC_MAX_IN_FLIGHT_PER_ORG`, new) nothing changes there: there is no share
+and no `org_overloaded`, and one organization can still hold every place. The
+Helm chart sets `max_in_flight: 1024`, so chart installs are in this case.
+
+`server.max_in_flight_per_org` works with both:
+
+- A positive number is the share, and also a cap on each organization at any
+  time. An organization that is alone on the gateway loses places by it.
+- A key without an organization counts as its own organization, and a license
+  token as its customer.
+- Every `internal` key without an organization in `auth.keys` of the gateway's
+  own config file is exempt from a set limit, also the platform's own key. To
+  limit a service, give it a key with an organization. Synced internal keys
+  count. With `max_in_flight` set, a burst on an exempt key can fill the gateway
+  and take places from the other callers.
+- The cap does not hold for calls that name no organization to this check: those
+  with key auth off, and MCP sign-in. These calls share one count.
+- A negative number turns off the share and the extra 50%.
+
+The gateway reads both settings at start only; a config reload does not change
+them. Calls still in the key check count toward the 50%, so slow key checks
+reduce the extra places.
+
+**Who notices:** a client of an organization that holds its share while the
+gateway is full: the code is `org_overloaded`, not `server_overloaded`. With a
+positive `max_in_flight_per_org`, an organization at its cap gets
+`org_overloaded` at any time, not only on a full gateway.
+On the native Google API the error has only the status `UNAVAILABLE` and the
+message, no code, so a client there cannot match `org_overloaded`.
+**What to do:** wait for `Retry-After` and retry, as before. An operator who did
+not set `max_in_flight` must allow memory for 50% more calls, or set it. An
+operator who sets `max_in_flight` by hand, or uses the Helm chart, and serves
+several organizations should set `max_in_flight_per_org` too, for example to 512
+of 1,024. Until then, one organization can hold every place. We measured this on
+one gateway with 2 CPUs and `max_in_flight: 1024`, while one organization sent
+1,100 slow calls at once: about 85% of the calls of the other organizations were
+refused, and about 0.3% with `max_in_flight_per_org: 512`.
+
+A sudden burst can bring 503 `budget_state_unavailable`, although Redis works:
+the quota check waits at most 200 ms for Redis. In our test it came with 768
+calls in progress and not with 512, and also in builds without this change. With
+the default limit, 768 is new. The call can be repeated after `Retry-After`. More
+connections to Redis helped: in a test with bursts of 1,200 calls,
+`AGENTCC_REDIS_POOL_SIZE=192` (`redis.pool_size`) had none of these errors in
+three runs. The default is now 16 for each CPU, and at least 64; the last release
+opened 10. Each replica can open that many connections, so keep replicas times
+this value, plus the connections of a Redis response cache if you use one (its
+own `pool_size`, 10 if not set), below the connection limit of your Redis.
+
+Proof: `TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders`,
+`TestInFlightLimitsFromTheEnvironment`,
+`TestMaxInFlightSetByAnOperatorIsTheCeiling`,
+`TestMaxInFlightPerOrgAppliesOnlyWhenFull`,
+`TestMaxInFlightPerOrgValueWithTheOperatorsLimit`,
+`TestInFlightExtraSlotsCanAllGoToTheBackendsKey`,
+`TestMaxInFlightPerOrgRefusalShape`.
+
 ### Finished batches say until when they are kept, and there is a setting
 
 - A finished batch has `expires_at`: at least until then it and its results can
@@ -148,7 +222,12 @@ each batch that has to run.
   gone, and people may have to sign in to the MCP server again: run the command
   again to finish. `--skip-gateway` is for an install that has no gateway.
 - For an hour after that the gateway takes no new file of the organization, with
-  Redis on every replica.
+  Redis on every replica. When the erase did not happen and the gateway may go on
+  refusing files, the command says so, and which call ends it. Cut off with
+  Ctrl-C while it waits for the gateway, it says nothing: run it again.
+- With Redis, a gateway of an older version that runs beside a new one can still
+  store a file of the organization after the erase. Send the first of the two
+  routes below once more when every gateway is updated.
 - The command calls the gateway with `AGENTCC_ADMIN_TOKEN`. A Standalone install
   without that value in its `.env` makes a new one at every start, which the
   command cannot know: set it and restart first.
@@ -196,9 +275,18 @@ Proof: `TestARecordSurvivesAKill`, `TestDirStore_ARestartKeepsFiles`,
 `TestStoredContentWithAFileTheStartCouldNotRead`,
 `TestStoredContentIsTakenAgainAfterAResume`,
 `TestRedisStore_NoReplicaTakesFilesOfARemovedOrganization`,
+`TestRedisStore_RemovalAtEachStepOfAnUpload`,
+`TestRedisStore_AStoreCommandAfterTheRollbackLeavesNothing`,
+`TestRedisStore_AFileThatTheRollbackCannotRemoveStaysCounted`,
+`TestRedisStore_ARemovalThatIsCutOffIsFinishedByTheNext`,
+`TestRedisStore_RemovalLeavesAnotherOrganizationsFile`,
+`TestRedisStore_AFileIsCountedOnce`,
+`TestStoredContentWhenRedisDoesNotTakeTheRefusal`,
 `test_hard_erase_organization_needs_the_gateway`,
 `test_hard_erase_organization_asks_the_database_before_the_gateway`,
-`test_hard_erase_organization_tells_a_later_fault_from_a_failed_commit`.
+`test_hard_erase_organization_tells_a_later_fault_from_a_failed_commit`,
+`test_hard_erase_organization_resumes_the_gateway_after_a_failed_commit`,
+`test_hard_erase_organization_does_not_guess_while_the_commit_goes_on`.
 
 **Who notices:** the operator of a Standalone install: the `app-data` volume
 grows by at most 4 GB. The folder holds uploads and answers as they are.
@@ -236,10 +324,16 @@ do:** get a plan that includes the feature, or leave the setting off.
 
 - `GET /agentcc/request-logs/export/` adds `application`, `service`, `agent_id`,
   `agent_step`, `agent_run_id`, `api_key_id`, `api_key_name`, `billing_mode`,
-  `credential_type` and `attempt_count` after the columns it had.
+  `credential_type`, `attempt_count`, `error_category`, `mcp_tool` and
+  `denied_by` after the columns it had. The last three say which tool call was
+  refused, and by whom.
+- `attempt_count` is empty for a request stored before the gateway recorded
+  attempts.
 - Each custom property your organization declared is a `metadata.<name>` column
   at the end of the CSV file, and a field of the `metadata` object of each JSON
-  row. Metadata you did not declare as a custom property is not in the file.
+  row. Metadata you did not declare as a custom property is not in the file. In
+  the CSV file, a property declared as a number is written as one, also when it
+  is negative.
 - `api_key_name` is the name the key had when the request was made. It is empty
   where the gateway recorded none, as for a refused tool call; `api_key_id` is
   still there.
@@ -248,7 +342,10 @@ do:** get a plan that includes the feature, or leave the setting off.
 
 Proof: `test_csv_holds_the_agent_the_key_and_the_custom_properties`,
 `test_csv_keeps_its_first_columns_and_adds_only_declared_properties`,
-`test_json_holds_the_agent_the_key_and_the_custom_properties`
+`test_json_holds_the_agent_the_key_and_the_custom_properties`,
+`test_a_refused_tool_call_names_the_tool_and_who_refused_it`,
+`test_attempts_are_empty_where_none_were_recorded`,
+`test_a_negative_number_stays_a_number`
 
 ### Batches and the tool catalogue: answers that match what happened
 
@@ -1150,6 +1247,34 @@ do:** parse the whole answer as one array. With `jq`, read `.[]`.
 Proof: `test_export_json`, `test_agentcc_export_json_streams_one_array`,
 `TestErrorMessageScrubbedAndCut`, `test_oversized_fields_clamp_or_drop_and_model_str`.
 
+### A low credit balance sends an email by default
+
+- Owners and admins of an organization get an email when its credit balance
+  falls below 20% of the last top-up, or of the last credit grant when it never
+  topped up. Before, no email was sent until an admin set a level.
+- An admin can set an own level or turn the email off in Settings > Billing. A
+  level that is already set stays as it is.
+- One email goes out for each time the balance is low. The next one can come
+  after the balance was back at the level.
+- With auto-reload on, the default email is sent only if the reload does not
+  come in time: today's limit is used up, a charge failed, auto-reload was
+  turned off, or the balance fell to half of the reload level. An own level
+  sends its email at once.
+- An organization that is already below its level at the update gets one email
+  with its next paid call.
+- `/agentcc/managed-credits/settings/` has the new field
+  `low_balance_alert_enabled`, and its answer has `low_balance_default_usd`. A
+  client that sends only the old fields works as before, but an empty level now
+  means the default, not "no email".
+
+Proof: `ee/usage/tests/test_low_balance_alerts.py`,
+`test_settings_api_carries_default_own_level_and_off`.
+
+**Who notices:** an organization that spends credits and never set a level. Its
+first email comes when the balance is below the default level.
+**What to do:** nothing, or choose another level. A self-hosted install needs
+email delivery set up.
+
 ### Request metadata: names up to 64 characters, values up to 8 KiB
 
 - A metadata name longer than 64 characters, or a value larger than 8 KiB,
@@ -1915,6 +2040,33 @@ do:** look for the ERROR line `the org configs are too large to load`, which
 names the size, the limit and the setting. Then raise the setting together with
 the gateway's memory, or make the configs smaller.
 
+### Try a tool runs your organization's tools
+
+"Try a tool" on Connectors, and the MCP playground, refused every run. They
+now run one of your organization's own tools through the gateway.
+
+- **A run is a real call.** It can change data. The console sends it once and
+  never repeats it.
+- **It runs as an organization admin, not as one of your keys.** So a key's own
+  tool limits do not apply. Your organization's access rules, approvals and
+  guardrails do. A tool of a catalog connector runs through that connector's
+  own virtual server.
+- **Only organization Owners and Admins can run a tool.** Each run is in the
+  audit log as `mcp_tool.run_started`, with the user, the server and the tool.
+  The entry never holds the arguments or the result.
+- **A lost answer is not called a failure.** After a timeout or a lost
+  connection the page says "The tool may still have run. Check before you try
+  again."
+- **An older gateway may not support this.** When the gateway cannot run a tool
+  for one organization, the page says to update it, and no tool runs.
+
+Proof: `futureagi/agentcc/tests/test_mcp_tool_test_api.py` and
+`frontend/src/sections/gateway/mcp/playground/toolRun.test.tsx`.
+
+**Who notices:** an Owner or Admin who uses Try a tool, and a script that calls
+`POST /agentcc/gateways/{id}/test-mcp-tool/`: it had 400 for each call, and a
+Member now gets 403. **What to do:** check what a tool does before you run it.
+
 ### MCP tool-span content capture
 
 Full-content capture exports tool inputs and outputs to your organization's
@@ -2102,6 +2254,98 @@ with CAT-2 OFF or ON. Direct IDs and fallbacks cannot enable them. Their existin
 own-key routes remain available under the same policy and pricing. Image/music
 activation and CAT-2's five-piece ON requirement are unchanged; router exclusion
 is an additional integration requirement, not a replacement for any piece.
+
+### Managed models from OpenRouter stay available with its current price list
+
+OpenRouter's price list now has more price lines, and prices that depend on the
+size of the prompt or the time of day. The gateway knew neither. After a refresh
+of the list it offered no managed Claude or Grok model, and about half of the
+OpenAI models.
+
+- **The new lines are read:** one-hour cache writes, audio input and output,
+  cached audio, image input tokens and image output.
+- **A price for a long prompt or a time of day is used.** The credit hold takes
+  the dearest input and output price that the prompt can reach. Cache writes are
+  still held at the normal input price. A short text prompt is held as before,
+  unless the price depends on the time of day.
+- **The final charge on credits** has three cases:
+  1. The provider reports the cost: the same as before.
+  2. The call was sent and no usage came back, or the gateway stopped before the
+     answer: the same as before. The normal text prices apply, not the higher
+     hold.
+  3. The answer has token counts but no cost: the provider's price for the
+     counted prompt and the time of day. For a long prompt this is higher than
+     before, and it is the provider's real price. An endpoint with its own price
+     is charged at that price, as before.
+- **On an own key**, a budget estimate and a recorded cost use the price for a
+  long prompt or a time of day too, where OpenRouter lists one. More models have
+  a price now, so budgets and cost caps work with them. A short prompt costs what
+  it did, except where the price depends on the time of day:
+  `deepseek/deepseek-v4-pro-0813` was recorded at the peak price at any time, and
+  outside the peak it now costs half.
+- **On an own OpenRouter key, a call can meet a limit earlier than before** in two
+  cases:
+
+  - The gateway counts the prompt above the provider's limit for long prompts.
+    The estimate is then the higher price that OpenRouter charges for it.
+    Example: `openai/gpt-6.2-cyber`, a prompt that the gateway counts at 300,000
+    tokens and 1,000 output tokens: $24.30, before $12.20. At 195,000 tokens it
+    stays $8.00.
+  - The gateway had no price for the model before. Its estimate was zero and is
+    now the real price, also for a short prompt. On OpenRouter's list
+    of 23 December 2026 this is for 44 models, 30 of them Claude models. Example:
+    `anthropic/claude-opus-5.6`, a prompt of 100 tokens and 1,000 output tokens,
+    with $0.01 left in a budget of the gateway's config file. The call was
+    served, and is now refused at $0.0204.
+
+  What can refuse such a call:
+
+  - With default settings, a blocking organization budget still serves such a
+    call when it is alone. A further call beside it can get a 429
+    `budget_throttled` earlier than before, with a request to retry.
+  - A budget in the gateway's own config file compares the estimate of one call
+    with the limit, so it can refuse a call that it served before. For a model
+    that had no price before, with default settings, only such a budget can refuse
+    a call that is alone.
+  - For long prompts, a run budget, a cost cap of a call and
+    `budgets.admission_estimate` do the same. For a model without a price they
+    refused every call before, unless `routing.agents.unpriced_under_cap` was
+    `allow` for the first two. Now they compare its real price with the limit.
+  - When a budget in the config file refuses such a call, the gateway's log
+    states the estimate and the prompt tokens (`budget: call refused`).
+
+- **An organization with its own OpenRouter key sees higher and correct image
+  costs in its budgets after the update.** This is for the image endpoint and
+  three Gemini image models, while the gateway uses its bundled price list. It
+  took OpenRouter's price per token as the price of a whole image: 10 images of
+  `google/gemini-3-pro-image` counted as $0.00002, and now count as $1.34. A
+  prepaid key is charged this price too, and a budget can refuse such a call
+  earlier.
+- **A prepaid key on the organization's own OpenRouter provider** reserves the
+  normal price of a call to a Gemini model with such a price per token. With the
+  bundled price list it reserved almost nothing.
+- **With credits on, audio input is reserved at the text price.** The final
+  charge is the real cost, so a nearly empty balance can go below zero.
+- **A price line that the gateway does not know no longer removes a model.** The
+  gateway writes one warning for each refresh, with the names of the lines. A
+  model whose only charge is such a line is not offered, and is never free.
+- **A missing or unreadable price still means no price**, so the model is not
+  offered.
+- **Gemini** still needs `managed.catalogue_families: [cat2]`. With it, the
+  models with a long-prompt price or an image output price are available too.
+- A model from another managed source with a price for long prompts is now
+  offered too.
+- The public price feed still leaves out models with more than one price, and
+  models with a line that the gateway does not know.
+
+**Who notices:** whoever runs a gateway with managed models from OpenRouter.
+**What to do:** nothing, except for one case. You have a limit under `budgets:`
+in the gateway's config file, and your callers send prompts that the gateway
+counts above the provider's limit for long prompts, or use a model that had no
+price before. Then compare your limit with the provider's price for such a
+call. The first start after the
+upgrade does not use the saved price list of the earlier version. It uses the
+bundled list until the first refresh.
 
 ### Managed accounting and availability
 
