@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
   isFetchingExact: false,
+  exactFields: [],
 }));
 
 vi.mock("src/utils/axios", () => ({
@@ -40,7 +41,7 @@ vi.mock("src/utils/axios", () => ({
 vi.mock("./useExactEvalAttributeFields", async (importOriginal) => ({
   ...(await importOriginal()),
   useExactEvalAttributeFields: () => ({
-    data: ["attributes.input.value", "attributes.output.value"],
+    data: [...mocks.exactFields],
     queryReadState: "complete",
     isFetching: mocks.isFetchingExact,
     fetchNextPage: vi.fn(),
@@ -87,6 +88,7 @@ import TracingTestMode from "./TracingTestMode";
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.isFetchingExact = false;
+  mocks.exactFields = ["attributes.input.value", "attributes.output.value"];
   mocks.get.mockImplementation(async (url) => {
     if (url === `/projects/${PROJECT_ID}`) {
       return {
@@ -115,7 +117,7 @@ const renderTaskMapping = (props = {}) => {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  return render(
+  const ui = () => (
     <QueryClientProvider client={queryClient}>
       <TracingTestMode
         templateId="eval-template-1"
@@ -126,7 +128,16 @@ const renderTaskMapping = (props = {}) => {
         allowCustomFieldPath
         {...props}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
+  );
+  const view = render(ui());
+  return { ...view, refresh: () => view.rerender(ui()) };
+};
+
+const mappingInputs = async () => {
+  const section = await screen.findByTestId("task-variable-mapping-section");
+  return within(section).findAllByPlaceholderText(
+    "Search or type a path (e.g. attributes.input.value)",
   );
 };
 
@@ -174,5 +185,44 @@ describe("TracingTestMode task variable mapping UX", () => {
     expect(
       within(section).queryByPlaceholderText("Loading columns..."),
     ).not.toBeInTheDocument();
+  });
+
+  it("keeps a cleared variable empty when the column list refreshes", async () => {
+    mocks.exactFields = ["input", "output"];
+    const onReadyChange = vi.fn();
+    const { refresh } = renderTaskMapping({ onReadyChange });
+
+    const [input, output] = await mappingInputs();
+    await waitFor(() => expect(input).toHaveValue("input"));
+    expect(output).toHaveValue("output");
+
+    fireEvent.change(input, { target: { value: "" } });
+    await waitFor(() =>
+      expect(onReadyChange).toHaveBeenCalledWith(expect.any(Boolean), {
+        input: "",
+        output: "output",
+      }),
+    );
+    mocks.exactFields = ["input", "output", "gen_ai.usage.input_tokens"];
+    refresh();
+
+    expect(input).toHaveValue("");
+    expect(onReadyChange).toHaveBeenLastCalledWith(expect.any(Boolean), {
+      input: "",
+      output: "output",
+    });
+  });
+
+  it("leaves a variable the saved eval has no mapping for empty when autoMapVariables is off", async () => {
+    mocks.exactFields = ["input", "output"];
+    renderTaskMapping({
+      initialMapping: { output: "attributes.output.value" },
+      autoMapVariables: false,
+    });
+
+    const [input, output] = await mappingInputs();
+    await waitFor(() => expect(input).toBeEnabled());
+    expect(input).toHaveValue("");
+    expect(output).toHaveValue("attributes.output.value");
   });
 });
