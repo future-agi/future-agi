@@ -9,6 +9,7 @@ from rest_framework.test import APIClient
 
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.serializers.org_config import _ISSUED_VS_IDS
+from agentcc.views.connector_catalog import _persist_org_mcp_server
 
 URL = "/agentcc/gateways/default/update-config/"
 STORED_ID = "vs_01M4ZEB9E0J3AADR85Z4T4428X"
@@ -98,6 +99,29 @@ class TestUpdateConfigVirtualServerIds:
         _seed(organization, {"review": {"id": STORED_ID}, "other": {}})
         assert _save(auth_client, {"review": None}).status_code == 200
         assert list(_virtual_servers(organization)) == ["other"]
+
+
+@pytest.mark.django_db
+def test_a_connector_gives_the_default_virtual_server_an_id(organization, user):
+    _seed(organization, {"old": {}, "kept": {"id": STORED_ID}})
+    ids = []
+    with patch("agentcc.views.connector_catalog.push_org_config", return_value=True):
+        for server_id in ("first", "second"):
+            _persist_org_mcp_server(
+                organization,
+                server_id=server_id,
+                server_entry={"url": f"https://{server_id}.example.com/mcp"},
+                actor=user,
+                change_description="Add connector",
+            )
+            ids.append(
+                {k: v.get("id") for k, v in _virtual_servers(organization).items()}
+            )
+    assert ids[0] == ids[1]
+    assert ids[0]["default"].startswith("vs_") and ids[0]["old"].startswith("vs_")
+    assert ids[0]["kept"] == STORED_ID
+    default = _virtual_servers(organization)["default"]
+    assert default["members"] == ["first", "second"]
 
 
 @pytest.mark.django_db(transaction=True)

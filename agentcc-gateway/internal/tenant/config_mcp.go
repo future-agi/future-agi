@@ -3,6 +3,7 @@ package tenant
 import (
 	"sort"
 	"time"
+	"unicode/utf8"
 )
 
 // This file holds the org config mcp v2 types (with the MCP parts of the
@@ -400,13 +401,18 @@ func (v MCPVirtualServerSettings) DefaultForOrg() bool {
 	return boolOr(v.Access.DefaultForOrg, false)
 }
 
+// maxVirtualServerID is the longest virtual server id the backend reads in an
+// approval; one longer would make it refuse the org's whole list.
+const maxVirtualServerID = 64
+
 // virtualServerSettings is one of the org's virtual servers with its defaults
-// applied. One stored without an id is known by its slug. When another one has
-// that slug as its id, its own id stays empty, so the two never share an
-// approval, a counter or a list of tools.
+// applied. One stored without an id is known by its slug. Its id stays empty
+// when another one has that slug as its id, so the two never share an approval,
+// a counter or a list of tools, and when the slug is longer than an approval's
+// virtual server id may be.
 func (m *MCPOrgConfig) virtualServerSettings(slug string) MCPVirtualServerSettings {
 	out := mcpVirtualServerSettings(slug, m.VirtualServers[slug])
-	if out.ID == "" && !m.isVirtualServerID(slug) {
+	if out.ID == "" && utf8.RuneCountInString(slug) <= maxVirtualServerID && !m.isVirtualServerID(slug) {
 		out.ID = slug
 	}
 	return out

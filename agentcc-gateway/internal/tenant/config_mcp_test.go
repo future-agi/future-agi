@@ -273,7 +273,11 @@ func TestMCPDefaultVirtualServer(t *testing.T) {
 // A virtual server stored without an id is known by its slug, unless another
 // one has that slug as its id.
 func TestMCPVirtualServerWithoutID(t *testing.T) {
+	longest := strings.Repeat("a", 64)
+	tooLong := longest + "a"
 	cfg := mustParse(t, `{"mcp": {"virtual_servers": {
+		"`+longest+`": {},
+		"`+tooLong+`": {},
 		"plain": {"access": {"keys": ["key_1"]}},
 		"empty": {"id": ""},
 		"alpha": {"access": {"default_for_org": true}},
@@ -282,6 +286,7 @@ func TestMCPVirtualServerWithoutID(t *testing.T) {
 	}}}`)
 	for address, want := range map[string]struct{ slug, id string }{
 		"plain": {"plain", "plain"}, "empty": {"empty", "empty"}, "alpha": {"beta", "alpha"}, "beta": {"beta", "alpha"},
+		longest: {longest, longest}, tooLong: {tooLong, ""},
 	} {
 		if vs, ok := cfg.MCPVirtualServer(address); !ok || vs.Slug != want.slug || vs.ID != want.id {
 			t.Errorf("%s = %q with id %q, %v; want %+v", address, vs.Slug, vs.ID, ok, want)

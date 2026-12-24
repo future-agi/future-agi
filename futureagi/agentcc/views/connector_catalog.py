@@ -36,6 +36,7 @@ from agentcc.org_config_defaults import (
 )
 from agentcc.permissions import IsOrgGatewayAdmin, may_change_gateway
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
+from agentcc.serializers.org_config import mcp_with_virtual_server_ids
 from agentcc.services import connector_catalog_parts as catalog_parts_svc
 from agentcc.services import connector_virtual_bundles as virtual_bundles
 from agentcc.services import managed_connector_catalog as managed_catalog
@@ -1189,7 +1190,9 @@ def _persist_org_mcp_server(
             access.setdefault("default_for_org", True)
         vservers["default"] = default_vs
         mcp_cfg["virtual_servers"] = vservers
-        new_config.mcp = mcp_cfg
+        new_config.mcp = mcp_with_virtual_server_ids(
+            mcp_cfg, active_config.mcp if active_config is not None else None
+        )
         validate_org_config(new_config)
         new_config.save()
 
