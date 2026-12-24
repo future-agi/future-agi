@@ -215122,6 +215122,8 @@ export const usageV2AddAddonCreateBodyExpectedCurrentMax = 100;
 
 export const usageV2AddAddonCreateBodyIdempotencyKeyMax = 128;
 
+export const usageV2AddAddonCreateBodyAgreedCurrencyMax = 3;
+
 export const UsageV2AddAddonCreateBody = zod.object({
   plan: zod.enum(["boost", "scale", "enterprise", "security_pack"]).optional(),
   addon: zod.string().min(1).max(usageV2AddAddonCreateBodyAddonMax).optional(),
@@ -215150,6 +215152,13 @@ export const UsageV2AddAddonCreateBody = zod.object({
     .min(1)
     .max(usageV2AddAddonCreateBodyIdempotencyKeyMax)
     .optional(),
+  agreed_amount_cents: zod.number().optional(),
+  agreed_currency: zod
+    .string()
+    .min(1)
+    .max(usageV2AddAddonCreateBodyAgreedCurrencyMax)
+    .optional(),
+  proration_date: zod.number().min(1).optional(),
 });
 
 export const UsageV2AddAddonCreateResponse = zod.object({
@@ -215201,6 +215210,8 @@ export const usageV2AddonCreateBodyExpectedCurrentMax = 100;
 
 export const usageV2AddonCreateBodyIdempotencyKeyMax = 128;
 
+export const usageV2AddonCreateBodyAgreedCurrencyMax = 3;
+
 export const UsageV2AddonCreateBody = zod.object({
   plan: zod.enum(["boost", "scale", "enterprise", "security_pack"]).optional(),
   addon: zod.string().min(1).max(usageV2AddonCreateBodyAddonMax).optional(),
@@ -215229,6 +215240,13 @@ export const UsageV2AddonCreateBody = zod.object({
     .min(1)
     .max(usageV2AddonCreateBodyIdempotencyKeyMax)
     .optional(),
+  agreed_amount_cents: zod.number().optional(),
+  agreed_currency: zod
+    .string()
+    .min(1)
+    .max(usageV2AddonCreateBodyAgreedCurrencyMax)
+    .optional(),
+  proration_date: zod.number().min(1).optional(),
 });
 
 export const UsageV2AddonCreateResponse = zod.object({
@@ -216050,6 +216068,8 @@ export const usageV2ReinstateAddonCreateBodyExpectedCurrentMax = 100;
 
 export const usageV2ReinstateAddonCreateBodyIdempotencyKeyMax = 128;
 
+export const usageV2ReinstateAddonCreateBodyAgreedCurrencyMax = 3;
+
 export const UsageV2ReinstateAddonCreateBody = zod.object({
   plan: zod.enum(["boost", "scale", "enterprise", "security_pack"]).optional(),
   addon: zod
@@ -216082,6 +216102,13 @@ export const UsageV2ReinstateAddonCreateBody = zod.object({
     .min(1)
     .max(usageV2ReinstateAddonCreateBodyIdempotencyKeyMax)
     .optional(),
+  agreed_amount_cents: zod.number().optional(),
+  agreed_currency: zod
+    .string()
+    .min(1)
+    .max(usageV2ReinstateAddonCreateBodyAgreedCurrencyMax)
+    .optional(),
+  proration_date: zod.number().min(1).optional(),
 });
 
 export const UsageV2ReinstateAddonCreateResponse = zod.object({
@@ -216133,6 +216160,8 @@ export const usageV2RemoveAddonCreateBodyExpectedCurrentMax = 100;
 
 export const usageV2RemoveAddonCreateBodyIdempotencyKeyMax = 128;
 
+export const usageV2RemoveAddonCreateBodyAgreedCurrencyMax = 3;
+
 export const UsageV2RemoveAddonCreateBody = zod.object({
   plan: zod.enum(["boost", "scale", "enterprise", "security_pack"]).optional(),
   addon: zod
@@ -216165,6 +216194,13 @@ export const UsageV2RemoveAddonCreateBody = zod.object({
     .min(1)
     .max(usageV2RemoveAddonCreateBodyIdempotencyKeyMax)
     .optional(),
+  agreed_amount_cents: zod.number().optional(),
+  agreed_currency: zod
+    .string()
+    .min(1)
+    .max(usageV2RemoveAddonCreateBodyAgreedCurrencyMax)
+    .optional(),
+  proration_date: zod.number().min(1).optional(),
 });
 
 export const UsageV2RemoveAddonCreateResponse = zod.object({

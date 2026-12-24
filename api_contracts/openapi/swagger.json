@@ -417208,6 +417208,21 @@
                     "type": "string",
                     "maxLength": 128,
                     "minLength": 1
+                },
+                "agreed_amount_cents": {
+                    "title": "Agreed amount cents",
+                    "type": "integer"
+                },
+                "agreed_currency": {
+                    "title": "Agreed currency",
+                    "type": "string",
+                    "maxLength": 3,
+                    "minLength": 1
+                },
+                "proration_date": {
+                    "title": "Proration date",
+                    "type": "integer",
+                    "minimum": 1
                 }
             }
         },
