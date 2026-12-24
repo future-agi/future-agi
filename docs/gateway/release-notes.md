@@ -233,20 +233,23 @@ again.
 - A timeout saved for `gpt-4o` (Org config > Routing > Model timeouts, or
   `routing.model_timeouts` in `config.yaml`) now also applies to a request for
   `openai/gpt-4o`. Before, only the exact name counted, and the ids the console
-  shows carry the provider. A timeout saved for the whole id still wins.
-- `deepseek/deepseek-r1` on OpenRouter is a name of its own: nothing is cut from
-  it unless `deepseek` is one of your providers.
+  shows carry the provider.
+- A timeout saved for the id that a request names wins, longer or shorter. Before,
+  a shorter one of the plain name still ended a chat call or a fallback.
+- `deepseek/deepseek-r1` on OpenRouter is a name of its own. The first part counts
+  as a provider only when that provider serves the call.
 - The shortest limit still ends a call: the provider's own timeout and
   `server.max_request_timeout` stand above a model timeout. The page now names
   the shorter one, and does not add a time the gateway cannot read, such as `60`.
 
 Proof: `TestModelTimeoutCoversTheModelNamedWithItsProvider`,
+`TestAttemptRunsToTheTimeoutOfTheModelItWasAskedFor`,
 `TestChatCompletion_OrgModelTimeoutApplies`
 
 **Who notices:** an organization that set a timeout under a model's plain name
 and calls it as `provider/model`: a longer one now gives the call its time, and
-a shorter one ends it sooner. **What to do:** nothing, or save another timeout
-for the whole id.
+a shorter one ends it sooner, with its retries and a stream that is still
+running. **What to do:** nothing, or save another timeout for the whole id.
 
 ### A fallback chain covers the model named with its provider
 
