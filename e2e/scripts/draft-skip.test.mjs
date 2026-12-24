@@ -281,7 +281,7 @@ const WORKFLOWS = {
       "upgrade",
       "standalone-compose-default-smoke",
     ],
-    light: ["changes", "standalone-unit"],
+    light: ["changes", "standalone-unit", "selfhost-tests"],
     derived: {},
     elsewhere: {},
   },

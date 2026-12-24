@@ -30,7 +30,10 @@ function callTiles(requests) {
     {
       label: "Calls (last hour)",
       value: formatRuns(requests.calls),
-      sub: requests.calls === 0 ? "No calls yet" : "At its public address",
+      sub:
+        requests.calls === 0
+          ? "None in the last hour"
+          : "At its public address",
     },
     {
       label: "Response time (p50 / p95)",
@@ -107,6 +110,13 @@ function restartText(metrics) {
   return count === 1 ? "Restarted once" : `Restarted ${count} times`;
 }
 
+function replicaNote(replicas, metrics) {
+  if (replicas.asleep) return "Starts on the next call";
+  return replicas.silent
+    ? "No answer to the health check"
+    : restartText(metrics);
+}
+
 /** The replica limits the server holds for this deployment, and nothing it does not. */
 function scaleText({ min, max }) {
   const noun = max === 1 ? "replica" : "replicas";
@@ -175,9 +185,7 @@ export default function DeploymentOverview({
           {
             label: "Replicas",
             value: formatReplicaSummary(replicas),
-            sub: replicas.asleep
-              ? "Starts on the next call"
-              : restartText(metrics.data),
+            sub: replicaNote(replicas, metrics.data),
           },
         ]
       : []),
