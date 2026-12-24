@@ -198283,7 +198283,7 @@
                 },
                 "by": {
                     "title": "By",
-                    "description": "The person's name, or email without one. Null when the account no longer exists.",
+                    "description": "The person's name. Without one, Owners and Admins get the email and others null. Null when the account no longer exists.",
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
@@ -198419,7 +198419,7 @@
                 },
                 "created_by_name": {
                     "title": "Created by name",
-                    "description": "Who saved the version: the person's name, or email without one.",
+                    "description": "Who saved the version, by the same rule as last_activation.by.",
                     "type": "string",
                     "readOnly": true,
                     "minLength": 1,

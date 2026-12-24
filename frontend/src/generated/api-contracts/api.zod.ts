@@ -14076,7 +14076,7 @@ export const AgentccOrgConfigsListResponse = zod.object({
         .min(1)
         .optional()
         .describe(
-          "Who saved the version: the person's name, or email without one.",
+          "Who saved the version, by the same rule as last_activation.by.",
         ),
       last_activation: zod
         .object({
@@ -14085,7 +14085,7 @@ export const AgentccOrgConfigsListResponse = zod.object({
             .string()
             .min(1)
             .describe(
-              "The person's name, or email without one. Null when the account no longer exists.",
+              "The person's name. Without one, Owners and Admins get the email and others null. Null when the account no longer exists.",
             ),
           from_version: zod
             .number()

@@ -8731,7 +8731,7 @@ export interface VendorConnectResponseApi {
 export interface OrgConfigActivationApi {
   at: string;
   /**
-   * The person's name, or email without one. Null when the account no longer exists.
+   * The person's name. Without one, Owners and Admins get the email and others null. Null when the account no longer exists.
    * @minLength 1
    */
   by: string;
@@ -8803,7 +8803,7 @@ export interface OrgConfigVersionApi {
   readonly created_at?: string;
   readonly updated_at?: string;
   /**
-   * Who saved the version: the person's name, or email without one.
+   * Who saved the version, by the same rule as last_activation.by.
    * @minLength 1
    */
   readonly created_by_name?: string;
