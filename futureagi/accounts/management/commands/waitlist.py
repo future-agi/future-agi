@@ -41,7 +41,10 @@ class Command(BaseCommand):
             "--reason",
             choices=WaitlistGrantReason.values,
             default=WaitlistGrantReason.ADMIN,
-            help="Reason recorded on the grant.",
+            help=(
+                "Reason recorded on the grant. Only these values are allowed; "
+                "they are the reasons the waitlist entry model stores."
+            ),
         )
         parser.add_argument(
             "--dry-run",
@@ -96,9 +99,12 @@ class Command(BaseCommand):
     def _lookup_user_and_entry(
         self, email: str | None
     ) -> tuple[str, User | None, WaitlistEntry | None]:
-        normalized_email = (email or "").strip()
-        if not normalized_email:
+        if not (email or "").strip():
             raise CommandError("--email <user email> is required for this action.")
+        try:
+            normalized_email = User.objects.normalize_email(email)
+        except ValueError as exc:
+            raise CommandError(f"--email {email!r} is not valid: {exc}.") from exc
         matched_users = list(User.objects.filter(email__iexact=normalized_email)[:2])
         if len(matched_users) > 1:
             raise CommandError(f"Multiple users match --email {normalized_email!r}.")

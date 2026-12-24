@@ -255,13 +255,36 @@ class TestWaitlistSingleEmail:
     def test_lookup_trimmed_and_case_insensitive_email(self, gated_org):
         raw_email = f"  {gated_org.user.email.upper()}  "
         payload = self._run_json("lookup", "--email", raw_email)
+        local_part, domain_part = gated_org.user.email.split("@", 1)
         assert payload == {
-            "email": gated_org.user.email.upper(),
+            "email": f"{local_part.upper()}@{domain_part}",
             "user_exists": True,
             "entry_status": WaitlistStatus.WAITLISTED,
             "granted_at": None,
             "org_gated": True,
         }
+
+    def test_unicode_domain_matches_punycode_stored_user(self, gated_org):
+        local_part = gated_org.user.email.split("@", 1)[0]
+        stored_email = f"{local_part}@xn--bcher-kva.example"
+        User.objects.filter(pk=gated_org.user.pk).update(email=stored_email)
+        typed_email = f"{local_part}@Bücher.example"
+
+        lookup_payload = self._run_json("lookup", "--email", typed_email)
+        assert lookup_payload["email"] == stored_email
+        assert lookup_payload["user_exists"] is True
+        assert lookup_payload["entry_status"] == WaitlistStatus.WAITLISTED
+
+        grant_payload = self._run_json(
+            "grant", "--actor", self._manager().email, "--email", typed_email
+        )
+        assert grant_payload == {
+            "email": stored_email,
+            "result": "granted",
+            "dry_run": False,
+        }
+        entry = WaitlistEntry.objects.get(pk=gated_org.entry.pk)
+        assert entry.status == WaitlistStatus.GRANTED
 
     def test_duplicate_case_insensitive_emails_raise_without_writes(self, waitlist_on):
         gated = make_gated_org()
