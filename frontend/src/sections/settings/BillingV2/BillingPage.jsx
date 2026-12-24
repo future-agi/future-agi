@@ -350,9 +350,9 @@ function formatInvoicePlans(inv, detail = null) {
   return single || "—";
 }
 
-// A single payment, such as credits, has one date and no period.
+// A single payment has one date and no period.
 function formatInvoicePeriod({ period_start: start, period_end: end }) {
-  return start === end ? start : `${start} — ${end}`;
+  return !end || start === end ? start : `${start} — ${end}`;
 }
 
 function InvoiceRow({ inv }) {
@@ -399,7 +399,13 @@ function InvoiceRow({ inv }) {
         <TableCell>
           <Typography variant="body2">{formatInvoicePeriod(inv)}</Typography>
           {inv.invoice_number && (
-            <Typography variant="caption" color="text.secondary">
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ whiteSpace: "nowrap", cursor: "text" }}
+              // Selecting the number to copy it must not open the row.
+              onClick={(event) => event.stopPropagation()}
+            >
               {inv.invoice_number}
             </Typography>
           )}

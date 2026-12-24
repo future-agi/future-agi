@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "src/utils/test-utils";
+import { fireEvent, render, screen } from "src/utils/test-utils";
 import BillingPageV2 from "../BillingPage";
 
 const mockGet = vi.fn();
@@ -55,12 +55,26 @@ describe("the invoice list", () => {
     expect(screen.getByText("EXAMPLE-0001")).toBeInTheDocument();
   });
 
-  it("shows one date for a payment that covers no period", async () => {
-    await renderInvoices({ ...invoice, period_end: invoice.period_start });
+  it("does not open the row when the number is selected to copy it", async () => {
+    await renderInvoices(invoice);
+    const detail = "/usage/v2/invoices/inv-1/";
 
-    expect(await screen.findByText("2027-10-05")).toBeInTheDocument();
-    expect(screen.queryByText(/2027-10-05 —/)).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByText("EXAMPLE-0001"));
+    expect(mockGet).not.toHaveBeenCalledWith(detail);
+
+    fireEvent.click(screen.getByText("2027-10-05 — 2027-11-01"));
+    expect(mockGet).toHaveBeenCalledWith(detail);
   });
+
+  it.each([invoice.period_start, null])(
+    "shows one date when the end is %s",
+    async (end) => {
+      await renderInvoices({ ...invoice, period_end: end });
+
+      expect(await screen.findByText("2027-10-05")).toBeInTheDocument();
+      expect(screen.queryByText(/2027-10-05 —/)).not.toBeInTheDocument();
+    },
+  );
 
   it("shows the row of an invoice that has no number yet", async () => {
     await renderInvoices({ ...invoice, invoice_number: null });
