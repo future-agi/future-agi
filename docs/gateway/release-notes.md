@@ -41,6 +41,22 @@ Proof: `LogStorageOffNotice.test.jsx`.
 **Who notices:** admins of an organization that stores no request logs. **What
 to do:** turn request logging on if you need these webhooks.
 
+### The gateway replaces a log body that the platform would certainly cut
+
+- The platform keeps a request or answer body of up to 65,536 characters in a
+  request log, and only a note with the size of a larger one. The gateway now
+  writes that note itself when a body is certainly larger, so records that wait
+  to be sent take less memory. `_original_size` in such a note is in bytes; for
+  a chat call it is the size of the texts.
+- This matters only with `logging.request_logging.include_bodies: true`. It is
+  off by default.
+
+Proof: `TestLogFlusher_HoldsNoBodyAboveTheLimit`,
+`TestLimitBodies_RawJSONAtTheLimit`, `TestMaxStoredBody_IsTheBackendsLimit`.
+
+**Who notices:** operators who switched `include_bodies` on, by the memory of a
+gateway with large calls. **What to do:** nothing.
+
 ### A webhook says when the cost of a request is not known
 
 - `cost` in the payload of a gateway webhook is now `null` when no price is
