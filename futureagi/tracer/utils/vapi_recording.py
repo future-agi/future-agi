@@ -838,14 +838,24 @@ class VapiRecordingService:
 
     @staticmethod
     def _coerce_log_datetime(payload: dict[str, Any]) -> Optional[str]:
-        ts = payload.get("timestamp") or payload.get("time")
-        if isinstance(ts, (int, float)):
+        timestamp_value = payload.get("timestamp")
+        if isinstance(timestamp_value, (int, float)) and not isinstance(
+            timestamp_value, bool
+        ):
             try:
                 return datetime.fromtimestamp(
-                    ts / 1_000_000_000, tz=dt_timezone.utc
+                    timestamp_value / 1_000_000_000, tz=dt_timezone.utc
                 ).isoformat()
             except (OverflowError, OSError, ValueError):
-                return None
+                pass
+        time_value = payload.get("time")
+        if isinstance(time_value, (int, float)) and not isinstance(time_value, bool):
+            try:
+                return datetime.fromtimestamp(
+                    time_value / 1000, tz=dt_timezone.utc
+                ).isoformat()
+            except (OverflowError, OSError, ValueError):
+                pass
         iso_value = payload.get("ts")
         if isinstance(iso_value, str):
             try:
