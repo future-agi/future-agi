@@ -369,7 +369,9 @@ def test_a_saved_key_is_not_checked_when_its_own_models_are_listed():
     rows = MagicMock()
     rows.filter.return_value.first.return_value = cred
     with (
-        patch.object(AgentccProviderCredentialViewSet, "get_queryset", return_value=rows),
+        patch.object(
+            AgentccProviderCredentialViewSet, "get_queryset", return_value=rows
+        ),
         patch("agentcc.views.provider_credential.record_discovery_result"),
     ):
         response = _call_fetch_models(
