@@ -111,7 +111,7 @@ def _metadata_matches_any(key, values):
     return match
 
 
-def _custom_property_names(organization):
+def _custom_properties(organization):
     """The organization's custom properties, in name order; application and
     service have fields of their own."""
     return (
@@ -120,7 +120,6 @@ def _custom_property_names(organization):
         )
         .exclude(name__in=[tag.value for tag in RequestLogTag])
         .order_by("name")
-        .values_list("name", flat=True)
     )
 
 
@@ -516,7 +515,9 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
         try:
             values = get_metadata_values(
                 super().get_queryset(),
-                _custom_property_names(get_request_organization(request)),
+                _custom_properties(get_request_organization(request)).values_list(
+                    "name", flat=True
+                ),
             )
             return self._gm.success_response(
                 AgentccRequestLogMetadataValuesSerializer(values).data
@@ -693,7 +694,10 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             fmt = request.query_params.get("export_format", "csv").lower()
             # The export stops once the requester leaves the organization.
             organization = get_request_organization(request)
-            property_names = list(_custom_property_names(organization))
+            property_types = dict(
+                _custom_properties(organization).values_list("name", "property_type")
+            )
+            property_names = list(property_types)
 
             if fmt == "json":
                 response = IncrementalStreamingHttpResponse(
@@ -708,7 +712,18 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             else:
                 response = IncrementalStreamingHttpResponse(
                     stream_while_member(
-                        export_csv(queryset, property_names), request, organization
+                        export_csv(
+                            queryset,
+                            property_names,
+                            number_names={
+                                name
+                                for name, property_type in property_types.items()
+                                if property_type
+                                == AgentccCustomPropertySchema.TYPE_NUMBER
+                            },
+                        ),
+                        request,
+                        organization,
                     ),
                     content_type="text/csv",
                 )

@@ -200,10 +200,16 @@ do:** get a plan that includes the feature, or leave the setting off.
 
 - `GET /agentcc/request-logs/export/` adds `application`, `service`, `agent_id`,
   `agent_step`, `agent_run_id`, `api_key_id`, `api_key_name`, `billing_mode`,
-  `credential_type` and `attempt_count` after the columns it had.
+  `credential_type`, `attempt_count`, `error_category`, `mcp_tool` and
+  `denied_by` after the columns it had. The last three say which tool call was
+  refused, and by whom.
+- `attempt_count` is empty for a request stored before the gateway recorded
+  attempts.
 - Each custom property your organization declared is a `metadata.<name>` column
   at the end of the CSV file, and a field of the `metadata` object of each JSON
-  row. Metadata you did not declare as a custom property is not in the file.
+  row. Metadata you did not declare as a custom property is not in the file. In
+  the CSV file, a property declared as a number is written as one, also when it
+  is negative.
 - `api_key_name` is the name the key had when the request was made. It is empty
   where the gateway recorded none, as for a refused tool call; `api_key_id` is
   still there.
@@ -212,7 +218,10 @@ do:** get a plan that includes the feature, or leave the setting off.
 
 Proof: `test_csv_holds_the_agent_the_key_and_the_custom_properties`,
 `test_csv_keeps_its_first_columns_and_adds_only_declared_properties`,
-`test_json_holds_the_agent_the_key_and_the_custom_properties`
+`test_json_holds_the_agent_the_key_and_the_custom_properties`,
+`test_a_refused_tool_call_names_the_tool_and_who_refused_it`,
+`test_attempts_are_empty_where_none_were_recorded`,
+`test_a_negative_number_stays_a_number`
 
 ### Batches and the tool catalogue: answers that match what happened
 
