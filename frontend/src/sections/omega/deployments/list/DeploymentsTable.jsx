@@ -104,7 +104,7 @@ function UrlLink({ deployment }) {
 
 UrlLink.propTypes = { deployment: PropTypes.object.isRequired };
 
-function NameCell({ deployment, tabIndex }) {
+function NameCell({ deployment, tabIndex, wrap = false }) {
   return (
     <Box sx={{ minWidth: 0 }}>
       <Link
@@ -117,8 +117,8 @@ function NameCell({ deployment, tabIndex }) {
         typography="s1"
         fontWeight="fontWeightMedium"
         color="text.primary"
-        sx={{ display: "block" }}
-        noWrap
+        sx={{ display: "block", overflowWrap: "anywhere" }}
+        noWrap={!wrap}
       >
         {deployment.name}
       </Link>
@@ -132,6 +132,7 @@ function NameCell({ deployment, tabIndex }) {
 NameCell.propTypes = {
   deployment: PropTypes.object.isRequired,
   tabIndex: PropTypes.number,
+  wrap: PropTypes.bool,
 };
 
 /**
@@ -222,8 +223,16 @@ function DeploymentCard({ deployment, metrics, onManage, onOpen }) {
           "& > *:not(:first-of-type), & [data-status]": { flexShrink: 0 },
         }}
       >
-        <NameCell deployment={deployment} tabIndex={-1} />
-        <Box sx={{ display: "flex", alignItems: "flex-start", gap: 0.5 }}>
+        <NameCell deployment={deployment} tabIndex={-1} wrap />
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "flex-start",
+            gap: 0.5,
+            // A long status goes on in a second line, as a long name does.
+            maxWidth: "60%",
+          }}
+        >
           <StatusCell deployment={deployment} />
           <ManageMenu deployment={deployment} compact onChoose={onManage} />
         </Box>
