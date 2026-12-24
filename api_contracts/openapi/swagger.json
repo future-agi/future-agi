@@ -10888,6 +10888,148 @@
                 }
             ]
         },
+        "/agentcc/agent-runs/": {
+            "get": {
+                "operationId": "agentcc_agent-runs_list",
+                "description": "Runs with a request in the period, added up over that period.",
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Runs per page.",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "started_after",
+                        "in": "query",
+                        "description": "Start of the period; 7 days before its end by default.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "started_before",
+                        "in": "query",
+                        "description": "End of the period; now by default.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "description": "Text in a run's id, agent, workflow, steps or models.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "ordering",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "-last_request_at",
+                            "last_request_at",
+                            "-request_count",
+                            "request_count",
+                            "-error_count",
+                            "error_count",
+                            "-total_cost",
+                            "total_cost",
+                            "-total_tokens",
+                            "total_tokens",
+                            "-duration",
+                            "duration",
+                            "-agent_id",
+                            "agent_id"
+                        ],
+                        "default": "-last_request_at"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentRunPage"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/agent-runs/summary/": {
+            "get": {
+                "operationId": "agentcc_agent-runs_summary",
+                "description": "One run over all of its stored requests, by step and by model.",
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentRunSummaryResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/agentcc/analytics/attribution/": {
             "get": {
                 "operationId": "agentcc_analytics_attribution",
@@ -98556,6 +98698,10 @@
                             "properties": {
                                 "note": {
                                     "type": "string"
+                                },
+                                "restoreEntries": {
+                                    "description": "Bring back the entries that this suspension removed, as they were",
+                                    "type": "boolean"
                                 }
                             }
                         }
@@ -98992,7 +99138,7 @@
         "/omega-hub/v1/review/submissions/{submission_id}/files/{path}": {
             "get": {
                 "operationId": "omega-hub_v1_review_submissions_files_read",
-                "description": "A submission file as plain text; never rendered as HTML (SPEC §5.2).",
+                "description": "A submission file: a picture with its own type, anything else as plain text; never\nrendered as HTML (SPEC §5.2).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -170230,6 +170376,41 @@
             },
             "parameters": []
         },
+        "/usage/v2/addon/preview/": {
+            "post": {
+                "operationId": "usage_v2_addon_preview_create",
+                "description": "POST /usage/v2/addon/preview/ {addon}: the exact charge of adding the\nSecurity Pack now, for the person to agree to before it is added. Reads",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AddonPreviewV2Request"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AddonPreviewV2Request"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ],
+                "x-runtime-request-validation": true
+            },
+            "parameters": []
+        },
         "/usage/v2/auto-reload/": {
             "get": {
                 "operationId": "usage_v2_auto-reload_list",
@@ -184850,6 +185031,444 @@
                 }
             }
         },
+        "AgentRun": {
+            "required": [
+                "request_count",
+                "error_count",
+                "unpriced_request_count",
+                "total_cost",
+                "total_tokens",
+                "total_latency_ms",
+                "first_request_at",
+                "last_request_at",
+                "duration_ms",
+                "run_id",
+                "agent_id",
+                "workflow",
+                "env",
+                "framework",
+                "parent_run_id",
+                "root_run_id",
+                "steps",
+                "models"
+            ],
+            "type": "object",
+            "properties": {
+                "request_count": {
+                    "title": "Request count",
+                    "type": "integer"
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "description": "Failed requests. A request its caller stopped is not one.",
+                    "type": "integer"
+                },
+                "unpriced_request_count": {
+                    "title": "Unpriced request count",
+                    "description": "Requests without a known price; total_cost leaves them out.",
+                    "type": "integer"
+                },
+                "total_cost": {
+                    "title": "Total cost",
+                    "description": "Null when no request has a known price.",
+                    "type": "string",
+                    "format": "decimal",
+                    "x-nullable": true
+                },
+                "total_tokens": {
+                    "title": "Total tokens",
+                    "type": "integer"
+                },
+                "total_latency_ms": {
+                    "title": "Total latency ms",
+                    "type": "integer"
+                },
+                "first_request_at": {
+                    "title": "First request at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_request_at": {
+                    "title": "Last request at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "duration_ms": {
+                    "title": "Duration ms",
+                    "description": "From the first request's start to the last one's end.",
+                    "type": "integer"
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_id": {
+                    "title": "Agent id",
+                    "type": "string"
+                },
+                "workflow": {
+                    "title": "Workflow",
+                    "type": "string"
+                },
+                "env": {
+                    "title": "Env",
+                    "type": "string"
+                },
+                "framework": {
+                    "title": "Framework",
+                    "type": "string"
+                },
+                "parent_run_id": {
+                    "title": "Parent run id",
+                    "type": "string"
+                },
+                "root_run_id": {
+                    "title": "Root run id",
+                    "type": "string"
+                },
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "AgentRunPage": {
+            "required": [
+                "count",
+                "next",
+                "previous",
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "next": {
+                    "title": "Next",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "previous": {
+                    "title": "Previous",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentRun"
+                    }
+                },
+                "total_pages": {
+                    "title": "Total pages",
+                    "type": "integer"
+                },
+                "current_page": {
+                    "title": "Current page",
+                    "type": "integer"
+                }
+            }
+        },
+        "AgentccErrorResponse": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                }
+            }
+        },
+        "AgentRunGroup": {
+            "required": [
+                "request_count",
+                "error_count",
+                "unpriced_request_count",
+                "total_cost",
+                "total_tokens",
+                "total_latency_ms",
+                "first_request_at",
+                "last_request_at",
+                "duration_ms",
+                "key"
+            ],
+            "type": "object",
+            "properties": {
+                "request_count": {
+                    "title": "Request count",
+                    "type": "integer"
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "description": "Failed requests. A request its caller stopped is not one.",
+                    "type": "integer"
+                },
+                "unpriced_request_count": {
+                    "title": "Unpriced request count",
+                    "description": "Requests without a known price; total_cost leaves them out.",
+                    "type": "integer"
+                },
+                "total_cost": {
+                    "title": "Total cost",
+                    "description": "Null when no request has a known price.",
+                    "type": "string",
+                    "format": "decimal",
+                    "x-nullable": true
+                },
+                "total_tokens": {
+                    "title": "Total tokens",
+                    "type": "integer"
+                },
+                "total_latency_ms": {
+                    "title": "Total latency ms",
+                    "type": "integer"
+                },
+                "first_request_at": {
+                    "title": "First request at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_request_at": {
+                    "title": "Last request at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "duration_ms": {
+                    "title": "Duration ms",
+                    "description": "From the first request's start to the last one's end.",
+                    "type": "integer"
+                },
+                "key": {
+                    "title": "Key",
+                    "description": "The step or model; empty when not set.",
+                    "type": "string"
+                }
+            }
+        },
+        "AgentRunSummary": {
+            "required": [
+                "request_count",
+                "error_count",
+                "unpriced_request_count",
+                "total_cost",
+                "total_tokens",
+                "total_latency_ms",
+                "first_request_at",
+                "last_request_at",
+                "duration_ms",
+                "run_id",
+                "agent_id",
+                "workflow",
+                "env",
+                "framework",
+                "parent_run_id",
+                "root_run_id",
+                "steps",
+                "models",
+                "by_step",
+                "by_model"
+            ],
+            "type": "object",
+            "properties": {
+                "request_count": {
+                    "title": "Request count",
+                    "type": "integer"
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "description": "Failed requests. A request its caller stopped is not one.",
+                    "type": "integer"
+                },
+                "unpriced_request_count": {
+                    "title": "Unpriced request count",
+                    "description": "Requests without a known price; total_cost leaves them out.",
+                    "type": "integer"
+                },
+                "total_cost": {
+                    "title": "Total cost",
+                    "description": "Null when no request has a known price.",
+                    "type": "string",
+                    "format": "decimal",
+                    "x-nullable": true
+                },
+                "total_tokens": {
+                    "title": "Total tokens",
+                    "type": "integer"
+                },
+                "total_latency_ms": {
+                    "title": "Total latency ms",
+                    "type": "integer"
+                },
+                "first_request_at": {
+                    "title": "First request at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_request_at": {
+                    "title": "Last request at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "duration_ms": {
+                    "title": "Duration ms",
+                    "description": "From the first request's start to the last one's end.",
+                    "type": "integer"
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_id": {
+                    "title": "Agent id",
+                    "type": "string"
+                },
+                "workflow": {
+                    "title": "Workflow",
+                    "type": "string"
+                },
+                "env": {
+                    "title": "Env",
+                    "type": "string"
+                },
+                "framework": {
+                    "title": "Framework",
+                    "type": "string"
+                },
+                "parent_run_id": {
+                    "title": "Parent run id",
+                    "type": "string"
+                },
+                "root_run_id": {
+                    "title": "Root run id",
+                    "type": "string"
+                },
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "by_step": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentRunGroup"
+                    }
+                },
+                "by_model": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentRunGroup"
+                    }
+                }
+            }
+        },
+        "AgentRunSummaryResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AgentRunSummary"
+                }
+            }
+        },
         "AgentccRequestLog": {
             "type": "object",
             "properties": {
@@ -185629,77 +186248,6 @@
                     "additionalProperties": {
                         "type": "integer",
                         "minimum": 1
-                    }
-                }
-            }
-        },
-        "AgentccErrorResponse": {
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": false
-                },
-                "type": {
-                    "title": "Type",
-                    "type": "string",
-                    "enum": [
-                        "validation_error",
-                        "authentication_error",
-                        "payment_required",
-                        "entitlement_error",
-                        "permission_error",
-                        "not_found",
-                        "conflict",
-                        "client_error",
-                        "rate_limit",
-                        "server_error",
-                        "service_unavailable",
-                        "timeout",
-                        "api_error"
-                    ],
-                    "x-nullable": true
-                },
-                "code": {
-                    "title": "Code",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "detail": {
-                    "title": "Detail",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "result": {
-                    "title": "Result",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "message": {
-                    "title": "Message",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "error": {
-                    "title": "Error",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "attr": {
-                    "title": "Attr",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "details": {
-                    "title": "Details",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "array",
-                        "items": {
-                            "type": "string",
-                            "minLength": 1
-                        }
                     }
                 }
             }
@@ -194049,7 +194597,6 @@
                 "org_id",
                 "virtual_server_id",
                 "tool",
-                "args_hash",
                 "principal",
                 "status",
                 "requested_at",
@@ -384345,6 +384892,28 @@
                     "type": "number",
                     "maximum": 1.0,
                     "minimum": 0.0
+                },
+                "pii_redaction_enabled": {
+                    "title": "Pii redaction enabled",
+                    "type": "boolean"
+                },
+                "pii_redaction_mode": {
+                    "title": "Pii redaction mode",
+                    "type": "string",
+                    "enum": [
+                        "mask_pii",
+                        "hide_io"
+                    ]
+                },
+                "pii_custom_rules": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
                 }
             }
         },
@@ -389919,6 +390488,12 @@
                         "minLength": 1
                     },
                     "default": []
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 }
             }
         },
@@ -416502,6 +417077,21 @@
                 },
                 "result": {
                     "$ref": "#/definitions/AddonPostResult"
+                }
+            }
+        },
+        "AddonPreviewV2Request": {
+            "required": [
+                "addon"
+            ],
+            "type": "object",
+            "properties": {
+                "addon": {
+                    "title": "Addon",
+                    "type": "string",
+                    "enum": [
+                        "security_pack"
+                    ]
                 }
             }
         },

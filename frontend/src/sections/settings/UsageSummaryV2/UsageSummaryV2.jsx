@@ -40,6 +40,7 @@ import { seriesColor } from "src/theme/data-colors";
 import { paths } from "src/routes/paths";
 import { runPolicyKey } from "src/api/simulate-environments/runPolicy";
 import PendingCancelNotice from "../BillingV2/PendingCancelNotice";
+import CreditBalance from "./CreditBalance";
 import SimulationRunLimitCard from "./SimulationRunLimitCard";
 import UsageChart from "./UsageChart";
 import WorkspaceBreakdown from "./WorkspaceBreakdown";
@@ -1096,7 +1097,11 @@ function getPeriodMonthCount(rangeValue) {
 
 // ── Main Component ────────────────────────────────────────────────────────
 
-export default function UsageSummaryV2() {
+UsageSummaryV2.propTypes = {
+  credits: PropTypes.object,
+};
+
+export default function UsageSummaryV2({ credits = null }) {
   const theme = useTheme();
   const queryClient = useQueryClient();
   const [timeRange, setTimeRange] = useState("current");
@@ -1426,6 +1431,7 @@ export default function UsageSummaryV2() {
               Includes {fCurrency(addonFeesUsd)} add-on fees
             </Typography>
           )}
+          <CreditBalance summary={credits} />
         </Box>
       </Stack>
 

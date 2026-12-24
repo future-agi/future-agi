@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -36,6 +36,7 @@ export default function RollbackDialog({
   const { currentWorkspaceId } = useWorkspace();
   const scope = currentWorkspaceId ?? "none";
   const [reason, setReason] = useState("");
+  const bodyId = useId();
   const resolvedLive =
     liveRevisionRecord ??
     (deployment.revisions || []).find(
@@ -94,6 +95,7 @@ export default function RollbackDialog({
       onClose={rollback.isPending ? undefined : onClose}
       maxWidth="xs"
       fullWidth
+      aria-describedby={bodyId}
     >
       <DialogTitle sx={{ typography: "m1", fontWeight: 600 }}>
         Roll back to revision {target.revision}?
@@ -101,7 +103,7 @@ export default function RollbackDialog({
       <DialogContent
         sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
       >
-        <Typography typography="s1" color="text.secondary">
+        <Typography id={bodyId} typography="s1" color="text.secondary">
           Revision {expected.current} is live now. Revision {target.revision}{" "}
           starts again with the bundle and settings it was deployed with.{" "}
           <span data-testid="switchover-note">{switchover.sentence}</span> If

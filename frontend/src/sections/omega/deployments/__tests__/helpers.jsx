@@ -29,6 +29,26 @@ export const LAST_RESORT =
 // Shapes follow EE's omega-workspace-deployments/v1 replies
 // (packages/server/src/workspace/project-deployments/views.ts at 2128123a).
 export const ID = "dep-0123456789abcdef";
+
+/** Who made an access token: the person and organization it is held for. */
+export const TOKEN_OWNER = Object.freeze({
+  userId: "user-1",
+  organizationId: "org-1",
+});
+
+/** Leaves in the browser what signing in as `owner` leaves there. */
+export function signInAs(owner = TOKEN_OWNER) {
+  localStorage.setItem("accessToken", `session-of-${owner.userId}`);
+  localStorage.setItem("fai_auth_account_id", owner.userId);
+  sessionStorage.setItem("organizationId", owner.organizationId);
+}
+
+export function clearSignIn() {
+  localStorage.removeItem("accessToken");
+  localStorage.removeItem("fai_auth_account_id");
+  sessionStorage.removeItem("organizationId");
+}
+
 const at = (minutesAgo) =>
   new Date(Date.now() - minutesAgo * 60_000).toISOString();
 
@@ -149,12 +169,12 @@ export function fakeApi(overrides = {}) {
   const detail = detailView();
   return {
     list: vi.fn(async () => [summaryOf(detail)]),
+    limits: vi.fn(async () => ({})),
     get: vi.fn(async () => detail),
     create: vi.fn(async () => detail),
     rollback: vi.fn(async () => detail),
     redeploy: vi.fn(async () => detail),
     revisionsList: vi.fn(async () => detail.revisions),
-    logsList: vi.fn(async () => []),
     updateScaling: vi.fn(async () => detail),
     updateTracing: vi.fn(async () => detail),
     rotateToken: vi.fn(async () => detail),
