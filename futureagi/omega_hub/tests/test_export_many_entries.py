@@ -71,6 +71,16 @@ def test_more_entries_need_no_more_queries(world):
     assert len(document["entries"]) == 5 and after == before
 
 
+def test_the_texts_of_an_entry_are_not_read(world):
+    _publish(world, "one")
+    _publish(world, "two", remix_of="future-agi/one@1.0.0")
+    with CaptureQueriesContext(connection) as captured:
+        assert len(export.build()["entries"]) == 2
+    asked = " ".join(query["sql"] for query in captured)
+    for column in ("search_text", "search_vector", "readme"):
+        assert f'"{column}"' not in asked
+
+
 def test_versions_with_one_sort_key_come_in_the_order_of_their_approval(world):
     _publish(world, "one", "1.0.3")
     _publish(world, "one", "1.0.4")

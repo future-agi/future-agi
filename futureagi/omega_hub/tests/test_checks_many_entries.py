@@ -79,4 +79,4 @@ def test_the_hashes_are_read_without_the_rest_of_each_entry(world):
     with CaptureQueriesContext(connection) as asked:
         _hashes(job, "a-new-one", fileHashes=["0" * 64])
     (read,) = [q["sql"] for q in asked if '"omega_hub_version"."files"' in q["sql"]]
-    assert "readme" not in read and "search_text" not in read
+    assert "readme" not in read and "search_" not in read

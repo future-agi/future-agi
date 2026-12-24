@@ -26,6 +26,7 @@ SCHEMA = "omega-hub-registry/v1"
 REMIXED = "latest_version__remix_of"
 NOT_EXPORTED = (
     "search_text",
+    "search_vector",
     "latest_version__readme",
     "latest_version__files",
     f"{REMIXED}__readme",
@@ -33,6 +34,7 @@ NOT_EXPORTED = (
     f"{REMIXED}__manifest",
     f"{REMIXED}__disclosure",
     f"{REMIXED}__entry__search_text",
+    f"{REMIXED}__entry__search_vector",
 )
 
 
@@ -156,6 +158,7 @@ def build() -> dict:
     totals = publisher_totals(publishers)
     removed = (
         Entry.objects.select_related("publisher")
+        .defer("search_text", "search_vector")
         .exclude(status=Entry.Status.LISTED)
         .order_by("publisher__handle", "name")
     )
@@ -186,6 +189,7 @@ def build() -> dict:
         "picks": [
             {"ref": pick.entry.ref, "week": pick.week.isoformat(), "why": pick.why}
             for pick in Pick.objects.select_related("entry__publisher")
+            .defer("entry__search_text", "entry__search_vector")
             .filter(entry_id__in=ids)
             .order_by("-week", "created_at")
         ],
@@ -199,9 +203,9 @@ def build() -> dict:
         ],
         "redirects": [
             {"from": f"{r.from_publisher_handle}/{r.from_name}", "to": r.entry.ref}
-            for r in EntryRedirect.objects.select_related("entry__publisher").order_by(
-                "from_publisher_handle", "from_name"
-            )
+            for r in EntryRedirect.objects.select_related("entry__publisher")
+            .defer("entry__search_text", "entry__search_vector")
+            .order_by("from_publisher_handle", "from_name")
         ],
         "rules": rules.get_rules(),
     }
