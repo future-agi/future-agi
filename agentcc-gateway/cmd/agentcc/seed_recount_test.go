@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/logspool"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -766,6 +767,35 @@ func TestTwoGatewaysThatStartInAnOutageKeepOneBudget(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The gateway's own budgets are counted in Redis too when video is on.
+func TestTheGatewaysOwnBudgetInRedisHasLogsInDoubt(t *testing.T) {
+	c, prefix := seedRedis(t)
+	store := redisstate.NewBudgetStore(c, prefix+"budget:")
+	cfg := config.DefaultConfig()
+	cfg.Video.Enabled = true
+	cfg.Budgets = config.BudgetsConfig{Enabled: true, DefaultPeriod: "monthly", Org: &config.BudgetLevelConfig{Limit: 100},
+		Keys: map[string]config.BudgetLevelConfig{"k": {Limit: 100}}}
+	summary := func(spend float64) *tenant.SpendSummary {
+		return &tenant.SpendSummary{Period: "monthly", PeriodStart: logspool.PeriodStart("monthly", time.Now()).Format(time.RFC3339),
+			Orgs: map[string]tenant.OrgSpendSummary{recountOrg: {TotalSpend: spend, PerKey: map[string]float64{"k": spend}}}}
+	}
+	inDoubt := summary(50)
+	inDoubt.Sure, inDoubt.Doubt = summary(10), 7
+	want := func(when string, want float64) {
+		t.Helper()
+		for level, key := range map[string]string{"global_org": "", "global_key": "k"} {
+			if got, _, _ := store.GetSpend("", level, key, "monthly"); got != want {
+				t.Errorf("%s, Redis counts %v for %s, want %v", when, got, level, want)
+			}
+		}
+	}
+	_, tracker := buildBudgetPlugin(cfg, tenant.NewStore(), store)
+	seedNodeTracker(tracker, "monthly", inDoubt)
+	want("at first", 50)
+	tracker.LowerDoubt(7, func(string, string) budgetpkg.Spend { return budgetpkg.Spend{Total: 30} }, true)
+	want("once 30 counted twice", 20)
 }
 
 // Another gateway drops the waiting logs, here because it has another key. They are
