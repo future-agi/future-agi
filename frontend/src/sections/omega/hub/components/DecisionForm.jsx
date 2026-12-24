@@ -15,7 +15,7 @@ import useMediaQuery from "@mui/material/useMediaQuery";
 import { ConfirmDialog } from "src/components/custom-dialog";
 
 import { REASON_MAX } from "../constants";
-import { useDecision, useHubRules } from "../api/queries";
+import { useDecision, useHubRules, useStartReview } from "../api/queries";
 import {
   answerFlags,
   approveBlockers,
@@ -24,12 +24,22 @@ import {
   flagGroups,
   isSubmitter,
   reasonProblem,
+  reviewHeldBy,
 } from "../lib/decision";
 import {
   DISCLOSURE_FIELDS,
   disclosureGaps,
   disclosureShapeErrors,
 } from "../lib/disclosure";
+import { timeAgo } from "../lib/format";
+import {
+  NO_NOTE,
+  dropOldReviewDrafts,
+  dropReviewDraft,
+  readReviewDraft,
+  reviewDraftKey,
+  saveReviewDraft,
+} from "../lib/reviewDraft";
 import { checkTone } from "../lib/status";
 
 import ChangeNotesEditor from "./ChangeNotesEditor";
@@ -371,6 +381,9 @@ function barLine({
 // what is left as its description. Any No makes Request changes the
 // decision and drafts its reason; answering it Yes again while the draft is
 // untouched gives back the decision chosen before it (Approve, or none).
+// What is filled in stays in this browser until the decision is sent
+// (lib/reviewDraft.js), so a reload or a look at another page loses nothing.
+// While somebody else holds the review, sending waits for Take over.
 export default function DecisionForm({
   submission,
   onDecided,
@@ -378,6 +391,7 @@ export default function DecisionForm({
   diffError,
   diffLoading = false,
   onRetryDiff,
+  onLocked,
   viewer,
   onOpenFile,
   layout = stackedLayout,
@@ -398,27 +412,40 @@ export default function DecisionForm({
   const cardRef = useRef(null);
   const reasonInput = useRef(null);
   const pendingReasonFocus = useRef(false);
-  const prefill = useRef("");
+  // The review this person left unsent, if any.
+  const draftKey = reviewDraftKey(viewer, submission);
+  const job = submission.job?.id || null;
+  const [kept, setKept] = useState(() => readReviewDraft(draftKey, job));
+  const prefill = useRef(kept?.prefill || "");
   // True while Request changes is the decision because a No chose it, so a
   // later Yes can hand back the decision chosen before it (`beforeNo`:
   // Approve, or none).
-  const changesFromNo = useRef(false);
-  const beforeNo = useRef(null);
+  const changesFromNo = useRef(Boolean(kept?.changesFromNo));
+  const beforeNo = useRef(kept?.beforeNo || null);
+  // The rules version the ticks were made against.
+  const tickedFor = useRef(kept?.rulesVersion);
+  const sent = useRef(false);
   const rulesUnavailable = !rules || rulesError;
   const diffBusy =
     (approveDisabled || diffError) && (diffLoading || !diffError);
   const decide = useDecision(submission.id);
+  const takeOver = useStartReview(submission.id);
+  // The server's word counts when this computer's clock says the time is over.
+  const lockedOut = decide.error?.code === "OMEGA_HUB_REVIEW_LOCKED";
+  const heldBy = reviewHeldBy(submission, viewer?.email, lockedOut);
   // null until the reviewer picks one (or a No picks Request changes).
-  const [decision, setDecision] = useState(null);
+  const [decision, setDecision] = useState(kept?.decision || null);
   const [confirming, setConfirming] = useState(false);
-  const [acknowledged, setAcknowledged] = useState([]);
-  const [answers, setAnswers] = useState({});
-  const [checklist, setChecklist] = useState({});
+  const [startingOver, setStartingOver] = useState(false);
+  const [acknowledged, setAcknowledged] = useState(kept?.acknowledged || []);
+  const [answers, setAnswers] = useState(kept?.answers || {});
+  const [checklist, setChecklist] = useState(kept?.checklist || {});
   const [disclosure, setDisclosure] = useState(() =>
-    initialDisclosure(submission.draftDisclosure),
+    initialDisclosure(kept?.disclosure || submission.draftDisclosure),
   );
-  const [reason, setReason] = useState("");
-  const [notes, setNotes] = useState([]);
+  const [reason, setReason] = useState(kept?.reason || "");
+  const [notes, setNotes] = useState(kept?.notes || []);
+  const [openNote, setOpenNote] = useState(kept?.openNote || NO_NOTE);
   const [announcement, setAnnouncement] = useState("");
   const flags = submission.flags || [];
   const groups = useMemo(
@@ -445,6 +472,7 @@ export default function DecisionForm({
     answers,
     selfApproval,
   });
+  if (heldBy) blockers.push("take over the review");
   if (approveDisabled || diffError) blockers.push("the changes must load");
   if (rulesUnavailable) blockers.push("the review rules must load");
   // Request changes and Reject send a reason; Approve, or no decision yet,
@@ -463,7 +491,7 @@ export default function DecisionForm({
   // With no decision chosen there is nothing to send.
   let canSubmit = false;
   if (decision === "approve") canSubmit = approveReady;
-  else if (needsReason) canSubmit = !problem;
+  else if (needsReason) canSubmit = !problem && !heldBy;
   const disabled = !canSubmit || decide.isPending || rulesUnavailable;
   // Approve chosen and something in its way: the card's button and the bar's
   // stay in the tab order, off (aria-disabled), with the blockers line as
@@ -471,7 +499,8 @@ export default function DecisionForm({
   // press sends nothing. Every other off state is disabled as before.
   const approveBlocked = decision === "approve" && blockers.length > 0;
   const ref = `${submission.publisher}/${submission.name || submission.hints?.name || submission.id}${submission.version ? `@${submission.version}` : ""}`;
-  const decisionError = decide.isError && (
+  // Once the page knows who holds the review, the card says so itself.
+  const decisionError = decide.isError && !(lockedOut && heldBy) && (
     <Alert severity="error" data-testid="hub-decision-error">
       {decide.error.message}
       {decide.error.fix ? ` ${decide.error.fix}` : ""}
@@ -500,6 +529,75 @@ export default function DecisionForm({
     edited,
     selfApproval,
   });
+
+  // Ticks belong to the rules they were made against.
+  useEffect(() => {
+    if (!rules) return;
+    if (tickedFor.current && tickedFor.current !== rules.version)
+      setChecklist({});
+    tickedFor.current = rules.version;
+  }, [rules]);
+
+  useEffect(dropOldReviewDrafts, []);
+  const started =
+    decision !== null ||
+    Object.keys(answers).length > 0 ||
+    Object.values(checklist).some(Boolean) ||
+    edited > 0 ||
+    reason !== "" ||
+    notes.length > 0 ||
+    openNote.note !== "";
+  useEffect(() => {
+    if (sent.current) return;
+    if (!started) {
+      dropReviewDraft(draftKey);
+      return;
+    }
+    saveReviewDraft(draftKey, {
+      job,
+      rulesVersion: tickedFor.current,
+      decision,
+      acknowledged,
+      answers,
+      checklist,
+      disclosure,
+      reason,
+      notes,
+      openNote,
+      prefill: prefill.current,
+      changesFromNo: changesFromNo.current,
+      beforeNo: beforeNo.current,
+    });
+  }, [
+    started,
+    draftKey,
+    job,
+    decision,
+    acknowledged,
+    answers,
+    checklist,
+    disclosure,
+    reason,
+    notes,
+    openNote,
+  ]);
+  const startOver = () => {
+    setStartingOver(false);
+    setKept(null);
+    prefill.current = "";
+    changesFromNo.current = false;
+    beforeNo.current = null;
+    setDecision(null);
+    setAcknowledged([]);
+    setAnswers({});
+    setChecklist({});
+    setDisclosure(initialDisclosure(submission.draftDisclosure));
+    setReason("");
+    setNotes([]);
+    setOpenNote(NO_NOTE);
+    decide.reset();
+    setAnnouncement("The review is empty again.");
+  };
 
   useEffect(() => {
     if (!pendingReasonFocus.current || !reasonInput.current) return;
@@ -591,10 +689,18 @@ export default function DecisionForm({
     });
     try {
       const result = await decide.mutateAsync(payload);
+      sent.current = true;
+      dropReviewDraft(draftKey);
       setConfirming(false);
       onDecided?.(result, decision);
-    } catch {
-      // The form shows decide.error (and the rules-changed state).
+    } catch (error) {
+      // The form shows decide.error (and the rules-changed state). Somebody
+      // took the review over: the page reads it again, and Take over shows on
+      // the card, so a box in front of it closes.
+      if (error?.code === "OMEGA_HUB_REVIEW_LOCKED") {
+        setConfirming(false);
+        onLocked?.();
+      }
     }
   };
 
@@ -756,6 +862,69 @@ export default function DecisionForm({
       >
         Decision
       </Typography>
+      {kept && (
+        <Alert
+          severity="info"
+          role="status"
+          data-testid="hub-review-draft"
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              disabled={decide.isPending}
+              onClick={() => setStartingOver(true)}
+            >
+              Start over
+            </Button>
+          }
+        >
+          {`Your unsent review is back. Last change: ${timeAgo(kept.at)}.${kept.newRun ? " The checks ran again since, so answer the flags and tick the list once more." : ""}`}
+        </Alert>
+      )}
+      <ConfirmDialog
+        open={startingOver}
+        title="Start this review over?"
+        onClose={() => setStartingOver(false)}
+        content={
+          <Typography typography="s2">
+            Every answer, tick, edit and reason on this page is removed.
+          </Typography>
+        }
+        action={
+          <Button
+            variant="contained"
+            color="error"
+            onClick={startOver}
+            data-testid="hub-review-start-over"
+          >
+            Start over
+          </Button>
+        }
+      />
+      {heldBy && (
+        <Alert
+          severity="warning"
+          role="status"
+          data-testid="hub-decision-held"
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              disabled={takeOver.isPending}
+              onClick={() => {
+                decide.reset();
+                cardRef.current?.focus();
+                takeOver.mutate(true);
+              }}
+            >
+              Take over
+            </Button>
+          }
+        >
+          {`${heldBy} is reviewing this. Take over before you decide.`}
+          {takeOver.isError ? ` ${takeOver.error.message}` : ""}
+        </Alert>
+      )}
       {rulesChanged ? (
         rulesChangedAlert
       ) : (
@@ -867,6 +1036,8 @@ export default function DecisionForm({
                 notes={notes}
                 onChange={setNotes}
                 files={submission.files}
+                open={openNote}
+                onOpen={setOpenNote}
               />
             </>
           )}
@@ -1091,6 +1262,7 @@ DecisionForm.propTypes = {
   diffError: PropTypes.object,
   diffLoading: PropTypes.bool,
   onRetryDiff: PropTypes.func,
+  onLocked: PropTypes.func,
   viewer: PropTypes.object,
   onOpenFile: PropTypes.func,
   layout: PropTypes.func,

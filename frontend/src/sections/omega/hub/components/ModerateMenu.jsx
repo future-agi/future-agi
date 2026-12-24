@@ -19,10 +19,16 @@ import {
   REMOVAL_CATEGORIES,
   UNRANK_REASONS,
 } from "../constants";
-import { useEntryAction, useLikers, useMaintainerYank } from "../api/queries";
+import {
+  useEntryAction,
+  useLikers,
+  useMaintainerUnyank,
+  useMaintainerYank,
+} from "../api/queries";
 import { formatDateTime } from "../lib/format";
 
 import HubIcon from "./HubIcon";
+import { HubError } from "./HubStates";
 import MoveDialog from "./MoveDialog";
 
 const ACTIONS = {
@@ -41,6 +47,12 @@ const ACTIONS = {
     consequence: MODERATION_CONSEQUENCES.yank_version,
     danger: true,
   },
+  unyank: {
+    title: "Undo the yank",
+    button: "Undo the yank",
+    consequence:
+      "This version can be the latest one again, and its public reason goes away. The publisher is told by email.",
+  },
   remove: {
     choice: "category",
     options: REMOVAL_CATEGORIES,
@@ -56,7 +68,13 @@ const ACTIONS = {
 // "Maintainer"; ModerateMenu below offers them on a button of their own.
 // Each action needs a private note, except yank, whose reason is public and
 // emailed; every destructive one confirms with the entry's name.
-export function useModeration({ entry, version }) {
+export function useModeration({
+  entry,
+  version,
+  versionStatus,
+  yankedReason,
+  onYanked,
+}) {
   const [action, setAction] = useState(null);
   const [choice, setChoice] = useState("");
   const [note, setNote] = useState("");
@@ -65,17 +83,19 @@ export function useModeration({ entry, version }) {
   const publisher = entry.publisher?.handle;
   const entryAction = useEntryAction(publisher, entry.name);
   const yank = useMaintainerYank(publisher, entry.name);
+  const unyank = useMaintainerUnyank(publisher, entry.name);
   const likers = useLikers(publisher, entry.name, showLikers);
-  const spec =
-    action && (action !== "yank" || version) ? ACTIONS[action] : null;
-  const pending = entryAction.isPending || yank.isPending;
-  const error = entryAction.error || yank.error;
+  const onVersion = action === "yank" || action === "unyank";
+  const spec = action && (!onVersion || version) ? ACTIONS[action] : null;
+  const pending = entryAction.isPending || yank.isPending || unyank.isPending;
+  const error = entryAction.error || yank.error || unyank.error;
 
   const choose = (key) => {
     if (key === "likers") return setShowLikers(true);
     if (key === "move") return setMoving(true);
     entryAction.reset();
     yank.reset();
+    unyank.reset();
     setChoice(ACTIONS[key].options?.[0] || "");
     setNote("");
     return setAction(key);
@@ -84,8 +104,10 @@ export function useModeration({ entry, version }) {
     if (pending || !spec || (action === "yank" ? !choice.trim() : !note.trim()))
       return;
     try {
-      if (action === "yank")
+      if (action === "yank") {
         await yank.mutateAsync({ version, reason: choice || note });
+        onYanked?.(version);
+      } else if (action === "unyank") await unyank.mutateAsync({ version, note });
       else if (action === "unrank")
         await entryAction.mutateAsync({ action, reason: choice, note });
       else if (action === "remove")
@@ -100,7 +122,12 @@ export function useModeration({ entry, version }) {
     entry.ranked === false
       ? { key: "rerank", label: "Rank again" }
       : { key: "unrank", label: "Unrank" },
-    ...(version ? [{ key: "yank", label: `Yank version ${version}` }] : []),
+    ...(version && versionStatus === "yanked"
+      ? [{ key: "unyank", label: `Undo the yank of ${version}` }]
+      : []),
+    ...(version && versionStatus !== "yanked"
+      ? [{ key: "yank", label: `Yank version ${version}` }]
+      : []),
     { key: "remove", label: "Remove", danger: true },
     { key: "move", label: "Move or rename" },
     { key: "likers", label: "Show likers" },
@@ -114,14 +141,21 @@ export function useModeration({ entry, version }) {
         title={
           action === "yank" && version
             ? `Yank version ${publisher}/${entry.name}@${version}?`
-            : spec?.danger
-              ? `${spec.button} ${publisher}/${entry.name}?`
-              : spec?.title
+            : action === "unyank" && version
+              ? `Undo the yank of ${publisher}/${entry.name}@${version}?`
+              : spec?.danger
+                ? `${spec.button} ${publisher}/${entry.name}?`
+                : spec?.title
         }
         content={
           <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
             {spec?.consequence && (
               <Typography typography="s2">{spec.consequence}</Typography>
+            )}
+            {action === "unyank" && yankedReason && (
+              <Typography typography="s2">
+                {`It was yanked for this reason: ${yankedReason}`}
+              </Typography>
             )}
             {spec?.choice === "reason" || spec?.choice === "category" ? (
               <TextField
@@ -186,7 +220,14 @@ export function useModeration({ entry, version }) {
       >
         <DialogTitle>Likers (maintainers only)</DialogTitle>
         <DialogContent>
-          {(likers.data || []).length === 0 ? (
+          {likers.isError ? (
+            <HubError
+              compact
+              title="The likers did not load"
+              error={likers.error}
+              onRetry={() => likers.refetch()}
+            />
+          ) : (likers.data || []).length === 0 ? (
             <Typography typography="s2" color="text.secondary">
               {likers.isLoading ? "Loading…" : "Nobody has liked this entry."}
             </Typography>
@@ -210,9 +251,9 @@ export function useModeration({ entry, version }) {
 
 // The maintainer-only Moderate button and menu, for a screen that has no
 // More menu to hold the actions.
-export default function ModerateMenu({ entry, version }) {
+export default function ModerateMenu({ entry, version, versionStatus }) {
   const [anchor, setAnchor] = useState(null);
-  const moderation = useModeration({ entry, version });
+  const moderation = useModeration({ entry, version, versionStatus });
   return (
     <>
       <Button
@@ -252,4 +293,5 @@ export default function ModerateMenu({ entry, version }) {
 ModerateMenu.propTypes = {
   entry: PropTypes.object.isRequired,
   version: PropTypes.string,
+  versionStatus: PropTypes.string,
 };

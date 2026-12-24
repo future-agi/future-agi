@@ -22,6 +22,11 @@ vi.mock("src/sections/omega/shared", async (importOriginal) => ({
   ...(await importOriginal()),
   useOmegaSession: () => session,
 }));
+// A plan whose replica limit is 2; without one the form starts at 1 to 1.
+vi.mock("../lib/useDeploymentPlan", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useDeploymentPlan: () => "developer",
+}));
 
 beforeEach(() => {
   auth.role = "Owner";
@@ -111,15 +116,16 @@ describe("New deployment Studio & scale-to-zero reconciliation (C1194)", () => {
     expect(studioSwitch).toBeChecked();
     expect(screen.getByTestId("scaling-min-replicas")).toHaveValue(1);
     const raiseNote = screen.getByTestId("studio-min-replicas-note");
-    expect(raiseNote).toHaveTextContent(/Minimum replicas was raised to 1/i);
-    expect(raiseNote).toHaveTextContent(/replica 0/i);
+    expect(raiseNote).toHaveTextContent(
+      "Min replicas was raised to 1: the Studio page needs a replica that stays on.",
+    );
 
     // Switching back to Scale to zero turns Studio off with a clear note.
     await userEvent.click(screen.getByTestId("scaling-mode-zero"));
     expect(screen.getByTestId("scaling-min-replicas")).toHaveValue(0);
     expect(studioSwitch).not.toBeChecked();
     const offNote = screen.getByTestId("studio-min-replicas-note");
-    expect(offNote).toHaveTextContent(/Studio page was turned off/i);
+    expect(offNote).toHaveTextContent("The Studio page was turned off");
   });
 
   it("reconciles a redeploy base that has studio:true without scaling so minReplicas starts at 1", async () => {
@@ -155,7 +161,7 @@ describe("New deployment Studio & scale-to-zero reconciliation (C1194)", () => {
       tracing: { ...DEFAULT_TRACING },
     });
     expect(invalid.ok).toBe(false);
-    expect(invalid.studioError).toMatch(/at least 1 warm replica/i);
+    expect(invalid.studioError).toMatch(/needs a replica that stays on/);
 
     const validOff = settingsProblems({
       name: "qa-dep-1",
@@ -226,7 +232,7 @@ describe("New deployment Studio & scale-to-zero reconciliation (C1194)", () => {
     expect(screen.getByTestId("tracing-enable-switch")).not.toBeChecked();
     await userEvent.click(screen.getByTestId("wizard-continue"));
     const review = screen.getByTestId("deploy-review");
-    expect(review).toHaveTextContent("Off ($0 zero-retention)");
+    expect(review).toHaveTextContent("Observe tracingOff");
     expect(review).toHaveTextContent("0–2 replicas");
     expect(review).not.toHaveTextContent("10/replica server default");
     expect(review).not.toHaveTextContent("300s server default");
@@ -275,8 +281,7 @@ describe("New deployment Studio & scale-to-zero reconciliation (C1194)", () => {
     await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
     const [payload] = api.create.mock.calls[0];
     expect(payload.observe).toEqual({ enabled: true, captureContent: true });
-    expect(payload.tracing).toEqual(expect.objectContaining({ enabled: true }));
-    expect(payload.tracing.projectName).toMatch(/^deploy-/);
+    expect(payload).not.toHaveProperty("tracing");
     expect(api.updateTracing).not.toHaveBeenCalled();
   });
 });

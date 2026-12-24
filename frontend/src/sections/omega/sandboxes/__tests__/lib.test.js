@@ -168,7 +168,10 @@ describe("exec output (unit)", () => {
   });
 
   it("says a command on a hibernated sandbox waits for it to resume, then runs as any other", () => {
-    const waking = startExec("echo woke", { waking: true, runningLimit: 4 });
+    const waking = startExec("echo woke", {
+      waking: true,
+      runningLimit: { max: 4, by: "server" },
+    });
     expect(describeOutcome(waking)).toBe("Resuming the sandbox…");
     const running = applyExecEvent(waking, {
       event: "started",
@@ -187,8 +190,11 @@ describe("exec output (unit)", () => {
       message:
         "Sandbox is hibernated and could not resume for this call: This workspace already has 4 active sandboxes (the limit is 4). Hibernate or destroy one first. Then retry this call.",
     };
-    const waking = (runningLimit) =>
-      startExec("ls", { waking: true, runningLimit });
+    const waking = (max, by = "server") =>
+      startExec("ls", {
+        waking: true,
+        runningLimit: max === null ? null : { max, by },
+      });
     expect(applyExecEnd(waking(4), atCap)).toMatchObject({
       status: "failed",
       error:
@@ -196,6 +202,12 @@ describe("exec output (unit)", () => {
     });
     expect(applyExecEnd(waking(1), atCap).error).toBe(
       "The sandbox couldn't resume, so the command didn't run. This workspace is at its limit of 1 running sandbox. Hibernate or delete one, then run the command again.",
+    );
+    expect(applyExecEnd(waking(5, "plan"), atCap).error).toBe(
+      "The sandbox couldn't resume, so the command didn't run. You are at the limit of your plan: 5 running sandboxes, in all workspaces of your organization together. Hibernate or delete one, then run the command again.",
+    );
+    expect(applyExecEnd(waking(0, "plan"), atCap).error).toBe(
+      "The sandbox couldn't resume, so the command didn't run. Your plan allows no running sandboxes.",
     );
     expect(applyExecEnd(waking(null), atCap).error).toBe(
       "The sandbox couldn't resume, so the command didn't run. This workspace is at its limit of running sandboxes. Hibernate or delete one, then run the command again.",
