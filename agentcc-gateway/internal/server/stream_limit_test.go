@@ -15,6 +15,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
 const testStreamLimit = 400 * time.Millisecond
@@ -209,7 +210,7 @@ func TestAStreamStillEndsAtTheLimitsOnTheWholeAnswer(t *testing.T) {
 // The first words have the timeout, whatever keep-alives come before them.
 func TestAStreamHasTheTimeoutForItsFirstWords(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+		if r.Method != http.MethodPost {
 			_, _ = io.WriteString(w, `{"data":[]}`)
 			return
 		}
@@ -217,15 +218,43 @@ func TestAStreamHasTheTimeoutForItsFirstWords(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		for r.Context().Err() == nil {
 			_, _ = io.WriteString(w, ": waiting\n\n")
+			if strings.HasSuffix(r.URL.Path, "/messages") {
+				_, _ = io.WriteString(w, "event: ping\ndata: {\"type\": \"ping\"}\n\n")
+			}
 			w.(http.Flusher).Flush()
 			time.Sleep(testStreamLimit / 8)
 		}
 	}))
 	t.Cleanup(upstream.Close)
-	gateway, _ := limitedGateway(t, upstream.URL, testStreamLimit, testStreamLimit, time.Minute, &callEndPlugin{})
-	began := time.Now()
-	resp, body := postStream(t, gateway, chatRoute, nil)
-	if took := time.Since(began); resp.StatusCode != http.StatusGatewayTimeout || took > 4*testStreamLimit {
-		t.Errorf("answered %d after %s, want 504 after about %s: %s", resp.StatusCode, took, testStreamLimit, body)
+	for _, route := range eventRoutes {
+		t.Run(route.name, func(t *testing.T) {
+			t.Parallel()
+			plugin := &callEndPlugin{}
+			gateway, _ := limitedGateway(t, upstream.URL, testStreamLimit, testStreamLimit, 10*testStreamLimit, plugin)
+			began := time.Now()
+			_, body := postStream(t, gateway, route, nil)
+			if took := time.Since(began); took > 5*testStreamLimit || plugin.status.Load() != http.StatusGatewayTimeout {
+				t.Errorf("recorded as %d after %s, want 504 after about %s: %s", plugin.status.Load(), took, testStreamLimit, body)
+			}
+		})
+	}
+}
+
+func TestKeepsAlive(t *testing.T) {
+	for raw, want := range map[string]bool{
+		": waiting\n\n": true,
+		":\r\n\r\n":     true,
+		"event: ping\ndata: {\"type\": \"ping\"}\n\n":          true,
+		"event: keepalive\ndata: {\"type\":\"keepalive\"}\n\n": true,
+		"data: {\"candidates\":[]}\n\n":                        false,
+		": waiting\ndata: {\"candidates\":[]}\n\n":             false,
+		"event: message_start\ndata: {}\n\n":                   false,
+		"[{\"candidates\":[]}":                                 false,
+		"":                                                     true,
+	} {
+		ev, _ := streaming.NewEventReader(strings.NewReader(raw)).Next()
+		if got := keepsAlive(ev); got != want {
+			t.Errorf("%q: %v, want %v", raw, got, want)
+		}
 	}
 }

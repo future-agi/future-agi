@@ -16,12 +16,12 @@ no test is not listed here as a feature.
   ended with a 504 `gateway_timeout` event when it reached the shorter of them,
   also while words still arrived.
 - What the provider sends to keep a connection open, such as a `ping` event,
-  counts as a sign of life once the first words are there.
+  counts as a sign of life once the first words are there, and not before.
 - Three limits still bound the whole answer: `server.max_request_timeout`
   (300 s by default), the caller's `x-agentcc-timeout` and, on chat, the
   caller's `x-agentcc-deadline-ms`.
-- A provider that was still sending when one of these three ended the stream is
-  no longer counted as failing.
+- A provider that was still sending when one of these three ended the stream,
+  if only to keep the connection open, is no longer counted as failing.
 - `x-agentcc-timeout-ms` on a stream is the time for the first words and for
   each silence.
 - This holds for every route that streams: chat, Messages, Responses,
@@ -34,8 +34,10 @@ Proof: `TestAStreamThatStillArrivesOutlivesTheTimeout`,
 `TestDoStreamKeepsAnAnswerThatStillArrives`.
 
 **Who notices:** callers whose long answers ended after a minute. Operators: a
-long stream now holds its place among the provider's `max_concurrent` calls,
-and its hold on a budget, for as long as it runs. **What to do:** nothing. For
+long stream now holds its place among the provider's `max_concurrent` calls and
+the gateway's own calls in flight (all, and those of one organization), the size
+of its request, and its hold on a budget, for as long as it runs.
+**What to do:** nothing. For
 answers of more than 5 minutes, raise `server.max_request_timeout`. To end
 streams earlier, lower it, or send `x-agentcc-timeout`.
 
