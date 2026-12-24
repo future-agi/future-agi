@@ -1068,7 +1068,8 @@ def test_the_sample_read_is_bounded_by_config_window_and_count(
         live,
         f"ORDER BY {version_column} DESC",
         "LIMIT 1 BY id",
-        "output_bool IS NOT NULL AND (error = 0",
+        "(error = 0",
+        "(output_bool IS NOT NULL AND row_completed) AS row_scored",
         "WHERE row_live AND row_scored AND target_type = %(target)s",
         "AND row_key IS NOT NULL",
         "toString(row_key) NOT IN ('', '00000000-0000-0000-0000-000000000000')",
@@ -1101,7 +1102,10 @@ def test_the_sample_read_names_each_units_column_and_no_other():
             "c1", unit, start, start + DAY, 200, "SCORE"
         )
         assert f"{column} AS row_key" in query
-        assert "output_float IS NOT NULL AND isFinite(output_float)" in query
+        assert (
+            "output_float IS NOT NULL AND isFinite(output_float) AND row_completed"
+            in query
+        )
         assert params["target"] == unit.removesuffix("s")
     with pytest.raises(KeyError):
         sql.rescore_sample_query("c1", "users", start, start + DAY, 200, "SCORE")

@@ -243,14 +243,18 @@ RESCORE_ROW_COLUMNS = {
 
 
 def _scored_rows(config_id, start, end, output, table=None, column=None):
+    # Imported here: why_series imports this module.
+    from tracer.services.clickhouse.v2.query_builders.why_series import (
+        EVAL_COUNTED,
+    )
+
     table, live = eval_logger_source(include_cdc_tombstone_guard=True, table=table)
-    scored = {
-        "PASS_FAIL": f"output_bool IS NOT NULL AND ({eval_completed_predicate(table)})",
-        "SCORE": "output_float IS NOT NULL AND isFinite(output_float)",
-    }[output]
+    scored = EVAL_COUNTED[output]
     key = f", {column} AS row_key" if column else ""
     source = f"""(
-        SELECT id, target_type{key}, ({live}) AS row_live, ({scored}) AS row_scored
+        SELECT id, target_type{key}, ({live}) AS row_live,
+            ({eval_completed_predicate(table)}) AS row_completed,
+            ({scored}) AS row_scored
         FROM {table}
         PREWHERE custom_eval_config_id = toUUID(%(config_id)s)
           AND created_at >= %(start)s AND created_at < %(end)s

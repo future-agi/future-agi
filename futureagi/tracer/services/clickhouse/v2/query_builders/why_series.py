@@ -4,7 +4,9 @@ System metrics read the spans hourly aggregate states, with the same merge
 expressions as the dashboard's unfiltered graphs. Eval metrics read the eval
 logger table, bounded by one eval config and the window; that table has no
 project column, so the caller checks the config belongs to the project first.
-Buckets are UTC hours or days, whatever the server's time zone.
+Eval series count only completed rows with an output, so a score series can
+differ from the dashboard graph, which averages every live score. Buckets
+are UTC hours or days, whatever the server's time zone.
 
 A system series can be narrowed to the spans with given attribute or service
 values (``scope_filters``). A narrowed series reads each span's latest live
@@ -43,11 +45,18 @@ SYSTEM_METRICS = {
     "cost": ("sumMerge(cost_sum)", "USD"),
     "span_count": ("countMerge(n)", "spans"),
 }
-# Eval output type -> the value the dashboard's eval graph plots, in percent.
-EVAL_VALUES = {
-    PASS_FAIL: "avgIf(if(output_bool = 1, 100.0, 0.0),"
-    " output_bool IS NOT NULL AND row_completed)",
-    SCORE: "avg(output_float) * 100",
+# Eval output type -> the eval rows the Why metric counts: completed rows with
+# a usable output. The series, its per-segment breakdown and the version sample
+# all read these rows, so a point's units are the denominator of its value.
+EVAL_COUNTED = {
+    PASS_FAIL: "output_bool IS NOT NULL AND row_completed",
+    SCORE: "output_float IS NOT NULL AND isFinite(output_float) AND row_completed",
+}
+# Eval output type -> the value of one counted row, in percent. Counted rows
+# all have a finite score, so sums over them are numbers.
+EVAL_ROW_VALUES = {
+    PASS_FAIL: "if(output_bool = 1, 100.0, 0.0)",
+    SCORE: "assumeNotNull(output_float) * 100",
 }
 # Scope filter keys: the service name, or a span attribute as "attr:<key>".
 SERVICE_NAME = "service_name"
@@ -163,7 +172,8 @@ def system_series_query(
 
 def eval_series_query(config_id, start, end, bucket, output) -> tuple[str, dict]:
     """Pass rate of a pass/fail eval, or the mean score of a score eval, as a
-    percentage; ``units`` counts every live row, as the dashboard does.
+    percentage; ``units`` counts the completed, scored rows the value is
+    computed over (``EVAL_COUNTED``).
 
     The read keeps the newest version of each row without ``FINAL``: the
     config and window prune first (the legacy table's sort key does not lead
@@ -175,9 +185,11 @@ def eval_series_query(config_id, start, end, bucket, output) -> tuple[str, dict]
     table, live = eval_logger_source(include_cdc_tombstone_guard=True)
     completed = eval_completed_predicate(table)
     version = eval_logger_version_column(table)
+    counted = EVAL_COUNTED[output]
     sql = f"""
     SELECT {_bucket(bucket, "created_at")} AS t,
-        ifNotFinite({EVAL_VALUES[output]}, NULL) AS value, count() AS units
+        ifNotFinite(avgIf({EVAL_ROW_VALUES[output]}, {counted}), NULL) AS value,
+        countIf({counted}) AS units
     FROM (
         SELECT id, created_at, output_bool, output_float,
             ({live}) AS row_live, ({completed}) AS row_completed
