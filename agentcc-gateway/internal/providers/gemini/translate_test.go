@@ -1449,8 +1449,8 @@ func TestTranslateRequest_FunctionResponseTurnTakesNoText(t *testing.T) {
 		},
 		{
 			name:     "the same turns when more history follows",
-			messages: []models.Message{ask, call("a"), result("a"), text("user", "next"), text("assistant", "done")},
-			want:     []string{"user: ask", "model: Looking it up. fc:a", "user: fr:a", "user: next", "model: done"},
+			messages: []models.Message{ask, call("a"), result("a"), text("user", "next"), text("assistant", "done"), text("user", "thanks")},
+			want:     []string{"user: ask", "model: Looking it up. fc:a", "user: fr:a", "user: next", "model: done", "user: thanks"},
 		},
 		{
 			name:     "system reminder after a tool result",
