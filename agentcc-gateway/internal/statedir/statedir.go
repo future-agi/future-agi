@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -45,8 +46,8 @@ var (
 	// limits say.
 	ErrDiskFull = errors.New("the disk of the state folder is full")
 
-	// errDamaged is why Load sets a record aside.
-	errDamaged = errors.New("the record is cut off or damaged")
+	// ErrDamaged is returned for a record that lost its end or its first line.
+	ErrDamaged = errors.New("the record is cut off or damaged")
 )
 
 // Root is the folder one running gateway keeps its state in.
@@ -342,7 +343,7 @@ func (d *Dir) Open(name string) (header []byte, body *Body, err error) {
 	}()
 	line, err := bufio.NewReader(io.LimitReader(f, maxHeaderBytes)).ReadBytes('\n')
 	if errors.Is(err, io.EOF) {
-		return nil, nil, errDamaged
+		return nil, nil, ErrDamaged
 	}
 	if err != nil {
 		return nil, nil, err
@@ -350,14 +351,14 @@ func (d *Dir) Open(name string) (header []byte, body *Body, err error) {
 	length, header, _ := bytes.Cut(line[:len(line)-1], []byte{' '})
 	size, err := strconv.ParseInt(string(length), 10, 64)
 	if err != nil || size < 0 {
-		return nil, nil, errDamaged
+		return nil, nil, ErrDamaged
 	}
 	info, err := f.Stat()
 	if err != nil {
 		return nil, nil, err
 	}
 	if info.Size() != int64(len(line))+size {
-		return nil, nil, errDamaged
+		return nil, nil, ErrDamaged
 	}
 	if _, err := f.Seek(int64(len(line)), io.SeekStart); err != nil {
 		return nil, nil, err
@@ -408,10 +409,15 @@ func (d *Dir) forget(name string) {
 	}
 }
 
+// loadReaders is how many records Load reads at a time: after a reboot each one
+// waits for the disk.
+const loadReaders = 16
+
 // Load calls read with every record's header and counts the record for the
 // owner it returns. A damaged record, or one that read returns an error for,
 // is moved to a subfolder: it is never given out and takes no share. A record
-// that the disk does not give now stays, and keeps its share.
+// that the disk does not give now stays, and keeps its share. Several records
+// are read at a time, in no order, but read is called for one at a time.
 func (d *Dir) Load(read func(name string, header []byte) (owner string, err error)) {
 	d.mu.Lock()
 	names := make([]string, 0, len(d.records))
@@ -420,28 +426,47 @@ func (d *Dir) Load(read func(name string, header []byte) (owner string, err erro
 	}
 	d.mu.Unlock()
 
+	var one sync.Mutex // for read and what follows
 	aside, failed := 0, 0
 	var asideErr, failedErr error
-	for _, name := range names {
+	load := func(name string) {
 		header, body, err := d.Open(name)
-		var owner string
 		if err == nil {
 			body.Close()
+		}
+		one.Lock()
+		defer one.Unlock()
+		var owner string
+		if err == nil {
 			owner, err = read(name, header)
-		} else if !errors.Is(err, errDamaged) {
+		} else if !errors.Is(err, ErrDamaged) {
 			failed, failedErr = failed+1, err
-			continue
+			return
 		}
 		if err == nil {
 			d.setOwner(name, owner)
-			continue
+			return
 		}
 		if moveErr := d.setAside(name); moveErr != nil {
 			failed, failedErr = failed+1, moveErr
-			continue
+			return
 		}
 		aside, asideErr = aside+1, err
 	}
+	next := make(chan string)
+	var readers sync.WaitGroup
+	for range min(loadReaders, len(names)) {
+		readers.Go(func() {
+			for name := range next {
+				load(name)
+			}
+		})
+	}
+	for _, name := range names {
+		next <- name
+	}
+	close(next)
+	readers.Wait()
 	if aside > 0 {
 		if err := d.Sync(); err != nil {
 			failedErr = err
@@ -478,6 +503,29 @@ func (d *Dir) setAside(name string) error {
 		return err
 	}
 	d.forget(name)
+	return nil
+}
+
+// RemoveSetAside removes the records that Load has set aside and that were
+// written before t.
+func (d *Dir) RemoveSetAside(t time.Time) error {
+	folder := filepath.Join(d.path, unreadableDir)
+	entries, err := os.ReadDir(folder)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil || !info.ModTime().Before(t) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(folder, e.Name())); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

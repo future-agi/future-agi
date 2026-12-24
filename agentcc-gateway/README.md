@@ -372,6 +372,10 @@ state_dir:
 - Files may take half of `max_mb`, and one organization's files a quarter, 50,000 files at most. An upload past that answers `file_storage_full` (413 for the organization, 507 for the gateway or for a full disk) until files are deleted. **Files do not expire here**, as they do in Redis.
 - Responses may take a fifth, and one organization's responses a tenth. They expire 24 hours after they were made. A response that does not fit is kept in memory only, and the log says so.
 - Every limit counts the space on the disk: a file or a response takes at least 4 KB.
+- Two organizations whose files fill their shares leave no room for the files of a third. Raise `max_mb`, or delete files.
+- To update the gateway, stop the old one before the new one starts. A new one that runs without the folder does not try again: it uses the folder after its next restart.
+- The gateway reads the first line of every record before it serves anybody. After a reboot, 50,000 records took up to 3 seconds on a network disk (SSD).
+- A file that got damaged on the disk answers `file_damaged` (410) to a download, a response `response_damaged`. A damaged response is deleted 24 hours after it was written; a damaged file stays until you delete it.
 - A background response that its provider had not finished when the gateway stopped cannot be fetched afterwards. It can still be continued with `previous_response_id`.
 - One gateway uses a folder. A second one that names it waits up to 60 seconds for the first to stop, before it serves anybody, and then runs without the folder. The log says both. Several replicas need Redis.
 - With Redis the folder is not used, and nothing is copied from one to the other: after a move to Redis, the files and responses in the folder answer 404 until the gateway runs without Redis again. Download what you still need first.

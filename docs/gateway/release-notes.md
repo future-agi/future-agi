@@ -117,6 +117,9 @@ each batch that has to run.
   and responses along.
 - Erasing an organization in the app does not remove its files and responses
   from the folder. The gateway's README, State without Redis, says how to.
+- A file or a response that got damaged on the disk answers 410 with
+  `file_damaged` or `response_damaged`. A damaged response is deleted 24 hours
+  after it was written.
 - A download is sent from the disk as it is read. Before, the gateway held the
   whole file in memory for it.
 - Expired responses are now removed from memory too. They were hidden, but
@@ -130,6 +133,9 @@ Proof: `TestARecordSurvivesAKill`, `TestDirStore_ARestartKeepsFiles`,
 `TestDirStore_ARestartKeepsResponses`,
 `TestDirStore_OneOrganizationTakesHalfAtMost`,
 `TestDirStore_ExpiredResponsesLeaveWithoutACaller`,
+`TestDirStore_ADamagedAnswerLeavesTheDiskAfterItsTime`,
+`TestAServingGatewayRemovesExpiredResponsesFromTheDisk`,
+`TestStateDirNeverSendsACutOffFile`, `TestStateDirNeverSendsACutOffResponse`,
 `TestStateDirDownloadIsNotReadIntoMemory`,
 `TestStateDirKeepsFilesAndResponsesOverARestart`,
 `TestARunningGatewayKeepsItsStateFolderToItself`.

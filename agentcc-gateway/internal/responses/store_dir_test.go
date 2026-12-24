@@ -2,9 +2,11 @@ package responses
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -219,9 +221,87 @@ func TestDirStore_ACutOffAnswerIsAnError(t *testing.T) {
 	if err := os.Truncate(record, info.Size()-1); err != nil {
 		t.Fatal(err)
 	}
-	if r, err := s.GetErr("a", "org-1"); err == nil || r != nil {
+	if r, err := s.GetErr("a", "org-1"); !errors.Is(err, statedir.ErrDamaged) || r != nil {
 		t.Fatalf("read %+v, %v", r, err)
 	}
+}
+
+// What an answer said does not outlive its day because its record is damaged.
+func TestDirStore_ADamagedAnswerLeavesTheDiskAfterItsTime(t *testing.T) {
+	path := t.TempDir()
+	const ttl = time.Hour
+	s, stop := openDirStore(t, path, ttl)
+	for _, id := range []string{"old", "new"} {
+		s.PutBound(id, "org-1", "", []byte("the answer"))
+		record := filepath.Join(path, "responses", storeKey{orgID: "org-1", id: id}.recordName()+".rec")
+		if err := os.Truncate(record, 100); err != nil {
+			t.Fatal(err)
+		}
+		written := time.Now()
+		if id == "old" {
+			written = written.Add(-ttl - time.Minute)
+		}
+		if err := os.Chtimes(record, written, written); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stop()
+
+	s, _ = openDirStore(t, path, ttl)
+	aside := func() []string {
+		names, err := filepath.Glob(filepath.Join(path, "responses", "unreadable", "*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return names
+	}
+	if names := aside(); len(names) != 2 {
+		t.Fatalf("set aside: %v, want both", names)
+	}
+	s.CleanExpired()
+	if names := aside(); len(names) != 1 || !strings.Contains(names[0], storeKey{orgID: "org-1", id: "new"}.recordName()) {
+		t.Fatalf("after the clean-up: %v, want the new one", names)
+	}
+}
+
+// Each event of a stream names the response again. Only the first one and the
+// checked answer are written.
+func TestDirStore_AStreamedAnswerIsWrittenTwice(t *testing.T) {
+	path := t.TempDir()
+	s, stop := openDirStore(t, path, time.Hour)
+	record := filepath.Join(path, "responses", storeKey{orgID: "org-1", id: "a"}.recordName()+".rec")
+	written := func() os.FileInfo {
+		t.Helper()
+		info, err := os.Stat(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	s.PutBound("a", "org-1", "upstream", nil) // response.created
+	created := written()
+	s.PutBound("a", "org-1", "upstream", nil) // response.in_progress
+	if !os.SameFile(created, written()) {
+		t.Error("the same id and binding were written again")
+	}
+	s.PutBound("a", "org-1", "other", nil)
+	if os.SameFile(created, written()) {
+		t.Error("another binding was not written")
+	}
+	s.PutBound("a", "org-1", "other", []byte("the answer"))
+	s.PutBound("a", "org-1", "other", nil) // the id starts anew: the answer goes
+	stop()
+
+	s, stop = openDirStore(t, path, time.Hour)
+	mustRead(t, s, "a", "org-1", "")
+	if !s.CanContinue("a", "org-1", "other") {
+		t.Error("the binding is lost")
+	}
+	s.PutBound("a", "org-1", "other", nil)
+	s.PutBound("a", "org-1", "other", []byte("the answer"))
+	stop()
+	s, _ = openDirStore(t, path, time.Hour)
+	mustRead(t, s, "a", "org-1", "the answer")
 }
 
 func TestDirStore_FewResponsesWaitForEachOther(t *testing.T) {
