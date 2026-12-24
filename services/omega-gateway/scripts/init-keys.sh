@@ -37,8 +37,22 @@ chmod 700 "$KEYS_DIR"
 # do not belong together. Bash itself makes the lock file, because not every
 # machine has `flock`, and `mkdir` lets two win at once on Ubuntu 26.04.
 LOCK="${KEYS_DIR}/.lock"
+# Whether the run that made the lock was killed: it wrote its process number and
+# this machine's name into it. Only a process of the same user can be asked for.
+is_left_behind() {
+  local pid host
+  { read -r pid host < "$LOCK"; } 2>/dev/null || return 1
+  [[ "$pid" =~ ^[0-9]+$ && "$host" == "${HOSTNAME:-}" && ( -O "$LOCK" || "$EUID" == 0 ) ]] || return 1
+  ! kill -0 "$pid" 2>/dev/null
+}
 waited=0
-until (set -C; : > "$LOCK") 2>/dev/null; do
+until (set -C; printf '%s %s\n' "$$" "${HOSTNAME:-}" > "$LOCK") 2>/dev/null; do
+  # One at a time here too: the second would take away the lock of the first.
+  if is_left_behind && (set -C; : > "${LOCK}.old") 2>/dev/null; then
+    if is_left_behind; then rm -f "$LOCK"; fi
+    rm -f "${LOCK}.old"
+    continue
+  fi
   (( waited < 60 )) || fail "another run has been making keys in ${KEYS_DIR} for a minute. If none is running, remove ${LOCK} and try again"
   waited=$((waited + 1))
   sleep 1

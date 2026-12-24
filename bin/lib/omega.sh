@@ -2,7 +2,7 @@
 # bin/install --with-omega: checks what Omega needs before the installer
 # changes anything, then makes the keys, records the settings, and waits for
 # Omega to run. Sourced with the repository root as the working directory;
-# needs env.sh, images.sh, secrets.sh, bin/install's output helpers,
+# needs env.sh, images.sh, secrets.sh, compose_state.sh, bin/install's output helpers,
 # preflight_fail, install_retry_command and compose_service_snapshot, and the
 # settings DC, NO_UP, FROM_SOURCE, DISTRIBUTED and WITH_OMEGA.
 
@@ -24,6 +24,9 @@ OMEGA_SERVICE=""
 OMEGA_NOTE=""
 # The machines plain http may go to, from omega_check_local_hosts.
 OMEGA_LISTED_HOSTS=""
+# What omega_check_keys and omega_public_half found.
+OMEGA_KEY_FAULTS=()
+OMEGA_PUBLIC_HALF=()
 
 # A line of the check names the setting, not what it holds, except an image that
 # is here or the host of an address: this output is kept in the install log.
@@ -40,6 +43,9 @@ omega_read() { # VAR [DEFAULT]
   fi
   OMEGA_VALUE="${_ENV_RESOLVED:-${2:-}}"
 }
+
+# The same without that line, for a setting that is read more than once.
+omega_read_again() { omega_read "$@" >/dev/null 2>&1; }
 
 # Sets OMEGA_PATH to the host path Compose mounts for VALUE. Fails for a value
 # Compose reads as the name of one of its volumes.
@@ -258,6 +264,71 @@ omega_check_address() { # VAR
   done
 }
 
+# JSON text without what may differ between two spellings of one key: spaces,
+# `\/` for `/`, and the two alphabets of base64.
+omega_squeeze() { tr -d '[:space:]\\' | tr '+/' '-_'; }
+
+# Sets OMEGA_PATH to the key file VAR names. Fails for one nobody can read here:
+# Docker may read it, and the key copy looks again.
+omega_key_file() { # VAR
+  omega_read_again "$1" && omega_path "$OMEGA_VALUE" && [[ -s "$OMEGA_PATH" && -r "$OMEGA_PATH" ]]
+}
+
+# Whether the key file VAR names has a key with FIELD (its name, or a public
+# half) equal to one of the VALUEs. A file nobody can read here passes.
+omega_file_has_key() { # VAR FIELD VALUE...
+  local field=$2 value wanted=""
+  if ! omega_key_file "$1"; then return 0; fi
+  shift 2
+  for value in "$@"; do
+    value=$(printf '%s' "$value" | omega_squeeze)
+    # Some tools leave the `=` at the end of base64.
+    wanted+="\"$field\":\"$value\""$'\n'"\"$field\":\"$value="
+    wanted+=$'\n'
+  done
+  omega_squeeze <"$OMEGA_PATH" | grep -cF -e "${wanted%$'\n'}" >/dev/null
+}
+
+# The public half of the private key in FILE, as a JWKS writes it, in
+# OMEGA_PUBLIC_HALF: a few tools put a zero in front of it. Fails for a file
+# that openssl cannot read as an RSA key without a password.
+omega_public_half() { # FILE
+  local modulus lead
+  OMEGA_PUBLIC_HALF=()
+  modulus=$(openssl rsa -in "$1" -passin pass: -noout -modulus 2>/dev/null </dev/null) || return 1
+  modulus=${modulus#Modulus=}
+  [[ "$modulus" =~ ^([0-9A-Fa-f]{2})+$ ]] || return 1
+  for lead in "" 00; do
+    # shellcheck disable=SC2059
+    OMEGA_PUBLIC_HALF+=("$(printf "$(printf '%s' "$lead$modulus" | sed 's/../\\x&/g')" | openssl base64 -A | tr '+/' '-_' | tr -d '=')")
+  done
+}
+
+# Sets OMEGA_KEY_FAULTS to what does not fit in the key files .env names. The
+# key copy finds the same at the start, but .env is changed by then.
+omega_check_keys() {
+  local private
+  OMEGA_KEY_FAULTS=()
+  if omega_read_again OMEGA_GATEWAY_HOST_EVENTS_KEY_ID selfhost-1 \
+     && ! omega_file_has_key OMEGA_HOST_EVENTS_SECRETS_FILE keyId "$OMEGA_VALUE"; then
+    OMEGA_KEY_FAULTS+=("OMEGA_GATEWAY_HOST_EVENTS_KEY_ID (default: selfhost-1) names no key in the file of OMEGA_HOST_EVENTS_SECRETS_FILE. Set it to the \"keyId\" of a key there")
+  fi
+  # The fields only a private or a shared key has.
+  if omega_key_file OMEGA_ASSERTION_JWKS_FILE \
+     && omega_squeeze <"$OMEGA_PATH" | grep -cE '"(d|p|q|dp|dq|qi|k)":"[^"]' >/dev/null; then
+    OMEGA_KEY_FAULTS+=("the file of OMEGA_ASSERTION_JWKS_FILE holds a private key. Leave only the public half in it")
+  fi
+  # Without a private key here, Future AGI has none or gets it another way.
+  if ! omega_read_again OMEGA_ISSUER_PRIVATE_KEY_PATH || ! omega_path "$OMEGA_VALUE"; then return 0; fi
+  private=$OMEGA_PATH
+  if omega_public_half "$private" && ! omega_file_has_key OMEGA_ASSERTION_JWKS_FILE n "${OMEGA_PUBLIC_HALF[@]}"; then
+    OMEGA_KEY_FAULTS+=("the files of OMEGA_ISSUER_PRIVATE_KEY_PATH and OMEGA_ASSERTION_JWKS_FILE are not the two halves of one key")
+  elif omega_read_again OMEGA_SQUAD_DELEGATION_KEY_ID selfhost-1 \
+     && ! omega_file_has_key OMEGA_ASSERTION_JWKS_FILE kid "$OMEGA_VALUE"; then
+    OMEGA_KEY_FAULTS+=("OMEGA_SQUAD_DELEGATION_KEY_ID (default: selfhost-1) names no key in the file of OMEGA_ASSERTION_JWKS_FILE. Set it to the \"kid\" of the key there")
+  fi
+}
+
 # Whether Future AGI may get its signing key in a way the installer does not
 # look into: a setting for it, or an override file that may hold one.
 omega_signs_with_own_key() {
@@ -288,7 +359,7 @@ omega_keys_have_to_be_made() {
 
 # Everything Omega needs, checked in one go and before .env changes.
 omega_check() {
-  local var item public private
+  local var item public private issuer='^https://[^/@?#[:space:]]+(/[^?#[:space:]]*)?$'
   step "Checking what Omega needs"
   OMEGA_MISSING=()
 
@@ -328,11 +399,19 @@ omega_check() {
   elif [[ -z "$public" && -n "$private" ]]; then
     omega_lacks "OMEGA_ASSERTION_JWKS_FILE is empty. Set it to the public keys (JWKS) of the key in OMEGA_ISSUER_PRIVATE_KEY_PATH, or empty both and the installer makes a pair"
   fi
+  omega_check_keys
+  for item in ${OMEGA_KEY_FAULTS[@]+"${OMEGA_KEY_FAULTS[@]}"}; do
+    if (( WITH_OMEGA == 1 )); then omega_lacks "$item"; else warn "  $item"; fi
+  done
   omega_check_local_hosts
   omega_check_address OMEGA_ALLOWED_ORIGINS
   omega_check_address OMEGA_REMOTE_BASE_URL
-  if omega_read OMEGA_ASSERTION_ISSUER https://localhost/omega && [[ "$OMEGA_VALUE" != https://?* ]]; then
-    omega_lacks "OMEGA_ASSERTION_ISSUER has to start with https://"
+  if omega_read OMEGA_ASSERTION_ISSUER https://localhost/omega; then
+    if [[ "$OMEGA_VALUE" != https://?* ]]; then
+      omega_lacks "OMEGA_ASSERTION_ISSUER has to start with https://"
+    elif [[ ! "$OMEGA_VALUE" =~ $issuer ]]; then
+      omega_lacks "OMEGA_ASSERTION_ISSUER has to be an address without spaces, a user name, \`?\` or \`#\`"
+    fi
   fi
   if omega_keys_have_to_be_made && ! command -v openssl >/dev/null 2>&1; then
     omega_lacks "openssl, which makes the key files, is not installed"
@@ -355,7 +434,7 @@ omega_check() {
 # Makes the key files .env does not name yet. The new settings are exported,
 # so Compose can read the stack at once, and written by omega_record_settings.
 omega_prepare_keys() {
-  local lines line public secrets
+  local lines line public secrets fault known
   if ! omega_keys_have_to_be_made; then return 0; fi
   public=$(compose_env_value OMEGA_ASSERTION_JWKS_FILE "")
   secrets=$(compose_env_value OMEGA_HOST_EVENTS_SECRETS_FILE "")
@@ -373,6 +452,53 @@ omega_prepare_keys() {
     export "${line%%=*}=${line#*=}"
   done <<<"$lines"
   ok "Omega's key files are in .futureagi-omega (keep them private and in your backups)"
+  # A name .env already had may be the name of another key.
+  known="${OMEGA_KEY_FAULTS[*]-}"
+  omega_check_keys
+  for fault in ${OMEGA_KEY_FAULTS[@]+"${OMEGA_KEY_FAULTS[@]}"}; do
+    if [[ "$known" == *"$fault"* ]]; then continue; fi
+    if [[ "$fault" == OMEGA_* ]]; then
+      fault="${fault%% *} names another key than the one in Omega's new key files. Take it out of .env"
+    fi
+    omega_stop "$fault."
+  done
+}
+
+# Stops a run that cannot add Omega, before .env lists it. With --force, and in
+# a run without --with-omega, it goes on: Future AGI may work without Omega.
+omega_stop() { # REASON
+  if (( WITH_OMEGA == 0 || FORCE == 1 )); then
+    warn "$1 Omega may not start."
+  else
+    omega_refuse "$1"
+  fi
+}
+
+omega_refuse() { # REASON
+  die "$1 Omega's settings in .env and what runs are as they were. Then re-run $(install_retry_command)"
+}
+
+# Reads the stack as it will be once .env has COMPOSE_FILE and COMPOSE_PROFILES
+# with these values, unless the shell sets them. When Compose cannot read it,
+# every later command of the customer would fail, so --force does not help then.
+omega_check_stack() { # COMPOSE_FILE COMPOSE_PROFILES
+  local files=${COMPOSE_FILE-$1} profiles=${COMPOSE_PROFILES-$2} command="" shell="" line
+  # Compose v1 cannot print it.
+  if (( COMPOSE_RENDERS == 0 )); then return 0; fi
+  if [[ -n "${COMPOSE_FILE+set}" ]]; then shell=" COMPOSE_FILE is set in your shell and wins over the one in .env."; fi
+  if COMPOSE_PROFILES="$profiles" compose_state_render "$files"; then
+    if [[ "$COMPOSE_RENDER" == *$'\n'"S omega-gateway "* ]]; then return 0; fi
+    omega_stop "The stack Docker Compose reads has no omega-gateway service, although Omega's overlay and profile are on. Look for omega-gateway in your own Compose files.$shell"
+    return 0
+  fi
+  # Compose reads it, only the installer cannot read what it prints.
+  if COMPOSE_FILE="$files" COMPOSE_PROFILES="$profiles" $DC config --quiet >/dev/null 2>&1; then return 0; fi
+  # Its error can hold a value of .env, so it does not go into the install log.
+  # The command can: Compose files, profiles, and the files the installer made.
+  for line in ${OMEGA_NEW_SETTINGS[@]+"${OMEGA_NEW_SETTINGS[@]}"} "COMPOSE_FILE=$files" "COMPOSE_PROFILES=$profiles"; do
+    command+="${line%%=*}=$(printf '%q' "${line#*=}") "
+  done
+  omega_refuse "Docker Compose cannot read the stack with Omega in it. This command shows why: ${command}$DC config --quiet. Put that right.$shell"
 }
 
 omega_record_settings() {

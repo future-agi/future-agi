@@ -985,6 +985,11 @@ if [[ -n "${COMPOSE_FILE+set}" ]]; then
   fi
 fi
 
+if (( WITH_OMEGA == 1 )); then
+  omega_check_stack "${new_compose_setting:-$compose_file_setting}" \
+    "${new_profiles_setting:-$(env_value COMPOSE_PROFILES "")}"
+fi
+
 if (( DISTRIBUTED == 1 )); then
   COMPOSE_PATH=docker-compose.distributed.yml
   APP_SVC=backend

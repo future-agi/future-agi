@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 import unittest.mock
 import uuid
@@ -503,6 +504,43 @@ class InitKeysTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f"remove {lock}", result.stderr)
         self.assertTrue(lock.is_file())
+
+    def test_the_lock_of_a_killed_run_is_taken_over(self) -> None:
+        self.assertEqual(self.run_script().returncode, 0)
+        lock = self.folder / ".lock"
+        gone = subprocess.run(
+            ["bash", "-c", "echo $$ $HOSTNAME"], capture_output=True, text=True
+        )
+        pid, host = gone.stdout.split()
+        lock.write_text(gone.stdout)
+        for name in ("issuer.pem", "issuer.jwks.json"):
+            (self.folder / name).unlink()
+        started = time.monotonic()
+        runs = [
+            subprocess.Popen(
+                ["bash", str(INIT_KEYS), str(self.folder)], stdout=subprocess.DEVNULL
+            )
+            for _ in range(4)
+        ]
+        self.assertEqual([run.wait(timeout=120) for run in runs], [0] * 4)
+        self.assertLess(time.monotonic() - started, 55)
+        self.assertEqual(
+            {file.name for file in self.folder.iterdir()},
+            {"host-events-secrets.json", "issuer.pem", "issuer.jwks.json"},
+        )
+        shims = self.folder.parent / "shims"
+        shims.mkdir()
+        (shims / "sleep").write_text("#!/bin/sh\n")
+        (shims / "sleep").chmod(0o700)
+        path = f"{shims}{os.pathsep}{os.environ['PATH']}"
+        # A run that goes on, and one on another machine that shares the folder.
+        for holder in (f"{os.getpid()} {host}\n", f"{pid} not-{host}\n"):
+            with self.subTest(holder=holder.split()[1] == host):
+                lock.write_text(holder)
+                with unittest.mock.patch.dict(os.environ, PATH=path):
+                    result = self.run_script()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(lock.read_text(), holder)
 
     def test_a_file_an_interrupted_run_left_empty_is_made_again(self) -> None:
         self.assertEqual(self.run_script().returncode, 0)

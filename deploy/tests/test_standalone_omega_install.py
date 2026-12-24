@@ -9,6 +9,7 @@ Nothing here starts Docker."""
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -66,10 +67,32 @@ elif args[:1] == ["pull"]:
         sys.exit(1)
 elif args[:2] == ["volume", "inspect"]:
     sys.exit(0 if args[-1] in os.environ.get("FAKE_VOLUMES", "").split() else 1)
+elif args[:2] == ["compose", "config"]:
+    # What Compose reads: the shell before .env, and no stack when a file or a
+    # setting the overlay asks for is missing.
+    said = dict(l.split("=", 1) for l in open(".env") if "=" in l and l[0] != "#")
+    def setting(name, default=""):
+        return os.environ.get(name, said.get(name, "").strip()) or default
+    files = setting("COMPOSE_FILE", "docker-compose.yml")
+    files = files.split(setting("COMPOSE_PATH_SEPARATOR", ":"))
+    omega = any("docker-compose.omega." in file for file in files)
+    needed = ("OMEGA_HOST_EVENTS_SECRETS_FILE", "OMEGA_ASSERTION_JWKS_FILE")
+    if not all(map(os.path.isfile, files)) or omega and not all(map(setting, needed)):
+        sys.exit(15)
+    services = {"app": {"image": "futureagi/standalone:local"}}
+    if omega and "omega" in setting("COMPOSE_PROFILES").split(","):
+        services["omega-gateway"] = {"image": "futureagi/omega-gateway:local"}
+    if any("!reset" in open(file).read() for file in files if "override" in file):
+        services.pop("omega-gateway", None)
+    project = setting("COMPOSE_PROJECT_NAME", "futureagi")
+    if os.environ.get("FAKE_ODD_CONFIG"):
+        print("name:", project)
+    elif args[2:] == ["--format", "json"]:
+        print(json.dumps({"name": project, "services": services}, indent=2))
 elif args[:1] == ["ps"] or args[:2] == ["volume", "ls"] or "down" in args:
     pass
 else:
-    # A project with no containers and no configuration to print.
+    # A project with no containers.
     sys.exit(1)
 """
 
@@ -228,6 +251,10 @@ class WithOmegaTests(unittest.TestCase):
             ("OMEGA_REMOTE_BASE_URL=https://omega.example.com/base", ""),
             ("OMEGA_REMOTE_BASE_URL=https://me@omega.example.com", "a user name"),
             ("OMEGA_REMOTE_BASE_URL=https://omega.example.com/?a=1", "a user name"),
+            ("OMEGA_ASSERTION_ISSUER=https://ai.example.com/omega", ""),
+            ("OMEGA_ASSERTION_ISSUER=https://me@ai.example.com", "ISSUER has to be"),
+            ("OMEGA_ASSERTION_ISSUER=https://ai.example.com?a=1", "ISSUER has to be"),
+            ("OMEGA_ASSERTION_ISSUER=https://ai.example.com/o m", "ISSUER has to be"),
             ("OMEGA_ALLOWED_ORIGINS=https://a.example https://b.example", "a comma"),
             ("OMEGA_ALLOWED_ORIGINS=https://a.example , https://b.example", ""),
             ("OMEGA_ALLOWED_ORIGINS=https:///", "has to be an address"),
@@ -276,6 +303,152 @@ class WithOmegaTests(unittest.TestCase):
                 result = self.install("--no-up", images=images, shell={name: enough})
                 self.assertEqual(result.returncode, 0, self.output)
                 self.env_file.unlink()
+
+    def test_a_stack_compose_cannot_read_is_not_written(self) -> None:
+        images = (EE_IMAGE, CONSOLE_IMAGE)
+        override = self.checkout / "docker-compose.override.yml"
+        override.write_text("services: {omega-gateway: !reset null}\n")
+        distributed = "docker-compose.distributed.yml"
+        for listed, flags, volumes, said in (
+            ("", (), "", "has no omega-gateway service"),
+            ("COMPOSE_FILE=docker-compose.yml:gone.yml\n", (), "", "cannot read"),
+            # An install that runs: its stack is written down early.
+            (
+                f"COMPOSE_FILE={distributed}:gone.yml\n",
+                ("--distributed",),
+                "futureagi_minio-data",
+                "cannot read",
+            ),
+        ):
+            with self.subTest(listed=listed, flags=flags):
+                self.env_file.write_text(listed)
+                result = self.install("--no-up", *flags, images=images, volumes=volumes)
+                self.assertNotEqual(result.returncode, 0, self.output)
+                self.assertIn(said, self.output)
+                settings = self.settings()
+                self.assertEqual(
+                    settings.get("COMPOSE_FILE", ""),
+                    parse_env(listed).get("COMPOSE_FILE", ""),
+                )
+                for name in ("COMPOSE_PROFILES", *KEY_SETTINGS, "OMEGA_OS_API_KEY"):
+                    self.assertFalse(settings.get(name), name)
+                if said != "cannot read":
+                    continue
+                # The command it gives is the one that shows the reason.
+                command = re.search(
+                    r"shows why: (.*?docker compose config --quiet)", self.output
+                )[1]
+                self.assertEqual(self.run_script("-c", command).returncode, 15)
+                (self.checkout / "gone.yml").write_text("services: {}\n")
+                self.assertEqual(self.run_script("-c", command).returncode, 0)
+                (self.checkout / "gone.yml").unlink()
+        # A setting of the shell is not in .env, so its message names it.
+        self.assertNotIn("set in your shell", self.output)
+        for entry, said, flags, stops in (
+            ("gone", "cannot read", (), True),
+            # Every later command would fail too.
+            ("gone", "cannot read", ("--force",), True),
+            ("docker-compose.override", "no omega-gateway", (), True),
+            # Future AGI runs without Omega.
+            ("docker-compose.override", "no omega-gateway", ("--force",), False),
+        ):
+            with self.subTest(shell=entry, flags=flags):
+                self.env_file.write_text("")
+                listed = f"docker-compose.yml:{STANDALONE_OVERLAY}:{entry}.yml"
+                result = self.install(
+                    "--no-up", *flags, images=images, shell={"COMPOSE_FILE": listed}
+                )
+                self.assertEqual(result.returncode != 0, stops, self.output)
+                self.assertIn(said, self.output)
+                self.assertIn("COMPOSE_FILE is set in your shell", self.output)
+                self.assertEqual(bool(self.settings().get("COMPOSE_FILE")), not stops)
+
+    def test_a_stack_only_the_installer_cannot_read_is_no_fault(self) -> None:
+        result = self.install(
+            "--no-up",
+            images=(EE_IMAGE, CONSOLE_IMAGE),
+            shell={"FAKE_ODD_CONFIG": "1"},
+        )
+        self.assertEqual(result.returncode, 0, self.output)
+        self.assertTrue(self.settings().get("COMPOSE_FILE"))
+
+    def test_keys_that_do_not_fit_are_named_before_anything_changes(self) -> None:
+        images = (EE_IMAGE, CONSOLE_IMAGE)
+        script = "services/omega-gateway/scripts/init-keys.sh"
+        for folder in ("mine", "other"):
+            made = self.run_script(script, str(self.checkout / folder), "prod-1")
+            self.assertEqual(made.returncode, 0, self.output)
+        own = dict(
+            line.split("=", 1)
+            for line in made.stdout.replace("/other/", "/mine/").split()
+        )
+        public = Path(own["OMEGA_ASSERTION_JWKS_FILE"])
+        key = json.loads(public.read_text())["keys"][0]
+        events, signing = (
+            "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID",
+            "OMEGA_SQUAD_DELEGATION_KEY_ID",
+        )
+        for change, said in (
+            ({}, ""),
+            ({events: None}, f"{events} (default: selfhost-1) names no key"),
+            ({events: "prod"}, f"{events} (default: selfhost-1) names no key"),
+            ({signing: "prod-10"}, f"{signing} (default: selfhost-1) names no key"),
+            (
+                {
+                    "OMEGA_ISSUER_PRIVATE_KEY_PATH": str(
+                        self.checkout / "other/issuer.pem"
+                    )
+                },
+                "are not the two halves of one key",
+            ),
+        ):
+            with self.subTest(change=change):
+                lines = {**own, **change}
+                text = "".join(f"{k}={v}\n" for k, v in lines.items() if v is not None)
+                self.env_file.write_text(text)
+                result = self.install("--no-up", images=images)
+                self.assertEqual(result.returncode != 0, bool(said), self.output)
+                self.assertIn(said, self.output)
+                if said:
+                    self.assertEqual(self.env_file.read_text(), text)
+        # Other tools write the same key with spaces, padding or a zero in front.
+        half = base64.urlsafe_b64decode(key["n"] + "=" * (-len(key["n"]) % 4))
+        own[signing] = "prod/1 of us"
+        for n in (base64.b64encode(half), base64.urlsafe_b64encode(b"\0" + half)):
+            with self.subTest(n=len(n)):
+                other = {**key, "kid": own[signing], "n": n.decode()}
+                public.write_text(json.dumps({"keys": [other]}, indent=1))
+                self.env_file.write_text("".join(f"{k}={v}\n" for k, v in own.items()))
+                result = self.install("--no-up", images=images)
+                self.assertEqual(result.returncode, 0, self.output)
+        public.write_text(json.dumps({"keys": [{**key, "d": "made-up"}]}, indent=1))
+        self.env_file.write_text(text)
+        result = self.install("--no-up", images=images)
+        self.assertNotEqual(result.returncode, 0, self.output)
+        self.assertIn("holds a private key", self.output)
+        self.assertNotIn("made-up", self.output)
+        self.assertEqual(self.env_file.read_text(), text)
+
+    def test_an_update_goes_on_with_keys_that_do_not_fit(self) -> None:
+        # Future AGI works without Omega.
+        images = (EE_IMAGE, CONSOLE_IMAGE)
+        self.assertEqual(self.install("--no-up", images=images).returncode, 0)
+        with self.env_file.open("a") as env:
+            env.write("OMEGA_GATEWAY_HOST_EVENTS_KEY_ID=gone\n")
+        result = self.run_script("./bin/install", "-y", "--no-up", images=images)
+        self.assertEqual(result.returncode, 0, self.output)
+        self.assertIn("OMEGA_GATEWAY_HOST_EVENTS_KEY_ID (default", self.output)
+
+    def test_a_key_name_without_its_file_is_named(self) -> None:
+        self.env_file.write_text("OMEGA_GATEWAY_HOST_EVENTS_KEY_ID=prod-1\n")
+        result = self.install("--no-up", images=(EE_IMAGE, CONSOLE_IMAGE))
+        self.assertNotEqual(result.returncode, 0, self.output)
+        self.assertIn("KEY_ID names another key than the one in", self.output)
+        self.assertFalse(self.settings().get("COMPOSE_FILE"))
+        result = self.install("--no-up", "--force", images=(EE_IMAGE, CONSOLE_IMAGE))
+        self.assertEqual(result.returncode, 0, self.output)
+        self.assertIn("KEY_ID names another key than the one in", self.output)
+        self.assertTrue(self.settings().get("COMPOSE_FILE"))
 
     def test_a_release_without_the_sign_in_is_named_before_anything_changes(
         self,
@@ -336,7 +509,9 @@ class WithOmegaTests(unittest.TestCase):
                 self.assertFalse(self.env_file.exists())
 
     def test_a_key_file_may_be_named_as_compose_reads_it(self) -> None:
-        (self.checkout / "secrets.json").write_text("{}")
+        (self.checkout / "secrets.json").write_text(
+            '{"keys": [{"keyId": "selfhost-1"}]}'
+        )
         for value, said in (
             ("./secrets.json", ""),
             ("../future-agi/secrets.json", ""),
@@ -647,7 +822,8 @@ class WithOmegaTests(unittest.TestCase):
                 self.assertIn(said, self.output)
 
     def test_omega_is_added_with_the_separator_of_the_install(self) -> None:
-        (self.checkout / "docker-compose.override.yml").write_text("services: {}\n")
+        for name in ("docker-compose.override.yml", "mine.yml"):
+            (self.checkout / name).write_text("services: {}\n")
         for listed, flags, wanted in (
             ("", (), f"docker-compose.yml,{STANDALONE_OVERLAY},docker-compose.override.yml"),
             (
