@@ -329,6 +329,70 @@ describe("eventRoles", () => {
     });
   });
 
+  describe("when a number is asked about again", () => {
+    const ID = "model:mini:20261215T1800";
+    const landed = event(ID, "model", "2026-12-15T18:00:00Z");
+    // A run that found the drop of `day` in one topic's error share.
+    const asked = (id, state, day = "17", topic = "t1") => ({
+      id,
+      status: "completed",
+      request: {
+        metric: { type: "topic_measure", id: "error_share", topic_id: topic },
+        window: { start: "2026-12-10T00:00:00Z", end: "2026-12-24T00:00:00Z" },
+      },
+      result: {
+        change: { onset: { t: `2026-12-${day}T00:00:00Z` } },
+        sources: [{ source: "model", state, event_id: ID }],
+      },
+    });
+    const said = (...runs) => {
+      const role = roleOf(eventRoles(runs), landed);
+      return [role.state, role.explanationId];
+    };
+
+    it("takes back what the earlier run ruled out", () => {
+      const roles = eventRoles([
+        asked("later", "not_tested"),
+        asked("earlier", "not_it"),
+      ]);
+      expect(roles.get(ID)).toMatchObject({ explanationId: "later" });
+      expect(noEffectChanges([landed], roles, null)).toEqual([]);
+      expect(looseChanges([landed], roles, null)).toEqual([landed]);
+      expect(changeRow(landed, roles, true).role).toBe("Not checked");
+    });
+
+    it("rules a change out once the newest run does", () => {
+      const runs = [asked("later", "not_it"), asked("earlier", "not_tested")];
+      expect(said(...runs)).toEqual(["not_it", "later"]);
+      expect(noEffectChanges([landed], eventRoles(runs), null)).toEqual([
+        landed,
+      ]);
+    });
+
+    it("rules a change out only when each number's newest run does", () => {
+      const other = asked("other", "not_tested", "17", "t2");
+      expect(said(asked("later", "not_it"), other)).toEqual([
+        "not_tested",
+        "other",
+      ]);
+      // Another move of the same number is a card of its own too.
+      const move = asked("move", "not_tested", "12");
+      expect(said(asked("later", "not_it"), move)).toEqual([
+        "not_tested",
+        "move",
+      ]);
+      expect(
+        said(asked("later", "not_it"), asked("other", "not_it", "17", "t2")),
+      ).toEqual(["not_it", "later"]);
+    });
+
+    it("keeps a cause its card still names", () => {
+      expect(
+        said(asked("later", "not_tested"), asked("earlier", "cause")),
+      ).toEqual(["cause", "earlier"]);
+    });
+  });
+
   it("names the cause and every measured part, not only each lane's row", () => {
     const second = `prompt:${OTHER_VERSION}:20261126T1200`;
     const together = "gateway:long-run-route:20261128T0920";

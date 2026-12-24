@@ -17,7 +17,13 @@ import {
   timeOf,
   verdictSentence,
 } from "./whyApi";
-import { CHANGES_TITLE, LAST_DAYS } from "./whatChanged";
+import {
+  CHANGES_TITLE,
+  LAST_DAYS,
+  SAME_MOVE,
+  moveDay,
+  numberOf,
+} from "./whatChanged";
 import { rescoredResult } from "./whyRescore";
 
 // A project's saved change explanations: the list read, the start of a new
@@ -416,25 +422,6 @@ function oneNoiseCard(rows, snapshots) {
   return rows.filter((row) => shown.has(row));
 }
 
-// A run's measure, as the same number's runs share it: its kind, id,
-// topic and lens (and a saved report's run).
-const METRIC_KEYS = ["type", "id", "topic_id", "lens", "run_id"];
-const DAY_MS = 24 * 60 * 60 * 1000;
-// Runs of one number whose onsets are this many days apart, or fewer, read
-// the same move (one found the drop at Dec 13, another at Dec 14), as the
-// server's changes summary counts them.
-const SAME_MOVE = 1;
-
-/**
- * The day, as a whole number of days since 1970, of the UTC midnight
- * nearest a move's time: a run around a release shipped at 23:59 and one
- * that found the break at the next midnight read the same day. Null with
- * no time.
- */
-function moveDay(at) {
-  return at === null ? null : Math.round(at / DAY_MS);
-}
-
 /**
  * Which number a completed run explained, so runs of the same one share a
  * card when their moves are close (groupExplanations): its measure and
@@ -445,17 +432,6 @@ export function numberKey(row, snapshot = null) {
   const at = movedAt(row, snapshot);
   if (at === null) return JSON.stringify(["run", String(row?.id ?? "")]);
   return numberOf(row, snapshot);
-}
-
-// The number itself: its measure, scope and filters.
-function numberOf(row, snapshot) {
-  const metric = snapshot?.request?.metric ?? row?.metric ?? {};
-  const request = snapshot?.request ?? {};
-  return JSON.stringify([
-    METRIC_KEYS.map((key) => metric?.[key] ?? null),
-    request.scope ?? null,
-    request.topic_filters ?? null,
-  ]);
 }
 
 /**

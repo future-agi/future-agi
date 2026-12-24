@@ -1300,6 +1300,31 @@ describe("What changed", () => {
     ]);
   });
 
+  it("takes a change out of No effect found once a newer run of the number leaves it open", async () => {
+    // Error rate was asked about twice, "a" after "older": the first run
+    // ruled the knowledge base change out, the second could not tell.
+    const older = row({ id: "older", window: NOV_18 });
+    listed([ROWS[0], older]);
+    const asked = (summary, state) =>
+      snapshot(summary, {
+        ...DETAILS.a.result,
+        sources: [
+          { source: "prompt", state: "cause", event_id: PROMPT_V24.id },
+          { source: "kb", state, event_id: KB.id },
+        ],
+      });
+    server.details = {
+      a: asked(ROWS[0], "not_tested"),
+      older: asked(older, "not_it"),
+    };
+    renderPage();
+    const loose = await screen.findByRole("region", { name: UNEXPLAINED });
+    expect(loose).toHaveTextContent("Shipping FAQ");
+    expect(
+      screen.queryByRole("region", { name: "No effect found" }),
+    ).toBeNull();
+  });
+
   it("files a change after every saved window as not explained, not as no effect", async () => {
     // Every snapshot read days that ended before this change.
     const ended = {
