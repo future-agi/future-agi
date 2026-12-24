@@ -316,13 +316,14 @@ def _member_units(qs: QuerySet) -> QuerySet:
     A trace member groups as (trace_id, trace_id); a session member as
     (session_id, None). Provenance-only rows (no target) are dropped.
     """
-    return (
+    return cast(
+        "QuerySet[Any, Any]",
         qs.annotate(unit=Coalesce("trace_id", "trace_session_id"))
         .filter(unit__isnull=False)
         .order_by()
         .values("unit", "trace_id")
         .annotate(latest=Max("occurrence_at"))
-        .order_by("-latest", "unit")
+        .order_by("-latest", "unit"),
     )
 
 
@@ -3675,9 +3676,7 @@ def _fetch_trace_rows(
         units = _member_units(base)
         total = units.count()
         page_units = list(units[offset : offset + limit])
-        page_session_ids = [
-            str(u["unit"]) for u in page_units if u["trace_id"] is None
-        ]
+        page_session_ids = [str(u["unit"]) for u in page_units if u["trace_id"] is None]
         rep_map = _session_rep_trace_map(page_session_ids, project_id)
         page_trace_ids = []
         seen: set = set()

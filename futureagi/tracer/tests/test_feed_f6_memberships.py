@@ -618,15 +618,17 @@ def test_eval_traces_tab_session_member_uses_its_latest_trace(
     session_id = uuid.uuid4()
     rep_trace_id = uuid.uuid4()
     older_trace_id = uuid.uuid4()
-    for minutes in (1, 2):
+    _create_eval_member(
+        cluster,
+        trace_session_id=session_id,
+        created_at=now - timedelta(minutes=1),
+    )
+    for minutes in (10, 11):
         _create_eval_member(
             cluster,
-            trace_session_id=session_id,
+            trace_id=older_trace_id,
             created_at=now - timedelta(minutes=minutes),
         )
-    _create_eval_member(
-        cluster, trace_id=older_trace_id, created_at=now - timedelta(minutes=10)
-    )
 
     project_id = str(observe_project.id)
     with patch.object(
