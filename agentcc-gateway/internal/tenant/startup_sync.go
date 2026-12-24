@@ -21,14 +21,15 @@ var (
 	startupSyncMaxRetry   = 30 * time.Second
 	startupSyncWarnAfter  = 2 * time.Minute
 	startupSyncWarnEvery  = 5 * time.Minute
-	startupSyncTimeout    = 10 * time.Second // per request
+	startupSyncTimeout    = 10 * time.Second // the key list; orgSyncLoadTimeout bounds the org configs
 )
 
 // syncOnStartup loads org configs and API keys from the control plane,
 // retrying with capped exponential backoff until both have loaded or ctx ends,
-// and marks each half in loaded as it loads. It does not give up on its own:
-// until it succeeds, the gateway serves only its config.yaml keys. Reports
-// whether the sync completed.
+// and marks each half in loaded as it loads. Org configs that the periodic sync
+// has loaded are not loaded again. It does not give up on its own: until it
+// succeeds, the gateway serves only its config.yaml keys. Reports whether the
+// sync completed.
 func syncOnStartup(ctx context.Context, baseURL, adminToken string, store *Store, keyStore *auth.KeyStore, loaded *syncLoaded) bool {
 	start := time.Now()
 	var lastWarn time.Time
@@ -39,18 +40,20 @@ func syncOnStartup(ctx context.Context, baseURL, adminToken string, store *Store
 	for attempt := 1; ; attempt++ {
 		var errs []error
 		if !orgsSynced {
-			reqCtx, cancel := context.WithTimeout(ctx, startupSyncTimeout)
-			if err := SyncFromControlPlane(reqCtx, baseURL, adminToken, store); err != nil {
-				errs = append(errs, err)
-				if ctx.Err() == nil {
-					recordSyncFailure(syncKindOrgs)
+			loaded.orgLoad.Lock() // waits for a load of the periodic sync
+			if !loaded.orgs.Load() {
+				if err := SyncFromControlPlane(ctx, baseURL, adminToken, store); err != nil {
+					errs = append(errs, err)
+					if ctx.Err() == nil {
+						recordSyncFailure(syncKindOrgs)
+					}
+				} else {
+					loaded.orgs.Store(true)
+					recordSyncSuccess(syncKindOrgs)
 				}
-			} else {
-				orgsSynced = true
-				loaded.orgs.Store(true)
-				recordSyncSuccess(syncKindOrgs)
 			}
-			cancel()
+			orgsSynced = loaded.orgs.Load()
+			loaded.orgLoad.Unlock()
 		}
 		if !keysSynced {
 			reqCtx, cancel := context.WithTimeout(ctx, startupSyncTimeout)

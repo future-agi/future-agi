@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 import structlog
+from django.conf import settings
 from django.db import DatabaseError
 from rest_framework import serializers
 
-from simulate.constants.remote_browser import remote_browser_egress_domains
+from simulate.constants.remote_browser import (
+    RemoteBrowserProvider,
+    remote_browser_egress_domains,
+)
 from simulate.constants.url_gym import (
     MAX_URL_GYM_EXTRA_ORIGINS,
     MAX_URL_GYM_MAX_STATES,
@@ -430,6 +435,50 @@ def dispatch_metadata(job: Any) -> dict[str, Any]:
     return {"url_gym_request": request_payload}
 
 
+def effective_metadata(payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return surface-merged metadata for ``payload`` without mutating it."""
+    if (
+        isinstance(payload.get("surface_overrides"), Mapping)
+        and payload["surface_overrides"]
+    ):
+        from simulate.services.browser_surface import effective_surface_metadata
+
+        return effective_surface_metadata(payload)
+    metadata = payload.get("metadata")
+    return metadata if isinstance(metadata, Mapping) else {}
+
+
+def default_platform_remote_browser() -> dict[str, str] | None:
+    """Return the first configured platform cloud browser provider, or ``None``."""
+    configured = getattr(settings, "ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV", {}) or {}
+    for raw_provider, env_name in configured.items():
+        provider = str(raw_provider or "").strip().lower()
+        if provider not in RemoteBrowserProvider.values or not env_name:
+            continue
+        if str(os.getenv(str(env_name), "") or "").strip():
+            return {
+                "provider": provider,
+                "credential_alias": f"{provider.upper()}_API_KEY",
+            }
+    return None
+
+
+def with_website_remote_browser(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a non-mutating copy of ``payload`` with the default platform remote
+    browser attached when ``payload`` is a website job without an explicit remote browser."""
+    if not is_website_job(payload):
+        return dict(payload)
+    if effective_metadata(payload).get("remote_browser") is not None:
+        return dict(payload)
+    default_rb = default_platform_remote_browser()
+    if default_rb is None:
+        return dict(payload)
+    raw_metadata = payload.get("metadata")
+    metadata = dict(raw_metadata) if isinstance(raw_metadata, Mapping) else {}
+    metadata["remote_browser"] = default_rb
+    return {**payload, "metadata": metadata}
+
+
 def authoring_egress(job: Any) -> frozenset[str]:
     """Return cloud browser provider API/WSS domains needed during website capture.
 
@@ -441,8 +490,8 @@ def authoring_egress(job: Any) -> frozenset[str]:
         return frozenset()
 
     payload = _extract_job_payload(job)
-    metadata = payload.get("metadata")
-    if not isinstance(metadata, Mapping) and not isinstance(job, Mapping):
+    metadata: Any = effective_metadata(payload)
+    if not metadata and not isinstance(job, Mapping):
         metadata = getattr(job, "metadata", None)
 
     if (
