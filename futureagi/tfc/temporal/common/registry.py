@@ -134,6 +134,10 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tfc.temporal.schedules.agentcc_key_rotation",
     # org retention enforcement (gateway logs, eval results, simulation recordings)
     "tfc.temporal.schedules.agentcc_mcp_approvals",
+    # agentcc shared MCP credentials: removals the gateway has not confirmed
+    "tfc.temporal.schedules.agentcc_mcp_credentials",
+    # agentcc MCP tool revisions: held tool changes and first pins
+    "tfc.temporal.schedules.agentcc_mcp_revisions",
     "tfc.temporal.schedules.agentcc_retention",
     "tfc.temporal.schedules.agentcc_webhooks",
     "tfc.temporal.schedules.data_retention",
