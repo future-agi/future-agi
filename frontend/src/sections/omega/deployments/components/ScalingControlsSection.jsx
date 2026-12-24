@@ -64,7 +64,7 @@ function maxReplicasHint({ cap, from }, grandfatheredMaxReplicas, isRunning) {
   const isAbove = isGrandfatheredReplicaCap(cap, grandfatheredMaxReplicas);
   if (from === "server")
     return isAbove && isRunning
-      ? `This server allows up to ${cap}. It has ${grandfatheredMaxReplicas} now, which stays until you change the limits.`
+      ? `This server allows up to ${cap} and starts no more than that. The saved maximum is still ${grandfatheredMaxReplicas}.`
       : `This server allows up to ${cap}`;
   if (isAbove)
     return `Grandfathered at ${grandfatheredMaxReplicas} replicas (plan cap: ${cap}). You can keep or lower this limit.`;
@@ -81,6 +81,7 @@ function maxReplicasHint({ cap, from }, grandfatheredMaxReplicas, isRunning) {
  * `savedMinReplicas` is the minimum a running deployment has: with
  * `grandfatheredMaxReplicas` it tells limits that stay as they are from changed
  * ones, which must fit what the server allows.
+ * `refusal` is why the server did not take the maximum that was sent.
  */
 export default function ScalingControlsSection({
   value,
@@ -94,6 +95,7 @@ export default function ScalingControlsSection({
   saving = false,
   dirty = false,
   savedNotice = "",
+  refusal = "",
   saveError = "",
   saveConflict = false,
   saveDisabled = false,
@@ -243,9 +245,10 @@ export default function ScalingControlsSection({
           disabled={disabled}
           value={shown(current.maxReplicas ?? scaling.maxReplicas)}
           onChange={(e) => update({ maxReplicas: numberFrom(e.target.value) })}
-          error={Boolean(problems.maxReplicas)}
+          error={Boolean(problems.maxReplicas || refusal)}
           helperText={
             problems.maxReplicas ||
+            refusal ||
             maxReplicasHint(
               replicaCap,
               grandfatheredMaxReplicas,
@@ -333,6 +336,7 @@ ScalingControlsSection.propTypes = {
   saving: PropTypes.bool,
   dirty: PropTypes.bool,
   savedNotice: PropTypes.string,
+  refusal: PropTypes.string,
   saveError: PropTypes.string,
   saveConflict: PropTypes.bool,
   saveDisabled: PropTypes.bool,

@@ -34,8 +34,11 @@ const minBox = () => screen.getByTestId("scaling-min-replicas");
 const save = () => screen.getByTestId("scaling-save-btn");
 const type = (box, value) => fireEvent.change(box, { target: { value } });
 
-/** The settings of a running deployment that has 1 to `max` replicas. */
-function openCard({ max, limits }) {
+/**
+ * The settings of a running deployment that has 1 to `max` replicas. The server
+ * says `limits` and takes a maximum up to `accepts`.
+ */
+function openCard({ max, limits, accepts = Infinity }) {
   const saved = [];
   const detail = detailView({
     scale: { min: 1, max, generation: 1 },
@@ -44,8 +47,12 @@ function openCard({ max, limits }) {
   const { api } = realApi((route, init = {}) => {
     if (route === `/workspace/deployments/${ID}/scaling`) {
       const { min, max: next } = JSON.parse(init.body);
+      if (next > accepts)
+        return [400, { error: { code: "validation", message: tooMany(next) } }];
       saved.push({ min, max: next });
-      return [200, { ...detail, scale: { min, max: next, generation: 2 } }];
+      // As the server does: the answer to a change does not repeat the limits.
+      const { limits: _limits, ...answer } = detail;
+      return [200, { ...answer, scale: { min, max: next, generation: 2 } }];
     }
     if (route === `/workspace/deployments/${ID}`) return [200, detail];
     return [404, { error: { code: "not_found", message: "Not found." } }];
@@ -54,37 +61,54 @@ function openCard({ max, limits }) {
   return saved;
 }
 
+const tooMany = (max) => `Scaling max (${max}) exceeds the replica limit.`;
+const serverLimit = (n) => ({
+  maxReplicas: n,
+  hostMaxReplicas: n,
+  limitedBy: "server",
+});
+
 describe("The replica limits of a running deployment", () => {
   it("allows no more than the server does, and says so before saving", async () => {
-    const saved = openCard({ max: 1, limits: { maxReplicas: 3 } });
+    const saved = openCard({ max: 1, limits: serverLimit(3) });
     expect(screen.getByText("This server allows up to 3")).toBeInTheDocument();
     type(maxBox(), "4");
-    expect(
-      screen.getByText("This server allows at most 3 replicas."),
-    ).toBeInTheDocument();
+    expect(maxBox()).toHaveAccessibleDescription(
+      "This server allows at most 3 replicas.",
+    );
     expect(save()).toBeDisabled();
 
     type(maxBox(), "3");
     await userEvent.click(save());
     await waitFor(() => expect(saved).toEqual([{ min: 1, max: 3 }]));
+    // Known after the change as well, before the deployment is read again.
+    await screen.findByText("Scaling settings saved.");
+    expect(screen.getByText("This server allows up to 3")).toBeInTheDocument();
   });
 
-  it("shows an older maximum above the server's limit without an error, and takes only a change that fits", async () => {
-    const saved = openCard({ max: 8, limits: { maxReplicas: 3 } });
+  it("names the limit at the minimum when that is above it", () => {
+    openCard({ max: 1, limits: serverLimit(3) });
+    type(minBox(), "5");
+    expect(minBox()).toHaveAccessibleDescription(
+      "This server allows at most 3 replicas.",
+    );
+    expect(save()).toBeDisabled();
+  });
+
+  it("says what runs when the saved maximum is above the server's limit, and takes only a change that fits", async () => {
+    const saved = openCard({ max: 8, limits: serverLimit(3) });
     expect(maxBox()).toHaveValue(8);
     expect(maxBox()).toHaveAttribute("aria-invalid", "false");
-    expect(
-      screen.getByText(
-        "This server allows up to 3. It has 8 now, which stays until you change the limits.",
-      ),
-    ).toBeInTheDocument();
+    expect(maxBox()).toHaveAccessibleDescription(
+      "This server allows up to 3 and starts no more than that. The saved maximum is still 8.",
+    );
     expect(save()).toBeDisabled();
 
     for (const refused of ["9", "6"]) {
       type(maxBox(), refused);
-      expect(
-        screen.getByText("This server allows at most 3 replicas."),
-      ).toBeInTheDocument();
+      expect(maxBox()).toHaveAccessibleDescription(
+        "This server allows at most 3 replicas.",
+      );
       expect(save()).toBeDisabled();
     }
     // Another minimum sends both numbers, and the server checks the maximum.
@@ -97,32 +121,64 @@ describe("The replica limits of a running deployment", () => {
     await waitFor(() => expect(saved).toEqual([{ min: 2, max: 3 }]));
   });
 
-  it("lets an older maximum above the plan's limit be kept or lowered, never raised", async () => {
-    plan.current = "team";
-    const cap = planMaxReplicasFor("team");
-    const saved = openCard({ max: cap + 3, limits: { maxReplicas: cap } });
-    expect(
-      screen.getByText(/You can keep or lower this limit/),
-    ).toBeInTheDocument();
-    type(maxBox(), String(cap + 4));
-    expect(save()).toBeDisabled();
-
-    type(maxBox(), String(cap + 2));
+  it("takes the server's word also when the page reads a smaller plan", async () => {
+    plan.current = "developer";
+    const cap = planMaxReplicasFor("developer");
+    const saved = openCard({ max: 1, limits: serverLimit(cap + 1) });
+    type(maxBox(), String(cap + 1));
     await userEvent.click(save());
-    await waitFor(() => expect(saved).toEqual([{ min: 1, max: cap + 2 }]));
+    await waitFor(() => expect(saved).toEqual([{ min: 1, max: cap + 1 }]));
+  });
+
+  const byPlan = { maxReplicas: 8, hostMaxReplicas: 16, limitedBy: "plan" };
+  it.each([
+    ["there is no plan to read", null, byPlan],
+    ["the page reads a larger plan than the server", "business", byPlan],
+    ["the page reads the same plan", "developer", byPlan],
+    ["an older server does not say whose limit it is", null, { maxReplicas: 2 }],
+    ["an older server's number is the plan's", "developer", { maxReplicas: 2 }],
+    ["the server names no limit", "developer", undefined],
+  ])("lets a saved maximum be lowered when %s", async (_case, read, limits) => {
+    plan.current = read;
+    const saved = openCard({ max: 8, limits });
+    type(maxBox(), "6");
+    expect(save()).toBeEnabled();
+    await userEvent.click(save());
+    await waitFor(() => expect(saved).toEqual([{ min: 1, max: 6 }]));
+  });
+
+  it("shows the server's refusal of a number at that number, until another one is typed", async () => {
+    const saved = openCard({
+      max: 8,
+      limits: { maxReplicas: 3, hostMaxReplicas: 3, limitedBy: "plan" },
+      accepts: 3,
+    });
+    type(maxBox(), "6");
+    await userEvent.click(save());
+    await waitFor(() =>
+      expect(maxBox()).toHaveAccessibleDescription(tooMany(6)),
+    );
+    expect(maxBox()).toHaveAttribute("aria-invalid", "true");
+    expect(screen.queryByTestId("scaling-save-error")).toBeNull();
+    expect(saved).toEqual([]);
+
+    type(maxBox(), "3");
+    expect(maxBox()).toHaveAttribute("aria-invalid", "false");
+    await userEvent.click(save());
+    await waitFor(() => expect(saved).toEqual([{ min: 1, max: 3 }]));
   });
 
   it("offers no replica limits where scaling is not set up", () => {
-    openCard({ max: 1, limits: { maxReplicas: null } });
+    openCard({ max: 1, limits: serverLimit(null) });
     expect(screen.getByTestId("scaling-off")).toBeInTheDocument();
     expect(screen.queryByTestId("scaling-save-btn")).toBeNull();
   });
 
   it("sets no limit of its own for a server that names none", async () => {
     const saved = openCard({ max: 1 });
-    expect(
-      screen.getByText("The server checks this number when you send it."),
-    ).toBeInTheDocument();
+    expect(maxBox()).toHaveAccessibleDescription(
+      "The server checks this number when you send it.",
+    );
     type(maxBox(), "8");
     await userEvent.click(save());
     await waitFor(() => expect(saved).toEqual([{ min: 1, max: 8 }]));

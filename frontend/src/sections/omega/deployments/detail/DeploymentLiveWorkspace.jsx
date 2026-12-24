@@ -29,11 +29,7 @@ import ScalingControlsSection from "../components/ScalingControlsSection";
 import DeploymentSettingsSections from "./settings/DeploymentSettingsSections";
 import { deploymentPath } from "../lib/links";
 import { TRACING, tracingStateOf } from "../lib/observeState";
-import {
-  normalizeScaling,
-  planMaxReplicasFor,
-  readScaleContract,
-} from "../lib/scalingTracing";
+import { normalizeScaling, readScaleContract } from "../lib/scalingTracing";
 import { useDeploymentPlan } from "../lib/useDeploymentPlan";
 import { SCALE_CONFLICT_COPY, isConflict } from "./actions/actionCopy";
 import TracingCard from "./TracingCard";
@@ -224,14 +220,14 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
     [scaleContract],
   );
 
-  // The server names one number: the lower of its own limit and the plan's.
-  // Above the plan's an older maximum may be kept or lowered, which the card
-  // knows by itself; above its own the server takes no change.
-  const allowedReplicas = effectiveDeployment.limits?.maxReplicas;
-  const replicaLimit =
-    workspacePlan && allowedReplicas === planMaxReplicasFor(workspacePlan)
-      ? undefined
-      : allowedReplicas;
+  // Only a server that calls the number its own limit is taken at its word:
+  // nothing above it can be saved. Without that word the number may be the
+  // plan's, so the server decides when the change is sent.
+  const { limits } = effectiveDeployment;
+  const isServerLimit =
+    limits?.limitedBy === "server" || limits?.maxReplicas === null;
+  // The answer to a change does not repeat the limits.
+  const withLimits = (updated) => ({ ...(limits && { limits }), ...updated });
 
   const [scalingDraft, setScalingDraft] = useState(savedScaling);
   const [scalingSaving, setScalingSaving] = useState(false);
@@ -242,6 +238,13 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
   useEffect(() => {
     setScalingDraft(savedScaling);
   }, [savedScaling]);
+
+  const isRefusedNumber =
+    scalingError?.status === 400 && scalingError.code === "validation";
+  const handleScalingChange = (next) => {
+    setScalingDraft(next);
+    if (isRefusedNumber) setScalingError(null);
+  };
 
   const scalingDirty =
     Boolean(scaleContract) &&
@@ -275,9 +278,9 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
       if (updated?.id) {
         queryClient.setQueryData(
           deploymentKeys.one(scope, effectiveDeployment.id),
-          updated,
+          withLimits(updated),
         );
-        setRefreshedDeployment(updated);
+        setRefreshedDeployment(withLimits(updated));
       }
       await Promise.all([
         queryClient.invalidateQueries({
@@ -337,9 +340,9 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
     if (updated?.id) {
       queryClient.setQueryData(
         deploymentKeys.one(scope, effectiveDeployment.id),
-        updated,
+        withLimits(updated),
       );
-      setRefreshedDeployment(updated);
+      setRefreshedDeployment(withLimits(updated));
     }
     await Promise.all([
       queryClient.invalidateQueries({
@@ -370,15 +373,15 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
       >
         <ScalingControlsSection
           value={scalingDraft}
-          plan={workspacePlan}
-          limit={replicaLimit}
+          plan={isServerLimit ? null : workspacePlan}
+          limit={isServerLimit ? limits.maxReplicas : undefined}
           grandfatheredMaxReplicas={
             scaleContract ? savedScaling.maxReplicas : undefined
           }
           savedMinReplicas={
             scaleContract ? savedScaling.minReplicas : undefined
           }
-          onChange={setScalingDraft}
+          onChange={handleScalingChange}
           onSave={handleSaveScaling}
           saving={scalingSaving}
           dirty={scalingDirty}
@@ -386,8 +389,9 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
           scaleMissing={!scaleContract}
           savedNotice={scalingNotice}
           saveConflict={isConflict(scalingError, "scaling")}
+          refusal={isRefusedNumber ? scalingError.message : ""}
           saveError={
-            scalingError
+            scalingError && !isRefusedNumber
               ? isConflict(scalingError, "scaling")
                 ? SCALE_CONFLICT_COPY
                 : scalingError?.message || "Failed to save scaling settings."
