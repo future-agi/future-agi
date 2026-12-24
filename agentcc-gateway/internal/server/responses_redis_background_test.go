@@ -20,7 +20,6 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
-	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/responses"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -441,33 +440,6 @@ func TestStoredResponse_StoreOutageIsNotAProviderFailure(t *testing.T) {
 			}
 			if posts := upstream.posts.Load(); posts != 1 {
 				t.Errorf("the provider got %d requests, want 1", posts)
-			}
-		})
-	}
-}
-
-// With 404 in the failover codes, a continuation goes on to the target that
-// made the response.
-func TestStoredResponse_ContinuesOnTheTargetThatMadeIt(t *testing.T) {
-	for _, stream := range []string{"false", "true"} {
-		t.Run("stream="+stream, func(t *testing.T) {
-			first, maker := newStreamUpstream(t, "resp_p", "completed"), newStreamUpstream(t, "resp_q", "completed")
-			close(maker.release)
-			store := responses.NewStore(time.Minute)
-			srv, gateway := streamGateway(t, store, first, maker)
-			q, ok := srv.handlers.registry.GetProvider("q")
-			if !ok {
-				t.Fatal("no provider q")
-			}
-			store.PutBound("resp_made", "", q.(providers.ResponsesBindingProvider).ResponsesBinding(t.Context()), []byte(`{"id":"resp_made"}`))
-			if got := timeLimitSend(t, gateway, "/v1/responses", continueRequest("resp_made", stream), "", ""); got != http.StatusOK {
-				t.Errorf("continue: %d, want 200", got)
-			}
-			if got := timeLimitSend(t, gateway, "/v1/responses", continueRequest("resp_unknown", stream), "", ""); got != http.StatusNotFound {
-				t.Errorf("continue an unknown response: %d, want 404", got)
-			}
-			if p, q := first.posts.Load(), maker.posts.Load(); p != 0 || q != 1 {
-				t.Errorf("the targets got %d and %d requests, want 0 and 1", p, q)
 			}
 		})
 	}

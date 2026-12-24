@@ -1,0 +1,327 @@
+import React from "react";
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { DeploymentEnvSecretsPane } from "../detail/DeploymentLiveWorkspace";
+import { ID, detailView, fakeApi, renderDeployments } from "./helpers";
+import { session, workspace } from "./session-mock";
+
+const auth = vi.hoisted(() => ({ role: "Owner" }));
+vi.mock("src/auth/hooks/use-auth-context", () => ({
+  useSafeAuthContext: () => auth,
+}));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => workspace,
+}));
+vi.mock("src/sections/omega/shared", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useOmegaSession: () => session,
+}));
+
+function settingsFakeApi(overrides = {}) {
+  const detail = detailView({ metadataVersion: 2 });
+  return fakeApi({
+    updateMetadata: vi.fn(async () => detail),
+    updateTags: vi.fn(async () => detail),
+    updateRevisionEnv: vi.fn(async () => detail),
+    suspend: vi.fn(async () => detailView({ suspended: true })),
+    unsuspend: vi.fn(async () => detail),
+    getGithubSource: vi.fn(async () => ({ connected: false })),
+    connectGithubSource: vi.fn(async () => ({
+      source: { connected: true, repo: "acme/agent", branch: "main" },
+      webhook: { secret: "whsec_test_123" },
+    })),
+    disconnectGithubSource: vi.fn(async () => ({})),
+    getPreviewSettings: vi.fn(async () => ({
+      enabled: true,
+      secrets: "none",
+      maxOpen: 3,
+    })),
+    updatePreviewSettings: vi.fn(async (_id, body) => body),
+    listPreviews: vi.fn(async () => []),
+    updateWaitForCi: vi.fn(async () => detail),
+    listEnvGroups: vi.fn(async () => [
+      { id: "grp-0123456789abcdef", name: "shared-env", revision: 1, names: ["REGION"], linked: 1 },
+    ]),
+    createEnvGroup: vi.fn(async () => ({
+      id: "grp-abcdef0123456789",
+      name: "new-grp",
+      revision: 1,
+      names: ["A"],
+      linked: 0,
+    })),
+    linkEnvGroup: vi.fn(async () => ({})),
+    unlinkEnvGroup: vi.fn(async () => ({})),
+    listDomains: vi.fn(async () => [
+      {
+        hostname: "bot.example.com",
+        state: "pending",
+        certificate: "none",
+        verification: {
+          type: "TXT",
+          name: "_omega-challenge.bot.example.com",
+          value: "omega-verify=abc123",
+        },
+      },
+    ]),
+    addDomain: vi.fn(async () => ({ hostname: "api.example.com", state: "pending" })),
+    verifyDomain: vi.fn(async () => ({ hostname: "bot.example.com", state: "attached" })),
+    removeDomain: vi.fn(async () => ({})),
+    getAllowedOrigins: vi.fn(async () => ({ origins: ["https://app.example.com"], version: 1 })),
+    updateAllowedOrigins: vi.fn(async (_id, { origins }) => ({ origins, version: 2 })),
+    getPrivateNetwork: vi.fn(async () => ({
+      attached: true,
+      host: "greeter.internal",
+      port: 8000,
+      address: "http://greeter.internal:8000",
+    })),
+    getNetworkRestrictions: vi.fn(async () => ({
+      networkRestrictions: {
+        inboundAllowlist: [],
+        outboundMode: "unrestricted",
+        outboundHosts: [],
+        privateNetworkEnabled: true,
+        version: 1,
+      },
+      outboundAddresses: { cidrs: ["198.51.100.0/24"] },
+    })),
+    updateNetworkRestrictions: vi.fn(async (_id, body) => ({
+      networkRestrictions: { ...body, version: 2 },
+    })),
+    updateRateLimit: vi.fn(async () => detail),
+    updateMaintenance: vi.fn(async () => detail),
+    listAccessKeys: vi.fn(async () => ({
+      keys: [{ id: "0123456789abcdef", name: "backend", prefix: "omk_0123" }],
+      restartRequired: false,
+    })),
+    createAccessKey: vi.fn(async () => ({
+      key: { id: "abcdef0123456789", name: "worker" },
+      secret: "omk_abcdef0123456789AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    })),
+    rotateAccessKey: vi.fn(async () => ({
+      key: { id: "0123456789abcdef", name: "backend" },
+      secret: "omk_0123456789abcdefBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+    })),
+    revokeAccessKey: vi.fn(async () => ({})),
+    rotateTokenWithOverlap: vi.fn(async () => detailView({ accessToken: "A".repeat(43) })),
+    stopPreviousToken: vi.fn(async () => detail),
+    getMetricsPush: vi.fn(async () => ({
+      enabled: false,
+      url: null,
+      headerName: null,
+      tokenSet: false,
+      lastPushAt: null,
+      lastStatus: null,
+    })),
+    updateMetricsPush: vi.fn(async (_id, body) => ({
+      enabled: true,
+      url: body.url,
+      headerName: body.headerName || "Authorization",
+      tokenSet: true,
+      lastPushAt: null,
+      lastStatus: null,
+    })),
+    deleteMetricsPush: vi.fn(async () => ({ enabled: false, url: null, tokenSet: false })),
+    ...overrides,
+  });
+}
+
+beforeEach(() => {
+  auth.role = "Owner";
+  Object.assign(session, { state: "ready", code: null, message: null });
+});
+
+afterEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("Deployment settings core sections (General, Environment & Groups, Domains & Network, Access & API)", () => {
+  it("saves general metadata, tags, Studio toggle, and enforces member read-only state", async () => {
+    const dep = detailView({ metadataVersion: 2, displayName: "Old Name", tags: { env: "dev" } });
+    const api = settingsFakeApi({
+      updateMetadata: vi.fn(async (_id, body) => ({
+        ...dep,
+        displayName: body.displayName ?? dep.displayName,
+        description: body.description ?? dep.description,
+        metadataVersion: 3,
+      })),
+      updateTags: vi.fn(async (_id, body) => ({
+        ...dep,
+        tags: body.tags,
+        metadataVersion: 4,
+      })),
+    });
+
+    renderDeployments(<DeploymentEnvSecretsPane deployment={dep} />, {
+      api,
+      route: `/dashboard/deployments/${ID}/settings`,
+    });
+
+    await userEvent.click(screen.getByTestId("settings-subtab-general"));
+    expect(await screen.findByTestId("settings-section-general")).toBeInTheDocument();
+
+    const nameInput = screen.getByTestId("general-display-name");
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "Customer Support Agent");
+    await userEvent.click(screen.getByTestId("general-details-save"));
+
+    await waitFor(() => expect(api.updateMetadata).toHaveBeenCalledTimes(1));
+    expect(await screen.findByTestId("general-details-notice")).toBeInTheDocument();
+    expect(api.updateMetadata.mock.calls[0][1]).toMatchObject({
+      expectedVersion: 2,
+      displayName: "Customer Support Agent",
+    });
+
+    await userEvent.type(screen.getByTestId("tag-key-input"), "tier");
+    await userEvent.type(screen.getByTestId("tag-value-input"), "gold");
+    await userEvent.click(screen.getByTestId("tag-add-btn"));
+    await userEvent.click(screen.getByTestId("tags-save-btn"));
+
+    await waitFor(() => expect(api.updateTags).toHaveBeenCalledTimes(1));
+    expect(api.updateTags.mock.calls[0][1]).toEqual({
+      expectedVersion: 3,
+      tags: { env: "dev", tier: "gold" },
+    });
+
+    await userEvent.click(screen.getByTestId("general-suspend-toggle"));
+    await waitFor(() => expect(api.suspend).toHaveBeenCalledTimes(1));
+  });
+
+  it("edits live environment variables, links shared env groups, and rejects malformed env lines", async () => {
+    const dep = detailView({ liveRevision: 2 });
+    const api = settingsFakeApi();
+
+    renderDeployments(<DeploymentEnvSecretsPane deployment={dep} />, {
+      api,
+      route: `/dashboard/deployments/${ID}/settings?section=environment`,
+    });
+
+    expect(await screen.findByTestId("settings-section-env-advanced")).toBeInTheDocument();
+
+    // Negative validation path: invalid variable line
+    await userEvent.type(screen.getByTestId("env-set-lines-input"), "123INVALID=oops");
+    await userEvent.click(screen.getByTestId("env-live-save-btn"));
+    expect(await screen.findByTestId("env-live-editor-error")).toBeInTheDocument();
+    expect(api.updateRevisionEnv).not.toHaveBeenCalled();
+
+    // Positive path: valid variable line
+    await userEvent.clear(screen.getByTestId("env-set-lines-input"));
+    await userEvent.type(screen.getByTestId("env-set-lines-input"), "LOG_LEVEL=debug");
+    await userEvent.click(screen.getByTestId("env-live-save-btn"));
+    await waitFor(() => expect(api.updateRevisionEnv).toHaveBeenCalledTimes(1));
+    expect(api.updateRevisionEnv.mock.calls[0][2]).toMatchObject({
+      expectedRevision: 2,
+      set: { LOG_LEVEL: "debug" },
+    });
+
+    // Link shared env group
+    const linkBtn = await screen.findByTestId("env-group-toggle-grp-0123456789abcdef");
+    await userEvent.click(linkBtn);
+    await waitFor(() => expect(api.linkEnvGroup).toHaveBeenCalledTimes(1));
+  });
+
+  it("manages custom domains (add + DNS verify), allowed origins, rate limits, and maintenance mode", async () => {
+    const dep = detailView({ metadataVersion: 5 });
+    const api = settingsFakeApi();
+
+    renderDeployments(<DeploymentEnvSecretsPane deployment={dep} />, {
+      api,
+      route: `/dashboard/deployments/${ID}/settings?section=domains`,
+    });
+
+    expect(await screen.findByTestId("domain-row-bot.example.com")).toBeInTheDocument();
+    expect(screen.getByTestId("domain-txt-bot.example.com")).toHaveTextContent(
+      "omega-verify=abc123",
+    );
+
+    await userEvent.click(screen.getByTestId("domain-verify-bot.example.com"));
+    await waitFor(() =>
+      expect(api.verifyDomain).toHaveBeenCalledWith(ID, "bot.example.com"),
+    );
+
+    await userEvent.type(screen.getByTestId("domain-hostname-input"), "api.example.com");
+    await userEvent.click(screen.getByTestId("domain-add-btn"));
+    await waitFor(() => expect(api.addDomain).toHaveBeenCalledTimes(1));
+
+    // Maintenance mode toggle + save
+    await userEvent.click(screen.getByTestId("maintenance-toggle"));
+    await userEvent.type(screen.getByTestId("maintenance-message"), "Planned maintenance");
+    await userEvent.click(screen.getByTestId("maintenance-save"));
+    await waitFor(() => expect(api.updateMaintenance).toHaveBeenCalledTimes(1));
+    expect(api.updateMaintenance.mock.calls[0][1]).toEqual({
+      expectedVersion: 5,
+      maintenance: {
+        enabled: true,
+        message: "Planned maintenance",
+        retryAfterSeconds: 300,
+      },
+    });
+
+    // Rate limit toggle + save
+    await userEvent.click(screen.getByTestId("rate-limit-toggle"));
+    await userEvent.click(screen.getByTestId("rate-limit-save"));
+    await waitFor(() => expect(api.updateRateLimit).toHaveBeenCalledTimes(1));
+  });
+
+  it("manages multiple named access keys, legacy token immediate revoke, and metrics push", async () => {
+    const dep = detailView({
+      url: "https://agent.example.com",
+      previousTokenExpiresAt: "2026-12-24T00:00:00Z",
+    });
+    const api = settingsFakeApi();
+
+    renderDeployments(<DeploymentEnvSecretsPane deployment={dep} />, {
+      api,
+      route: `/dashboard/deployments/${ID}/settings?section=access`,
+    });
+
+    expect(await screen.findByTestId("access-key-row-0123456789abcdef")).toBeInTheDocument();
+    await userEvent.type(screen.getByTestId("access-key-name-input"), "worker");
+    await userEvent.click(screen.getByTestId("access-key-create-btn"));
+    expect(await screen.findByTestId("access-key-secret-reveal")).toHaveTextContent(
+      "omk_abcdef0123456789",
+    );
+
+    await userEvent.click(screen.getByTestId("access-key-revoke-0123456789abcdef"));
+    await userEvent.click(
+      await screen.findByTestId("access-key-revoke-0123456789abcdef-dialog-submit"),
+    );
+    await waitFor(() =>
+      expect(api.revokeAccessKey).toHaveBeenCalledWith(
+        ID,
+        "0123456789abcdef",
+        expect.objectContaining({ idempotencyKey: expect.any(String) }),
+      ),
+    );
+
+    await userEvent.click(screen.getByTestId("legacy-token-stop-previous-btn"));
+    await userEvent.click(
+      await screen.findByTestId("legacy-token-stop-previous-btn-dialog-submit"),
+    );
+    await waitFor(() => expect(api.stopPreviousToken).toHaveBeenCalledWith(ID));
+
+    await userEvent.type(
+      screen.getByTestId("metrics-push-url"),
+      "https://prom.example.com/write",
+    );
+    await userEvent.type(screen.getByTestId("metrics-push-token"), "secret-tok");
+    await userEvent.click(screen.getByTestId("metrics-push-save"));
+    await waitFor(() => expect(api.updateMetricsPush).toHaveBeenCalledTimes(1));
+  });
+
+  it("renders read-only notice and disables writes for Member role", async () => {
+    auth.role = "Member";
+    const dep = detailView({ metadataVersion: 1 });
+    const api = settingsFakeApi();
+
+    renderDeployments(<DeploymentEnvSecretsPane deployment={dep} />, {
+      api,
+      route: `/dashboard/deployments/${ID}/settings?section=domains`,
+    });
+
+    expect(await screen.findByTestId("settings-role-readonly")).toBeInTheDocument();
+    expect(screen.queryByTestId("domain-add-btn")).not.toBeInTheDocument();
+    expect(screen.getByTestId("maintenance-save")).toBeDisabled();
+  });
+});

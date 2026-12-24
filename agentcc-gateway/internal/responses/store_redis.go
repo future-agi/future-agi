@@ -25,17 +25,19 @@ const defaultRedisOpTimeout = 5 * time.Second
 // record without a body (a stream that has not ended), have expires_ns 1:
 // gateways that predate them then answer a GET 404, not 200 with nothing.
 type redisBackend struct {
-	client *redisstate.Client
-	prefix string
-	ttl    time.Duration
-	exec   func(fn func(rdb redis.UniversalClient) error) error
+	client          *redisstate.Client
+	prefix          string
+	ttl             time.Duration
+	maxPayloadBytes int
+	exec            func(fn func(rdb redis.UniversalClient) error) error
 }
 
 func newRedisBackend(client *redisstate.Client, prefix string, ttl time.Duration) *redisBackend {
 	b := &redisBackend{
-		client: client,
-		prefix: prefix,
-		ttl:    ttl,
+		client:          client,
+		prefix:          prefix,
+		ttl:             ttl,
+		maxPayloadBytes: DefaultMaxPayloadBytes,
 	}
 	if client != nil {
 		b.exec = client.Do
@@ -95,6 +97,13 @@ return 1
 // ttlMs is how long a record or the mark of a deleted one is kept.
 func (b *redisBackend) ttlMs() int64 { return max(b.ttl.Milliseconds(), 1) }
 
+func (b *redisBackend) payloadLimit() int {
+	if b.maxPayloadBytes > 0 {
+		return b.maxPayloadBytes
+	}
+	return DefaultMaxPayloadBytes
+}
+
 func pendingField(pending bool) string {
 	if pending {
 		return "1"
@@ -105,6 +114,9 @@ func pendingField(pending bool) string {
 // put reports false when the org has deleted the ID within the TTL, and for a
 // record without a body when the ID has a record.
 func (b *redisBackend) put(rec *StoredResponse) (bool, error) {
+	if len(rec.Body) > b.payloadLimit() {
+		return false, ErrPayloadTooLarge
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
 	defer cancel()
 
@@ -133,6 +145,9 @@ func (b *redisBackend) put(rec *StoredResponse) (bool, error) {
 }
 
 func (b *redisBackend) update(previous *StoredResponse, body []byte, pending bool) error {
+	if len(body) > b.payloadLimit() {
+		return ErrPayloadTooLarge
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
 	defer cancel()
 

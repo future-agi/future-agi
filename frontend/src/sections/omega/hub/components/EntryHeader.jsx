@@ -312,6 +312,7 @@ export default function EntryHeader({
   entry,
   version,
   signedIn,
+  onRetryAccount,
   isMaintainer = false,
   onReport,
   commands,
@@ -565,6 +566,7 @@ export default function EntryHeader({
                   likes={entry.likes}
                   likedByMe={entry.likedByMe}
                   signedIn={signedIn}
+                  onRetryAccount={onRetryAccount}
                 />
               </Box>
               <MoreMenu
@@ -587,6 +589,7 @@ EntryHeader.propTypes = {
   entry: PropTypes.object.isRequired,
   version: PropTypes.object,
   signedIn: PropTypes.bool,
+  onRetryAccount: PropTypes.func,
   isMaintainer: PropTypes.bool,
   onReport: PropTypes.func.isRequired,
   commands: PropTypes.shape({ run: PropTypes.string, add: PropTypes.string }),

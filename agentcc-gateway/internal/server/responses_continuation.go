@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -81,8 +82,7 @@ func (h *Handlers) prepareResponseContinuation(ctx context.Context, rp providers
 
 // refuseContinuation is a refusal of prepareResponseContinuation as the error
 // of its dispatch. A shared store that does not answer is no provider's failure
-// and is the same for every target. Any other refusal is about this target:
-// another one may have made the response.
+// and is the same for every target.
 func refuseContinuation(refusal *models.APIError) error {
 	if refusal.Status == http.StatusServiceUnavailable {
 		return routing.RejectDispatch(refusal)
@@ -196,6 +196,9 @@ func (h *Handlers) rememberResponseErr(ctx context.Context, body []byte, ownerOr
 			return nil
 		}
 		lastErr = err
+		if errors.Is(err, responses.ErrPayloadTooLarge) {
+			break
+		}
 		if attempt == responseStoreMaxAttempts {
 			break
 		}

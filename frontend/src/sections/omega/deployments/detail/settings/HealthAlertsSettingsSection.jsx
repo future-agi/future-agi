@@ -1,0 +1,1011 @@
+import React, { useEffect, useState } from "react";
+import PropTypes from "prop-types";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Chip from "@mui/material/Chip";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import MenuItem from "@mui/material/MenuItem";
+import Switch from "@mui/material/Switch";
+import TextField from "@mui/material/TextField";
+import Typography from "@mui/material/Typography";
+
+import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
+import {
+  ALERT_EVENT_KINDS,
+  ALERT_METRICS,
+  ALERT_WINDOWS,
+  isValidHealthPath,
+  isValidPublicKeyPem,
+} from "../../api/deploymentSettingsApi";
+import { newIdempotencyKey } from "../../api/idempotency";
+import {
+  DangerButton,
+  FeedbackBanners,
+  MONO_FONT,
+  RoleReadOnlyNotice,
+  SettingsCard,
+  errorText,
+  isFeatureUnavailable,
+  metadataVersionOf,
+} from "./SettingsPrimitives";
+
+/** What an alert is called, in its row and in the question before it goes. */
+const alertName = (rule) =>
+  rule.kind === "event"
+    ? `Lifecycle: ${(rule.events || []).join(", ")}`
+    : `${rule.metric} > ${rule.threshold} (${rule.windowMinutes}m)`;
+
+function HealthCheckCard({ deployment, canManage, onUpdated }) {
+  const api = useDeploymentsApi();
+  const existing = deployment.healthCheck || null;
+  const [path, setPath] = useState(existing?.path ?? "/health");
+  const [intervalSeconds, setIntervalSeconds] = useState(
+    String(existing?.intervalSeconds ?? 15),
+  );
+  const [timeoutSeconds, setTimeoutSeconds] = useState(
+    String(existing?.timeoutSeconds ?? 5),
+  );
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    const cur = deployment.healthCheck || null;
+    setPath(cur?.path ?? "/health");
+    setIntervalSeconds(String(cur?.intervalSeconds ?? 15));
+    setTimeoutSeconds(String(cur?.timeoutSeconds ?? 5));
+  }, [deployment.healthCheck, deployment.id]);
+
+  const handleSave = async (reset = false) => {
+    if (typeof api?.updateHealthCheck !== "function") return;
+    let healthCheck = null;
+    if (!reset) {
+      const iv = Number(intervalSeconds);
+      const to = Number(timeoutSeconds);
+      if (!isValidHealthPath(path.trim())) {
+        setError(
+          "Health path must be a relative path starting with / (no query or .. segments).",
+        );
+        return;
+      }
+      if (
+        !Number.isSafeInteger(iv) ||
+        iv < 1 ||
+        iv > 60 ||
+        !Number.isSafeInteger(to) ||
+        to < 1 ||
+        to > 1800
+      ) {
+        setError("Interval must be 1–60s and timeout must be 1–1800s.");
+        return;
+      }
+      healthCheck = {
+        path: path.trim(),
+        intervalSeconds: iv,
+        timeoutSeconds: to,
+      };
+    }
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      await api.updateHealthCheck(
+        deployment.id,
+        { healthCheck },
+        { idempotencyKey: newIdempotencyKey("healthchk") },
+      );
+      setNotice(
+        reset
+          ? "Health check reset to platform defaults."
+          : "Health check configuration saved.",
+      );
+      onUpdated?.();
+    } catch (err) {
+      setError(errorText(err, "Failed to save health check settings."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <SettingsCard
+      title="Health check probe"
+      description="HTTP path, polling interval, and timeout used to verify replica readiness."
+      testId="settings-health-check"
+    >
+      <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+        <TextField
+          size="small"
+          label="Path"
+          value={path}
+          onChange={(e) => setPath(e.target.value)}
+          disabled={!canManage || saving}
+          inputProps={{
+            "data-testid": "health-check-path",
+            style: { fontFamily: MONO_FONT },
+          }}
+        />
+        <TextField
+          size="small"
+          type="number"
+          label="Interval (1–60s)"
+          value={intervalSeconds}
+          onChange={(e) => setIntervalSeconds(e.target.value)}
+          disabled={!canManage || saving}
+          inputProps={{ min: 1, max: 60, "data-testid": "health-check-interval" }}
+        />
+        <TextField
+          size="small"
+          type="number"
+          label="Timeout (1–1800s)"
+          value={timeoutSeconds}
+          onChange={(e) => setTimeoutSeconds(e.target.value)}
+          disabled={!canManage || saving}
+          inputProps={{ min: 1, max: 1800, "data-testid": "health-check-timeout" }}
+        />
+      </Box>
+      <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+        <Button
+          size="small"
+          variant="contained"
+          disabled={!canManage || saving}
+          onClick={() => handleSave(false)}
+          data-testid="health-check-save"
+        >
+          {saving ? "Saving…" : "Save health check"}
+        </Button>
+        {existing ? (
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            disabled={!canManage || saving}
+            onClick={() => handleSave(true)}
+            data-testid="health-check-reset"
+          >
+            Reset to defaults
+          </Button>
+        ) : null}
+      </Box>
+      <FeedbackBanners error={error} notice={notice} testIdPrefix="health-check" />
+    </SettingsCard>
+  );
+}
+
+HealthCheckCard.propTypes = {
+  deployment: PropTypes.object.isRequired,
+  canManage: PropTypes.bool.isRequired,
+  onUpdated: PropTypes.func,
+};
+
+function AutoRollbackCard({ deployment, canManage, onUpdated }) {
+  const api = useDeploymentsApi();
+  const existing = deployment.autoRollback || null;
+  const [enabled, setEnabled] = useState(Boolean(existing?.enabled));
+  const [unhealthySecs, setUnhealthySecs] = useState(
+    String(existing?.unhealthyForSeconds ?? 300),
+  );
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    const cur = deployment.autoRollback || null;
+    setEnabled(Boolean(cur?.enabled));
+    setUnhealthySecs(String(cur?.unhealthyForSeconds ?? 300));
+  }, [deployment.autoRollback, deployment.id]);
+
+  const handleSave = async () => {
+    if (typeof api?.updateAutoRollback !== "function") return;
+    const secs = Number(unhealthySecs);
+    if (enabled && (!Number.isSafeInteger(secs) || secs < 60 || secs > 1800)) {
+      setError("Unhealthy duration must be an integer between 60 and 1800 seconds.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const updated = await api.updateAutoRollback(
+        deployment.id,
+        {
+          expectedVersion: metadataVersionOf(deployment),
+          autoRollback: enabled
+            ? { enabled: true, unhealthyForSeconds: secs }
+            : null,
+        },
+        { idempotencyKey: newIdempotencyKey("autorollback") },
+      );
+      setNotice(
+        enabled
+          ? `Automatic rollback enabled after ${secs}s unhealthy.`
+          : "Automatic rollback turned off.",
+      );
+      onUpdated?.(updated);
+    } catch (err) {
+      setError(errorText(err, "Failed to update automatic rollback."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <SettingsCard
+      title="Automatic rollback"
+      description="Automatically revert to the previous healthy revision if the live revision stays unhealthy."
+      testId="settings-auto-rollback"
+    >
+      <FormControlLabel
+        control={
+          <Switch
+            checked={enabled}
+            disabled={!canManage || saving}
+            onChange={(e) => setEnabled(e.target.checked)}
+            inputProps={{ "data-testid": "auto-rollback-toggle" }}
+          />
+        }
+        label="Enable automatic rollback on prolonged health failures"
+      />
+      {enabled ? (
+        <TextField
+          size="small"
+          type="number"
+          label="Unhealthy duration (60–1800 seconds)"
+          value={unhealthySecs}
+          onChange={(e) => setUnhealthySecs(e.target.value)}
+          disabled={!canManage || saving}
+          inputProps={{ min: 60, max: 1800, "data-testid": "auto-rollback-seconds" }}
+          sx={{ maxWidth: 260 }}
+        />
+      ) : null}
+      <Box>
+        <Button
+          size="small"
+          variant="contained"
+          disabled={!canManage || saving}
+          onClick={handleSave}
+          data-testid="auto-rollback-save"
+        >
+          {saving ? "Saving…" : "Save automatic rollback"}
+        </Button>
+      </Box>
+      <FeedbackBanners error={error} notice={notice} testIdPrefix="auto-rollback" />
+    </SettingsCard>
+  );
+}
+
+AutoRollbackCard.propTypes = {
+  deployment: PropTypes.object.isRequired,
+  canManage: PropTypes.bool.isRequired,
+  onUpdated: PropTypes.func,
+};
+
+function VerifiedImagesAndVulnCard({ deployment, canManage, onUpdated }) {
+  const api = useDeploymentsApi();
+  const [verifyMode, setVerifyMode] = useState(
+    deployment.requireVerifiedImages || "off",
+  );
+  const existingKeys = Array.isArray(deployment.imageSigningKeys)
+    ? deployment.imageSigningKeys
+    : [];
+  const [newKeyPem, setNewKeyPem] = useState("");
+  const vuln = deployment.vulnerabilityPolicy || {};
+  const [vulnMode, setVulnMode] = useState(vuln.mode || "warn");
+  const [minSeverity, setMinSeverity] = useState(vuln.minSeverity || "HIGH");
+  const [osNotCollected, setOsNotCollected] = useState(
+    vuln.osNotCollected || "block",
+  );
+  const [unknownSeverity, setUnknownSeverity] = useState(
+    vuln.unknownSeverity || "warn",
+  );
+  const [waiverAdvisory, setWaiverAdvisory] = useState("");
+  const [waiverPkg, setWaiverPkg] = useState("");
+  const [waiverExpires, setWaiverExpires] = useState("");
+  const [waiverReason, setWaiverReason] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    setVerifyMode(deployment.requireVerifiedImages || "off");
+    const cur = deployment.vulnerabilityPolicy || {};
+    setVulnMode(cur.mode || "warn");
+    setMinSeverity(cur.minSeverity || "HIGH");
+    setOsNotCollected(cur.osNotCollected || "block");
+    setUnknownSeverity(cur.unknownSeverity || "warn");
+  }, [
+    deployment.id,
+    deployment.requireVerifiedImages,
+    deployment.vulnerabilityPolicy,
+  ]);
+
+  const handleSaveVerified = async () => {
+    if (typeof api?.updateVerifiedImages !== "function") return;
+    const trimmedPem = newKeyPem.trim();
+    if (trimmedPem && !isValidPublicKeyPem(trimmedPem)) {
+      setError("Signing key must be a valid PEM PUBLIC KEY block.");
+      return;
+    }
+    setPending(true);
+    setError("");
+    setNotice("");
+    try {
+      const payload = {
+        expectedVersion: metadataVersionOf(deployment),
+        requireVerifiedImages: verifyMode,
+        ...(trimmedPem
+          ? {
+              imageSigningKeys: [
+                ...existingKeys.map((k) => ({ keep: k.keyId })),
+                trimmedPem,
+              ],
+            }
+          : {}),
+      };
+      const updated = await api.updateVerifiedImages(deployment.id, payload, {
+        idempotencyKey: newIdempotencyKey("verified-img"),
+      });
+      setNewKeyPem("");
+      setNotice("Image signature verification settings saved.");
+      onUpdated?.(updated);
+    } catch (err) {
+      setError(errorText(err, "Failed to update image verification settings."));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const handleSaveVulnPolicy = async () => {
+    if (typeof api?.updateVulnerabilityPolicy !== "function") return;
+    setPending(true);
+    setError("");
+    setNotice("");
+    try {
+      const updated = await api.updateVulnerabilityPolicy(
+        deployment.id,
+        {
+          mode: vulnMode,
+          minSeverity,
+          maxMirrorAgeS: vuln.maxMirrorAgeS ?? 604_800,
+          osNotCollected,
+          unknownSeverity,
+        },
+        { idempotencyKey: newIdempotencyKey("vuln-policy") },
+      );
+      setNotice("Vulnerability gate policy saved.");
+      onUpdated?.(updated);
+    } catch (err) {
+      setError(errorText(err, "Failed to update vulnerability gate policy."));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const handleAddWaiver = async () => {
+    if (typeof api?.createVulnerabilityWaiver !== "function") return;
+    if (!waiverAdvisory.trim() || !waiverPkg.trim() || !waiverExpires || !waiverReason.trim()) {
+      setError("Advisory ID, package name, expiration date, and reason are required.");
+      return;
+    }
+    setPending(true);
+    setError("");
+    setNotice("");
+    try {
+      const expiresIso = waiverExpires.includes("T")
+        ? waiverExpires
+        : `${waiverExpires}T23:59:59Z`;
+      const updated = await api.createVulnerabilityWaiver(
+        deployment.id,
+        {
+          advisory: waiverAdvisory.trim(),
+          package: waiverPkg.trim(),
+          expiresAt: expiresIso,
+          reason: waiverReason.trim(),
+        },
+        { idempotencyKey: newIdempotencyKey("waiver-add") },
+      );
+      setWaiverAdvisory("");
+      setWaiverPkg("");
+      setWaiverExpires("");
+      setWaiverReason("");
+      setNotice("Vulnerability waiver added.");
+      onUpdated?.(updated);
+    } catch (err) {
+      setError(errorText(err, "Failed to add vulnerability waiver."));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const handleDeleteWaiver = async (waiverId) => {
+    if (typeof api?.deleteVulnerabilityWaiver !== "function") return;
+    setPending(true);
+    setError("");
+    setNotice("");
+    try {
+      const updated = await api.deleteVulnerabilityWaiver(deployment.id, waiverId);
+      setNotice("Vulnerability waiver removed.");
+      onUpdated?.(updated);
+    } catch (err) {
+      setError(errorText(err, "Failed to remove vulnerability waiver."));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const waivers = Array.isArray(deployment.vulnerabilityWaivers)
+    ? deployment.vulnerabilityWaivers
+    : [];
+
+  return (
+    <SettingsCard
+      title="Verified images & vulnerability gate"
+      description="Require cryptographic image signatures and gate deployments against known package vulnerabilities."
+      testId="settings-supply-chain"
+    >
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+        <TextField
+          select
+          size="small"
+          label="Require verified images"
+          value={verifyMode}
+          onChange={(e) => setVerifyMode(e.target.value)}
+          disabled={!canManage || pending}
+          inputProps={{ "data-testid": "verified-images-mode" }}
+          sx={{ maxWidth: 260 }}
+        >
+          <MenuItem value="off">Off</MenuItem>
+          <MenuItem value="built">Built images only</MenuItem>
+          <MenuItem value="all">All images</MenuItem>
+        </TextField>
+        {existingKeys.length > 0 ? (
+          <Box sx={{ display: "flex", gap: 0.75, flexWrap: "wrap" }}>
+            {existingKeys.map((k) => (
+              <Chip
+                key={k.keyId}
+                size="small"
+                variant="outlined"
+                label={`${k.keyId} (${k.algorithm})`}
+              />
+            ))}
+          </Box>
+        ) : null}
+        {canManage ? (
+          <TextField
+            size="small"
+            multiline
+            minRows={2}
+            label="Add public signing key (PEM, optional)"
+            placeholder="-----BEGIN PUBLIC KEY-----"
+            value={newKeyPem}
+            onChange={(e) => setNewKeyPem(e.target.value)}
+            disabled={pending}
+            inputProps={{
+              "data-testid": "verified-images-pem",
+              style: { fontFamily: MONO_FONT },
+            }}
+          />
+        ) : null}
+        <Box>
+          <Button
+            size="small"
+            variant="contained"
+            disabled={!canManage || pending}
+            onClick={handleSaveVerified}
+            data-testid="verified-images-save"
+          >
+            Save signature policy
+          </Button>
+        </Box>
+
+        <Box
+          sx={{
+            pt: 1.5,
+            borderTop: "1px solid",
+            borderColor: "divider",
+            display: "flex",
+            flexDirection: "column",
+            gap: 1,
+          }}
+        >
+          <Typography typography="s2" fontWeight={600}>
+            Vulnerability gate policy
+          </Typography>
+          <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+            <TextField
+              select
+              size="small"
+              label="Gate mode"
+              value={vulnMode}
+              onChange={(e) => setVulnMode(e.target.value)}
+              disabled={!canManage || pending}
+              inputProps={{ "data-testid": "vuln-mode-select" }}
+            >
+              <MenuItem value="off">Off</MenuItem>
+              <MenuItem value="warn">Warn</MenuItem>
+              <MenuItem value="block">Block deploy</MenuItem>
+            </TextField>
+            <TextField
+              select
+              size="small"
+              label="Minimum severity"
+              value={minSeverity}
+              onChange={(e) => setMinSeverity(e.target.value)}
+              disabled={!canManage || pending}
+              inputProps={{ "data-testid": "vuln-severity-select" }}
+            >
+              <MenuItem value="CRITICAL">Critical</MenuItem>
+              <MenuItem value="HIGH">High</MenuItem>
+              <MenuItem value="MODERATE">Moderate</MenuItem>
+              <MenuItem value="LOW">Low</MenuItem>
+            </TextField>
+            <TextField
+              select
+              size="small"
+              label="Unknown severity"
+              value={unknownSeverity}
+              onChange={(e) => setUnknownSeverity(e.target.value)}
+              disabled={!canManage || pending}
+            >
+              <MenuItem value="block">Block</MenuItem>
+              <MenuItem value="warn">Warn</MenuItem>
+              <MenuItem value="ignore">Ignore</MenuItem>
+            </TextField>
+            <TextField
+              select
+              size="small"
+              label="Missing OS inventory"
+              value={osNotCollected}
+              onChange={(e) => setOsNotCollected(e.target.value)}
+              disabled={!canManage || pending}
+            >
+              <MenuItem value="block">Block</MenuItem>
+              <MenuItem value="allow">Allow</MenuItem>
+            </TextField>
+          </Box>
+          <Box>
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              disabled={!canManage || pending}
+              onClick={handleSaveVulnPolicy}
+              data-testid="vuln-policy-save"
+            >
+              Save vulnerability policy
+            </Button>
+          </Box>
+
+          {waivers.length > 0 ? (
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75, mt: 0.5 }}>
+              {waivers.map((w) => (
+                <Box
+                  key={w.id}
+                  sx={{
+                    p: 1,
+                    border: "1px solid",
+                    borderColor: "divider",
+                    borderRadius: 1,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 1,
+                  }}
+                >
+                  <Typography typography="s3" sx={{ fontFamily: MONO_FONT }}>
+                    {w.advisory} · {w.package} (expires {w.expiresAt})
+                  </Typography>
+                  {canManage ? (
+                    <DangerButton
+                      title={`Remove the waiver for ${w.advisory}?`}
+                      description="The next deploy can be stopped by this advisory again."
+                      disabled={pending}
+                      onConfirm={() => handleDeleteWaiver(w.id)}
+                      testId={`waiver-delete-${w.id}`}
+                    >
+                      Remove
+                    </DangerButton>
+                  ) : null}
+                </Box>
+              ))}
+            </Box>
+          ) : null}
+
+          {canManage ? (
+            <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center", mt: 0.5 }}>
+              <TextField
+                size="small"
+                label="Advisory ID"
+                placeholder="GHSA-xxxx-xxxx-xxxx"
+                value={waiverAdvisory}
+                onChange={(e) => setWaiverAdvisory(e.target.value)}
+                disabled={pending}
+                inputProps={{ "data-testid": "waiver-advisory-input" }}
+              />
+              <TextField
+                size="small"
+                label="Package"
+                placeholder="lodash"
+                value={waiverPkg}
+                onChange={(e) => setWaiverPkg(e.target.value)}
+                disabled={pending}
+                inputProps={{ "data-testid": "waiver-package-input" }}
+              />
+              <TextField
+                size="small"
+                type="date"
+                label="Expires"
+                InputLabelProps={{ shrink: true }}
+                value={waiverExpires}
+                onChange={(e) => setWaiverExpires(e.target.value)}
+                disabled={pending}
+                inputProps={{ "data-testid": "waiver-expires-input" }}
+              />
+              <TextField
+                size="small"
+                label="Reason"
+                value={waiverReason}
+                onChange={(e) => setWaiverReason(e.target.value)}
+                disabled={pending}
+                inputProps={{ "data-testid": "waiver-reason-input" }}
+              />
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                disabled={pending}
+                onClick={handleAddWaiver}
+                data-testid="waiver-add-btn"
+              >
+                Add waiver
+              </Button>
+            </Box>
+          ) : null}
+        </Box>
+      </Box>
+      <FeedbackBanners error={error} notice={notice} testIdPrefix="supply-chain" />
+    </SettingsCard>
+  );
+}
+
+VerifiedImagesAndVulnCard.propTypes = {
+  deployment: PropTypes.object.isRequired,
+  canManage: PropTypes.bool.isRequired,
+  onUpdated: PropTypes.func,
+};
+
+function DeploymentAlertsCard({ deployment, canManage }) {
+  const api = useDeploymentsApi();
+  const [alerts, setAlerts] = useState([]);
+  const [targets, setTargets] = useState([]);
+  const [unavailable, setUnavailable] = useState(false);
+  const [alertKind, setAlertKind] = useState("metric");
+  const [metric, setMetric] = useState("error_rate");
+  const [threshold, setThreshold] = useState("0.05");
+  const [windowMinutes, setWindowMinutes] = useState("5");
+  const [minCalls, setMinCalls] = useState("20");
+  const [selectedEvent, setSelectedEvent] = useState("deploy_failed");
+  const [targetId, setTargetId] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const load = async () => {
+    if (typeof api?.listAlerts !== "function") return;
+    try {
+      const [rows, tRows] = await Promise.all([
+        api.listAlerts(deployment.id),
+        typeof api.listAlertNotificationTargets === "function"
+          ? api.listAlertNotificationTargets(deployment.id).catch(() => [])
+          : Promise.resolve([]),
+      ]);
+      setAlerts(Array.isArray(rows) ? rows : []);
+      setTargets(Array.isArray(tRows) ? tRows : []);
+      setUnavailable(false);
+    } catch (err) {
+      if (isFeatureUnavailable(err)) setUnavailable(true);
+      else setError(errorText(err, "Failed to load deployment alerts."));
+    }
+  };
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, deployment.id]);
+
+  const handleCreate = async () => {
+    if (typeof api?.createAlert !== "function") return;
+    let payload;
+    if (alertKind === "event") {
+      payload = {
+        kind: "event",
+        events: [selectedEvent],
+        ...(targetId ? { notificationSubscriptionId: targetId } : {}),
+      };
+    } else {
+      const thr = Number(threshold);
+      const win = Number(windowMinutes);
+      const calls = Number(minCalls);
+      if (!Number.isFinite(thr) || thr <= 0) {
+        setError("Alert threshold must be a positive number.");
+        return;
+      }
+      payload = {
+        metric,
+        threshold: thr,
+        windowMinutes: win,
+        minCalls: Number.isSafeInteger(calls) && calls >= 1 ? calls : 20,
+        ...(targetId ? { notificationSubscriptionId: targetId } : {}),
+      };
+    }
+    setPending(true);
+    setError("");
+    setNotice("");
+    try {
+      await api.createAlert(deployment.id, payload, {
+        idempotencyKey: newIdempotencyKey("alert"),
+      });
+      setNotice("Deployment alert rule created.");
+      await load();
+    } catch (err) {
+      setError(errorText(err, "Failed to create alert rule."));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const handleDelete = async (ruleId) => {
+    if (typeof api?.deleteAlert !== "function") return;
+    setPending(true);
+    setError("");
+    setNotice("");
+    try {
+      await api.deleteAlert(deployment.id, ruleId);
+      setNotice("Alert rule removed.");
+      await load();
+    } catch (err) {
+      setError(errorText(err, "Failed to remove alert rule."));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <SettingsCard
+      title="Deployment alerts"
+      description="Alert on error rates, p95 latency, replica restarts, resource pressure, or deployment lifecycle events."
+      testId="settings-alerts"
+    >
+      {unavailable ? (
+        <Typography typography="s2" color="text.secondary">
+          Deployment alerts are not enabled on this server.
+        </Typography>
+      ) : (
+        <>
+          {alerts.length === 0 ? (
+            <Typography typography="s2" color="text.secondary">
+              No alert rules configured.
+            </Typography>
+          ) : (
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+              {alerts.map((rule) => (
+                <Box
+                  key={rule.id}
+                  data-testid={`alert-row-${rule.id}`}
+                  sx={{
+                    p: 1.25,
+                    border: "1px solid",
+                    borderColor: "divider",
+                    borderRadius: 1,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 1.5,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                    <Typography typography="s2" fontWeight={600}>
+                      {alertName(rule)}
+                    </Typography>
+                    {rule.state ? (
+                      <Chip
+                        size="small"
+                        variant="outlined"
+                        color={rule.state === "firing" ? "error" : "default"}
+                        label={rule.state}
+                      />
+                    ) : null}
+                  </Box>
+                  {canManage ? (
+                    <DangerButton
+                      title="Delete this alert?"
+                      description={`${alertName(rule)}. Nobody is told any more when this happens.`}
+                      disabled={pending}
+                      onConfirm={() => handleDelete(rule.id)}
+                      testId={`alert-delete-${rule.id}`}
+                    >
+                      Delete
+                    </DangerButton>
+                  ) : null}
+                </Box>
+              ))}
+            </Box>
+          )}
+
+          {canManage ? (
+            <Box
+              sx={{
+                pt: 1.5,
+                borderTop: "1px solid",
+                borderColor: "divider",
+                display: "flex",
+                gap: 1,
+                flexWrap: "wrap",
+                alignItems: "center",
+              }}
+            >
+              <TextField
+                select
+                size="small"
+                label="Rule type"
+                value={alertKind}
+                onChange={(e) => setAlertKind(e.target.value)}
+                disabled={pending}
+                inputProps={{ "data-testid": "alert-kind-select" }}
+              >
+                <MenuItem value="metric">Metric threshold</MenuItem>
+                <MenuItem value="event">Lifecycle event</MenuItem>
+              </TextField>
+
+              {alertKind === "metric" ? (
+                <>
+                  <TextField
+                    select
+                    size="small"
+                    label="Metric"
+                    value={metric}
+                    onChange={(e) => setMetric(e.target.value)}
+                    disabled={pending}
+                    inputProps={{ "data-testid": "alert-metric-select" }}
+                  >
+                    {ALERT_METRICS.map((m) => (
+                      <MenuItem key={m} value={m}>
+                        {m}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                  <TextField
+                    size="small"
+                    type="number"
+                    label="Threshold"
+                    value={threshold}
+                    onChange={(e) => setThreshold(e.target.value)}
+                    disabled={pending}
+                    inputProps={{ step: "any", "data-testid": "alert-threshold-input" }}
+                    sx={{ width: 120 }}
+                  />
+                  <TextField
+                    select
+                    size="small"
+                    label="Window"
+                    value={windowMinutes}
+                    onChange={(e) => setWindowMinutes(e.target.value)}
+                    disabled={pending}
+                    inputProps={{ "data-testid": "alert-window-select" }}
+                  >
+                    {ALERT_WINDOWS.map((w) => (
+                      <MenuItem key={w} value={String(w)}>
+                        {w} min
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                  <TextField
+                    size="small"
+                    type="number"
+                    label="Min calls"
+                    value={minCalls}
+                    onChange={(e) => setMinCalls(e.target.value)}
+                    disabled={pending}
+                    inputProps={{ min: 1, max: 100000 }}
+                    sx={{ width: 110 }}
+                  />
+                </>
+              ) : (
+                <TextField
+                  select
+                  size="small"
+                  label="Event"
+                  value={selectedEvent}
+                  onChange={(e) => setSelectedEvent(e.target.value)}
+                  disabled={pending}
+                  inputProps={{ "data-testid": "alert-event-select" }}
+                >
+                  {ALERT_EVENT_KINDS.map((ev) => (
+                    <MenuItem key={ev} value={ev}>
+                      {ev}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              )}
+
+              {targets.length > 0 ? (
+                <TextField
+                  select
+                  size="small"
+                  label="Notification target"
+                  value={targetId}
+                  onChange={(e) => setTargetId(e.target.value)}
+                  disabled={pending}
+                  sx={{ minWidth: 170 }}
+                >
+                  <MenuItem value="">Default</MenuItem>
+                  {targets.map((t) => (
+                    <MenuItem key={t.id} value={t.id}>
+                      {t.name} ({t.channel})
+                    </MenuItem>
+                  ))}
+                </TextField>
+              ) : null}
+
+              <Button
+                size="small"
+                variant="contained"
+                disabled={pending}
+                onClick={handleCreate}
+                data-testid="alert-create-btn"
+              >
+                {pending ? "Adding…" : "Add alert"}
+              </Button>
+            </Box>
+          ) : null}
+        </>
+      )}
+      <FeedbackBanners error={error} notice={notice} testIdPrefix="alerts" />
+    </SettingsCard>
+  );
+}
+
+DeploymentAlertsCard.propTypes = {
+  deployment: PropTypes.object.isRequired,
+  canManage: PropTypes.bool.isRequired,
+};
+
+export default function HealthAlertsSettingsSection({
+  deployment,
+  canManage,
+  onUpdated,
+}) {
+  return (
+    <Box
+      data-testid="settings-section-health"
+      sx={{ display: "flex", flexDirection: "column", gap: 2 }}
+    >
+      {!canManage ? (
+        <RoleReadOnlyNotice verb="change health checks, rollback, verification, or alerts" />
+      ) : null}
+      <HealthCheckCard
+        deployment={deployment}
+        canManage={canManage}
+        onUpdated={onUpdated}
+      />
+      <AutoRollbackCard
+        deployment={deployment}
+        canManage={canManage}
+        onUpdated={onUpdated}
+      />
+      <VerifiedImagesAndVulnCard
+        deployment={deployment}
+        canManage={canManage}
+        onUpdated={onUpdated}
+      />
+      <DeploymentAlertsCard deployment={deployment} canManage={canManage} />
+    </Box>
+  );
+}
+
+HealthAlertsSettingsSection.propTypes = {
+  deployment: PropTypes.object.isRequired,
+  canManage: PropTypes.bool.isRequired,
+  onUpdated: PropTypes.func,
+};
