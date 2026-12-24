@@ -23,7 +23,9 @@ import ActionError from "./ActionError";
 import KeepTrafficChoice from "./KeepTrafficChoice";
 import ReasonField from "./ReasonField";
 import RevisionDiffPanel from "./RevisionDiffPanel";
+import { OVERTAKEN, switchNews } from "./actionCopy";
 import { useSwitchover } from "./useSwitchover";
+import { useUnansweredSwitch } from "./useUnansweredSwitch";
 
 export default function RollbackDialog({
   deployment,
@@ -79,7 +81,21 @@ export default function RollbackDialog({
     target.revision,
     rollback.isPending,
   );
+  const { noteSent, isOvertaken } = useUnansweredSwitch(deployment, {
+    action: "rollback",
+    revision: target.revision,
+    error: rollback.error,
+    onStarted: (operation) => {
+      const [text, variant] = switchNews(operation, {
+        going: `Rolling back to revision ${target.revision}`,
+        done: `Rolled back to revision ${target.revision}`,
+      });
+      enqueueSnackbar(text, { variant });
+      onClose();
+    },
+  });
   const submit = () => {
+    noteSent();
     const text = reason.trim();
     key.current = newIdempotencyKey("rollback");
     sent.current = {
@@ -135,7 +151,7 @@ export default function RollbackDialog({
         </Box>
         {rollback.error && (
           <ActionError
-            error={rollback.error}
+            error={isOvertaken ? OVERTAKEN : rollback.error}
             kind="rollback"
             withSecondCopy={Boolean(sent.current.keepTraffic)}
             canSwitchOff={switchover.offered}

@@ -1046,6 +1046,29 @@ describe("A delete that failed", () => {
 describe("Access token", () => {
   const minted = (s) => [202, { ...s.detail, accessToken: "new-token" }];
 
+  it("reads the deployment again and closes on Refresh, when another change still runs", async () => {
+    const { api, state } = engine(detailView(), {
+      "access-token": (s) => {
+        s.detail = detailView({ status: "deploying" });
+        return [409, { error: { code: "deployment_busy" } }];
+      },
+    });
+    openDetail(api);
+    const dialog = await choose("token");
+    await userEvent.click(await ready(dialog));
+    const error = await within(dialog).findByTestId("action-error");
+    await userEvent.click(
+      within(error).getByRole("button", { name: "Refresh" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(state.writes).toHaveLength(1);
+    await userEvent.click(screen.getByTestId("manage-menu"));
+    expect(await screen.findByTestId("manage-token")).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
   it("makes a new one, says the old one stops at once, and shows it", async () => {
     keepAccessToken({ id: ID, accessToken: "old-token" }, TOKEN_OWNER);
     const { api, state } = engine(detailView(), { "access-token": minted });

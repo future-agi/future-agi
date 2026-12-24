@@ -58,6 +58,10 @@ const Heading = () => (
 const numberFrom = (raw) => (raw.trim() === "" ? NaN : Number(raw));
 const shown = (value) => (Number.isFinite(value) ? value : "");
 
+/** Only the first replica has the threads and sessions of these. */
+const FIRST_REPLICA_COPY =
+  "Several replicas help calls of Studio's API (/studio/v1) only. LangGraph clients, A2A, MCP, hooks, channels and your own routes always use the first replica, because it keeps their threads and sessions.";
+
 /** What the person may set as the maximum, and who says so. */
 function maxReplicasHint(
   { cap, from },
@@ -235,6 +239,14 @@ export default function ScalingControlsSection({
             : "The minimum keeps running, so a call never waits for a start."}
         </Typography>
       </Box>
+
+      <Typography
+        typography="s3"
+        color="text.secondary"
+        data-testid="scaling-first-replica-note"
+      >
+        {FIRST_REPLICA_COPY}
+      </Typography>
 
       <Box
         sx={{

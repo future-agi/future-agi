@@ -1,5 +1,5 @@
 import React from "react";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -15,6 +15,7 @@ import { session, workspace } from "../../../__tests__/session-mock";
 import { createAssertionMinter } from "../../../../shared/sessionAssertion";
 import { deploymentKeys } from "../../../api/queries";
 import { secondCopyProblem, switchoverOf } from "../../../lib/switchover";
+import ActionError from "../ActionError";
 import { CONFLICT_COPY } from "../actionCopy";
 import { actionRouter, eeError, headerOf } from "./actionFixtures";
 
@@ -288,14 +289,29 @@ describe("Keep answering calls during a switch", () => {
     );
   });
 
+  const PLAIN = {
+    rollback: { expectedRevision: 2 },
+    redeploy: { revisionId: 2, expectedRevision: 2 },
+  };
   it.each([
-    ["limit_reached", 409, "A second replica could not be started."],
-    ["internal", 500, "Replica 1 failed to start."],
+    [
+      "rollback",
+      "limit_reached",
+      409,
+      "A second replica could not be started.",
+    ],
+    ["rollback", "internal", 500, "Replica 1 failed to start."],
+    [
+      "redeploy",
+      "limit_reached",
+      409,
+      "A second replica could not be started.",
+    ],
   ])(
-    "a second copy that cannot start (%s): says that nothing changed, and goes on without it",
-    async (code, status, message) => {
+    "%s: a second copy that cannot start (%s): says that nothing changed, and goes on without it",
+    async (kind, code, status, message) => {
       const deployment = offered();
-      const q = await open("rollback", deployment, [
+      const q = await open(kind, deployment, [
         eeError(status, code, message),
         [202, { deployment }],
       ]);
@@ -313,7 +329,7 @@ describe("Keep answering calls during a switch", () => {
       expect(q.box.queryByTestId("action-error")).toBeNull();
       await q.confirm();
       await waitFor(() => expect(q.sent).toHaveLength(2));
-      expect(q.sent[1].body).toEqual({ expectedRevision: 2 });
+      expect(q.sent[1].body).toEqual(PLAIN[kind]);
       expect(q.sent[1].key).not.toBe(q.sent[0].key);
     },
   );
@@ -434,6 +450,141 @@ describe("Keep answering calls during a switch", () => {
     expect(q.sent).toHaveLength(3);
   });
 
+  const TIMED_OUT = eeError(504, "omega_remote_timeout", "Upstream timed out.");
+  const BUSY = eeError(
+    409,
+    "deployment_busy",
+    "A deployment operation is still running.",
+  );
+  /** The change that the server shows once it has begun: `seq` 2 was the last. */
+  const began = (action, revision, status = "deploying") => ({
+    status: status === "deploying" ? "deploying" : "live",
+    operation: { seq: 3, action, revision, by: "acc_1", status },
+  });
+
+  it.each([
+    ["rollback", "rollback", 1, "deploying", "Rolling back to revision 1"],
+    ["rollback", "rollback", 1, "live", "Rolled back to revision 1"],
+    ["redeploy", "restart", 2, "deploying", "Redeploying revision 2"],
+    ["redeploy", "restart", 2, "live", "Revision 2 is redeployed"],
+    ["redeploy", "restart", 2, "failed", "Redeploying revision 2 failed"],
+  ])(
+    "%s: a question without an answer closes when the deployment shows the change (%s %s, %s)",
+    async (kind, action, revision, status, news) => {
+      const q = await open(kind, offered(), [TIMED_OUT]);
+      await q.toggle();
+      await q.confirm();
+      await q.box.findByText(/needs more time to start/);
+
+      // Read again while the second copy still starts: nothing new to tell.
+      q.change(offered({ name: "greeter-waits" }));
+      await screen.findAllByText("greeter-waits");
+      expect(screen.getByRole("dialog")).toBeVisible();
+
+      q.change(offered(began(action, revision, status)));
+      expect(await screen.findByText(news)).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(q.sent).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ["the answer got lost", ["lost"]],
+    ["a second press was refused", [TIMED_OUT, BUSY]],
+  ])("closes in the same way after %s", async (_, answers) => {
+    const q = await open("redeploy", offered(), answers);
+    await q.toggle();
+    for (let i = 0; i < answers.length; i += 1) {
+      await q.confirm();
+      await waitFor(() => expect(q.sent).toHaveLength(i + 1));
+      await q.box.findByTestId("action-error");
+    }
+    q.change(offered(began("restart", 2)));
+    await screen.findByText("Redeploying revision 2");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("says that the deployment changed when another change began instead", async () => {
+    const q = await open("redeploy", offered(), [TIMED_OUT]);
+    await q.toggle();
+    await q.confirm();
+    await q.box.findByText(/needs more time to start/);
+    q.change(offered(began("pause", 2, "live")));
+    await q.box.findByText(CONFLICT_COPY);
+    expect(q.box.queryByText(/needs more time to start/)).toBeNull();
+    expect(screen.getByRole("dialog")).toBeVisible();
+  });
+
+  it("goes on saying why a refused request was refused while the other change runs", async () => {
+    const q = await open("redeploy", offered(), [BUSY]);
+    await q.confirm();
+    await q.box.findByTestId("action-error");
+    q.change(offered({ name: "greeter-busy", ...began("rollback", 1) }));
+    await screen.findAllByText("greeter-busy");
+    expect(q.box.getByTestId("action-error")).toHaveTextContent(
+      "A deployment operation is still running.",
+    );
+  });
+
+  it("nothing closes or changes before a person has sent something", async () => {
+    const q = await open("redeploy", offered());
+    q.change(offered({ name: "greeter-new", ...began("restart", 2) }));
+    await screen.findAllByText("greeter-new");
+    expect(screen.getByRole("dialog")).toBeVisible();
+    expect(q.box.queryByTestId("action-error")).toBeNull();
+  });
+
+  // Another revision goes live while the question is open: the server refuses
+  // the press then, because the question names the revision of before.
+  it.each([
+    [
+      "rollback",
+      3,
+      2,
+      "Roll back to revision 2?",
+      { expectedRevision: 3, revision: 2 },
+    ],
+    [
+      "redeploy",
+      3,
+      2,
+      "Redeploy revision 3?",
+      { revisionId: 3, expectedRevision: 3 },
+    ],
+  ])(
+    "%s asks about the same revision until it is answered",
+    async (kind, before, after, title, sends) => {
+      const revisions = (live) =>
+        [3, 2, 1].map((n) =>
+          revisionView(n, { status: n === live ? "live" : "superseded" }),
+        );
+      const q = await open(
+        kind,
+        offered({ liveRevision: before, revisions: revisions(before) }),
+        [eeError(409, "revision_conflict", "Revision 2 is live.")],
+      );
+      q.api.rollback = vi.fn(q.api.rollback);
+      expect(q.box.getByRole("heading")).toHaveTextContent(title);
+      q.change(
+        offered({
+          name: "greeter-moved",
+          liveRevision: after,
+          revisions: revisions(after),
+        }),
+      );
+      await screen.findAllByText("greeter-moved");
+      expect(q.box.getByRole("heading")).toHaveTextContent(title);
+      expect(q.box.getByTestId(`confirm-${kind}`)).toHaveTextContent(
+        title.replace("?", ""),
+      );
+      await q.confirm();
+      await q.box.findByText(CONFLICT_COPY);
+      const { revision, ...body } = sends;
+      expect(q.sent[0].body).toEqual(body);
+      if (revision) expect(q.api.rollback.mock.calls[0][1]).toBe(revision);
+    },
+  );
+
   it("a lost answer is not sent again by itself, because the switch may be under way", async () => {
     const q = await open("rollback", offered(), ["lost"]);
     await q.toggle();
@@ -504,6 +655,26 @@ describe("Keep answering calls during a switch", () => {
 });
 
 describe("What a refused or unknown second copy means", () => {
+  it.each([
+    ["another change runs", { code: "deployment_busy", status: 409 }, false],
+    ["it changed", { code: "revision_conflict", status: 409 }, false],
+    ["the copy is slow", { code: "omega_remote_timeout", status: 504 }, true],
+  ])("no Refresh where nothing would happen: %s", (_, error, copy) => {
+    const view = (onRefresh) => (
+      <ActionError
+        error={error}
+        kind="redeploy"
+        withSecondCopy={copy}
+        onRefresh={onRefresh}
+      />
+    );
+    const { rerender } = render(view());
+    expect(screen.getByTestId("action-error")).toBeVisible();
+    expect(screen.queryByRole("button")).toBeNull();
+    rerender(view(vi.fn()));
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeVisible();
+  });
+
   it("points at the choice only while it is on screen", () => {
     const refused = { code: "limit_reached", status: 409 };
     expect(secondCopyProblem(refused, true).message).toContain("choice above");
