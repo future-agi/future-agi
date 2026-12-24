@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +18,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/openai"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -289,6 +292,49 @@ func TestInspectedResponsesKeepFlaggedInputAtItsProvider(t *testing.T) {
 			}
 			if got := calls.Load(); got != tc.calls {
 				t.Errorf("%d provider calls, want %d", got, tc.calls)
+			}
+		})
+	}
+}
+
+// The caller's own status list follows the provider's own status too, and never
+// moves the request on moderation or on a refusal of the gateway's own, even
+// when the list names the status the client gets.
+func TestTheCallersStatusListFollowsTheProvidersOwnStatus(t *testing.T) {
+	providerErr := func(status int, body string) error {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, body)
+		}))
+		defer upstream.Close()
+		p, err := openai.New("p", config.ProviderConfig{BaseURL: upstream.URL, APIKey: "k", APIFormat: "openai"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = p.ChatCompletion(context.Background(), &models.ChatCompletionRequest{Model: "m"})
+		return err
+	}
+	blocked := &tenant.ProviderConfig{Enabled: true, APIKey: "k", APIFormat: "openai", BaseURL: "http://169.254.169.254/v1"}
+	_, blockedErr := providers.NewOrgProviderCache(nil, false).GetOrCreateWithTenantConfig("org", "p", "k", blocked)
+
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status int // what the client gets, and the only code in the list
+	}{
+		{"a provider's 403 for moderation", providerErr(http.StatusForbidden, `{"error":{"message":"refused","code":"moderation_blocked"}}`), http.StatusForbidden},
+		{"the gateway's own 403 for a blocked base_url", orgProviderError("m", "p", blockedErr), http.StatusForbidden},
+		{"a provider's 400 that the adapter cannot read", providerErr(http.StatusBadRequest, "refused"), http.StatusBadGateway},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var apiErr *models.APIError
+			if !errors.As(tc.err, &apiErr) || apiErr.Status != tc.status {
+				t.Fatalf("error %v, want one with status %d", tc.err, tc.status)
+			}
+			rc := models.AcquireRequestContext()
+			rc.Routing.FallbackPolicy = &models.RequestFallbackPolicy{StatusCodesSet: true, OnStatusCodes: []int{tc.status}}
+			if trigger, decided := requestFallbackDecision(rc, nil, tc.err); trigger || !decided {
+				t.Errorf("list [%d]: fallback %t (decided %t), want none", tc.status, trigger, decided)
 			}
 		})
 	}

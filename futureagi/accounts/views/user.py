@@ -21,6 +21,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 
 from accounts.authentication import (
     INFRASTRUCTURE_ERRORS,
+    access_token_cache_digest,
     decrypt_message,
     generate_encrypted_message,
     login_service_unavailable_result,
@@ -571,7 +572,12 @@ class CustomTokenRefreshView(APIView):
             )
             cache.set(
                 f"access_token_{str(new_access_token.id)}",
-                {"token": new_access_token_encrypted, "user": user},
+                {
+                    "token_digest": access_token_cache_digest(
+                        new_access_token_encrypted
+                    ),
+                    "user": user,
+                },
                 timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
             )
 

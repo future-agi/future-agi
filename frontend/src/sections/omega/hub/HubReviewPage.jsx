@@ -1,4 +1,4 @@
-import React, { useId, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -17,8 +17,9 @@ import {
   useReviewSubmission,
   useStartReview,
 } from "./api/queries";
-import { flagGroups, formatStamp } from "./lib/decision";
+import { flagGroups, formatStamp, reviewHeldBy } from "./lib/decision";
 import { formatDateTime, timeAgo } from "./lib/format";
+import { dropReviewDraft, reviewDraftKey } from "./lib/reviewDraft";
 import {
   NO_CHECKER_RUNNING,
   noCheckerStatus,
@@ -85,14 +86,12 @@ const PANEL_SX = {
   minWidth: 0,
 };
 
-function LockBar({ submission, meEmail }) {
+const UNDECIDED = ["received", "checking", "in_review", "check_error"];
+
+function LockBar({ submission, meEmail, onRefused }) {
   const start = useStartReview(submission.id);
-  const lockedByOther =
-    submission.reviewer &&
-    submission.reviewer !== meEmail &&
-    submission.reviewStartedAt &&
-    Date.now() - new Date(submission.reviewStartedAt).getTime() <
-      2 * 3600 * 1000;
+  const refused = start.error?.code === "OMEGA_HUB_REVIEW_LOCKED";
+  const lockedByOther = Boolean(reviewHeldBy(submission, meEmail, refused));
   if (submission.reviewer === meEmail) {
     return (
       <Typography
@@ -118,7 +117,7 @@ function LockBar({ submission, meEmail }) {
         size="small"
         variant="outlined"
         disabled={start.isPending}
-        onClick={() => start.mutate(Boolean(lockedByOther))}
+        onClick={() => start.mutate(lockedByOther, { onError: onRefused })}
         data-testid="hub-start-review"
       >
         {lockedByOther ? "Take over" : "Start review"}
@@ -131,6 +130,7 @@ function LockBar({ submission, meEmail }) {
 LockBar.propTypes = {
   submission: PropTypes.object.isRequired,
   meEmail: PropTypes.string,
+  onRefused: PropTypes.func,
 };
 
 function Meta({ label, children }) {
@@ -214,7 +214,14 @@ SubmitterEmail.propTypes = { email: PropTypes.string.isRequired };
 
 // Who sent this version, when, through which source, and which checker
 // version judged it: the audit line a reviewer signs off against.
-function ReviewHeader({ row, refText, stalled, tier, meEmail }) {
+function ReviewHeader({
+  row,
+  refText,
+  stalled,
+  tier,
+  meEmail,
+  onRefused,
+}) {
   const manifest = row.manifest || {};
   const checker = row.report?.checker?.version;
   return (
@@ -304,7 +311,7 @@ function ReviewHeader({ row, refText, stalled, tier, meEmail }) {
         >{`Version notes: ${row.notes}`}</Typography>
       )}
       {row.status === "in_review" && (
-        <LockBar submission={row} meEmail={meEmail} />
+        <LockBar submission={row} meEmail={meEmail} onRefused={onRefused} />
       )}
     </Box>
   );
@@ -316,6 +323,7 @@ ReviewHeader.propTypes = {
   stalled: PropTypes.bool,
   tier: PropTypes.string,
   meEmail: PropTypes.string,
+  onRefused: PropTypes.func,
 };
 
 // The order a reviewer reads the page's parts in, at every width: the check
@@ -432,7 +440,10 @@ export default function HubReviewPage() {
   // Read the way the Publish page reads it (OMEGA_PART HUB_PUBLISH). The
   // recheck stays off until the answer says a checker runs.
   const uploads = useUploadsChecked();
-  const noChecker = uploads === "unchecked";
+  // A server can be set up for a checker that has gone silent: the submission
+  // then says so itself (checkerRunning, omega_hub/api/review_views.py).
+  const row = review.data;
+  const noChecker = uploads === "unchecked" || row?.checkerRunning === false;
   // While this server runs no Hub checker, nothing claims a check job: a
   // recheck would move the submission to Received for good, and a received,
   // checking or check_error one cannot move (omega_hub/services/checks.py).
@@ -440,7 +451,13 @@ export default function HubReviewPage() {
   // says it in the words for the person signed in, on this server
   // (noCheckerStatus): both from lib/uploadsChecked.js.
   const audience = useUploadsOffAudience();
-  const row = review.data;
+  // Somebody decided it, or the publisher took it back: an unsent review of it
+  // has no use any more.
+  const over = Boolean(row) && !UNDECIDED.includes(row.status);
+  const draftKey = reviewDraftKey(me.data?.user, row);
+  useEffect(() => {
+    if (over) dropReviewDraft(draftKey);
+  }, [over, draftKey]);
   const back = { href: hubPaths.review, label: "Review queue" };
   const ref = row
     ? `${row.publisher}/${row.name || row.hints?.name || "…"}${row.version ? `@${row.version}` : ""}`
@@ -455,10 +472,15 @@ export default function HubReviewPage() {
 
   let body;
   if (review.isLoading) body = <HubSkeletonPage />;
-  else if (review.error?.status === 404)
-    body = <HubState icon="search" title="No such submission" />;
-  else if (review.isError || !row)
-    body = <HubError error={review.error} onRetry={() => review.refetch()} />;
+  // A read that fails later, while the submission is on the page, does not take
+  // the page away: the reviewer may have a decision half written.
+  else if (!row)
+    body =
+      review.error?.status === 404 ? (
+        <HubState icon="search" title="No such submission" />
+      ) : (
+        <HubError error={review.error} onRetry={() => review.refetch()} />
+      );
   else {
     const reviewable = row.status === "in_review";
     const stalled = stalledWithoutChecker(uploads, row.status);
@@ -689,16 +711,24 @@ export default function HubReviewPage() {
           stalled={stalled}
           tier={history.tier}
           meEmail={me.data?.user?.email}
+          onRefused={() => review.refetch()}
         />
+        {review.isError && (
+          <Alert severity="warning" role="status">
+            Could not refresh this submission. It may be out of date; what you
+            typed is kept.
+          </Alert>
+        )}
         {reviewable ? (
           <DecisionForm
-            key={row.id}
+            key={`${row.id} ${row.job?.id || ""}`}
             submission={row}
             viewer={me.data?.user}
             approveDisabled={diff.isPending || diff.isError}
             diffError={diff.isError ? diff.error : null}
             diffLoading={diff.isFetching}
             onRetryDiff={() => diff.refetch()}
+            onLocked={() => review.refetch()}
             onOpenFile={openFile}
             onDecided={() =>
               navigate(hubPaths.review, {
