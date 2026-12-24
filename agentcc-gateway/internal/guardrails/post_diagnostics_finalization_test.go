@@ -239,8 +239,8 @@ func TestPostDenialMessageForExactClassificationOnly(t *testing.T) {
 		}
 	}
 	for _, preserved := range []string{
-		"Validation failed: matched deny pattern: (?i)drop table",
-		"Validation failed: message 0 exceeds max length (50 > 40); matched deny pattern: (?i)drop table",
+		"Validation failed: matched deny pattern: (?i)forbidden-token",
+		"Validation failed: message 0 exceeds max length (50 > 40); matched deny pattern: (?i)forbidden-token",
 	} {
 		if got := postDenialMessageFor("input-validation", preserved); got != preserved {
 			t.Fatalf("postDenialMessageFor(input-validation, %q) = %q, want preserved", preserved, got)
