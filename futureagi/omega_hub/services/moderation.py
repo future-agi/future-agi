@@ -322,6 +322,24 @@ def removed_by_suspension(publisher: Publisher) -> list[Entry]:
     return [entry for entry in entries if ours(entry)]
 
 
+def left_by_suspension(publisher: Publisher) -> list[Entry]:
+    """The entries that an earlier suspension removed, that nobody restored, and whose files are
+    still kept."""
+    since = timezone.now() - timedelta(days=REMOVED_DAYS)
+    entries = list(
+        Entry.objects.filter(
+            publisher=publisher, status=Entry.Status.REMOVED, removed_at__gt=since
+        ).order_by("name")
+    )
+    removals = _last_removals(entries)
+    return [
+        entry
+        for entry in entries
+        if (removal := removals.get(str(entry.pk)))
+        and (removal.data or {}).get("suspended") == str(publisher.pk)
+    ]
+
+
 def _was_unlisted(entry: Entry, removal: AuditEvent) -> bool:
     """Whether the publisher had unlisted the entry when it was removed."""
     was = (removal.data or {}).get("was")
