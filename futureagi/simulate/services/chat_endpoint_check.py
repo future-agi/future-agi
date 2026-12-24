@@ -16,6 +16,7 @@ chunk (or frame by frame) and checks both limits on each one, newline or not.
 from __future__ import annotations
 
 import codecs
+import functools
 import json
 import queue
 import re
@@ -408,30 +409,25 @@ class _HttpConversation:
         return NOT_SUPPORTED
 
 
-_CAPPED_SESSION: Any = None
-
-
+@functools.cache
 def _capped_session_class():
     """httpx-ws's session, counting what its reader takes off the socket during a turn and
     ending the socket once that passes `MAX_REPLY_BYTES`, before a message is assembled."""
-    global _CAPPED_SESSION
-    if _CAPPED_SESSION is None:
-        from httpx_ws._api import EndOfStream, WebSocketSession
+    from httpx_ws._api import EndOfStream, WebSocketSession
 
-        class CappedSession(WebSocketSession):
-            wire_bytes = 0
-            over_cap = False
+    class CappedSession(WebSocketSession):
+        wire_bytes = 0
+        over_cap = False
 
-            def _read_stream(self, max_bytes: int) -> bytes:
-                data = super()._read_stream(max_bytes)
-                self.wire_bytes += len(data)
-                if self.wire_bytes > MAX_REPLY_BYTES:
-                    self.over_cap = True
-                    raise EndOfStream()
-                return data
+        def _read_stream(self, max_bytes: int) -> bytes:
+            data = super()._read_stream(max_bytes)
+            self.wire_bytes += len(data)
+            if self.wire_bytes > MAX_REPLY_BYTES:
+                self.over_cap = True
+                raise EndOfStream()
+            return data
 
-        _CAPPED_SESSION = CappedSession
-    return _CAPPED_SESSION
+    return CappedSession
 
 
 class _WebSocketConversation:
