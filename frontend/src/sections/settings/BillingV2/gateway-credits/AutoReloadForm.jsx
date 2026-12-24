@@ -124,11 +124,13 @@ export default function AutoReloadForm({ summary, canBuy }) {
     enabled: canTurnOn,
   });
 
-  // The summary does not ask for the card. What somebody typed stays.
+  // The summary does not ask for the card. What somebody typed stays. Only the
+  // news itself turns the switch off: after a save that turns reload on again
+  // the summary is read first, while this answer is still the old one.
   const cardGone = chargedCardGone(reload);
   useEffect(() => {
     if (cardGone) setEnabled(false);
-  }, [cardGone, summary.auto_reload?.enabled]);
+  }, [cardGone]);
 
   if (!hasVisibleWallet(summary)) return null;
 

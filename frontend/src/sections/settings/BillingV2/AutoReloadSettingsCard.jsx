@@ -22,7 +22,7 @@ import { fCurrency } from "src/utils/format-number";
 import { useGatewayAdmin } from "src/sections/gateway/hooks/useGatewayAdmin";
 import { creditKeys } from "./gateway-credits/api";
 import { CARD_UNREADABLE_TEXT } from "./gateway-credits/autoReloadConsent";
-import { reloadReasonText } from "./reloadReason";
+import { reloadHeldUp, reloadReasonText } from "./reloadReason";
 import {
   cardsUnread,
   dailyLimitText,
@@ -183,9 +183,13 @@ export default function AutoReloadSettingsCard() {
     !runningText ||
     chargesOtherCard(data) ||
     Number(amountUsd) !== Number(data.amount_usd);
+  const from =
+    data.enabled && reloadHeldUp(data.idle_reason)
+      ? "Once reloads can run again"
+      : "After you save";
   const nextText =
     last4 && changesTerms && Number(amountUsd) > 0
-      ? `After you save, a reload charges your card ending in ${last4}. ${nextLimitText(data, amountUsd)}`.trim()
+      ? `${from}, a reload charges your card ending in ${last4}. ${nextLimitText(data, amountUsd)}`.trim()
       : "";
 
   const handleSave = () => {

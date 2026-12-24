@@ -1,11 +1,26 @@
 import { describe, expect, it } from "vitest";
 
-import { reloadReasonText } from "../reloadReason";
+import { reloadHeldUp, reloadReasonText } from "../reloadReason";
 
 const text = (reason, enabled, canTurnOn = true) =>
   reloadReasonText(reason, { enabled, canTurnOn });
 
 describe("why automatic reload is off or adds nothing", () => {
+  it.each([
+    ["marketplace_billed", true],
+    ["receivable_open", true],
+    ["dispute_open", true],
+    ["reload_unsettled", true],
+    ["no_billing_customer", true],
+    ["consent_missing", false],
+    ["consent_actor_not_admin", false],
+    ["daily_caps_required", false],
+    ["amount_not_priced", false],
+    [null, false],
+  ])("%s is held up by something else than a save: %s", (reason, heldUp) => {
+    expect(reloadHeldUp(reason)).toBe(heldUp);
+  });
+
   it.each([
     ["payment_method_removed", /card it charged was removed.*default card/],
     ["authentication_required", /bank asked to confirm/],

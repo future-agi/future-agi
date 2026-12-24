@@ -305,6 +305,26 @@ describe("AutoReloadSettingsCard", () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    ["marketplace_billed", "Once reloads can run again"],
+    ["receivable_open", "Once reloads can run again"],
+    ["reload_unsettled", "Once reloads can run again"],
+    ["consent_actor_not_admin", "After you save"],
+  ])("promises no more than a save can do: %s", async (reason, from) => {
+    await showSettings({
+      enabled: true,
+      threshold_usd: 5,
+      amount_usd: 25,
+      reload_payment_method: { id: "pm_card_4242", last4: "4242" },
+      next_payment_method: { id: "pm_card_4242", last4: "4242" },
+      next_daily_count_cap: 3,
+      idle_reason: reason,
+    });
+    expect(
+      screen.getByText(/a reload charges your card ending in 4242/),
+    ).toHaveTextContent(new RegExp(`^${from}, a reload charges`));
+  });
+
   it("does not ask for a card when nobody could say which are saved", async () => {
     mockPut.mockResolvedValue(MOCK_AUTO_RELOAD_OFF);
     await showSettings({

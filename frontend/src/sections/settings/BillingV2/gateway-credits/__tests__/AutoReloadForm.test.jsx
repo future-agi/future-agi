@@ -413,6 +413,18 @@ describe("AutoReloadForm and the card it agrees to", () => {
     expect(save.mutate).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["40.1", "$120.30"],
+    ["25.10", "$75.30"],
+    ["33.35", "$100.05"],
+  ])("counts the daily limit for %s in whole cents", (amount, limit) => {
+    const auto_reload = { ...ENABLED.auto_reload, amount_usd: amount };
+    render(<AutoReloadForm summary={{ ...ENABLED, auto_reload }} canBuy />);
+    expect(screen.getByText(/At most 3 reloads/)).toHaveTextContent(
+      `At most 3 reloads and ${limit} a day.`,
+    );
+  });
+
   it("names a daily limit that does not follow the amount", () => {
     reload.data = {
       ...RELOAD,

@@ -2,7 +2,7 @@ import React from "react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "src/utils/test-utils";
+import { act, render, screen, waitFor, within } from "src/utils/test-utils";
 
 import AutoReloadSettingsCard from "../AutoReloadSettingsCard";
 import AutoReloadForm from "../gateway-credits/AutoReloadForm";
@@ -10,6 +10,7 @@ import { useGatewayCreditSummary } from "../gateway-credits/api";
 
 // One account on the server, two forms on the page.
 const server = vi.hoisted(() => ({ enabled: false, card: null }));
+const NEW_SERVER = { enabled: false, card: null, reason: null, wait: 0, saves: 0 };
 const FIRST = { id: "pm_unit_4242", brand: "visa", last4: "4242" };
 const SECOND = { id: "pm_unit_5555", brand: "visa", last4: "5555" };
 const state = { default: FIRST };
@@ -39,6 +40,7 @@ const reload = () => ({
   next_daily_count_cap: 3,
   next_daily_amount_cap_usd: null,
   idle_reason: null,
+  last_failure_reason: server.enabled ? null : server.reason,
 });
 
 vi.mock("src/contexts/OrganizationContext", () => ({
@@ -47,10 +49,13 @@ vi.mock("src/contexts/OrganizationContext", () => ({
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("src/utils/axios", () => ({
   default: {
-    get: async (url) => ({
-      data: { result: url === "/credits/" ? summary() : reload() },
-    }),
+    get: async (url) => {
+      if (url === "/credits/") return { data: { result: summary() } };
+      await new Promise((resolve) => setTimeout(resolve, server.wait));
+      return { data: { result: reload() } };
+    },
     put: async (url, body) => {
+      server.saves += 1;
       server.enabled = (body.auto_reload ?? body).enabled;
       if (server.enabled) server.card = state.default;
       return { data: { result: url === "/reload/" ? reload() : {} } };
@@ -83,10 +88,11 @@ const agreeAndSave = async (user) => {
 };
 
 describe("the two forms of automatic reload on one page", () => {
+  let client;
   beforeEach(async () => {
-    Object.assign(server, { enabled: false, card: null });
+    Object.assign(server, NEW_SERVER);
     state.default = FIRST;
-    const client = new QueryClient({
+    client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
     render(
@@ -122,6 +128,33 @@ describe("the two forms of automatic reload on one page", () => {
       await form().findByText(/to your card ending in 5555/),
     ).toBeInTheDocument();
     expect(await card().findByText(/card ending in 5555/)).toBeInTheDocument();
+  });
+
+  it("stays on when it is turned on again after the card was removed", async () => {
+    const user = userEvent.setup();
+    const reloadSwitch = () =>
+      form().getByRole("checkbox", { name: "Auto-reload" });
+    await user.click(reloadSwitch());
+    await agreeAndSave(user);
+    await card().findByText("Enabled");
+
+    Object.assign(server, { enabled: false, reason: "payment_method_removed" });
+    state.default = SECOND;
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(reloadSwitch()).not.toBeChecked());
+
+    server.wait = 60; // cloud billing answers later than the summary
+    await user.click(reloadSwitch());
+    await agreeAndSave(user);
+    expect(await card().findByText("Enabled")).toBeInTheDocument();
+    expect(reloadSwitch()).toBeChecked();
+
+    // The next save, of the alert alone, does not turn it off unseen.
+    await user.click(form().getByRole("button", { name: "Save" }));
+    expect(server.enabled).toBe(true);
+    await agreeAndSave(user);
+    await waitFor(() => expect(server.saves).toBe(3));
+    expect(server.enabled).toBe(true);
   });
 
   it("shows in the credits form what was turned off on the card", async () => {

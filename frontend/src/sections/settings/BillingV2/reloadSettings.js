@@ -35,7 +35,10 @@ export function dailyLimitText(count, amountUsd, format = fCurrency) {
 /** The daily limits that the next save stores for `amount`, in words. */
 export function nextLimitText(settings, amount, format = fCurrency) {
   const count = settings.next_daily_count_cap;
-  const cap = settings.next_daily_amount_cap_usd ?? Number(amount) * count;
+  // In whole cents: 40.1 * 3 is 120.30000000000001.
+  const cap =
+    settings.next_daily_amount_cap_usd ??
+    (Math.round(Number(amount) * 100) * count) / 100;
   return dailyLimitText(count, cap, format);
 }
 
