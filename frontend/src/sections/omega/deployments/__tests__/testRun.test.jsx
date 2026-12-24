@@ -425,15 +425,6 @@ describe("A server that cannot tell how the test stands", () => {
       refusal("testRun", 404, "not_found", "Not found."),
     ],
     [
-      "it was stopped",
-      refusal(
-        "testRun",
-        409,
-        "deployment_stopped",
-        "This deployment is stopped.",
-      ),
-    ],
-    [
       "the agent refuses the question",
       async () => ({
         ...RUNNING,
@@ -458,6 +449,55 @@ describe("A server that cannot tell how the test stands", () => {
       expect(open).toHaveTextContent(runId);
       await pass(30_000);
       expect(testRun).toHaveBeenCalledTimes(1);
+    },
+  );
+});
+
+describe("A test whose agent is held meanwhile", () => {
+  const goingOn = { available: true, needsToken: false, followsRuns: true };
+  it.each([
+    ["deployment_suspended", "The agent is paused."],
+    ["deployment_stopped", "The agent is stopped."],
+    ["deployment_busy", "The agent is being changed."],
+  ])(
+    "%s: is asked for once a minute, and at once when it runs",
+    async (code, words) => {
+      let answer = refusal("testRun", 409, code, "Start it again first.");
+      const testRun = vi.fn((...args) => answer(...args));
+      let test = goingOn;
+      const { queryClient } = await openPage(withTest(), {
+        get: vi.fn(async () => withTest(test)),
+        invokeEndpoint: vi.fn(async () => RUNNING),
+        testRun,
+      });
+      await user.click(runButton(await openTest()));
+      test = { ...goingOn, available: false };
+      await act(() => queryClient.invalidateQueries());
+      // The page learns that the agent is held, and then asks.
+      await pass(100);
+      await pass(2_100);
+      const open = () => screen.getAllByTestId("test-open").at(-1);
+      await waitFor(() =>
+        expect(open()).toHaveTextContent(
+          `${words} This page asks for the result again once it runs.`,
+        ),
+      );
+      expect(open()).toHaveTextContent("The test may still be running");
+      expect(open()).not.toHaveTextContent("Still running");
+      const asked = testRun.mock.calls.length;
+      await pass(50_000);
+      expect(testRun).toHaveBeenCalledTimes(asked);
+      await pass(15_000);
+      expect(testRun).toHaveBeenCalledTimes(asked + 1);
+
+      answer = async () => ({ ...calls.succeeded, runId });
+      test = goingOn;
+      await act(() => queryClient.invalidateQueries());
+      await pass(100);
+      await pass(2_100);
+      expect(
+        (await screen.findAllByTestId("test-result")).at(-1),
+      ).toHaveTextContent("Succeeded");
     },
   );
 });

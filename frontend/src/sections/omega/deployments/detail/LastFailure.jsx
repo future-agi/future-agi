@@ -42,7 +42,11 @@ function heldNow(hold, deployment) {
   // the machine it runs on.
   if (hold === "stopped" && isHostOnly(deployment) && !deployment.suspended)
     return "This deployment is stopped.";
-  const words = { deleting: "being deleted", starting: "starting again" };
+  const words = {
+    deleting: "being deleted",
+    starting: "starting again",
+    undeleted: "not fully deleted",
+  };
   return `Nothing is serving: this deployment is ${words[hold] || hold}.`;
 }
 

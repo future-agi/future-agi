@@ -38,7 +38,9 @@ const UNHEALTHY_PROBE_STATES = new Set([
 ]);
 
 // What keeps the agent from answering, in one word (holdState.js).
-const HOLD_LABELS = {
+export const HOLD_LABELS = {
+  closing: "Stopping",
+  idle: "Not running",
   paused: "Paused",
   pausing: "Pausing",
   starting: "Starting again",
@@ -66,16 +68,9 @@ export const isClosing = (deployment) =>
   holdOf(deployment)?.kind === "stopped" &&
   deployment.stopped?.closing === true;
 
-/** The word and the colour of a deployment that is held, or null. */
-export function holdStatusOf(deployment) {
-  const hold = holdOf(deployment)?.kind;
-  if (!hold) return null;
-  if (isClosing(deployment)) return { label: "Stopping", role: "info" };
-  return {
-    label: HOLD_LABELS[hold],
-    role: hold === "pausing" || hold === "starting" ? "info" : "neutral",
-  };
-}
+/** The word and the colour of such a stop, else null. */
+export const closingStatusOf = (deployment) =>
+  isClosing(deployment) ? { label: HOLD_LABELS.closing, role: "info" } : null;
 
 /**
  * Whether a revision serves. The server refuses calls to a deployment that is
@@ -180,8 +175,21 @@ export function normalizeReplicaCounts(deployment) {
   return { ready: null, total: null, known: false };
 }
 
+/**
+ * The counts, and `silent` when they are not to be believed: the server calls a
+ * replica "serving" also while a restart replaces it and nothing answers.
+ */
+function countedReplicas(deployment, health) {
+  const replicas = normalizeReplicaCounts(deployment);
+  return health.state === "unreachable" && replicas.ready > 0
+    ? { ...replicas, silent: true }
+    : replicas;
+}
+
 export function formatReplicaSummary(replicas) {
   if (replicas?.asleep) return "Asleep";
+  if (replicas?.silent)
+    return replicas.total === 1 ? "1 replica" : `${replicas.total} replicas`;
   if (replicas?.known) {
     return `${replicas.ready}/${replicas.total} ready`;
   }
@@ -258,10 +266,16 @@ const OPERATION_WORDS = {
   redeploy: "deploy",
   rollback: "rollback",
   restart: "restart",
+  token_rotation: "restart",
   suspend: "pause",
   unsuspend: "start again",
 };
-const RUNNING_OPERATIONS = { rollback: "Rolling back", restart: "Restarting" };
+const RUNNING_OPERATIONS = {
+  rollback: "Rolling back",
+  restart: "Restarting",
+  token_rotation: "Restarting with the new token",
+  push: "Pushing to a registry",
+};
 
 /**
  * What the last operation was: "deploy", "rollback", "restart", "pause",
@@ -314,6 +328,13 @@ function servingStatus(deployment, normalizedStatus, health, replicas) {
   // What else goes on beside a state that comes first.
   const beside = failed ? `, ${failed}` : "";
   const also = doing ? ` · ${doing}` : beside;
+  // Every call from outside is refused, however well the agent runs.
+  if (deployment.maintenance?.enabled === true && health.state !== "unhealthy")
+    return {
+      label: `Live · Maintenance mode${also}`,
+      role: "warning",
+      canServe: true,
+    };
   if (replicas.asleep) {
     if (doing)
       return { label: `Asleep · ${doing}`, role: "info", canServe: true };
@@ -402,8 +423,8 @@ function idleStatus(deployment, rawStatus, normalizedStatus) {
  */
 export function deriveDeploymentStatus(deployment, healthQueryData = null) {
   const endpointUrl = resolveEndpointUrl(deployment);
-  const replicas = normalizeReplicaCounts(deployment);
   const health = resolveHealthProbe(deployment, healthQueryData);
+  const replicas = countedReplicas(deployment, health);
   const rawStatus =
     typeof deployment?.status === "string" ? deployment.status.trim() : "";
   const normalizedStatus = rawStatus.toLowerCase();
@@ -411,12 +432,20 @@ export function deriveDeploymentStatus(deployment, healthQueryData = null) {
   const isLive = hasServingRevision(deployment);
 
   let status;
-  if (hold) status = holdStatusOf(deployment);
+  if (hold)
+    status = {
+      label: HOLD_LABELS[hold],
+      role: hold === "pausing" || hold === "starting" ? "info" : "neutral",
+    };
   else if (isLive)
     status = servingStatus(deployment, normalizedStatus, health, replicas);
   else status = idleStatus(deployment, rawStatus, normalizedStatus);
 
-  const { label, role, canServe = false } = status;
+  const {
+    label,
+    role,
+    canServe = false,
+  } = closingStatusOf(deployment) ?? status;
   return {
     label,
     role,
@@ -436,19 +465,26 @@ export function deriveDeploymentStatus(deployment, healthQueryData = null) {
 /**
  * What the list says about one deployment when its status word alone would be
  * wrong, or null when the word is right. A row has no health probe, so this
- * never claims "Healthy". The chip itself has the words for a held one, but not
- * that a stop is still closing.
+ * never claims "Healthy". A running change has the words of the page. The chip
+ * itself has the word for one that is paused or stopped.
  */
 export function listStatusOf(deployment) {
   const { label, role, isLive, hold, replicas } =
     deriveDeploymentStatus(deployment);
-  if (hold) return isClosing(deployment) ? { label, role } : null;
+  if (hold)
+    return isClosing(deployment) || hold === "pausing" || hold === "starting"
+      ? { label, role }
+      : null;
   const status = lower(deployment?.status);
   const failed = FAILED_STATUSES.has(status);
   const noneReady =
     replicas.known && replicas.ready === 0 && replicas.total > 0;
   const wordIsWrong = isLive
-    ? replicas.asleep || failed || (noneReady && !BUSY_LABELS[status])
+    ? replicas.asleep ||
+      failed ||
+      noneReady ||
+      BUSY_LABELS[status] ||
+      deployment.maintenance?.enabled === true
     : status === "live" || (failed && lastOutcome(deployment) === CANCELLED);
   return wordIsWrong ? { label, role } : null;
 }

@@ -6,7 +6,7 @@ import Typography from "@mui/material/Typography";
 
 import DeployIcon from "../components/DeployIcon";
 import { StatusChip } from "../components/StatusChip";
-import { holdStatusOf, servingRevision } from "../lib/deploymentStatus";
+import { HOLD_LABELS, servingRevision } from "../lib/deploymentStatus";
 import {
   absoluteTime,
   actionLabel,
@@ -39,20 +39,18 @@ const ENDED_EARLY = new Set(["failed", "cancelled"]);
 /**
  * "live" only for the revision that serves, whatever its record still says;
  * for the one that serves again later, what keeps it from serving ("stopped",
- * "paused", or on the way there or back). One that was live and that no other
- * replaced is "not running" once nothing is live.
+ * "paused", or on the way there or back).
  */
 function shownStatus(deployment, revision) {
   const hold = holdOf(deployment)?.kind;
   const current = hold ? deployment.liveRevision : servingRevision(deployment);
   if (revision.revision === current)
-    return hold
-      ? { status: hold, ...holdStatusOf(deployment) }
-      : { status: "live" };
-  if (revision.status !== "live") return { status: revision.status };
-  return deployment.liveRevision === null
-    ? { status: "stopped", label: "Not running" }
-    : { status: "superseded" };
+    return deployment.stopped?.closing === true && hold === "stopped"
+      ? "closing"
+      : hold ?? "live";
+  if (revision.status !== "live") return revision.status;
+  // No other version replaced it when nothing is live.
+  return deployment.liveRevision === null ? "idle" : "superseded";
 }
 
 function RevisionRow({
@@ -63,6 +61,7 @@ function RevisionRow({
   onToggleDiff,
   onRollback,
 }) {
+  const status = shownStatus(deployment, revision);
   const env = Object.keys(revision.env || {});
   const secrets = revision.secretRefs || [];
   const { bundle } = revision;
@@ -107,7 +106,8 @@ function RevisionRow({
             Revision {revision.revision}
           </Typography>
           <StatusChip
-            {...shownStatus(deployment, revision)}
+            status={status}
+            label={HOLD_LABELS[status]}
             testId="revision-status"
           />
         </Box>
@@ -239,7 +239,8 @@ function History({ history }) {
               sx={{ minWidth: 0 }}
             >
               {actionLabel(entry.action)}: revision {entry.revision}
-              {entry.previousRevision
+              {entry.previousRevision &&
+              entry.previousRevision !== entry.revision
                 ? ` (from ${entry.previousRevision})`
                 : ""}{" "}
               <Box

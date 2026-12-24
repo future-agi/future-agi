@@ -158,7 +158,7 @@ TestResult.propTypes = { test: PropTypes.object.isRequired };
 function OpenTest({ run, traced }) {
   const [token, setToken] = useState("");
   const { test, follows, needsToken, dismiss, followWith } = run;
-  const { phase, status, runId, startedAt, note, reason } = test;
+  const { phase, status, runId, startedAt, note, reason, held } = test;
   if (phase === TEST.SENDING)
     return (
       <Alert severity="info" role="status" data-testid="test-open">
@@ -166,7 +166,9 @@ function OpenTest({ run, traced }) {
       </Alert>
     );
   const uncertain =
-    phase === TEST.UNCERTAIN || ["unreachable", "timeout"].includes(status);
+    phase === TEST.UNCERTAIN ||
+    held ||
+    ["unreachable", "timeout"].includes(status);
   const label = uncertain
     ? "The test may still be running"
     : outcomeOf(status).label;
@@ -197,7 +199,7 @@ function OpenTest({ run, traced }) {
       <Reason>
         {phase === TEST.UNCERTAIN
           ? `${reason ? "" : "No answer reached this page. "}${twice}`
-          : !needsToken && next}
+          : !needsToken && !held && next}
       </Reason>
       {needsToken && (
         <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1, mt: 1 }}>
@@ -319,7 +321,7 @@ function TestForm({ deployment, run, healthProbe = null }) {
           input.problem ||
           (asText
             ? "Goes to the agent as plain text."
-            : `What ${entry || "the agent"} is asked: a JSON object or plain text, as it expects it.`)
+            : `Input for ${entry || "the agent"}: a JSON object or plain text, as it expects it.`)
         }
         inputProps={{ spellCheck: false }}
         fullWidth
@@ -384,14 +386,38 @@ TestForm.propTypes = {
   healthProbe: PropTypes.object,
 };
 
+/** Why a live agent cannot be tested from its page. */
+function noTestText({ test }) {
+  // A server that can pass a test on says for each deployment whether it does.
+  return test
+    ? "This agent cannot be tested from this page. To try it, call it at its address."
+    : "This server cannot run a test from this page yet. To try the agent, call it at its address with its access token.";
+}
+
+/**
+ * The test on the overview, or why there is none. A paused or stopped agent has
+ * the note above the tabs for that.
+ */
 export function TestAgentPanel({ deployment, run, healthProbe }) {
+  const offered = deployment.test?.available === true || run.isOpen;
+  if (!offered && servingRevision(deployment) === null) return null;
   return (
     <Section
       variant="panel"
       title="Test"
       data-testid="deployment-test-endpoint-panel"
     >
-      <TestForm deployment={deployment} run={run} healthProbe={healthProbe} />
+      {offered ? (
+        <TestForm deployment={deployment} run={run} healthProbe={healthProbe} />
+      ) : (
+        <Typography
+          typography="s2"
+          color="text.secondary"
+          data-testid="no-test-reason"
+        >
+          {noTestText(deployment)}
+        </Typography>
+      )}
     </Section>
   );
 }

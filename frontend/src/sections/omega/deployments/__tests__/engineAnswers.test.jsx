@@ -190,13 +190,27 @@ describe("Deployment page read from a real server's answers", () => {
   it("offers Test only when the server says it can pass a call on", async () => {
     const { unmount } = await openPage(live);
     expect(screen.queryByTestId("deployment-test-endpoint-btn")).toBeNull();
-    expect(screen.queryByTestId("deployment-test-endpoint-panel")).toBeNull();
+    expect(screen.queryByTestId("deployment-invoke-submit")).toBeNull();
+    expect(screen.getByTestId("no-test-reason")).toHaveTextContent(
+      "This server cannot run a test from this page yet.",
+    );
     unmount();
     await openPage({ ...live, test: { available: true, needsToken: false } });
     expect(screen.getByTestId("deployment-test-endpoint-btn")).toBeEnabled();
     expect(
       screen.getByTestId("deployment-test-endpoint-panel"),
     ).toBeInTheDocument();
+  });
+
+  it("says so for an agent that no page can test, and nothing for a held one", async () => {
+    const test = { available: false, needsToken: false, followsRuns: true };
+    const { unmount } = await openPage({ ...live, test });
+    expect(screen.getByTestId("no-test-reason")).toHaveTextContent(
+      "This agent cannot be tested from this page.",
+    );
+    unmount();
+    await openPage({ ...live, test, suspended: { at: live.updatedAt } });
+    expect(screen.queryByTestId("deployment-test-endpoint-panel")).toBeNull();
   });
 });
 
@@ -326,7 +340,8 @@ describe("What the page says serves after a stop, a pause or a cancel", () => {
     expect(outcomes()).toEqual(["failed", "done", "live"]);
     const [start, pause] = screen.getAllByTestId("history-entry");
     expect(start).toHaveTextContent("Start again: revision 1");
-    expect(pause).toHaveTextContent("Pause: revision 1");
+    // Not "(from 1)": the revision stayed the same.
+    expect(pause).toHaveTextContent("Pause: revision 1 done");
   });
 
   it("calls a cancelled first deploy cancelled, never live or failed", async () => {

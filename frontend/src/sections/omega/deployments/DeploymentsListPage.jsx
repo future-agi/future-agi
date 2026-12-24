@@ -28,6 +28,7 @@ import { deriveDeploymentStatus, lastFailureOf } from "./lib/deploymentStatus";
 import { isBusy } from "./lib/format";
 import { holdOf } from "./lib/holdState";
 import { newDeploymentPath, secretsPath } from "./lib/links";
+import { useNamedChanges } from "./lib/useNamedChanges";
 import { isDeploymentsOff } from "./lib/engineHint";
 import { errorWithoutData } from "./lib/queryState";
 import DeploymentsTable from "./list/DeploymentsTable";
@@ -119,7 +120,7 @@ function SecretsButton() {
 
 function ListBody() {
   const words = useProjectWords();
-  const list = useDeploymentList();
+  const list = useNamedChanges(useDeploymentList());
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   // The dialog of a row's action, kept here: its row leaves the list when the

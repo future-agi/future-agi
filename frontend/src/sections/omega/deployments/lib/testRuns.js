@@ -32,16 +32,22 @@ export const TOKEN_CODES = ["access_token_needed", "access_token_refused"];
 const OPEN_STATUSES = new Set(["running", "queued", "waiting", "paused"]);
 // The server got no word from the agent: that says nothing about the run.
 const NO_WORD = new Set(["unreachable", "timeout"]);
-// Nobody can ask before a person starts the deployment again.
-const HELD_CODES = ["deployment_stopped", "deployment_suspended"];
+// The server asks no agent that is held. It can again once the agent runs.
+const HELD_WORDS = {
+  deployment_stopped: "The agent is stopped.",
+  deployment_suspended: "The agent is paused.",
+  deployment_busy: "The agent is being changed.",
+};
 const RUN_ID = /^[A-Za-z0-9_.:-]{1,256}$/;
 
 const reasonOf = (answer) => answer?.error?.message ?? null;
-const running = (status, note = null, needsToken = false) => ({
+const running = (status, note = null, more = {}) => ({
   phase: TEST.RUNNING,
   ...(status ? { status } : {}),
   note,
-  needsToken,
+  needsToken: false,
+  held: false,
+  ...more,
 });
 const uncertain = (reason = null) => ({
   phase: TEST.UNCERTAIN,
@@ -103,7 +109,13 @@ export const RUN_NOT_KNOWN = "not-known";
 /** What a failed question says; most failures only mean: ask again later. */
 export function afterQuestionError(error, runId) {
   if (TOKEN_CODES.includes(error?.code))
-    return running(null, error.message, true);
+    return running(null, error.message, { needsToken: true });
+  if (Object.hasOwn(HELD_WORDS, error?.code))
+    return running(
+      null,
+      `${HELD_WORDS[error.code]} This page asks for the result again once it runs.`,
+      { held: true },
+    );
   if (error?.code === "run_not_found")
     return {
       phase: TEST.ENDED,
@@ -118,10 +130,7 @@ export function afterQuestionError(error, runId) {
         },
       },
     };
-  if (
-    [400, 401, 403, 404].includes(error?.status) ||
-    HELD_CODES.includes(error?.code)
-  )
+  if ([400, 401, 403, 404].includes(error?.status))
     return uncertain(error.message);
   return running(
     null,

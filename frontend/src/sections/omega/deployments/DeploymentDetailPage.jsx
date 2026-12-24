@@ -149,13 +149,11 @@ function DetailBody({ id, tab }) {
   const panels = {
     overview: (
       <DeploymentOverview deployment={deployment} healthProbe={healthProbe}>
-        {offersTest && (
-          <TestAgentPanel
-            deployment={deployment}
-            run={testRun}
-            healthProbe={healthProbe}
-          />
-        )}
+        <TestAgentPanel
+          deployment={deployment}
+          run={testRun}
+          healthProbe={healthProbe}
+        />
       </DeploymentOverview>
     ),
     logs: <LogsTab deployment={deployment} />,

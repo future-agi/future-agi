@@ -45,10 +45,11 @@ function inferLogSeverity(entry) {
 
 // How the server ends a runtime log when no container is up to read.
 const NOTHING_RUNNING = "nothing is running";
-// Somebody shut it down, so no start failed.
+// Somebody shut it down or starts it again, so no start failed.
 const HELD_WORDS = {
   paused: "paused",
   pausing: "being paused",
+  starting: "starting again",
   stopped: "stopped",
   deleting: "being deleted",
 };
