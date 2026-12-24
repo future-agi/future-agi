@@ -219,16 +219,17 @@ func mcpStatusLastError(t *testing.T, srv *Server, org, server string) (string, 
 }
 
 // TestAdminMCPStatusRedactsLastErrorURL: an org MCP server whose url carries
-// a credential in its query fails to connect; GET /-/mcp/status serves its
-// last_error with the credential removed and the host and path kept. (An org
-// url with userinfo is refused at load, so only query forms reach here.)
+// a credential in its path or query fails to connect; GET /-/mcp/status serves
+// its last_error with the scheme and host of the url only. (An org url with
+// userinfo is refused at load, so only these forms reach here.)
 func TestAdminMCPStatusRedactsLastErrorURL(t *testing.T) {
 	for _, tc := range []struct{ name, url, keep string }{
-		{"key in the query", "https://mcp.provider.invalid/sse?key=SYNTHKEY", "mcp.provider.invalid/sse"},
-		{"sig beside a harmless param", "https://mcp.provider.invalid/sse?alt=sse&sig=SYNTHSIG", "alt=sse"},
-		{"api_key in the query", "https://mcp.provider.invalid/mcp?api_key=SYNTHAPIKEY", "mcp.provider.invalid/mcp"},
-		{"access_token in the query", "https://mcp.provider.invalid/mcp?access_token=SYNTHACCESSTOKEN", "mcp.provider.invalid/mcp"},
-		{"a bad escape in the query", "https://mcp.provider.invalid/mcp?key=SYNTHKEY%zz", "mcp.provider.invalid/mcp"},
+		{"key in the query", "https://mcp.provider.invalid/sse?key=SYNTHKEY", "https://mcp.provider.invalid:"},
+		{"sig beside a harmless param", "https://mcp.provider.invalid/sse?alt=sse&sig=SYNTHSIG", "https://mcp.provider.invalid:"},
+		{"api_key in the query", "https://mcp.provider.invalid/mcp?api_key=SYNTHAPIKEY", "https://mcp.provider.invalid:"},
+		{"access_token in the query", "https://mcp.provider.invalid/mcp?access_token=SYNTHACCESSTOKEN", "https://mcp.provider.invalid:"},
+		{"a bad escape in the query", "https://mcp.provider.invalid/mcp?key=SYNTHKEY%zz", "https://mcp.provider.invalid:"},
+		{"key in the path", "https://mcp.provider.invalid/api/mcp/s/SYNTHPATHKEY/mcp", "https://mcp.provider.invalid:"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// The fixture's client factory refuses every url it has no
@@ -247,12 +248,12 @@ func TestAdminMCPStatusRedactsLastErrorURL(t *testing.T) {
 }
 
 // TestAdminMCPStatusKeepsPlainLastError (control): a url with no credential
-// in it is served in last_error as the connect error named it.
+// in it is named by its scheme and host too, and the rest of the error stays.
 func TestAdminMCPStatusKeepsPlainLastError(t *testing.T) {
 	srv := newTenancyServer(t, nil)
 	putOrg(t, srv, "org-redact", orgWithGithub("https://mcp.provider.invalid/sse", ""))
 	_, got := mcpStatusLastError(t, srv, "org-redact", "github")
-	if want := "connect https://mcp.provider.invalid/sse: connection refused"; !strings.Contains(got, want) {
+	if want := "connect https://mcp.provider.invalid: connection refused"; !strings.Contains(got, want) {
 		t.Errorf("last_error = %q; want it to carry %q unchanged", got, want)
 	}
 }

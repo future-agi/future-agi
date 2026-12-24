@@ -1181,6 +1181,7 @@ refused for those other reasons. **What to do:** nothing.
   could not be reached.
 - A server that the gateway has not called yet, or that waits for a person's own
   sign-in, still reads "Configured".
+- The error names a server by the scheme and host of its address only.
 - `GET /agentcc/gateways/{id}/mcp-status/` returns `healthy`, `tool_count`,
   `last_error` and `last_refreshed_at` with each server, and the totals of
   tools, resources and prompts. They were always 0.

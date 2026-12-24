@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
-	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // errNotConnected is a server with no healthy client yet.
@@ -134,13 +133,13 @@ func (e *entry) run(adopted mcp.UpstreamClient) {
 			backoff = e.pool.m.opts.RetryInitial
 			continue
 		}
-		e.setErr(err)
+		msg := e.setErr(err)
 		e.markFirst()
 		if sp.builtin != "" && errors.Is(err, errBuiltinUnregistered) {
-			slog.Warn("mcp built-in server not registered", "org", e.pool.org, "server", e.id, "error", err)
+			slog.Warn("mcp built-in server not registered", "org", e.pool.org, "server", e.id, "error", msg)
 			return // a built-in id is registered at startup or never
 		}
-		slog.Warn("mcp upstream not connected; retrying", "org", e.pool.org, "server", e.id, "in", backoff, "error", err)
+		slog.Warn("mcp upstream not connected; retrying", "org", e.pool.org, "server", e.id, "in", backoff, "error", msg)
 		select {
 		case <-e.ctx.Done():
 			return
@@ -272,21 +271,26 @@ func (e *entry) refreshLoop() bool {
 			e.mu.Unlock()
 			if c != nil {
 				if err := e.list(c); err != nil {
-					slog.Debug("mcp tools refresh failed", "org", e.pool.org, "server", e.id, "error", err)
+					slog.Debug("mcp tools refresh failed", "org", e.pool.org, "server", e.id, "error", e.errText(err))
 				}
 			}
 		}
 	}
 }
 
-// setErr records the upstream error /-/mcp/status serves as last_error. A
-// connect or transport error names the upstream URL, whose query can carry a
-// credential, so it is stored redacted.
-func (e *entry) setErr(err error) {
-	msg := models.RedactCredentials(err.Error())
+// setErr records the upstream error /-/mcp/status serves as last_error, and
+// returns its text. A connect or transport error names the upstream address, which
+// can carry a credential, so only its scheme and host are kept.
+func (e *entry) setErr(err error) string {
+	msg := e.errText(err)
 	e.mu.Lock()
 	e.lastErr = msg
 	e.mu.Unlock()
+	return msg
+}
+
+func (e *entry) errText(err error) string {
+	return withoutAddresses(err.Error(), e.spec().client.URL)
 }
 
 // detachShared drops the shared client without closing it.

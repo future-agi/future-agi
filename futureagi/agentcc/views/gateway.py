@@ -3525,7 +3525,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         elif caps.get("reason"):
             payload["reason"] = caps["reason"]
         org = self._current_org(request)
-        if org and servers and payload["enabled"] and "reason" not in payload:
+        asks = payload["enabled"] and "reason" not in payload
+        if org and servers and isinstance(servers, dict) and asks:
             payload |= server_status(str(org.id), servers)
         if "tools_enabled" in caps:
             payload["gateway_tools_enabled"] = caps["tools_enabled"]

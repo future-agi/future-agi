@@ -266,7 +266,7 @@ func (m *Manager) applyStatic(specs map[string]spec, errs map[string]error, adop
 	if len(errs) > 0 {
 		msgs := make(map[string]string, len(errs))
 		for id, err := range errs {
-			msgs[id] = "config_invalid: " + err.Error()
+			msgs[id] = "config_invalid: " + withoutAddresses(err.Error(), "")
 		}
 		m.static.loadErrs.Store(&msgs)
 		m.static.touch()
