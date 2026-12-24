@@ -27,8 +27,14 @@ import { useSecrets } from "../secrets/useSecrets";
 import ObserveCard from "../components/ObserveCard";
 import ScalingControlsSection from "../components/ScalingControlsSection";
 import DeploymentSettingsSections from "./settings/DeploymentSettingsSections";
+import { ConfirmDangerDialog } from "./settings/SettingsPrimitives";
 import { deploymentPath } from "../lib/links";
 import { TRACING, tracingStateOf } from "../lib/observeState";
+import {
+  cannotBeAsked,
+  holdsConversations,
+  lowerMaximumQuestion,
+} from "../lib/lowerMaximum";
 import { normalizeScaling, readScaleContract } from "../lib/scalingTracing";
 import { useDeploymentPlan } from "../lib/useDeploymentPlan";
 import { SCALE_CONFLICT_COPY, isConflict } from "./actions/actionCopy";
@@ -211,9 +217,12 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
   }, [deployment]);
   const effectiveDeployment = refreshedDeployment ?? deployment;
 
+  // By value: the page reads the deployment again every few seconds, and what
+  // somebody has typed stays until the saved numbers themselves change.
+  const { min, max, generation } = readScaleContract(effectiveDeployment) ?? {};
   const scaleContract = useMemo(
-    () => readScaleContract(effectiveDeployment),
-    [effectiveDeployment],
+    () => (generation === undefined ? null : { min, max, generation }),
+    [min, max, generation],
   );
   const savedScaling = useMemo(
     () => normalizeScaling(scaleContract ?? {}),
@@ -224,7 +233,11 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
   const [scalingSaving, setScalingSaving] = useState(false);
   const [scalingNotice, setScalingNotice] = useState("");
   const [scalingError, setScalingError] = useState(null);
-  const scalingIntentRef = useRef({ fingerprint: null, key: null });
+  // The question before a lower maximum; its words stay while it fades out.
+  const [scalingQuestion, setScalingQuestion] = useState(null);
+  // One key for each change that was sent, so that sending it again after a
+  // lost answer is the same change.
+  const scalingKeysRef = useRef(new Map());
 
   useEffect(() => {
     setScalingDraft(savedScaling);
@@ -235,30 +248,31 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
     (scalingDraft.minReplicas !== savedScaling.minReplicas ||
       scalingDraft.maxReplicas !== savedScaling.maxReplicas);
 
-  const handleSaveScaling = async (nextScaling) => {
-    if (!scaleContract) return;
-    const payload = {
-      min: nextScaling.minReplicas,
-      max: nextScaling.maxReplicas,
-      expectedGeneration: scaleContract.generation,
-    };
-    const fingerprint = JSON.stringify(payload);
-    if (scalingIntentRef.current.fingerprint !== fingerprint) {
-      scalingIntentRef.current = {
-        fingerprint,
-        key: newIdempotencyKey("scaling"),
-      };
+  const putScaling = (payload) => {
+    const keys = scalingKeysRef.current;
+    const change = JSON.stringify(payload);
+    if (!keys.has(change)) keys.set(change, newIdempotencyKey("scaling"));
+    return api.updateScaling(effectiveDeployment.id, payload, {
+      idempotencyKey: keys.get(change),
+    });
+  };
+
+  const lowerScaling = async (payload) => {
+    try {
+      return await putScaling({ ...payload, keepConversations: true });
+    } catch (err) {
+      if (!cannotBeAsked(err)) throw err;
+      return putScaling(payload);
     }
+  };
+
+  const saveScaling = async (payload, send) => {
     setScalingSaving(true);
     setScalingError(null);
     setScalingNotice("");
     try {
-      const updated = await api.updateScaling(
-        effectiveDeployment.id,
-        payload,
-        { idempotencyKey: scalingIntentRef.current.key },
-      );
-      scalingIntentRef.current = { fingerprint: null, key: null };
+      const updated = await send(payload);
+      scalingKeysRef.current.clear();
       if (updated?.id) {
         queryClient.setQueryData(
           deploymentKeys.one(scope, effectiveDeployment.id),
@@ -274,14 +288,50 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
       ]);
       setScalingNotice("Scaling settings saved.");
     } catch (err) {
-      setScalingError(err);
+      if (holdsConversations(err)) {
+        // Asked again later, the server counts again.
+        scalingKeysRef.current.clear();
+        setScalingQuestion({
+          open: true,
+          payload,
+          ...lowerMaximumQuestion({
+            name: effectiveDeployment.name,
+            from: savedScaling.maxReplicas,
+            to: payload.max,
+            detail: err.detail,
+          }),
+        });
+      } else setScalingError(err);
     } finally {
       setScalingSaving(false);
     }
   };
 
+  const handleSaveScaling = (nextScaling) => {
+    if (!scaleContract) return undefined;
+    const payload = {
+      min: nextScaling.minReplicas,
+      max: nextScaling.maxReplicas,
+      expectedGeneration: scaleContract.generation,
+    };
+    return saveScaling(
+      payload,
+      payload.max < scaleContract.max ? lowerScaling : putScaling,
+    );
+  };
+
+  const closeScalingQuestion = () =>
+    setScalingQuestion((question) => ({ ...question, open: false }));
+
+  const handleLowerAnyway = () => {
+    // It can still be pressed while it fades out: answered once.
+    if (!scalingQuestion?.open) return;
+    closeScalingQuestion();
+    saveScaling(scalingQuestion.payload, putScaling);
+  };
+
   const handleRefreshScaling = async () => {
-    scalingIntentRef.current = { fingerprint: null, key: null };
+    scalingKeysRef.current.clear();
     setScalingError(null);
     setScalingNotice("");
     if (typeof api?.get === "function") {
@@ -379,6 +429,15 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
           onRefresh={handleRefreshScaling}
           editableReplicaPolicy={false}
           testId="settings-scaling-card"
+        />
+        <ConfirmDangerDialog
+          open={Boolean(scalingQuestion?.open)}
+          title={scalingQuestion?.title ?? ""}
+          description={scalingQuestion?.description ?? ""}
+          confirmLabel="Lower the maximum"
+          onClose={closeScalingQuestion}
+          onConfirm={handleLowerAnyway}
+          testId="scaling-lower-dialog"
         />
         <TracingCard deployment={effectiveDeployment} />
       </Box>

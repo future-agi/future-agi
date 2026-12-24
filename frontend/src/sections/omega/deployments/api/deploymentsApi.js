@@ -266,9 +266,13 @@ export function createDeploymentsApi({
         method: "POST",
         json: payload,
       }).then((body) => body?.deployment || body),
+    /**
+     * -> detail. `keepConversations` asks the server to refuse a lower maximum
+     * that would switch off a replica with conversations (lib/lowerMaximum.js).
+     */
     updateScaling: (
       id,
-      { min, max, expectedGeneration } = {},
+      { min, max, expectedGeneration, keepConversations } = {},
       { idempotencyKey } = {},
     ) => {
       if (
@@ -287,7 +291,12 @@ export function createDeploymentsApi({
       }
       return omegaJson(deploymentRoutes.scaling(id), {
         method: "PUT",
-        json: { min, max, expectedGeneration },
+        json: {
+          min,
+          max,
+          expectedGeneration,
+          ...(keepConversations === true ? { keepConversations } : {}),
+        },
         headers: keyed(idempotencyKey),
       }).then((body) => body?.deployment || body);
     },
