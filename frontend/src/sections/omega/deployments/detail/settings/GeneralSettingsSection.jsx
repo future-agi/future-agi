@@ -16,6 +16,7 @@ import { newIdempotencyKey } from "../../api/idempotency";
 import { forgetAccessToken } from "../../lib/accessTokens";
 import { isBusy, liveRevisionOf } from "../../lib/format";
 import { deploymentsPath } from "../../lib/links";
+import GithubPushNotice from "./GithubPushNotice";
 import {
   ConfirmDangerDialog,
   CopyableValue,
@@ -677,6 +678,13 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
               </>
             ) : null}
           </Box>
+          <GithubPushNotice
+            deployment={deployment}
+            source={source}
+            canManage={canManage}
+            onSource={setSource}
+            onLive={onUpdated}
+          />
           {webhookSecret ? (
             <CopyableValue
               label="Webhook secret (shown once)"
