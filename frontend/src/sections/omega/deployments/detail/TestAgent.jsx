@@ -17,6 +17,7 @@ import Section from "src/components/section";
 import { useCanManageDeployments } from "../../code/manageRole";
 import {
   deriveDeploymentStatus,
+  inMaintenance,
   servingRevision,
 } from "../lib/deploymentStatus";
 import { relativeTime } from "../lib/format";
@@ -387,11 +388,17 @@ TestForm.propTypes = {
 };
 
 /** Why a live agent cannot be tested from its page. */
-function noTestText({ test }) {
+function noTestText(deployment) {
   // A server that can pass a test on says for each deployment whether it does.
+  const { test } = deployment;
+  const reason = test
+    ? "This agent cannot be tested from this page."
+    : "This server cannot run a test from this page.";
+  if (inMaintenance(deployment))
+    return `${reason} Maintenance mode is on, so calls from outside are refused.`;
   return test
-    ? "This agent cannot be tested from this page. To try it, call it at its address."
-    : "This server cannot run a test from this page. To try the agent, call it at its address with its access token.";
+    ? `${reason} To try it, call it at its address.`
+    : `${reason} To try the agent, call it at its address with its access token.`;
 }
 
 /**

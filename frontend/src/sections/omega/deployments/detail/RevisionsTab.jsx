@@ -38,6 +38,12 @@ export const canRollBackTo = (deployment, revision) =>
 
 const OUTCOME_COLORS = { live: "success.main", failed: "error.main" };
 const ENDED_EARLY = new Set(["failed", "cancelled"]);
+const SERVED = new Set(["live", "superseded"]);
+
+/** Whether no other revision went live after this one did. */
+const servedLast = ({ revisions = [] }, { liveAt }) =>
+  Boolean(liveAt) &&
+  !revisions.some((other) => Date.parse(other.liveAt) > Date.parse(liveAt));
 
 /**
  * "live" only for the revision that serves, whatever its record still says;
@@ -51,9 +57,12 @@ function shownStatus(deployment, revision) {
     return deployment.stopped?.closing === true && hold === "stopped"
       ? "closing"
       : hold ?? "live";
-  if (revision.status !== "live") return revision.status;
-  // No other version replaced it when nothing is live.
-  return deployment.liveRevision === null ? "idle" : "superseded";
+  if (!SERVED.has(revision.status)) return revision.status;
+  // The last one that served was not replaced by another when nothing is live,
+  // whatever the server calls it: a restart that failed can end it.
+  return deployment.liveRevision === null && servedLast(deployment, revision)
+    ? "idle"
+    : "superseded";
 }
 
 function RevisionRow({
