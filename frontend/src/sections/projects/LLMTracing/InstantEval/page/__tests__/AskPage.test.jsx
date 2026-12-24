@@ -4521,8 +4521,11 @@ describe("switching project", () => {
   }
 
   it("resets draft, scope, and error on an in-place hub project switch", async () => {
+    const { AskRefused } = await import("../../useInstantEval");
     fakes.startAskRun
-      .mockRejectedValueOnce(new Error("Start failed on project A"))
+      .mockRejectedValueOnce(
+        new AskRefused({ message: "Start failed on project A" }),
+      )
       .mockResolvedValueOnce({ taskId: "task-b", questions: QUESTIONS });
 
     renderWithSwitch(
@@ -4541,9 +4544,8 @@ describe("switching project", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
     expect(screen.getByText("Status")).toBeInTheDocument();
 
-    const askButton = await screen.findByRole("button", {
-      name: "Ask Jev about a sample of 1,000 sessions",
-    });
+    const askButton = await screen.findByRole("button", { name: "Ask" });
+    await waitFor(() => expect(askButton).toBeEnabled());
     await act(async () => {
       fireEvent.click(askButton);
     });
@@ -4564,8 +4566,9 @@ describe("switching project", () => {
       target: { value: "Did project B answer cleanly?" },
     });
     const askButtonAfterSwitch = await screen.findByRole("button", {
-      name: "Ask Jev about a sample of 1,000 sessions",
+      name: "Ask",
     });
+    await waitFor(() => expect(askButtonAfterSwitch).toBeEnabled());
     await act(async () => {
       fireEvent.click(askButtonAfterSwitch);
     });
@@ -4579,8 +4582,9 @@ describe("switching project", () => {
   });
 
   it("resets draft, scope, and error on an Observe route project switch", async () => {
+    const { AskRefused } = await import("../../useInstantEval");
     fakes.startAskRun.mockRejectedValueOnce(
-      new Error("Start failed on project A"),
+      new AskRefused({ message: "Start failed on project A" }),
     );
 
     renderWithSwitch(
