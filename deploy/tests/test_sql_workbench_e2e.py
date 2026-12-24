@@ -24,9 +24,14 @@ class OverlayLoader(yaml.SafeLoader):
     pass
 
 
-OverlayLoader.add_constructor(
-    "!reset", lambda loader, node: loader.construct_sequence(node)
-)
+def _tagged(loader, _suffix, node):
+    """An overlay's `!reset []` and `!override` values, as the plain values."""
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node, deep=True)
+    return loader.construct_sequence(node, deep=True)
+
+
+OverlayLoader.add_multi_constructor("!", _tagged)
 
 
 def test_sql_worker_and_api_are_gated_on_readonly_fixture():
@@ -50,7 +55,14 @@ def test_sql_worker_and_api_are_gated_on_readonly_fixture():
             service["environment"]["SQL_WORKBENCH_CH_PASSWORD"]
             == bootstrap.FIXTURE_PASSWORD
         )
-        assert service["volumes"] == []
+        # The workers mount nothing, and the API only what it cannot write to.
+        mounts = service["volumes"]
+        assert name == "backend" or mounts == []
+        for mount in mounts:
+            read_only = (
+                mount.endswith(":ro") if isinstance(mount, str) else mount["read_only"]
+            )
+            assert read_only is True, mount
     assert "bootstrap_sql.py" in (ROOT / "e2e/stack/backend/Dockerfile").read_text()
     assert "bootstrap_sql.py" not in (ROOT / "Dockerfile").read_text()
 
