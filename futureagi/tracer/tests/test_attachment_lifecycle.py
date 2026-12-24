@@ -6,6 +6,7 @@ sandbox itself is qualified by test_attachment_sandbox.py), so these prove the
 drain/sweep wiring and the database rules, not S3 or ClickHouse.
 """
 
+import os
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
@@ -227,6 +228,12 @@ def test_without_the_drain_the_project_budget_throttles(setup, monkeypatch):
         initialized(setup, current=current)
 
 
+# Pull requests upload enough to touch every pool shard and every batch shape
+# (first singleton, full batches of 16, a short batch, last singleton). A
+# scheduled run sets ATTACHMENT_SEQUENTIAL_UPLOADS=300 for the full sequence.
+SEQUENTIAL_UPLOADS = max(18, int(os.environ.get("ATTACHMENT_SEQUENTIAL_UPLOADS", "48")))
+
+
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("short_upload")
 def test_300_sequential_uploads_never_throttle_after_settle(
@@ -244,11 +251,16 @@ def test_300_sequential_uploads_never_throttle_after_settle(
     store = ErasableStore()
     scope, _ = setup
     current, _ = core.session(setup)
-    core._upload_ids(monkeypatch, *(index % 16 for index in range(300)))
+    uploads_total = SEQUENTIAL_UPLOADS
+    core._upload_ids(monkeypatch, *(index % 16 for index in range(uploads_total)))
     charge = 3 * len(wav_bytes()) + uploads.MAX_UPLOAD_BYTES
     total = 0
-    while total < 300:
-        size = 1 if total in (0, 299) else min(16, 299 - total)
+    while total < uploads_total:
+        size = (
+            1
+            if total in (0, uploads_total - 1)
+            else min(16, uploads_total - 1 - total)
+        )
         batch = []
         shards = Counter()
         assert budgets_released()
@@ -306,7 +318,7 @@ def test_300_sequential_uploads_never_throttle_after_settle(
         AttachmentUpload.objects.filter(
             state=AttachmentState.READY, reservation_settled_at__isnull=False
         ).count()
-        == 300
+        == uploads_total
     )
 
 
