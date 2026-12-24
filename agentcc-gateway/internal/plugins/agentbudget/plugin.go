@@ -60,6 +60,8 @@ type Deps struct {
 	// Prices is an endpoint's price card (the gateway's injected prices); nil
 	// leaves every model unpriced.
 	Prices models.PriceLookup
+	// OwnKeyPrices is Prices for a call on an own key; nil reads Prices.
+	OwnKeyPrices models.PriceLookup
 	// MaxOutput is a model's max output tokens, 0 when unknown.
 	MaxOutput func(providerID, model string) int
 	// OrgConfig is an org's stored config, for calls that reach the plugin

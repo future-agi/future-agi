@@ -16,6 +16,13 @@ type InclusivePrice struct {
 	CacheWrite     string `json:"cache_write"`
 	Reasoning      string `json:"reasoning"`
 	Image          string `json:"image"`
+	ImageOutRate   string `json:"image_output_rate,omitempty"`
+	// The dearest rates of the listing's price steps, for a prompt of StepFrom
+	// tokens or more; empty when it has none.
+	StepFrom   int64  `json:"step_from,omitempty"`
+	StepInput  string `json:"step_input,omitempty"`
+	StepOutput string `json:"step_output,omitempty"`
+	StepImage  string `json:"step_image,omitempty"`
 	// Output permissions are frozen with the exact listing's admission card.
 	// An input-image price alone must not enable image generation.
 	TextOutput   bool   `json:"text_output,omitempty"`

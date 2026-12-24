@@ -317,11 +317,12 @@ class TestSavesKeepTheSavedCredentials:
 
         assert response.status_code == 200, response.content
         saved = _active(user).mcp["servers"]["bearer-tools"]
-        assert saved["auth"] == {"type": "bearer", "token": TOKEN}
+        assert "auth" not in saved
+        assert saved["credential"]["mode"] == "shared"
         assert saved["tools_cache_ttl"] == "5m"
         assert MCP_CREDENTIAL_PLACEHOLDER not in str(_active(user).mcp)
-        pushed = _pushed_mcp(gateway_request)
-        assert pushed["servers"]["bearer-tools"]["auth"]["token"] == TOKEN
+        pushed = _pushed_mcp(gateway_request)["servers"]["bearer-tools"]
+        assert pushed["credential"]["secret"]["value"] == TOKEN
 
     @patch("agentcc.views.gateway.push_org_config", return_value=True)
     def test_mcp_server_edit_needs_the_value_for_a_new_url(

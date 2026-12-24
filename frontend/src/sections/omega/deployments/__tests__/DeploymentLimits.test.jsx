@@ -1,4 +1,5 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { focusManager } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -39,6 +40,7 @@ beforeEach(() => {
   Object.assign(session, { state: "ready", code: null, message: null });
 });
 afterEach(() => {
+  focusManager.setFocused(undefined);
   vi.restoreAllMocks();
 });
 
@@ -46,13 +48,7 @@ const NEW = "/dashboard/deployments/new";
 const KB = 1024;
 
 /** What every server answers about the plan, beside its own limits. */
-const PLAN_TABLE = {
-  plan: "developer",
-  tier: "developer",
-  limits: { tier: "developer", label: "Developer", maxReplicas: 2 },
-  hostMaxReplicas: 16,
-  effectiveMaxReplicas: 2,
-};
+const PLAN_TABLE = { plan: "developer", limits: { maxReplicas: 2 } };
 
 /** What a server says to the app when its list of paths does not have this one. */
 const NOT_OFFERED = [
@@ -69,11 +65,11 @@ const NOT_OFFERED = [
  * The real client over an engine that says its `limits`, or says nothing: for a
  * new deployment beside the plan's table, for an existing one in its detail.
  * `state.limits` changes both later; `silent` leaves out one of them, and
- * `refused` is the whole answer about a new one.
+ * `refused` is the whole answer about a new one, `asked` how often it was asked.
  */
 function engineWith({ limits, refusal, detail, silent, refused } = {}) {
   const creates = [];
-  const state = { limits };
+  const state = { limits, asked: 0 };
   const { api } = realApi((route, init = {}) => {
     const method = String(init.method || "GET").toUpperCase();
     if (route === "/workspace/deployments" && method === "POST") {
@@ -84,8 +80,10 @@ function engineWith({ limits, refusal, detail, silent, refused } = {}) {
       return [200, { deployments: detail ? [summaryOf(detail)] : [] }];
     const said = (name, where) =>
       state.limits && silent !== where ? { [name]: state.limits } : {};
-    if (route === "/workspace/deployments/limits")
+    if (route === "/workspace/deployments/limits") {
+      state.asked += 1;
       return refused || [200, { ...PLAN_TABLE, ...said("server", "answer") }];
+    }
     if (route === `/workspace/deployments/${ID}` && detail)
       return [200, { ...detail, ...said("limits", "detail") }];
     if (route === "/workspace/credentials") return [200, { credentials: [] }];
@@ -206,6 +204,57 @@ describe("How many replicas the form allows", () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    [
+      "a limit the detail does not name comes from the server's own answer",
+      { envTotalBytes: 100 * KB },
+      "This server allows up to 3",
+    ],
+    [
+      "no scaling in the detail counts, whatever that answer says",
+      { maxReplicas: null },
+      "Scaling is not set up on this server",
+    ],
+  ])(
+    "reads an existing deployment's limits one by one: %s",
+    async (_case, own, text) => {
+      const engine = engineWith({
+        limits: { maxReplicas: 3 },
+        detail: detailView({ redeploy: { keepEnv: true }, limits: own }),
+        silent: "detail",
+      });
+      await openSettings(engine, `${NEW}?deployment=${ID}`);
+      expect(
+        await screen.findByText(text, { exact: false }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    ["the path is not offered to the app", NOT_OFFERED],
+    ["the server does not know the path", [404, { error: "not_found" }]],
+  ])(
+    "does not ask again each time the person comes back to the tab: %s",
+    async (_case, refused) => {
+      const engine = engineWith({ refused });
+      const { queryClient } = await openSettings(engine);
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      for (let visit = 0; visit < 3; visit += 1) {
+        act(() => {
+          focusManager.setFocused(false);
+          focusManager.setFocused(true);
+        });
+        await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      }
+      expect(engine.state.asked).toBe(1);
+    },
+  );
+
+  it("does not take a server that failed for one that sets no limits", async () => {
+    const { api } = engineWith({ refused: [500, { error: "failed" }] });
+    await expect(api.limits()).rejects.toMatchObject({ status: 500 });
+  });
+
   it("lets a redeploy keep a maximum above the server's limit, but not another one", async () => {
     const engine = engineWith({
       limits: { maxReplicas: 3 },
@@ -311,24 +360,30 @@ describe("How many replicas the form allows", () => {
     );
   });
 
+  const running = () =>
+    detailView({
+      redeploy: { keepEnv: true },
+      scale: { min: 1, max: 1, generation: 1 },
+      revisions: [revisionView(2, { status: "live", env: {} })],
+    });
+
   it.each([
-    ["a new name", NEW, undefined],
+    ["a new name", NEW, undefined, undefined],
+    ["an existing deployment", `${NEW}?deployment=${ID}`, running(), undefined],
     [
-      "an existing deployment",
+      "an existing deployment whose detail named them before",
       `${NEW}?deployment=${ID}`,
-      detailView({
-        redeploy: { keepEnv: true },
-        scale: { min: 1, max: 1, generation: 1 },
-        revisions: [revisionView(2, { status: "live", env: {} })],
-      }),
+      running(),
+      { maxReplicas: 5 },
     ],
   ])(
     "asks for the server's limits again after a refusal: %s",
-    async (_way, route, detail) => {
+    async (_way, route, detail, limits) => {
       const message = 'The deployment request has unknown field "scale".';
       const engine = engineWith({
         refusal: [400, { error: { code: "validation", message } }],
         detail,
+        limits,
       });
       await openSettings(engine, route);
       type(maxBox(), "2");

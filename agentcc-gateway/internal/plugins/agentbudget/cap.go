@@ -186,16 +186,19 @@ func (p *Plugin) estimate(rc *models.RequestContext, st *runState) estimate {
 		return estimate{priced: true}
 	}
 	e := estimate{maxOut: p.defaultMaxOut(rc, st)}
+	listed := p.deps.Prices
 	if isManaged(rc) {
 		e.markupBps = p.deps.Settings.markupBps()
+	} else if p.deps.OwnKeyPrices != nil {
+		listed = p.deps.OwnKeyPrices
 	}
-	prices := p.deps.Prices
+	prices := listed
 	if prices != nil {
 		// The shared estimator intentionally does not pin model-lookup token
 		// cards. Retain that same lookup's card for token-only clamping, without
 		// a second read of a potentially refreshed price catalogue.
 		prices = func(providerID, model, endpointID string) (models.PriceCard, bool) {
-			card, ok := p.deps.Prices(providerID, model, endpointID)
+			card, ok := listed(providerID, model, endpointID)
 			e.card = card
 			return card, ok
 		}
@@ -267,11 +270,14 @@ func clampOutput(req *models.ChatCompletionRequest, e *estimate, capMicros int64
 		return 0, 0, false
 	}
 	current := billing.OutputCap(req, e.maxOut)
-	room := float64(capMicros)/1e6*10000/float64(10000+max(e.markupBps, 0)) -
-		float64(billing.EstimateInputTokens(req))*e.card.Prompt - e.card.Request
+	capUSD := float64(capMicros) / 1e6 * 10000 / float64(10000+max(e.markupBps, 0))
+	in := float64(billing.EstimateInputTokens(req))
 	guess := current - 1
-	if g := math.Floor(room / e.card.Completion); g < float64(guess) {
-		guess = int(g)
+	for _, card := range billing.Reachable(req)(e.card) {
+		room := capUSD - in*card.Prompt - card.Request
+		if g := math.Floor(room / card.DearestOutput()); g < float64(guess) {
+			guess = int(g)
+		}
 	}
 	for out = min(guess+1, current-1); out >= guess-2 && out >= minClampTokens; out-- {
 		probe := *req

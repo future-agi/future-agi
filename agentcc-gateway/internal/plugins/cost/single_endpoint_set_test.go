@@ -38,3 +38,23 @@ func TestSingleEndpointSetUnknownServedUsesItsCard(t *testing.T) {
 		t.Fatalf("served outside the set: cost source %q, want catalog_max", a.CostSource)
 	}
 }
+
+// Two endpoints of the provider that served, with equal prices and equal steps,
+// are one price: the attempt is charged by it, not at the reserve card.
+func TestEqualStepsAreOnePrice(t *testing.T) {
+	stepped := func() models.PriceCard {
+		return models.PriceCard{Prompt: 2e-6, Completion: 10e-6, Source: models.PriceSourceCatalog,
+			Steps: &models.PriceSteps{List: []models.PriceStep{{MinPromptTokens: 200001, Card: models.PriceCard{Prompt: 4e-6, Completion: 20e-6}}}}}
+	}
+	reserve := models.PriceCard{Prompt: 9e-6, Completion: 90e-6, Source: models.PriceSourceCatalog}
+	rc := managedRC(&models.Usage{PromptTokens: 1000, CompletionTokens: 500})
+	rc.Billing.EndpointSet = []models.EndpointRef{{ID: "a", UpstreamProvider: "acme", Price: stepped()}, {ID: "b", UpstreamProvider: "acme", Price: stepped()}, {ID: "c", UpstreamProvider: "other", Price: reserve}}
+	rc.Billing.ReservePrice = &reserve
+	addAttempt(rc, models.Attempt{Kind: models.AttemptPrimary, Outcome: models.OutcomeSuccess, ServedUpstreamProvider: "acme"})
+
+	billingPlugin(nil).ProcessResponse(context.Background(), rc)
+
+	if a := rc.AttemptsSnapshot()[0]; a.UpstreamCostMicros != 7000 || a.CostSource != models.CostSourceCatalog {
+		t.Fatalf("charged %d from %s, want 7000 from the catalog", a.UpstreamCostMicros, a.CostSource)
+	}
+}
