@@ -36,11 +36,15 @@ class Store:
     """Counts and values by window: the last day ("day") or the week before
     ("base")."""
 
-    def __init__(self, monkeypatch, *, day=100, base=700, value=0.61, before=0.9):
+    def __init__(
+        self, monkeypatch, *, day=100, base=700, value=0.61, before=0.9, measured=None
+    ):
         self.counts = {"day": day, "base": base}
         self.values = {"day": value, "base": before}
+        # The units with a reading of the measure, where not all have one.
+        self.measured = measured or {}
         monkeypatch.setattr(alerts, "unit_count", self.count)
-        monkeypatch.setattr(alerts, "current_value", self.value)
+        monkeypatch.setattr(alerts, "current_reading", self.reading)
 
     @staticmethod
     def which(window):
@@ -49,8 +53,9 @@ class Store:
     def count(self, project, topic_id, lens, window):
         return self.counts[self.which(window)]
 
-    def value(self, project, topic_id, lens, measure_id, window):
-        return self.values[self.which(window)]
+    def reading(self, project, topic_id, lens, measure_id, window):
+        span = self.which(window)
+        return self.values[span], self.measured.get(span, self.counts[span])
 
 
 class Senders:
@@ -158,6 +163,30 @@ def test_too_few_units_are_skipped(observe_project, monkeypatch, senders):
     run(watch)
 
     assert fired(watch) == 0
+
+
+@pytest.mark.parametrize(
+    "kind, threshold, measured, sent",
+    [
+        ("measure_below", 0.85, {"day": 29}, 0),
+        ("measure_below", 0.85, {"day": 30}, 1),
+        ("measure_drop_points", 0.1, {"day": 29, "base": 200}, 0),
+        ("measure_drop_points", 0.1, {"day": 30, "base": 29}, 0),
+        ("measure_drop_points", 0.1, {"day": 30, "base": 30}, 1),
+    ],
+)
+def test_too_few_units_with_a_reading_are_skipped(
+    observe_project, monkeypatch, senders, kind, threshold, measured, sent
+):
+    """A hundred sessions of which a few voted say nothing of the votes."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    Store(monkeypatch, measured=measured)
+    watch = monitor_for(observe_project, refunds, kind, threshold)
+
+    run(watch)
+
+    assert fired(watch) == sent
 
 
 def test_measure_above_fires_only_on_the_change_to_above(
