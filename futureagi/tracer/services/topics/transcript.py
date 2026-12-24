@@ -413,11 +413,16 @@ def whole_messages(turns: list[dict], said, *, broke_turn=None) -> list[dict]:
     one line, cuts a long one and leaves out turns of a long conversation
     (``_put_back``). ``said`` is each exchange's ``(user's, agent's)``, oldest
     first: of an exchange with several, as a recorded call is, the user's
-    first and the agent's last. A message not found there, or past what the
-    drawer is sent of a conversation, stays as it was read. ``broke_turn`` as
-    ``parse_turns`` takes it, for an exchange only found here."""
+    first with words and the agent's last. A message not found there, or past
+    what the drawer is sent of a conversation, stays as it was read.
+    ``broke_turn`` as ``parse_turns`` takes it, for an exchange only found
+    here."""
     said = list(said or [])
-    asks = {m["turn"]: m["index"] for m in reversed(turns) if m["role"] == "user"}
+    asks = {
+        m["turn"]: m["index"]
+        for m in reversed(turns)
+        if m["role"] == "user" and m["text"].strip()
+    }
     replies = {m["turn"]: m["index"] for m in turns if m["role"] == "agent"}
     room = CONVERSATION_CHARS
     for message in turns:
@@ -425,7 +430,7 @@ def whole_messages(turns: list[dict], said, *, broke_turn=None) -> list[dict]:
         if not 1 <= exchange <= len(said) or role not in ("user", "agent"):
             continue
         whose = asks if role == "user" else replies
-        if whose[exchange] != message["index"]:
+        if whose.get(exchange) != message["index"]:
             continue
         written = str(said[exchange - 1][role == "agent"] or "").strip()
         if not written or not _begins(message["text"], written):

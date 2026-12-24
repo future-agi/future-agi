@@ -217,6 +217,64 @@ def test_each_line_of_a_call_shows_its_own_words():
     assert [(m["role"], m["text"]) for m in turns] == lines
 
 
+def _session_of(call, *turns):
+    """A session of a recorded call, its ``(role, words)``, and then ``turns``,
+    as the loaders make it: ``(the text the model reads, what was written)``."""
+    from ee.agenthub.insights import units
+    from ee.agenthub.insights.tests import seeded_support as seed
+
+    sent = seed.call_input([{"role": r, "message": words} for r, words in call])
+    roots, _ = seed.spans(
+        SID, [(sent, [], "", ""), *((ask, [], reply, "") for ask, reply in turns)]
+    )
+    return units._conversation(roots, {}), [units._io(root) for root in roots]
+
+
+def test_a_call_the_agent_opens_reads_in_the_order_it_was_said():
+    """In a session such a call starts with a line of the caller's that holds
+    no words: it carries the turn's number."""
+    call = [
+        ("agent", "Hi, how can I help?"),
+        ("user", "Move my booking."),
+        ("agent", "It is moved."),
+    ]
+    content, said = _session_of(call, ("Thanks", "Welcome."))
+    assert "[Turn 1] User: \n\nAssistant: Hi, how can I help?" in content
+    assert said == [("Move my booking.", ""), ("Thanks", "Welcome.")]
+
+    turns = transcript.whole_messages(transcript.parse_turns(content), said)
+
+    assert [(m["role"], m["text"]) for m in turns] == [
+        ("user", ""),
+        *call,
+        ("user", "Thanks"),
+        ("agent", "Welcome."),
+    ]
+    assert [m["turn"] for m in turns] == [1, 1, 1, 1, 2, 2]
+
+
+def test_the_callers_first_words_are_whole_where_they_were_said():
+    story = "I want to move my booking. " * 200
+    cut = f"{story[:400]} [4900 characters left out by this analysis] booking."
+    text = f"[Turn 1] User: \n\nAssistant: Hi, how can I help?\n\nUser: {cut}"
+
+    turns = transcript.whole_messages(transcript.parse_turns(text), [(story, "")])
+
+    assert [m["text"] for m in turns] == ["", "Hi, how can I help?", story.strip()]
+
+
+def test_a_line_with_no_words_is_given_no_one_elses():
+    """Of a call the caller says nothing in, the loaders hold the agent's
+    first words as what the user wrote."""
+    text = "[Turn 1] User: \n\nAssistant: Hello?\n\n[Turn 2] User: \nAssistant: Hi."
+
+    turns = transcript.whole_messages(
+        transcript.parse_turns(text), [("Hello?", ""), ("", "Hi.")]
+    )
+
+    assert [m["text"] for m in turns] == ["", "Hello?", "", "Hi."]
+
+
 def _long_session():
     """Twelve turns of about 1,500 characters each, a tool call in every one:
     ``(what the loaders give the model, what was written)``."""
