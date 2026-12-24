@@ -49,4 +49,4 @@ def test_unpaired_surrogate_escapes_raise_invalid_filter(expr: str) -> None:
 
 def test_parse_results_filter_decodes_surrogate_pair_escape() -> None:
     condition = parse_results_filter(r'eq(status,"\ud83d\ude80")')
-    assert condition.value == "\U0001f680"
+    assert condition.value == ["\U0001f680"]
