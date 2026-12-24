@@ -1286,6 +1286,39 @@ class TestProjectListProjectIdsAPI:
         assert "Test Project" in project_names
         assert "Test Observe Project" in project_names
 
+    def test_list_project_ids_tags_only_returns_distinct_scoped_tags(
+        self, auth_client, organization, workspace, project, observe_project
+    ):
+        """tags_only=true returns distinct tags for the scoped queryset."""
+        observe_project.tags = ["a", "b", 1, True]
+        observe_project.save(update_fields=["tags"])
+        second = Project.objects.create(
+            name="Observe Two",
+            organization=organization,
+            workspace=workspace,
+            trace_type="observe",
+            model_type="GenerativeLLM",
+            tags=["b", "c", 1.0],
+        )
+        project.tags = ["x"]
+        project.save(update_fields=["tags"])
+
+        response = auth_client.get(
+            "/tracer/project/list_project_ids/",
+            {"project_type": "observe", "tags_only": "true"},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert data["projects"] == []
+        assert "x" not in data["tags"]
+        assert set(t for t in data["tags"] if isinstance(t, str)) == {"a", "b", "c"}
+        # 1 and 1.0 deduplicate, while True stays distinct from 1.
+        assert sum(1 for t in data["tags"] if type(t) is bool and t is True) == 1
+        assert (
+            sum(1 for t in data["tags"] if type(t) in (int, float) and t == 1) == 1
+        )
+        assert second.id is not None
+
 
 @pytest.mark.integration
 @pytest.mark.api
