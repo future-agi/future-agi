@@ -1262,7 +1262,8 @@ Proof: `TestFallbackNamesTheProviderThatCouldNotBeSetUp`,
 
 **Who notices:** an organization with a fallback: `attempt_count` of such a
 request is 2, not 1. A program that reads the CSV file by position and has
-custom properties: their columns move by one. **What to do:** read those by name.
+custom properties: `failed_attempts` and the three columns on refused tool calls
+stand before them, so they move by four. **What to do:** read those by name.
 
 ### Evaluations and prompt runs stop when the gateway refuses them for an organization rule
 

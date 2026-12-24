@@ -62,7 +62,9 @@ def failures_saved_by_another_provider(
     however often it was tried there; ``recent_calls`` are those since
     ``recent``. A try on Future AGI credits says nothing about the
     organization's own provider, and one of the same name on credits is another
-    provider: a failure that it saved counts.
+    provider: a failure that it saved counts. Nor does a call that the gateway
+    refused because all places of the provider were taken: it records that one as
+    a 5xx of its own.
     """
     rows = (
         AgentccRequestAttempt.objects.filter(
@@ -70,6 +72,7 @@ def failures_saved_by_another_provider(
             outcome__in=_FAILED_OUTCOMES,
         )
         .exclude(credential_type=MANAGED)
+        .exclude(error_origin="gateway", error_class="upstream_5xx")
         .exclude(
             Q(provider=F("request_log__provider"))
             & ~Q(request_log__billing_mode=MANAGED)

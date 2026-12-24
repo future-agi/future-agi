@@ -163,7 +163,7 @@ def _error_class_q(error_classes):
     return match
 
 
-def _apply_search(queryset, raw_query, organization, since):
+def _apply_search(queryset, raw_query, request, since):
     """Apply request-log search semantics shared by list/search/export paths."""
     q = (raw_query or "").strip()
     if len(q) < 2:
@@ -176,7 +176,7 @@ def _apply_search(queryset, raw_query, organization, since):
         | Q(request_id__icontains=q)
         | Q(user_id__icontains=q)
         | Q(session_id__icontains=q)
-        | failed_provider_matches(q, organization, since)
+        | failed_provider_matches(q, get_request_organization(request), since)
     )
 
 
@@ -407,9 +407,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             queryset = queryset.filter(total_tokens__lte=max_tokens)
 
         search_query = params.get("q") or params.get("search")
-        queryset = _apply_search(
-            queryset, search_query, get_request_organization(self.request), since
-        )
+        queryset = _apply_search(queryset, search_query, self.request, since)
 
         # Ordering
         ordering = params.get("ordering")

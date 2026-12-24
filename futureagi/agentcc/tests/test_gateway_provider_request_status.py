@@ -347,8 +347,19 @@ def test_a_provider_that_no_request_reached_has_no_latency(
         ({"credential_type": "managed"}, "byok", 0),
         ({"outcome": "skipped"}, "byok", 0),
         ({"outcome": "discarded"}, "byok", 0),
+        ({"error_origin": "gateway", "error_class": "upstream_5xx"}, "byok", 0),
+        ({"error_origin": "upstream", "error_class": "upstream_5xx"}, "byok", 1),
+        ({"error_origin": "gateway", "error_class": "unknown"}, "byok", 1),
     ],
-    ids=["own_key_failed_credits_answered", "credits_failed", "skipped", "discarded"],
+    ids=[
+        "own_key_failed_credits_answered",
+        "credits_failed",
+        "skipped",
+        "discarded",
+        "no_free_place",
+        "answered_5xx",
+        "answer_not_readable",
+    ],
 )
 def test_which_tries_count_as_failures_of_the_organizations_provider(
     gateway, auth_client, organization, attempt, billing_mode, counted
