@@ -74,9 +74,8 @@ class Seen:
             return False
         held: timedelta = end - max(start, self.history)
         days = compared.get("days_with_data")
-        if days:
-            return held >= max(BEFORE, WHOLE * timedelta(days=days))
-        return held >= WHOLE * (end - start)
+        span: timedelta = timedelta(days=days) if days else end - start
+        return held >= WHOLE * span and (not days or held >= BEFORE)
 
 
 def _first_session(project_id: str, **where):
