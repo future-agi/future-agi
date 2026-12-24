@@ -484,6 +484,26 @@ def test_a_success_resets_the_count_and_failed_units_wait(project, config, world
 
 
 @pytest.mark.django_db
+def test_a_unit_that_repeats_one_that_failed_is_tried_again_with_it(
+    project, config, world
+):
+    """The same conversation is read once a batch, for all who had it."""
+    world.says = {"s1": TEXT, "s2": TEXT}
+    world.fail = {"s1"}
+    result = drain.drain_units(str(project.id), ["s1", "s2"], reason="live")
+    assert world.read_calls == ["s1"] and _stored(project) == []
+    assert result["failed"] == result["noted"] == 2
+    config.refresh_from_db()
+    assert set(unread.noted(config.backfill_progress)) == {"s1", "s2"}
+
+    world.fail = set()
+    drain.drain_units(str(project.id), ["s1", "s2"], reason="live")
+    config.refresh_from_db()
+    assert _stored(project) == ["s1", "s2"]
+    assert unread.noted(config.backfill_progress) == {}
+
+
+@pytest.mark.django_db
 def test_a_unit_that_failed_is_tried_again_further_apart_until_it_is_read(
     project, config, world
 ):

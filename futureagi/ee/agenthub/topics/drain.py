@@ -621,7 +621,9 @@ def _drain_batch(
             reading, mode = readings[first]
             readings[unit_id] = (copy.deepcopy(reading), mode)
         else:
+            # Not read, as the first was not: both are tried again.
             totals["failed"] += 1
+            totals["_unread"][unit_id] = totals["_unread"][first]
     if not readings:
         return
     if attribute_lens.of(lenses):
