@@ -24,6 +24,8 @@ import structlog
 from django.conf import settings
 from ee.usage.schemas.events import UsageEvent
 from ee.usage.services.unsent_usage import Unsent, UnsentUsage
+from redis.backoff import NoBackoff
+from redis.retry import Retry
 from tfc.logging.sentry import capture_message
 
 logger = structlog.get_logger(__name__)
@@ -33,7 +35,7 @@ STREAM_KEY = "usage:events"
 _redis_client: Optional[redis.Redis] = None
 _consumer_started: bool = False
 _unsent = UnsentUsage.of_this_process()
-RESEND_TIMEOUT_SECONDS = 5
+STREAM_TIMEOUT_SECONDS = 5
 
 
 def get_redis() -> redis.Redis:
@@ -46,19 +48,21 @@ def get_redis() -> redis.Redis:
 
 
 @functools.cache
-def _get_resend_redis() -> redis.Redis:
-    """The client of the queue. It gives up on a connection that stays silent: the
-    queue has one thread, and an entry sent twice keeps its event_id."""
+def _get_stream_redis() -> redis.Redis:
+    """The client that writes events. It gives up on a connection that stays silent
+    and does not try again by itself: the caller must not hang, the queue has one
+    thread, and an entry sent twice keeps its event_id."""
     return redis.Redis.from_url(
         settings.REDIS_URL,
         decode_responses=True,
-        socket_connect_timeout=RESEND_TIMEOUT_SECONDS,
-        socket_timeout=RESEND_TIMEOUT_SECONDS,
+        socket_connect_timeout=STREAM_TIMEOUT_SECONDS,
+        socket_timeout=STREAM_TIMEOUT_SECONDS,
+        retry=Retry(NoBackoff(), 0),
     )
 
 
-def _send_again(event: UsageEvent) -> None:
-    _get_resend_redis().xadd(
+def _send(event: UsageEvent) -> None:
+    _get_stream_redis().xadd(
         STREAM_KEY, _stream_fields(event), maxlen=settings.USAGE_EVENTS_MAX_LEN
     )
 
@@ -121,9 +125,7 @@ def emit(event: UsageEvent) -> None:
             logger.debug("usage_consumer_start_deferred")
 
     try:
-        get_redis().xadd(
-            STREAM_KEY, _stream_fields(event), maxlen=settings.USAGE_EVENTS_MAX_LEN
-        )
+        _send(event)
     except Exception as error:  # noqa: BLE001 - metering must not fail the action
         # Every error of Redis can pass (away, loading, read-only, full), so the
         # event waits for it. Any other error would come again.
@@ -135,7 +137,7 @@ def emit(event: UsageEvent) -> None:
                     event.org_id,
                     event.event_type,
                     event.amount,
-                    lambda: _send_again(event),
+                    lambda: _send(event),
                 )
             )
         )

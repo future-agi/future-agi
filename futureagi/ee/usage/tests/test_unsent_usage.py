@@ -2,6 +2,7 @@
 
 import json
 import os
+import socket
 import threading
 import time
 from unittest.mock import patch
@@ -9,10 +10,13 @@ from uuid import uuid4
 
 import pytest
 import redis
+from django.test import override_settings
 
 from ee.usage.schemas.events import UsageEvent
 from ee.usage.services import emitter
 from ee.usage.services.unsent_usage import Unsent, UnsentUsage
+
+REAL_STREAM_REDIS = emitter._get_stream_redis.__wrapped__
 
 
 class FakeRedis:
@@ -34,8 +38,7 @@ class FakeRedis:
 def server(monkeypatch, settings):
     settings.USAGE_EVENTS_ENABLED = True
     fake = FakeRedis()
-    monkeypatch.setattr(emitter, "get_redis", lambda: fake)
-    monkeypatch.setattr(emitter, "_get_resend_redis", lambda: fake)
+    monkeypatch.setattr(emitter, "_get_stream_redis", lambda: fake)
     monkeypatch.setattr(emitter, "_consumer_started", True)
     unsent = UnsentUsage(first_wait=0.01, longest_wait=0.02)
     monkeypatch.setattr(emitter, "_unsent", unsent)
@@ -128,9 +131,23 @@ def test_an_event_without_an_id_of_its_own_is_not_kept(server):
     assert not emitter._unsent._waiting
 
 
-def test_the_queue_gives_up_on_a_silent_connection():
-    options = emitter._get_resend_redis().connection_pool.connection_kwargs
-    assert options["socket_timeout"] == options["socket_connect_timeout"] == 5
+def test_a_report_that_gets_no_answer_waits_in_the_queue(server, monkeypatch):
+    """The server takes the bytes and stays silent. The caller must not hang, and
+    an event that hangs would be in no queue and in no report of a loss."""
+    monkeypatch.setattr(emitter, "STREAM_TIMEOUT_SECONDS", 0.1)
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        url = f"redis://127.0.0.1:{silent.getsockname()[1]}/0"
+        with override_settings(REDIS_URL=url):
+            client = REAL_STREAM_REDIS()
+        monkeypatch.setattr(emitter, "_get_stream_redis", lambda: client)
+        event, start = _event(3), time.monotonic()
+        emitter.emit(event)
+        assert time.monotonic() - start < 2
+        assert len(emitter._unsent._waiting) == 1
+
+        monkeypatch.setattr(emitter, "_get_stream_redis", lambda: server)
+        assert _wait_for(lambda: server.entries)
+    assert [entry["event_id"] for entry in server.entries] == [event.event_id]
 
 
 def test_the_alarm_says_whether_the_event_is_kept(server, monkeypatch):

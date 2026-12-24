@@ -62,8 +62,7 @@ class FakeRedis:
 def server(monkeypatch, settings):
     settings.USAGE_EVENTS_ENABLED = True
     fake = FakeRedis()
-    monkeypatch.setattr(emitter, "get_redis", lambda: fake)
-    monkeypatch.setattr(emitter, "_get_resend_redis", lambda: fake)
+    monkeypatch.setattr(emitter, "_get_stream_redis", lambda: fake)
     monkeypatch.setattr(emitter, "_consumer_started", True)
     unsent = UnsentUsage(first_wait=0.01, longest_wait=0.02)
     monkeypatch.setattr(emitter, "_unsent", unsent)
@@ -177,14 +176,30 @@ def test_a_request_id_that_is_no_text_is_counted_too(server, org):
     assert server.counted(org) == 3
 
 
-def test_requests_are_forgotten_after_a_day(server, org):
-    old = timezone.now() - timedelta(days=1, minutes=1)
-    AgentccCountedRequest.objects.bulk_create(
-        AgentccCountedRequest(id=uuid4(), counted_at=old) for _ in range(5)
-    )
+def test_requests_are_forgotten_after_a_day(server, org, monkeypatch):
+    """The oldest first, a limited number at a time, and not with every batch."""
+    now = timezone.now()
+    for minutes in (1, 2, 3, 4, 5):
+        AgentccCountedRequest.objects.create(
+            id=uuid4(), counted_at=now - timedelta(days=1, minutes=minutes)
+        )
+    monkeypatch.setattr(request_metrics, "TIDY_AT_MOST", 3)
+    monkeypatch.setattr(request_metrics, "_tidied_at", float("-inf"))
+
+    def old():
+        rows = AgentccCountedRequest.objects.filter(counted_at__lt=now)
+        return sorted(round((now - r.counted_at).total_seconds() / 60) for r in rows)
+
     ingest_request_logs(_batch(org, 2))
-    left = AgentccCountedRequest.objects.filter(counted_at=old).count()
-    assert (left, AgentccCountedRequest.objects.count()) == (1, 3)
+    assert old() == [1441, 1442]
+
+    ingest_request_logs(_batch(org, 2, "next"))
+    assert old() == [1441, 1442]
+
+    monkeypatch.setattr(request_metrics, "_tidied_at", float("-inf"))
+    ingest_request_logs(_batch(org, 2, "later"))
+    assert old() == []
+    assert AgentccCountedRequest.objects.count() == 6
 
 
 def test_what_the_requests_count_as_is_not_forgotten(server, org):

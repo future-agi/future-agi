@@ -8,6 +8,7 @@ provider, key, tokens, cost, latency and error and cache-hit counts.
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections import defaultdict
 from datetime import UTC, timedelta
@@ -28,6 +29,9 @@ logger = structlog.get_logger(__name__)
 # response it did not get in time; a request seen again inside this window is not
 # counted twice.
 SEEN_REQUEST_TTL = timedelta(days=1)
+TIDY_EVERY_SECONDS = 5
+TIDY_AT_MOST = 10_000
+_tidied_at = float("-inf")
 
 _COUNTERS = (
     "request_count",
@@ -87,23 +91,26 @@ def _take(ids: list[uuid.UUID]) -> set[uuid.UUID]:
             [sorted(ids), now],
         )
         taken = {row[0] for row in cursor.fetchall()}
-    _forget_old(now, limit=2 * len(ids))
+    _forget_old(now)
     return taken
 
 
-def _forget_old(now, *, limit: int) -> None:
-    """Remove some requests that are remembered long enough, more than were just
-    added, so the table stays small without a job of its own; never raises."""
-    table = AgentccCountedRequest._meta.db_table
+def _forget_old(now) -> None:
+    """Remove requests that are remembered long enough, every few seconds in each
+    process, so the table stays small without a job of its own; never raises."""
+    global _tidied_at
+    if time.monotonic() - _tidied_at < TIDY_EVERY_SECONDS:
+        return
+    _tidied_at = time.monotonic()
     try:
-        with transaction.atomic(), connection.cursor() as cursor:
-            cursor.execute(
-                # ARRAY() is asked once; IN can be asked again, past the limit.
-                f"DELETE FROM {table} WHERE id = ANY(ARRAY(SELECT id FROM {table} "  # noqa: S608 - the table name is an internal constant
-                "WHERE counted_at < %s ORDER BY counted_at LIMIT %s "
-                "FOR UPDATE SKIP LOCKED))",
-                [now - SEEN_REQUEST_TTL, limit],
+        with transaction.atomic():
+            old = (
+                AgentccCountedRequest.objects.select_for_update(skip_locked=True)
+                .filter(counted_at__lt=now - SEEN_REQUEST_TTL)
+                .order_by("counted_at")
+                .values_list("pk", flat=True)[:TIDY_AT_MOST]
             )
+            AgentccCountedRequest.objects.filter(pk__in=list(old)).delete()
     except Exception:  # noqa: BLE001 - tidying up must not break log ingestion
         logger.warning("counted_requests_not_tidied", exc_info=True)
 
