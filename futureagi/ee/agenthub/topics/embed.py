@@ -45,8 +45,8 @@ PROVIDER_BATCH = 256
 ASSIGN_MIN_SIM = {HASH_MODEL: 0.30, "*": 0.55}
 # How much nearer a unit's topic must be than the next one before it is sorted
 # into it by its vector alone (``assign.place``). Measured on six sets of
-# answers (three lenses, MiniLM and hash-v1) sorted by a model into 19, 16 and
-# 18 topics: with this lead the nearest topic was the model's in 87 to 97% of
+# answers (three lenses, MiniLM and hash-v1) that Claude Haiku 5.5 sorted into
+# 19, 16 and 18 topics: with this lead the nearest topic was the model's in 87 to 97% of
 # them, where a cosine of 0.55 (0.30 for hash-v1) gave 54 to 79%.
 MIN_LEAD = 0.08
 # A lead over the others says nothing about a unit far from all of them.

@@ -11,9 +11,9 @@ as they were when they were read (``choose``):
 - for an added topic, the other sessions against every open topic: a session
   moves only when the model picks the added one. Nearness orders them well
   enough to stop at the first step that gives it less than MIN_YIELD of its
-  sessions: measured on real answers with each of 41 topics added in turn,
-  that found nine in ten of its sessions after asking about a fifth of them
-  all.
+  sessions: measured with Claude Haiku 5.5 on real answers, with each of 41
+  topics added in turn, that found nine in ten of its sessions after asking
+  about a fifth of them all.
 
 Both are asked about nearest first, STEP sessions at a time and MAX_ASKED at
 most, and equal answers go one way. What a split or removed topic holds beyond

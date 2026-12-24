@@ -21,6 +21,12 @@ One set of answers is always asked in the same order, and equal answers once,
 so they get one topic between them. A model does not repeat itself from call
 to call: a caller that needs the same answer to get the same topic later on
 looks up what it got before (``tracer.services.topics.same``).
+
+These figures, and those in ``claim``, ``embed`` and ``grow``, are of Claude
+Haiku 5.5 as the fast model, with topics designed by Claude Sonnet 5.5, on one
+set of real open-ended chats. Another model may say "none" more or less often,
+and cost more or less: the defaults (turing_flash, turing_large) and other
+kinds of agents were not measured.
 """
 
 from __future__ import annotations
