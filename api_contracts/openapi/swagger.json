@@ -15232,7 +15232,8 @@
         "/agentcc/gateways/{id}/test-mcp-tool/": {
             "post": {
                 "operationId": "agentcc_gateways_test_mcp_tool",
-                "description": "Org-saved servers have no runtime connection for tool testing yet.",
+                "summary": "Run one tool of the organization's own servers, as its admin.",
+                "description": "The gateway applies the rules an agent's call meets. A connector's tool\nruns through the connector's own virtual server, which holds its\napprovals, so one that needs an approval is refused here.",
                 "parameters": [
                     {
                         "name": "data",
@@ -15251,6 +15252,36 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AgentccErrorResponse"
@@ -22020,7 +22051,42 @@
                     {
                         "name": "error_category",
                         "in": "query",
-                        "description": "Comma-separated error categories. Only a refused MCP tool call is stored with one (denied).",
+                        "description": "Comma-separated error categories: denied (an MCP tool call the gateway refused), budget, rate_limit or provider. Any other than denied alone needs started_after or run_id.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "description": "Comma-separated agent run ids (x-agentcc-run-id).",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "agent_id",
+                        "in": "query",
+                        "description": "Comma-separated agent ids (x-agentcc-agent-id). Needs started_after or run_id.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "step",
+                        "in": "query",
+                        "description": "Comma-separated agent steps (plan, act, tool, extract, verify, reflect, memory, coordinate, summarize, final, other). Needs started_after or run_id.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "policy_variant",
+                        "in": "query",
+                        "description": "Comma-separated routing policy variants (stable, candidate). Needs started_after or run_id.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "error_class",
+                        "in": "query",
+                        "description": "Comma-separated error classes: requests with at least one upstream attempt that failed in one of them. Needs started_after or run_id.",
                         "required": false,
                         "type": "string"
                     },
@@ -22257,6 +22323,79 @@
                 "tags": [
                     "agentcc"
                 ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/request-logs/runs/": {
+            "get": {
+                "operationId": "agentcc_request-logs_runs",
+                "description": "Agent runs with a request in a time window, last active first.",
+                "parameters": [
+                    {
+                        "name": "start",
+                        "in": "query",
+                        "description": "Window start; 24 hours before end by default.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "end",
+                        "in": "query",
+                        "description": "Window end; now by default.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "description": "Runs with a request whose run, agent, workflow, step or model has it.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 255
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Runs per page, at most 100.",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccRunListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": []
@@ -22578,6 +22717,41 @@
                         "required": false,
                         "type": "string",
                         "minLength": 1
+                    },
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "description": "Comma-separated agent run ids (x-agentcc-run-id).",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "agent_id",
+                        "in": "query",
+                        "description": "Comma-separated agent ids (x-agentcc-agent-id). Needs started_after or run_id.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "step",
+                        "in": "query",
+                        "description": "Comma-separated agent steps (plan, act, tool, extract, verify, reflect, memory, coordinate, summarize, final, other). Needs started_after or run_id.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "policy_variant",
+                        "in": "query",
+                        "description": "Comma-separated routing policy variants (stable, candidate). Needs started_after or run_id.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "error_class",
+                        "in": "query",
+                        "description": "Comma-separated error classes: requests with at least one upstream attempt that failed in one of them. Needs started_after or run_id.",
+                        "required": false,
+                        "type": "string"
                     },
                     {
                         "name": "cache_hit",
@@ -30003,6 +30177,14 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "background",
+                        "in": "query",
+                        "description": "For API key callers: prepare the export of a queue that is too large for one download in the background (202 with a job to poll) instead of answering 413.",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
                     }
                 ],
                 "responses": {
@@ -30016,6 +30198,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/QueueExportScheduledResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
                     "503": {
@@ -31434,6 +31622,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/QueueAddPairsResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
                     "400": {
@@ -38716,6 +38910,14 @@
                         "required": false,
                         "type": "boolean",
                         "default": true
+                    },
+                    {
+                        "name": "include_facets",
+                        "in": "query",
+                        "description": "False leaves out the filter values, which are read from every matching dataset; the list page asks for them only when it needs them.",
+                        "required": false,
+                        "type": "boolean",
+                        "default": true
                     }
                 ],
                 "responses": {
@@ -41142,9 +41344,71 @@
             ]
         },
         "/model-hub/datasets/{dataset_id}/experiment-runs/promote-preview/": {
+            "get": {
+                "operationId": "dataset_preview_promote_progress",
+                "description": "Read a promoted run and how many rows it has scored.",
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetPreviewPromoteResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
             "post": {
                 "operationId": "dataset_preview_promote_experiment_run",
-                "description": "Promote a local dataset preview evaluation into a persisted, leaderboard-rankable ExperimentRun on the dataset. Snapshots or reuses a DatasetVersion, pins the evaluator template version, runs server-side evaluation across dataset rows (never copying local preview scores), and finalizes the run so GET /model-hub/leaderboards/ ranks it.",
+                "description": "Promote a local dataset preview evaluation into a persisted, leaderboard-rankable ExperimentRun on the dataset. Snapshots or reuses a DatasetVersion, pins the evaluator template version and queues a job that scores every dataset row (never copying local preview scores) and finalizes the run so GET /model-hub/leaderboards/ ranks it. The answer is the queued run; GET this path with run_id for its progress. Sending the run_id of a stalled run queues its job again.",
                 "parameters": [
                     {
                         "name": "data",
@@ -41187,6 +41451,18 @@
                         }
                     },
                     "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "503": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ModelHubErrorResponse"
@@ -44521,7 +44797,7 @@
         "/model-hub/datasets/{dataset_id}/trace-runs/": {
             "post": {
                 "operationId": "dataset_trace_run_create",
-                "description": "Score traces already sent to an Observe project as an experiment run on this dataset, without running anything again. Reads the ROOT spans of the project (same workspace; another workspace's project is 404), optionally inside a time window and attribute-equality filters, and matches each span to a row of the dataset version by match_key (a span attribute whose value is a row's example id or its stored external id; default example_id). Matched spans are recorded as the row's output (latency, token usage, trace and root span ids kept) in a new external-kind run and scored with the evaluators exactly as recorded external runs are scored. Unmatched spans are counted and the first 50 ids listed, never guessed; two spans for one row become trials 1..n ordered by start time. More than 5000 matching root spans is a 400. preview=true reads and matches only and creates nothing.",
+                "description": "Score traces already sent to an Observe project as an experiment run on this dataset, without running anything again. Reads the ROOT spans of the project (same workspace; another workspace's project is 404), optionally inside a time window and attribute-equality filters, and matches each span to a row of the dataset version by match_key (a span attribute whose value is a row's example id or its stored external id; default example_id). Matched spans are recorded as the row's output (latency, token usage, trace and root span ids kept) in a new external-kind run; each evaluator scores them in a run of its own, named in scoring with its run_id. An evaluator input named output, or mapped to an output or generated column, reads the trace's output; every other input reads the row. An evaluator that can't score stored outputs is listed in scoring with its error, also by a preview, and is never charged. Unmatched spans are counted and the first 50 ids listed, never guessed; two spans for one row become trials 1..n ordered by start time. More than 5000 matching root spans is a 400. preview=true reads and matches only and creates nothing.",
                 "parameters": [
                     {
                         "name": "data",
@@ -48244,10 +48520,64 @@
             "delete": {
                 "operationId": "model-hub_develops_delete_row_delete",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DeleteRowsRequest"
+                        }
+                    }
+                ],
                 "responses": {
-                    "204": {
-                        "description": ""
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DeleteRowsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -48258,7 +48588,9 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -51976,6 +52308,23 @@
                         "type": "string",
                         "maxLength": 100,
                         "minLength": 1
+                    },
+                    {
+                        "name": "split",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "train",
+                            "validation",
+                            "test"
+                        ]
+                    },
+                    {
+                        "name": "leave_out_leaked",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean"
                     }
                 ],
                 "responses": {
@@ -51983,6 +52332,87 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/EvalAgreementResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "eval_agreement_score_judge",
+                "description": "Score a label source's rows with another judge model. The scores are stored as an evaluation on the same dataset, with the usual credit check and charge. The comparison is then read with compare_judge_model.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EvalJudgeScoringRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EvalJudgeScoringResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
                         }
                     },
                     "default": {
@@ -54727,7 +55157,7 @@
         "/model-hub/experiment-runs/{run_id}/traces/": {
             "get": {
                 "operationId": "experiment_run_traces_list",
-                "description": "List the traces of one experiment run visible in the caller's organization and workspace, joined by run id: a page of the run's items that recorded a trace (plan order), each read from the span store in the caller's projects and listed only when its root span's fi.experiment.run_id is this run. limit is 1-100 (default 50). A trace that names another run or none, or that the span store does not hold, is in not_joined with its reason, never in traces. A run in another organization or workspace is 404. Performs no writes.",
+                "description": "List the traces of one experiment run visible in the caller's organization and workspace, joined by run id: a page of the run's items that recorded a trace (plan order), each read from the span store in the caller's projects and listed only when its root span's fi.experiment.run_id is this run. limit is 1-100 (default 50). A trace that names another run or none, or that the span store does not hold, is in not_joined with its reason, never in traces; a run made from traces that already existed (trace-runs) lists those of the project it was made from, whatever run they name. A run in another organization or workspace is 404. Performs no writes.",
                 "parameters": [
                     {
                         "name": "limit",
@@ -69908,13 +70338,16 @@
                         "required": true,
                         "type": "string",
                         "enum": [
-                            "grid"
+                            "grid",
+                            "rowLayout",
+                            "datasetList"
                         ]
                     },
                     {
                         "name": "scope",
                         "in": "query",
-                        "required": true,
+                        "description": "The dataset. Left out for datasetList, whose views are the workspace's.",
+                        "required": false,
                         "type": "string",
                         "format": "uuid"
                     },
@@ -69991,6 +70424,39 @@
             "parameters": []
         },
         "/model-hub/r3/saved-views/{view_id}/": {
+            "put": {
+                "operationId": "model-hub_r3_saved-views_update",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DatasetViewChange"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetViewResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
             "delete": {
                 "operationId": "model-hub_r3_saved-views_delete",
                 "description": "",
@@ -144580,7 +145046,7 @@
             "post": {
                 "operationId": "tracer_public_v1_dataset_items_create",
                 "summary": "Add up to 1,000 traces or spans of a project to a dataset",
-                "description": "Adds one row per trace (from its root span) or per span to the dataset, synchronously. Send `trace_ids` or `span_ids`, not both. Idempotent: an id this route or a bounded import already added to this dataset comes back in `unchanged` and adds no second row, so a retry is safe. Ids that are not the project's come back in `not_found`. Spans are written in parts of up to 200, each committed on its own: if a later part cannot be written, the answer is a 207 whose `failed` lists the ids to send again (ids in `added` are done). A 503 means nothing was added; retry. Rows added by the older background import or by hand carry no import receipt, so their traces or spans can be added again; a row a user deleted keeps its receipt, so adding it again reports `unchanged`. `mapping` names the span field each existing column takes; omitted, a column named after a span field (such as `input`) takes that field.",
+                "description": "Adds one row per trace (from its root span) or per span to the dataset, synchronously. Send `trace_ids` or `span_ids`, not both. Idempotent: an id this route or a bounded import already added to this dataset comes back in `unchanged` and adds no second row, so a retry is safe. Ids that are not the project's come back in `not_found`. Spans are written in parts of up to 200, each committed on its own: if a later part cannot be written, the answer is a 207 whose `failed` lists the ids to send again (ids in `added` are done). A 503 means nothing was added; retry. A 400 with code `schema_mismatch` names a row that a dataset set to reject mismatching rows refuses; nothing was added. Rows added by the older background import or by hand carry no import receipt, so their traces or spans can be added again; a row a user deleted keeps its receipt, so adding it again reports `unchanged`. `mapping` names the span field each existing column takes; omitted, a column named after a span field (such as `input`) takes that field.",
                 "parameters": [
                     {
                         "name": "data",
@@ -145302,7 +145768,7 @@
             "post": {
                 "operationId": "tracer_public_v1_export_schedules_resume",
                 "summary": "Resume a scheduled export",
-                "description": "Switches the schedule on; the next run is one interval after the last run (or creation). The stored settings are checked as the app checks them; settings it would refuse answer 400 and the schedule stays as it was. Resuming a running schedule with valid settings answers 200 unchanged. Needs a full key whose user may manage scheduled exports in the app; any other answers 403.",
+                "description": "Switches the schedule on; `next_run_at` says when its next run is due. The stored settings are checked as the app checks them; settings it would refuse answer 400 and the schedule stays as it was. Resuming a running schedule with valid settings answers 200 unchanged. Needs a full key whose user may manage scheduled exports in the app; any other answers 403.",
                 "parameters": [
                     {
                         "name": "data",
@@ -148825,12 +149291,33 @@
             "get": {
                 "operationId": "tracer_shared_read",
                 "description": "Resolve a share token to the underlying resource data.\n- Public links: no auth needed\n- Restricted links: user must be authenticated + email in ACL",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 200
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/SharedLinkResolveResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SharedLinkResolveError"
                         }
                     },
                     "401": {
@@ -148852,6 +149339,12 @@
                         }
                     },
                     "410": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SharedLinkResolveError"
+                        }
+                    },
+                    "429": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/SharedLinkResolveError"
@@ -156697,6 +157190,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/UserAlertMonitorEntitlementResponse"
                         }
                     },
                     "404": {
@@ -174228,7 +174727,9 @@
             "required": [
                 "name",
                 "email",
-                "org_name"
+                "org_name",
+                "has_password",
+                "signs_in_with_sso"
             ],
             "type": "object",
             "properties": {
@@ -174247,6 +174748,14 @@
                     "title": "Org name",
                     "type": "string",
                     "x-nullable": true
+                },
+                "has_password": {
+                    "title": "Has password",
+                    "type": "boolean"
+                },
+                "signs_in_with_sso": {
+                    "title": "Signs in with sso",
+                    "type": "boolean"
                 }
             }
         },
@@ -181995,6 +182504,118 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                },
+                "agent_recorded": {
+                    "title": "Agent recorded",
+                    "description": "true: the request's agent context is kept. false: it sent one before agent context was kept, so it is not recorded. null: the gateway marked none on it.",
+                    "type": "boolean",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "agent_id": {
+                    "title": "Agent id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_run_id": {
+                    "title": "Agent run id",
+                    "description": "The x-agentcc-run-id it came with.",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_parent_run_id": {
+                    "title": "Agent parent run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_root_run_id": {
+                    "title": "Agent root run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_step": {
+                    "title": "Agent step",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_workflow": {
+                    "title": "Agent workflow",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_env": {
+                    "title": "Agent env",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_framework": {
+                    "title": "Agent framework",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error_category": {
+                    "title": "Error category",
+                    "description": "Who stopped a failed request: denied, budget, rate_limit or provider.",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error_source": {
+                    "title": "Error source",
+                    "description": "Whose words the error message is: gateway, provider or client.",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error_classes": {
+                    "description": "The classes its failed upstream attempts had, each once.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
+                },
+                "policy_variant": {
+                    "title": "Policy variant",
+                    "description": "The routing policy variant that served it: stable or candidate.",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "billing_mode": {
+                    "title": "Billing mode",
+                    "description": "managed or byok, as the gateway stamped it.",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
         },
@@ -183411,7 +184032,15 @@
                 "managed_by_platform",
                 "billing_mode",
                 "version",
-                "gateway_synced"
+                "gateway_synced",
+                "app",
+                "mode",
+                "url_variables",
+                "credential",
+                "virtual_server",
+                "tools",
+                "mcp_enabled",
+                "mcp_turned_on"
             ],
             "type": "object",
             "properties": {
@@ -183456,6 +184085,11 @@
                     "title": "Gateway synced",
                     "type": "boolean"
                 },
+                "gateway_warning": {
+                    "title": "Gateway warning",
+                    "type": "string",
+                    "minLength": 1
+                },
                 "probe": {
                     "title": "Probe",
                     "type": "object",
@@ -183463,6 +184097,93 @@
                         "type": "string",
                         "x-nullable": true
                     },
+                    "x-nullable": true
+                },
+                "app": {
+                    "title": "App",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "agent",
+                        "user"
+                    ]
+                },
+                "url_variables": {
+                    "title": "Url variables",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "part_values": {
+                    "title": "Part values",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "credential": {
+                    "title": "Credential",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "virtual_server": {
+                    "title": "Virtual server",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "tools": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                },
+                "baseline": {
+                    "title": "Baseline",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "mcp_enabled": {
+                    "title": "Mcp enabled",
+                    "type": "boolean"
+                },
+                "mcp_turned_on": {
+                    "title": "Mcp turned on",
+                    "type": "boolean"
+                },
+                "auth_mode": {
+                    "title": "Auth mode",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "billing_model": {
+                    "title": "Billing model",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "start_url": {
+                    "title": "Start url",
+                    "type": "string",
+                    "minLength": 1,
                     "x-nullable": true
                 }
             }
@@ -183527,6 +184248,11 @@
                 "gateway_synced": {
                     "title": "Gateway synced",
                     "type": "boolean"
+                },
+                "gateway_warning": {
+                    "title": "Gateway warning",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -186718,6 +187444,34 @@
                 "client_oauth": {
                     "title": "Client oauth",
                     "type": "boolean"
+                },
+                "upstream_oauth": {
+                    "title": "Upstream oauth",
+                    "type": "boolean"
+                },
+                "connector_oauth_callback_v2": {
+                    "title": "Connector oauth callback v2",
+                    "type": "boolean"
+                },
+                "k2_apps": {
+                    "title": "K2 apps",
+                    "type": "boolean"
+                },
+                "client_installs": {
+                    "title": "Client installs",
+                    "type": "boolean"
+                },
+                "tool_call_explorer": {
+                    "title": "Tool call explorer",
+                    "type": "boolean"
+                },
+                "tool_call_download": {
+                    "title": "Tool call download",
+                    "type": "boolean"
+                },
+                "siem_export": {
+                    "title": "Siem export",
+                    "type": "boolean"
                 }
             }
         },
@@ -187272,6 +188026,18 @@
                 },
                 "server": {
                     "title": "Server",
+                    "type": "string"
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string"
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string"
+                },
+                "rule": {
+                    "title": "Rule",
                     "type": "string"
                 }
             }
@@ -194977,6 +195743,173 @@
                 }
             }
         },
+        "AgentccRun": {
+            "required": [
+                "run_id",
+                "agent_id",
+                "workflow",
+                "env",
+                "parent_run_id",
+                "steps",
+                "models",
+                "request_count",
+                "error_count",
+                "unpriced_request_count",
+                "total_cost",
+                "total_tokens",
+                "first_request_at",
+                "last_request_at",
+                "duration_ms"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_id": {
+                    "title": "Agent id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "workflow": {
+                    "title": "Workflow",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "env": {
+                    "title": "Env",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "parent_run_id": {
+                    "title": "Parent run id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "steps": {
+                    "description": "In the order the run first used them.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "models": {
+                    "description": "In the order the run first used them.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "request_count": {
+                    "title": "Request count",
+                    "type": "integer"
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer"
+                },
+                "unpriced_request_count": {
+                    "title": "Unpriced request count",
+                    "type": "integer"
+                },
+                "total_cost": {
+                    "title": "Total cost",
+                    "description": "Of the priced requests; null when none has a price.",
+                    "type": "string",
+                    "format": "decimal",
+                    "x-nullable": true
+                },
+                "total_tokens": {
+                    "title": "Total tokens",
+                    "type": "integer"
+                },
+                "first_request_at": {
+                    "title": "First request at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "last_request_at": {
+                    "title": "Last request at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "duration_ms": {
+                    "title": "Duration ms",
+                    "description": "From the first request's start to the last answer's end.",
+                    "type": "integer"
+                }
+            }
+        },
+        "AgentccRunListResponse": {
+            "required": [
+                "count",
+                "next",
+                "previous",
+                "total_pages",
+                "current_page",
+                "start",
+                "end",
+                "unrecorded_request_count",
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "count": {
+                    "title": "Count",
+                    "description": "Runs in the window.",
+                    "type": "integer"
+                },
+                "next": {
+                    "title": "Next",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "previous": {
+                    "title": "Previous",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "total_pages": {
+                    "title": "Total pages",
+                    "type": "integer"
+                },
+                "current_page": {
+                    "title": "Current page",
+                    "type": "integer"
+                },
+                "start": {
+                    "title": "Start",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "end": {
+                    "title": "End",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "unrecorded_request_count": {
+                    "title": "Unrecorded request count",
+                    "description": "Agent requests in the window stored before run ids were kept: they belong to no listed run.",
+                    "type": "integer"
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentccRun"
+                    }
+                }
+            }
+        },
         "AgentccRequestVolumePoint": {
             "required": [
                 "bucket",
@@ -195049,6 +195982,97 @@
                     "$ref": "#/definitions/AgentccRequestVolume"
                 }
             }
+        },
+        "RequestAgentContext": {
+            "type": "object",
+            "properties": {
+                "agent_id": {
+                    "title": "Agent id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_version": {
+                    "title": "Agent version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "framework": {
+                    "title": "Framework",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "parent_run_id": {
+                    "title": "Parent run id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "root_run_id": {
+                    "title": "Root run id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "workflow": {
+                    "title": "Workflow",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "step": {
+                    "title": "Step",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "step_source": {
+                    "title": "Step source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "turn": {
+                    "title": "Turn",
+                    "type": "integer"
+                },
+                "env": {
+                    "title": "Env",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "budget_scope": {
+                    "title": "Budget scope",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "RequestRoutingContext": {
+            "type": "object",
+            "properties": {
+                "policy_version": {
+                    "title": "Policy version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "policy_variant": {
+                    "title": "Policy variant",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
         },
         "AgentccRequestLogDetail": {
             "type": "object",
@@ -195241,6 +196265,124 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                },
+                "agent_recorded": {
+                    "title": "Agent recorded",
+                    "description": "true: the request's agent context is kept. false: it sent one before agent context was kept, so it is not recorded. null: the gateway marked none on it.",
+                    "type": "boolean",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "agent_id": {
+                    "title": "Agent id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_run_id": {
+                    "title": "Agent run id",
+                    "description": "The x-agentcc-run-id it came with.",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_parent_run_id": {
+                    "title": "Agent parent run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_root_run_id": {
+                    "title": "Agent root run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_step": {
+                    "title": "Agent step",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_workflow": {
+                    "title": "Agent workflow",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_env": {
+                    "title": "Agent env",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_framework": {
+                    "title": "Agent framework",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error_category": {
+                    "title": "Error category",
+                    "description": "Who stopped a failed request: denied, budget, rate_limit or provider.",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error_source": {
+                    "title": "Error source",
+                    "description": "Whose words the error message is: gateway, provider or client.",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error_classes": {
+                    "description": "The classes its failed upstream attempts had, each once.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
+                },
+                "policy_variant": {
+                    "title": "Policy variant",
+                    "description": "The routing policy variant that served it: stable or candidate.",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "billing_mode": {
+                    "title": "Billing mode",
+                    "description": "managed or byok, as the gateway stamped it.",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent": {
+                    "$ref": "#/definitions/RequestAgentContext"
+                },
+                "routing": {
+                    "$ref": "#/definitions/RequestRoutingContext"
                 }
             }
         },
@@ -196830,6 +197972,47 @@
                 }
             }
         },
+        "ExperimentRunSource": {
+            "required": [
+                "available",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "available": {
+                    "title": "Available",
+                    "type": "boolean"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "ExperimentRunSources": {
+            "required": [
+                "workspace_id",
+                "sources"
+            ],
+            "type": "object",
+            "properties": {
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "sources": {
+                    "title": "Sources",
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/ExperimentRunSource"
+                    }
+                }
+            }
+        },
         "CapabilityFeature": {
             "required": [
                 "display_name",
@@ -196972,6 +198155,9 @@
             "properties": {
                 "run_limits": {
                     "$ref": "#/definitions/HostedRunLimits"
+                },
+                "experiment_run_sources": {
+                    "$ref": "#/definitions/ExperimentRunSources"
                 },
                 "deployment_flavor": {
                     "title": "Deployment flavor",
@@ -215253,6 +216439,66 @@
                 }
             }
         },
+        "PairwiseVote": {
+            "required": [
+                "annotator"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "annotator": {
+                    "title": "Annotator",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "annotator_name": {
+                    "title": "Annotator name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "annotator_email": {
+                    "title": "Annotator email",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "choice": {
+                    "title": "Choice",
+                    "type": "string",
+                    "enum": [
+                        "A",
+                        "B",
+                        "tie"
+                    ],
+                    "readOnly": true
+                },
+                "comment": {
+                    "title": "Comment",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                }
+            }
+        },
         "QueueAnnotateDetailResult": {
             "required": [
                 "item",
@@ -215286,6 +216532,18 @@
                     "items": {
                         "type": "object"
                     }
+                },
+                "pairwise_votes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/PairwiseVote"
+                    }
+                },
+                "pairwise_vote_refusal": {
+                    "title": "Pairwise vote refusal",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "review_comments": {
                     "type": "array",
@@ -215818,6 +217076,23 @@
                     "type": "string",
                     "default": "",
                     "maxLength": 10000
+                },
+                "exclude": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "default": []
+                },
+                "exclude_review_status": {
+                    "title": "Exclude review status",
+                    "type": "string"
+                },
+                "include_completed": {
+                    "title": "Include completed",
+                    "type": "boolean",
+                    "default": false
                 }
             }
         },
@@ -215827,7 +217102,8 @@
                 "choice",
                 "comment",
                 "review_count",
-                "status"
+                "status",
+                "next_item"
             ],
             "type": "object",
             "properties": {
@@ -215857,6 +217133,11 @@
                     "title": "Status",
                     "type": "string",
                     "minLength": 1
+                },
+                "next_item": {
+                    "title": "Next item",
+                    "type": "object",
+                    "x-nullable": true
                 }
             }
         },
@@ -217961,6 +219242,11 @@
                 "metadata": {
                     "title": "Metadata",
                     "type": "object"
+                },
+                "rerun_refusal": {
+                    "title": "Rerun refusal",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -218004,6 +219290,13 @@
                         "failed_only"
                     ],
                     "default": "all"
+                },
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
                 }
             }
         },
@@ -218029,6 +219322,10 @@
                     "title": "Status",
                     "type": "string",
                     "minLength": 1
+                },
+                "rows": {
+                    "title": "Rows",
+                    "type": "integer"
                 }
             }
         },
@@ -224910,61 +226207,6 @@
                 }
             }
         },
-        "DatasetPreviewPromoteRequest": {
-            "type": "object",
-            "properties": {
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "default": "",
-                    "maxLength": 255
-                },
-                "eval_template_id": {
-                    "title": "Eval template id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "custom_eval_config_id": {
-                    "title": "Custom eval config id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "dataset_version_id": {
-                    "title": "Dataset version id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "column_mapping": {
-                    "title": "Column mapping",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "maxLength": 255,
-                        "minLength": 1
-                    },
-                    "default": {}
-                },
-                "row_ids": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "format": "uuid"
-                    },
-                    "maxItems": 500,
-                    "x-nullable": true
-                },
-                "run_id": {
-                    "title": "Run id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                }
-            },
-            "additionalProperties": false
-        },
         "DatasetPreviewPromoteProgress": {
             "required": [
                 "status",
@@ -224972,7 +226214,8 @@
                 "scored_rows",
                 "failed_rows",
                 "pending_rows",
-                "percent_complete"
+                "percent_complete",
+                "stalled"
             ],
             "type": "object",
             "properties": {
@@ -225000,6 +226243,10 @@
                 "percent_complete": {
                     "title": "Percent complete",
                     "type": "number"
+                },
+                "stalled": {
+                    "title": "Stalled",
+                    "type": "boolean"
                 }
             }
         },
@@ -225107,6 +226354,61 @@
                     "$ref": "#/definitions/DatasetPreviewPromoteResult"
                 }
             }
+        },
+        "DatasetPreviewPromoteRequest": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 255
+                },
+                "eval_template_id": {
+                    "title": "Eval template id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "custom_eval_config_id": {
+                    "title": "Custom eval config id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "dataset_version_id": {
+                    "title": "Dataset version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "column_mapping": {
+                    "title": "Column mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "default": {}
+                },
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 500,
+                    "x-nullable": true
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            },
+            "additionalProperties": false
         },
         "ExperimentTrendRun": {
             "required": [
@@ -230116,7 +231418,9 @@
                 },
                 "version_number": {
                     "title": "Version number",
-                    "type": "integer"
+                    "description": "Null for a built-in evaluator, which has no saved version.",
+                    "type": "integer",
+                    "x-nullable": true
                 },
                 "binding_config": {
                     "title": "Binding config",
@@ -234913,6 +236217,19 @@
                 "source": {
                     "title": "Source",
                     "type": "string"
+                },
+                "role": {
+                    "title": "Role",
+                    "description": "The role the column plays; \"none\" or null leaves it unmarked.",
+                    "type": "string",
+                    "enum": [
+                        "input",
+                        "expected",
+                        "metadata",
+                        "id",
+                        "none"
+                    ],
+                    "x-nullable": true
                 }
             }
         },
@@ -235223,6 +236540,178 @@
                 }
             }
         },
+        "DatasetShownRows": {
+            "description": "Delete the rows the table shows under these filters, this search and this sort, minus exclude_row_ids. Not together with row_ids or selected_all_rows.",
+            "type": "object",
+            "properties": {
+                "filters": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "column_id": {
+                                "type": "string",
+                                "description": "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id."
+                            },
+                            "property_id": {
+                                "type": "string",
+                                "description": "Optional stable namespaced Property Registry identity."
+                            },
+                            "display_name": {
+                                "type": "string",
+                                "description": "Optional UI label for chips and saved views."
+                            },
+                            "source": {
+                                "type": "string",
+                                "description": "Optional source surface for mixed-source filters, for example traces, datasets, or simulation."
+                            },
+                            "output_type": {
+                                "type": "string",
+                                "description": "Optional metric output type metadata used by eval and annotation filters."
+                            },
+                            "filter_config": {
+                                "type": "object",
+                                "properties": {
+                                    "filter_type": {
+                                        "type": "string",
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                    },
+                                    "filter_op": {
+                                        "type": "string",
+                                        "description": "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null."
+                                    },
+                                    "filter_value": {
+                                        "description": "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type."
+                                    },
+                                    "col_type": {
+                                        "type": "string",
+                                        "description": "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context."
+                                    },
+                                    "attribute_value_types": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string",
+                                            "enum": [
+                                                "string",
+                                                "number",
+                                                "boolean"
+                                            ],
+                                            "x-nullable": true
+                                        },
+                                        "description": "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values."
+                                    }
+                                },
+                                "required": [
+                                    "filter_type",
+                                    "filter_op"
+                                ],
+                                "additionalProperties": false
+                            }
+                        },
+                        "required": [
+                            "column_id",
+                            "filter_config"
+                        ],
+                        "additionalProperties": false
+                    },
+                    "default": []
+                },
+                "search": {
+                    "title": "Search",
+                    "type": "object",
+                    "default": {},
+                    "additionalProperties": true
+                },
+                "sort": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "column_id": {
+                                "type": "string"
+                            },
+                            "type": {
+                                "type": "string",
+                                "enum": [
+                                    "ascending",
+                                    "descending"
+                                ]
+                            }
+                        },
+                        "required": [
+                            "column_id"
+                        ],
+                        "additionalProperties": false
+                    },
+                    "default": []
+                },
+                "exclude_row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "default": []
+                }
+            },
+            "x-nullable": true
+        },
+        "DeleteRowsRequest": {
+            "type": "object",
+            "properties": {
+                "row_ids": {
+                    "description": "The rows to delete; with selected_all_rows, the rows to keep instead.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "default": [],
+                    "x-nullable": true
+                },
+                "selected_all_rows": {
+                    "title": "Selected all rows",
+                    "description": "Delete every row of the dataset but row_ids, whatever the table is filtered to. For a filtered table send selection.",
+                    "type": "boolean",
+                    "default": false,
+                    "x-nullable": true
+                },
+                "selection": {
+                    "$ref": "#/definitions/DatasetShownRows"
+                },
+                "confirmed_count": {
+                    "title": "Confirmed count",
+                    "description": "The number of rows the person confirmed. A delete of clearly more or fewer rows answers 409 and deletes nothing. Required with selection.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                }
+            }
+        },
+        "DeleteRowsResponse": {
+            "required": [
+                "status",
+                "result",
+                "deleted_rows"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "deleted_rows": {
+                    "title": "Deleted rows",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
         "DeleteUserEvalRequest": {
             "type": "object",
             "properties": {
@@ -235392,6 +236881,29 @@
                     "title": "Dataset config",
                     "type": "object",
                     "default": {}
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "description": "Metadata keys to set: text, a number or true/false. A key sent as null is removed; keys not sent stay as they are.",
+                    "type": "object"
+                },
+                "attach_agent_ids": {
+                    "description": "Agents of this workspace to attach. Others stay attached.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 200
+                },
+                "detach_agent_ids": {
+                    "description": "Agents of this workspace to detach.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 200
                 }
             }
         },
@@ -235420,6 +236932,68 @@
                     "title": "Concurrency",
                     "type": "integer",
                     "default": 5
+                }
+            }
+        },
+        "DatasetTableFailures": {
+            "required": [
+                "column_id",
+                "name",
+                "count"
+            ],
+            "type": "object",
+            "properties": {
+                "column_id": {
+                    "title": "Column id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                }
+            }
+        },
+        "DatasetTableCounts": {
+            "description": "On the first page of an unfiltered read only, and never on a read with an API key.",
+            "required": [
+                "failed_rows",
+                "failed_by_eval",
+                "status",
+                "tags"
+            ],
+            "type": "object",
+            "properties": {
+                "failed_rows": {
+                    "title": "Failed rows",
+                    "description": "Shown rows with a stored failed result.",
+                    "type": "integer"
+                },
+                "failed_by_eval": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DatasetTableFailures"
+                    }
+                },
+                "status": {
+                    "title": "Status",
+                    "description": "Rows per row status, archived rows included.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "tags": {
+                    "title": "Tags",
+                    "description": "Shown rows per tag.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
                 }
             }
         },
@@ -235501,6 +237075,9 @@
                     "title": "Status",
                     "type": "object",
                     "x-nullable": true
+                },
+                "counts": {
+                    "$ref": "#/definitions/DatasetTableCounts"
                 }
             }
         },
@@ -235608,6 +237185,83 @@
                 "choices_map": {
                     "title": "Choices map",
                     "type": "object"
+                },
+                "role": {
+                    "title": "Role",
+                    "description": "The role a data column was marked with; null when it has none.",
+                    "type": "string",
+                    "enum": [
+                        "input",
+                        "expected",
+                        "metadata",
+                        "id"
+                    ],
+                    "x-nullable": true
+                }
+            }
+        },
+        "DatasetTableRowMeta": {
+            "description": "Not part of an exact snapshot page or of a read with an API key.",
+            "type": "object",
+            "properties": {
+                "production": {
+                    "title": "Production",
+                    "description": "Imported failure context; not trusted source provenance.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "source": {
+                    "$ref": "#/definitions/DatasetRowReadSource"
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "description": "User metadata, including tags; never trusted provenance.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "draft",
+                        "needs_review",
+                        "approved",
+                        "archived"
+                    ]
+                },
+                "status_reason": {
+                    "title": "Status reason",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "split_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "description": "When the row, or one of its data cells, was last changed.",
+                    "type": "string",
+                    "format": "date-time"
                 }
             }
         },
@@ -235621,6 +237275,13 @@
                     "title": "Row id",
                     "type": "string",
                     "format": "uuid"
+                },
+                "order": {
+                    "title": "Order",
+                    "type": "integer"
+                },
+                "row_meta": {
+                    "$ref": "#/definitions/DatasetTableRowMeta"
                 }
             }
         },
@@ -239844,6 +241505,20 @@
                         "$ref": "#/definitions/EvalAgreementPair"
                     }
                 },
+                "judge_model": {
+                    "title": "Judge model",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "editable": {
+                    "title": "Editable",
+                    "type": "boolean"
+                },
+                "instructions_current": {
+                    "title": "Instructions current",
+                    "type": "boolean"
+                },
                 "labelled_rows": {
                     "type": "array",
                     "items": {
@@ -239971,6 +241646,115 @@
                 },
                 "result": {
                     "$ref": "#/definitions/EvalAgreementResult"
+                }
+            }
+        },
+        "EvalJudgeScoringRequest": {
+            "required": [
+                "source",
+                "compare_judge_model"
+            ],
+            "type": "object",
+            "properties": {
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "maxLength": 100,
+                    "minLength": 1
+                },
+                "compare_judge_model": {
+                    "title": "Compare judge model",
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 1
+                },
+                "rescore": {
+                    "title": "Rescore",
+                    "type": "boolean",
+                    "default": false
+                },
+                "split": {
+                    "title": "Split",
+                    "type": "string",
+                    "enum": [
+                        "train",
+                        "validation",
+                        "test"
+                    ]
+                },
+                "train_share": {
+                    "title": "Train share",
+                    "type": "integer",
+                    "maximum": 100,
+                    "minimum": 0
+                },
+                "validation_share": {
+                    "title": "Validation share",
+                    "type": "integer",
+                    "maximum": 100,
+                    "minimum": 0
+                },
+                "test_share": {
+                    "title": "Test share",
+                    "type": "integer",
+                    "maximum": 100,
+                    "minimum": 0
+                },
+                "seed": {
+                    "title": "Seed",
+                    "type": "string",
+                    "maxLength": 100,
+                    "minLength": 1
+                },
+                "leave_out_leaked": {
+                    "title": "Leave out leaked",
+                    "type": "boolean"
+                }
+            }
+        },
+        "EvalJudgeScoringResult": {
+            "required": [
+                "binding_id",
+                "evaluation_name",
+                "judge_model",
+                "queued"
+            ],
+            "type": "object",
+            "properties": {
+                "binding_id": {
+                    "title": "Binding id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "evaluation_name": {
+                    "title": "Evaluation name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "judge_model": {
+                    "title": "Judge model",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "queued": {
+                    "title": "Queued",
+                    "type": "integer"
+                }
+            }
+        },
+        "EvalJudgeScoringResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/EvalJudgeScoringResult"
                 }
             }
         },
@@ -244652,6 +246436,7 @@
                 "passed",
                 "total",
                 "pass_rate",
+                "scored",
                 "median_latency_ms"
             ],
             "type": "object",
@@ -244668,6 +246453,11 @@
                     "title": "Pass rate",
                     "type": "number",
                     "x-nullable": true
+                },
+                "scored": {
+                    "title": "Scored",
+                    "description": "Whether an evaluation passed or failed any result. If not, pass_rate counts the completed results.",
+                    "type": "boolean"
                 },
                 "median_latency_ms": {
                     "title": "Median latency ms",
@@ -246602,6 +248392,35 @@
                 }
             }
         },
+        "ExperimentTrialReducer": {
+            "description": "How a row's trials become the row's one value in the results table and the leaderboard. It needs trials of 2 or more. Omitted, a row is the mean of its trials.",
+            "required": [
+                "kind"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "mean",
+                        "median",
+                        "mode",
+                        "max",
+                        "pass_at_k",
+                        "pass_hat_k",
+                        "at_least"
+                    ]
+                },
+                "n": {
+                    "title": "N",
+                    "description": "With at_least: how many of the row's trials must pass.",
+                    "type": "integer",
+                    "maximum": 10,
+                    "minimum": 1
+                }
+            }
+        },
         "ExperimentCreateV2": {
             "required": [
                 "name",
@@ -246728,12 +248547,76 @@
                     "maximum": 10,
                     "minimum": 1
                 },
+                "trial_reducer": {
+                    "$ref": "#/definitions/ExperimentTrialReducer"
+                },
                 "max_concurrency": {
                     "title": "Max concurrency",
                     "description": "Maximum number of rows to run at once (1 to 50). Omitted, up to 10 rows run at once.",
                     "type": "integer",
                     "maximum": 50,
                     "minimum": 1
+                }
+            }
+        },
+        "ExperimentCarryOverVariant": {
+            "required": [
+                "variant_id",
+                "order",
+                "carried",
+                "to_run",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "variant_id": {
+                    "title": "Variant id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "order": {
+                    "title": "Order",
+                    "description": "The variant's place in the request's prompt_config, from 0.",
+                    "type": "integer"
+                },
+                "carried": {
+                    "title": "Carried",
+                    "type": "integer"
+                },
+                "to_run": {
+                    "title": "To run",
+                    "type": "integer"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "ExperimentCarryOver": {
+            "description": "Only when carry_over_from_experiment_id was sent: how many results each variant kept and how many rows it runs.",
+            "required": [
+                "carried",
+                "to_run",
+                "variants"
+            ],
+            "type": "object",
+            "properties": {
+                "carried": {
+                    "title": "Carried",
+                    "type": "integer"
+                },
+                "to_run": {
+                    "title": "To run",
+                    "type": "integer"
+                },
+                "variants": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ExperimentCarryOverVariant"
+                    }
                 }
             }
         },
@@ -246798,6 +248681,9 @@
                     "title": "Message",
                     "type": "string",
                     "minLength": 1
+                },
+                "carry_over": {
+                    "$ref": "#/definitions/ExperimentCarryOver"
                 }
             }
         },
@@ -246940,65 +248826,14 @@
                     "maximum": 10,
                     "minimum": 1
                 },
+                "trial_reducer": {
+                    "$ref": "#/definitions/ExperimentTrialReducer"
+                },
                 "max_concurrency": {
                     "title": "Max concurrency",
                     "type": "integer",
                     "maximum": 50,
                     "minimum": 1
-                }
-            }
-        },
-        "ExperimentCarryOverVariant": {
-            "required": [
-                "variant_id",
-                "carried",
-                "to_run",
-                "reason"
-            ],
-            "type": "object",
-            "properties": {
-                "variant_id": {
-                    "title": "Variant id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "carried": {
-                    "title": "Carried",
-                    "type": "integer"
-                },
-                "to_run": {
-                    "title": "To run",
-                    "type": "integer"
-                },
-                "reason": {
-                    "title": "Reason",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                }
-            }
-        },
-        "ExperimentCarryOver": {
-            "required": [
-                "carried",
-                "to_run",
-                "variants"
-            ],
-            "type": "object",
-            "properties": {
-                "carried": {
-                    "title": "Carried",
-                    "type": "integer"
-                },
-                "to_run": {
-                    "title": "To run",
-                    "type": "integer"
-                },
-                "variants": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/ExperimentCarryOverVariant"
-                    }
                 }
             }
         },
@@ -247115,7 +248950,7 @@
                 },
                 "opens_in_full_results": {
                     "title": "Opens in full results",
-                    "description": "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read.",
+                    "description": "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. It is also false while the newest results are not in a run: after an evaluation that is composite or gives labels without scores, or a rerun beside one, until a whole rerun without it has finished. On the detail it is null in a create, update or append response when it could not be read.",
                     "type": "boolean",
                     "readOnly": true
                 }
@@ -247465,6 +249300,9 @@
                     "type": "integer",
                     "readOnly": true
                 },
+                "trial_reducer": {
+                    "$ref": "#/definitions/ExperimentTrialReducer"
+                },
                 "max_concurrency": {
                     "title": "Max concurrency",
                     "type": "integer",
@@ -247551,7 +249389,7 @@
                 },
                 "opens_in_full_results": {
                     "title": "Opens in full results",
-                    "description": "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read.",
+                    "description": "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. It is also false while the newest results are not in a run: after an evaluation that is composite or gives labels without scores, or a rerun beside one, until a whole rerun without it has finished. On the detail it is null in a create, update or append response when it could not be read.",
                     "type": "boolean",
                     "readOnly": true,
                     "x-nullable": true
@@ -247839,6 +249677,9 @@
                     "type": "integer",
                     "readOnly": true
                 },
+                "trial_reducer": {
+                    "$ref": "#/definitions/ExperimentTrialReducer"
+                },
                 "max_concurrency": {
                     "title": "Max concurrency",
                     "type": "integer",
@@ -247925,7 +249766,7 @@
                 },
                 "opens_in_full_results": {
                     "title": "Opens in full results",
-                    "description": "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read.",
+                    "description": "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. It is also false while the newest results are not in a run: after an evaluation that is composite or gives labels without scores, or a rerun beside one, until a whole rerun without it has finished. On the detail it is null in a create, update or append response when it could not be read.",
                     "type": "boolean",
                     "readOnly": true,
                     "x-nullable": true
@@ -256314,8 +258155,7 @@
                 },
                 "created_by": {
                     "title": "Created by",
-                    "type": "string",
-                    "minLength": 1
+                    "type": "string"
                 },
                 "created_at": {
                     "title": "Created at",
@@ -256364,8 +258204,7 @@
         },
         "DatasetViewWrite": {
             "required": [
-                "surface",
-                "scope"
+                "surface"
             ],
             "type": "object",
             "properties": {
@@ -256373,11 +258212,14 @@
                     "title": "Surface",
                     "type": "string",
                     "enum": [
-                        "grid"
+                        "grid",
+                        "rowLayout",
+                        "datasetList"
                     ]
                 },
                 "scope": {
                     "title": "Scope",
+                    "description": "The dataset. Left out for datasetList, whose views are the workspace's.",
                     "type": "string",
                     "format": "uuid"
                 },
@@ -256416,6 +258258,39 @@
                 },
                 "result": {
                     "$ref": "#/definitions/DatasetView"
+                }
+            }
+        },
+        "DatasetViewChange": {
+            "required": [
+                "surface",
+                "name",
+                "state",
+                "shared"
+            ],
+            "type": "object",
+            "properties": {
+                "surface": {
+                    "title": "Surface",
+                    "type": "string",
+                    "enum": [
+                        "grid",
+                        "rowLayout"
+                    ]
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 120,
+                    "minLength": 1
+                },
+                "state": {
+                    "title": "State",
+                    "type": "object"
+                },
+                "shared": {
+                    "title": "Shared",
+                    "type": "boolean"
                 }
             }
         },
@@ -257500,16 +259375,22 @@
                     "title": "Arguments",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
                     },
                     "default": {}
                 },
                 "side_effects": {
                     "title": "Side effects",
+                    "description": "Only real is accepted: the tool is called on your server.",
                     "type": "string",
-                    "default": "stubs",
-                    "maxLength": 32
+                    "enum": [
+                        "real",
+                        "stubs",
+                        "dry_run"
+                    ],
+                    "default": "real"
                 },
                 "dataset_id": {
                     "title": "Dataset id",
@@ -354155,9 +356036,9 @@
                 },
                 "pinned_version": {
                     "title": "Pinned version",
+                    "description": "The saved version of the evaluator every run uses. Null runs the evaluator's default version.",
                     "type": "string",
                     "format": "uuid",
-                    "readOnly": true,
                     "x-nullable": true
                 }
             }
@@ -356485,6 +358366,11 @@
                     "type": "integer",
                     "minimum": 0
                 },
+                "breakdown_values_omitted": {
+                    "title": "Breakdown values omitted",
+                    "type": "integer",
+                    "minimum": 1
+                },
                 "query_complete": {
                     "title": "Query complete",
                     "type": "boolean"
@@ -356925,7 +358811,6 @@
         },
         "DatasetSourcePreview": {
             "required": [
-                "project",
                 "source_kind"
             ],
             "type": "object",
@@ -357116,12 +359001,18 @@
         },
         "DatasetSourceResult": {
             "required": [
+                "project_id",
                 "items",
                 "limited",
                 "limit"
             ],
             "type": "object",
             "properties": {
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
                 "items": {
                     "type": "array",
                     "items": {
@@ -360763,6 +362654,78 @@
             },
             "x-nullable": true
         },
+        "RunCondition": {
+            "description": "Evaluate a row only when another task's result for the same row meets this condition. Null evaluates every row. Not available for session tasks.",
+            "required": [
+                "eval_config_id",
+                "operator",
+                "task_id"
+            ],
+            "type": "object",
+            "properties": {
+                "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                        "gt",
+                        "lt",
+                        "eq",
+                        "fail"
+                    ]
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            },
+            "x-nullable": true
+        },
+        "WebhookCondition": {
+            "description": "Which results are sent. Required while a webhook URL is set; null clears it.",
+            "required": [
+                "eval_config_id",
+                "operator"
+            ],
+            "type": "object",
+            "properties": {
+                "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                        "gt",
+                        "lt",
+                        "eq",
+                        "fail"
+                    ]
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                }
+            },
+            "x-nullable": true
+        },
         "EvalTask": {
             "required": [
                 "project",
@@ -361030,6 +362993,19 @@
                     "type": "string",
                     "format": "decimal",
                     "x-nullable": true
+                },
+                "run_condition": {
+                    "$ref": "#/definitions/RunCondition"
+                },
+                "webhook_url": {
+                    "title": "Webhook url",
+                    "description": "Public HTTPS address that receives each matching span or trace result of the task, signed. Write-only; an empty string turns delivery off.",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048
+                },
+                "webhook_condition": {
+                    "$ref": "#/definitions/WebhookCondition"
                 },
                 "last_run": {
                     "title": "Last run",
@@ -361331,6 +363307,18 @@
                 "outputType": {
                     "title": "Outputtype",
                     "type": "string",
+                    "x-nullable": true
+                },
+                "pinned_version": {
+                    "title": "Pinned version",
+                    "description": "The evaluator version runs use; null is its default version.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "pinned_version_number": {
+                    "title": "Pinned version number",
+                    "type": "integer",
                     "x-nullable": true
                 }
             }
@@ -361774,6 +363762,51 @@
                         "sessions",
                         "voiceCalls"
                     ]
+                },
+                "weekly_spend_limit_usd": {
+                    "title": "Weekly spend limit usd",
+                    "description": "The weekly limit in USD; null when there is none.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "spend_limit_reached": {
+                    "title": "Spend limit reached",
+                    "description": "Whether the limit holds new evaluations back now.",
+                    "type": "boolean"
+                },
+                "spend_limit_reason": {
+                    "title": "Spend limit reason",
+                    "description": "Why new evaluations are held back; null when they are not.",
+                    "type": "string",
+                    "enum": [
+                        "limit_reached",
+                        "spend_unknown"
+                    ],
+                    "x-nullable": true
+                },
+                "spend_limit_holds_rows": {
+                    "title": "Spend limit holds rows",
+                    "description": "Whether the limit left rows of this task unevaluated.",
+                    "type": "boolean"
+                },
+                "run_condition": {
+                    "$ref": "#/definitions/RunCondition"
+                },
+                "webhook_configured": {
+                    "title": "Webhook configured",
+                    "description": "Whether a result webhook is set. Its URL is never returned.",
+                    "type": "boolean"
+                },
+                "webhook_condition": {
+                    "$ref": "#/definitions/WebhookCondition"
+                },
+                "webhook_signing_secret": {
+                    "title": "Webhook signing secret",
+                    "description": "The key that signs the task's deliveries: X-FutureAGI-Signature is \"v1=\" and the hex HMAC-SHA256 of X-FutureAGI-Timestamp, a dot and the request body. Null without a webhook, or without edit access.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
         },
@@ -363595,6 +365628,19 @@
                     "format": "decimal",
                     "x-nullable": true
                 },
+                "run_condition": {
+                    "$ref": "#/definitions/RunCondition"
+                },
+                "webhook_url": {
+                    "title": "Webhook url",
+                    "description": "Public HTTPS address that receives each matching span or trace result of the task, signed. Write-only; an empty string turns delivery off.",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048
+                },
+                "webhook_condition": {
+                    "$ref": "#/definitions/WebhookCondition"
+                },
                 "name": {
                     "title": "Name",
                     "type": "string",
@@ -364099,6 +366145,27 @@
                 },
                 "last_run_at": {
                     "title": "Last run at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "last_status": {
+                    "title": "Last status",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "last_error": {
+                    "title": "Last error",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "next_run_at": {
+                    "title": "Next run at",
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true,
@@ -381593,7 +383660,8 @@
                         "dashboard",
                         "project",
                         "call_execution",
-                        "error_feed_issue"
+                        "error_feed_issue",
+                        "dataset"
                     ]
                 },
                 "resource_id": {
@@ -381626,6 +383694,34 @@
                         "minLength": 1
                     },
                     "default": []
+                },
+                "expires_in_days": {
+                    "title": "Expires in days",
+                    "description": "Dataset links only, and required there: 1 to 30 days.",
+                    "type": "integer"
+                },
+                "column_ids": {
+                    "description": "Dataset links only, and required there: the columns to show.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "version": {
+                    "title": "Version",
+                    "description": "Dataset links only: \"latest\".",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "include": {
+                    "title": "Include",
+                    "description": "Dataset links only: {\"rows\": true}.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
                 }
             }
         },
@@ -381853,6 +383949,88 @@
                 }
             }
         },
+        "DatasetPublicColumn": {
+            "required": [
+                "id",
+                "name",
+                "data_type"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "data_type": {
+                    "title": "Data type",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "DatasetPublicRow": {
+            "required": [
+                "row_id",
+                "n",
+                "values"
+            ],
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "values": {
+                    "title": "Values",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1,
+                        "x-nullable": true
+                    }
+                }
+            }
+        },
+        "DatasetPublicRows": {
+            "required": [
+                "total",
+                "page",
+                "page_size",
+                "items"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "page": {
+                    "title": "Page",
+                    "type": "integer"
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DatasetPublicRow"
+                    }
+                }
+            }
+        },
         "SharedLinkResolvedData": {
             "type": "object",
             "properties": {
@@ -381867,6 +384045,11 @@
                 },
                 "summary": {
                     "$ref": "#/definitions/SharedLinkResolvedSummary"
+                },
+                "spans_truncated": {
+                    "title": "Spans truncated",
+                    "description": "True when the trace holds more spans than are served here; the earliest ones are.",
+                    "type": "boolean"
                 },
                 "id": {
                     "title": "Id",
@@ -381973,6 +384156,28 @@
                 },
                 "sidebar": {
                     "$ref": "#/definitions/FeedSidebar"
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "shared_by": {
+                    "title": "Shared by",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "columns": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DatasetPublicColumn"
+                    }
+                },
+                "rows": {
+                    "$ref": "#/definitions/DatasetPublicRows"
                 }
             }
         },
@@ -382000,7 +384205,7 @@
                 },
                 "resource_id": {
                     "title": "Resource id",
-                    "description": "Identifier of the resolved resource; omitted for dashboard links.",
+                    "description": "Identifier of the resolved resource; omitted for dashboard and dataset links.",
                     "type": "string",
                     "minLength": 1
                 },
@@ -384041,6 +386246,7 @@
                 "environment",
                 "reading_model",
                 "reading_mode",
+                "basic_only",
                 "backfill",
                 "topics_per_lens",
                 "pipeline"
@@ -384218,6 +386424,10 @@
                         "model",
                         "basic"
                     ]
+                },
+                "basic_only": {
+                    "title": "Basic only",
+                    "type": "boolean"
                 },
                 "backfill": {
                     "$ref": "#/definitions/TopicBackfill"
@@ -397436,13 +399646,15 @@
                     "title": "Last evaluation state",
                     "description": "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
                     "type": "string",
-                    "maxLength": 32
+                    "readOnly": true,
+                    "minLength": 1
                 },
                 "last_evaluation_at": {
                     "title": "Last evaluation at",
                     "description": "Anomaly detection: when the last check ran.",
                     "type": "string",
                     "format": "date-time",
+                    "readOnly": true,
                     "x-nullable": true
                 },
                 "last_checked_at": {
@@ -397692,6 +399904,12 @@
                     "type": "string",
                     "maxLength": 255,
                     "minLength": 1
+                },
+                "definition": {
+                    "title": "Definition",
+                    "description": "Any valid JSON value.",
+                    "type": "object",
+                    "x-json-value": true
                 }
             }
         },
@@ -397936,6 +400154,14 @@
                     "title": "Output type",
                     "type": "string",
                     "readOnly": true
+                },
+                "choices": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
                 }
             }
         },
@@ -398177,13 +400403,15 @@
                     "title": "Last evaluation state",
                     "description": "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
                     "type": "string",
-                    "maxLength": 32
+                    "readOnly": true,
+                    "minLength": 1
                 },
                 "last_evaluation_at": {
                     "title": "Last evaluation at",
                     "description": "Anomaly detection: when the last check ran.",
                     "type": "string",
                     "format": "date-time",
+                    "readOnly": true,
                     "x-nullable": true
                 },
                 "last_checked_at": {

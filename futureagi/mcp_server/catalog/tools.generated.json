@@ -503,6 +503,25 @@
           "source": {
             "title": "Source",
             "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "title": "Role",
+                "description": "The role the column plays; \"none\" or null leaves it unmarked.",
+                "type": "string",
+                "enum": [
+                  "input",
+                  "expected",
+                  "metadata",
+                  "id",
+                  "none"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -529,7 +548,8 @@
           "body": [
             "new_column_name",
             "column_type",
-            "source"
+            "source",
+            "role"
           ]
         }
       },
@@ -4736,6 +4756,19 @@
               }
             ]
           },
+          "run_condition": {
+            "$ref": "#/definitions/RunCondition"
+          },
+          "webhook_url": {
+            "title": "Webhook url",
+            "description": "Public HTTPS address that receives each matching span or trace result of the task, signed. Write-only; an empty string turns delivery off.",
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048
+          },
+          "webhook_condition": {
+            "$ref": "#/definitions/WebhookCondition"
+          },
           "last_run": {
             "anyOf": [
               {
@@ -4843,6 +4876,48 @@
           "evals"
         ],
         "definitions": {
+          "RunCondition": {
+            "anyOf": [
+              {
+                "description": "Evaluate a row only when another task's result for the same row meets this condition. Null evaluates every row. Not available for session tasks.",
+                "required": [
+                  "eval_config_id",
+                  "operator",
+                  "task_id"
+                ],
+                "type": "object",
+                "properties": {
+                  "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                      "gt",
+                      "lt",
+                      "eq",
+                      "fail"
+                    ]
+                  },
+                  "value": {
+                    "title": "Value",
+                    "description": "Any valid JSON value."
+                  },
+                  "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "SamplingAttribute": {
             "required": [
               "key"
@@ -5100,6 +5175,42 @@
                 ]
               }
             }
+          },
+          "WebhookCondition": {
+            "anyOf": [
+              {
+                "description": "Which results are sent. Required while a webhook URL is set; null clears it.",
+                "required": [
+                  "eval_config_id",
+                  "operator"
+                ],
+                "type": "object",
+                "properties": {
+                  "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                      "gt",
+                      "lt",
+                      "eq",
+                      "fail"
+                    ]
+                  },
+                  "value": {
+                    "title": "Value",
+                    "description": "Any valid JSON value."
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -5122,6 +5233,9 @@
             "sampling_rate",
             "sampling_policy",
             "weekly_spend_limit_usd",
+            "run_condition",
+            "webhook_url",
+            "webhook_condition",
             "last_run",
             "spans_limit",
             "run_type",
@@ -5163,6 +5277,19 @@
                 "type": "null"
               }
             ]
+          },
+          "run_condition": {
+            "$ref": "#/definitions/RunCondition"
+          },
+          "webhook_url": {
+            "title": "Webhook url",
+            "description": "Public HTTPS address that receives each matching span or trace result of the task, signed. Write-only; an empty string turns delivery off.",
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048
+          },
+          "webhook_condition": {
+            "$ref": "#/definitions/WebhookCondition"
           },
           "name": {
             "title": "Name",
@@ -5497,6 +5624,48 @@
         },
         "additionalProperties": false,
         "definitions": {
+          "RunCondition": {
+            "anyOf": [
+              {
+                "description": "Evaluate a row only when another task's result for the same row meets this condition. Null evaluates every row. Not available for session tasks.",
+                "required": [
+                  "eval_config_id",
+                  "operator",
+                  "task_id"
+                ],
+                "type": "object",
+                "properties": {
+                  "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                      "gt",
+                      "lt",
+                      "eq",
+                      "fail"
+                    ]
+                  },
+                  "value": {
+                    "title": "Value",
+                    "description": "Any valid JSON value."
+                  },
+                  "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "SamplingAttribute": {
             "required": [
               "key"
@@ -5754,6 +5923,42 @@
                 ]
               }
             }
+          },
+          "WebhookCondition": {
+            "anyOf": [
+              {
+                "description": "Which results are sent. Required while a webhook URL is set; null clears it.",
+                "required": [
+                  "eval_config_id",
+                  "operator"
+                ],
+                "type": "object",
+                "properties": {
+                  "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                      "gt",
+                      "lt",
+                      "eq",
+                      "fail"
+                    ]
+                  },
+                  "value": {
+                    "title": "Value",
+                    "description": "Any valid JSON value."
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -5772,6 +5977,9 @@
           "body": [
             "sampling_policy",
             "weekly_spend_limit_usd",
+            "run_condition",
+            "webhook_url",
+            "webhook_condition",
             "name",
             "filters",
             "sampling_rate",
@@ -5926,6 +6134,19 @@
                 "type": "null"
               }
             ]
+          },
+          "pinned_version": {
+            "anyOf": [
+              {
+                "title": "Pinned version",
+                "description": "The saved version of the evaluator every run uses. Null runs the evaluator's default version.",
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -5955,7 +6176,8 @@
             "filters",
             "error_localizer",
             "kb_id",
-            "model"
+            "model",
+            "pinned_version"
           ]
         }
       },
@@ -7381,6 +7603,9 @@
             "maximum": 10,
             "minimum": 1
           },
+          "trial_reducer": {
+            "$ref": "#/definitions/ExperimentTrialReducer"
+          },
           "max_concurrency": {
             "title": "Max concurrency",
             "description": "Maximum number of rows to run at once (1 to 50). Omitted, up to 10 rows run at once.",
@@ -7609,6 +7834,35 @@
                 "type": "integer",
                 "maximum": 2147483647,
                 "minimum": 0
+              }
+            }
+          },
+          "ExperimentTrialReducer": {
+            "description": "How a row's trials become the row's one value in the results table and the leaderboard. It needs trials of 2 or more. Omitted, a row is the mean of its trials.",
+            "required": [
+              "kind"
+            ],
+            "type": "object",
+            "properties": {
+              "kind": {
+                "title": "Kind",
+                "type": "string",
+                "enum": [
+                  "mean",
+                  "median",
+                  "mode",
+                  "max",
+                  "pass_at_k",
+                  "pass_hat_k",
+                  "at_least"
+                ]
+              },
+              "n": {
+                "title": "N",
+                "description": "With at_least: how many of the row's trials must pass.",
+                "type": "integer",
+                "maximum": 10,
+                "minimum": 1
               }
             }
           },
@@ -8281,6 +8535,7 @@
             "error_policy",
             "limits",
             "trials",
+            "trial_reducer",
             "max_concurrency"
           ]
         }
@@ -22616,7 +22871,27 @@
           },
           "error_category": {
             "type": "string",
-            "description": "Comma-separated error categories. Only a refused MCP tool call is stored with one (denied)."
+            "description": "Comma-separated error categories: denied (an MCP tool call the gateway refused), budget, rate_limit or provider. Any other than denied alone needs started_after or run_id."
+          },
+          "run_id": {
+            "type": "string",
+            "description": "Comma-separated agent run ids (x-agentcc-run-id)."
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Comma-separated agent ids (x-agentcc-agent-id). Needs started_after or run_id."
+          },
+          "step": {
+            "type": "string",
+            "description": "Comma-separated agent steps (plan, act, tool, extract, verify, reflect, memory, coordinate, summarize, final, other). Needs started_after or run_id."
+          },
+          "policy_variant": {
+            "type": "string",
+            "description": "Comma-separated routing policy variants (stable, candidate). Needs started_after or run_id."
+          },
+          "error_class": {
+            "type": "string",
+            "description": "Comma-separated error classes: requests with at least one upstream attempt that failed in one of them. Needs started_after or run_id."
           },
           "cache_hit": {
             "type": "boolean"
@@ -22697,6 +22972,11 @@
             "max_status_code",
             "is_error",
             "error_category",
+            "run_id",
+            "agent_id",
+            "step",
+            "policy_variant",
+            "error_class",
             "cache_hit",
             "fallback_used",
             "guardrail_triggered",
