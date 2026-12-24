@@ -131,12 +131,23 @@ export const neutralCheckboxSx = {
   "&.MuiCheckbox-indeterminate": { color: "text.primary" },
 };
 
-// A row that takes the focus, so the keyboard can open or fold it.
+const focusLines = (...sides) => ({
+  boxShadow: (theme) =>
+    sides
+      .map((side) => `inset ${side} 0 0 ${theme.palette.border.focus}`)
+      .join(", "),
+});
+
+// A row that takes the focus, so the keyboard can open or fold it. Its ring is
+// drawn by the cells: the pinned ones would cover an outline on the row.
 export const rowFocusSx = {
   "&:focus-visible": {
-    outline: "2px solid",
-    outlineColor: "border.focus",
+    // Shown where the system drops shadows, as in Windows high contrast.
+    outline: "2px solid transparent",
     outlineOffset: "-2px",
+    "& > *": focusLines("0 2px", "0 -2px"),
+    "& > :first-of-type": focusLines("0 2px", "0 -2px", "2px 0"),
+    "& > :last-of-type": focusLines("0 2px", "0 -2px", "-2px 0"),
   },
 };
 
