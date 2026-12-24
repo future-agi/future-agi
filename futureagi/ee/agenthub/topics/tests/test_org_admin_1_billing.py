@@ -259,12 +259,12 @@ def test_the_project_cap_stops_the_next_batch(cloud, organization, project, emit
 @pytest.mark.parametrize(
     ("used", "units", "batch"),
     [
-        # Long sessions: 2 credits each, against about 1.1 as usual.
+        # Long sessions: 2 credits each, read and sorted, against 1.4 as usual.
         (400.0, 200, 100.0),
         # Short ones: the usual estimate is kept.
-        (100.0, 200, 55.2),
+        (100.0, 200, 70.08),
         # A dearer reading model's past cost counts as the longest at most.
-        (300.0, 1, 111.6),
+        (300.0, 1, 126.48),
     ],
 )
 def test_the_next_batch_is_counted_at_what_the_projects_own_sessions_take(
@@ -276,7 +276,7 @@ def test_the_next_batch_is_counted_at_what_the_projects_own_sessions_take(
     TopicConfig.objects.filter(pk=config.pk).update(credit_cap=used + batch - 1)
     assert billing.cap_reached(organization, project) is True
     # What is shown to someone choosing a model stays the usual price.
-    assert billing.price_per_1k("fast") == 1104.0
+    assert billing.price_per_1k("fast") == 1401.6
 
 
 def test_the_organization_cap_stops_the_next_batch(
