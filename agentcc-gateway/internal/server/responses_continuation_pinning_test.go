@@ -39,7 +39,6 @@ func (s *stubResponsesTarget) ResponsesBinding(context.Context) string { return 
 
 func TestResolveContinuationTarget_PinsCreatingProviderAndPreserves404(t *testing.T) {
 	store := responses.NewStore(time.Hour)
-	defer store.Close()
 
 	reg, err := providers.NewRegistry(config.DefaultConfig())
 	if err != nil {
