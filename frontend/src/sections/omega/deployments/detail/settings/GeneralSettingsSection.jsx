@@ -19,6 +19,7 @@ import { deploymentsPath } from "../../lib/links";
 import {
   ConfirmDangerDialog,
   CopyableValue,
+  DangerButton,
   FeedbackBanners,
   MONO_FONT,
   RoleReadOnlyNotice,
@@ -27,6 +28,7 @@ import {
   isFeatureUnavailable,
   metadataVersionOf,
 } from "./SettingsPrimitives";
+import GithubPushNotice from "./GithubPushNotice";
 
 function MetadataCard({ deployment, canManage, onUpdated }) {
   const api = useDeploymentsApi();
@@ -650,33 +652,49 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
             </Button>
             {source?.connected ? (
               <>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="inherit"
+                {/* The GitHub App has no such secret. */}
+                {source.mode === "public-webhook" ? (
+                  <DangerButton
+                    title={`Make a new webhook secret for ${source.repo || "this repository"}?`}
+                    description="The current secret stops at once. A push deploys nothing until you enter the new one in the webhook settings on GitHub."
+                    color="inherit"
+                    disabled={!canManage || saving}
+                    onConfirm={handleRotateWebhook}
+                    testId="github-webhook-secret-rotate"
+                  >
+                    Rotate webhook secret
+                  </DangerButton>
+                ) : null}
+                <DangerButton
+                  title={`Disconnect ${source.repo || "this repository"}?`}
+                  description={
+                    // The server takes the previews down only for this kind.
+                    source.mode === "public-webhook"
+                      ? "A push no longer deploys, and the open previews are taken down. What runs now stays."
+                      : "A push no longer deploys. What runs now stays."
+                  }
                   disabled={!canManage || saving}
-                  onClick={handleRotateWebhook}
-                >
-                  Rotate webhook secret
-                </Button>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="error"
-                  disabled={!canManage || saving}
-                  onClick={handleDisconnect}
-                  data-testid="github-disconnect-btn"
+                  onConfirm={handleDisconnect}
+                  testId="github-disconnect-btn"
                 >
                   Disconnect
-                </Button>
+                </DangerButton>
               </>
             ) : null}
           </Box>
+          <GithubPushNotice
+            deployment={deployment}
+            source={source}
+            canManage={canManage}
+            onSource={setSource}
+            onLive={onUpdated}
+          />
           {webhookSecret ? (
             <CopyableValue
               label="Webhook secret (shown once)"
               value={webhookSecret}
               testId="github-webhook-secret-reveal"
+              secret
             />
           ) : null}
 

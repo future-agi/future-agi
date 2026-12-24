@@ -144,9 +144,13 @@ describe("AddDataSheet new dataset creation and preview row IDs", () => {
 
     // Verify "New dataset" option is enabled in the target dropdown.
     const targetInput = await screen.findByTestId("add-data-target");
-    fireEvent.mouseDown(targetInput.parentElement.querySelector('[role="combobox"]'));
+    fireEvent.mouseDown(
+      targetInput.parentElement.querySelector('[role="combobox"]'),
+    );
     const listbox = await screen.findByRole("listbox");
-    const newOption = within(listbox).getByRole("option", { name: /New dataset/i });
+    const newOption = within(listbox).getByRole("option", {
+      name: /New dataset/i,
+    });
     expect(newOption).not.toHaveAttribute("aria-disabled", "true");
     expect(newOption).not.toHaveTextContent(/not available here yet/i);
     fireEvent.click(newOption);
@@ -250,6 +254,19 @@ describe("AddDataSheet new dataset creation and preview row IDs", () => {
     expect(mocks.navigate).toHaveBeenCalledWith(
       "/dashboard/develop/ds-new-traces?tab=data",
     );
+  });
+
+  it("keeps the page visible behind the sheet (transparent backdrop, like the other dataset drawers)", async () => {
+    mocks.post.mockResolvedValue({ data: { result: { items: [] } } });
+    openAddData({
+      source: { kind: "sessions" },
+      target: { dataset_id: "ds-1" },
+    });
+
+    render(<AddDataSheet />);
+
+    const backdrop = await screen.findByTestId("add-data-sheet-backdrop");
+    expect(backdrop.style.backgroundColor).toBe("transparent");
   });
 
   it("renders session and trace IDs on PreviewPane rows from source or cell metadata", () => {

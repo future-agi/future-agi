@@ -5724,6 +5724,179 @@ export const AgentccAgentKeysGrantsDeleteParams = zod.object({
 });
 
 /**
+ * Runs with a request in the period, added up over that period.
+ */
+
+export const agentccAgentRunsListQueryOrderingDefault = `-last_request_at`;
+
+export const AgentccAgentRunsListQueryParams = zod.object({
+  page: zod.number().min(1).optional(),
+  limit: zod.number().min(1).optional().describe("Runs per page."),
+  started_after: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Start of the period; 7 days before its end by default."),
+  started_before: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("End of the period; now by default."),
+  search: zod
+    .string()
+    .optional()
+    .describe("Text in a run's id, agent, workflow, steps or models."),
+  ordering: zod
+    .enum([
+      "-last_request_at",
+      "last_request_at",
+      "-request_count",
+      "request_count",
+      "-error_count",
+      "error_count",
+      "-total_cost",
+      "total_cost",
+      "-total_tokens",
+      "total_tokens",
+      "-duration",
+      "duration",
+      "-agent_id",
+      "agent_id",
+    ])
+    .default(agentccAgentRunsListQueryOrderingDefault),
+});
+
+export const AgentccAgentRunsListResponse = zod.object({
+  count: zod.number(),
+  next: zod.string().min(1),
+  previous: zod.string().min(1),
+  results: zod.array(
+    zod.object({
+      request_count: zod.number(),
+      error_count: zod
+        .number()
+        .describe("Failed requests. A request its caller stopped is not one."),
+      unpriced_request_count: zod
+        .number()
+        .describe(
+          "Requests without a known price; total_cost leaves them out.",
+        ),
+      total_cost: zod
+        .string()
+        .describe("Null when no request has a known price."),
+      total_tokens: zod.number(),
+      total_latency_ms: zod.number(),
+      first_request_at: zod.iso.datetime({ offset: true }),
+      last_request_at: zod.iso.datetime({ offset: true }),
+      duration_ms: zod
+        .number()
+        .describe("From the first request's start to the last one's end."),
+      run_id: zod.string().min(1),
+      agent_id: zod.string(),
+      workflow: zod.string(),
+      env: zod.string(),
+      framework: zod.string(),
+      parent_run_id: zod.string(),
+      root_run_id: zod.string(),
+      steps: zod.array(zod.string().min(1)),
+      models: zod.array(zod.string().min(1)),
+    }),
+  ),
+  total_pages: zod.number().optional(),
+  current_page: zod.number().optional(),
+});
+
+/**
+ * One run over all of its stored requests, by step and by model.
+ */
+
+export const AgentccAgentRunsSummaryQueryParams = zod.object({
+  run_id: zod.string().min(1),
+});
+
+export const AgentccAgentRunsSummaryResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    request_count: zod.number(),
+    error_count: zod
+      .number()
+      .describe("Failed requests. A request its caller stopped is not one."),
+    unpriced_request_count: zod
+      .number()
+      .describe("Requests without a known price; total_cost leaves them out."),
+    total_cost: zod
+      .string()
+      .describe("Null when no request has a known price."),
+    total_tokens: zod.number(),
+    total_latency_ms: zod.number(),
+    first_request_at: zod.iso.datetime({ offset: true }),
+    last_request_at: zod.iso.datetime({ offset: true }),
+    duration_ms: zod
+      .number()
+      .describe("From the first request's start to the last one's end."),
+    run_id: zod.string().min(1),
+    agent_id: zod.string(),
+    workflow: zod.string(),
+    env: zod.string(),
+    framework: zod.string(),
+    parent_run_id: zod.string(),
+    root_run_id: zod.string(),
+    steps: zod.array(zod.string().min(1)),
+    models: zod.array(zod.string().min(1)),
+    by_step: zod.array(
+      zod.object({
+        request_count: zod.number(),
+        error_count: zod
+          .number()
+          .describe(
+            "Failed requests. A request its caller stopped is not one.",
+          ),
+        unpriced_request_count: zod
+          .number()
+          .describe(
+            "Requests without a known price; total_cost leaves them out.",
+          ),
+        total_cost: zod
+          .string()
+          .describe("Null when no request has a known price."),
+        total_tokens: zod.number(),
+        total_latency_ms: zod.number(),
+        first_request_at: zod.iso.datetime({ offset: true }),
+        last_request_at: zod.iso.datetime({ offset: true }),
+        duration_ms: zod
+          .number()
+          .describe("From the first request's start to the last one's end."),
+        key: zod.string().describe("The step or model; empty when not set."),
+      }),
+    ),
+    by_model: zod.array(
+      zod.object({
+        request_count: zod.number(),
+        error_count: zod
+          .number()
+          .describe(
+            "Failed requests. A request its caller stopped is not one.",
+          ),
+        unpriced_request_count: zod
+          .number()
+          .describe(
+            "Requests without a known price; total_cost leaves them out.",
+          ),
+        total_cost: zod
+          .string()
+          .describe("Null when no request has a known price."),
+        total_tokens: zod.number(),
+        total_latency_ms: zod.number(),
+        first_request_at: zod.iso.datetime({ offset: true }),
+        last_request_at: zod.iso.datetime({ offset: true }),
+        duration_ms: zod
+          .number()
+          .describe("From the first request's start to the last one's end."),
+        key: zod.string().describe("The step or model; empty when not set."),
+      }),
+    ),
+  }),
+});
+
+/**
  * Per-user and per-API-key usage attribution with org-scoped enrichment.
  */
 export const AgentccAnalyticsAttributionQueryParams = zod.object({
@@ -9542,7 +9715,10 @@ export const AgentccGatewaysTestAlertChannelResponse = zod.object({
 });
 
 /**
- * Org-saved servers have no runtime connection for tool testing yet.
+ * A run is a real call. A 4xx or 503 answer with a ``code`` means that
+the tool did not run; a 200 means that it ran, or may have (see the
+result's ``code``).
+ * @summary Run one of the organization's MCP tools, once.
  */
 export const AgentccGatewaysTestMcpToolParams = zod.object({
   id: zod.string(),
@@ -9575,6 +9751,12 @@ export const AgentccGatewaysTestMcpToolResponse = zod.object({
     guardrail_pre: zod.enum(["pass", "blocked", "skipped"]).optional(),
     guardrail_post: zod.enum(["pass", "blocked", "skipped"]).optional(),
     error: zod.string().optional(),
+    code: zod
+      .enum(["mcp_run_unconfirmed", "mcp_result_withheld"])
+      .optional()
+      .describe(
+        "Set when the tool's result is not here: the tool may have run (mcp_run_unconfirmed), or it ran and the gateway withheld the result (mcp_result_withheld).",
+      ),
     server: zod.string().optional(),
   }),
 });
@@ -10751,7 +10933,19 @@ export const AgentccManagedCreditsListResponse = zod.object({
       .number()
       .describe("Spent at the gateway and not yet settled into the ledger."),
     min_topup_usd: zod.number(),
-    low_balance_threshold_usd: zod.number(),
+    low_balance_threshold_usd: zod
+      .number()
+      .describe(
+        "The organization's own alert level; null when it uses the default level or the alert is off.",
+      ),
+    low_balance_alert_enabled: zod
+      .boolean()
+      .describe("False when an admin turned the low-balance email off."),
+    low_balance_default_usd: zod
+      .number()
+      .describe(
+        "The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. While automatic top-up is on, its email is sent only if the top-up does not come in time.",
+      ),
     auto_reload: zod.object({
       enabled: zod.boolean(),
       threshold_usd: zod.number(),
@@ -11275,7 +11469,19 @@ export const AgentccManagedCreditsSettingsListQueryParams = zod.object({
 export const AgentccManagedCreditsSettingsListResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    low_balance_threshold_usd: zod.number(),
+    low_balance_threshold_usd: zod
+      .number()
+      .describe(
+        "The organization's own alert level; null when it uses the default level or the alert is off.",
+      ),
+    low_balance_alert_enabled: zod
+      .boolean()
+      .describe("False when an admin turned the low-balance email off."),
+    low_balance_default_usd: zod
+      .number()
+      .describe(
+        "The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. While automatic top-up is on, its email is sent only if the top-up does not come in time.",
+      ),
     auto_reload: zod.object({
       enabled: zod.boolean(),
       threshold_usd: zod.number(),
@@ -11307,7 +11513,16 @@ export const AgentccManagedCreditsSettingsUpdateBody = zod.object({
   low_balance_threshold_usd: zod
     .number()
     .min(agentccManagedCreditsSettingsUpdateBodyLowBalanceThresholdUsdMin)
-    .max(agentccManagedCreditsSettingsUpdateBodyLowBalanceThresholdUsdMax),
+    .max(agentccManagedCreditsSettingsUpdateBodyLowBalanceThresholdUsdMax)
+    .describe(
+      "The organization's own alert level. Null uses the default level.",
+    ),
+  low_balance_alert_enabled: zod
+    .boolean()
+    .optional()
+    .describe(
+      "False turns the low-balance email off, and then takes no level. When omitted, a level turns the email on and null keeps the saved choice.",
+    ),
   auto_reload: zod.object({
     enabled: zod.boolean(),
     consent_version: zod
@@ -11333,7 +11548,19 @@ export const AgentccManagedCreditsSettingsUpdateBody = zod.object({
 export const AgentccManagedCreditsSettingsUpdateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    low_balance_threshold_usd: zod.number(),
+    low_balance_threshold_usd: zod
+      .number()
+      .describe(
+        "The organization's own alert level; null when it uses the default level or the alert is off.",
+      ),
+    low_balance_alert_enabled: zod
+      .boolean()
+      .describe("False when an admin turned the low-balance email off."),
+    low_balance_default_usd: zod
+      .number()
+      .describe(
+        "The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. While automatic top-up is on, its email is sent only if the top-up does not come in time.",
+      ),
     auto_reload: zod.object({
       enabled: zod.boolean(),
       threshold_usd: zod.number(),
@@ -12078,7 +12305,7 @@ export const AgentccMcpApprovalsListResponse = zod.object({
       org_id: zod.string().min(1),
       virtual_server_id: zod.string().min(1),
       tool: zod.string().min(1),
-      args_hash: zod.string().min(1),
+      args_hash: zod.string().min(1).optional(),
       agent_run_id: zod.string().min(1).optional(),
       principal: zod.object({
         kind: zod.string().min(1),
@@ -12166,7 +12393,7 @@ export const AgentccMcpApprovalsReadResponse = zod.object({
     org_id: zod.string().min(1),
     virtual_server_id: zod.string().min(1),
     tool: zod.string().min(1),
-    args_hash: zod.string().min(1),
+    args_hash: zod.string().min(1).optional(),
     agent_run_id: zod.string().min(1).optional(),
     principal: zod.object({
       kind: zod.string().min(1),
@@ -12273,7 +12500,7 @@ export const AgentccMcpApprovalsDecisionCreateResponse = zod.object({
     org_id: zod.string().min(1),
     virtual_server_id: zod.string().min(1),
     tool: zod.string().min(1),
-    args_hash: zod.string().min(1),
+    args_hash: zod.string().min(1).optional(),
     agent_run_id: zod.string().min(1).optional(),
     principal: zod.object({
       kind: zod.string().min(1),
@@ -84318,6 +84545,12 @@ export const OmegaHubV1ReviewPublishersUnsuspendCreateParams = zod.object({
 
 export const OmegaHubV1ReviewPublishersUnsuspendCreateBody = zod.object({
   note: zod.string(),
+  restoreEntries: zod
+    .boolean()
+    .optional()
+    .describe(
+      "Bring back the entries that this suspension removed, as they were",
+    ),
 });
 
 export const OmegaHubV1ReviewPublishersUnverifyCreateParams = zod.object({
@@ -84454,7 +84687,8 @@ export const OmegaHubV1ReviewSubmissionsDiffListParams = zod.object({
 });
 
 /**
- * A submission file as plain text; never rendered as HTML (SPEC §5.2).
+ * A submission file: a picture with its own type, anything else as plain text; never
+rendered as HTML (SPEC §5.2).
  */
 export const OmegaHubV1ReviewSubmissionsFilesReadParams = zod.object({
   submission_id: zod.string(),
@@ -84484,6 +84718,16 @@ export const OmegaHubV1ReviewSubmissionsTakeOverCreateParams = zod.object({
 export const OmegaHubV1ReviewSubmissionsTakeOverCreateBody = zod
   .looseObject({})
   .describe("No body: send nothing, or {}.");
+
+export const OmegaHubV1ReviewVersionsUnyankCreateParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+  version: zod.string(),
+});
+
+export const OmegaHubV1ReviewVersionsUnyankCreateBody = zod.object({
+  note: zod.string(),
+});
 
 export const OmegaHubV1ReviewVersionsYankCreateParams = zod.object({
   publisher: zod.string(),
@@ -192116,6 +192360,11 @@ export const TracerProjectUpdateProjectNameBody = zod.object({
     .min(tracerProjectUpdateProjectNameBodySamplingRateMin)
     .max(tracerProjectUpdateProjectNameBodySamplingRateMax)
     .optional(),
+  pii_redaction_enabled: zod.boolean().optional(),
+  pii_redaction_mode: zod.enum(["mask_pii", "hide_io"]).optional(),
+  pii_custom_rules: zod
+    .array(zod.record(zod.string(), zod.string()))
+    .optional(),
 });
 
 export const tracerProjectUpdateProjectSessionConfigBodyNameMax = 255;
@@ -196617,6 +196866,7 @@ export const TracerSharedLinksCreateBody = zod.object({
     .array(zod.email().min(1))
     .default(tracerSharedLinksCreateBodyEmailsDefault)
     .describe("Emails to grant access to (for restricted links)."),
+  project_id: zod.guid().optional(),
 });
 
 /**
@@ -214980,6 +215230,14 @@ export const UsageV2AddonDeleteResponse = zod.object({
 });
 
 /**
+ * POST /usage/v2/addon/preview/ {addon}: the exact charge of adding the
+Security Pack now, for the person to agree to before it is added. Reads
+ */
+export const UsageV2AddonPreviewCreateBody = zod.object({
+  addon: zod.enum(["security_pack"]),
+});
+
+/**
  * GET/PUT /usage/v2/auto-reload/: read, enable (with auto-reload-v1 consent
 & saved payment method), or disable automatic credit reloads.
  */
@@ -215301,7 +215559,7 @@ export const UsageV2DowngradeToFreeCreateResponse = zod.object({
 
 /**
  * Get invoice history for the billing page (local month-close rows merged
-with Stripe subscription/proration invoices).
+with Stripe subscription/proration invoices, and card payments for credits).
  */
 
 export const UsageV2InvoicesListResponse = zod.object({
@@ -215329,7 +215587,8 @@ export const UsageV2InvoicesListResponse = zod.object({
 });
 
 /**
- * Get invoice detail with line items (local UUID or Stripe ``in_...`` id).
+ * Get invoice detail with line items (local UUID, Stripe ``in_...`` id, or
+the id of a card payment for credits).
  */
 export const UsageV2InvoicesReadParams = zod.object({
   invoice_id: zod.string(),
