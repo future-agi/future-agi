@@ -29,8 +29,10 @@ from model_hub.models.dataset_splits import DatasetSplit, DatasetSplitMembership
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.experiments import ExperimentsTable
 from model_hub.models.row_sources import RowSource
+from model_hub.models.run_prompt import RunPrompter
 from model_hub.services import dataset_grid_rows
 from model_hub.services.bounded_dataset_read import BoundedDatasetReadDeadlineExceeded
+from model_hub.services.dataset_row_delete import shown_row_ids
 from model_hub.services.dataset_snapshot import create_dataset_snapshot
 from model_hub.services.dataset_version_save import SaveError, selection_ids
 from model_hub.services.dataset_version_service import (
@@ -218,6 +220,30 @@ def test_the_refreshes_of_a_running_column_share_their_counts(auth_client, grid)
     fail(5)
     Column.objects.filter(id=verdict.id).update(status=StatusType.COMPLETED.value)
     assert failed_rows() == 4
+
+
+def test_the_refreshes_of_a_running_prompt_share_their_counts(auth_client, grid):
+    """Its column stays Completed: only the prompt itself says that it runs."""
+    dataset = grid["dataset"]
+    prompt = RunPrompter.objects.create(
+        name="answer",
+        dataset=dataset,
+        organization=dataset.organization,
+        workspace=dataset.workspace,
+        model="gpt-4",
+        messages=[{"role": "user", "content": "hi"}],
+        status=StatusType.RUNNING.value,
+    )
+    Column.objects.filter(
+        dataset=dataset, source=SourceChoices.RUN_PROMPT.value
+    ).update(source_id=str(prompt.id))
+    assert table(auth_client, grid)["metadata"]["counts"]["failed_rows"] == 2
+    Cell.objects.create(
+        dataset=dataset, row=grid["rows"][2], column=grid["verdict"], value="Failed"
+    )
+    assert table(auth_client, grid)["metadata"]["counts"]["failed_rows"] == 2
+    RunPrompter.objects.filter(id=prompt.id).update(status=StatusType.COMPLETED.value)
+    assert table(auth_client, grid)["metadata"]["counts"]["failed_rows"] == 3
 
 
 def test_the_counts_do_not_need_the_cache(auth_client, grid, monkeypatch):
@@ -497,6 +523,8 @@ def test_a_saved_delete_of_all_rows_shown_names_the_table_rows(auth_client, grid
 
     assert shown
     assert sorted(selection_ids(grid["dataset"], {"filters": filters})) == sorted(shown)
+    direct = shown_row_ids(grid["dataset"], {"filters": filters})
+    assert sorted(map(str, direct)) == sorted(shown)
 
 
 @pytest.mark.parametrize(
@@ -506,12 +534,14 @@ def test_a_saved_delete_of_all_rows_shown_names_the_table_rows(auth_client, grid
         {"filter_config": {"filter_type": "text", "filter_value": "pro"}},
         {"filter_config": config("text", "sounds_like", "pro")},
         {"filter_config": config("number", "contains", 1)},
-        # Read as given, these two would keep every row that has a value.
+        # Read as given, these would keep every row that has a value.
         {"filter_config": {"filter_type": "text", "filter_op": "not_contains"}},
+        {"filter_config": config("text", "not_contains", None)},
         {"filter_config": config("number", "not_equals", "ten")},
+        {"filter_config": config("number", "not_equals", "1_000")},
     ],
 )
-def test_a_saved_delete_refuses_a_malformed_path_filter(auth_client, grid, broken):
+def test_a_delete_refuses_a_malformed_path_filter(auth_client, grid, broken):
     dataset = grid["dataset"]
     malformed = {"column_id": f"{grid['profile'].id}::plan.name", **broken}
     response = auth_client.post(
@@ -527,6 +557,12 @@ def test_a_saved_delete_refuses_a_malformed_path_filter(auth_client, grid, broke
 
     assert response.status_code == 400, response.content
     assert response.json()["result"] == "Invalid selection filters."
+    direct = auth_client.delete(
+        f"/model-hub/develops/{dataset.id}/delete_row/",
+        {"selection": {"filters": [malformed]}, "confirmed_count": 0},
+        format="json",
+    )
+    assert direct.status_code == 400, direct.content
     assert Row.objects.filter(dataset=dataset).count() == len(STATES)
 
 

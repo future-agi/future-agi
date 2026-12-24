@@ -61,6 +61,12 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     pinned_read_state,
 )
 from tracer.tests._ch_seed import _get_ch_client, seed_ch_spans
+from tracer.tests.test_recording_trace_detail_parity import (
+    NO_RECORDINGS,
+    RUN_TEST_ID_KEY,
+    _marked,
+    _run,
+)
 from tracer.tests.test_recording_trace_evidence import _client_on, _Driver
 from tracer.tests.test_simulation_call_recordings import (
     CALL_URL,
@@ -350,18 +356,21 @@ def test_a_shared_trace_with_every_stored_row_served_still_reads_the_evidence(
 def test_a_shared_trace_reads_the_evidence_of_the_spans_it_leaves_out(
     api_client, auth_client, observe_project, organization, workspace, monkeypatch
 ):
-    """A trace past the span limit opens with its first spans; a call that
-    only a later span links still decides its recordings."""
+    """A trace past the span limit opens with its first spans; a call or a
+    run that only a later span names, in its attributes or in its resource
+    attributes, still decides its recordings."""
     call = linked_call(organization, workspace, "traces")
+    run_test, _ = _run(organization, workspace, NO_RECORDINGS, calls=0)
     seeded = _Seeded(observe_project)
     monkeypatch.setattr(shared_link, "SHARED_TRACE_MAX_SPANS", 1)
 
-    def opened(name, last_span):
+    def opened(name, last_span, resources=None):
         trace_id = seeded.add(
             name,
             linked_attributes(None),
             children=[last_span],
             children_started=seeded.start + timedelta(minutes=30),
+            child_resource_attributes=resources,
         )
         resolved = _open(api_client, _shared_link(auth_client, trace_id))
         assert resolved.status_code == status.HTTP_200_OK, resolved.content
@@ -373,6 +382,8 @@ def test_a_shared_trace_reads_the_evidence_of_the_spans_it_leaves_out(
 
     assert STEREO_URL in opened("plain", CHILD_ATTRIBUTES)
     assert "://" not in opened("linked", linked_attributes(call.id))
+    marked = _marked({}, {RUN_TEST_ID_KEY: run_test.id})
+    assert "://" not in opened("marked", CHILD_ATTRIBUTES, marked)
 
 
 # Attributes of a span version that the evidence read selects nothing in

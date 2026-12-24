@@ -1381,76 +1381,50 @@ def _run_limit_reached():
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("tool_eval", [False, True])
-def test_edit_and_run_at_run_credit_limit_returns_409_before_save(
-    auth_client, harness_run, eval_template, grading, tool_eval
+@pytest.mark.parametrize("edit", [{}, {"model": "x"}], ids=["bare_rerun", "edit"])
+def test_finished_run_at_its_credit_limit_is_graded_again(
+    auth_client, harness_job, eval_template, grading, edit
 ):
+    """A run's limit stops its calls. Once they all finished nothing can raise it,
+    so it must not refuse a later grading, nor the edit that asks for one."""
+    harness_run = harness_job.run_test
     config, execution, call = _mapped_harness_cell(
         harness_run, eval_template, TestExecution.ExecutionStatus.COMPLETED
     )
-    harness_run.enable_tool_evaluation = tool_eval
-    harness_run.save(update_fields=["enable_tool_evaluation"])
-    cell = _call_state(call)
-    before = _row(config)
+    HostedHarnessJob.no_workspace_objects.filter(id=harness_job.id).update(
+        test_execution=execution,
+        max_credits=5,
+        credit_unit_migrated=True,
+        limit_reached_at=timezone.now(),
+    )
 
     with patch(
-        "simulate.services.run_regrade.assert_run_credit_budget_available",
-        side_effect=_run_limit_reached(),
-    ) as budget_check:
-        response = _edit_and_run(auth_client, harness_run, config, execution)
-
-    assert response.status_code == 409, response.content
-    assert response.json()["code"] == "run_limit_reached"
-    assert response.json()["result"] == (
-        "This run reached its credit limit. Raise the limit to continue."
-    )
-    # Asked before the save with the units the re-grade would queue: one per
-    # completed call, plus the tool-call eval when the run test grades it.
-    budget_check.assert_called_once()
-    assert budget_check.call_args.kwargs["queued_eval_units"] == (2 if tool_eval else 1)
-    assert budget_check.call_args.kwargs["organization_id"] == (
-        harness_run.organization_id
-    )
-    assert _row(config) == before
-    assert _call_state(call) == cell
-    execution.refresh_from_db()
-    assert execution.status == TestExecution.ExecutionStatus.COMPLETED
-    grading.assert_not_called()
-
-
-@pytest.mark.django_db
-def test_bare_rerun_at_run_credit_limit_returns_409_and_queues_nothing(
-    auth_client, harness_run, eval_template, grading
-):
-    config, execution, call = _mapped_harness_cell(
-        harness_run, eval_template, TestExecution.ExecutionStatus.COMPLETED
-    )
-    cell = _call_state(call)
-
-    with patch(
-        "simulate.services.run_regrade.assert_run_credit_budget_available",
-        side_effect=_run_limit_reached(),
+        "simulate.services.harness_usage.is_cloud_billing_active", return_value=True
     ):
         response = _update(
             auth_client,
             harness_run,
             config,
-            {"run": True, "test_execution_id": str(execution.id)},
+            {**edit, "run": True, "test_execution_id": str(execution.id)},
         )
 
-    assert response.status_code == 409, response.content
-    assert response.json()["code"] == "run_limit_reached"
-    assert _call_state(call) == cell
-    grading.assert_not_called()
+    assert response.status_code == 200, response.content
+    if edit:
+        assert _row(config)["model"] == "x"
+    call.refresh_from_db()
+    assert call.eval_outputs[str(config.id)] == pending_placeholder(HARNESS_VERDICT)
+    execution.refresh_from_db()
+    assert execution.status == TestExecution.ExecutionStatus.EVALUATING
+    grading.assert_called_once_with(args=([str(call.id)], [str(config.id)]))
 
 
 @pytest.mark.django_db
-def test_edit_and_run_credit_limit_hit_after_save_answers_200_not_500(
+def test_edit_and_run_refused_after_save_answers_200_not_500(
     auth_client, harness_run, eval_template, grading
 ):
-    """Headroom can move between the preflight and the re-grade. The edit is
-    already saved then, so the answer says it was saved and grading did not
-    start, instead of a 500 that hides a saved change."""
+    """The edit is already saved when the re-grade itself is refused, so the
+    answer says it was saved and grading did not start, instead of a 500 that
+    hides a saved change."""
     config, execution, call = _mapped_harness_cell(
         harness_run, eval_template, TestExecution.ExecutionStatus.COMPLETED
     )

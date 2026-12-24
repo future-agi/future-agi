@@ -211,12 +211,12 @@ def test_create_dataset_from_experiment_refuses_dangling_prompt_column_and_rolls
 
 
 @pytest.mark.django_db
-def test_create_dataset_from_experiment_rolls_back_on_missing_eval_binding(
+def test_create_dataset_from_experiment_keeps_column_of_missing_eval_binding(
     auth_client, organization, workspace, user, monkeypatch
 ):
     _patch_usage_success(monkeypatch)
     source_dataset = Dataset.no_workspace_objects.create(
-        name="Eval Rollback Source Dataset",
+        name="Missing Eval Source Dataset",
         organization=organization,
         workspace=workspace,
         user=user,
@@ -235,7 +235,7 @@ def test_create_dataset_from_experiment_rolls_back_on_missing_eval_binding(
         source_id=str(uuid.uuid4()),
     )
     experiment = ExperimentsTable.no_workspace_objects.create(
-        name="Eval Rollback Experiment",
+        name="Missing Eval Experiment",
         dataset=source_dataset,
         snapshot_dataset=source_dataset,
         column=input_column,
@@ -244,7 +244,7 @@ def test_create_dataset_from_experiment_rolls_back_on_missing_eval_binding(
         user=user,
     )
     experiment_dataset = ExperimentDatasetTable.no_workspace_objects.create(
-        name="Eval Rollback Table",
+        name="Missing Eval Table",
         experiment=experiment,
         status=StatusType.COMPLETED.value,
     )
@@ -253,13 +253,15 @@ def test_create_dataset_from_experiment_rolls_back_on_missing_eval_binding(
 
     response = auth_client.post(
         f"/model-hub/develops/{experiment_dataset.id}/create-dataset/",
-        {"name": "Rolled Back Eval Dataset", "model_type": "GenerativeLLM"},
+        {"name": "Missing Eval Dataset", "model_type": "GenerativeLLM"},
         format="json",
     )
 
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert not Dataset.no_workspace_objects.filter(
-        name="Rolled Back Eval Dataset",
-        organization=organization,
-        deleted=False,
-    ).exists()
+    assert response.status_code == status.HTTP_200_OK, response.content
+    column = Column.no_workspace_objects.get(
+        dataset__name="Missing Eval Dataset",
+        dataset__organization=organization,
+        name="broken_eval",
+    )
+    assert column.source == SourceChoices.EVALUATION.value
+    assert column.source_id is None

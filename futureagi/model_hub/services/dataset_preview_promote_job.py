@@ -232,7 +232,7 @@ def _evaluator_of(run: ExperimentRun) -> Callable[[], Any] | None:
     dataset = run.dataset_version.dataset
     metadata = _envelope(run.metadata)
     (pin,) = run.evaluator_versions
-    creator = User.objects.filter(
+    creator = User.objects.filter(  # type: ignore[misc]  # no recorded creator: nobody
         pk=(metadata[_RUN_KEY].get("creation") or {}).get("created_by_id"),
         is_active=True,
     ).first()

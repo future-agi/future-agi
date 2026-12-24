@@ -496,7 +496,8 @@ def _refresh_waiting_trace_witnesses(
         )
     )
     for entry in entries:
-        expected_hashes = kept_hashes.get(entry.custom_eval_config_id)
+        # No eval config: no kept hashes.
+        expected_hashes = kept_hashes.get(entry.custom_eval_config_id)  # type: ignore[arg-type]
         retryable = entry.status in {
             EvalEntryStatus.PENDING,
             EvalEntryStatus.ERRORED,

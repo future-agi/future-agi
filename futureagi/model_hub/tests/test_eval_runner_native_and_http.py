@@ -129,6 +129,32 @@ class TestEvalRunnerHelpersAndHttpCells:
             "output_type": "choices",
         }
 
+    @pytest.mark.parametrize(
+        ("template_scores", "expected"),
+        [
+            # "Bad" was removed and "Fair" added since the binding was saved.
+            (
+                {"Good": 1.0, "Fair": 0.5, "Poor": 0.0},
+                {"Good": 0.9, "Fair": 0.5, "Poor": 0.0},
+            ),
+            (None, {"Good": 0.9}),
+        ],
+    )
+    def test_binding_scores_replace_only_the_evaluators_own_choices(
+        self, template_scores, expected
+    ):
+        runner = EvaluationRunner.__new__(EvaluationRunner)
+        runner._get_effective_eval_config = lambda: {}
+        runner._saved_choice_version = lambda: None
+        runner._runtime_config = {"choice_scores": {"Good": 0.9, "Bad": 0.0}}
+        runner.eval_template = SimpleNamespace(
+            choice_scores=template_scores,
+            choices=["Good", "Fair", "Poor"],
+            multi_choice=False,
+        )
+
+        assert runner._effective_choice_scores() == expected
+
     def test_error_localizer_enabled_honors_selected_row_override(self):
         runner = EvaluationRunner.__new__(EvaluationRunner)
         runner.user_eval_metric = SimpleNamespace(

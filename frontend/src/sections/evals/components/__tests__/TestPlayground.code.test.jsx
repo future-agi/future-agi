@@ -58,6 +58,8 @@ vi.mock("../SimulationTestMode", async () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // The page keeps the chosen tab in the address; start each test on Custom.
+  window.history.replaceState(null, "", "/");
   axios.post.mockResolvedValue({
     data: { status: true, result: { output: 1 } },
   });

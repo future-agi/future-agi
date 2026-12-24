@@ -83,7 +83,10 @@ import EvalFeedbackTab from "./EvalFeedbackTab";
 import EvalGroundTruthTab from "./EvalGroundTruthTab";
 import EvalUsageTab from "./EvalUsageTab";
 import VersionBadge from "./VersionBadge";
-import { isTypedEvalType } from "src/sections/common/EvalTypes/typedEvalTypes";
+import {
+  isTypedEvalType,
+  typedEvalLabel,
+} from "src/sections/common/EvalTypes/typedEvalTypes";
 import TypedEvalDetail from "../types/TypedEvalDetail";
 import { hasTypedDetail } from "../types/typedViews";
 import AgreementTab from "../alignment/AgreementTab";
@@ -1467,7 +1470,7 @@ const EvalDetailPage = () => {
                   ? "Code"
                   : evalType === "agent"
                     ? "Agent"
-                    : "LLM";
+                    : typedEvalLabel(evalType) ?? "LLM";
               }
               const typeLabels = { code: "Code", agent: "Agent", llm: "LLM" };
               const kids =

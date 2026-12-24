@@ -113,8 +113,8 @@ def _as_data_uri(value: str, mime: str, max_bytes: int) -> str:
     url = value.strip()
     if url.lower().startswith("data:"):
         return url
+    from agentic_eval.core.utils.functions import media_refuse_address
     from tfc.utils.ssrf_guard import safe_fetch
-    from tfc.utils.storage_client import storage_endpoint_address
 
     # The reasons below leave the URL out: a signed one is a credential.
     try:
@@ -125,7 +125,7 @@ def _as_data_uri(value: str, mime: str, max_bytes: int) -> str:
             timeout=_DOWNLOAD_TIMEOUT_SECONDS,
             total_timeout=_DOWNLOAD_TOTAL_TIMEOUT_SECONDS,
             max_bytes=max_bytes,
-            refuse_address=storage_endpoint_address,
+            refuse_address=media_refuse_address(url),
         )
     except ValueError:
         raise  # The guard's own refusal, which names the host at most.

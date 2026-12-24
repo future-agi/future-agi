@@ -2060,7 +2060,7 @@ def _scores_for_queue_items(items, queue_label_ids):
 
 def _votes_for_queue_items(items):
     """The votes on the pairs in *items*, oldest first, by item id."""
-    votes_by_item = {
+    votes_by_item: dict[uuid.UUID, list[PairwiseVoteScore]] = {
         item.id: [] for item in items or () if item.source_type == PAIRWISE_SOURCE_TYPE
     }
     if not votes_by_item:
@@ -10524,7 +10524,7 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
         instance = self.get_object()
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
-        serializer.refuse_items_for_pairwise_queue(
+        serializer.refuse_items_for_pairwise_queue(  # type: ignore[attr-defined]  # AutomationRuleSerializer
             instance.queue, serializer.validated_data
         )
         # The limit applies when a rule is switched on, not to edits of one already on.

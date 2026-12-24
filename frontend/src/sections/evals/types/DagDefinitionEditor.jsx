@@ -23,6 +23,13 @@ import { newNode } from "./dagEditorModel";
 
 const fieldSx = { "& .MuiInputBase-root": { fontSize: "12px" } };
 
+const BUILT_IN = {
+  pageSize: 100,
+  ownerFilter: "system",
+  sortBy: "name",
+  sortOrder: "asc",
+};
+
 export default function DagDefinitionEditor({
   dag,
   onChange,
@@ -34,13 +41,18 @@ export default function DagDefinitionEditor({
 }) {
   const [selected, setSelected] = useState(dag?.root ?? null);
   const [path, setPath] = useState(null);
-  const { data: list } = useEvalsList({ pageSize: 100 });
+  // The list route gives at most 100 evals a page, and there are more
+  // built-in evals than that: the author's own first, then two built-in pages.
+  const { data: own } = useEvalsList({ pageSize: 100, ownerFilter: "user" });
+  const { data: builtIn } = useEvalsList(BUILT_IN);
+  const { data: moreBuiltIn } = useEvalsList({ ...BUILT_IN, page: 1 });
   const evals = useMemo(
     () =>
-      (list?.items ?? [])
+      [own, builtIn, moreBuiltIn]
+        .flatMap((list) => list?.items ?? [])
         .filter((e) => e.eval_type !== "dag" && e.template_type !== "composite")
         .map((e) => ({ id: e.id, name: e.name })),
-    [list],
+    [own, builtIn, moreBuiltIn],
   );
   const nums = numbersOf(dag);
   const errors = validateDag(dag);

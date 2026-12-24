@@ -69,13 +69,14 @@ def _span_source_trace_id(source_type, source_obj):
     return span_source_trace_id(source_type, source_obj)
 
 
-def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, user):
+def _resolve_queue_item(queue_item_id, source_type, source_obj, request):
     """Return a ``QueueItem`` to attribute a score to.
 
     If the request includes ``queue_item_id``, validate and return it.
     Otherwise fall back to the source's default queue, creating both the
     queue and the item if necessary.
     """
+    organization = request.organization
     if queue_item_id:
         try:
             queue_item = QueueItem.objects.get(
@@ -103,7 +104,7 @@ def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, us
             return None
         return queue_item
     return resolve_default_queue_item_for_source(
-        source_type, source_obj, organization, user
+        source_type, source_obj, organization, request.user, request=request
     )
 
 
@@ -494,11 +495,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
         # there is no truly "inline" score; everything lives in a queue.
         try:
             queue_item = _resolve_queue_item(
-                data.get("queue_item_id"),
-                source_type,
-                source_obj,
-                request.organization,
-                request.user,
+                data.get("queue_item_id"), source_type, source_obj, request
             )
         except DefaultQueueArchived:
             return self._gm.bad_request(DEFAULT_QUEUE_ARCHIVED_MESSAGE)
@@ -679,11 +676,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
 
             try:
                 queue_item = _resolve_queue_item(
-                    data.get("queue_item_id"),
-                    source_type,
-                    source_obj,
-                    request.organization,
-                    request.user,
+                    data.get("queue_item_id"), source_type, source_obj, request
                 )
             except DefaultQueueArchived:
                 return self._gm.bad_request(DEFAULT_QUEUE_ARCHIVED_MESSAGE)

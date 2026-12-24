@@ -227,6 +227,8 @@ export function useReviewCorrections(datasetId, params = {}, options = {}) {
     select: (res) => res?.data?.result ?? null,
     enabled: Boolean(datasetId) && enabled,
     staleTime: 5_000,
+    // The block shows its own error with Retry.
+    meta: { errorHandled: true },
     ...queryOptions,
   });
 }

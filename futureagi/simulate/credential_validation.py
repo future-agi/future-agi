@@ -26,9 +26,7 @@ RUNNER_RESERVED_ENVIRONMENT = frozenset(
 RUNTIME_STEERING_ENVIRONMENT = frozenset(
     {
         "BASH_ENV",
-        "BROWSER",
         "CLAUDE_CONFIG_DIR",
-        "ENV",
         "GCONV_PATH",
         "GLIBC_TUNABLES",
         "GODEBUG",

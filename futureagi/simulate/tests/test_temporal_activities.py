@@ -4223,7 +4223,8 @@ class TestVerifiedClientCallData:
                 "startedAt": started,
                 "phoneNumber": {"number": "+15550000002"},
                 "customer": {"number": "+15550000001"},
-                "messages": [{"role": "user", "message": "hello support"}],
+                # Our "user" is the customer's own assistant, there the "bot".
+                "messages": [{"role": "bot", "message": "hello support"}],
             },
             {
                 "id": "b",

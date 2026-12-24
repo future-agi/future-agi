@@ -118,7 +118,7 @@ describe("RerunDependentColumns", () => {
     expect(mocks.refreshGrid).toHaveBeenCalledTimes(2);
   });
 
-  it("reads a single table row per completion poll", async () => {
+  it("reads two table rows per completion poll", async () => {
     mocks.getColumns.mockResolvedValue(completedColumns);
     mocks.post.mockResolvedValue({ data: { status: true } });
     openDialog();
@@ -135,7 +135,7 @@ describe("RerunDependentColumns", () => {
     // One poll for the source column and one for the dependent.
     expect(mocks.getQueryOptions).toHaveBeenCalledTimes(2);
     mocks.getQueryOptions.mock.calls.forEach((args) =>
-      expect(args).toEqual(["dataset-id", 0, [], [], "", { pageSize: 1 }]),
+      expect(args).toEqual(["dataset-id", 0, [], [], "", { pageSize: 2 }]),
     );
   });
 

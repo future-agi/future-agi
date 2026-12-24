@@ -219,6 +219,13 @@ const AttributeDetail = ({ projectId, attributeKey }) => {
         </Typography>
       )}
 
+      {detail.top_values_omitted > 0 && (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+          Some values with links are not shown because they could not be checked
+          for private recordings.
+        </Typography>
+      )}
+
       {detail.top_values && detail.top_values.length > 0 && (
         <>
           <Typography variant="subtitle2" sx={{ mb: 1.5 }}>

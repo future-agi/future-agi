@@ -9,6 +9,7 @@ vi.mock("src/utils/axios", async () => {
 
 import {
   orderByInputs,
+  readDatasetColumns,
   startAfterInputs,
   startOnRows,
   startPicked,
@@ -439,6 +440,21 @@ describe("startAfterInputs", () => {
       "Answer is still running.",
     );
     expect(mocks.post).not.toHaveBeenCalled();
+  });
+});
+
+describe("readDatasetColumns", () => {
+  it("reads two rows: the server counts the dataset for each one-row read", async () => {
+    const columns = [{ id: "answer", status: "Running" }];
+    mocks.get.mockResolvedValue({
+      data: { status: true, result: { column_config: columns } },
+    });
+
+    expect(await readDatasetColumns("d1")).toEqual(columns);
+    expect(mocks.get.mock.calls[0][1].params).toMatchObject({
+      current_page_index: 0,
+      page_size: 2,
+    });
   });
 });
 

@@ -235,7 +235,9 @@ async def _execute(experiment_id, runs, stopped):
                     raise RunControlUnavailable()
                 state["status"] = control["status"]
             else:
-                state["status"] = description.status.name
+                # Ignored, not left to the baseline: mypy lists the members of
+                # this enum in a different order from run to run.
+                state["status"] = description.status.name  # type: ignore[union-attr]
                 handle = None
         if stopped is not None and state["status"] not in (
             "RUNNING",

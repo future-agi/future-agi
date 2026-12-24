@@ -1186,6 +1186,30 @@ def test_developer_days_saved_with_a_log_storage_mode_expire_nothing():
 
 
 @pytest.mark.django_db
+def test_gateway_log_row_with_the_longest_window_keeps_logs_and_storage_off():
+    """What the upgrade notes tell self-hosted operators: keep the row, because
+    storage is on again without it, and set 3650 days to keep every log."""
+    from agentcc.services.log_ingestion import _gateway_log_storage_mode
+
+    org = Organization.objects.create(name="Storage off org")
+    log = _make_request_log(org, created_at=NOW - timedelta(days=1000))
+    row = OrganizationRetentionPolicy.objects.create(
+        organization=org,
+        data_type=RetentionDataTypeChoices.GATEWAY_LOGS,
+        retention_days=3650,
+        gateway_log_storage_mode="off",
+    )
+
+    with patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=False):
+        gw_retention.purge_expired_request_logs(now=NOW)
+        assert _stored_log(log).deleted is False
+        assert _gateway_log_storage_mode(org) == "off"
+
+        row.delete()
+        assert _gateway_log_storage_mode(org) == "raw_050"
+
+
+@pytest.mark.django_db
 def test_failed_plan_lookup_does_not_shorten_a_saved_window():
     """With plan windows on, a contract lookup that fails must not read as the
     Developer plan and cut a saved 365 days to 14."""

@@ -380,6 +380,10 @@ def validate_selection_filters(filters, columns=None):
                 try:
                     if kind == "number":
                         require(type(operand) in (str, int, float), message)
+                        # float() also reads "1_000" and non-ASCII digits. The reader
+                        # of a path does not: not_equals would keep every number.
+                        digits = str(operand)
+                        require(digits.isascii() and "_" not in digits, message)
                         number = float(operand)
                         require(math.isfinite(number), message)
                         parsed.append(number)

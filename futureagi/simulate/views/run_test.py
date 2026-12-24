@@ -6270,9 +6270,8 @@ class UpdateEvalConfigView(APIView):
                 status=status.HTTP_200_OK,
             )
         except HostedHarnessError as exc:
-            # The run's credit headroom moved between the preflight and the
-            # re-grade (run_limit_reached), or spend could not be read. Nothing
-            # was queued. An edit is already saved, so say so instead of
+            # The service refused after the preflight passed. Nothing was
+            # queued. An edit is already saved, so say so instead of
             # reporting a failed update.
             if bare_rerun:
                 return refuse(exc.code, exc.message, exc.status_code)
@@ -6419,16 +6418,7 @@ class UpdateEvalConfigView(APIView):
                     from simulate.services.hosted_harness import HostedHarnessError
 
                     try:
-                        # One unit per completed call for this eval, plus the
-                        # tool-call eval when the run test grades it, as
-                        # regrade_run_evals counts them below.
-                        preflight_harness_regrade(
-                            test_execution,
-                            evals_per_call=(
-                                2 if run_test.enable_tool_evaluation else 1
-                            ),
-                            organization_id=run_test.organization_id,
-                        )
+                        preflight_harness_regrade(test_execution)
                     except HostedHarnessError as exc:
                         return self._regrade_refusal(
                             run_test,
@@ -6896,7 +6886,6 @@ class RunTestExecutionsView(APIView):
                 direct_q = (
                     models.Q(status__regex=pattern)
                     | models.Q(agent_definition__agent_name__regex=pattern)
-                    | models.Q(run_test__name__regex=pattern)
                     | models.Q(Exists(calls_match))
                 )
                 version_match = re.fullmatch(r"v?(\d+)", search_query, re.IGNORECASE)
@@ -6919,13 +6908,16 @@ class RunTestExecutionsView(APIView):
                     ).values_list("id", flat=True)
                 }
 
-                # Also support matching execution IDs and scenario_ids JSON list
+                # Also support matching execution IDs and scenario_ids JSON list.
+                # An ID counts from its first 8 characters, as the page shows
+                # it: a shorter text is in most random IDs by chance.
                 scenario_filtered_ids = []
                 search_lower = search_query.lower()
+                may_be_id = len(search_lower) >= 8
                 for execution_id, scenario_ids in base_executions.values_list(
                     "id", "scenario_ids"
                 ):
-                    if search_lower in str(execution_id).lower():
+                    if may_be_id and str(execution_id).startswith(search_lower):
                         scenario_filtered_ids.append(execution_id)
                         continue
                     if (

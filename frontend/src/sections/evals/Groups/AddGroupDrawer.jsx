@@ -22,6 +22,7 @@ import Iconify from "src/components/iconify";
 import SideDrawer from "src/components/side-drawer";
 import { useDebounce } from "src/hooks/use-debounce";
 import axios, { endpoints } from "src/utils/axios";
+import { postEvalsList } from "../hooks/useEvalsList";
 
 const PAGE_SIZE = 50;
 
@@ -69,16 +70,15 @@ const AddGroupDrawer = ({
     if (!open) return;
     let active = true;
     setIsLoading(true);
-    axios
-      .post(endpoints.develop.eval.listEvalTemplates, {
-        page: 0,
-        page_size: PAGE_SIZE,
-        search: debouncedSearch,
-        // The server refuses a decision tree in a group.
-        filters: { eval_type_not: ["dag"] },
-        sort_by: "name",
-        sort_order: "asc",
-      })
+    postEvalsList({
+      page: 0,
+      page_size: PAGE_SIZE,
+      search: debouncedSearch,
+      // The server refuses a decision tree in a group.
+      filters: { eval_type_not: ["dag"] },
+      sort_by: "name",
+      sort_order: "asc",
+    })
       .then((res) => {
         if (active) setTemplates(res?.data?.result?.items ?? []);
       })

@@ -15,6 +15,10 @@
 
 Keep an offline escrow copy of both `FI_API_SECRET_PEPPER` and `INTEGRATION_ENCRYPTION_KEY` in your secret manager.
 
+## Running the Commands
+
+Except for `seal_org_api_keys --status`, the commands below write, and an ordinary backend process refuses them. Run them as a one-off process with `SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false` in its environment. In a container of its own, make `python` the entrypoint: the image's start script ignores the command and runs the migrations. `deploy/update/README.md` (Compose) and `deploy/helm/futureagi/UPGRADING.md` (Helm) have the full commands.
+
 ## Rolling Upgrade Order
 
 1. Deploy this release's `backend`, workers, and `fi-collector` with `FI_API_SECRET_PEPPER` and `INTEGRATION_ENCRYPTION_KEY` configured. During rollout, new pods authenticate both legacy plaintext rows and `hmac-sha256$` hashes while older pods still read plaintext rows without a 401 window.

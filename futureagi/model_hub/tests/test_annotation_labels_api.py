@@ -325,6 +325,33 @@ class TestCreateLabel:
         assert resp.status_code == status.HTTP_200_OK
         assert resp.data["status"] is True
 
+    @pytest.mark.parametrize("label_type", ["categorical", "numeric", "text", "star"])
+    def test_create_without_settings(self, auth_client, label_type):
+        """Settings are optional: only a name and a type create the label."""
+        resp = auth_client.post(
+            BASE_URL, {"name": "No Settings", "type": label_type}, format="json"
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert AnnotationsLabels.objects.get(name="No Settings").settings == {}
+
+    @pytest.mark.parametrize(
+        ("label_type", "settings", "expected"),
+        [
+            ("text", {}, status.HTTP_200_OK),
+            ("star", {}, status.HTTP_200_OK),
+            ("categorical", {}, status.HTTP_200_OK),
+            ("text", {"placeholder": "x"}, status.HTTP_400_BAD_REQUEST),
+        ],
+    )
+    def test_create_with_empty_or_incomplete_settings(
+        self, auth_client, label_type, settings, expected
+    ):
+        resp = create_label(
+            auth_client, name="Few Settings", type=label_type, settings=settings
+        )
+        assert resp.status_code == expected, resp.data
+
     def test_create_missing_name(self, auth_client):
         """TC-13: Missing name returns 400."""
         resp = auth_client.post(

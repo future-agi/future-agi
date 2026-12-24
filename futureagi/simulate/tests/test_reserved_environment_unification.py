@@ -35,6 +35,8 @@ class ReservedEnvironmentUnificationTests(unittest.TestCase):
             "NODE_EXTRA_CA_CERTS",
             "LANG",
             "LC_ALL",
+            "ENV",
+            "BROWSER",
         )
         for name in customer_names:
             with self.subTest(name=name):
@@ -83,7 +85,6 @@ class ReservedEnvironmentUnificationTests(unittest.TestCase):
             "PYTHONBREAKPOINT",
             "PYTHONPLATLIBDIR",
             "BASH_ENV",
-            "ENV",
             "LD_PRELOAD",
             "ld_library_path",
             "DYLD_INSERT_LIBRARIES",
@@ -111,7 +112,6 @@ class ReservedEnvironmentUnificationTests(unittest.TestCase):
             "LOCPATH",
             "NLSPATH",
             "RES_OPTIONS",
-            "BROWSER",
             "PERL5OPT",
             "PERL5LIB",
             "RUBYOPT",

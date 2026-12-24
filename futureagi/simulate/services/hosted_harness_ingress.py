@@ -28,7 +28,6 @@ from simulate.models import HostedHarnessAttempt
 from simulate.services.hosted_harness import HostedHarnessError, attempt_displaced
 from simulate.services.sandbox_relay import (
     HOP_BY_HOP_HEADERS,
-    INBOUND_CREDENTIAL_HEADERS,
     MAX_REQUEST_BYTES,
     MAX_RESPONSE_BYTES,
     RelayDeadlineExceededError,
@@ -400,12 +399,14 @@ def _active_attempt(grant: IngressGrant) -> HostedHarnessAttempt:
 
 
 def _request_headers(request, provider_headers) -> dict[str, str]:
+    # Authorization and X-Api-Key pass on: the signed URL is what this route trusts,
+    # so they are the secret the customer's agent told its voice provider to send.
+    # A cookie can only be a browser's session with this platform.
     headers = {
         name: value
         for name, value in request.headers.items()
         if name.lower() not in HOP_BY_HOP_HEADERS
-        and name.lower() not in INBOUND_CREDENTIAL_HEADERS
-        and name.lower() not in {"host", "content-length", "accept-encoding"}
+        and name.lower() not in {"cookie", "host", "content-length", "accept-encoding"}
     }
     headers["Accept-Encoding"] = "identity"
     headers.update(provider_headers)

@@ -778,9 +778,7 @@ def _resolve_catalog_server_vs(
     return None
 
 
-def _virtual_server_open_to(
-    vs_cfg: Mapping[str, object], principals: set[str]
-) -> bool:
+def _virtual_server_open_to(vs_cfg: Mapping[str, object], principals: set[str]) -> bool:
     """Whether the gateway would serve this virtual server to the person's key.
 
     ``principals`` is the user id and ``group:<workspace id>`` of each of their
@@ -818,10 +816,10 @@ def _gateway_tools_of_person(
 
     The gateway runs Falcon's calls as its admin, so the limits it puts on a
     person's own key are applied here. Organization Owners and Admins run every
-    tool, as in the gateway console. Everyone else uses only the servers open
-    to them, and only tools marked read-only unless a gateway key of their own
-    could make the change: they are a Member of the organization who can write
-    to the workspace, and the organization opened the server to its keys.
+    tool, as in the gateway console. Everyone else uses only the servers the
+    organization opened to its keys and to them, and only tools marked
+    read-only unless they are a Member of the organization who can write to
+    the workspace.
     """
     from accounts.models import Workspace
     from accounts.models.user import User
@@ -829,7 +827,8 @@ def _gateway_tools_of_person(
     from agentcc.services.connector_virtual_bundles import active_user_group_ids
     from tfc.constants.levels import Level
 
-    person = User.objects.filter(pk=getattr(user, "pk", None), is_active=True).first()
+    # Without a pk nobody matches.
+    person = User.objects.filter(pk=getattr(user, "pk", None), is_active=True).first()  # type: ignore[misc]
     if person is None:
         return []
     if may_change_gateway(person, organization):
@@ -882,9 +881,10 @@ def _gateway_tools_of_person(
         vs_cfg = served_by(tool)
         if vs_cfg is not None and not _virtual_server_open_to(vs_cfg, principals):
             continue
-        if _is_read_only_tool({"annotations": tool.annotations}) or (
-            can_write and (vs_cfg is not None or open_to_keys)
-        ):
+        if vs_cfg is None and not open_to_keys:
+            # No key of the organization may use this server, not even to read.
+            continue
+        if can_write or _is_read_only_tool({"annotations": tool.annotations}):
             allowed.append(tool)
     return allowed
 
@@ -1277,7 +1277,17 @@ def load_gateway_mcp_tools(
             _fetch_gateway_tools_for_scope(org_id, vs_servers, virtual_server=vs_id)
         )
     if effective_user is not None and tools:
-        tools = _gateway_tools_of_person(tools, organization, effective_user, workspace)
+        try:
+            tools = _gateway_tools_of_person(
+                tools, organization, effective_user, workspace
+            )
+        except (ValueError, TypeError, DatabaseError, RuntimeError) as exc:
+            # Falcon's own connectors load beside these and must stay usable.
+            logger.warning(
+                "Failed to check Gateway MCP tool access for org (%s)",
+                type(exc).__name__,
+            )
+            return []
 
     disambiguate_mcp_tool_names(tools)
     logger.info(

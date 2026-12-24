@@ -127,6 +127,22 @@ class TestSpendLimitRequeue:
         pending = _live(capped, status=EvalEntryStatus.PENDING)
         assert sorted(e.observation_span_id for e in pending) == sorted(ids[:3])
 
+    def test_a_full_pass_after_the_limit_is_removed_drops_rows_out_of_scope(
+        self, capped, monkeypatch
+    ):
+        ids = tuple(
+            e.observation_span_id for e in _live(capped).order_by("observation_span_id")
+        )
+        monkeypatch.setattr(
+            reconciler_module,
+            "resolve_desired_rows",
+            lambda _task, *, ceiling: ResolvedRowSet((), ids[:3], True),
+        )
+        _set_limit(capped, None)
+        reconcile(capped)
+        pending = _live(capped, status=EvalEntryStatus.PENDING)
+        assert sorted(e.observation_span_id for e in pending) == sorted(ids[:3])
+
     def test_completed_entries_are_not_run_again(self, capped):
         paid = _live(capped).order_by("id").first()
         _live(capped, id=paid.id).update(

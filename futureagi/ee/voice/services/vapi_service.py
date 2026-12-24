@@ -26,6 +26,7 @@ except ImportError:
     ConversationGraphGenerator = _ee_stub("ConversationGraphGenerator")
 
 from ee.voice.exceptions import (
+    CallNotPlacedError,
     VapiApiError,
     VapiCallDataFetchError,
     VapiPermanentCallDataFetchError,
@@ -128,6 +129,16 @@ VAPI_ASSISTANT_FETCH_TIMEOUT = (5, 15)
 CALL_RESULT_READ_BUDGET_SECONDS = 45.0
 # Fewer seconds than this before the activity deadline: write nothing, retry.
 CALL_RESULT_WRITE_MARGIN_SECONDS = 15.0
+
+# Several calls to one assistant at the same time: comparing transcripts takes
+# quadratic time, so only their beginnings are compared. The minimum similarity
+# was chosen on generated dialogues, not on real calls: with 3 to 10 percent
+# transcription errors most right calls reach it, and most calls of another
+# person with the same script do not. A call that differs only in a name or a
+# day can reach it too, so the next call must be less similar by the margin.
+CALL_MATCH_TRANSCRIPT_CHARS = 2000
+CALL_MATCH_MIN_TRANSCRIPT_SIMILARITY = 0.94
+CALL_MATCH_SIMILARITY_MARGIN = 0.03
 
 
 class VapiCallIdentityError(ValueError):
@@ -1509,7 +1520,8 @@ class VapiService(VoiceServiceBlueprint):
             from_phone_number_id = self.get_phone_number_id_by_number(from_phone_number)
 
             if not from_phone_number_id:
-                raise Exception(
+                # A failed lookup ends here too: it answers None.
+                raise CallNotPlacedError(
                     f"Phone number {from_phone_number} not found in user's VAPI account. "
                     f"Please add this phone number to the user's VAPI account first."
                 )
@@ -2543,17 +2555,32 @@ class VapiService(VoiceServiceBlueprint):
         return [msg for msg in raw_messages if isinstance(msg, dict)]
 
     @classmethod
-    def _build_vapi_transcript(cls, payload: Any) -> str:
-        """Build normalized conversation text for fuzzy transcript scoring."""
+    def _build_vapi_transcript(cls, payload: Any, *, mirrored: bool = False) -> str:
+        """Build normalized conversation text for fuzzy transcript scoring.
+
+        Vapi calls its own assistant "bot" and the other party "user". The two
+        parties of one call therefore carry swapped labels in the two accounts,
+        and one side has to be read ``mirrored``. Punctuation and the split of
+        a turn into messages also differ, so neither is kept.
+        """
         parts: list[str] = []
+        speaker = ""
         for msg in cls._extract_vapi_call_messages(payload):
             role = msg.get("role", "")
             if role not in ("user", "assistant", "bot"):
                 continue
             content = msg.get("message", "")
-            if isinstance(content, str) and content:
-                parts.append(f"{role}: {content}")
-        return "\n".join(parts).lower().strip()
+            if not isinstance(content, str):
+                continue
+            words = re.sub(r"[^\w\s]", "", content.lower()).split()
+            if not words:
+                continue
+            turn = "user:" if (role == "user") != mirrored else "bot:"
+            if turn != speaker:
+                speaker = turn
+                parts.append(turn)
+            parts.extend(words)
+        return " ".join(parts)
 
     def _find_customer_vapi_call_id(
         self,
@@ -2703,6 +2730,16 @@ class VapiService(VoiceServiceBlueprint):
             # matching number and no score: a number can be forwarded, withheld
             # or unknown on our side, and a transcript can be missing.
             lone_candidate = len(matching_calls) == 1
+            # A call from another known caller number is never ours. If only one
+            # other call is left, its two matching numbers identify it.
+            only_call_left = (
+                sum(
+                    self._normalize_phone_number(vapi_customer(call).get("number", ""))
+                    in ("", our_phone_norm)
+                    for call in matching_calls
+                )
+                == 1
+            )
 
             excluded_ids: set[str] = set()
             for cid in excluded_call_ids or ():
@@ -2718,10 +2755,10 @@ class VapiService(VoiceServiceBlueprint):
                     excluded_ids.update(claimed_call_ids_lookup(candidate_ids))
 
             # Validate and score every candidate, including a single candidate.
-            best_match: dict[str, Any] | None = None
             best_match_id: str | None = None
             best_match_score = -1.0  # below every score, a lone call may have 0
-            tied_best = False
+            clear_matches: dict[str, float] = {}
+            similarities: list[float] = []
 
             our_transcript = self._build_vapi_transcript(raw_log)
 
@@ -2793,11 +2830,17 @@ class VapiService(VoiceServiceBlueprint):
                 match_score += duration_score
 
                 # 4. Transcript fuzzy matching (max 180 pts)
-                call_transcript = self._build_vapi_transcript(call)
+                call_transcript = self._build_vapi_transcript(call, mirrored=True)
+                similarity_ratio = 0.0
                 transcript_score = 0.0
                 if our_transcript and call_transcript:
+                    # autojunk would drop every frequent letter of a text of
+                    # 200 or more characters, and with it most of the match.
                     similarity_ratio = SequenceMatcher(
-                        None, our_transcript, call_transcript
+                        None,
+                        our_transcript[:CALL_MATCH_TRANSCRIPT_CHARS],
+                        call_transcript[:CALL_MATCH_TRANSCRIPT_CHARS],
+                        autojunk=False,
                     ).ratio()
                     transcript_score = similarity_ratio * 180.0
 
@@ -2820,30 +2863,38 @@ class VapiService(VoiceServiceBlueprint):
                     transcript_score=round(transcript_score, 1),
                 )
 
+                similarities.append(similarity_ratio)
+                if (
+                    match_score >= min_match_score_threshold
+                    and similarity_ratio >= CALL_MATCH_MIN_TRANSCRIPT_SIMILARITY
+                ):
+                    clear_matches[candidate_id] = match_score
                 if match_score > best_match_score:
                     best_match_score = match_score
-                    best_match = call
                     best_match_id = candidate_id
-                    tied_best = False
-                elif (
-                    best_match is not None
-                    and match_score == best_match_score
-                    and candidate_id != best_match_id
-                ):
-                    tied_best = True
 
-            if best_match is None or best_match_id is None:
+            if best_match_id is None:
                 logger.warning("No suitable match found among candidates")
                 return None
 
-            if tied_best:
+            # Of several calls exactly one may be a clear match. Two calls that
+            # follow the same words cannot be told apart, and the points for
+            # time and duration would then pick one of them by chance.
+            similarities.sort(reverse=True)
+            contested = (
+                len(similarities) > 1
+                and similarities[0] - similarities[1] < CALL_MATCH_SIMILARITY_MARGIN
+            )
+            if len(clear_matches) > 1 or (clear_matches and contested):
                 logger.warning(
                     "customer_call_match_refused_ambiguous_tie",
                     score=round(best_match_score, 1),
                 )
                 return None
 
-            if not lone_candidate and best_match_score < min_match_score_threshold:
+            if clear_matches:
+                best_match_id, best_match_score = clear_matches.popitem()
+            elif not (lone_candidate or only_call_left):
                 our_call_id = raw_log.get("id", "unknown")
                 alert_message = (
                     f"*Low Confidence Call Match Alert*\n\n"
@@ -2854,7 +2905,7 @@ class VapiService(VoiceServiceBlueprint):
                     f"*Customer Assistant ID:* "
                     f"{customer_assistant_id}\n\n"
                     f"_This match was refused because its score was below "
-                    f"the threshold._"
+                    f"the threshold or its transcript was not similar enough._"
                 )
                 send_critical_slack_notification(alert_message)
                 logger.warning(

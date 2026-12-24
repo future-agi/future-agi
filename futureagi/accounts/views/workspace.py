@@ -1,6 +1,6 @@
 import re
 import ssl
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import structlog
 from django.db import transaction
@@ -13,6 +13,7 @@ from rest_framework.views import APIView
 from accounts.authentication import MemberWorkspaceAuthentication
 from accounts.invite_tokens import invite_token_generator
 from accounts.models import Organization, User
+from accounts.models.organization_invite import OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.permissions import (
@@ -36,6 +37,7 @@ from accounts.serializers.contracts import (
 from accounts.services.invite_identity import InviteAddressRefused
 from accounts.services.member_role_service import (
     MemberRoleUpdateError,
+    _merge_invite_workspace_access,
     _refuse_peer_workspace_admin_rows,
     lock_member_role_rows,
     locked_org_level,
@@ -50,6 +52,7 @@ from accounts.services.workspace_membership import (
 )
 from accounts.utils import (
     persist_pending_org_invite,
+    removed_membership_refusal,
     resolve_org,
     resolve_org_role,
     workspace_invite_has_deactivated_account,
@@ -1180,6 +1183,8 @@ class _LockedMemberTargets:
     live_org_memberships: list
     active_org_memberships_by_email: dict
     removed_org_member_ids: frozenset
+    # Account id to the pending invitations of someone who has not accepted yet.
+    waiting_invites: dict = field(default_factory=dict)
 
 
 def _has_removed_org_membership(target_user, organization) -> bool:
@@ -1603,10 +1608,27 @@ class WorkspaceMembershipView(APIView):
                 if target_user is None:
                     continue
 
-                # Check if user is already in workspace
-                existing_membership = WorkspaceMembership.no_workspace_objects.filter(
-                    workspace=workspace, user=target_user, is_active=True
-                ).first()
+                # Check if user is already in workspace. The seat of someone who
+                # has not accepted their invitation yet is inactive until then.
+                waiting_invites = locked_targets.waiting_invites.get(target_user.pk, [])
+                seats = WorkspaceMembership.no_workspace_objects.filter(
+                    workspace=workspace, user=target_user
+                )
+                if not waiting_invites:
+                    seats = seats.filter(is_active=True)
+                existing_membership = seats.first()
+
+                # Accepting grants what the invitation names, so it names this
+                # workspace too. Its other workspaces stay as they are.
+                for invite in waiting_invites:
+                    invite.workspace_access = _merge_invite_workspace_access(
+                        existing=invite.workspace_access,
+                        desired=[
+                            {"workspace_id": str(workspace.id), "level": stored_level}
+                        ],
+                        revoke_scope={workspace.id},
+                    )
+                    invite.save(update_fields=["workspace_access"])
 
                 if existing_membership:
                     # Update role if different; the level is written with it
@@ -1644,13 +1666,34 @@ class WorkspaceMembershipView(APIView):
                     )
                 else:
                     # Add user to workspace
-                    create_workspace_membership(
-                        workspace=workspace,
-                        user=target_user,
-                        role=stored_role,
-                        level=stored_level,
-                        invited_by=user,
-                    )
+                    if waiting_invites:
+                        # A cancelled earlier invitation leaves its seat here
+                        # soft-deleted: that row is taken again.
+                        WorkspaceMembership._base_manager.update_or_create(
+                            workspace=workspace,
+                            user=target_user,
+                            defaults={
+                                "role": stored_role,
+                                "level": stored_level,
+                                "organization_membership": next(
+                                    row
+                                    for row in locked_targets.live_org_memberships
+                                    if row.user_id == target_user.pk
+                                ),
+                                "invited_by": user,
+                                "is_active": False,
+                                "deleted": False,
+                                "deleted_at": None,
+                            },
+                        )
+                    else:
+                        create_workspace_membership(
+                            workspace=workspace,
+                            user=target_user,
+                            role=stored_role,
+                            level=stored_level,
+                            invited_by=user,
+                        )
                     from accounts.models.audit_log import AuditAction, AuditScope
                     from tfc.utils.audit import log_audit
 
@@ -1934,8 +1977,8 @@ class WorkspaceMembershipView(APIView):
         members_here = OrganizationMembership.no_workspace_objects.filter(
             user__email__in=normalized, organization=organization, is_active=True
         )
-        target_ids = set(accounts.values_list("pk", flat=True))
-        target_ids.update(members_here.values_list("user_id", flat=True))
+        member_ids = set(members_here.values_list("user_id", flat=True))
+        target_ids = member_ids | set(accounts.values_list("pk", flat=True))
         if not target_ids:
             return _LockedMemberTargets(
                 target_ids=set(),
@@ -1946,13 +1989,24 @@ class WorkspaceMembershipView(APIView):
                 removed_org_member_ids=frozenset(),
             )
 
-        # The account rows, then the membership rows, each in id order: the
-        # order the other member-changing paths take them.
+        # The account rows, then the pending invitations of those who are not
+        # members, then the membership rows, each in id order: the order the
+        # other member-changing paths take them.
         locked_users = list(
             User.objects.select_for_update(no_key=True)
             .filter(pk__in=target_ids)
             .order_by("pk")
         )
+        pending_invites = {
+            account.pk: list(
+                OrganizationInvite.pending_for(account)
+                .filter(organization=organization)
+                .select_for_update()
+                .order_by("pk")
+            )
+            for account in locked_users
+            if account.pk not in member_ids
+        }
         all_org_memberships = list(
             OrganizationMembership.all_objects.select_for_update()
             .filter(user_id__in=target_ids, organization=organization)
@@ -1985,11 +2039,23 @@ class WorkspaceMembershipView(APIView):
                             member_account.email.lower(), membership
                         )
 
-        removed_org_member_ids = frozenset(
+        inactive_ids = {
             uid
             for uid, rows in rows_by_user.items()
             if rows and not any(not row.deleted and row.is_active for row in rows)
-        )
+        }
+        # Someone who has never been active and has an invitation, expired or
+        # not, was not removed: the inactive row waits for them to accept.
+        waiting_invites = {
+            uid: invites
+            for uid in inactive_ids
+            if (invites := pending_invites.get(uid))
+            and removed_membership_refusal(
+                users_by_id[uid], organization, users_by_id[uid].email
+            )
+            != "INVITE_MEMBERSHIP_REMOVED"
+        }
+        removed_org_member_ids = frozenset(inactive_ids - waiting_invites.keys())
 
         return _LockedMemberTargets(
             target_ids=target_ids,
@@ -1998,6 +2064,7 @@ class WorkspaceMembershipView(APIView):
             live_org_memberships=live_org_memberships,
             active_org_memberships_by_email=active_org_memberships_by_email,
             removed_org_member_ids=removed_org_member_ids,
+            waiting_invites=waiting_invites,
         )
 
     def _sub_admin_grant_refusal(

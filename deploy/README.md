@@ -384,7 +384,9 @@ Create the table before you turn the flag on:
 - **Standalone and Helm (OSS bootstrap):** the native bootstrap creates the empty
   `saved_tags` table, also on an install that already holds spans.
 - **Any other ClickHouse (hosted, or a cluster you manage):** no migration creates
-  it. Apply 041 alone, on every replica the backend reads:
+  it. Apply 041 alone, on every replica the backend reads, as a one-off process
+  with `SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false`
+  in its environment (an ordinary backend process refuses the command):
 
 ```bash
 # single node
@@ -925,12 +927,18 @@ settings to the backend from this release on.
 If you serve HTTPS from the UI image itself
 ([Native HTTPS](#native-https-for-the-gateway-and-dashboard-compose)): it now
 runs as uid 101 and listens on 8080 and 8443, not as root on 80 and 443.
-Before the `up`, run `sudo chown 101:101 certs/dashboard/tls.key`, set
+Run `sudo chown 101:101 certs/dashboard/tls.key` first (releases up to v1.68
+read the key as root either way), and make your renewal job leave each new key
+readable by uid 101. Together with the `up` below, not earlier, set
 `FRONTEND_HTTP_PORT` to `"8080"` and `FRONTEND_TLS_PORT` to `"8443"` in your
 override, and publish `443:8443` instead of `443:443`. Otherwise the frontend
 does not start, or nothing answers on the published ports. A `config.js`
-mounted from the host must belong to uid 101 too, and a proxy container must
-call `frontend:8080`, not `frontend:80`.
+mounted from the host must belong to uid 101 too, and an override or proxy
+container that uses port 80 of the `frontend` service must use 8080.
+
+`CODE_EXECUTOR_LOCAL_FALLBACK=true` in `deploy/.env.production` no longer has
+any effect: code evals, built-in ones such as Is JSON included, run only in
+`code-executor` and fail while it is not running.
 
 The UI (`FRONTEND_PORT`, `3000`) and LLM gateway (`AGENTCC_GATEWAY_PORT`,
 `8090`) now listen on `127.0.0.1` unless `deploy/.env.production` sets

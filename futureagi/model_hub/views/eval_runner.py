@@ -1757,7 +1757,6 @@ class EvaluationRunner:
 
             # Also compute fallback cost for comparison logging
             _fallback_cost = 0
-            _fallback_pricing_source = ""
             try:
                 from agentic_eval.core_evals.fi_utils.token_count_helper import (
                     calculate_total_cost,
@@ -1771,13 +1770,8 @@ class EvaluationRunner:
                 )
                 _fallback = calculate_total_cost(_model, _token_usage)
                 _fallback_cost = _fallback.get("total_cost") or 0
-                _fallback_pricing_source = _fallback.get("pricing_source", "")
             except Exception:
                 pass
-
-            _pricing_source = (
-                eval_cost.get("pricing_source") or _fallback_pricing_source or ""
-            )
 
             logger.info(
                 "eval_cost_breakdown",
@@ -1865,9 +1859,14 @@ class EvaluationRunner:
                         **token_usage_properties(_token_usage),
                     }
                     # The model cost is recorded either way (the per-run fee
-                    # alone on an unpriced model); an unknown price is flagged.
+                    # alone on an unpriced model). A price the evaluator reports
+                    # as unknown is flagged: old plans pay nothing for that run.
+                    # An evaluator that reports no cost at all is not flagged.
                     event_props["raw_cost_usd"] = str(actual_cost)
-                    if raw_llm_cost is None and _pricing_source == "unknown":
+                    if (
+                        raw_llm_cost is None
+                        and eval_cost.get("pricing_source") == "unknown"
+                    ):
                         event_props["pricing_source"] = "unknown"
                     emit(
                         UsageEvent(
@@ -2962,14 +2961,23 @@ class EvaluationRunner:
         user_eval_metric = getattr(self, "user_eval_metric", None)
         if runtime_config is None and user_eval_metric is not None:
             runtime_config = user_eval_metric.config
-        override = choice_score_override(runtime_config)
-        if override is not None:
-            choices["choice_scores"] = override
-        elif not choices["choice_scores"]:
+        if not choices["choice_scores"]:
             tpl_scores = getattr(self.eval_template, "choice_scores", None)
             choices["choice_scores"] = (
                 tpl_scores if isinstance(tpl_scores, dict) and tpl_scores else None
             )
+        override = choice_score_override(runtime_config)
+        if override is not None:
+            # The web app saves the whole map with every binding, so it can be
+            # older than the evaluator: labels removed since are ignored, and
+            # labels added since keep the evaluator's score.
+            scores = choices["choice_scores"] or {}
+            labels = {*scores}
+            labels.update(c for c in choices["choices"] or [] if isinstance(c, str))
+            choices["choice_scores"] = {
+                **scores,
+                **{k: v for k, v in override.items() if not labels or k in labels},
+            } or None
         return choices
 
     def _effective_choice_scores(self):

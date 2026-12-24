@@ -80,7 +80,7 @@ describe("dataset Summary readers", () => {
       name: "Correctness",
       passFail: true,
       passRate: 0.8,
-      scored: 250,
+      scored: 247,
       errors: 3,
       failing: 47,
       failingFilters: [],

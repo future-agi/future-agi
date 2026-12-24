@@ -46,7 +46,7 @@ def test_kb_is_file_readable_accepts_non_empty_txt():
 
 
 # ---------------------------------------------------------------------------
-# Annotation labels reject empty settings for types that require settings
+# Annotation labels reject settings that are not an object
 # ---------------------------------------------------------------------------
 
 
@@ -59,8 +59,8 @@ def test_kb_is_file_readable_accepts_non_empty_txt():
         AnnotationTypeChoices.STAR.value,
     ],
 )
-@pytest.mark.parametrize("empty_settings", [{}, None])
-def test_annotation_label_rejects_empty_settings_for_configured_types(
+@pytest.mark.parametrize("empty_settings", [[], None])
+def test_annotation_label_rejects_settings_that_are_no_object(
     label_type, empty_settings
 ):
     label = AnnotationsLabels(

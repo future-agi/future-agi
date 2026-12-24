@@ -421,7 +421,9 @@ describe("BillingPageV2", () => {
       const { default: BillingPageV2 } = await import("../BillingPage");
       renderWithQuery(<BillingPageV2 />);
 
-      fireEvent.click(await screen.findByRole("button", { name: "Add Budget" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Add Budget" }),
+      );
       const dialog = within(await screen.findByRole("dialog"));
       expect(dialog.getAllByRole("combobox")[0].textContent).toBe(
         offered ? "AI Credits" : "Gateway Requests",

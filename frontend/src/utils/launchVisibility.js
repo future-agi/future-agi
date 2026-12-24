@@ -2,9 +2,9 @@
  * Launch visibility defaults for shared shortcuts and error-state controls.
  *
  * Mirrors the launch surface visibility rules so shared utilities (keymap,
- * ErrorState) hide unreleased shortcuts and unreadable cross-origin request IDs
- * even before the full launchSwitch module is mounted, and allows a downstream
- * launchSwitch provider to override them dynamically.
+ * ErrorState) hide unreleased shortcuts and controls even before the full
+ * launchSwitch module is mounted, and allows a downstream launchSwitch
+ * provider to override them dynamically.
  */
 import { LAUNCH_KEYMAP_SURFACES } from "src/launch/launchSurfaces";
 
@@ -38,7 +38,8 @@ const HIDDEN_LAUNCH_SHORTCUTS = Object.freeze([
   "paths:inspectNode",
 ]);
 
-const HIDDEN_LAUNCH_SURFACES = new Set(["errors.requestId"]);
+// None today: the API exposes X-Request-ID, so errors.requestId shows.
+const HIDDEN_LAUNCH_SURFACES = new Set();
 
 let customProvider = null;
 

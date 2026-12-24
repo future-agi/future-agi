@@ -2,6 +2,8 @@
 
 import json
 import os
+import random
+import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -45,6 +47,11 @@ ENDED_AT = "2026-01-01T00:02:00Z"
 MESSAGES = [
     {"role": "bot", "message": "Hello, how can I help you today?"},
     {"role": "user", "message": "Please check my recent order status."},
+]
+# The same call in the customer's account: there the other party is the "bot".
+CUSTOMER_SIDE_MESSAGES = [
+    {"role": "user", "message": "Hello, how can I help you today?"},
+    {"role": "bot", "message": "Please check my recent order status."},
 ]
 
 
@@ -117,7 +124,7 @@ def _make_candidate(
     include_artifact: bool = True,
     raw_customer: Any = None,
 ) -> dict[str, Any]:
-    msg_list = MESSAGES if messages is None else messages
+    msg_list = CUSTOMER_SIDE_MESSAGES if messages is None else messages
     payload: dict[str, Any] = {
         "id": call_id,
         "type": "inboundPhoneCall",
@@ -530,6 +537,16 @@ def test_agent_number_stored_without_country_code_matches_as_it_is_dialled():
 
 
 @pytest.mark.unit
+def test_our_call_next_to_another_callers_call_needs_no_score():
+    candidates = [
+        _make_candidate("cust-leg-1", messages=UNRELATED_MESSAGES),
+        _make_candidate("stranger", customer_number="+15559999999"),
+    ]
+
+    assert _find_match(_make_our_call(), candidates) == "cust-leg-1"
+
+
+@pytest.mark.unit
 def test_single_valid_matching_pair_and_artifact_messages_attaches():
     service = _make_vapi_service()
     ours = _make_our_call(use_artifact_messages=True)
@@ -566,6 +583,245 @@ def test_ambiguous_tied_distinct_candidates_are_refused():
         )
 
     assert matched is None
+
+
+# One agent script. Each step has two wordings of the agent and of the caller.
+AGENT_SCRIPT = [
+    (
+        "Thank you for calling Lakeside Dental, this is Ava. How can I help you?",
+        "Hi, you have reached Lakeside Dental, Ava speaking. What can I do for you?",
+        "Hi, my name is {name} and I would like to book {visit}.",
+        "Hello, this is {name}. I was hoping to get {visit} on the calendar.",
+    ),
+    (
+        "I can help you with that. Have you been to our office before?",
+        "Of course. Are you an existing patient with us?",
+        "No, this would be my first time. {friend} told me about you.",
+        "I am a new patient, I heard about your office from {friend}.",
+    ),
+    (
+        "Great. Could you give me your date of birth and a phone number, please?",
+        "Wonderful. When were you born, and which number should we call?",
+        "Sure, I was born on {born}, and you can reach me at {phone}.",
+        "My birthday is {born}. The best number is {phone}, that is my cell.",
+    ),
+    (
+        "Do you have dental insurance you would like to use?",
+        "Will you be using any insurance for this visit?",
+        "Yes, I have {insurance} through my work.",
+        "I think I am covered by {insurance}, is that accepted?",
+    ),
+    (
+        "We do accept that plan. Which day works best for you?",
+        "Yes, we take that insurance. What day would you like to come in?",
+        "Could I come in on {day}? {pain}",
+        "I would prefer {day} if you have it. {pain}",
+    ),
+    *(
+        (
+            f"For {topic} you would see our {team} team, please plan {minutes} minutes.",
+            f"Our {team} team takes care of {topic}, that is about {minutes} minutes.",
+            f"Okay, and what about {question}, is that possible too?",
+            f"Good to know. My family also asked about {question}, by the way.",
+        )
+        for topic, team, minutes, question in [
+            ("a first visit", "front desk", 15, "whitening"),
+            ("whitening", "hygiene", 45, "braces for a teenager"),
+            ("braces", "orthodontic", 60, "payment plans"),
+            ("payment plans", "billing", 10, "a night guard"),
+            ("a night guard", "laboratory", 30, "wisdom teeth"),
+            ("wisdom teeth", "surgery", 90, "sedation"),
+            ("sedation", "anaesthesia", 25, "parking at your office"),
+        ]
+    ),
+]
+OUR_CALLER = {
+    "name": "Maria Lopez",
+    "visit": "a teeth cleaning",
+    "friend": "my neighbor Tom",
+    "born": "March 3rd 1985",
+    "phone": "415 555 0134",
+    "insurance": "Delta Dental",
+    "day": "Tuesday at ten",
+    "pain": "My lower left molar hurts when I drink something cold.",
+}
+OTHER_CALLER = {
+    "name": "James Whitfield",
+    "visit": "a root canal consultation",
+    "friend": "an online review",
+    "born": "November 21st 1962",
+    "phone": "212 555 0188",
+    "insurance": "Cigna",
+    "day": "Friday around half past four",
+    "pain": "No pain, but my gums bleed when I brush.",
+}
+
+
+def _dialogue(caller: dict[str, str], wording: int, steps: int) -> list[str]:
+    """Lines of one call, agent and caller in turn, for one choice of wordings."""
+    pick = random.Random(wording)
+    lines: list[str] = []
+    for step in AGENT_SCRIPT[:steps]:
+        lines.append(pick.choice(step[:2]))
+        lines.append(pick.choice(step[2:]).format(**caller))
+    return lines
+
+
+def _misheard(line: str, error_rate: float, rng: random.Random) -> str:
+    """The line as a speech-to-text engine writes it, with wrong words."""
+    heard: list[str] = []
+    for word in line.split():
+        roll = rng.random() / error_rate
+        if roll < 0.3:
+            spot = rng.randrange(len(word))
+            heard.append(word[:spot] + rng.choice("aeilnrst") + word[spot + 1 :])
+        elif roll < 0.5:
+            heard.append(rng.choice(["the", "it", "uh", "for", "there"]))
+        elif roll < 0.75:
+            heard += [word, rng.choice(["uh", "um", "so"])]
+        elif roll >= 1:
+            heard.append(word)
+    text = " ".join(heard)
+    return text if rng.random() < 0.7 else re.sub(r"[.,?]", "", text)
+
+
+def _account_messages(
+    lines: list[str], *, agent_account: bool, error_rate: float, rng: random.Random
+) -> list[dict[str, Any]]:
+    """One party's record: its own lines are exact, the other party's are heard."""
+    messages: list[dict[str, Any]] = []
+    for index, line in enumerate(lines):
+        own_line = (index % 2 == 0) == agent_account
+        text = line if own_line else _misheard(line, error_rate, rng)
+        role = "bot" if own_line else "user"
+        words = text.split()
+        # An engine often stores one long turn as two messages.
+        cut = len(words) // 2 if len(words) > 6 and rng.random() < 0.2 else 0
+        parts = [words[:cut], words[cut:]] if cut else [words]
+        messages += [{"role": role, "message": " ".join(part)} for part in parts]
+    return messages
+
+
+def _call_and_candidates(
+    others: dict[str, tuple[dict[str, str], int]],
+    *,
+    steps: int,
+    error_rate: float,
+    seed: int,
+    with_ours: bool = True,
+) -> tuple[FAGICallData, list[dict[str, Any]]]:
+    """Our call and the calls of the customer's account, all at the same time.
+
+    The other calls start closest to ours and last exactly as long, so nothing
+    but the transcript speaks against them.
+    """
+    rng = random.Random(seed)
+    lines = _dialogue(OUR_CALLER, seed, steps)
+    ours = _make_our_call(
+        messages=_account_messages(
+            lines, agent_account=False, error_rate=error_rate, rng=rng
+        )
+    )
+    candidates = [
+        _make_candidate(
+            call_id,
+            messages=_account_messages(
+                _dialogue(caller, wording, steps),
+                agent_account=True,
+                error_rate=error_rate,
+                rng=rng,
+            ),
+        )
+        for call_id, (caller, wording) in others.items()
+    ]
+    if with_ours:
+        candidates.append(
+            _make_candidate(
+                "ours",
+                started_at="2026-01-01T00:00:02Z",
+                ended_at="2026-01-01T00:02:03Z",
+                messages=_account_messages(
+                    lines, agent_account=True, error_rate=error_rate, rng=rng
+                ),
+            )
+        )
+    return ours, candidates
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("error_rate", [0.03, 0.10])
+@pytest.mark.parametrize("steps", [2, 5, 12], ids=["short", "medium", "long"])
+@patch("ee.voice.services.vapi_service.send_critical_slack_notification")
+def test_only_our_call_is_attached_among_calls_with_the_same_script(
+    mock_slack, steps, error_rate
+):
+    seed = 1
+    others = {
+        "other-wording": (OTHER_CALLER, seed + 1),
+        "another-wording": (OTHER_CALLER, seed + 2),
+        # Word for word our script, only the caller's details differ.
+        "same-wording": (OTHER_CALLER, seed),
+    }
+    case = {"steps": steps, "error_rate": error_rate, "seed": seed}
+
+    assert _find_match(*_call_and_candidates(others, **case)) == "ours"
+    mock_slack.assert_not_called()
+
+    without_ours = _call_and_candidates(others, **case, with_ours=False)
+    assert _find_match(*without_ours) is None
+    mock_slack.assert_called_once()
+
+
+@pytest.mark.unit
+def test_calls_that_differ_in_one_name_are_refused_as_ambiguous():
+    twin = {**OUR_CALLER, "name": "Marta Lopes"}
+
+    ours, candidates = _call_and_candidates(
+        {"twin": (twin, 1)}, steps=12, error_rate=0.03, seed=1
+    )
+
+    assert _find_match(ours, candidates) is None
+
+
+@pytest.mark.unit
+def test_a_nearly_identical_call_is_not_taken_for_ours():
+    # With errors, our own call can end up just below the minimum similarity
+    # and the other call just above it. The margin makes that rare, it does not
+    # rule it out: without the margin two of these 25 calls are wrong.
+    near = {**OUR_CALLER, "name": "Marta Lopes", "day": "Friday at two"}
+
+    matches = {
+        _find_match(
+            *_call_and_candidates(
+                {"near": (near, seed)}, steps=2, error_rate=0.10, seed=seed
+            )
+        )
+        for seed in range(9000, 9025)
+    }
+
+    assert matches <= {"ours", None}
+
+
+@pytest.mark.unit
+def test_enough_points_do_not_replace_a_similar_transcript():
+    # Same start and length give 120 points, so 200 needs little similarity.
+    lines = [m["message"] for m in MESSAGES]
+    ours = _make_our_call()
+    candidates = [
+        _make_candidate(
+            call_id,
+            messages=[
+                {"role": "user", "message": lines[0]},
+                {"role": "bot", "message": f"{lines[1]} {more}"},
+            ],
+        )
+        for call_id, more in [
+            ("other-1", "It is about the blue lamp from Monday, still not here."),
+            ("other-2", "I also want to return two pairs of shoes, please."),
+        ]
+    ]
+
+    assert _find_match(ours, candidates) is None
 
 
 def _make_livekit_call() -> FAGICallData:

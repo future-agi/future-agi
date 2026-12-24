@@ -328,9 +328,9 @@ def optional_param_code_template(db):
 
 
 def _create_experiment_with_eval(
-    client, ds, pt, pv, text_col, template, params
+    client, ds, pt, pv, text_col, template, params, **config
 ) -> ExperimentsTable:
-    eval_config = {"mapping": {"text": str(text_col.id)}}
+    eval_config = {"mapping": {"text": str(text_col.id)}, **config}
     if params is not None:
         eval_config["params"] = params
     resp = client.post(
@@ -488,6 +488,54 @@ def test_v2_update_still_checks_params_when_pre_fix_row_changes_them(
 
     assert resp.status_code == 400, resp.data
     assert "min_words is required" in str(resp.data)
+
+
+@pytest.mark.django_db
+def test_v2_accepts_a_score_map_older_than_the_evaluators_choices(
+    exp_client, exp_dataset_and_prompt, optional_param_code_template
+):
+    """The web app saves the evaluator's whole score map with it and sends it
+    back on every save, so it can name choices the evaluator no longer has."""
+    ds, text_col, pt, pv = exp_dataset_and_prompt
+    template = optional_param_code_template
+    old_scores = {"Good": 1, "Bad": 0}
+    EvalTemplate.no_workspace_objects.filter(id=template.id).update(
+        choices=["Good", "Fair", "Poor"],
+        choice_scores={"Good": 1, "Fair": 0.5, "Poor": 0},
+    )
+
+    with patch(
+        "tfc.temporal.experiments.start_experiment_v2_workflow",
+        return_value="wf-test-old-scores",
+    ):
+        experiment = _create_experiment_with_eval(
+            exp_client,
+            ds,
+            pt,
+            pv,
+            text_col,
+            template,
+            {},
+            choice_scores=old_scores,
+        )
+        metric = experiment.user_eval_template_ids.get()
+        assert metric.config["choice_scores"] == old_scores
+
+        def put(choice_scores):
+            entry = _unchanged_entry(metric)
+            entry["config"]["choice_scores"] = choice_scores
+            return exp_client.put(
+                f"/model-hub/experiments/v2/{experiment.id}/",
+                {"user_eval_metrics": [entry]},
+                format="json",
+            )
+
+        unchanged = put(old_scores)
+        out_of_range = put({"Good": 5, "Bad": 0})
+
+    assert unchanged.status_code == 200, unchanged.data
+    assert out_of_range.status_code == 400, out_of_range.data
+    assert "'Good' must be between 0 and 1" in str(out_of_range.data)
 
 
 @pytest.mark.django_db

@@ -1658,7 +1658,13 @@ class LLM:
                     attempt=attempt,
                     payload={**payload, "messages": "[REDACTED]"},
                 )
-                self._raise_if_non_retryable_client_error(e)
+                if getattr(self, "api_key", None):
+                    # The caller's own key or request was refused: say so.
+                    self._raise_if_non_retryable_client_error(e)
+                elif self._is_non_retryable_client_error(e)[0]:
+                    # The platform's own model cannot answer. Another try
+                    # fails the same way; the fallback models may not.
+                    break
 
                 if self._should_try_alternate_format(
                     e, attempt, tried_alternate_format
@@ -2123,7 +2129,13 @@ class LLM:
                     attempt=attempt,
                     payload={**payload, "messages": "[REDACTED]"},
                 )
-                self._raise_if_non_retryable_client_error(e)
+                if getattr(self, "api_key", None):
+                    # The caller's own key or request was refused: say so.
+                    self._raise_if_non_retryable_client_error(e)
+                elif self._is_non_retryable_client_error(e)[0]:
+                    # The platform's own model cannot answer. Another try
+                    # fails the same way; the fallback models may not.
+                    break
 
                 if self._should_try_alternate_format(
                     e, attempt, tried_alternate_format

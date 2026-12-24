@@ -493,6 +493,36 @@ def test_a_listed_bare_id_is_the_bundled_prefixed_model(authoritative):
     assert len(manager.find_hidden_model("tts-1")["supported_voices"]) == 6
 
 
+@pytest.mark.parametrize("authoritative", [{"openai"}, set()])
+@pytest.mark.parametrize(
+    "listed",
+    [
+        "tts-1-1106",
+        "tts-1-hd-1106",
+        "gpt-4o-mini-tts-2025-03-20",
+        "gpt-4o-mini-tts-2025-12-15",
+    ],
+)
+def test_a_dated_speech_id_has_the_voices_of_its_base_model(listed, authoritative):
+    manager = _manager_with(
+        [{"model_name": listed, "providers": "openai", "mode": "tts"}], authoritative
+    )
+    [row] = [m for m in manager.models if m["model_name"] == listed]
+
+    assert len(row["supported_voices"]) == 6
+    assert "mp3" in row["supported_formats"]
+
+
+def test_a_speech_id_without_a_bundled_base_model_gets_no_voices():
+    manager = _manager_with(
+        [{"model_name": "new-tts-2025-03-20", "providers": "openai", "mode": "tts"}],
+        {"openai"},
+    )
+    [row] = [m for m in manager.models if m["model_name"] == "new-tts-2025-03-20"]
+
+    assert "supported_voices" not in row
+
+
 def test_retired_ids_are_hidden_but_saved_references_resolve():
     manager = LiteLLMModelManager(model_name="")
     names = {m["model_name"] for m in manager.models}

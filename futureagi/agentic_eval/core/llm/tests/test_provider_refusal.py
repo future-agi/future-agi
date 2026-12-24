@@ -243,6 +243,57 @@ class TestGetCompletionNonRetryableRefusalsAndFallbackPricing:
         assert caught.value.status_code == 401
         fallback.assert_not_called()
 
+    @pytest.mark.parametrize(
+        ("model", "error", "message"),
+        [
+            ("", litellm.BadRequestError, "LLM Provider NOT provided"),
+            ("some-model", litellm.AuthenticationError, "invalid platform key"),
+            ("some-model", litellm.ContextWindowExceededError, "prompt is too long"),
+        ],
+    )
+    def test_a_refused_platform_model_goes_straight_to_the_fallback_models(
+        self, monkeypatch, model, error, message
+    ):
+        """With no key of the caller's own, as 'Write with AI' runs: on a
+        self-hosted install with only an OpenAI key the platform's first model
+        has no name, and litellm answers 400."""
+        import asyncio
+
+        llm = self._make_direct_llm(model=model)
+        llm.api_key = None
+        llm._given_key_arguments = lambda: {}
+        calls = []
+
+        def refuse(**_kw):
+            calls.append(1)
+            raise error(message=message, model=model, llm_provider="")
+
+        async def refuse_async(**_kw):
+            refuse()
+
+        monkeypatch.setattr("agentic_eval.core.llm.llm.litellm.completion", refuse)
+        monkeypatch.setattr(
+            "agentic_eval.core.llm.llm.litellm.acompletion", refuse_async
+        )
+        messages = [{"role": "user", "content": "hi"}]
+        with (
+            patch.object(llm, "_handle_final_fallback", return_value="ok") as fallback,
+            patch.object(
+                llm, "_handle_final_fallback_async", return_value="ok"
+            ) as fallback_async,
+            patch("agentic_eval.core.llm.llm.time.sleep") as sleep,
+            patch("agentic_eval.core.llm.llm.asyncio.sleep") as sleep_async,
+        ):
+            assert llm._get_completion_content(messages) == "ok"
+            assert len(calls) == 1
+            assert asyncio.run(llm._get_completion_content_async(messages)) == "ok"
+            assert len(calls) == 2
+
+        fallback.assert_called_once()
+        fallback_async.assert_called_once()
+        sleep.assert_not_called()
+        sleep_async.assert_not_called()
+
     def test_transient_503_retries_and_falls_back_with_fallback_model_pricing(
         self, monkeypatch
     ):

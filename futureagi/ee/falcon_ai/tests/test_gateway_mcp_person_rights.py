@@ -1,9 +1,9 @@
 """Falcon runs gateway tools only as far as the person's own role goes.
 
 The gateway runs Falcon's calls as its admin. An Owner or Admin may do that in
-the gateway console too. Everyone else gets what a gateway key of their own
-could do: read-only tools, and changes only as an organization Member who can
-write to the workspace, on a server the organization opened to its keys.
+the gateway console too. Everyone else uses only servers the organization
+opened to its keys: read-only tools, and changes only as an organization Member
+who can write to the workspace.
 """
 
 import uuid
@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from asgiref.sync import async_to_sync
+from django.db import OperationalError
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
@@ -24,9 +25,9 @@ from tfc.middleware.workspace_context import restored_workspace_context
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-READS = {"github/list_issues", "wiki/search"}
-GITHUB = {"github/list_issues", "github/create_issue"}
-ALL = READS | GITHUB | {"wiki/edit_page"}
+READS = {"github/list_issues"}
+GITHUB = READS | {"github/create_issue"}
+ALL = GITHUB | {"wiki/search", "wiki/edit_page"}
 
 _ORG_ROLE = {
     Level.ADMIN: OrganizationRoles.ADMIN,
@@ -159,7 +160,7 @@ def _run(tool, person, workspace, *, use_async):
     [
         (Level.ADMIN, Level.WORKSPACE_MEMBER, ALL),
         # The wiki is not opened to the organization's keys.
-        (Level.MEMBER, Level.WORKSPACE_MEMBER, READS | GITHUB),
+        (Level.MEMBER, Level.WORKSPACE_MEMBER, GITHUB),
         (Level.MEMBER, Level.WORKSPACE_VIEWER, READS),
         # The role in the organization counts too, as for its gateway keys.
         (Level.VIEWER, Level.WORKSPACE_MEMBER, READS),
@@ -175,8 +176,9 @@ def test_a_role_gets_the_tools_it_may_run(
 
 def test_a_member_changes_things_on_a_server_opened_to_keys(workspace, gateway):
     person = _person(workspace)
+    viewer = _person(workspace, level=Level.WORKSPACE_VIEWER)
     _configure(workspace, access=None, virtual_servers={})
-    assert "wiki/edit_page" not in _load(person, workspace)
+    assert set(_load(person, workspace)) == GITHUB
 
     config = AgentccOrgConfig.no_workspace_objects.get(
         organization=workspace.organization
@@ -184,6 +186,7 @@ def test_a_member_changes_things_on_a_server_opened_to_keys(workspace, gateway):
     config.mcp["access"] = {"default": "allow"}
     config.save()
     assert set(_load(person, workspace)) == ALL
+    assert set(_load(viewer, workspace)) == READS | {"wiki/search"}
 
     # The organization's default virtual server serves /mcp to every key.
     _configure(
@@ -203,26 +206,48 @@ def test_a_connector_kept_for_some_people_stays_with_them(workspace, gateway):
     person = _person(workspace)
     here = f"group:{workspace.id}"
     elsewhere = f"group:{uuid.uuid4()}"
-    for users, open_to_them in (
-        ([here], True),
-        ([str(person.pk)], True),
-        ([elsewhere], False),
+    for access, open_to_them in (
+        ({"users": [here]}, True),
+        ({"users": [str(person.pk)]}, True),
+        # What adding a connector with a denied tool saves: it names nobody.
+        ({"rules": [{"match": {}, "deny": ["github/delete_repo"]}]}, True),
+        # Kept by an admin for one agent's key.
+        ({"keys": ["key-of-an-agent"]}, False),
+        ({"users": [elsewhere]}, False),
     ):
-        _configure(workspace, access={"users": users})
+        _configure(workspace, access=access)
         assert GITHUB.issubset(_load(person, workspace)) is open_to_them
-    assert set(_load(person, workspace)) == {"wiki/search"}
+    assert set(_load(person, workspace)) == set()
 
     # The gateway cannot apply a rule for this person to a call of its admin.
     _configure(
         workspace,
         access={"rules": [{"match": {"user_ids": [here]}, "deny": ["github/*"]}]},
     )
-    assert set(_load(person, workspace)) == {"wiki/search"}
+    assert set(_load(person, workspace)) == set()
     _configure(
         workspace,
         access={"rules": [{"match": {"user_ids": [elsewhere]}, "deny": ["github/*"]}]},
     )
     assert GITHUB.issubset(_load(person, workspace))
+
+
+def test_a_failed_role_check_leaves_out_only_the_gateway_tools(
+    workspace, gateway, monkeypatch
+):
+    """An error here would also take away Falcon's own connectors."""
+    _configure(workspace)
+    person = _person(workspace)
+
+    def unreachable(*_args):
+        raise OperationalError("synthetic database fault")
+
+    monkeypatch.setattr(
+        "agentcc.services.connector_virtual_bundles.active_user_group_ids",
+        unreachable,
+    )
+    assert _load(person, workspace) == {}
+    gateway.mcp_tools.assert_called()
 
 
 @pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])

@@ -1092,7 +1092,7 @@ def _copy_rows_and_cells(
         .order_by("order", "id")
         .values_list("id", "order")
     )
-    all_new_row_ids = []
+    all_new_row_ids: list[uuid_module.UUID] = []
 
     batch_size = 1000
 

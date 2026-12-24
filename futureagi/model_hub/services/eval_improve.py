@@ -355,7 +355,7 @@ def _inputs(binding, pairs, template):
     examples = []
     for pair in pairs:
         values = {}
-        states = set()
+        states: set[str] = set()
         for key, refs in mapping.items():
             many = isinstance(refs, list)
             parts = [

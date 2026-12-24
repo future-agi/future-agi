@@ -27,7 +27,7 @@ def template_definition(template):
     Its id is a fingerprint: the same definition always has the same id, a
     changed one another. Never save it.
     """
-    version = EvalTemplateVersion(
+    version = EvalTemplateVersion(  # type: ignore[misc]  # unsaved: it has no number
         eval_template=template,
         version_number=None,
         prompt_messages=[],

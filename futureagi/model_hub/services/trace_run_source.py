@@ -388,7 +388,7 @@ class _References:
         reference = str(value)
         if reference in self.columns:
             return reference, None
-        return _extract_column_id_and_path(reference)
+        return _extract_column_id_and_path(reference)  # type: ignore[no-any-return]  # untyped helper
 
     def path_of(self, name: str, value: Any) -> str:
         if str(value).lower() == "output":

@@ -105,7 +105,8 @@ class TopicSetupPreviewView(TopicsLicenseRequired, APIView):
         # A sample read another way (another model, or redacted) is another
         # preview; without a model every setting reads the same.
         by_model = config is not None and not config.basic_only
-        reading = [config.reading_model, config.redact_pii] if by_model else None
+        # by_model: there is a config.
+        reading = [config.reading_model, config.redact_pii] if by_model else None  # type: ignore[union-attr]
         key = setup_preview.scope_key(scope, unit, reading)
         reused = setup_preview.recent(project.id, key)
         if reused:

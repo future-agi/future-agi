@@ -12,7 +12,7 @@ from simulate.services.sandbox_relay import (
 )
 
 
-def test_request_headers_strips_inbound_credential_headers_case_insensitively() -> None:
+def test_request_headers_pass_the_callers_credentials_and_drop_the_cookie() -> None:
     request = SimpleNamespace(
         headers={
             "Cookie": "sessionid=abc123",
@@ -33,16 +33,12 @@ def test_request_headers_strips_inbound_credential_headers_case_insensitively() 
     )
     lowered = {k.lower(): v for k, v in forwarded.items()}
 
-    for stripped in (
-        "cookie",
-        "authorization",
-        "proxy-authorization",
-        "x-api-key",
-        "x-api-secret",
-        "host",
-    ):
+    for stripped in ("cookie", "proxy-authorization", "host"):
         assert stripped not in lowered
 
+    assert lowered["authorization"] == "Bearer inbound-token"
+    assert lowered["x-api-key"] == "inbound-api-key"
+    assert lowered["x-api-secret"] == "inbound-api-secret"
     assert lowered["x-hub-signature-256"] == "sha256=deadbeef"
     assert lowered["stripe-signature"] == "t=123,v1=abc"
     assert lowered["content-type"] == "application/json"
@@ -90,7 +86,9 @@ def test_apply_relayed_response_headers_omits_attachment_for_json() -> None:
         assert "Content-Disposition" not in response
 
 
-def test_proxy_ingress_request_drops_credentials_and_sanitizes_html_response() -> None:
+def test_proxy_ingress_request_passes_agent_secrets_and_sanitizes_html_response() -> (
+    None
+):
     captured: dict[str, object] = {}
 
     class _FakeUpstream:
@@ -142,8 +140,8 @@ def test_proxy_ingress_request_drops_credentials_and_sanitizes_html_response() -
 
     forwarded = {k.lower(): v for k, v in captured["headers"].items()}  # type: ignore[union-attr]
     assert "cookie" not in forwarded
-    assert "authorization" not in forwarded
-    assert "x-api-key" not in forwarded
+    assert forwarded["authorization"] == "Bearer secret"
+    assert forwarded["x-api-key"] == "secret-key"
     assert forwarded["x-webhook-signature"] == "sig-1"
     assert forwarded["x-sandbox-auth"] == "preview-only"
 

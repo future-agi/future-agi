@@ -30,7 +30,6 @@ from simulate.services.eval_result_store import (
 from simulate.services.harness_evals import regrade_mapping, require_recording_if_mapped
 from simulate.services.harness_run_evals import (
     EVAL_QUEUED_KEY,
-    assert_run_credit_budget_available,
     stamp_eval_queued,
 )
 from simulate.services.regrade_snapshot import (
@@ -229,22 +228,12 @@ def regrade_still_finishing(execution_ids, *, harness_run):
         raise RegradeStillFinishing()
 
 
-def preflight_harness_regrade(
-    test_execution: TestExecution,
-    *,
-    evals_per_call: int = 0,
-    organization_id: Any = None,
-) -> None:
+def preflight_harness_regrade(test_execution: TestExecution) -> None:
     """Run read-only readiness checks for re-grading one harness run.
 
     Called before an edit is saved so a refusal writes nothing. Checks the
     harness job first because teardown commits the job and run together,
     ensuring the status read immediately after reflects teardown's final state.
-
-    With ``evals_per_call`` set, also checks the run's credit headroom the way
-    ``regrade_run_evals`` does (``HostedHarnessError`` 409
-    ``run_limit_reached``), so a run at its credit limit refuses before the
-    edit is saved instead of after.
     """
     regrade_still_finishing([str(test_execution.id)], harness_run=True)
 
@@ -259,14 +248,6 @@ def preflight_harness_regrade(
     ).count()
     if not completed_calls:
         raise RegradeNoCompletedCall(NO_COMPLETED_CALL_MESSAGE)
-
-    if evals_per_call > 0:
-        assert_run_credit_budget_available(
-            test_execution,
-            test_execution,
-            queued_eval_units=completed_calls * evals_per_call,
-            organization_id=organization_id,
-        )
 
 
 def regrade_drift_for_execution(
@@ -521,13 +502,6 @@ def regrade_run_evals(
             for eval_config in eval_configs
         ]
 
-        effective_tool_eval = (
-            bool(enable_tool_evaluation)
-            if enable_tool_evaluation is not None
-            else bool(run_test.enable_tool_evaluation)
-        )
-        evals_per_call = len(eval_configs) + (1 if effective_tool_eval else 0)
-
         ordered_execution_ids = sorted(dict.fromkeys(execution_ids), key=str)
         for offset in range(0, len(ordered_execution_ids), BATCH_SIZE):
             batch_ids = ordered_execution_ids[offset : offset + BATCH_SIZE]
@@ -540,15 +514,9 @@ def regrade_run_evals(
                 .order_by("id")
             )
             for test_execution in batch:
-                exec_completed_calls = completed_calls_by_exec.get(
-                    str(test_execution.id), 0
-                )
-                assert_run_credit_budget_available(
-                    test_execution,
-                    test_execution,
-                    queued_eval_units=exec_completed_calls * evals_per_call,
-                    organization_id=run_test.organization_id,
-                )
+                # The run's own credit limit is not asked here: it stops calls,
+                # and nothing can raise it once every call has finished. The
+                # organization's credits are checked when each eval is graded.
                 test_execution_count += 1
 
                 # Re-read the locked row's metadata and merge only our keys so

@@ -193,12 +193,54 @@ def _seat_level(level):
     return workspace_role_and_level(Level.to_ws_role(level))[1]
 
 
+def _mail_offer_to_address(email, organization, inviter, level):
+    """Mail the pending invite to an address with no account here.
+
+    An address with no account anywhere first gets the one a Members page
+    invite makes: inactive, waiting for the accept. The mail's link opens it,
+    the only way in on an install whose sign-up is closed. Its inactive
+    membership row goes with it, or its legacy organization_role, Owner by
+    default, would be read as its level here (``get_membership_level``).
+
+    An account in another organization is not locked or changed. One that was
+    turned off gets no mail, and the caller's answer does not say so.
+    """
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.services.invite_identity import InviteAddressRefused
+    from accounts.utils import send_invite_email
+    from tfc.constants.levels import Level
+
+    if not User.objects.using("default").filter(email__iexact=email).exists():
+        account = User(
+            email=email,
+            name=email.split("@")[0],
+            invited_by=inviter,
+            is_active=False,
+            organization=organization,
+        )
+        account.set_unusable_password()
+        account.save(force_insert=True, using="default")
+        OrganizationMembership.all_objects.create(
+            user=account,
+            organization=organization,
+            role=Level.to_org_string(level),
+            level=level,
+            invited_by=inviter,
+            is_active=False,
+        )
+    try:
+        send_invite_email(email, organization, inviter)
+    except InviteAddressRefused:
+        logger.info("invite_users: no mail sent, the account cannot be invited")
+
+
 @register_tool
 class InviteUsersTool(BaseTool):
     name = "invite_users"
     description = (
         "Invites users to the organization and adds them to specified workspaces. "
-        "Writes a pending invite for addresses without a member account in this "
+        "Emails a pending invite to addresses without a member account in this "
         "organization, or updates workspace access for existing members. "
         "Requires admin permissions."
     )
@@ -338,8 +380,8 @@ class InviteUsersTool(BaseTool):
                     # or a membership while waiting on the other.
                     # When no account in this organization matches (unknown
                     # address or an account belonging to another
-                    # organization), no foreign account row is locked and no
-                    # User row is created; only the pending invite is written.
+                    # organization), no foreign account row is locked or
+                    # changed, and the answer is the same for both.
                     # A unique-key failure or a deadlock rolls back this
                     # attempt, the invite it wrote included, and the address
                     # is tried once more from the top (below). When the
@@ -538,9 +580,10 @@ class InviteUsersTool(BaseTool):
                             if seat.is_active and not seat.deleted
                         }
                     else:
-                        # No account this organization may act on: write only a
-                        # pending invite, without creating a user row or probing
-                        # accounts in other organizations.
+                        # No account this organization may act on: a pending
+                        # invite, and its mail (_mail_offer_to_address below).
+                        # The answer does not tell an unknown address from an
+                        # account in another organization.
                         status = "pending"
                         invite_level = org_level
 
@@ -612,6 +655,8 @@ class InviteUsersTool(BaseTool):
                             # Accepting there adds the memberships.
                             send_invite_email(email, org, inviter)
                             status = "pending"
+                    else:
+                        _mail_offer_to_address(email, org, inviter, invite_level)
 
                     # What was written: the organization level and each
                     # workspace seat, merged and kept as above.

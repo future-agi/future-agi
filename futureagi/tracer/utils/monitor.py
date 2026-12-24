@@ -789,7 +789,7 @@ def _get_metric_value(
     builder = builder or build_monitor_ch_builder(monitor)
     metric_type = monitor.metric_type
     if metric_type == MonitorMetricTypeChoices.ANNOTATION_SCORE:
-        return builder.value(start_time, end_time)  # type: ignore[attr-defined]
+        return builder.value(start_time, end_time)  # type: ignore[attr-defined,no-any-return]  # FeedbackScores
     analytics = AnalyticsQueryService()
 
     # DAILY/MONTHLY are trailing windows regardless of alert_frequency.
@@ -813,7 +813,7 @@ def _get_metric_value(
     if hasattr(builder, "validate_result"):
         builder.validate_result()
     if result.data:
-        return result.data[0].get("value")
+        return result.data[0].get("value")  # type: ignore[no-any-return]  # untyped row
     return None
 
 
@@ -826,7 +826,7 @@ def _get_historical_stats(
     """Historical (mean, stddev) for the window, from ClickHouse. Raises on CH errors."""
     builder = builder or build_monitor_ch_builder(monitor)
     if monitor.metric_type == MonitorMetricTypeChoices.ANNOTATION_SCORE:
-        return builder.stats(start_time, end_time)  # type: ignore[attr-defined]
+        return builder.stats(start_time, end_time)  # type: ignore[attr-defined,no-any-return]  # FeedbackScores
     analytics = AnalyticsQueryService()
 
     query, params = builder.build_historical_stats_query(
@@ -858,7 +858,7 @@ def _get_metric_series(
     """``{timestamp, value}`` per period of the window. Raises on CH errors."""
     builder = builder or build_monitor_ch_builder(monitor)
     if monitor.metric_type == MonitorMetricTypeChoices.ANNOTATION_SCORE:
-        return builder.series(  # type: ignore[attr-defined]
+        return builder.series(  # type: ignore[attr-defined,no-any-return]  # FeedbackScores
             start_time, end_time, period_seconds
         )
     query, params = builder.build_time_series_query(
@@ -991,7 +991,7 @@ def _send_anomaly(
     """Alert on a value outside the band; False when the monitor was muted."""
     above = monitor.threshold_operator != ComparisonOperatorChoices.LESS_THAN
     message = (
-        f"Metric '{monitor.name}' for project '{monitor.project.name}' "
+        f"Metric '{monitor.name}' for project '{monitor.project.name}' "  # type: ignore[union-attr]  # its reader requires a project
         f"({current_value:.2f}) is {'above' if above else 'below'} the range it "
         f"usually keeps ({result.lower:.2f} to {result.upper:.2f}, average "
         f"{result.mean:.2f})."
@@ -1054,7 +1054,7 @@ def _check_static_threshold(
 
     if alert_type:
         message = (
-            f"Metric '{monitor.name}' for Project '{monitor.project.name}'"
+            f"Metric '{monitor.name}' for Project '{monitor.project.name}'"  # type: ignore[union-attr]  # its reader requires a project
             f"({current_value:.2f}) breached the {alert_type} threshold "
             f"({monitor.threshold_operator} {threshold_val})."
         )
@@ -1139,7 +1139,7 @@ def _check_percentage_change_threshold(
 
     if alert_type:
         message = (
-            f"Metric '{monitor.name}' for project '{monitor.project.name}' "
+            f"Metric '{monitor.name}' for project '{monitor.project.name}' "  # type: ignore[union-attr]  # its reader requires a project
             f"({current_value:.2f}) breached the {alert_type} threshold "
             f"({monitor.threshold_operator} {threshold_val:.2f}) based on historical data "
             f"(previous period mean: {historical_mean:.2f})."

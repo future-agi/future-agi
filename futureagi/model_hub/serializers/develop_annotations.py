@@ -232,24 +232,19 @@ class AnnotationsLabelsSerializer(serializers.ModelSerializer):
         label_type = attrs.get("type", getattr(self.instance, "type", None))
         project = attrs.get("project", getattr(self.instance, "project", None))
 
-        if self.instance is None or "settings" in attrs:
-            settings_value = attrs.get(
-                "settings",
-                {} if self.instance is None else getattr(self.instance, "settings", {}),
-            )
-            # Older labels can be stored without settings. An edit that sends
-            # them back as they are must not be refused; one that empties
-            # stored settings still is.
-            stays_empty = (
-                self.instance is not None
-                and settings_value == {}
-                and not self.instance.settings
+        if "settings" in attrs:
+            settings_value = attrs["settings"]
+            # Settings are optional in the API contract: a label can be created
+            # without them and get them later. An edit may send them back empty,
+            # as they are stored, but must not empty stored settings.
+            may_be_empty = settings_value == {} and (
+                self.instance is None or not self.instance.settings
             )
             try:
                 AnnotationsLabels(
                     type=label_type,
                     settings=settings_value,
-                ).validate_settings(require_non_empty=not stays_empty)
+                ).validate_settings(require_non_empty=not may_be_empty)
             except DjangoValidationError as exc:
                 raise serializers.ValidationError({"settings": exc.messages}) from exc
 

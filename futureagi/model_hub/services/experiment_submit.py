@@ -2138,7 +2138,7 @@ def _with_newest_outputs(experiment, native, data):
         str(value)
         for value in native.examples.values_list("version_item__example_id", flat=True)
     }
-    cells = []
+    cells: list[dict[str, str]] = []
     for variant in ExperimentDatasetTable.no_workspace_objects.filter(
         experiment=experiment, deleted=False
     ).order_by("id"):

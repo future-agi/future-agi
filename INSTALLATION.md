@@ -1415,7 +1415,8 @@ organization's own cache opt-in.
    `docker compose restart app` (Distributed: `agentcc-gateway`).
 4. Opt the organization in: **AI Gateway > Providers > Cache > Configure
    Cache** (or **AI Gateway > Settings > Org Config > Edit Config > Cache**), turn
-   caching on and save.
+   caching on and save. If you set `semantic` in step 2, also turn on **Enable
+   semantic cache** there: it is off for every organization until you do.
 
 The Cache tab then shows **Enabled: Yes**, and a second identical
 non-streaming request returns the `X-Agentcc-Cache: hit_exact` header.
@@ -1667,16 +1668,17 @@ When you upgrade from an earlier release, note these changes:
   replaces the default. SDKs and servers are not affected.
 - **The Distributed UI image no longer runs as root.** `futureagi/frontend`
   runs as uid 101 and listens on 8080 and 8443, not on 80 and 443. The shipped
-  Compose files are updated; an override of your own is not. `./bin/install`
-  and `./bin/update` stop before they restart anything when the override
-  publishes a port the UI no longer listens on, or when uid 101 visibly cannot
-  read the TLS key. A plain `docker compose up -d` does not check.
+  Compose files are updated; an override of your own is not, and no tool checks
+  it for you.
   - With your own certificate (`docker-compose.native-tls.yml`), run
-    `sudo chown 101:101 certs/dashboard/tls.key`, set `FRONTEND_HTTP_PORT` to
-    `"8080"` and `FRONTEND_TLS_PORT` to `"8443"`, and publish `443:8443`. See
+    `sudo chown 101:101 certs/dashboard/tls.key` before the upgrade: the UI
+    does not start while uid 101 cannot read the key. Your renewal job must
+    leave each new key readable by uid 101 too. Together with the upgrade, not
+    earlier, set `FRONTEND_HTTP_PORT` to `"8080"` and `FRONTEND_TLS_PORT` to
+    `"8443"` in the override, and publish `443:8443` instead of `443:443`. See
     [Native HTTPS](deploy/README.md#native-https-for-the-gateway-and-dashboard-compose).
-  - A proxy on the Compose network must call `frontend:8080`, not
-    `frontend:80`.
+  - Any other override or proxy container that uses port 80 of the `frontend`
+    service must use 8080.
   - A `config.js` mounted from the host (read-only root filesystem) must belong
     to uid 101 too, or the browser gets none of the `VITE_*` settings.
 - **Code evals run only in `code-executor`.** `CODE_EXECUTOR_LOCAL_FALLBACK`
@@ -1691,10 +1693,12 @@ When you upgrade from an earlier release, note these changes:
 - **Collector metrics need a token.** fi-collector's `/metrics`, and the
   counters in its `/healthz` (port 9464), now require
   `Authorization: Bearer <FI_COLLECTOR_ADMIN_TOKEN>`; without it `/metrics`
-  answers 401. `./bin/install` writes the token to `.env`, and Helm generates
-  it in `<release>-secrets`; with `./bin/update`, or your own Secret on Helm,
-  add it yourself. Give it to your Prometheus scrape job when you upgrade, or
-  its graphs and alerts go silent.
+  answers 401, and a Prometheus scrape job stops collecting. `./bin/install`
+  writes the token to `.env`; an install updated another way has none until you
+  add it. Helm generates it in `<release>-secrets` during the upgrade; to
+  choose it first, set `secrets.extra.FI_COLLECTOR_ADMIN_TOKEN`, or add the key
+  to the Secret named by `secrets.existingSecret`. Your scrape job can send the
+  header before the upgrade: earlier releases ignore it.
 - **Service provider error rate alerts measure providers with errors.** The
   metric is now the share of providers that had at least one error, as the
   alert pages describe it; v1.68 and earlier measured the share that had none.

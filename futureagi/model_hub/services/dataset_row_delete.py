@@ -82,9 +82,15 @@ def shown_row_ids(dataset, selection, *, user_id=None):
     )
     errors: list[str] = []
     try:
-        # The table reader itself refuses a column it does not know.
+        # The table reader itself refuses a column it does not know. It takes the
+        # value of a filter on a path inside a column as given: check it here too.
+        bases = [str(item.get("column_id") or "").split("::", 1)[0] for item in filters]
         validate_selection_filters(
-            [item for item in filters if item.get("column_id") in columns]
+            [
+                {**item, "column_id": base}
+                for base, item in zip(bases, filters, strict=True)
+                if base in columns
+            ]
         )
         table = GetDatasetTableView()
         rows, _ = table._matching_rows(

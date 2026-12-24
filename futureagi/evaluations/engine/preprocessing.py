@@ -24,7 +24,6 @@ from agentic_eval.core.embeddings.serving_client import (
 )
 from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
 from tfc.utils.ssrf_guard import safe_fetch
-from tfc.utils.storage_client import storage_endpoint_address
 
 logger = structlog.get_logger(__name__)
 
@@ -55,12 +54,14 @@ def _fetch_url_bytes(url):
     stripped = url.strip()
     if not stripped or not stripped.lower().startswith(("http://", "https://")):
         return None
+    from agentic_eval.core.utils.functions import media_refuse_address
+
     try:
         response = safe_fetch(
             stripped,
             method="GET",
             headers={"User-Agent": _BROWSER_UA},
-            refuse_address=storage_endpoint_address,
+            refuse_address=media_refuse_address(stripped),
         )
         if response.status_code != 200:
             logger.warning(

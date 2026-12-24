@@ -1772,8 +1772,12 @@ class ProcessAgentWorkflow(ControlledRun):
         native_context: dict | None = None,
         *,
         legacy_graph_failure_only: bool = False,
+        failure: dict[str, str] | None = None,
     ) -> str:
-        """Prepare and execute graph for a single row. Returns 'COMPLETED' or 'FAILED'."""
+        """Prepare and execute graph for a single row. Returns 'COMPLETED' or 'FAILED'.
+
+        ``failure`` gets the graph's own reason, such as the missing input.
+        """
 
         # Step 1: Prepare row data + create GraphExecution
         prep_result = await workflow.execute_activity(
@@ -1847,6 +1851,8 @@ class ProcessAgentWorkflow(ControlledRun):
 
         graph_status = get_result_field(graph_result, "status")
         if graph_status != "SUCCESS":
+            if failure is not None:
+                failure["reason"] = str(get_result_field(graph_result, "error") or "")
             if legacy_graph_failure_only:
                 # Write error cells for agent output columns still in RUNNING state
                 await workflow.execute_activity(
@@ -1902,6 +1908,7 @@ class ProcessAgentWorkflow(ControlledRun):
                 native_context=native_context,
                 legacy_graph_failure_only=True,
             )
+        failure: dict[str, str] = {}
         try:
             result = await self._execute_agent_for_row(
                 row_id=row_id,
@@ -1912,6 +1919,7 @@ class ProcessAgentWorkflow(ControlledRun):
                 task_queue=task_queue,
                 experiment_agent_config_id=experiment_agent_config_id,
                 native_context=native_context,
+                failure=failure,
             )
         except Exception:  # noqa: BLE001
             result = "FAILED"
@@ -1925,7 +1933,8 @@ class ProcessAgentWorkflow(ControlledRun):
                     node_column_mapping=node_column_mapping,
                     experiment_agent_config_id=experiment_agent_config_id,
                     native_context=native_context,
-                    error_message="Agent preparation or execution failed",
+                    error_message=failure.get("reason")
+                    or "Agent preparation or execution failed",
                 ),
                 start_to_close_timeout=timedelta(minutes=2),
                 retry_policy=SETUP_RETRY_POLICY,

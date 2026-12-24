@@ -44,7 +44,9 @@ export default function OtherPublicLinks({ open, resourceType, resourceId }) {
   };
   const confirmTurnOff = () => {
     turnOff.mutate(
-      { id: confirmId, operation: "revoke" },
+      // Restricted, not revoked: people invited to the link keep it, and its
+      // creator can still use the share dialog afterwards.
+      { id: confirmId, access_type: "restricted" },
       {
         onSuccess: () =>
           enqueueSnackbar("Public link turned off", { variant: "success" }),
@@ -101,7 +103,7 @@ export default function OtherPublicLinks({ open, resourceType, resourceId }) {
         open={open && Boolean(confirmId)}
         onClose={() => setConfirmId(null)}
         title="Turn off this public link?"
-        content="It will stop working for everyone who has it. This cannot be undone."
+        content="Only the person who made it and people invited to it by email will still be able to open it."
         action={
           <Button variant="contained" color="error" onClick={confirmTurnOff}>
             Turn off

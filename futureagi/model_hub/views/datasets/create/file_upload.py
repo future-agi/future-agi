@@ -520,7 +520,10 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
             },
         )
         if dataset is None:
-            logger.info(f"Dataset {dataset_id} was deleted; its file is not imported")
+            logger.info(
+                "Dataset was deleted; its file is not imported",
+                dataset_id=str(dataset_id),
+            )
             return
 
         # Download file from Minio to temporary location
@@ -622,7 +625,10 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
                     column_config=column_config,
                 )
                 if saved is None:
-                    logger.info(f"Dataset {dataset_id} was deleted; its import stops")
+                    logger.info(
+                        "Dataset was deleted; its import stops",
+                        dataset_id=str(dataset_id),
+                    )
                     transaction.set_rollback(True)
                     return
 

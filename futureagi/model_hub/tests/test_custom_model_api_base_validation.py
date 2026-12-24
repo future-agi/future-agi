@@ -36,7 +36,11 @@ from model_hub.utils.litellm_client_guard import (
     async_guarded_litellm_client,
     guarded_litellm_client,
 )
-from tfc.utils.ssrf_guard import DENY_PRIVATE_MODEL_ENDPOINTS_ENV, EndpointPolicy
+from tfc.utils.ssrf_guard import (
+    DENY_PRIVATE_MODEL_ENDPOINTS_ENV,
+    EndpointPolicy,
+    SsrfBlocked,
+)
 
 CREATE_URL = "/model-hub/custom_models/create/"
 EDIT_URL = "/model-hub/custom_models/edit/"
@@ -699,7 +703,10 @@ def test_async_llm_handler_connect_layer_blocks_dns_rebind_and_pins_ip(
 
 
 @pytest.mark.parametrize("mode", ["openai", "azure_foundry"])
-def test_guarded_client_ignores_env_proxy_and_refuses_redirects(monkeypatch, mode):
+def test_guarded_client_ignores_env_proxy_and_refuses_redirects(
+    monkeypatch, settings, mode
+):
+    settings.CLOUD_DEPLOYMENT = "US"
     connects: list[tuple[str, int]] = []
     redirect_payload = (
         b"HTTP/1.1 302 Found\r\n"
@@ -1062,6 +1069,180 @@ def test_self_hosted_azure_image_run_refuses_loopback_and_metadata(
 
     assert str(raised.value) == API_BASE_NOT_ALLOWED
     image_call.assert_not_called()
+
+
+# A self-hosted install whose operator set a corporate proxy
+# (HTTP_PROXY / HTTPS_PROXY, Helm's global.proxy).
+OPERATOR_PROXY = ("10.0.0.1", 3128)
+PROXIED_CALLS = {
+    "openai": ("openai", {"model": "openai/m", "api_base": PUBLIC_OPENAI_BASE}),
+    "azure": (
+        "azure",
+        {
+            "model": "azure/m",
+            "api_base": PUBLIC_AZURE_BASE,
+            "api_version": "2024-06-01",
+        },
+    ),
+    "azure_foundry": (
+        "azure",
+        {
+            "model": "azure_ai/m",
+            "custom_llm_provider": "azure_ai",
+            "api_base": PUBLIC_FOUNDRY_BASE,
+        },
+    ),
+}
+
+
+def _proxied_call(mode: str) -> tuple[str, dict[str, object]]:
+    provider, fields = PROXIED_CALLS[mode]
+    return provider, {
+        "messages": [{"role": "user", "content": "hi"}],
+        "api_key": "synthetic-key",
+        **fields,
+    }
+
+
+@pytest.fixture
+def operator_proxy(self_hosted, monkeypatch):
+    """The addresses connected to, with the proxy set and no outside name
+    resolving here, as in a cluster that reaches the internet only that way."""
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    monkeypatch.setenv("HTTP_PROXY", "http://10.0.0.1:3128")
+    monkeypatch.setenv("HTTPS_PROXY", "http://10.0.0.1:3128")
+    monkeypatch.setattr("tfc.utils.ssrf_guard.socket.getaddrinfo", _raise_gaierror)
+    connects: list[tuple[str, int]] = []
+
+    def connect_tcp(self, host, port, **kwargs):
+        connects.append((host, port))
+        raise _Connected(host)
+
+    async def async_connect_tcp(self, host, port, **kwargs):
+        connect_tcp(self, host, port)
+
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", connect_tcp)
+    monkeypatch.setattr(httpcore.AnyIOBackend, "connect_tcp", async_connect_tcp)
+    return connects
+
+
+@pytest.mark.parametrize("mode", list(PROXIED_CALLS))
+def test_self_hosted_model_call_goes_through_the_operators_proxy(operator_proxy, mode):
+    provider, kwargs = _proxied_call(mode)
+
+    with pytest.raises(Exception, match=r".+") as raised:
+        model_hub_utils._validated_completion(provider, **kwargs)
+
+    assert not isinstance(raised.value, CustomModelCredentialError)
+    assert set(operator_proxy) == {OPERATOR_PROXY}
+
+
+@pytest.mark.parametrize("mode", list(PROXIED_CALLS))
+def test_self_hosted_async_model_call_goes_through_the_operators_proxy(
+    operator_proxy, mode
+):
+    provider, kwargs = _proxied_call(mode)
+    check_litellm_payload_credentials(kwargs, provider, org_credential=True)
+
+    async def call():
+        async with async_guarded_litellm_client(kwargs, provider=provider) as client:
+            await litellm.acompletion(**kwargs, **client)
+
+    with pytest.raises(Exception, match=r".+"):
+        asyncio.run(call())
+
+    assert set(operator_proxy) == {OPERATOR_PROXY}
+
+
+def test_no_proxy_host_is_connected_to_directly(
+    operator_proxy, monkeypatch, resolve_to
+):
+    monkeypatch.setenv("NO_PROXY", "public-openai.example.com")
+    resolve_to(PUBLIC_IP)
+    provider, kwargs = _proxied_call("openai")
+
+    with pytest.raises(Exception, match=r".+"):
+        model_hub_utils._validated_completion(provider, **kwargs)
+
+    assert set(operator_proxy) == {(PUBLIC_IP, 443)}
+
+
+def test_the_proxy_serves_only_the_endpoints_own_host(operator_proxy, resolve_to):
+    provider, kwargs = _proxied_call("openai")
+
+    with guarded_litellm_client(kwargs, provider=provider) as client_kwargs:
+        http_client = client_kwargs["client"]._client
+        with pytest.raises(SsrfBlocked):
+            http_client.get("http://169.254.169.254/latest/meta-data/")
+        resolve_to("127.0.0.1")
+        with pytest.raises(SsrfBlocked):
+            http_client.get("https://elsewhere.example.com/v1/models")
+
+    assert operator_proxy == []
+
+
+@pytest.mark.parametrize("resolved_ip", ["127.0.0.1", "169.254.169.254"])
+def test_a_name_moved_to_a_refused_address_after_the_check_gets_no_proxy(
+    operator_proxy, resolve_to, resolved_ip
+):
+    provider, kwargs = _proxied_call("openai")
+    check_litellm_payload_credentials(kwargs, provider, org_credential=True)
+    resolve_to(resolved_ip)
+
+    with guarded_litellm_client(kwargs, provider=provider) as client_kwargs:
+        with pytest.raises(SsrfBlocked):
+            client_kwargs["client"]._client.get(f"{PUBLIC_OPENAI_BASE}/models")
+
+    assert operator_proxy == []
+
+
+@pytest.mark.parametrize(
+    "api_base,resolved_ip",
+    [
+        ("http://127.0.0.1:8080/v1", None),
+        ("http://localhost:8080/v1", None),
+        ("http://169.254.169.254/latest", None),
+        ("http://metadata.google.internal/v1", None),
+        (PUBLIC_OPENAI_BASE, "127.0.0.1"),
+        (PUBLIC_OPENAI_BASE, "169.254.169.254"),
+    ],
+)
+def test_the_proxy_does_not_open_loopback_or_metadata(
+    operator_proxy, resolve_to, api_base, resolved_ip
+):
+    if resolved_ip:
+        resolve_to(resolved_ip)
+    provider, kwargs = _proxied_call("openai")
+
+    with pytest.raises(CustomModelCredentialError) as raised:
+        model_hub_utils._validated_completion(
+            provider, **{**kwargs, "api_base": api_base}
+        )
+
+    assert str(raised.value) == API_BASE_NOT_ALLOWED
+    assert operator_proxy == []
+
+
+def test_public_only_install_still_checks_the_name_behind_a_proxy(
+    operator_proxy, monkeypatch, resolve_to
+):
+    """With private endpoints denied, the name must resolve here to public
+    addresses, since the proxy's own lookup cannot be checked."""
+    monkeypatch.setenv(DENY_PRIVATE_MODEL_ENDPOINTS_ENV, "true")
+    provider, kwargs = _proxied_call("openai")
+    with pytest.raises(CustomModelCredentialError):
+        model_hub_utils._validated_completion(provider, **kwargs)
+    resolve_to("10.0.0.5")
+    with pytest.raises(CustomModelCredentialError):
+        model_hub_utils._validated_completion(provider, **kwargs)
+    assert operator_proxy == []
+
+    resolve_to(PUBLIC_IP)
+    with pytest.raises(Exception, match=r".+"):
+        model_hub_utils._validated_completion(provider, **kwargs)
+    assert set(operator_proxy) == {OPERATOR_PROXY}
 
 
 @pytest.mark.django_db

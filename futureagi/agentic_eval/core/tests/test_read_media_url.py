@@ -5,9 +5,10 @@ S3 or GCS object of ours) is read with the storage client, never over HTTP,
 and only for the organization its key belongs to. Media whose key names no
 organization and that its link serves (generated speech and images, a dataset's
 images and documents) is downloaded by that link on S3 and GCS, and read by key
-on a self-hosted endpoint, which the URL guard refuses. Every other URL goes
-through the guard, which still refuses private and metadata addresses. Hosts,
-keys and bytes are synthetic; nothing leaves the process.
+on a self-hosted endpoint, which the URL guard refuses. A recording filed under
+a voice provider's call id names nobody and is only downloaded by its link.
+Every other URL goes through the guard, which still refuses private and metadata
+addresses. Hosts, keys and bytes are synthetic; nothing leaves the process.
 """
 
 import ipaddress
@@ -76,6 +77,10 @@ def storage(monkeypatch) -> Iterator[SimpleNamespace]:
             "tfc.utils.storage._organization_of_call",
             side_effect=CALL_ORGANIZATIONS.get,
         ),
+        patch(
+            "tfc.utils.storage._organization_exists",
+            side_effect={ORG, OTHER_ORG}.__contains__,
+        ),
         patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool,
     ):
         yield SimpleNamespace(client=client, open_pool=open_pool)
@@ -114,11 +119,18 @@ def test_own_org_minio_recording_is_read_by_key(storage, url, key):
             f"http://minio:9000/{BUCKET}/call-recordings/{OTHER_CALL}/1_recording.mp3",
             ORG,
         ),
-        # A recording under an id that is no project and no call.
-        (
-            f"http://minio:9000/{BUCKET}/call-recordings/{UNKNOWN_ID}/1_recording.mp3",
-            ORG,
-        ),
+        # The hosted link of a recording kept under another organization's
+        # project, call or own id, as written, without dashes and encoded.
+        (f"{HOSTED_S3}/{OTHER_RECORDING_KEY}", ORG),
+        (f"{HOSTED_S3}/call-recordings/{OTHER_CALL}/r.mp3", ORG),
+        (f"{HOSTED_S3}/call-recordings/{OTHER_ORG}/r.mp3", ORG),
+        (f"{HOSTED_GCS}/call-recordings/{OTHER_ORG}/r.mp3", None),
+        (f"{HOSTED_S3}/call-recordings/{OTHER_ORG.replace('-', '')}/r.mp3", ORG),
+        (f"{HOSTED_S3}/call-recordings/%34{OTHER_ORG[1:]}/r.mp3", ORG),
+        # Not the form of a recording under a provider's call id.
+        (f"{HOSTED_S3}/call-recordings/{UNKNOWN_ID}/vapi/r.mp3", ORG),
+        (f"{HOSTED_S3}/call-recordings/unknown-project/r.mp3", ORG),
+        (f"{HOSTED_S3}/call-recordings/{UNKNOWN_ID}", ORG),
         # A recording kept under another organization, and a rehosted one with
         # no project whose call is another organization's.
         (
@@ -216,6 +228,13 @@ LINK_SERVED_MEDIA = [
     # A dataset's document.
     (f"documents/{DATASET}/{CALL}", "application/pdf"),
 ]
+# Older call recordings, filed under the voice provider's own call id (a UUID
+# from Vapi, not one from Retell).
+PROVIDER_RECORDINGS = [
+    f"call-recordings/{UNKNOWN_ID}/{CALL}.mp3",
+    "call-recordings/call_0f0f0f0f0f0f0f0f/combined.mp3",
+]
+LINK_SERVED_MEDIA += [(key, "audio/mpeg") for key in PROVIDER_RECORDINGS]
 
 
 @pytest.mark.parametrize("organization", [ORG, None])
@@ -280,6 +299,29 @@ def test_the_url_guard_lets_our_hosted_bucket_through(storage):
         read = read_media_url(f"{HOSTED_S3}/tempcust/{CALL}.mp3", ORG)
 
     assert read == (AUDIO, "audio/mpeg")
+    storage.open_pool.assert_called_once()
+    storage.client.get_object.assert_not_called()
+
+
+@pytest.mark.parametrize("backend", ["s3", "gcs", "minio"])
+@pytest.mark.parametrize("key", PROVIDER_RECORDINGS)
+def test_a_provider_recording_is_never_read_with_our_keys(
+    storage, monkeypatch, backend, key
+):
+    """Nothing says whose it is, so no more is read than its link gives: not
+    when the bucket refuses the link, and not on a self-hosted endpoint with a
+    private address, which the URL guard refuses."""
+    monkeypatch.setattr("tfc.utils.storage_client.STORAGE_BACKEND", backend)
+    storage.open_pool.return_value.request.return_value = _upstream(
+        403, b"", {"Content-Type": "application/xml"}
+    )
+
+    with patch("tfc.utils.ssrf_guard.socket.getaddrinfo", side_effect=_answer):
+        with pytest.raises(ValueError, match="403"):
+            read_media_url(f"{HOSTED_S3}/{key}", ORG)
+        with pytest.raises(SsrfBlocked):
+            read_media_url(f"{SELF_HOSTED}/{key}", ORG)
+
     storage.open_pool.assert_called_once()
     storage.client.get_object.assert_not_called()
 

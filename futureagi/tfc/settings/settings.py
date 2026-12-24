@@ -2508,11 +2508,15 @@ from tfc.utils.cors_defaults import (  # noqa: E402
     wildcard_origin_regexes,
 )
 
-# What CSRF_TRUSTED_ORIGINS holds for the UI. The scheme of a bare APP_URL is a
+# The UI's origins the sign-in check trusts. The scheme of a bare APP_URL is a
 # guess: with ENV_TYPE=local behind a TLS proxy it is http, the browser's https.
+# A written http:// allows https too, as sign-in did up to v1.68; a written
+# https:// never adds http.
 _cors_trusted_origins = _split_env("EXTRA_CSRF_ORIGINS")
-if APP_URL and not _APP_URL_SCHEME:
-    _cors_trusted_origins += [f"https://{APP_URL}", f"http://{APP_URL}"]
+if APP_URL:
+    _cors_trusted_origins.append(f"https://{APP_URL}")
+    if not _APP_URL_SCHEME:
+        _cors_trusted_origins.append(f"http://{APP_URL}")
 
 CORS_ALLOW_ALL_ORIGINS, CORS_ALLOWED_ORIGINS = resolve_cors_policy(
     explicit_origins=_split_env("CORS_ALLOWED_ORIGINS"),

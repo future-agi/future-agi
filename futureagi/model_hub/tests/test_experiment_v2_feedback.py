@@ -1054,8 +1054,12 @@ class TestExperimentFeedbackSubmitV2:
         assert call_kwargs.kwargs.get("base_eval_only") is True or (
             call_kwargs[1].get("base_eval_only") is True
         )
+        # Every row by name: without rows the worker skips the scores that this
+        # request just emptied.
         row_ids = call_kwargs.kwargs.get("row_ids", call_kwargs[1].get("row_ids", []))
-        assert row_ids == []
+        assert row_ids == [str(row.id)]
+        eval_cell_base.refresh_from_db()
+        assert eval_cell_base.status == CellStatus.RUNNING.value
 
     @patch("model_hub.views.experiment_feedback_v2.EmbeddingManager")
     @patch("model_hub.views.experiment_feedback_v2.EvaluationRunner")

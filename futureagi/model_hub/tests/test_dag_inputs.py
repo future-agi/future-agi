@@ -5,6 +5,8 @@ from unittest.mock import patch
 
 import pytest
 
+from accounts.models.organization import Organization
+from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
@@ -139,6 +141,68 @@ def test_child_inputs_resolve_from_scope_not_client_metadata(
         ).status_code
         == 400
     )
+
+
+@pytest.mark.django_db
+def test_an_eval_with_no_workspace_is_asked_from_the_default_workspace_only(
+    api, organization, workspace, user
+):
+    # Evals from before workspaces carry none; the default workspace lists them.
+    # (A create fills the workspace in, so it is cleared after.)
+    child = child_eval(organization, workspace)
+    EvalTemplate.no_workspace_objects.filter(id=child.id).update(workspace=None)
+    dag = simple_tree({"kind": "eval", "template_id": str(child.id)})
+    listed = api.post(
+        "/model-hub/eval-templates/list/", {"owner_filter": "user"}, format="json"
+    )
+    assert str(child.id) in {i["id"] for i in listed.json()["result"]["items"]}
+    inputs = api.post(INPUTS, {"dag": dag}, format="json")
+    assert inputs.status_code == 200, inputs.content
+    tree_id = created(api, dag=dag)
+    dataset, columns, _ = seed_dataset(organization, workspace, user, ["answer"])
+    mapping = {
+        "output": str(columns["reply"].id),
+        "expected": str(columns["topic"].id),
+    }
+    with patch(JUDGE, return_value={"output": "Passed", "reason": "child scored"}):
+        ran = api.post(
+            tree_url(tree_id, "runs/"),
+            {"dataset_id": str(dataset.id), "mapping": mapping},
+            format="json",
+        )
+    assert ran.status_code == 200, ran.content
+    assert ran.json()["result"]["rows"][0]["path_key"] == "n1:Pass>yes"
+    sibling = Workspace.objects.create(
+        name="dag-null-eval-sibling",
+        organization=organization,
+        created_by=user,
+        is_default=False,
+    )
+    # Another organization's own default workspace: for an eval with no
+    # workspace, only the organization filter keeps it out.
+    other_org = Organization.objects.create(name="dag-null-eval-org")
+    other_user = User.objects.create_user(
+        email="dag-null-eval@example.com",
+        password="fixture-password",
+        name="Foreign",
+        organization=other_org,
+    )
+    foreign = Workspace.objects.create(
+        name="dag-null-eval-foreign",
+        organization=other_org,
+        created_by=other_user,
+        is_default=True,
+    )
+    for owner, ws in ((user, sibling), (other_user, foreign)):
+        caller = client_for(owner, ws)
+        try:
+            refused = caller.post(INPUTS, {"dag": dag}, format="json")
+        finally:
+            caller.stop_workspace_injection()
+        assert refused.status_code == 400, refused.content
+        assert refused.json()["errors"] == [
+            f"{child.id} is not an eval in this workspace"
+        ]
 
 
 @pytest.mark.django_db

@@ -7,6 +7,7 @@ import time
 from copy import copy, deepcopy
 from functools import partial
 from types import SimpleNamespace
+from typing import Any
 from uuid import UUID
 
 import structlog
@@ -445,7 +446,7 @@ def admit_external_run_evaluation(
 class StoredEvaluationRunner(EvaluationRunner):
     """Use the shared engine and accounting with immutable values, never Cells."""
 
-    _columns = frozenset()
+    _columns: frozenset[str] = frozenset()
 
     def __init__(self, run):
         admission = _stored(run)
@@ -741,7 +742,7 @@ def process_stored_run_evaluation(run_id):
             raise RunWriteError("Stored evaluation tenant changed after admission")
         sources = _sources(run, admission)
         runner = StoredEvaluationRunner(run)
-        scope = {
+        scope: dict[str, Any] = {
             "organization_id": run.dataset_version.dataset.organization_id,
             "workspace_id": run.dataset_version.dataset.workspace_id,
         }

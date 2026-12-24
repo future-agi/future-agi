@@ -193,7 +193,8 @@ export default function useGitHubInstallWindow({ onFinished } = {}) {
   useEffect(() => {
     if (status !== "waiting") return undefined;
     const timer = setInterval(() => {
-      if (!popup.current?.closed) return;
+      // No token: the outcome arrived and is about to render, so keep it.
+      if (!token.current || !popup.current?.closed) return;
       clearInterval(timer);
       setStatus("checking");
       Promise.resolve(refresh())

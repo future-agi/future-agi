@@ -1,11 +1,9 @@
-"""Unit tests for per-run credit headroom enforcement on post-run eval queueing
-and run re-grading.
+"""Unit tests for a run's credit limit on post-run eval queueing and re-grading.
 
-Covers both ``queue_evals_for_finished_calls`` (used by ``add_run_evaluation``)
-and ``regrade_run_evals`` (used by ``run_evaluations`` and ``run_new_evals``)
-across four scenarios: under-limit allowed, at-limit refused,
-projected-over-limit refused with ``409 run_limit_reached`` (accounting for
-``max_credits - spend - holds``), and runs with no ``max_credits`` allowed.
+A run's limit stops its calls, not its grading. ``queue_evals_for_finished_calls``
+(used by ``add_run_evaluation``) and ``regrade_run_evals`` (used by
+``run_evaluations`` and ``run_new_evals``) both grade a finished run under, at or
+over its limit, and a run with no ``max_credits``.
 """
 
 from __future__ import annotations
@@ -20,8 +18,6 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
-
-import pytest
 
 
 class _HostedHarnessErrorStub(Exception):
@@ -413,7 +409,7 @@ class TestQueueEvalsCreditHeadroom:
         assert bm.call_count == 1
         assert dm.call_count == 1
 
-    def test_at_limit_refused(self):
+    def test_at_limit_queued(self):
         run_test_id = uuid.uuid4()
         execution = _make_execution(run_test_id)
         cfg = _make_eval_config(run_test_id)
@@ -432,16 +428,16 @@ class TestQueueEvalsCreditHeadroom:
                 "simulate.services.hosted_harness._current_run_spent_credits",
                 return_value=5.0,
             ),
-            pytest.raises(HostedHarnessErrorCls) as exc_info,
         ):
-            HRE.queue_evals_for_finished_calls(execution, [cfg], keep_replaced=False)
+            counts = HRE.queue_evals_for_finished_calls(
+                execution, [cfg], keep_replaced=False
+            )
 
-        assert exc_info.value.status_code == 409
-        assert exc_info.value.code == "run_limit_reached"
-        assert bm.call_count == 0
-        assert dm.call_count == 0
+        assert counts[str(cfg.id)]["queued"] == 1
+        assert bm.call_count == 1
+        assert dm.call_count == 1
 
-    def test_projected_over_limit_refused_before_stamping(self):
+    def test_worst_case_over_headroom_queued(self):
         """50 finished calls * $0.02 = 1.00 credits exceeds 0.50 remaining headroom."""
         run_test_id = uuid.uuid4()
         execution = _make_execution(run_test_id)
@@ -465,16 +461,16 @@ class TestQueueEvalsCreditHeadroom:
                 "simulate.services.harness_usage.pending_eval_hold_usd",
                 return_value=Decimal("0.0000"),
             ),
-            pytest.raises(HostedHarnessErrorCls) as exc_info,
         ):
-            HRE.queue_evals_for_finished_calls(execution, [cfg], keep_replaced=False)
+            counts = HRE.queue_evals_for_finished_calls(
+                execution, [cfg], keep_replaced=False
+            )
 
-        assert exc_info.value.status_code == 409
-        assert exc_info.value.code == "run_limit_reached"
-        assert bm.call_count == 0
-        assert dm.call_count == 0
+        assert counts[str(cfg.id)]["queued"] == 50
+        assert bm.call_count == 1
+        assert dm.call_count == 1
 
-    def test_projected_over_limit_accounts_for_holds(self):
+    def test_worst_case_over_headroom_with_holds_queued(self):
         """max_credits=5, spend=2.00, holds=2.80 -> headroom=0.20; 20 calls * 0.02 = 0.40."""
         run_test_id = uuid.uuid4()
         execution = _make_execution(run_test_id)
@@ -497,18 +493,17 @@ class TestQueueEvalsCreditHeadroom:
             patch(
                 "simulate.services.harness_usage.pending_eval_hold_usd",
                 return_value=Decimal("2.8000"),
-            ) as hold_fn,
-            pytest.raises(HostedHarnessErrorCls) as exc_info,
+            ),
         ):
-            HRE.queue_evals_for_finished_calls(execution, [cfg], keep_replaced=False)
+            counts = HRE.queue_evals_for_finished_calls(
+                execution, [cfg], keep_replaced=False
+            )
 
-        assert exc_info.value.status_code == 409
-        assert exc_info.value.code == "run_limit_reached"
-        hold_fn.assert_called_once_with(run_job, include_asking_call=False)
-        assert bm.call_count == 0
-        assert dm.call_count == 0
+        assert counts[str(cfg.id)]["queued"] == 20
+        assert bm.call_count == 1
+        assert dm.call_count == 1
 
-    def test_native_run_projected_over_limit_refused(self):
+    def test_native_run_over_headroom_queued(self):
         """Native run: max_credits=3, spend=2.70, holds=0.10 -> headroom=0.20; 20 calls = 0.40."""
         run_test_id = uuid.uuid4()
         execution = _make_execution(
@@ -531,16 +526,15 @@ class TestQueueEvalsCreditHeadroom:
             patch(
                 "simulate.services.harness_usage.native_pending_eval_hold_usd",
                 return_value=Decimal("0.1000"),
-            ) as hold_fn,
-            pytest.raises(HostedHarnessErrorCls) as exc_info,
+            ),
         ):
-            HRE.queue_evals_for_finished_calls(execution, [cfg], keep_replaced=False)
+            counts = HRE.queue_evals_for_finished_calls(
+                execution, [cfg], keep_replaced=False
+            )
 
-        assert exc_info.value.status_code == 409
-        assert exc_info.value.code == "run_limit_reached"
-        hold_fn.assert_called_once_with(execution, include_asking_call=False)
-        assert bm.call_count == 0
-        assert dm.call_count == 0
+        assert counts[str(cfg.id)]["queued"] == 20
+        assert bm.call_count == 1
+        assert dm.call_count == 1
 
     def test_no_max_credits_allowed(self):
         run_test_id = uuid.uuid4()
@@ -684,7 +678,9 @@ def _patch_regrade_orm(execution, eval_configs, completed_count, run_job):
 
 
 class TestRegradeRunEvalsCreditHeadroom:
-    """Tests for ``regrade_run_evals`` (``run_evaluations`` / ``run_new_evals`` path)."""
+    """``regrade_run_evals`` (``run_evaluations`` / ``run_new_evals`` path) grades a
+    finished run again whatever its credit limit says: resume, the only way to raise
+    that limit, refuses a run whose calls all finished."""
 
     def test_under_limit_allowed(self):
         run_test_id = uuid.uuid4()
@@ -721,7 +717,7 @@ class TestRegradeRunEvalsCreditHeadroom:
         assert pm.call_count == 1
         assert tm.call_count == 1
 
-    def test_at_limit_refused(self):
+    def test_at_limit_graded_again(self):
         run_test_id = uuid.uuid4()
         execution = _make_execution(run_test_id)
         cfg = _make_eval_config(run_test_id)
@@ -737,9 +733,8 @@ class TestRegradeRunEvalsCreditHeadroom:
                 "simulate.services.harness_usage.is_cloud_billing_active",
                 return_value=True,
             ),
-            pytest.raises(HostedHarnessErrorCls) as exc_info,
         ):
-            RR.regrade_run_evals(
+            count = RR.regrade_run_evals(
                 execution.run_test,
                 [str(execution.id)],
                 {str(execution.id): "COMPLETED"},
@@ -747,13 +742,12 @@ class TestRegradeRunEvalsCreditHeadroom:
                 harness_run=True,
             )
 
-        assert exc_info.value.status_code == 409
-        assert exc_info.value.code == "run_limit_reached"
-        assert pm.call_count == 0
-        assert tm.call_count == 0
+        assert count == 5
+        assert pm.call_count == 1
+        assert tm.call_count == 1
 
-    def test_projected_over_limit_refused(self):
-        """30 completed calls * $0.02 = 0.60 credits exceeds 0.40 remaining headroom."""
+    def test_worst_case_over_headroom_graded_again(self):
+        """30 completed calls * $0.02 = 0.60 credits, more than the 0.40 left."""
         run_test_id = uuid.uuid4()
         execution = _make_execution(run_test_id)
         cfg = _make_eval_config(run_test_id)
@@ -775,9 +769,8 @@ class TestRegradeRunEvalsCreditHeadroom:
                 "simulate.services.harness_usage.pending_eval_hold_usd",
                 return_value=Decimal("0.0000"),
             ),
-            pytest.raises(HostedHarnessErrorCls) as exc_info,
         ):
-            RR.regrade_run_evals(
+            count = RR.regrade_run_evals(
                 execution.run_test,
                 [str(execution.id)],
                 {str(execution.id): "COMPLETED"},
@@ -785,12 +778,11 @@ class TestRegradeRunEvalsCreditHeadroom:
                 harness_run=True,
             )
 
-        assert exc_info.value.status_code == 409
-        assert exc_info.value.code == "run_limit_reached"
-        assert pm.call_count == 0
-        assert tm.call_count == 0
+        assert count == 30
+        assert pm.call_count == 1
+        assert tm.call_count == 1
 
-    def test_projected_over_limit_with_holds_and_tool_eval(self):
+    def test_worst_case_over_headroom_with_tool_eval_graded_again(self):
         """10 calls * (1 eval + 1 tool eval) = 20 units = 0.40 > (5.00 - 2.00 - 2.70 = 0.30)."""
         run_test_id = uuid.uuid4()
         execution = _make_execution(run_test_id)
@@ -813,9 +805,8 @@ class TestRegradeRunEvalsCreditHeadroom:
                 "simulate.services.harness_usage.pending_eval_hold_usd",
                 return_value=Decimal("2.7000"),
             ),
-            pytest.raises(HostedHarnessErrorCls) as exc_info,
         ):
-            RR.regrade_run_evals(
+            count = RR.regrade_run_evals(
                 execution.run_test,
                 [str(execution.id)],
                 {str(execution.id): "COMPLETED"},
@@ -824,12 +815,11 @@ class TestRegradeRunEvalsCreditHeadroom:
                 enable_tool_evaluation=True,
             )
 
-        assert exc_info.value.status_code == 409
-        assert exc_info.value.code == "run_limit_reached"
-        assert pm.call_count == 0
-        assert tm.call_count == 0
+        assert count == 10
+        assert pm.call_count == 1
+        assert tm.call_count == 1
 
-    def test_native_run_projected_over_limit_refused(self):
+    def test_native_run_over_headroom_graded_again(self):
         """Native run: max_credits=2, spend=1.50, holds=0.20 -> headroom=0.30; 20 calls = 0.40."""
         run_test_id = uuid.uuid4()
         execution = _make_execution(
@@ -852,9 +842,8 @@ class TestRegradeRunEvalsCreditHeadroom:
                 "simulate.services.harness_usage.native_pending_eval_hold_usd",
                 return_value=Decimal("0.2000"),
             ),
-            pytest.raises(HostedHarnessErrorCls) as exc_info,
         ):
-            RR.regrade_run_evals(
+            count = RR.regrade_run_evals(
                 execution.run_test,
                 [str(execution.id)],
                 {str(execution.id): "COMPLETED"},
@@ -862,10 +851,9 @@ class TestRegradeRunEvalsCreditHeadroom:
                 harness_run=False,
             )
 
-        assert exc_info.value.status_code == 409
-        assert exc_info.value.code == "run_limit_reached"
-        assert pm.call_count == 0
-        assert tm.call_count == 0
+        assert count == 20
+        assert pm.call_count == 1
+        assert tm.call_count == 1
 
     def test_no_max_credits_allowed(self):
         run_test_id = uuid.uuid4()

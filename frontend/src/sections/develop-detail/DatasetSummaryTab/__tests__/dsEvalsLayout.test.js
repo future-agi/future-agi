@@ -33,10 +33,10 @@ describe("dataset Summary evals default layout (one view, A1-37)", () => {
     expect(saved.map((c) => c.id).sort()).toEqual([...ids].sort());
   });
 
-  it("says that errored rows lower the pass rate", () => {
-    // SQL_queries.py get_cells_pass_fail_rates: passed_count / COUNT(*).
+  it("says that errored rows are not part of the pass rate", () => {
+    // functions.py get_pass_fail_stats: passed / (passed + failed).
     const errors = DS_EVALS_COLUMNS.find((c) => c.id === "errors");
-    expect(errors.description).toMatch(/they count against the pass rate/);
+    expect(errors.description).toMatch(/not part of the pass rate/);
   });
 
   it("keeps Version · Dir. · Judge vs human one click away (3 hidden)", () => {

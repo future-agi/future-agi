@@ -3640,7 +3640,9 @@ class DashboardQueryBuilder:
         the widget still renders every other row instead of failing the whole
         query, and ``breakdown_values_omitted`` counts the labels dropped
         without a verdict. ``breakdown_lookup_over_budget`` marks a metric
-        whose lookup was stopped at a read or time limit.
+        whose lookup was stopped at a read or time limit. URL labels too small
+        to be among the published series are not looked up;
+        ``breakdown_series_below_cap`` counts them for ``series_total``.
 
         With ``degrade_on_lookup_error`` (the exact-snapshot worker), a metric
         whose lookup failed is marked degraded instead, so the snapshot is not
@@ -3687,11 +3689,28 @@ class DashboardQueryBuilder:
             widen_on_miss = metric_type == "eval_metric"
             needed: dict[tuple[int, str, str], list[str]] = {}
             parsed_rows: list[tuple[dict, bool, list[str] | None]] = []
+            # Only the largest series are published (``rank_and_cap_series``):
+            # look up those, and as many again in place of withheld ones.
+            totals: dict[str, float] = {}
+            for row in rows:
+                label = row.get("breakdown_value")
+                if isinstance(label, str):
+                    totals[label] = totals.get(label, 0) + (row.get("value") or 0)
+            looked_up = set(
+                sorted(totals, key=totals.__getitem__, reverse=True)[
+                    : 2
+                    * settings.DASHBOARD_BREAKDOWN_MAX_SERIES  # type: ignore[misc]  # a runtime setting
+                ]
+            )
+            below_cap: set[str] = set()
 
             for row in rows:
                 raw_label = row.get("breakdown_value")
                 if not isinstance(raw_label, str) or not value_holds_a_url(raw_label):
                     parsed_rows.append((row, False, None))
+                    continue
+                if raw_label not in looked_up:
+                    below_cap.add(raw_label)
                     continue
                 if not slots:
                     parsed_rows.append((row, True, None))
@@ -3810,6 +3829,8 @@ class DashboardQueryBuilder:
 
             lookups = verdicts_by_slot.values()
             updated_info = dict(metric_info)
+            if below_cap:
+                updated_info["breakdown_series_below_cap"] = len(below_cap)
             if unchecked_labels:
                 updated_info["breakdown_values_omitted"] = len(unchecked_labels)
             if any(verdicts.over_budget for verdicts in lookups):
@@ -3966,6 +3987,7 @@ class DashboardQueryBuilder:
                 series_data["total"] = {}
 
             series_data, series_total = rank_and_cap_series(series_data)
+            series_total += metric_info.get("breakdown_series_below_cap", 0)
 
             # Preserve the ranked order from ``series_data``.
             series = []

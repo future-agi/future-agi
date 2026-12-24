@@ -50,6 +50,33 @@ def test_url_sniff_asks_only_for_the_leading_bytes(monkeypatch):
         "Range": f"bytes=0-{functions_module._URL_SNIFF_BYTES - 1}"
     }
     assert kwargs["refuse_address"] is storage_client.storage_endpoint_address
+    # One link holds the check for at most 30 seconds, whatever the server does.
+    assert (kwargs["timeout"], kwargs["total_timeout"]) == (30, 30)
+
+
+@pytest.mark.unit
+def test_url_sniff_gives_up_on_a_slow_server_after_30_seconds(monkeypatch):
+    # An image sent one byte every 10 seconds: no single read is slow enough to
+    # time out, so only the overall limit ends it. The link then counts as text.
+    now = [0.0]
+    monkeypatch.setattr(ssrf_guard, "_monotonic", lambda: now[0])
+
+    def stream(amount):
+        for byte in PNG_HEADER:
+            now[0] += 10
+            yield bytes([byte])
+
+    response = Mock(status=200, headers=urllib3.HTTPHeaderDict(), stream=stream)
+    address = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 0))]
+    with (
+        patch.object(ssrf_guard.socket, "getaddrinfo", return_value=address),
+        patch.object(ssrf_guard, "_open_pinned_pool") as open_pool,
+    ):
+        open_pool.return_value.request.return_value = response
+        result = functions_module.detect_input_type("https://slow.example/pic")
+
+    assert result == {"type": "text"}
+    assert now[0] == 30
 
 
 @pytest.mark.unit

@@ -506,7 +506,7 @@ export default function QueueSettingsTab({ queue, queueId, creatorId }) {
                 <FormHelperText sx={{ ml: 0 }}>
                   {needsSeveralAnnotators
                     ? "Round Robin and Load Balanced give each item to one annotator, so they need 1 annotation per item."
-                    : "Round Robin and Load Balanced give each new item, and each waiting item that nobody has, to one annotator."}
+                    : "Round Robin and Load Balanced give each new item to one annotator, and waiting items without their own annotator when you switch from Manual. Items already assigned to all annotators stay open to all of them."}
                 </FormHelperText>
               </FormControl>
             </Stack>

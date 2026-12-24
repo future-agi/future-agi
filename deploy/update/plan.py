@@ -31,7 +31,6 @@ from typing import (
 
 from .envfile import _VALUE_RE as TAG_VALUE_RE
 from .envfile import example_keys
-from .frontend_listener import frontend_listener_problems
 from .gateway_order import check_gateway_version_order
 from .install import (
     COMPONENT_VARIABLES,
@@ -1925,11 +1924,7 @@ def build_plan(
             f"{remedy} (INSTALLATION.md › Code evals and the sandbox), then check again"
         )
     if something_to_do:
-        # An override written for the UI image that ran as root would leave the dashboard down after the restart.
-        reasons.extend(
-            f"{problem}, then check again"
-            for problem in frontend_listener_problems(active_services)
-        )
+        # Up to v1.68 this ran code evals inside the backend and workers.
         fallback = (installation.env.get("CODE_EXECUTOR_LOCAL_FALLBACK") or "").lower()
         if installation.mode != "standalone" and fallback in ("true", "1", "yes"):
             notes.append(

@@ -137,6 +137,8 @@ _SOURCE_UPLOAD_MAX_BYTES = PREBUILD_MAX_BYTES
 _SOURCE_UPLOAD_MAX_FILES = PREBUILD_MAX_FILES
 # Multipart framing and one `paths` field per file, on top of the files themselves.
 _SOURCE_UPLOAD_FRAMING_BYTES = 8 * _MIB
+# An uploaded folder can keep its own source under these names, so they are stored.
+_UPLOAD_SKIP_DIRS = PREBUILD_SKIP_DIRS - {"build", "dist", "target", "site-packages"}
 
 
 def _receive_source_zip(request, store) -> Response:
@@ -2182,62 +2184,6 @@ def _public_prebuild_gate(gate: Mapping[str, Any] | None) -> dict[str, Any] | No
     }
 
 
-_KNOWN_AGENT_SERVICE_API_KEYS = frozenset(
-    {
-        "ARCADE_API_KEY",
-        "ARK_API_KEY",
-        "ASSEMBLYAI_API_KEY",
-        "BRAVE_API_KEY",
-        "BROWSERBASE_API_KEY",
-        "CEREBRAS_API_KEY",
-        "CHUNKR_API_KEY",
-        "COMPOSIO_API_KEY",
-        "DASHSCOPE_API_KEY",
-        "DAYTONA_API_KEY",
-        "DEEPSEEK_API_KEY",
-        "E2B_API_KEY",
-        "EXA_API_KEY",
-        "EXA_SEARCH_API_KEY",
-        "FAL_API_KEY",
-        "FIRECRAWL_API_KEY",
-        "FIREWORKS_API_KEY",
-        "GLADIA_API_KEY",
-        "GOOGLE_GEMINI_API_KEY",
-        "GOOGLE_GENERATIVE_AI_API_KEY",
-        "HUGGINGFACE_API_KEY",
-        "HUME_API_KEY",
-        "JINA_API_KEY",
-        "LANGCHAIN_API_KEY",
-        "LANGSMITH_API_KEY",
-        "LMNT_API_KEY",
-        "MEM0_API_KEY",
-        "MOONSHOT_API_KEY",
-        "NEBIUS_API_KEY",
-        "NIM_API_KEY",
-        "NVIDIA_API_KEY",
-        "OPENROUTER_API_KEY",
-        "PERPLEXITY_API_KEY",
-        "PINECONE_API_KEY",
-        "PLAYHT_API_KEY",
-        "QDRANT_API_KEY",
-        "REPLICATE_API_KEY",
-        "RIME_API_KEY",
-        "SAMBANOVA_API_KEY",
-        "SERPAPI_API_KEY",
-        "SERPER_API_KEY",
-        "SONIOX_API_KEY",
-        "SPEECHMATICS_API_KEY",
-        "TAVILY_API_KEY",
-        "TOGETHER_API_KEY",
-        "VOYAGE_API_KEY",
-        "WEAVIATE_API_KEY",
-        "XAI_API_KEY",
-        "ZEP_API_KEY",
-        "ZHIPUAI_API_KEY",
-    }
-)
-
-
 def _merge_required_env_detectors(
     *,
     source_required: AbstractSet[str],
@@ -2247,14 +2193,13 @@ def _merge_required_env_detectors(
     gate_required: AbstractSet[str],
     gate_optional: AbstractSet[str],
     verifiable: AbstractSet[str],
-    recognized_source_keys: AbstractSet[str],
     model_provider_keys: AbstractSet[str],
     family_aliases: AbstractSet[str],
 ) -> tuple[set[str], set[str], set[str], set[str], set[str]]:
     hard_source = source_required - source_nullable
     conditional_keys = ((source_optional | source_nullable) - hard_source) & verifiable
     effective_scan_required = scan_required - (conditional_keys - model_provider_keys)
-    merged_required = (source_required & recognized_source_keys) | (
+    merged_required = (source_required & verifiable) | (
         effective_scan_required - family_aliases
     )
     strict_model_keys = (
@@ -2327,9 +2272,6 @@ def _connector_credential_readiness(
     # another model key is already strictly required and the scan listed multiple
     # nullable selector alternatives); other scan names are always required.
     # Runner-reserved names are stripped so preflight never asks for platform keys.
-    recognized_source_keys = verifiable | (
-        _KNOWN_AGENT_SERVICE_API_KEYS - family_aliases
-    )
     safe_source_keys = set(filter_user_environment_names(source_api_keys))
     safe_optional_keys = set(filter_user_environment_names(optional_source_api_keys))
     safe_nullable_keys = set(filter_user_environment_names(nullable_source_api_keys))
@@ -2350,7 +2292,6 @@ def _connector_credential_readiness(
         gate_required=safe_gate_required,
         gate_optional=safe_gate_optional,
         verifiable=verifiable,
-        recognized_source_keys=recognized_source_keys,
         model_provider_keys=MODEL_PROVIDER_API_KEYS,
         family_aliases=family_aliases,
     )
@@ -8785,7 +8726,7 @@ class HostedHarnessProvider:
         filtered_pairs = [
             (uploaded, raw_path)
             for uploaded, raw_path in zip(files, paths, strict=True)
-            if not PREBUILD_SKIP_DIRS.intersection(
+            if not _UPLOAD_SKIP_DIRS.intersection(
                 str(raw_path or "").replace("\\", "/").split("/")
             )
         ]

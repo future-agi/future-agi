@@ -38,6 +38,7 @@ from temporalio.exceptions import ApplicationError
 
 from ee.voice.exceptions import (
     CallDataFetchError,
+    CallNotPlacedError,
     PermanentCallDataFetchError,
     VapiCallDataFetchError,
     VapiPermanentCallDataFetchError,
@@ -233,10 +234,13 @@ def _is_confirmed_pre_dial_rejection(exc: BaseException) -> bool:
     """Return True only when the error proves the provider did not dial.
 
     HTTP 4xx responses other than 408 (request timeout) confirm the provider
-    rejected the trigger without placing a call. Network timeouts, 5xx
-    responses, missing call IDs, and unknown errors are ambiguous and keep
-    the marker so Temporal retries cannot double-dial.
+    rejected the trigger without placing a call, and CallNotPlacedError says so
+    itself. Network timeouts, 5xx responses, missing call IDs, and unknown
+    errors are ambiguous and keep the marker so Temporal retries cannot
+    double-dial.
     """
+    if isinstance(exc, CallNotPlacedError):
+        return True
     status_code: object = getattr(exc, "status_code", None)
     if status_code is None:
         response: object = getattr(exc, "response", None)

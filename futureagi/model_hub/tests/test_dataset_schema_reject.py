@@ -542,6 +542,42 @@ def test_a_trace_import_leaves_out_what_does_not_match(dataset, monkeypatch):
     assert sorted(question.cell_set.values_list("value", flat=True)) == ["Bye", "Hi"]
 
 
+@pytest.mark.parametrize(
+    ("enforce", "stored"),
+    [
+        ("off", "Hello\nWorld é"),
+        ("check", "Hello\nWorld é"),
+        # Only here must a json cell parse, or the row would be refused.
+        ("reject", '"Hello\\nWorld é"'),
+    ],
+)
+def test_trace_text_in_a_json_column_is_quoted_only_where_it_must_parse(
+    workspace, user, monkeypatch, enforce, stored
+):
+    from contextlib import nullcontext
+
+    from tracer.tasks import dataset as tasks
+
+    dataset = _dataset(workspace, user, "Traces", enforce, {"type": "object"})
+    turns = dataset.column_set.get(name="turns")
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.get_reader", lambda: nullcontext(object())
+    )
+    monkeypatch.setattr(
+        tasks,
+        "_export_span_rows",
+        lambda *args, **kwargs: {
+            "s1": {"id": "s1", "trace_id": "t1", "input": "Hello\nWorld é"}
+        },
+    )
+
+    tasks.write_spans_to_dataset(
+        ["s1"], str(dataset.id), [{"column_id": str(turns.id), "span_field": "input"}]
+    )
+
+    assert turns.cell_set.get().value == stored
+
+
 GOOD_TRACE = "11111111-1111-4111-8111-111111111111"
 BAD_TRACE = "22222222-2222-4222-8222-222222222222"
 

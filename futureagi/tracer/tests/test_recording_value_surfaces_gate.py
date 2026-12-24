@@ -21,6 +21,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 from clickhouse_driver.errors import ErrorCodes, ServerException
 
+from tracer.services.clickhouse.application_read_policy import (
+    application_read_settings,
+)
 from tracer.services.clickhouse.exact_attribute_detail import (
     read_exact_attribute_detail,
 )
@@ -30,6 +33,9 @@ from tracer.services.clickhouse.filter_value_reads import (
     read_session_message_filter_values,
     read_span_system_filter_value_cursor_page,
     read_span_system_filter_values,
+)
+from tracer.services.clickhouse.query_builders.dataset_dashboard import (
+    DatasetQueryBuilder,
 )
 from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.clickhouse.v2.query_builders.dashboard import (
@@ -1892,6 +1898,39 @@ def test_an_hour_over_the_read_limit_leaves_the_open_values_unchecked(monkeypatc
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("error", "over_budget"),
+    [
+        (ServerException("timeout", code=ErrorCodes.TIMEOUT_EXCEEDED), True),
+        (TimeoutError("ClickHouse read deadline exhausted"), True),
+        # A busy server or a lost connection may answer a retry.
+        (
+            ServerException("busy", code=ErrorCodes.TOO_MANY_SIMULTANEOUS_QUERIES),
+            False,
+        ),
+        (ConnectionError("lost"), False),
+    ],
+)
+def test_only_a_limit_of_the_read_itself_is_over_budget(
+    monkeypatch, error, over_budget
+):
+    _stub_recording_visibility(monkeypatch)
+
+    def failing_evidence(statement, params, settings, timeout_ms):
+        if "sv_values" in params:
+            return _standard_store()(statement, params, settings, timeout_ms)
+        raise error
+
+    for execute in (MagicMock(side_effect=error), failing_evidence):
+        verdicts = _decide_over_the_window(
+            execute, [RECORDING_URL_KEPT], slice_over_budget=True
+        )
+        assert verdicts.omitted == {RECORDING_URL_KEPT}
+        assert verdicts.over_budget is over_budget
+        assert verdicts.errored is not over_budget
+
+
+@pytest.mark.unit
 def test_attribute_detail_over_the_read_limit_is_still_published(monkeypatch):
     _stub_recording_visibility(monkeypatch)
     rows = [
@@ -1925,6 +1964,9 @@ def test_attribute_detail_over_the_read_limit_is_still_published(monkeypatch):
         "plain",
     ]
     assert [item["value"] for item in unchecked["top_values"]] == ["plain"]
+    # The panel is told that a value is missing.
+    assert unchecked["top_values_omitted"] == 1
+    assert "top_values_omitted" not in sliced
     for payload in (sliced, unchecked):
         assert payload["count"] == 4
         assert exact_payload_is_complete(payload) is True
@@ -1949,15 +1991,19 @@ def test_dashboard_user_breakdown_checks_user_ids_that_are_urls(
         RECORDING_URL_WITHHELD: END_USER_WITHHELD_ID,
         RECORDING_URL_KEPT: END_USER_KEPT_ID,
     }
-    analytics = SimpleNamespace(
-        execute_ch_query=lambda _sql, params, **_kw: SimpleNamespace(
+    lookup_settings: list[dict[str, Any]] = []
+
+    def fake_ch_query(_sql, params, *, settings, **_kwargs):
+        lookup_settings.append(settings)
+        return SimpleNamespace(
             data=[
                 {"val": value, "end_user_id": user_ids[value]}
                 for value in params["url_values"]
                 if value in user_ids
             ]
         )
-    )
+
+    analytics = SimpleNamespace(execute_ch_query=fake_ch_query)
     metric = {"id": "m", "name": "m", "type": metric_type, "aggregation": "count"}
     builder = DashboardQueryBuilderV2(
         _dashboard_config(
@@ -1989,11 +2035,83 @@ def test_dashboard_user_breakdown_checks_user_ids_that_are_urls(
     # The withheld user is not counted, only the one nothing was found for.
     assert info["breakdown_values_omitted"] == 1
     assert info["query_complete"] is True
+    # The user ids are written into the statement, past the server's 256 KiB
+    # default when a widget holds many long ones.
+    [sent] = lookup_settings
+    assert application_read_settings(sent)["max_query_size"] == 16 * 1024 * 1024
 
     # With nothing to look the users up in, none of them is served.
     info, labels = gated()
     assert labels == ["alice"]
     assert info["breakdown_values_omitted"] == 3
+
+
+@pytest.mark.unit
+def test_dashboard_breakdown_looks_up_only_labels_that_can_be_published(
+    monkeypatch, settings
+):
+    # Two hundred URL groups and one without a link, at most ten published:
+    # the twenty largest are looked up, the rest are only counted.
+    settings.DASHBOARD_BREAKDOWN_MAX_SERIES = 10
+    _stub_recording_visibility(monkeypatch)
+    labels = [f"https://app.example.test/{index}" for index in range(200)]
+    kept = [{"project_id": PROJECT_ID, "trace_id": KEPT_TRACE}]
+    withheld = [{"project_id": PROJECT_ID, "trace_id": WITHHELD_TRACE}]
+    store = _standard_store(
+        extra_sources={
+            # The largest group is withheld: the eleventh takes its place.
+            label: withheld if index == 199 else kept
+            for index, label in enumerate(labels)
+        }
+    )
+    metric = {
+        "id": "m",
+        "name": "trace_count",
+        "type": "system_metric",
+        "aggregation": "count",
+    }
+    config = _dashboard_config(
+        metric=metric,
+        breakdowns=[{"type": "custom_attribute", "name": "recording_url"}],
+    )
+    builder = DashboardQueryBuilderV2(config)
+    # Two buckets of each group: it is ranked by their sum.
+    rows = [
+        {
+            "time_bucket": datetime(2026, 4, day, tzinfo=UTC),
+            "breakdown_value": label,
+            "value": index * weight,
+        }
+        for day, weight in ((1, 1), (2, 3))
+        for index, label in enumerate(labels)
+    ]
+    rows.append(
+        {
+            "time_bucket": datetime(2026, 4, 1, tzinfo=UTC),
+            "breakdown_value": "no link",
+            "value": 0,
+        }
+    )
+    gated = builder.gate_breakdown_results(
+        [(builder.metric_info(metric), rows)],
+        organization=SimpleNamespace(id=ORG_ID),
+        trace_execute=store,
+    )
+
+    asked = [p["sv_values"] for _sql, p in store.calls if "sv_values" in p]
+    assert [set(values) for values in asked] == [set(labels[180:])]
+    # A widget with trace metrics only, and one mixed with dataset metrics.
+    for published in (
+        builder.format_results(gated, gate_breakdowns=False),
+        DatasetQueryBuilder(config).format_results(gated),
+    ):
+        [result] = published["metrics"]
+        assert [s["name"] for s in result["series"]] == labels[198:188:-1]
+        # Every group but the withheld one.
+        assert result["series_total"] == 200
+        assert result["series_truncated"] is True
+        assert "breakdown_values_omitted" not in result
+        assert "breakdown_series_below_cap" not in result
 
 
 @pytest.mark.unit

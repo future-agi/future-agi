@@ -2373,7 +2373,8 @@ class ExperimentDetailV2Serializer(serializers.ModelSerializer):
                     and template.workspace.organization_id == workspace.organization_id
                 )
             )
-        return template.workspace_id == workspace.id
+        # The eval picker offers a template with no workspace in every workspace.
+        return template.workspace_id in (None, workspace.id)
 
     def get_user_eval_metrics(self, obj):
         # Single query: M2M JOIN + select_related for template/workspace/pinned_version FKs

@@ -177,7 +177,12 @@ class CICDEvaluationItemSerializer(serializers.Serializer):
                 eval_template_scope_q(organization, workspace)
             ).get(name=eval_template_name)
         except EvalTemplate.DoesNotExist:
-            msg = f"Evaluation template with name '{eval_template_name}' not found."
+            # The same answer whether or not another workspace has the name.
+            msg = (
+                f"Evaluation template with name '{eval_template_name}' not found. "
+                "A run can use the evaluators of its project's workspace and the "
+                "built-in ones."
+            )
             raise serializers.ValidationError({"eval_template": msg}) from None
         except EvalTemplate.MultipleObjectsReturned:
             msg = (

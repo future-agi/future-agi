@@ -9741,6 +9741,27 @@ class RestoreExecutionContractTests(unittest.TestCase):
                 execution_files(plain(prepared.manifest), authority, raw)
 
 
+class CodeEvalFallbackNoteTests(PlanTestCase):
+    """CODE_EXECUTOR_LOCAL_FALLBACK ran code evals in the workers up to v1.68."""
+
+    def test_the_removed_setting_is_a_note_and_never_blocks(self):
+        for value, noted in (("true", True), ("Yes", True), ("false", False)):
+            with self.subTest(value=value):
+                plan = self.plan(
+                    self.distributed(
+                        PREVIOUS, extra_env={"CODE_EXECUTOR_LOCAL_FALLBACK": value}
+                    )
+                )
+                self.assertEqual(
+                    (plan["decision"], plan["reasons"]), (UPDATE_AVAILABLE, [])
+                )
+                self.assertEqual(
+                    any("CODE_EXECUTOR_LOCAL_FALLBACK" in n for n in plan["notes"]),
+                    noted,
+                    plan["notes"],
+                )
+
+
 class ExecutorAppArmorProfileTests(PlanTestCase):
     """Only ./bin/install loads the code-executor's AppArmor profile.
 

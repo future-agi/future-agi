@@ -328,13 +328,14 @@ def _gate_detail_top_values(
     top_values: list[dict[str, Any]],
     organization: Any,
     trace_execute: EvidenceExecute | None,
-) -> tuple[list[dict[str, Any]], bool]:
+) -> tuple[list[dict[str, Any]], bool, int]:
     """Gate URL-bearing top values by their source traces' recording verdict.
 
     Only URL-bearing values with a keeping source trace are served. Values
     that are withheld or cannot be verified (no source trace, a failed or
-    timed-out lookup, a read-only lane) are dropped. Returns the gated values
-    and whether a lookup errored. A detail with no errored lookup, one stopped
+    timed-out lookup, a read-only lane) are dropped. Returns the gated values,
+    whether a lookup errored, and how many values were dropped without a
+    verdict. A detail with no errored lookup, one stopped
     at a read or time limit included, stays complete so its counts, types, and
     non-URL values are still published; an errored one is marked degraded by
     the caller so the exact snapshot is not published and the refresh is
@@ -364,10 +365,11 @@ def _gate_detail_top_values(
                 extra_decoded[raw_json] = decoded
 
     if not any(url_flags):
-        return top_values, False
+        return top_values, False, 0
 
     memo: dict[Any, Any] = {}
     errored = False
+    unchecked = 0
     # The detail runs only in the exact-aggregation worker; give the gate the
     # same wall as the detail statement instead of the 5 s foreground default.
     deadline = ReadDeadline.start(EXACT_ATTRIBUTE_DETAIL_QUERY_TIMEOUT_MS)
@@ -389,6 +391,7 @@ def _gate_detail_top_values(
         )
         served_strings = string_verdicts.served
         errored = errored or string_verdicts.errored
+        unchecked += len(string_verdicts.omitted)
 
     served_extra: frozenset[str] = frozenset()
     if extra_candidates:
@@ -412,6 +415,7 @@ def _gate_detail_top_values(
         )
         served_extra = extra_verdicts.served
         errored = errored or extra_verdicts.errored
+        unchecked += len(extra_verdicts.omitted)
 
     gated: list[dict[str, Any]] = []
     for row, entry, holds_url in zip(ranked_rows, top_values, url_flags, strict=True):
@@ -427,7 +431,7 @@ def _gate_detail_top_values(
             if isinstance(raw_json, str) and raw_json in served_extra:
                 gated.append(entry)
 
-    return gated, errored
+    return gated, errored, unchecked
 
 
 def read_exact_attribute_detail(
@@ -536,7 +540,7 @@ def read_exact_attribute_detail(
         }
         for row in ranked_rows
     ]
-    top_values, url_lookup_errored = _gate_detail_top_values(
+    top_values, url_lookup_errored, values_omitted = _gate_detail_top_values(
         project_id=str(project_id),
         attribute_key=key,
         window_start=start,
@@ -554,6 +558,8 @@ def read_exact_attribute_detail(
         "unique_values": unique_values,
         "top_values": top_values,
     }
+    if values_omitted:
+        payload["top_values_omitted"] = values_omitted
     if url_lookup_errored:
         # A failed or timed-out URL lookup left values unchecked: never publish
         # this as a complete snapshot, so the refresh is retried.

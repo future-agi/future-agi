@@ -11,7 +11,7 @@ export const DS_EVALS_TIPS = {
     "Share of scored rows that pass the eval's threshold. Lowest first.",
   mean: "Average score. Pass/Fail evals have no mean.",
   scored: "Rows with a result, of all rows in view.",
-  errors: "Rows where the eval errored (they count against the pass rate).",
+  errors: "Rows where the eval errored (not part of the pass rate).",
   agreement:
     "How often the eval agrees with your reviewers' labels, and Cohen's kappa.",
 };

@@ -277,10 +277,24 @@ def test_a_new_row_runs_and_the_unchanged_rows_keep_their_results(
     )
     before = ExperimentsTable.no_workspace_objects.count()
 
-    preview = _preview(auth_client, source, settings)
+    def locked(queries):
+        """The models it locks rows of; Dataset only when it is the source, not
+        the experiment's own copy."""
+        locks = [q["sql"] for q in queries if " FOR UPDATE" in q["sql"]]
+        return {
+            model
+            for model in (Dataset, Row, Column, ExperimentRun)
+            for sql in locks
+            if sql.split(' FROM "', 1)[1].startswith(f'{model._meta.db_table}"')
+            and (model is not Dataset or dataset.id.hex in sql.replace("-", ""))
+        }
+
+    with CaptureQueriesContext(connection) as queries:
+        preview = _preview(auth_client, source, settings)
 
     assert _counts(preview) == [(0, 3, 1, None)]
     assert ExperimentsTable.no_workspace_objects.count() == before
+    assert locked(queries) == set()
 
     with CaptureQueriesContext(connection) as queries:
         created, start = _carried_create(auth_client, source, settings)
@@ -290,9 +304,7 @@ def test_a_new_row_runs_and_the_unchanged_rows_keep_their_results(
     assert (carry["carried"], carry["to_run"]) == (3, 1)
     start.assert_called_once()
     # Unlike the count, the create keeps what it copies from changing meanwhile.
-    locks = [q["sql"] for q in queries if " FOR UPDATE" in q["sql"]]
-    for model in (Dataset, Row, Column, ExperimentRun):
-        assert any(f'FROM "{model._meta.db_table}"' in sql for sql in locks), model
+    assert locked(queries) == {Dataset, Row, Column, ExperimentRun}
     (context,) = start.call_args.kwargs["native_runs"].values()
     assert context["row_count"] == 1
     experiment = ExperimentsTable.objects.get(

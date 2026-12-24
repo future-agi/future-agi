@@ -2204,6 +2204,7 @@ class ColumnConfigView(APIView):
             organization_id,
             workspace,
             has_global_workspace_access=has_global_workspace_access,
+            include_unassigned=True,
         )
         if str(evaluation.template_id) not in visible_ids:
             config.pop("template_config", None)
@@ -4006,10 +4007,12 @@ class GetDatasetTableView(APIView):
                 # The grid labels its filters from its first, unfiltered page. It
                 # reads that page every 5 seconds while something runs; the
                 # filter bar reads one row, only when it opens or after a save.
+                # The status shown, as the web app decides by it: a running prompt
+                # or evaluation leaves its column's own status alone.
                 refreshed = page_size > 1 and (
                     is_processing_data
                     or any(
-                        column.status in REFRESHED_STATUSES for column in all_columns
+                        item["status"] in REFRESHED_STATUSES for item in column_config
                     )
                 )
                 count_rows = refreshed_grid_counts if refreshed else grid_counts
@@ -8913,6 +8916,7 @@ class GetEvalsListView(APIView):
             getattr(req_org, "id", None),
             workspace,
             has_global_workspace_access=has_global_access,
+            include_unassigned=True,
         )
         user_evals_list = [
             ue

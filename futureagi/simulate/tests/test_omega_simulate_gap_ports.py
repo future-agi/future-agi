@@ -255,10 +255,18 @@ class TestValidationAndAdapterHardening:
         job = SimpleNamespace(environment_version_id=uuid4(), suite_version_id=None)
         assert _unchanged(MagicMock(), job, "rev-1") is False
 
-    def test_agent_fix_github_refuses_when_platform_app_refused(self):
-        from simulate.services import agent_fix_github
-        from simulate.services.hosted_harness import HostedHarnessError
+    def test_agent_fix_github_goes_on_where_the_app_serves_several_organizations(
+        self, settings
+    ):
+        """The installation is an active connection of the fix's organization, checked
+        by github_ship_source; how many organizations the App serves decides nothing."""
+        from simulate.services import agent_fix_github, github_app_tenancy
 
+        class PatchRead(Exception):
+            pass
+
+        settings.GITHUB_APP_ID = "1"
+        settings.GITHUB_APP_PRIVATE_KEY = "key"
         candidate = SimpleNamespace(
             fix_run=SimpleNamespace(
                 id=uuid4(),
@@ -282,15 +290,18 @@ class TestValidationAndAdapterHardening:
                 return_value=("inst-1", "org/repo", "main", "a" * 40),
             ),
             patch.object(
-                agent_fix_github, "platform_github_app_refused", return_value=True
+                github_app_tenancy, "_live_org_ids", return_value=[uuid4(), uuid4()]
+            ),
+            patch.object(
+                agent_fix_github, "verified_candidate_patch", side_effect=PatchRead
             ),
         ):
-            with pytest.raises(HostedHarnessError) as exc_info:
+            assert github_app_tenancy.platform_github_app_refused() is True
+            with pytest.raises(PatchRead):
                 agent_fix_github.open_pull_request(
                     candidate,  # type: ignore[arg-type]
                     user=SimpleNamespace(id=uuid4()),
                 )
-            assert exc_info.value.code == "fix_github_not_connected"
 
     def test_no_syntax_errors_in_rehost_admission(self):
         source = Path(__file__).resolve().parents[1] / (

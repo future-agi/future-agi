@@ -6,8 +6,9 @@ name, an IP literal, an IPv4-mapped address) is still refused when the host
 resolves to an address and port a storage endpoint listens on. Redirects are
 followed one hop at a time with the same checks, and the storage client's own
 pool follows none. Every other audio download is refused there too; only the
-usage helper's download of the URL its own upload returned is not. The
-duration probe reads an object in our bucket by key, with no HTTP. Hosts,
+usage helper's download of the URL its own upload returned is not, nor the
+duration probe's download of a recording whose key names nobody. The duration
+probe reads any other object in our bucket by key, with no HTTP. Hosts,
 addresses and bytes are synthetic; nothing leaves the process.
 """
 
@@ -41,6 +42,8 @@ ADDRESSES: dict[str, str] = {
     # address, one elsewhere.
     "recordings.vapi.ai": STORAGE_ADDRESS,
     "storage.vapi.ai": "8.8.8.8",
+    # Our bucket on hosted S3.
+    f"{BUCKET}.s3.us-east-1.amazonaws.com": "8.8.4.4",
 }
 OTHER_KEY = f"tempcust/{OTHER_ORG}/{UPLOAD}.wav"
 
@@ -83,6 +86,10 @@ def network(monkeypatch) -> Iterator[SimpleNamespace]:
         patch("tfc.utils.storage.UPLOAD_BUCKET_NAME", BUCKET),
         patch("tfc.utils.storage.get_storage_client", return_value=client),
         patch("tfc.utils.storage.time.sleep"),
+        patch(
+            "tfc.utils.storage._organization_exists",
+            side_effect={ORG, OTHER_ORG}.__contains__,
+        ),
     ):
         open_pool.return_value.request.side_effect = lambda *a, **k: _upstream(
             200, AUDIO, {"Content-Type": "audio/wav"}
@@ -510,6 +517,7 @@ def test_the_duration_probe_reads_our_own_object_by_key(network):
 
 CALL = "6a6a6a6a-6a6a-4a6a-8a6a-6a6a6a6a6a6a"
 OTHER_CALL = "6b6b6b6b-6b6b-4b6b-8b6b-6b6b6b6b6b6b"
+HOSTED = f"https://{BUCKET}.s3.us-east-1.amazonaws.com"
 
 
 def _calls_and_no_projects():
@@ -560,16 +568,68 @@ def test_our_own_audio_link_put_into_a_dataset_is_kept(network, key):
         f"tempcust/{UPLOAD}/{UPLOAD}.mp3",
         f"tempaudio/{UPLOAD}",
         f"harness-design-documents/{UPLOAD}.mp3",
+        # Another organization's id where a provider's call id may stand: as
+        # written, without dashes, percent-encoded. Not that form: a folder more.
+        f"call-recordings/{OTHER_ORG}/1700000000_recording.mp3",
+        f"call-recordings/{OTHER_ORG.replace('-', '')}/1700000000_recording.mp3",
+        f"call-recordings/%34{OTHER_ORG[1:]}/1700000000_recording.mp3",
+        f"call-recordings/{UPLOAD}/vapi/1700000000_recording.mp3",
     ],
 )
-def test_an_audio_link_of_another_owner_is_not_measured(network, key):
+@pytest.mark.parametrize("base", [f"https://files.example.test/{BUCKET}", HOSTED])
+def test_an_audio_link_of_another_owner_is_not_measured(network, base, key):
     projects, calls = _calls_and_no_projects()
     with projects, calls, pytest.raises(OwnStorageAudioRefused):
-        storage.upload_audio_to_s3_duration(
-            f"https://files.example.test/{BUCKET}/{key}", org_id=ORG
-        )
+        storage.upload_audio_to_s3_duration(f"{base}/{key}", org_id=ORG)
     network.client.get_object.assert_not_called()
     network.open_pool.assert_not_called()
+
+
+# Older call recordings, filed under the voice provider's own call id (a UUID
+# from Vapi, not one from Retell): nothing in the key says whose they are.
+@pytest.mark.parametrize("call_id", [UPLOAD, "call_0f0f0f0f0f0f0f0f"])
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        # A dataset's cell, with its organization and (a cell written through
+        # dataset_cell_media) without one; audio attached to a prompt.
+        {"object_key": f"audio/{UPLOAD}/{UPLOAD}", "org_id": ORG},
+        {"object_key": f"audio/{UPLOAD}/{UPLOAD}"},
+        {"key_prefix": f"tempcust/{ORG}", "org_id": ORG},
+    ],
+)
+@pytest.mark.parametrize(
+    # Hosted, and a self-hosted store that has a public address.
+    "base",
+    [HOSTED, f"https://files.example.test/{BUCKET}"],
+)
+def test_a_provider_recording_is_measured_by_its_link_only(
+    network, base, call_id, arguments
+):
+    link: str = f"{base}/call-recordings/{call_id}/{UPLOAD}.mp3"
+    projects, calls = _calls_and_no_projects()
+    with (
+        projects,
+        calls,
+        patch("tfc.utils.storage.get_audio_duration", return_value=2.5) as measure,
+    ):
+        assert storage.upload_audio_to_s3_duration(link, **arguments) == (link, 2.5)
+        measure.assert_called_once_with(AUDIO)
+        network.open_pool.assert_called_once()
+        # Neither a bucket that refuses the link nor a store on a private
+        # address is read around with our own credentials.
+        network.open_pool.return_value.request.side_effect = lambda *a, **k: _upstream(
+            403
+        )
+        with pytest.raises(ValueError, match="403"):
+            storage.upload_audio_to_s3_duration(link, **arguments)
+        assert network.open_pool.call_count == 2
+        private = dict.fromkeys(ADDRESSES, "10.0.0.9")
+        with patch.dict(ADDRESSES, private), pytest.raises(ValueError):
+            storage.upload_audio_to_s3_duration(link, **arguments)
+        assert network.open_pool.call_count == 2
+    network.client.get_object.assert_not_called()
+    network.client.put_object.assert_not_called()
 
 
 def test_the_duration_probe_downloads_other_urls_without_the_opt_out(network):

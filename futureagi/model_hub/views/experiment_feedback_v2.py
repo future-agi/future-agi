@@ -586,6 +586,16 @@ class ExperimentFeedbackSubmitV2View(APIView):
         ):
             # Base eval: source_id = str(metric_id)
             metric_id = source_id
+            # Without rows the worker skips a base evaluation that has cells, and
+            # the scores emptied below would never come back.
+            row_ids = row_ids or [
+                str(row_pk)
+                for row_pk in Row.objects.filter(
+                    dataset_id=snapshot_dataset_id, deleted=False
+                )
+                .order_by("order")
+                .values_list("id", flat=True)
+            ]
 
             eval_column_ids = list(
                 Column.objects.filter(

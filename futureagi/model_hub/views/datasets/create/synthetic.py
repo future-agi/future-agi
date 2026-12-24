@@ -631,20 +631,32 @@ class UpdateSyntheticDatasetConfigView(APIView):
                         dataset.dataset_config.pop("synthetic_generation_status", None)
                     dataset.save()
 
-                request_uuid = task_manager.start_task(str(dataset.id))
-                # Clear again after registering request_uuid so a replaced run
-                # that failed before start_task cannot leave a stale error behind.
-                clear_synthetic_generation_error(dataset.id, request_uuid)
-                create_synthetic_dataset.delay(
-                    validated_data=validated_data,
-                    dataset_id=dataset.id,
-                    organization_id=(
-                        getattr(request, "organization", None)
-                        or request.user.organization
-                    ).id,
-                    creating_synthetic_dataset=True,
-                    request_uuid=request_uuid,
-                )
+                    # One unit: a job that cannot be started leaves the dataset as
+                    # it was. A job that starts before the commit waits for it, as
+                    # it locks the dataset first.
+                    request_uuid = task_manager.start_task(str(dataset.id))
+                    try:
+                        # Clear again after registering request_uuid so a replaced
+                        # run that failed before start_task cannot leave a stale
+                        # error behind.
+                        clear_synthetic_generation_error(dataset.id, request_uuid)
+                        create_synthetic_dataset.delay(
+                            validated_data=validated_data,
+                            dataset_id=dataset.id,
+                            organization_id=(
+                                getattr(request, "organization", None)
+                                or request.user.organization
+                            ).id,
+                            creating_synthetic_dataset=True,
+                            request_uuid=request_uuid,
+                        )
+                    except Exception:
+                        # The page must not wait for a run that never started, and
+                        # one that did start after all must not replace the rows.
+                        task_manager.stop_task(str(dataset.id), request_uuid)
+                        task_manager.clear_task_data(str(dataset.id))
+                        task_manager.operation_regenerate_key(str(dataset.id), "remove")
+                        raise
                 return self._gm.success_response(
                     {
                         "message": "Synthetic dataset configuration updated successfully. Data generation started.",

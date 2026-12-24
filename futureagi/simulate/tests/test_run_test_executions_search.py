@@ -62,7 +62,9 @@ def test_run_test_executions_search_matches_agent_version_status_and_call_scenar
         scenario=scenario,
         status=CallExecution.CallStatus.COMPLETED,
     )
+    other_id = "ab12cd34-9f8e-4d7c-8b6a-5e4f3d2c1b0a"
     exec_other = TestExecution.no_workspace_objects.create(
+        id=other_id,
         run_test=run_test,
         status=TestExecution.ExecutionStatus.FAILED,
         scenario_ids=[],
@@ -87,3 +89,11 @@ def test_run_test_executions_search_matches_agent_version_status_and_call_scenar
     assert _run_search("Refund Escalation") == {str(exec_match.id)}
     assert _run_search("FAILED") == {str(exec_other.id)}
     assert _run_search("nonexistent-xyz-999") == set()
+
+    # Every run here belongs to the simulation, so its name tells none apart.
+    assert _run_search("Checkout Regression") == set()
+    # A run is found by its id, not by a few characters that are in it.
+    assert _run_search(other_id) == {other_id}
+    assert _run_search("AB12CD34") == {other_id}
+    assert _run_search("b12") == set()
+    assert _run_search("ab12cd3") == set()

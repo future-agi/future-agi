@@ -102,7 +102,8 @@ def test_vapi_find_client_call_handles_null_artifact_and_bounds_list_calls():
             "startedAt": "2026-12-10T10:00:01Z",
             "endedAt": "2026-12-10T10:01:01Z",
             "artifact": None,
-            "messages": [{"role": "user", "message": "hello support"}],
+            # Our "user" is the customer's own assistant, there the "bot".
+            "messages": [{"role": "bot", "message": "hello support"}],
             "phoneNumber": {"number": "+15550001111"},
             "customer": {"number": "+15550002222"},
         },

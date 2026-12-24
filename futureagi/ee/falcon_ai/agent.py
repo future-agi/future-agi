@@ -261,6 +261,9 @@ class AgentLoop:
     # Token budget per turn (input + output). The model is warned at 80%; at
     # 100% the loop stops before another model call or tool batch.
     MAX_TURN_TOKENS = 500000
+    # Evaluations turn the stop off and keep the 80% note: they read large
+    # inputs again on every step and are bounded by their own MAX_ITERATIONS.
+    STOP_AT_TURN_BUDGET = True
 
     def __init__(
         self,
@@ -321,6 +324,8 @@ class AgentLoop:
 
     def _turn_budget_reached(self):
         """True once this turn's input + output tokens reach MAX_TURN_TOKENS."""
+        if not self.STOP_AT_TURN_BUDGET:
+            return False
         turn_tokens = self.total_input_tokens + self.total_output_tokens
         return bool(self.MAX_TURN_TOKENS) and turn_tokens >= self.MAX_TURN_TOKENS
 

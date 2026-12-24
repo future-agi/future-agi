@@ -660,6 +660,9 @@ def decide_end_user_url_values(
             settings={
                 **FILTER_VALUE_READ_SETTINGS,
                 "max_result_rows": result_limit,
+                # The values are written into the statement: those of a widget
+                # can be longer than the server's 256 KiB default lets through.
+                "max_query_size": 16 * 1024 * 1024,
             },
         )
     except Exception as exc:  # noqa: BLE001 - unverified URL values are dropped

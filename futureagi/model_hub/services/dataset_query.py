@@ -820,7 +820,7 @@ def _search(datasets: QuerySet, needle: str) -> QuerySet:
     columns = Column.objects.filter(
         dataset=OuterRef("pk"), deleted=False, name__icontains=needle
     )
-    return datasets.annotate(tags_text=_TagsText(F("tags"))).filter(
+    return datasets.annotate(tags_text=_TagsText(F("tags"))).filter(  # type: ignore[no-any-return]  # untyped after annotate
         Q(name__icontains=needle)
         | Q(description__icontains=needle)
         | Q(tags_text__icontains=needle)
@@ -851,7 +851,7 @@ def _ordering(sort_specs: list[tuple[str, bool]], *, starred_first: bool) -> lis
     """The list's one order; the id breaks ties, so no row repeats across pages."""
     order: list[Any] = [F("starred").desc()] if starred_first else []
     for column, descending in sort_specs or [("created_at", True)]:
-        keys = (
+        keys: list[Any] = (
             [Lower("name"), F("name")]
             if column == "name"
             else [F(COUNT_OF_SORT.get(column, column))]
@@ -1137,7 +1137,7 @@ def _counts() -> dict[str, Coalesce]:
 def _visible_datasets(request) -> QuerySet:
     """The datasets the list shows this person, each with their own star."""
     stars = DatasetStar.objects.filter(dataset_id=OuterRef("pk"), user=request.user)
-    return (
+    return (  # type: ignore[no-any-return]  # visible_datasets is untyped
         visible_datasets(request)
         .using(DATABASE_FOR_DATASET_LIST)
         .annotate(starred=Exists(stars))

@@ -1852,13 +1852,15 @@ class _GridFilterListMixin:
     """
 
     def to_internal_value(self, data):
-        named, rest = [], []
+        named: list[object] = []
+        rest: list[object] = []
         for item in parse_filter_list_payload(data):
             is_row_ids = (
                 isinstance(item, dict) and item.get("column_id") == "system:row_ids"
             )
             (named if is_row_ids else rest).append(item)
-        return super().to_internal_value(rest) + [self._row_ids(item) for item in named]
+        # The filter list field this is mixed into has the method.
+        return super().to_internal_value(rest) + [self._row_ids(item) for item in named]  # type: ignore[misc]
 
     def _row_ids(self, item):
         config = item.get("filter_config")
@@ -1897,7 +1899,8 @@ class DatasetGridFilterListField(_GridFilterListMixin, StandardFilterListField):
 
 
 class DatasetTableQuerySerializer(StrictInputSerializer):
-    filters = DatasetGridFilterListQueryParamField(required=False, default=list)
+    # A CharField to the stubs, but its value is a list.
+    filters = DatasetGridFilterListQueryParamField(required=False, default=list)  # type: ignore[arg-type]
     sort = DatasetSortListQueryParamField(required=False, default=list)
     search = json_object_query_param_field(required=False, default=dict)
     page_size = serializers.IntegerField(

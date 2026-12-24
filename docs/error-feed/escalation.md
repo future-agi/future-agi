@@ -37,7 +37,10 @@ Omega completion times available in PostgreSQL are recovered during migration.
 While a check keeps failing, the Feed APIs return `escalation_error`
 (`evidence_unavailable` or `calculation_failed`) next to the last successful
 `escalation` reason. For proactive preparation of full history, run
-`python manage.py prepare_feed_escalation_evidence --help` for selected workspaces.
+`python manage.py prepare_feed_escalation_evidence --help` for selected workspaces,
+as a one-off process with
+`SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false`
+in its environment.
 
 Automation defaults to `ERROR_FEED_ESCALATION_MODE=shadow` and scanner sources.
 After checking shadow results, select workspace UUIDs in

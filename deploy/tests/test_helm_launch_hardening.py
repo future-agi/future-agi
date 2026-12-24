@@ -73,6 +73,27 @@ def _container_env(deploy: dict[str, Any]) -> dict[str, str | None]:
 
 @unittest.skipIf(shutil.which("helm") is None, "helm binary not installed")
 class HelmLaunchHardeningTests(unittest.TestCase):
+    def test_in_worker_code_evals_without_the_sandbox_are_refused(self) -> None:
+        # Up to v1.68 these values ran code evals; they would now all fail.
+        fallback = (
+            "-f",
+            str(CHART / "examples" / "bundled.yaml"),
+            "--set",
+            "codeExecutor.localFallback=true",
+        )
+        with self.assertRaises(subprocess.CalledProcessError) as refused:
+            _render(*fallback, "--set", "codeExecutor.enabled=false")
+        self.assertIn(
+            "codeExecutor.localFallback=true no longer runs code evals in the worker pods",
+            refused.exception.stderr,
+        )
+        _render(*fallback, "--set", "codeExecutor.enabled=true")
+        _render(
+            *fallback,
+            "--set-string",
+            "config.extraEnv.CODE_EXECUTOR_URL=http://sandbox.example:8060",
+        )
+
     def test_code_executor_network_isolated_by_default(self) -> None:
         docs = _render(
             "-f",

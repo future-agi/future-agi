@@ -5333,8 +5333,8 @@ def _resolve_trace_path(trace: Trace, path: str):
 # wrapper is unchanged).
 # Reusable per-request caps for eval playground / session mapping reads so
 # wide sessions cannot trigger unbounded ClickHouse/PG trace and span fan-out.
-SESSION_MAPPING_MAX_TRACES: int = 200
-SESSION_MAPPING_MAX_SPANS: int = 2000
+SESSION_MAPPING_MAX_TRACES: int = 1000
+SESSION_MAPPING_MAX_SPANS: int = 20000
 
 
 class SessionMappingLimitExceeded(ValueError):
@@ -5346,7 +5346,7 @@ class SessionMappingLimitExceeded(ValueError):
         self.observed = observed
         super().__init__(
             f"Session mapping exceeds the maximum of {limit} {resource} per request "
-            f"(found {observed})."
+            f"(found {observed}). An evaluation task can still run on this session."
         )
 
 

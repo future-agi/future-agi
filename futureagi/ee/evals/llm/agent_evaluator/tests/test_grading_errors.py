@@ -58,7 +58,7 @@ def drive(monkeypatch):
     """Real evaluator, AgentLoop and retry client; only the upstream is controlled."""
     monkeypatch.setattr("ee.falcon_ai.llm_client.asyncio.sleep", AsyncMock())
 
-    def run(responses, *, reverse=False, with_tool=False):
+    def run(responses, *, reverse=False, with_tool=False, tool_usage=None):
         calls = []
         tool = SimpleNamespace(
             name="web_search",
@@ -107,6 +107,8 @@ def drive(monkeypatch):
                         }
                     ]
                 }
+                if tool_usage:
+                    yield {"choices": [], "usage": tool_usage}
                 return
             if isinstance(response, Exception):
                 raise response
@@ -447,6 +449,27 @@ def test_finalization_does_not_repeat_completed_tool_calls(drive, response):
     assert result.eval_results[0]["data"]["result"] == "Pass"
     assert len(calls) == 3
     assert calls[-1]["tools"] is None
+
+
+def test_large_evidence_does_not_end_the_investigation(drive):
+    """The turn budget that stops a chat only adds its note to an evaluation."""
+    spent = {"prompt_tokens": AgentLoop.MAX_TURN_TOKENS, "completion_tokens": 100}
+    # ``drive`` checks that the tool the model asked for did run.
+    evaluator, result, error, calls, logs = drive(
+        ["TOOL", VALID], with_tool=True, tool_usage=spent
+    )
+    assert error is None
+    assert result.eval_results[0]["data"]["result"] == "Pass"
+    # The verdict comes from the investigation, with its tools and evidence,
+    # not from the tool-less call on a shortened summary.
+    assert len(calls) == 2
+    assert calls[1]["tools"]
+    assert "The answer is four." in json.dumps(calls[1]["messages"], default=str)
+    assert "approaching the token budget" in json.dumps(
+        calls[1]["messages"], default=str
+    )
+    assert not any(e["event"] == "falcon_ai_turn_token_budget_reached" for e in logs)
+    assert evaluator.token_usage["total_tokens"] == AgentLoop.MAX_TURN_TOKENS + 108
 
 
 def test_transient_recovery_does_not_repeat_completed_tool_calls(drive):

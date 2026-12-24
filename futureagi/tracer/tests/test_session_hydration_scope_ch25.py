@@ -157,6 +157,88 @@ def hydration_page(request):
                 client.execute("SYSTEM START MERGES spans")
 
 
+def test_duration_filter_compares_whole_seconds_and_shows_the_fraction():
+    """A 30.4 s session is one of 30 seconds to a filter, as in the graph."""
+    lengths = {UUID(int=1): 29.9, UUID(int=2): 30.4, UUID(int=3): 31.0}
+    with (
+        _ch_test_owned_database("test_session_duration_filter_") as database,
+        _ch_test_native_client(database=database) as client,
+    ):
+        client.execute(_SPANS_DDL)
+        client.execute(_REMAP_DDL)
+        rows = [
+            {
+                "project_id": PROJECT,
+                "trace_id": str(session),
+                "trace_session_id": session,
+                "id": "root",
+                "parent_span_id": "",
+                "start_time": START,
+                "end_time": START + timedelta(seconds=seconds),
+                "name": "run",
+                "observation_type": "agent",
+                "_version": 1,
+                "is_deleted": 0,
+            }
+            for session, seconds in lengths.items()
+        ]
+        client.execute(
+            f"INSERT INTO spans ({', '.join(rows[0])}) VALUES",
+            [tuple(row.values()) for row in rows],
+            types_check=True,
+        )
+
+        def listed(filter_op, value):
+            builder = SessionListQueryBuilderV2(
+                project_id=str(PROJECT),
+                filters=[
+                    {
+                        "column_id": "created_at",
+                        "filter_config": {
+                            "filter_type": "datetime",
+                            "filter_op": "between",
+                            "filter_value": [
+                                START.isoformat(),
+                                (START + timedelta(days=1)).isoformat(),
+                            ],
+                        },
+                    },
+                    {
+                        "column_id": "duration",
+                        "filter_config": {
+                            "filter_type": "number",
+                            "filter_op": filter_op,
+                            "filter_value": value,
+                        },
+                    },
+                ],
+                page_number=0,
+                page_size=10,
+            )
+
+            def read(statement):
+                raw, columns = client.execute(*statement, with_column_types=True)
+                names = [name for name, _type in columns]
+                return [dict(zip(names, row, strict=True)) for row in raw]
+
+            shown = {
+                UUID(str(row["session_id"])): float(row["duration"])
+                for row in read(builder.build())
+            }
+            # The count, and the page the list picks its sessions with.
+            assert read(builder.build_count_query()) == [{"total": len(shown)}]
+            assert {
+                UUID(str(row["session_id"]))
+                for row in read(builder.build_candidate_page_query())
+            } == set(shown)
+            return shown
+
+        short, middle, long = lengths
+        assert listed("equals", 30) == {middle: 30.4}
+        assert listed("less_than_or_equal", 30) == {short: 29.9, middle: 30.4}
+        assert listed("not_equals", 30) == {short: 29.9, long: 31.0}
+
+
 def test_max_page_reuses_admitted_project_sessions(hydration_page, record_property):
     client, builder, ids = hydration_page
     sql, params = builder.build_page_hydration_query([str(value) for value in ids])

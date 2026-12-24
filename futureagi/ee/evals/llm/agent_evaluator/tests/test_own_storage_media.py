@@ -66,6 +66,10 @@ def storage(monkeypatch):
             side_effect={PROJECT: ORG, OTHER_PROJECT: OTHER_ORG}.get,
         ),
         patch("tfc.utils.storage._organization_of_call", side_effect={}.get),
+        patch(
+            "tfc.utils.storage._organization_exists",
+            side_effect={ORG, OTHER_ORG}.__contains__,
+        ),
         patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool,
         # Stand-ins for the FFmpeg conversion and the silence padding, which
         # need audio tools: each marks the bytes it returns.
@@ -234,6 +238,10 @@ DATASET = "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1"
 SPEECH = f"{HOSTED_BUCKET}/tempcust/{CALL}.mp3"
 PICTURE = f"{HOSTED_BUCKET}/tempcust/{CALL}.png"
 LISTED = [f"{HOSTED_BUCKET}/images/{DATASET}/{image}" for image in (CALL, PROJECT)]
+# An older call recording, filed under the voice provider's own call id, and
+# one filed under another organization's id.
+PROVIDER_RECORDING = f"{HOSTED_BUCKET}/call-recordings/{CALL}/{DATASET}.mp3"
+OTHER_ORG_RECORDING = f"{HOSTED_BUCKET}/call-recordings/{OTHER_ORG}/{DATASET}.mp3"
 PNG = b"\x89PNG\r\n\x1a\n"
 PNG_BLOCK = {
     "type": "image_url",
@@ -249,8 +257,10 @@ SPEECH_BLOCK = {
 def bucket_links(storage):
     """Our hosted bucket answers its links, with the type of each object."""
     objects = {
-        SPEECH: ("audio/mpeg", AUDIO),
-        **{link: ("image/png", PNG) for link in (PICTURE, *LISTED)},
+        **dict.fromkeys(
+            (SPEECH, PROVIDER_RECORDING, OTHER_ORG_RECORDING), ("audio/mpeg", AUDIO)
+        ),
+        **dict.fromkeys((PICTURE, *LISTED), ("image/png", PNG)),
     }
 
     def guarded_fetch(url, **kwargs):
@@ -276,6 +286,15 @@ def test_the_judge_gets_speech_and_images_a_prompt_column_generated(bucket_links
     blocks = _judge_blocks({"speech": SPEECH, "picture": PICTURE})
 
     assert blocks == [SPEECH_BLOCK, PNG_BLOCK]
+    bucket_links.client.get_object.assert_not_called()
+
+
+def test_the_judge_gets_a_provider_recording_by_its_link(bucket_links):
+    assert _judge_blocks({"call": PROVIDER_RECORDING}) == [SPEECH_BLOCK]
+    # Filed under another organization's id, it is not read, though its link
+    # would answer.
+    with pytest.raises(MediaNotAccessibleError):
+        _judge_blocks({"call": OTHER_ORG_RECORDING})
     bucket_links.client.get_object.assert_not_called()
 
 

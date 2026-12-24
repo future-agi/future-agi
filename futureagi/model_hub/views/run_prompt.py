@@ -3173,7 +3173,8 @@ class EditRunPromptColumnView(APIView):
                                 "prompt_id": run_prompter_id,
                                 "revision": run_prompter.updated_at.isoformat(),
                             },
-                        )
+                        ),
+                        dispatch_timeout_seconds=10,
                     )
                     logger.info(
                         "run_prompt_edit_workflow_started",
@@ -3928,7 +3929,9 @@ class RunPromptForRowsView(APIView):
                 # The prompts hold the rows (queued_row_ids). Sent along as well,
                 # a large selection would not fit in one job.
                 run_all_prompts_task.apply_async(
-                    args=(run_prompt_ids, []), kwargs={"revisions": revisions}
+                    args=(run_prompt_ids, []),
+                    kwargs={"revisions": revisions},
+                    dispatch_timeout_seconds=10,
                 )
             return self._gm.success_response(
                 {"success": "Run prompts queued for processing."}

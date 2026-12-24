@@ -171,9 +171,11 @@ def running_spend(task_id, start):
     The ledger is append-only and a charge is committed as it is incurred, so
     the sum of the charges older than ``SPEND_SETTLES_AFTER`` is final. It is
     kept, and a call adds up only the charges since: not the whole week again
-    for each of its evaluations. Without the cache the whole week is read.
+    for each of its evaluations. Every hour, and without the cache, the whole
+    week is read from the ledger again.
     """
-    key = f"eval-task-spend:{task_id}:{start:%Y-%m-%d}"
+    now = datetime.now(UTC)
+    key = f"eval-task-spend:{task_id}:{start:%Y-%m-%d}:{now:%Y-%m-%dT%H}"
     since, settled = start, Decimal("0")
     try:
         kept = cache.get(key)
@@ -181,14 +183,14 @@ def running_spend(task_id, start):
             since, settled = datetime.fromisoformat(kept[0]), Decimal(kept[1])
     except Exception as exc:  # noqa: BLE001 - the ledger has the whole sum
         logger.warning("eval_task_spend_unkept", error_type=type(exc).__name__)
-    until = datetime.now(UTC) - SPEND_SETTLES_AFTER
+    until = now - SPEND_SETTLES_AFTER
     if until - since >= SPEND_SETTLES_AFTER:
         part = recorded_spend(task_id, since, until)
         if part is None:
             return None
         since, settled = until, settled + part
         try:
-            cache.set(key, [since.isoformat(), str(settled)], 8 * 24 * 60 * 60)
+            cache.set(key, [since.isoformat(), str(settled)], 60 * 60)
         except Exception as exc:  # noqa: BLE001 - the ledger has the whole sum
             logger.warning("eval_task_spend_unkept", error_type=type(exc).__name__)
     recent = recorded_spend(task_id, since, start + timedelta(days=7))

@@ -505,7 +505,8 @@ def _requeue_and_drop(
             # all history. A cursor-less continuous reconcile is a full-state
             # pass; a normal delta must not requeue an old entity that may no
             # longer satisfy the current task filters.
-            if entry.config_hash and entry.config_hash not in kept_hashes[cfg_id]:
+            # current_eval: cfg_id is one of the task's evals, never None.
+            if entry.config_hash and entry.config_hash not in kept_hashes[cfg_id]:  # type: ignore[index]
                 requeue_by_cfg[cfg_id].append(entry.id)
         elif (
             current_eval

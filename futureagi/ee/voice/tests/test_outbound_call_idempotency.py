@@ -7,8 +7,9 @@ Covers:
   2. Ambiguous mid-POST failures (ReadTimeout, HTTP 5xx, HTTP 408) leave the
      persisted in-flight marker in place so retries cannot double-dial, while
      a later attempt still recovers once the original call ID is recorded.
-  3. Confirmed pre-dial rejections (HTTP 429, HTTP 400) clear the in-flight
-     claim so a Temporal retry can place the call once.
+  3. Confirmed pre-dial rejections (HTTP 429, HTTP 400) and errors before the
+     provider was asked to dial clear the in-flight claim so a Temporal retry
+     can place the call once.
   4. Reruns on the same CallExecution row with a fresh workflow_run_id dial
      normally under a fresh run key.
   5. Overlapping attempts that pass the pre-check concurrently are serialized
@@ -29,7 +30,7 @@ from asgiref.sync import sync_to_async
 from django.db import connections
 from temporalio.testing import ActivityEnvironment
 
-from ee.voice.exceptions import VapiApiError
+from ee.voice.exceptions import CallNotPlacedError, VapiApiError
 from ee.voice.services.types.voice import CallResult, OutboundCallResult
 from ee.voice.temporal.activities import voice_large
 from simulate.models.test_execution import CallExecution
@@ -425,6 +426,7 @@ async def test_ambiguous_provider_errors_keep_marker_and_prevent_second_dial(
             status_code=400,
             action="create outbound call",
         ),
+        CallNotPlacedError("Phone number +18885550111 not found"),
     ],
 )
 async def test_confirmed_pre_dial_4xx_clears_claim_so_retry_succeeds(

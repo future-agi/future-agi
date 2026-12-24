@@ -1731,7 +1731,7 @@ def execute_import_job(job_id):
         ).update(
             state="failed",
             done=0,
-            error=str(failure.detail[0])
+            error=str(failure.detail[0])  # type: ignore[index]  # raised with a text
             if isinstance(failure, SchemaMismatch)
             else "Import failed. Retry with the same request key.",
         )

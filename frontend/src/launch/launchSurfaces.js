@@ -248,10 +248,10 @@ export const LAUNCH_SURFACES = Object.freeze([
     id: "errors.requestId",
     label: "Copy request id on error states (needs x-request-id exposed)",
     madeRealBy: "EVAL",
-    ships: "hidden",
+    ships: "shown",
     gate: "L6 sections/common/ux/ErrorState.jsx (shown when the header reads)",
     options: [],
-    why: "origin/dev sets no CORS_EXPOSE_HEADERS; cross-origin the header is unreadable.",
+    why: "CORS_EXPOSE_HEADERS lists X-Request-ID, so the header reads cross-origin too.",
   },
   {
     id: "shell.notFound",
@@ -1794,7 +1794,8 @@ export const ADD_ROWS_TILE_SURFACE = Object.freeze({
 
 /**
  * Keymap sections whose keys work in a launch build (utils/launchVisibility.js
- * reads this list too). Not `summary` and `experiments`: no screen binds them.
+ * reads this list too). Not `leaderboard`, `summary` and `experiments`: no
+ * screen of a release build binds them.
  */
 export const LAUNCH_KEYMAP_SURFACES = Object.freeze([
   "global",
@@ -1805,7 +1806,6 @@ export const LAUNCH_KEYMAP_SURFACES = Object.freeze([
   "drawer",
   "matrix",
   "taskCompare",
-  "leaderboard",
   "review",
   "paths",
 ]);

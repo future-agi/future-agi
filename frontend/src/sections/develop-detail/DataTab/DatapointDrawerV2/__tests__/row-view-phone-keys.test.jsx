@@ -13,6 +13,7 @@ const { h, Null } = vi.hoisted(() => ({
     bodyProps: null,
     line2Props: null,
     keys: null,
+    hasPending: false,
     setRowTab: vi.fn(),
   },
   Null: () => null,
@@ -90,7 +91,7 @@ vi.mock("../../Versions/changeSetStore", () => ({
     byCell: {},
     deletedRowIds: [],
     pendingStatus: {},
-    hasPending: false,
+    hasPending: h.hasPending,
     addOp: () => {},
     revert: () => {},
   }),
@@ -251,6 +252,21 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   h.nav = null;
+  h.hasPending = false;
+});
+
+describe("Row view Cmd+S", () => {
+  it("saves a version only while changes wait for one", () => {
+    phone(false);
+    render(ui());
+    // Without this handler Cmd+S applies the open editor (useRowKeyboardNav).
+    expect(h.keys.onSaveVersion).toBeUndefined();
+    expect(h.keys.onSubmit).toBeTypeOf("function");
+    cleanup();
+    h.hasPending = true;
+    render(ui());
+    expect(h.keys.onSaveVersion).toBeTypeOf("function");
+  });
 });
 
 describe("Row view tab keys", () => {

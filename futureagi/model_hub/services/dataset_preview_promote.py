@@ -714,7 +714,7 @@ def _resolve_or_snapshot_dataset_version(
                     "row_id": str(row.id),
                     "order": row.order,
                     **{
-                        key: sorted(names)
+                        key: sorted(names)  # type: ignore[misc]  # texts are JSON
                         for key, names in failed_by_row.get(row.id, {}).items()
                     },
                 },

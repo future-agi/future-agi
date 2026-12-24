@@ -1,5 +1,6 @@
 import traceback
 import uuid
+from typing import Any
 
 import structlog
 from django.db import transaction
@@ -9,7 +10,7 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
-from model_hub.models.choices import ModelTypes, SourceChoices
+from model_hub.models.choices import ModelTypes, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.experiments import ExperimentDatasetTable
@@ -29,7 +30,10 @@ from model_hub.utils.optimizer_prompt_text import (
     remap_optimizer_messages,
 )
 from model_hub.validators.dataset_validators import validate_dataset_name_unique
-from model_hub.views.eval_runner import EvaluationRunner
+from model_hub.views.eval_runner import (
+    EvaluationRunner,
+    _extract_column_id_and_path,
+)
 from model_hub.views.utils.dataset_limit import dataset_add_refusal
 from model_hub.views.utils.utils import get_recommendations
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
@@ -50,8 +54,44 @@ except ImportError:
 logger = structlog.get_logger(__name__)
 
 
-class EvaluationCopyFailed(Exception):
-    """A required evaluation binding could not be copied to the new dataset."""
+def _copied_eval_config(
+    config: dict[str, Any], column_id_mapping: dict[str, str], output_column_id: str
+) -> dict[str, Any]:
+    """An evaluation's config, reading the copy's columns.
+
+    ``output`` is the experiment column the evaluation scored. Raises KeyError
+    for a reference with no column in the copy, such as ``prompt_chain``.
+    """
+
+    def copied(reference: Any) -> Any:
+        if not reference:
+            return reference
+        text = str(reference).strip()
+        if text.lower() == "output":
+            return column_id_mapping[output_column_id]
+        column_id = str(_extract_column_id_and_path(text)[0])
+        # A JSON path or index after the id is kept.
+        return column_id_mapping[column_id.lower()] + text[len(column_id) :]
+
+    new_config = dict(config)
+    mapping = config.get("mapping") or {}
+    if mapping:
+        new_config["mapping"] = {
+            key: [copied(item) for item in value]
+            if isinstance(value, list)
+            else copied(value)
+            for key, value in mapping.items()
+        }
+    settings = config.get("config") or {}
+    if settings.get("input"):
+        new_config["config"] = {
+            **settings,
+            "input": [
+                "{{" + copied(str(item).replace("{{", "").replace("}}", "")) + "}}"
+                for item in settings["input"]
+            ],
+        }
+    return new_config
 
 
 def _request_organization(request):
@@ -310,6 +350,11 @@ class CreateDatasetFromExpView(APIView):
                 run_prompt_obj.save()
                 return run_prompt_obj.id
 
+            # The copy holds the scores and is a dataset evaluation. With the
+            # experiment's id and status, execute_evaluation would pick it up
+            # and score the source experiment again.
+            scored_copy = {"status": StatusType.COMPLETED.value, "source_id": ""}
+
             def handle_experiment_evaluation(source_id, dataset):
                 try:
                     # Extract the actual UserEvalMetric ID from the source_id
@@ -361,6 +406,7 @@ class CreateDatasetFromExpView(APIView):
                             "eval_group_id": source_eval_metric.eval_group_id,
                             "config": source_eval_metric.config,
                             "user": request.user,
+                            **scored_copy,
                         },
                     )
                     return new_eval_metric.id
@@ -413,6 +459,7 @@ class CreateDatasetFromExpView(APIView):
                             "eval_group_id": source_eval_metric.eval_group_id,
                             "config": source_eval_metric.config,
                             "user": request.user,
+                            **scored_copy,
                         },
                     )
                     return new_eval_metric.id
@@ -533,12 +580,6 @@ class CreateDatasetFromExpView(APIView):
                         )
                         source_id = None
 
-                    if source_id is None and column.source in (
-                        SourceChoices.EVALUATION.value,
-                        SourceChoices.EXPERIMENT_EVALUATION.value,
-                    ):
-                        raise EvaluationCopyFailed
-
                 new_column = Column.objects.create(
                     id=new_column_id,
                     dataset=new_dataset,
@@ -590,47 +631,23 @@ class CreateDatasetFromExpView(APIView):
                 ]:
                     new_col = Column.objects.get(id=column_id_mapping[str(column.id)])
                     if new_col.source_id is None:
-                        raise EvaluationCopyFailed
+                        # The evaluation was removed; its scores are still copied.
+                        continue
+                    user_eval_col = UserEvalMetric.objects.get(id=new_col.source_id)
                     try:
-                        user_eval_col = UserEvalMetric.objects.get(id=new_col.source_id)
-                    except UserEvalMetric.DoesNotExist as exc:
-                        raise EvaluationCopyFailed from exc
-                    config = user_eval_col.config
-                    new_mapping_column_ids = {}
-                    mapping_column_ids_initial = config.get("mapping", {})
-                    for key in mapping_column_ids_initial.keys():
-                        vals = mapping_column_ids_initial[key]
-                        if isinstance(vals, list):
-                            new_vals = []
-                            for col_id in vals:
-                                new_col_id = column_id_mapping[str(col_id)]
-                                new_vals.append(new_col_id)
-                        else:
-                            new_vals = column_id_mapping[str(vals)]
-
-                        new_mapping_column_ids.update({key: new_vals})
-
-                    deterministic_column_ids = config.get("config", {}).get("input", [])
-                    deterministic_column_ids = [
-                        column_id.strip() for column_id in deterministic_column_ids
-                    ]
-                    deterministic_column_ids = [
-                        column_id.replace("{{", "").replace("}}", "")
-                        for column_id in deterministic_column_ids
-                    ]
-                    new_deteministic_column_ids = []
-                    for det_column_id in deterministic_column_ids:
-                        new_deteministic_column_ids.append(
-                            "{{" + column_id_mapping[str(det_column_id)] + "}}"
+                        user_eval_col.config = _copied_eval_config(
+                            user_eval_col.config,
+                            column_id_mapping,
+                            # "<variant>-<output column>-sourceid-<evaluation>"
+                            str(column.source_id).split("-sourceid-")[0][-36:],
                         )
-
-                    if new_mapping_column_ids:
-                        config["mapping"] = new_mapping_column_ids
-
-                    if deterministic_column_ids:
-                        config["input"] = new_deteministic_column_ids
-
-                    user_eval_col.config = config
+                    except KeyError:
+                        # It reads something the copy does not have, so it cannot
+                        # run there: keep the scores without the evaluation.
+                        user_eval_col.delete()
+                        new_col.source_id = None
+                        new_col.save(update_fields=["source_id"])
+                        continue
                     user_eval_col.save()
 
             for column in experiment_columns:
@@ -664,11 +681,6 @@ class CreateDatasetFromExpView(APIView):
             new_dataset.save(update_fields=["column_order", "column_config"])
             return self._gm.success_response(f"{new_dataset.name} has been created.")
 
-        except EvaluationCopyFailed:
-            transaction.set_rollback(True)
-            return self._gm.bad_request(
-                "Could not copy an evaluation binding. No dataset was created."
-            )
         except (OptimizerCopyRefused, RunPrompter.DoesNotExist):
             transaction.set_rollback(True)
             return self._gm.not_found("Column or dataset not found")

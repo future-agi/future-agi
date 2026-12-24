@@ -51,7 +51,7 @@ def _archived_in_version(item):
     """A saved version keeps the row's state under "metadata", a run's own beside it."""
     state = item.metadata if isinstance(item.metadata, dict) else {}
     if "row_id" in state:
-        state = state.get("metadata")
+        state = state.get("metadata")  # type: ignore[assignment]  # checked below
     return isinstance(state, dict) and state.get("status") == ARCHIVED
 
 

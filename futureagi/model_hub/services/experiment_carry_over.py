@@ -646,7 +646,8 @@ def plan(source, target, *, workspace=None, lock_source=True):
             workspace,
             {
                 new: source_snapshot.column_map[old]
-                for old, new in target_snapshot.column_map.items()
+                # refusal() above stops a target without a snapshot.
+                for old, new in target_snapshot.column_map.items()  # type: ignore[union-attr]
             },
         )
         if same_columns

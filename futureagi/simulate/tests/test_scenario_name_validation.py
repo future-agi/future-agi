@@ -4,8 +4,10 @@ import pytest
 from rest_framework import status
 
 from accounts.models import Workspace
+from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Dataset, Row
 from simulate.models import AgentDefinition, Persona, Scenarios, SimulatorAgent
+from simulate.services.scenario_failure import scenario_failure_reason
 
 
 @pytest.mark.django_db
@@ -254,3 +256,69 @@ class TestScenarioCreateNameValidation:
             status.HTTP_202_ACCEPTED,
         }
         assert mock_wf.call_count == 1
+
+    @pytest.mark.parametrize(
+        ("earlier", "answer"),
+        [
+            (StatusType.FAILED, status.HTTP_202_ACCEPTED),
+            (StatusType.PROCESSING, status.HTTP_400_BAD_REQUEST),
+        ],
+    )
+    def test_only_a_failed_scenario_frees_its_name(
+        self, auth_client, organization, workspace, earlier, answer
+    ):
+        agent = self._agent_definition(organization, workspace)
+        dataset = self._seeded_dataset(organization, workspace, "Seed DS 3")
+        Scenarios.objects.create(
+            name="Second Try",
+            source="earlier",
+            status=earlier.value,
+            organization=organization,
+            workspace=workspace,
+        )
+
+        with (
+            patch("tfc.ee_gating.check_ee_feature"),
+            patch(
+                "simulate.views.scenarios.start_create_dataset_scenario_workflow_sync"
+            ) as mock_wf,
+        ):
+            response = self._create(auth_client, "second try", dataset, agent)
+
+        assert response.status_code == answer, response.content
+        assert mock_wf.call_count == (1 if earlier is StatusType.FAILED else 0)
+
+    def test_a_scenario_whose_generation_never_started_can_be_created_again(
+        self, auth_client, organization, workspace
+    ):
+        agent = self._agent_definition(organization, workspace)
+        dataset = self._seeded_dataset(organization, workspace, "Seed DS 4")
+
+        with (
+            patch("tfc.ee_gating.check_ee_feature"),
+            patch(
+                "simulate.views.scenarios.start_create_dataset_scenario_workflow_sync",
+                side_effect=[RuntimeError("temporal down"), None],
+            ),
+        ):
+            first = self._create(auth_client, "Second Try", dataset, agent)
+            left_behind = Scenarios.no_workspace_objects.get(name="Second Try")
+            second = self._create(auth_client, "Second Try", dataset, agent)
+
+        assert first.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert left_behind.status == StatusType.FAILED.value
+        assert scenario_failure_reason(left_behind)
+        assert second.status_code == status.HTTP_202_ACCEPTED, second.content
+
+    def _create(self, client, name, dataset, agent):
+        return client.post(
+            "/simulate/scenarios/create/",
+            {
+                "name": name,
+                "description": "Test scenario",
+                "kind": "dataset",
+                "dataset_id": str(dataset.id),
+                "agent_definition_id": str(agent.id),
+            },
+            format="json",
+        )

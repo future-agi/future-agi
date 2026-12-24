@@ -237,6 +237,29 @@ describe("voting on a pair", () => {
     expect(screen.getByRole("button", { name: "A is better" })).toBeEnabled();
   });
 
+  it("saves a changed reason when the same result is chosen again", async () => {
+    const user = userEvent.setup();
+    details["item-1"] = detail("item-1", {
+      votes: [vote("user-1", "me", "A", "Clearer")],
+    });
+    axios.post.mockResolvedValue({
+      data: { result: { id: "vote-user-1", choice: "A", next_item: null } },
+    });
+    mount("itemId=item-1&mode=annotate");
+
+    const chosen = await screen.findByRole("button", {
+      name: "A is better",
+      pressed: true,
+    });
+    await user.type(screen.getByLabelText("Comment"), " wording");
+    await user.click(chosen);
+
+    expect(axios.post).toHaveBeenCalledExactlyOnceWith(
+      submitUrl("item-1"),
+      expect.objectContaining({ choice: "A", comment: "Clearer wording" }),
+    );
+  });
+
   it("takes no change while the vote waits for review", async () => {
     queue.requires_review = true;
     details["item-1"] = detail("item-1", {

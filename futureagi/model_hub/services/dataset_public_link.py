@@ -168,7 +168,7 @@ def create(request, data):
         dataset.pk,
         {
             "link_id": str(link.pk),
-            "expires_at": link.expires_at.isoformat(),
+            "expires_at": link.expires_at.isoformat(),  # type: ignore[union-attr]  # set above
             "column_ids": chosen,
         },
     )
@@ -329,10 +329,13 @@ def read_page(link, dataset, *, page=1, search=""):
         start = (page - 1) * PAGE_SIZE
         items = list(rows.values_list("id", "order")[start : start + PAGE_SIZE])
         row_ids = [row_id for row_id, _ in items]
+        # The deadline has the one method this check calls, set_statement_timeout.
         assert_dataset_table_cells_within_limits(
-            row_ids=row_ids, column_ids=column_ids, deadline=deadline
+            row_ids=row_ids,
+            column_ids=column_ids,
+            deadline=deadline,  # type: ignore[arg-type]
         )
-        values = {row_id: {} for row_id in row_ids}
+        values: dict[object, dict[str, object]] = {row_id: {} for row_id in row_ids}
         deadline.before_query()
         for row_id, column_id, value in cells.filter(row_id__in=row_ids).values_list(
             "row_id", "column_id", "value"

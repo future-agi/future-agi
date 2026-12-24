@@ -484,6 +484,47 @@ describe("QueueItemsTable", () => {
     });
   });
 
+  it.each([
+    ["alone", [], ["user-2"]],
+    [
+      "with a current annotator",
+      [{ id: "user-1", name: "Alice" }],
+      ["user-1", "user-2"],
+    ],
+  ])(
+    "hands over an item held by someone who left the queue, %s",
+    async (_, others, userIds) => {
+      const user = userEvent.setup();
+      const onAssign = vi.fn();
+      render(
+        <QueueItemsTable
+          {...tableProps}
+          data={[
+            {
+              ...MOCK_ITEMS[0],
+              assigned_users: [{ id: "user-9", name: "Gone" }, ...others],
+            },
+          ]}
+          onAssign={onAssign}
+          annotators={[
+            { user_id: "user-1", name: "Alice", role: "annotator" },
+            { user_id: "user-2", name: "Bob", role: "annotator" },
+          ]}
+        />,
+      );
+
+      await user.click(screen.getByText("G"));
+      await user.click(await screen.findByText("Bob"));
+      await user.click(screen.getByText("Apply"));
+
+      expect(onAssign).toHaveBeenCalledWith({
+        itemIds: ["item-1"],
+        userIds,
+        action: "set",
+      });
+    },
+  );
+
   it("shows the annotator name in auto-assign mode when only one annotator exists", () => {
     render(
       <QueueItemsTable

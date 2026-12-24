@@ -130,9 +130,7 @@ def test_preview_names_a_timeout_and_keeps_other_errors(
 
     assert response.status_code == 200, response.json()
     [answer] = response.json()["result"]["responses"]
-    assert (
-        answer == run_prompt_views.PREVIEW_RUN_PROMPT_TIMEOUT_MESSAGE
-    ) is timed_out
+    assert (answer == run_prompt_views.PREVIEW_RUN_PROMPT_TIMEOUT_MESSAGE) is timed_out
 
 
 def test_preview_stops_early_when_total_timeout_budget_exhausted(

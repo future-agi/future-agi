@@ -2722,7 +2722,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["EXTRA_CSRF_ORIGINS"]
     default = "empty"
     setups = ["S", "D", "H"]
-    text = "Further addresses the UI is opened at, comma-separated full origins (`https://ui2.example.com`, or `https://*.example.com`). They may sign in, and while `CORS_ALLOWED_ORIGINS` and `CORS_ALLOWED_ORIGIN_REGEXES` are empty the API accepts browsers from them too. Helm: `config.extraCsrfOrigins`."
+    text = "Further addresses the UI is opened at, comma-separated full origins (`https://ui2.example.com`, or `https://*.example.com`). They may sign in, and while `CORS_ALLOWED_ORIGINS` and `CORS_ALLOWED_ORIGIN_REGEXES` are empty the API accepts browsers from them too. Helm: `config.extraCsrfOrigins`, with each address written out: the chart copies them into `CORS_ALLOWED_ORIGINS`, where a wildcard matches nothing."
 
     [[part.section.row]]
     keys = ["FI_REFRESH_COOKIE_SAMESITE"]

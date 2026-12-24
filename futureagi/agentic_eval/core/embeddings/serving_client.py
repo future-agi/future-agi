@@ -354,8 +354,8 @@ class ModelServingClient:
         if isinstance(image, str):
             stripped = image.strip()
             if stripped.lower().startswith(("http://", "https://")):
+                from agentic_eval.core.utils.functions import media_refuse_address
                 from tfc.utils.ssrf_guard import safe_fetch
-                from tfc.utils.storage_client import storage_endpoint_address
 
                 resp = safe_fetch(
                     stripped,
@@ -363,7 +363,7 @@ class ModelServingClient:
                     timeout=10,
                     total_timeout=15,
                     max_bytes=20 * 1024 * 1024,
-                    refuse_address=storage_endpoint_address,
+                    refuse_address=media_refuse_address(stripped),
                 )
                 if not (200 <= resp.status_code < 300):
                     raise ValueError(
@@ -408,8 +408,8 @@ class ModelServingClient:
         if isinstance(audio_data, str):
             stripped = audio_data.strip()
             if stripped.lower().startswith(("http://", "https://")):
+                from agentic_eval.core.utils.functions import media_refuse_address
                 from tfc.utils.ssrf_guard import safe_fetch
-                from tfc.utils.storage_client import storage_endpoint_address
 
                 resp = safe_fetch(
                     stripped,
@@ -417,7 +417,7 @@ class ModelServingClient:
                     timeout=15,
                     total_timeout=30,
                     max_bytes=25 * 1024 * 1024,
-                    refuse_address=storage_endpoint_address,
+                    refuse_address=media_refuse_address(stripped),
                 )
                 if not (200 <= resp.status_code < 300):
                     raise ValueError(

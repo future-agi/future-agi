@@ -309,9 +309,9 @@ def validate_rows(schema, rows, types, *, value_decoder=typed_value, numbers=Non
         )
         if missing is not None:
             raise SchemaMismatch(f"Row {number}: {missing} is required.")
-        error = next(validator.iter_errors(values), None)
-        if error is not None:
-            raise SchemaMismatch(f"Row {number}: {_broken_rule(error)}.")
+        broken = next(validator.iter_errors(values), None)
+        if broken is not None:
+            raise SchemaMismatch(f"Row {number}: {_broken_rule(broken)}.")
 
 
 def _broken_rule(error):
@@ -561,7 +561,7 @@ def _check_merge(dataset, rows, source_columns):
 def _copied_values(ids, names, batch_size=1000):
     for start in range(0, len(ids), batch_size):
         chunk = ids[start : start + batch_size]
-        values = {row_id: {} for row_id in chunk}
+        values: dict[object, dict[str, object]] = {row_id: {} for row_id in chunk}
         for row_id, column_id, value in Cell.no_workspace_objects.filter(
             row_id__in=chunk, column_id__in=list(names), deleted=False
         ).values_list("row_id", "column_id", "value"):

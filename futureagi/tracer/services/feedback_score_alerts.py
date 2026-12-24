@@ -164,7 +164,7 @@ class FeedbackScores:
 
     def value(self, start: datetime, end: datetime) -> float | None:
         """The number for ``[start, end)``; None when nobody scored in it."""
-        return self._scores(start, end).aggregate(number=Avg("points"))["number"]
+        return self._scores(start, end).aggregate(number=Avg("points"))["number"]  # type: ignore[no-any-return]  # Avg: float or None
 
     def stats(self, start: datetime, end: datetime) -> tuple[Any, Any]:
         """Mean and standard deviation of the scores in the window."""

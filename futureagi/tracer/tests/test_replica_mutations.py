@@ -295,7 +295,7 @@ def test_c68_c69_annotate_just_created_root(
     )
 
 
-def test_annotate_with_archived_default_queue_reports_failed_label(
+def test_annotate_by_queue_manager_restores_archived_default_queue(
     auth_client,
     project,
     annotation_label,
@@ -320,13 +320,13 @@ def test_annotate_with_archived_default_queue_reports_failed_label(
     payload["annotation_values"] = {str(annotation_label.id): "changed"}
     response = auth_client.post(url, payload, format="json")
     assert response.status_code == 200, response.data
-    assert response.data["result"]["failed_labels"] == [str(annotation_label.id)]
-    assert response.data["result"]["success_labels"] == []
+    assert response.data["result"]["failed_labels"] == []
+    assert response.data["result"]["success_labels"] == [str(annotation_label.id)]
     queue = AnnotationQueue.all_objects.get(project=project, is_default=True)
-    assert queue.deleted is True
+    assert queue.deleted is False
     assert Score.no_workspace_objects.using("default").get(
         observation_span_id=span_id, label=annotation_label, annotator=user
-    ).value == {"text": "accepted"}
+    ).value == {"text": "changed"}
 
 
 def test_bulk_annotation_annotates_span_created_after_freeze(

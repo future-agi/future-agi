@@ -32,7 +32,11 @@ from model_hub.utils.azure_endpoints import (
     is_valid_saved_azure_base,
 )
 from tfc.utils.api_call_policy import is_managed_cloud_deployment
-from tfc.utils.ssrf_guard import DENY_PRIVATE_MODEL_ENDPOINTS_ENV, SsrfBlocked
+from tfc.utils.ssrf_guard import (
+    DENY_PRIVATE_MODEL_ENDPOINTS_ENV,
+    SsrfBlocked,
+    _env_proxy_for,
+)
 from tfc.utils.ssrf_httpx import check_outbound_url
 
 logger = structlog.get_logger(__name__)
@@ -291,13 +295,24 @@ def private_model_endpoints_allowed() -> bool:
     return denied.strip().lower() not in ("1", "t", "true", "y", "yes", "on")
 
 
+def model_endpoint_proxy(url: str) -> str | None:
+    """The proxy a self-hosted install's operator set for calls to ``url``
+    (``HTTP_PROXY``, ``HTTPS_PROXY`` or ``ALL_PROXY``, less ``NO_PROXY``), else
+    None. Always None on a managed cloud deployment."""
+    if is_managed_cloud_deployment():
+        return None
+    return _env_proxy_for(url)
+
+
 def api_base_url_error(url: object, *, allow_unresolvable: bool = True) -> str | None:
     """The message when ``url`` is not a permitted http(s) base URL.
 
     Checks scheme, host, port, credentials, fragments, control/whitespace
     characters, internal names, non-public IP literals, and DNS answers via
     ``check_outbound_url``. Private names and addresses pass only when
-    ``private_model_endpoints_allowed``.
+    ``private_model_endpoints_allowed``. Then a name that does not resolve here
+    also passes when calls to it go through the operator's proxy
+    (``model_endpoint_proxy``), which looks the name up itself.
     """
     if not isinstance(url, str):
         return API_BASE_NOT_ALLOWED
@@ -310,11 +325,13 @@ def api_base_url_error(url: object, *, allow_unresolvable: bool = True) -> str |
         return API_BASE_NOT_ALLOWED
     if parsed.fragment:
         return API_BASE_NOT_ALLOWED
+    allow_private = private_model_endpoints_allowed()
     try:
         check_outbound_url(
             stripped,
-            allow_private=private_model_endpoints_allowed(),
-            allow_unresolvable=allow_unresolvable,
+            allow_private=allow_private,
+            allow_unresolvable=allow_unresolvable
+            or (allow_private and model_endpoint_proxy(stripped) is not None),
         )
     except SsrfBlocked:
         return API_BASE_NOT_ALLOWED

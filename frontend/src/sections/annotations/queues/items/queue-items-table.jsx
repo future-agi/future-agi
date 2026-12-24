@@ -217,10 +217,12 @@ function AssignedCellRenderer({ data, context }) {
   const handleClick = (e) => {
     if (!canAssign) return;
     e.stopPropagation();
+    // Someone who left the queue is not in the list and the API refuses them,
+    // so they are not carried along as a hidden choice.
     const selectedIds =
       isAutoAssign && assignedUsers.length === 0
         ? annotatorIds
-        : assignedUsers.map((u) => String(u.id));
+        : annotatorIds.filter((uid) => assignedUserIds.has(uid));
     setLocalSelected(new Set(selectedIds));
     setAnchorEl(e.currentTarget);
     setSearch("");

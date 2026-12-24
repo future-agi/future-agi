@@ -556,9 +556,11 @@ class TestExperimentViewsAndHelpersSplit:
             config={},
         )
         validate_choice_score_override(tmpl, {"choice_scores": {"Yes": 1.0, "No": 0.0}})
-        with pytest.raises(ChoiceScoreOverrideError):
+        # A label the evaluator no longer has is ignored, whatever its score.
+        validate_choice_score_override(tmpl, {"choice_scores": {"Removed": 5}})
+        with pytest.raises(ChoiceScoreOverrideError, match="'No' must be between"):
             validate_choice_score_override(
-                tmpl, {"choice_scores": {"UnknownChoice": 1.0}}
+                tmpl, {"run_config": {"choice_scores": {"Removed": 1.0, "No": 5}}}
             )
 
     def test_experiment_list_filter_parses_expressions(self):

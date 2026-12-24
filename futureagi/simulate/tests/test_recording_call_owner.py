@@ -15,6 +15,7 @@ from simulate.models import AgentDefinition, CallExecution, RunTest, Scenarios
 from simulate.models.test_execution import TestExecution as SimulationTestExecution
 from tfc.utils.storage import (
     _organization_of_call,
+    is_unowned_recording_key,
     own_storage_key_of_other_org,
     own_storage_key_organization,
 )
@@ -151,6 +152,24 @@ class TestOrganizationOfCall:
             assert own_storage_key_organization(key) == str(organization.id), key
         no_call: str = f"call-recordings/unknown-project/vapi/{UNKNOWN}/v1.wav"
         assert own_storage_key_organization(no_call) is None
+
+    def test_only_an_id_that_is_nobodys_makes_a_recording_unowned(
+        self, organization, workspace
+    ):
+        call: CallExecution = _call(organization, workspace)
+        project: Project = _project(organization, "synthetic-recordings")
+        CallExecution._base_manager.filter(id=call.id).update(deleted=True)
+        Project.with_simulation.filter(id=project.id).update(deleted=True)
+
+        # A deleted call or project still names its organization.
+        for owner in (call.id, project.id, organization.id):
+            for spelling in (str(owner), str(owner).upper(), owner.hex):
+                key: str = f"call-recordings/{spelling}/1_recording.mp3"
+                assert not is_unowned_recording_key(key), key
+        # The voice provider's own call id, a UUID or not.
+        for provider_call in (UNKNOWN, "call_0f0f0f0f0f0f0f0f"):
+            key = f"call-recordings/{provider_call}/1_recording.mp3"
+            assert is_unowned_recording_key(key), key
 
     def test_an_id_no_call_has_names_none(self, organization):
         assert _organization_of_call(UNKNOWN) is None

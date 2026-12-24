@@ -45,7 +45,10 @@ Before rolling worker images onto a new `temporalio` pin or workflow revision:
 ## 2. Pause schedules, drain workers, and back up Temporal state
 
 1. List and pause active Temporal schedules before stopping or replacing
-   workers, recording every paused schedule ID:
+   workers, recording every paused schedule ID. Run these commands, and those
+   in step 4, as a one-off process with
+   `SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false`
+   in its environment; an ordinary backend process refuses them:
    ```sh
    python manage.py register_temporal_schedules --list
    python manage.py register_temporal_schedules --describe <schedule-id>

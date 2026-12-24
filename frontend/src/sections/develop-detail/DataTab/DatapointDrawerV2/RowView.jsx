@@ -593,7 +593,9 @@ const RowView = ({ grid, suppressed = false }) => {
       setCollapseTick((n) => n + 1);
     },
     onCopyRowId: copyRowId,
-    onSaveVersion: saveVersion,
+    // Edits saved at once leave no version to save: Cmd+S then applies the
+    // open editor, and saves a version only when changes are waiting.
+    onSaveVersion: classic && !changeSet.hasPending ? undefined : saveVersion,
     // A1-15: `/` focuses Find field on the Row and Raw tabs.
     onFindField:
       url.rowTab === "raw" || url.rowTab === "row"

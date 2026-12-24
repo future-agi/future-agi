@@ -1,6 +1,39 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 
+// The types a v1.68.0 server knows.
+const V168_TYPES = ["llm", "code", "agent"];
+
+/**
+ * POST eval-templates/list/. A v1.68.0 server (the web app went live first, or
+ * only the server was rolled back) refuses "dag" in `eval_type_not`, and any
+ * page that holds a stored tree. So a request that leaves trees out is asked
+ * once more, for the types that server knows.
+ */
+export async function postEvalsList(body) {
+  const url = endpoints.develop.eval.listEvalTemplates;
+  try {
+    return await axios.post(url, body);
+  } catch (error) {
+    const { eval_type_not: leftOut, ...filters } = body.filters ?? {};
+    const wanted = filters.eval_type?.length ? filters.eval_type : V168_TYPES;
+    const types = wanted.filter(
+      (type) => V168_TYPES.includes(type) && !leftOut?.includes(type),
+    );
+    if (
+      error?.statusCode !== 400 ||
+      !leftOut?.includes("dag") ||
+      !types.length
+    ) {
+      throw error;
+    }
+    return axios.post(url, {
+      ...body,
+      filters: { ...filters, eval_type: types },
+    });
+  }
+}
+
 /**
  * Hook to fetch paginated eval template list with filtering and search.
  */
@@ -27,18 +60,15 @@ export function useEvalsList({
       sortOrder,
     ],
     queryFn: async () => {
-      const { data } = await axios.post(
-        endpoints.develop.eval.listEvalTemplates,
-        {
-          page,
-          page_size: pageSize,
-          search: search || null,
-          owner_filter: ownerFilter,
-          filters,
-          sort_by: sortBy,
-          sort_order: sortOrder,
-        },
-      );
+      const { data } = await postEvalsList({
+        page,
+        page_size: pageSize,
+        search: search || null,
+        owner_filter: ownerFilter,
+        filters,
+        sort_by: sortBy,
+        sort_order: sortOrder,
+      });
       return data?.result;
     },
     enabled,

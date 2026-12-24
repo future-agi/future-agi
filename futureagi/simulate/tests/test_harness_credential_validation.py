@@ -248,8 +248,6 @@ class CredentialValidationTests(unittest.TestCase):
             "LOCPATH",
             "NLSPATH",
             "RES_OPTIONS",
-            "ENV",
-            "BROWSER",
             "PERL5OPT",
             "PERL5LIB",
             "RUBYOPT",
@@ -281,6 +279,8 @@ class CredentialValidationTests(unittest.TestCase):
             "NODE_EXTRA_CA_CERTS",
             "LANG",
             "LC_ALL",
+            "ENV",
+            "BROWSER",
         ):
             with self.subTest(allowed=name):
                 self.assertFalse(is_reserved_environment_name(name))

@@ -213,8 +213,9 @@ def _run_capturing_llm_client(evaluator: AgentEvaluator, **run_inputs):
 
 @pytest.mark.django_db
 class TestSelfHostedDirectProviderCredentials:
-    """Direct-provider fallback resolves saved workspace/org credentials and
-    never falls back to process environment keys or ambient AWS identities."""
+    """Direct-provider fallback resolves saved workspace/org credentials first.
+    With none saved, a self-hosted install's server-wide OpenAI, Anthropic or
+    Bedrock key is used, as INSTALLATION.md says; never on the managed cloud."""
 
     @pytest.fixture(autouse=True)
     def _clean_workspace_context(self):
@@ -449,6 +450,99 @@ class TestSelfHostedDirectProviderCredentials:
         )
 
     @pytest.mark.parametrize(
+        ("model", "key_name", "api_url"),
+        [
+            ("gpt-4o", "OPENAI_API_KEY", "https://api.openai.com"),
+            ("claude-sonnet-4-6", "ANTHROPIC_API_KEY", "https://api.anthropic.com"),
+        ],
+    )
+    def test_server_wide_key_is_used_when_no_key_is_saved(
+        self, user, monkeypatch, settings, model, key_name, api_url
+    ):
+        """One provider key in .env is enough for agent evaluators, also when
+        the workspace that has a saved key is another one."""
+        from accounts.models.workspace import Workspace
+        from model_hub.models.api_key import ApiKey
+
+        monkeypatch.delenv("CLOUD_DEPLOYMENT", raising=False)
+        settings.CLOUD_DEPLOYMENT = ""
+        for env_key in _OPERATOR_ENV:
+            monkeypatch.delenv(env_key, raising=False)
+        monkeypatch.setenv(key_name, "operator-key-from-env-file")
+        org, ws = _make_org_and_workspace(user, f"Server-Key-{key_name}")
+        other = Workspace.objects.create(
+            name=f"Other {uuid.uuid4().hex[:8]}",
+            organization=org,
+            is_active=True,
+            created_by=user,
+        )
+        ApiKey.no_workspace_objects.create(
+            organization=org,
+            workspace=other,
+            provider="openai" if key_name == "OPENAI_API_KEY" else "anthropic",
+            key="other-workspace-key",
+        )
+        evaluator = AgentEvaluator(
+            rule_prompt="Check {{input}}.",
+            model=model,
+            organization_id=str(org.id),
+            workspace_id=str(ws.id),
+        )
+
+        client, _ = _run_capturing_llm_client(evaluator)
+
+        assert client.model == model
+        assert client.api_key == "operator-key-from-env-file"
+        assert client.api_url == api_url
+
+    def test_server_aws_identity_is_used_when_no_bedrock_key_is_saved(
+        self, user, monkeypatch, settings
+    ):
+        monkeypatch.delenv("CLOUD_DEPLOYMENT", raising=False)
+        settings.CLOUD_DEPLOYMENT = ""
+        for env_key, env_val in _OPERATOR_ENV.items():
+            monkeypatch.setenv(env_key, env_val)
+        org, ws = _make_org_and_workspace(user, "Server-Bedrock")
+        evaluator = AgentEvaluator(
+            rule_prompt="Check {{input}}.",
+            model="us.anthropic.claude-sonnet-4-6",
+            organization_id=str(org.id),
+            workspace_id=str(ws.id),
+        )
+
+        client, _ = _run_capturing_llm_client(evaluator)
+
+        assert client.provider == "bedrock"
+        with patch("boto3.client") as boto_client:
+            client._bedrock_client()
+        boto_client.assert_called_once_with("bedrock-runtime", region_name="us-east-1")
+
+    @pytest.mark.parametrize(
+        ("model", "provider"),
+        [
+            ("gpt-4o", "openai"),
+            ("claude-sonnet-4-6", "anthropic"),
+            ("us.anthropic.claude-sonnet-4-6", "bedrock"),
+        ],
+    )
+    def test_the_managed_clouds_own_keys_are_never_used(
+        self, user, monkeypatch, settings, model, provider
+    ):
+        settings.CLOUD_DEPLOYMENT = "US"
+        for env_key, env_val in _OPERATOR_ENV.items():
+            monkeypatch.setenv(env_key, env_val)
+        org, ws = _make_org_and_workspace(user, f"Cloud-{provider}")
+        evaluator = AgentEvaluator(
+            rule_prompt="Check {{input}}.",
+            model=model,
+            organization_id=str(org.id),
+            workspace_id=str(ws.id),
+        )
+
+        with pytest.raises(MissingProviderKeyError):
+            evaluator._resolve_direct_provider_client_kwargs(provider, model)
+
+    @pytest.mark.parametrize(
         ("model", "expected_provider"),
         [
             ("gpt-4o", "openai"),
@@ -463,6 +557,12 @@ class TestSelfHostedDirectProviderCredentials:
     ):
         for env_key, env_val in _OPERATOR_ENV.items():
             monkeypatch.setenv(env_key, env_val)
+        # The server has no provider key either: Compose passes them blank.
+        for env_key in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "FALCON_AI_API_KEY"):
+            monkeypatch.setenv(env_key, "")
+        monkeypatch.setattr(
+            "boto3.Session", lambda: SimpleNamespace(get_credentials=lambda: None)
+        )
 
         org_b, ws_b = _make_org_and_workspace(user, f"NoKey-{expected_provider}")
         evaluator = AgentEvaluator(

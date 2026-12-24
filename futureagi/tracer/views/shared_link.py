@@ -236,9 +236,9 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("This resource type cannot be shared yet")
 
         if data["resource_type"] == ResourceType.DATASET.value:
-            serializer = DatasetPublicLinkInputSerializer(data=request.data)
-            serializer.is_valid(raise_exception=True)
-            link = dataset_public_link.create(request, serializer.validated_data)
+            dataset_input = DatasetPublicLinkInputSerializer(data=request.data)
+            dataset_input.is_valid(raise_exception=True)
+            link = dataset_public_link.create(request, dataset_input.validated_data)
             return self._gm.success_response(
                 self._detail(link, request), status=status.HTTP_201_CREATED
             )
@@ -508,10 +508,7 @@ def _resolve_shared_dataset(request, link):
         return _gm.custom_error_response(
             status.HTTP_410_GONE, "This shared link has expired", code="gone"
         )
-    query = DatasetPublicPageQuerySerializer(data=request.query_params)
-    if not query.is_valid():
-        return _gm.bad_request(query.errors)
-    asked = query.validated_data
+    asked = request.validated_query_data
     if asked.get("search"):
         wait = dataset_public_link.search_wait(request, link)
         if wait:
@@ -565,9 +562,23 @@ def _resolve_shared_dataset(request, link):
         410: SharedLinkResolveErrorSerializer,
         429: SharedLinkResolveErrorSerializer,
     },
+    runtime_request_validation=True,
 )
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@validated_api_request(
+    query_serializer=DatasetPublicPageQuerySerializer,
+    responses={
+        200: SharedLinkResolveResponseSerializer,
+        400: SharedLinkResolveErrorSerializer,
+        401: SharedLinkResolveErrorSerializer,
+        403: SharedLinkResolveErrorSerializer,
+        404: SharedLinkResolveErrorSerializer,
+        410: SharedLinkResolveErrorSerializer,
+        429: SharedLinkResolveErrorSerializer,
+    },
+    document=False,
+)
 def resolve_shared_link(request, token):
     """
     Resolve a share token to the underlying resource data.

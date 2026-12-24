@@ -163,18 +163,29 @@ def resolve_prompt_config(exp_prompt_config):
     elif configuration.get("tools") and not configuration.get("tool_choice"):
         configuration["tool_choice"] = saved.get("tool_choice", "auto")
 
+    # A version saved after the upgrade never ran the old way: a variant
+    # switched to it takes that version's settings and format.
+    saved_format = saved.get("template_format")
+    from_before_the_upgrade = _renders_without_a_format(
+        exp_prompt_config.experiment_dataset
+    ) and (
+        not saved_format or _renders_without_a_format(exp_prompt_config.prompt_version)
+    )
+    # Before the upgrade a variant ran with what it stored and nothing else:
+    # its version's tools and settings were not used, and the camelCase limits
+    # its form saved were not sent. Rerun rows stand next to rows made that way.
+    if from_before_the_upgrade:
+        configuration = dict(exp_prompt_config.configuration or {})
+        model_config = dict(exp_prompt_config.model_config or {})
+        effective = dict(exp_prompt_config.model_params or {})
+
     # Render in the format the prompt was written in: the experiment's own
     # choice, else the format the version was saved with. Prompts saved
     # before the format existed use Mustache, the default everywhere else.
     # A variant from before the upgrade has no format and gets none here, so
-    # it keeps its rendering on every run. A version saved after the upgrade
-    # never rendered that way: a variant switched to it uses its saved format.
+    # it keeps its rendering on every run.
     if not configuration.get("template_format"):
-        saved_format = saved.get("template_format")
-        if _renders_without_a_format(exp_prompt_config.experiment_dataset) and (
-            not saved_format
-            or _renders_without_a_format(exp_prompt_config.prompt_version)
-        ):
+        if from_before_the_upgrade:
             configuration.pop("template_format", None)
         else:
             configuration["template_format"] = (
@@ -214,13 +225,18 @@ def prompt_settings_changed(epc, model_config, model_params, configuration):
 
     def settings(record):
         resolved = resolve_prompt_config(record)
-        config = dict(resolved["configuration"])
+        # A variant from before the upgrade resolves to its stored camelCase
+        # names and nulls. The editor sends the same values in snake_case.
+        config, model, params = (
+            normalize_prompt_params(resolved[key])
+            for key in ("configuration", "model_config", "model_params")
+        )
         # An empty tool list with auto selection is the legacy form's default,
         # equivalent to omission if the version also has no tools to inherit.
         if not config.get("tools") and config.get("tool_choice") in (None, "", "auto"):
             config.pop("tools", None)
             config.pop("tool_choice", None)
-        return resolved["model_config"], resolved["model_params"], config
+        return model, params, config
 
     # Python's numeric comparison keeps 0 == 0.0 after DRF FloatField validation,
     # unlike json.dumps, without rounding away real parameter changes.

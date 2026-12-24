@@ -236,3 +236,22 @@ def test_unknown_model_none_cost_still_emits_cell_usage_event(billing_config):
     assert event.properties["count_is_runs"] is True
     assert event.properties.get("pricing_source") == "unknown"
     assert float(event.properties["raw_cost_usd"]) == pytest.approx(0.0005)
+
+
+@pytest.mark.parametrize("cost", [None, {}])
+def test_an_evaluator_that_reports_no_cost_is_not_an_unknown_price(cost):
+    """v1.68.0 charged this run one credit; only a flagged run is free."""
+    instance, log, row = cell()
+    instance.cost = cost
+    run = runner()
+    run.user_eval_metric.model = "my-byok-model"
+    with (
+        patch("model_hub.views.eval_runner._emit_jev_usage", return_value=False),
+        patch("ee.usage.services.emitter.emit") as emit,
+    ):
+        run._emit_cell_usage(instance, log, row)
+    emit.assert_called_once()
+    event = emit.call_args.args[0]
+    assert event.amount == 1
+    assert event.properties["count_is_runs"] is True
+    assert "pricing_source" not in event.properties

@@ -266,6 +266,40 @@ describe("useIntegrationOAuthWindow", () => {
     expect(window.localStorage.getItem(OAUTH_INSTALL_PENDING)).toBeNull();
   });
 
+  it.each([
+    ["error", "error"],
+    ["connected", "idle"],
+  ])(
+    "keeps the window's %s outcome when the closed check runs right after it",
+    async (outcome, status) => {
+      const popup = makeFakePopup();
+      openSpy.mockReturnValue(popup);
+      const { result } = renderHook(() => useIntegrationOAuthWindow(), {
+        wrapper,
+      });
+      act(() => {
+        result.current.open("slack");
+      });
+      window.sessionStorage.setItem(
+        OAUTH_INSTALL_WINDOW,
+        popup.sessionStorage.getItem(OAUTH_INSTALL_WINDOW),
+      );
+
+      // One act: the outcome is not rendered yet when the timer fires.
+      await act(async () => {
+        reportOAuthInstallOutcome({
+          platform: "slack",
+          outcome,
+          message: "Could not connect Slack. Please try again.",
+        });
+        popup.closed = true;
+        vi.advanceTimersByTime(800);
+      });
+
+      expect(result.current.status).toBe(status);
+    },
+  );
+
   it("clears the pending window when the closed state is dismissed", async () => {
     const popup = makeFakePopup();
     openSpy.mockReturnValue(popup);

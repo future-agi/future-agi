@@ -9496,6 +9496,7 @@ class EvalPlayGroundAPIView(APIView):
                     resolve_session_fields,
                 )
                 from tracer.utils.eval import (
+                    EvalInputError,
                     SessionMappingLimitExceeded,
                     _process_session_mapping,
                     session_mapping_limits,
@@ -9583,6 +9584,9 @@ class EvalPlayGroundAPIView(APIView):
                         "eval_playground_session_mapping_failed",
                         error_type=type(ve).__name__,
                     )
+                    if isinstance(ve, EvalInputError):
+                        # Names only the caller's mapping and session id.
+                        return self._gm.bad_request(str(ve))
                     return self._gm.bad_request("Session mapping could not be resolved")
                 except SpanContentUnavailable as exc:
                     # A mapped span's full content is gone, and its preview is

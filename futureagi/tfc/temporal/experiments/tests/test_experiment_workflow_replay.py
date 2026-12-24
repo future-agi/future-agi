@@ -1626,7 +1626,57 @@ async def test_agent_new_history_settles_prep_failure_and_replays(
     assert _scheduled(history).count("create_error_agent_cells_activity") == 1
     (settled_call,) = _inputs(history, "create_error_agent_cells_activity")
     assert settled_call["row_id"] == "row-1"
+    assert settled_call["error_message"] == "Agent preparation or execution failed"
     assert _has_marker(history, AGENT_ROW_SETTLEMENT_MARKER)
+
+    replay = await _replay(wf.ProcessAgentWorkflow, history)
+    assert replay.replay_failure is None
+
+
+MISSING_INPUT = "Required input 'question' not provided in input_payload"
+
+
+@workflow.defn(name="GraphExecutionWorkflow")
+class _GraphChildWithoutItsInput:
+    """A graph child whose row has no column for a required input."""
+
+    @workflow.run
+    async def run(self, input: GraphInput) -> ExecuteGraphOutput:
+        return ExecuteGraphOutput(
+            graph_execution_id=input.graph_execution_id,
+            status="FAILED",
+            error=MISSING_INPUT,
+        )
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_agent_cells_say_which_input_is_missing(
+    temporal_test_server_options: dict[str, str],
+) -> None:
+    result, history, _last_run = await _record(
+        temporal_test_server_options,
+        wf.ProcessAgentWorkflow,
+        ProcessAgentWorkflowInput(
+            experiment_id="exp-agent-input",
+            dataset_id="ds-1",
+            experiment_agent_config_id="eac-1",
+            task_queue=TASK_QUEUE,
+        ),
+        activities=_agent_activities(prep_failure="non_ready"),
+        workflow_id="process-agent-missing-input",
+        children=(_GraphChildWithoutItsInput,),
+    )
+
+    assert result.failed_rows == 2
+    messages = {
+        call["row_id"]: call["error_message"]
+        for call in _inputs(history, "create_error_agent_cells_activity")
+    }
+    assert messages == {
+        "row-1": "Agent preparation or execution failed",
+        "row-2": MISSING_INPUT,
+    }
 
     replay = await _replay(wf.ProcessAgentWorkflow, history)
     assert replay.replay_failure is None

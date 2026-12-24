@@ -1792,6 +1792,7 @@ class DatasetExperimentsView(APIView):
                 getattr(req_org, "id", None),
                 getattr(request, "workspace", None),
                 has_global_workspace_access=has_global_access,
+                include_unassigned=True,
             )
 
             # Bulk-load error/total cell counts once for errored eval columns so

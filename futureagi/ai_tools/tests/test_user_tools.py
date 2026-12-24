@@ -631,7 +631,7 @@ def test_an_invite_grants_at_most_the_inviters_level(
     result = run_tool("invite_users", {"emails": [email], "role": invited_role}, actor)
 
     assert result.is_error is not allowed, result.content
-    assert not User.objects.filter(email=email).exists()
+    assert User.objects.filter(email=email).exists() is allowed
     invite = OrganizationInvite.objects.filter(
         organization=tool_context.organization, target_email=email
     ).first()
@@ -707,7 +707,10 @@ def test_an_invite_through_the_assistant_makes_a_new_user_a_member(
     assert not result.is_error, result.content
     assert result.data["errors"] == [], result.content
     assert [r["status"] for r in result.data["results"]] == ["pending"]
-    assert not User.objects.filter(email=email).exists()
+    new_user = User.objects.get(email=email)
+    assert (new_user.is_active, new_user.has_usable_password()) == (False, False)
+    assert new_user.organization_id == tool_context.organization.id
+    assert not _has_active_access(new_user, tool_context.organization)
     invite = OrganizationInvite.objects.get(
         organization=tool_context.organization, target_email=email
     )
@@ -722,9 +725,6 @@ def test_an_invite_through_the_assistant_makes_a_new_user_a_member(
             "level": Level.STRING_TO_LEVEL[ws_role],
         }
     ]
-    new_user = User.objects.create_user(
-        email=email, password="testpassword123", name="Invited User"
-    )
     invite.accept(new_user)
     _assert_invited_as(tool_context, new_user, org_role=org_role, ws_role=ws_role)
 
@@ -1125,7 +1125,7 @@ def test_an_invite_refuses_only_the_ambiguous_address(tool_context, exact_match)
         (other, "pending")
     ]
     assert User.objects.filter(email__iexact=email).count() == 2
-    assert not User.objects.filter(email__iexact=other).exists()
+    assert User.objects.get(email__iexact=other).is_active is False
     assert not OrganizationInvite.objects.filter(target_email__iexact=email).exists()
     other_invite = OrganizationInvite.objects.get(
         organization=tool_context.organization, target_email__iexact=other
@@ -1869,7 +1869,7 @@ def test_an_invite_with_none_pending_locks_the_account_then_writes_the_invite(
     ]
 
 
-def test_an_invite_for_a_new_address_writes_only_the_pending_invite(
+def test_an_invite_for_a_new_address_writes_the_invite_then_a_waiting_account(
     tool_context,
 ):
     from django.db import connection
@@ -1879,6 +1879,7 @@ def test_an_invite_for_a_new_address_writes_only_the_pending_invite(
     from accounts.models.organization_membership import OrganizationMembership
     from accounts.models.user import User
     from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
 
     email = f"new-{uuid.uuid4().hex[:8]}@example.com"
     assert not User.objects.filter(email=email).exists()
@@ -1911,19 +1912,49 @@ def test_an_invite_for_a_new_address_writes_only_the_pending_invite(
     assert invite_locks, sqls
     assert invite_inserts, sqls
     assert user_locks, sqls
-    assert not user_inserts, sqls
+    assert len(user_inserts) == 1, sqls
     # Inviter membership is locked in canonical order after the invite row to
-    # guard against concurrent demotion; no target user or seat row is created.
+    # guard against concurrent demotion. The new account comes last, once
+    # nothing can refuse the address, with a membership that waits and no seat.
     assert membership_locks, sqls
     assert not seat_locks, sqls
-    assert user_locks[0] < invite_locks[0] < invite_inserts[0] < membership_locks[0], (
-        sqls
-    )
-    assert not User.objects.filter(email=email).exists()
+    assert (
+        user_locks[0]
+        < invite_locks[0]
+        < invite_inserts[0]
+        < membership_locks[0]
+        < user_inserts[0]
+    ), sqls
+    account = User.objects.get(email=email)
+    assert (account.is_active, account.invited_by_id) == (False, tool_context.user.id)
+    membership = _org_membership_of(account, tool_context.organization)
+    assert (membership.level, membership.is_active) == (Level.MEMBER, False)
     invite = OrganizationInvite.objects.get(
         organization=tool_context.organization, target_email=email
     )
     assert (invite.status, invite.accepted_by_id) == (InviteStatus.PENDING, None)
+
+
+def test_a_second_invite_for_a_new_address_keeps_its_level(tool_context):
+    """The account the first run makes has no active membership; its unset
+    organization_role reads as Owner, which must never reach the invite."""
+    from accounts.models.organization_invite import OrganizationInvite
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.OWNER, level=Level.OWNER
+    )
+    email = f"new-{uuid.uuid4().hex[:8]}@example.com"
+
+    for _ in range(2):
+        result = run_tool("invite_users", {"emails": [email]}, actor)
+        assert result.data["errors"] == [], result.content
+        assert [r["status"] for r in result.data["results"]] == ["pending"]
+        invite = OrganizationInvite.objects.get(
+            organization=tool_context.organization, target_email=email
+        )
+        assert invite.level == Level.MEMBER
 
 
 def _miss_account_lookups(mocker, email, *, times, queries=None):
@@ -4110,9 +4141,7 @@ def test_an_invite_accepts_each_known_role(tool_context, role):
             "level": Level.STRING_TO_LEVEL[expected],
         }
     ]
-    invited_user = User.objects.create_user(
-        email=email, password="testpassword123", name="Invited Role User"
-    )
+    invited_user = User.objects.get(email=email)
     invite.accept(invited_user)
     seat = WorkspaceMembership.no_workspace_objects.get(
         user=invited_user, workspace=tool_context.workspace

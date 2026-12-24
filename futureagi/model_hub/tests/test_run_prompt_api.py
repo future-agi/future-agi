@@ -825,7 +825,7 @@ class TestEditRunPromptColumnView:
         with patch(
             "model_hub.tasks.run_prompt.process_prompts_single.apply_async",
             side_effect=RuntimeError("the job queue is down"),
-        ):
+        ) as start:
             response = auth_client.post(
                 "/model-hub/develops/edit_run_prompt_column/",
                 {
@@ -839,6 +839,8 @@ class TestEditRunPromptColumnView:
 
         assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
         assert "Failed to start run prompt workflow" in str(response.json())
+        # The prompt and its cells stay locked while the job is started.
+        assert start.call_args.kwargs["dispatch_timeout_seconds"] == 10
         answer.refresh_from_db()
         assert answer.value == "earlier answer"
         assert answer.value_infos == {"kept": True}
@@ -1242,7 +1244,7 @@ class TestRunPromptForRowsView:
         with patch(
             "model_hub.views.run_prompt.run_all_prompts_task.apply_async",
             side_effect=RuntimeError("the job queue is down"),
-        ):
+        ) as start:
             response = auth_client.post(
                 "/model-hub/run-prompt-for-rows/",
                 {"run_prompt_ids": [str(run_prompter.id)], "row_ids": [str(row.id)]},
@@ -1250,6 +1252,8 @@ class TestRunPromptForRowsView:
             )
 
         assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        # The prompt and its cells stay locked while the job is started.
+        assert start.call_args.kwargs["dispatch_timeout_seconds"] == 10
         answer.refresh_from_db()
         assert answer.value == "earlier answer"
         assert answer.value_infos == {"kept": True}

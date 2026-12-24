@@ -11,7 +11,7 @@ from model_hub.models.choices import (
     SourceChoices,
     StatusType,
 )
-from model_hub.models.develop_dataset import Column, Dataset
+from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
 from model_hub.models.experiments import ExperimentDatasetTable, ExperimentsTable
 from model_hub.models.run_prompt import RunPrompter
@@ -178,3 +178,160 @@ def test_workspace_eval_binding_is_copied_with_its_mapping(
     assert copied.config["mapping"] == {"output": str(columns["input"].id)}
     source_metric.refresh_from_db()
     assert source_metric.config["mapping"] == {"output": str(source_input.id)}
+
+
+@pytest.fixture
+def scored_variant(organization, workspace, user):
+    """Build a run variant: its answer column and one scored evaluation."""
+
+    def build(mapping, config=None):
+        source = _dataset("Variant Source", organization, workspace, user)
+        snapshot = _dataset(
+            "Variant Snapshot",
+            organization,
+            workspace,
+            user,
+            source=DatasetSourceChoices.EXPERIMENT_SNAPSHOT.value,
+        )
+        input_column = _column(snapshot, "input", SourceChoices.OTHERS)
+        answer = _column(snapshot, "answer", SourceChoices.EXPERIMENT)
+        experiment_dataset = _experiment_dataset(
+            "Variant", source, snapshot, input_column, answer, user
+        )
+        experiment = experiment_dataset.experiment
+
+        def stored(value):
+            if isinstance(value, list):
+                return [stored(item) for item in value]
+            return value.replace("<input>", str(input_column.id))
+
+        template = EvalTemplate.no_workspace_objects.create(
+            name="variant-template",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail"},
+        )
+        metric = UserEvalMetric.no_workspace_objects.create(
+            name="variant-binding",
+            dataset=snapshot,
+            template=template,
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            status=StatusType.EXPERIMENT_EVALUATION.value,
+            source_id=str(experiment.id),
+            config={
+                "mapping": {key: stored(value) for key, value in mapping.items()},
+                "config": {key: stored(value) for key, value in (config or {}).items()},
+            },
+        )
+        experiment.user_eval_template_ids.add(metric)
+        score = _column(
+            snapshot,
+            "score",
+            SourceChoices.EXPERIMENT_EVALUATION,
+            f"{experiment_dataset.id}-{answer.id}-sourceid-{metric.id}",
+        )
+        experiment_dataset.columns.add(score)
+        row = Row.no_workspace_objects.create(dataset=snapshot, order=0)
+        for column, value in (
+            (input_column, "question"),
+            (answer, "reply"),
+            (score, "Passed"),
+        ):
+            Cell.no_workspace_objects.create(
+                dataset=snapshot, column=column, row=row, value=value
+            )
+        return experiment_dataset, metric
+
+    return build
+
+
+def _values(dataset):
+    cells = Cell.no_workspace_objects.filter(dataset=dataset).select_related("column")
+    return {cell.column.name: cell.value for cell in cells}
+
+
+@pytest.mark.parametrize(
+    ("mapping", "copied_mapping"),
+    [
+        ({"output": "output"}, {"output": "<answer>"}),
+        ({"output": "Output", "note": ""}, {"output": "<answer>", "note": ""}),
+        ({"text": "<input>.field"}, {"text": "<input>.field"}),
+        ({"text": "<input>[0]"}, {"text": "<input>[0]"}),
+        ({"parts": ["output", "<input>"]}, {"parts": ["<answer>", "<input>"]}),
+    ],
+)
+def test_variant_eval_reads_the_columns_of_the_copy(
+    auth_client, organization, scored_variant, mapping, copied_mapping
+):
+    experiment_dataset, metric = scored_variant(mapping)
+
+    dataset, columns = _create_dataset(
+        auth_client, experiment_dataset, "Variant Dataset", organization
+    )
+
+    assert _values(dataset) == {
+        "input": "question",
+        "answer": "reply",
+        "score": "Passed",
+    }
+    copied = UserEvalMetric.no_workspace_objects.get(id=columns["score"].source_id)
+    assert copied.id != metric.id
+    assert copied.dataset_id == dataset.id
+
+    def expected(value):
+        if isinstance(value, list):
+            return [expected(item) for item in value]
+        for name in ("input", "answer"):
+            value = value.replace(f"<{name}>", str(columns[name].id))
+        return value
+
+    assert copied.config["mapping"] == {
+        key: expected(value) for key, value in copied_mapping.items()
+    }
+    # Else the evaluation job scores the source experiment again.
+    assert copied.status == StatusType.COMPLETED.value
+    assert copied.source_id == ""
+
+
+def test_variant_eval_inputs_read_the_columns_of_the_copy(
+    auth_client, organization, scored_variant
+):
+    experiment_dataset, _metric = scored_variant({}, {"input": ["{{<input>}}"]})
+
+    _dataset_copy, columns = _create_dataset(
+        auth_client, experiment_dataset, "Variant Inputs Dataset", organization
+    )
+
+    copied = UserEvalMetric.no_workspace_objects.get(id=columns["score"].source_id)
+    assert copied.config["config"]["input"] == [f"{{{{{columns['input'].id}}}}}"]
+
+
+@pytest.mark.parametrize("removed", [False, True])
+def test_variant_scores_are_kept_when_the_eval_cannot_be_copied(
+    auth_client, organization, scored_variant, removed
+):
+    """An evaluation of the prompt text, or one removed since the run."""
+    experiment_dataset, metric = scored_variant(
+        {"output": "output" if removed else "prompt_chain"}
+    )
+    if removed:
+        metric.delete()
+
+    dataset, columns = _create_dataset(
+        auth_client, experiment_dataset, "Variant Scores Dataset", organization
+    )
+
+    values = _values(dataset)
+    assert values["answer"] == "reply"
+    assert values["score"] == "Passed"
+    assert columns["score"].source_id is None
+    assert not UserEvalMetric.no_workspace_objects.filter(
+        dataset=dataset, deleted=False
+    ).exists()
+    table = auth_client.get(f"/model-hub/develops/{dataset.id}/get-dataset-table/")
+    assert table.status_code == status.HTTP_200_OK, table.content
+    names = {column["name"] for column in table.json()["result"]["column_config"]}
+    assert "score" in names

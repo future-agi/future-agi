@@ -80,10 +80,17 @@ def test_a_bare_app_url_and_extra_origins_are_allowed_origins():
     assert "*.preview" not in line
 
 
-def test_an_app_url_with_a_scheme_allows_only_that_scheme():
+def test_an_https_app_url_does_not_allow_http():
     line = _load_cors(APP_URL="https://app.example.com")
     assert "'https://app.example.com'" in line
     assert "'http://app.example.com'" not in line
+
+
+def test_an_http_app_url_also_allows_https():
+    # Behind a TLS proxy the browser sends https; v1.68 signed in there.
+    line = _load_cors(APP_URL="http://app.example.com")
+    assert "'http://app.example.com'" in line
+    assert "'https://app.example.com'" in line
 
 
 def test_explicit_origins_are_not_widened_by_trusted_ones():

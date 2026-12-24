@@ -46,7 +46,7 @@ class _ChainStub:
 def test_lock_member_targets_acquires_canonical_lock_order_and_classifies_rows(
     monkeypatch,
 ):
-    """_lock_member_targets locks User -> OrganizationMembership -> WorkspaceMembership once."""
+    """_lock_member_targets locks User -> OrganizationInvite -> OrganizationMembership -> WorkspaceMembership."""
     org = SimpleNamespace(pk=uuid.uuid4(), id=None)
     org.id = org.pk
     ws = SimpleNamespace(pk=uuid.uuid4(), id=None)
@@ -128,6 +128,17 @@ def test_lock_member_targets_acquires_canonical_lock_order_and_classifies_rows(
         "WorkspaceMembership",
         SimpleNamespace(_base_manager=ws_mem_mgr),
     )
+    invites_of: list = []
+
+    def _pending_for(account):
+        invites_of.append(account.pk)
+        return _ChainStub([], lock_log, "invite")
+
+    monkeypatch.setattr(
+        workspace_views,
+        "OrganizationInvite",
+        SimpleNamespace(pending_for=_pending_for),
+    )
 
     view = WorkspaceMembershipView()
     locked = view._lock_member_targets(
@@ -141,7 +152,9 @@ def test_lock_member_targets_acquires_canonical_lock_order_and_classifies_rows(
         ],
     )
 
-    assert lock_log == ["user", "org_mem_all", "ws_mem"]
+    # Invitations are read only for accounts with no active membership here.
+    assert invites_of == [removed_uid, legacy_uid]
+    assert lock_log == ["user", "invite", "invite", "org_mem_all", "ws_mem"]
     assert locked.target_ids == {active_uid, removed_uid, legacy_uid, other_org_uid}
     assert locked.org_users_by_email["active@example.com"] is active_user
     assert locked.org_users_by_email["removed@example.com"] is removed_user

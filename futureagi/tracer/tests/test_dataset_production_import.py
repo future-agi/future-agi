@@ -525,9 +525,8 @@ class TestProductionTraceDatasetImport:
             for c in Cell.objects.filter(dataset=dataset, row=rows[1])
         }
 
-        assert (
-            json.loads(cells_row0[cols["input_json"].id]) == "plain scalar json prompt"
-        )
+        # Text is stored without quotation marks in a json column too.
+        assert cells_row0[cols["input_json"].id] == "plain scalar json prompt"
         assert cells_row0[cols["input_text"].id] == "plain scalar json prompt"
         assert json.loads(cells_row0[cols["output_json"].id]) == {"answer": "forty-two"}
         assert cells_row0[cols["session_id"].id] == session_id
@@ -535,7 +534,7 @@ class TestProductionTraceDatasetImport:
         assert json.loads(cells_row1[cols["input_json"].id]) == {
             "messages": [{"role": "user", "content": "hi"}]
         }
-        assert json.loads(cells_row1[cols["output_json"].id]) == "raw text reply"
+        assert cells_row1[cols["output_json"].id] == "raw text reply"
         assert cells_row1[cols["session_id"].id] is None
 
     @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")

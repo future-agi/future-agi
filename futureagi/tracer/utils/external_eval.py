@@ -1,9 +1,11 @@
 import copy
 
+import httpx
 import structlog
 
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from model_hub.utils.custom_model_credentials import model_endpoint_proxy
 from model_hub.utils.eval_usage_log_config import merge_under_server_fields
 from model_hub.views.eval_runner import EvaluationRunner
 from sdk.utils.helpers import (
@@ -16,7 +18,7 @@ from sdk.utils.helpers import (
 )
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.temporal import temporal_activity
-from tfc.utils.ssrf_httpx import pinned_client
+from tfc.utils.ssrf_httpx import pinned_client, tls_verify
 from tracer.models.external_eval_config import (
     ExternalEvalConfig,
     PlatformChoices,
@@ -529,9 +531,19 @@ def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
     creds = config.get_decrypted_credentials() or {}
     host = creds.get("langfuse_host")
     allow_private = validate_langfuse_host(host, allow_unresolvable=True)
+    proxied = {}
+    proxy = model_endpoint_proxy(host)
+    if proxy is not None:
+        # The operator's proxy connects and looks the name up itself, so an
+        # install that refuses private hosts must resolve the name here first.
+        validate_langfuse_host(host, allow_unresolvable=allow_private)
+        proxied["mounts"] = {
+            host: httpx.HTTPTransport(verify=tls_verify(), proxy=proxy)
+        }
     http_client = pinned_client(
         allow_private=allow_private,
         follow_redirects=False,
+        **proxied,
     )
     try:
         langfuse = Langfuse(

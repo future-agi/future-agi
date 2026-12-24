@@ -26,7 +26,8 @@ describe("keymap launch visibility filtering", () => {
 
   it("works on every page of a release build that binds keys", () => {
     expect(SURFACES.filter((s) => !actionsOf(s).length)).toEqual([
-      // No screen binds these two.
+      // No screen of a release build binds these.
+      "leaderboard",
       "summary",
       "experiments",
     ]);
@@ -43,7 +44,7 @@ describe("keymap launch visibility filtering", () => {
     expect(actionForEvent(press("j"), "results")).toBe("next");
     expect(actionForEvent(press("d"), "drawer")).toBe("diff");
     expect(actionForEvent(press("b"), "matrix")).toBe("makeBaseline");
-    expect(actionForEvent(press("Enter"), "leaderboard")).toBe("open");
+    expect(actionsForEvent(press("Enter"), "leaderboard")).toEqual([]);
     expect(actionForEvent(press("g"), "paths")).toBe("graphView");
     expect(actionForEvent(press("n"), "taskCompare")).toBe("nextDiff");
   });

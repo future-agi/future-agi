@@ -6370,10 +6370,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                             observation_span,
                             _get_request_organization(request),
                             request.user,
+                            request=request,
                         )
                     except DefaultQueueArchived as exc:
-                        # An archived default queue is restored only by a
-                        # queue manager, so the label is reported as failed.
+                        # An archived default queue is restored only by a queue
+                        # manager; for others the label is reported as failed.
                         failed_labels.append(label_id)
                         logger.warning(
                             "score_skip_default_queue_archived",

@@ -306,7 +306,8 @@ def _resolve_sample_row_values(
                         {
                             "id": col_id_str,
                             "name": col_name,
-                            "data_type": getattr(col, "data_type", None),
+                            # Every column has a data type.
+                            "data_type": getattr(col, "data_type", None),  # type: ignore[dict-item]
                         }
                     )
         return values, tuple(columns)

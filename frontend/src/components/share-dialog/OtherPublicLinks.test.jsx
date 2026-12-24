@@ -81,10 +81,14 @@ describe("OtherPublicLinks", () => {
     const confirm = screen.getByRole("dialog", {
       name: "Turn off this public link?",
     });
+    expect(
+      within(confirm).getByText(/people invited to it by email will still/),
+    ).toBeInTheDocument();
     fireEvent.click(within(confirm).getByRole("button", { name: "Turn off" }));
 
+    // Not a revoke: that would leave its creator unable to share this again.
     expect(mocks.mutate).toHaveBeenCalledWith(
-      { id: "link-colleague", operation: "revoke" },
+      { id: "link-colleague", access_type: "restricted" },
       expect.anything(),
     );
     mocks.mutate.mock.calls[0][1].onError();

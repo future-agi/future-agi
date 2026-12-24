@@ -545,7 +545,7 @@ def list_run_traces(
         }
         found = stored.get(trace_id)
         root = found.root if found is not None else None
-        if root is None:
+        if found is None or root is None:
             recorded = _recorded_trace_for_item(item, run_id=run_id, trace_id=trace_id)
             if recorded is not None:
                 traces.append(

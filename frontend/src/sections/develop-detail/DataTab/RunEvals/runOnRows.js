@@ -336,10 +336,14 @@ export async function startAfterInputs({
   }
 }
 
-/** The dataset's columns with their status; one row is enough to read them. */
+/**
+ * The dataset's columns with their status. Two rows, not one: the server counts
+ * the whole dataset again for each one-row read (the filter bar's), and this is
+ * read every 5 seconds.
+ */
 export async function readDatasetColumns(datasetId) {
   const response = await getDatasetQueryOptions(datasetId, 0, [], [], "", {
-    pageSize: 1,
+    pageSize: 2,
   }).queryFn();
   return response?.data?.result?.column_config ?? [];
 }

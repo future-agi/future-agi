@@ -41,11 +41,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 from clickhouse_driver.errors import ErrorCodes
 
-from tracer.services.clickhouse.read_budget import (
-    ReadDeadline,
-    clickhouse_error_code,
-    is_read_budget_error,
-)
+from tracer.services.clickhouse.read_budget import ReadDeadline, clickhouse_error_code
 
 if TYPE_CHECKING:
     from tracer.services.simulation_recordings import (
@@ -64,6 +60,7 @@ DEFAULT_URL_VERDICT_WALL_MS: int = 5_000
 # The first and the smallest slice of a window one statement cannot read whole.
 # ``spans`` is sorted by the clock hour, so a shorter slice would read no less.
 _SLICE = timedelta(hours=1)
+_TIME_LIMIT_CODES = frozenset({ErrorCodes.TIMEOUT_EXCEEDED, ErrorCodes.SOCKET_TIMEOUT})
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 # Source trace lookup for scalar/expression span values. ``{value}`` and
@@ -139,22 +136,21 @@ class UrlValueVerdicts:
 
 
 def is_over_budget(exc: BaseException) -> bool:
-    """Whether ``exc``, or an error it was raised from, is a read or time limit."""
+    """Whether ``exc``, or an error it was raised from, is the statement's own
+    read limit or its time limit. A server that is overloaded is neither: the
+    same read may pass on a retry."""
+    from tracer.services.simulation_recordings import is_cap_overrun
+
     cause: BaseException | None = exc
     while cause is not None:
-        if isinstance(cause, Exception) and is_read_budget_error(cause):
+        if (
+            isinstance(cause, TimeoutError)
+            or clickhouse_error_code(cause) in _TIME_LIMIT_CODES
+            or is_cap_overrun(cause)
+        ):
             return True
         cause = cause.__cause__
     return False
-
-
-def _shorter_may_fit(exc: Exception) -> bool:
-    """Whether the statement hit a cap of its own that a shorter window may keep."""
-    from tracer.services.simulation_recordings import is_cap_overrun
-
-    return (
-        is_cap_overrun(exc) or clickhouse_error_code(exc) == ErrorCodes.TIMEOUT_EXCEEDED
-    )
 
 
 def value_holds_a_url(value: Any) -> bool:
@@ -479,10 +475,11 @@ def decide_url_values(
         try:
             try:
                 todo = decide(todo, pass_start, pass_end, may_slice)
-            except Exception as exc:  # noqa: BLE001 - only a cap is asked in slices
-                if not may_slice or not _shorter_may_fit(exc):
+            except Exception as exc:  # noqa: BLE001 - only a limit is asked in slices
+                if not may_slice or not is_over_budget(exc):
                     raise
-                bottom, top = _aware(pass_start), _aware(pass_end)
+                # may_slice: both ends are set.
+                bottom, top = _aware(pass_start), _aware(pass_end)  # type: ignore[arg-type]
                 if top - bottom <= _SLICE:
                     raise
                 width, widest = _SLICE, (top - bottom) / 2
@@ -494,7 +491,7 @@ def decide_url_values(
                     try:
                         todo = decide(todo, start, top, True)
                     except Exception as slice_exc:  # noqa: BLE001 - as above
-                        if width <= _SLICE or not _shorter_may_fit(slice_exc):
+                        if width <= _SLICE or not is_over_budget(slice_exc):
                             raise
                         width = widest = max(_SLICE, width / 2)
                         continue

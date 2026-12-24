@@ -41,11 +41,12 @@ const RerunDependentColumns = ({ dataset: datasetId }) => {
     );
   };
 
-  // Only column_config (with each column's status) is read, so fetch a
-  // single row instead of the grid's full first page.
+  // Only column_config (with each column's status) is read, so fetch two
+  // rows instead of the grid's full first page. Not one: the server counts
+  // the whole dataset again for each one-row read (the filter bar's).
   const fetchColumns = async () => {
     const queryOptions = getDatasetQueryOptions(dataset, 0, [], [], "", {
-      pageSize: 1,
+      pageSize: 2,
     });
     const response = await queryOptions.queryFn();
     return response?.data?.result?.column_config ?? [];

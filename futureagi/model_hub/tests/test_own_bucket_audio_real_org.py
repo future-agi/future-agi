@@ -13,7 +13,7 @@ import json
 import uuid
 import wave
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 from rest_framework import status
@@ -23,6 +23,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
 from ee.falcon_ai.agent import AgentLoop
 from model_hub.models.ai_model import AIModel
 from model_hub.models.api_key import ApiKey
@@ -42,6 +43,7 @@ from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import clear_workspace_context
 from tfc.utils import storage as storage_module
+from tfc.utils.ssrf_guard import SsrfResponse
 from tracer.models.project import Project
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -514,6 +516,77 @@ def test_add_data_rows_view_reads_own_bucket_audio_for_real_dataset_org(
 
     env.http_fetch.assert_not_called()
     env.download_audio.assert_not_called()
+
+
+def test_a_provider_recording_is_read_by_its_link_in_all_three_places(
+    real_org_audio_env,
+):
+    """An older recording filed under the voice provider's call id is given to
+    the judge, put into a dataset and attached to a prompt by its link, never
+    with our credentials; one filed under another organization's id or project
+    is refused in each place, though its link would answer."""
+    from ee.evals.llm.agent_evaluator.evaluator import _build_openai_media_blocks
+
+    env = real_org_audio_env
+    env.download_audio.return_value = WAV_BYTES
+    env.http_fetch.return_value = SsrfResponse(
+        200, {"Content-Type": "audio/wav"}, WAV_BYTES, "https://bucket.example.test/"
+    )
+    client = _signed_in_client(env.user, env.active_org, env.active_ws)
+
+    def link_to(owner: object) -> str:
+        host = f"https://{env.bucket}.s3.us-east-1.amazonaws.com"
+        return f"{host}/call-recordings/{owner}/{uuid.uuid4()}.mp3"
+
+    def judge(link: str) -> bytes:
+        (block,) = _build_openai_media_blocks(
+            [link], {link: "audio"}, organization_id=str(env.active_org.id)
+        )
+        return base64.b64decode(block["input_audio"]["data"])
+
+    def dataset_cell(link: str) -> str:
+        cells = Cell.no_workspace_objects.filter(column=env.active_col)
+        before = list(cells.values_list("id", flat=True))
+        resp = client.post(
+            f"/model-hub/develops/{env.active_ds.id}/add_rows/",
+            {"rows": [{"cells": [{"column_name": "audio_clip", "value": link}]}]},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        return cells.exclude(id__in=before).get().value
+
+    def prompt_audio(link: str) -> str | None:
+        resp = client.post(
+            "/model-hub/upload-file/", {"type": "audio", "links": [link]}, format="json"
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        (uploaded,) = resp.json()["result"]
+        return uploaded["url"]
+
+    try:
+        for provider_call in (uuid.uuid4(), "call_0f0f0f0f0f0f0f0f"):
+            link = link_to(provider_call)
+            assert judge(link) == WAV_BYTES
+            assert dataset_cell(link) == link
+            assert prompt_audio(link) == link
+            assert env.http_fetch.call_args.args == (link,)
+            by_link = call(link, allow_storage_address=True)
+            assert env.download_audio.call_args_list == [by_link, by_link]
+            env.download_audio.reset_mock()
+            env.http_fetch.reset_mock()
+
+        for owner in (env.home_org.id, env.home_project.id):
+            link = link_to(owner)
+            with pytest.raises(MediaNotAccessibleError):
+                judge(link)
+            assert dataset_cell(link) == ""
+            assert prompt_audio(link) is None
+    finally:
+        clear_workspace_context()
+
+    env.http_fetch.assert_not_called()
+    env.download_audio.assert_not_called()
+    env.storage_client.get_object.assert_not_called()
 
 
 @pytest.mark.parametrize("use_new_handlers", [False, True])

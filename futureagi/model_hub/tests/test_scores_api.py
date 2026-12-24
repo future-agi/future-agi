@@ -394,7 +394,7 @@ class TestCreateScore:
 
 @pytest.mark.django_db
 class TestScoreWriteDefaultQueueMembership:
-    def test_score_write_then_archive_then_remove_member_leaves_no_active_membership(
+    def test_member_removed_from_an_archived_queue_rejoins_by_a_later_score(
         self, auth_client, user, observation_span, star_label
     ):
         queues_url = "/model-hub/annotation-queues/"
@@ -429,18 +429,96 @@ class TestScoreWriteDefaultQueueMembership:
         ).exists()
         assert AnnotationQueue.all_objects.get(pk=queue.pk).deleted is True
 
-        # A later score write that resolves the default queue (no queue item)
-        # neither restores the archived queue nor adds the writer back.
+        # The user is still an organization owner, who may restore the queue: a
+        # later score write restores it and adds the writer as an annotator.
         payload["value"] = {"rating": 5}
         resp = auth_client.post(SCORE_URL, payload, format="json")
-        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
-        assert DEFAULT_QUEUE_ARCHIVED_MESSAGE in str(resp.data)
-        assert AnnotationQueue.all_objects.get(pk=queue.pk).deleted is True
-        assert not AnnotationQueueAnnotator.objects.filter(
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert AnnotationQueue.all_objects.get(pk=queue.pk).deleted is False
+        joined = AnnotationQueueAnnotator.objects.get(
             queue=queue, user=user, deleted=False
-        ).exists()
+        )
+        assert joined.role == AnnotatorRole.ANNOTATOR.value
 
-    @pytest.mark.parametrize("bulk", [False, True])
+    @staticmethod
+    def _post_default_queue_score(client, route, span, label, rating):
+        """Score a span without a queue item, through one of the three routes."""
+        if route == "span":
+            return client.post(
+                "/tracer/observation-span/add_annotations/",
+                {
+                    "observation_span_id": span.id,
+                    "annotation_values": {str(label.id): rating},
+                },
+                format="json",
+            )
+        source = {"source_type": "observation_span", "source_id": span.id}
+        score = {"label_id": str(label.id), "value": {"rating": rating}}
+        if route == "bulk":
+            return client.post(
+                f"{SCORE_URL}bulk/", {**source, "scores": [score]}, format="json"
+            )
+        return client.post(SCORE_URL, {**source, **score}, format="json")
+
+    def _archived_default_queue(self, auth_client, span, label):
+        resp = self._post_default_queue_score(auth_client, "single", span, label, 4)
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        queue = AnnotationQueue.objects.get(
+            project=span.project, is_default=True, deleted=False
+        )
+        resp = auth_client.delete(f"/model-hub/annotation-queues/{queue.pk}/")
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert AnnotationQueue.all_objects.get(pk=queue.pk).deleted is True
+        return queue
+
+    @pytest.mark.parametrize("route", ["single", "bulk", "span"])
+    def test_manager_score_restores_the_archived_default_queue(
+        self, auth_client, user, observation_span, star_label, route
+    ):
+        queue = self._archived_default_queue(auth_client, observation_span, star_label)
+
+        resp = self._post_default_queue_score(
+            auth_client, route, observation_span, star_label, 2
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        if route == "span":
+            assert resp.data["result"]["failed_labels"] == []
+        restored = AnnotationQueue.all_objects.get(
+            project=observation_span.project, is_default=True
+        )
+        assert restored.pk == queue.pk
+        assert restored.deleted is False
+        score = Score.objects.get(label=star_label, annotator=user)
+        assert score.value["rating"] == 2
+        assert score.queue_item.queue_id == queue.pk
+
+    @pytest.mark.parametrize("route", ["single", "bulk", "span"])
+    def test_member_who_created_the_default_queue_restores_it_by_scoring(
+        self, auth_client, organization, workspace, observation_span, star_label, route
+    ):
+        """No admin: the member manages the queue its first score created."""
+        member = create_workspace_member(
+            organization, workspace, email_prefix="score-creator"
+        )
+        auth_client.stop_workspace_injection()
+        client = jwt_workspace_client(member, organization, workspace)
+        queue = self._archived_default_queue(client, observation_span, star_label)
+
+        resp = self._post_default_queue_score(
+            client, route, observation_span, star_label, 2
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert AnnotationQueue.all_objects.get(pk=queue.pk).deleted is False
+        score = Score.no_workspace_objects.get(label=star_label, annotator=member)
+        assert score.value["rating"] == 2
+        membership = AnnotationQueueAnnotator.objects.get(
+            queue=queue, user=member, deleted=False
+        )
+        assert membership.role == AnnotatorRole.MANAGER.value
+
+    @pytest.mark.parametrize("route", ["single", "bulk", "span"])
     def test_writer_score_on_archived_default_queue_is_refused(
         self,
         auth_client,
@@ -448,48 +526,25 @@ class TestScoreWriteDefaultQueueMembership:
         workspace,
         observation_span,
         star_label,
-        bulk,
+        route,
     ):
-        resp = auth_client.post(
-            SCORE_URL,
-            {
-                "source_type": "observation_span",
-                "source_id": observation_span.id,
-                "label_id": str(star_label.id),
-                "value": {"rating": 4},
-            },
-            format="json",
-        )
-        assert resp.status_code == status.HTTP_200_OK, resp.data
-        queue = AnnotationQueue.objects.get(
-            project=observation_span.project, is_default=True, deleted=False
-        )
-        resp = auth_client.delete(f"/model-hub/annotation-queues/{queue.pk}/")
-        assert resp.status_code == status.HTTP_200_OK, resp.data
+        queue = self._archived_default_queue(auth_client, observation_span, star_label)
 
         writer = create_workspace_member(
             organization, workspace, email_prefix="score-writer"
         )
         auth_client.stop_workspace_injection()
         client = jwt_workspace_client(writer, organization, workspace)
-        if bulk:
-            url = f"{SCORE_URL}bulk/"
-            body = {
-                "source_type": "observation_span",
-                "source_id": observation_span.id,
-                "scores": [{"label_id": str(star_label.id), "value": {"rating": 2}}],
-            }
+        resp = self._post_default_queue_score(
+            client, route, observation_span, star_label, 2
+        )
+        if route == "span":
+            assert resp.status_code == status.HTTP_200_OK, resp.data
+            assert resp.data["result"]["failed_labels"] == [str(star_label.id)]
         else:
-            url = SCORE_URL
-            body = {
-                "source_type": "observation_span",
-                "source_id": observation_span.id,
-                "label_id": str(star_label.id),
-                "value": {"rating": 2},
-            }
-        resp = client.post(url, body, format="json")
-        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
-        assert DEFAULT_QUEUE_ARCHIVED_MESSAGE in str(resp.data)
+            assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+            assert DEFAULT_QUEUE_ARCHIVED_MESSAGE in str(resp.data)
+        assert not Score.no_workspace_objects.filter(annotator=writer).exists()
         assert AnnotationQueue.all_objects.get(pk=queue.pk).deleted is True
         assert not AnnotationQueueAnnotator.all_objects.filter(
             queue=queue, user=writer

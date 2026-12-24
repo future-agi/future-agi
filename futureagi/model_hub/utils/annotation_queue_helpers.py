@@ -596,7 +596,9 @@ class DefaultQueueArchived(Exception):
         self.queue = queue
 
 
-def resolve_default_queue_for_source(source_type, source_obj, organization, user):
+def resolve_default_queue_for_source(
+    source_type, source_obj, organization, user, *, request=None
+):
     """Return the active default ``AnnotationQueue`` for *source_obj*, creating
     one if neither an active nor an archived default exists for the scope.
 
@@ -604,11 +606,11 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
     orphaned ``prototype_run`` not linked to a project) so callers can
     decide whether to attribute the score elsewhere or skip queue scoping.
 
-    Raises :class:`DefaultQueueArchived` when the scope's default queue is
-    archived: it is neither restored nor replaced here, because restoring
-    needs the queue configure check. Reusing an active default queue adds the
-    user as an annotator only; the creator of a new default queue is its
-    manager.
+    An archived default queue is restored when *request* passes the queue
+    configure check, as get-or-create-default does; otherwise it is neither
+    restored nor replaced and :class:`DefaultQueueArchived` is raised. Reusing
+    or restoring a default queue adds the user as an annotator only; the
+    creator of a new default queue is its manager.
 
     NOTE: this is the single source of truth for "what queue does an
     inline/auto-created score belong to". Score writes from
@@ -662,7 +664,16 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
         .first()
     )
     if archived:
-        raise DefaultQueueArchived(archived)
+        from model_hub.views.annotation_queues import (
+            _can_configure_queue,
+            _restore_archived_default_queue,
+        )
+
+        if request is None or not _can_configure_queue(archived, request):
+            raise DefaultQueueArchived(archived)
+        _restore_archived_default_queue(archived)
+        _ensure_default_queue_annotator(archived, user)
+        return archived
 
     scope_obj = next(iter(lookup.values()))
     workspace = getattr(scope_obj, "workspace", None)
@@ -808,12 +819,16 @@ def _ensure_default_queue_member_can_manage(queue, user):
     )
 
 
-def resolve_default_queue_item_for_source(source_type, source_obj, organization, user):
+def resolve_default_queue_item_for_source(
+    source_type, source_obj, organization, user, *, request=None
+):
     """Return a ``QueueItem`` on the source's default queue, creating both
     the queue and the item if they don't exist yet.
 
     Used by score writes to guarantee every Score has a ``queue_item``.
     Returns ``None`` when the source has no resolvable default-queue scope.
+    *request* decides whether an archived default queue may be restored; see
+    :func:`resolve_default_queue_for_source`.
 
     *source_obj* may be either a Django model instance (uses ``.pk``) or
     a CH-loaded dataclass like :class:`CHSpan` (uses ``.id``); the FK
@@ -839,7 +854,7 @@ def resolve_default_queue_item_for_source(source_type, source_obj, organization,
         return None
 
     queue = resolve_default_queue_for_source(
-        source_type, source_obj, organization, user
+        source_type, source_obj, organization, user, request=request
     )
     if not queue:
         return None
@@ -2918,7 +2933,7 @@ def pairwise_side_items(item):
         if not fk or not reference.get("source_id"):
             sides[side] = None
             continue
-        side_item = QueueItem(
+        side_item = QueueItem(  # type: ignore[misc]  # fk is set: source_type is a text
             queue_id=item.queue_id,
             organization_id=item.organization_id,
             workspace_id=item.workspace_id,

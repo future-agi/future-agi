@@ -75,6 +75,33 @@ describe("ItemAssignmentPanel", () => {
     });
   });
 
+  it("hands over an item held by someone who left the queue", async () => {
+    const user = userEvent.setup();
+    const onAssign = vi.fn();
+
+    render(
+      <ItemAssignmentPanel
+        item={{
+          id: "item-1",
+          assigned_users: [{ id: "user-9", name: "Gone" }],
+        }}
+        annotators={annotators}
+        canManageAssignments
+        onAssign={onAssign}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /^assign$/i }));
+    await user.click(within(screen.getByRole("list")).getByText("Nikhil"));
+    await user.click(screen.getByRole("button", { name: /apply/i }));
+
+    expect(onAssign).toHaveBeenCalledWith({
+      itemIds: ["item-1"],
+      userIds: ["user-2"],
+      action: "set",
+    });
+  });
+
   it("does not show the assignee picker to non-managers", () => {
     render(
       <ItemAssignmentPanel

@@ -16,7 +16,8 @@ class DatasetVersionTableQuerySerializer(StrictInputSerializer):
         default=0, min_value=0, max_value=2147483647
     )
     row_ids = serializers.CharField(required=False, allow_blank=True, default="")
-    filters = DatasetGridFilterListQueryParamField(required=False, default=list)
+    # A CharField to the stubs, but its value is a list.
+    filters = DatasetGridFilterListQueryParamField(required=False, default=list)  # type: ignore[arg-type]
     sort = DatasetSortListQueryParamField(required=False, default=list)
     search = json_object_query_param_field(required=False, default=dict)
     compare = serializers.ChoiceField(choices=["since", "in", "none"], default="since")

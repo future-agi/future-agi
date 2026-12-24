@@ -239,7 +239,8 @@ export default function useIntegrationOAuthWindow({
   useEffect(() => {
     if (status !== "waiting") return undefined;
     const timer = setInterval(() => {
-      if (!popup.current?.closed) return;
+      // No token: the outcome arrived and is about to render, so keep it.
+      if (!token.current || !popup.current?.closed) return;
       clearInterval(timer);
       // `closed` also reads true while the window is still open once the
       // provider or our callback answers with Cross-Origin-Opener-Policy,

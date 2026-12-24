@@ -137,7 +137,7 @@ def _read_graph_rows(
     """``{timestamp, value}`` per bucket, within the request deadline."""
     if monitor.metric_type == MonitorMetricTypeChoices.ANNOTATION_SCORE:
         with monitor_graph_postgres_budget(deadline):
-            return builder.series(_as_aware(start), _as_aware(end), bucket_seconds)
+            return builder.series(_as_aware(start), _as_aware(end), bucket_seconds)  # type: ignore[no-any-return]  # builder is Any
     query, params = builder.build_time_series_query(
         monitor.metric_type, start, end, bucket_seconds
     )
@@ -150,7 +150,7 @@ def _read_graph_rows(
         server_execution_cap_ms=deadline.remaining_ms(floor_ms=1),
         settings=MONITOR_CH_SETTINGS,
     )
-    return result.data
+    return result.data  # type: ignore[no-any-return]  # untyped rows
 
 
 def _format_ch_time_series(data: list[dict[str, Any]]) -> list[dict[str, Any]]:

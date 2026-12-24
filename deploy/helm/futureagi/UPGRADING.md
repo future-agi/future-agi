@@ -182,7 +182,12 @@ Review each of these release changes before upgrading an existing release:
    the first change of their headers or secret after you remove it. Without it,
    avoid editing webhooks until every old pod has exited, and after a rollback to
    such a release enter the headers and secret of webhooks changed since the
-   upgrade again.
+   upgrade again. The same setting covers the cache, A2A agent, audit sink and
+   alert channel credentials in gateway org configs. Without it, a connector or MCP
+   credential change encrypts them, and those releases send the encrypted text to
+   the gateway: after a rollback, enter the alert channel URLs and headers again.
+   With it they stay in clear, also after you remove it, until the organization's
+   next such change or `agentcc_encrypt_org_config_secrets --apply` (see below).
 
 ### Service provider error rate alerts
 
@@ -233,6 +238,28 @@ experiment's page does not free it. Send
 `POST /model-hub/experiments/v2/<experiment id>/stop/` with the body `{}` instead: the
 experiment then shows as stopped, keeps its finished results and can be run again.
 
+### Scores for an archived default queue, and evaluators in CI runs
+
+Deleting a default annotation queue archives it. In v1.68.0 the next score sent
+without a `queue_item_id` restored it, whoever sent it. Now only a score from a
+manager of that queue or an organization or workspace admin does. A score from anyone
+else is refused with `400`, and `/tracer/observation-span/add_annotations/` lists its
+label under `failed_labels`. If other members or their API keys send scores, restore the
+queue first under **Archived** on the annotation queues page.
+
+`POST /sdk/api/v1/evaluate-pipeline/` now finds only the evaluators of the project's
+workspace and the built-in ones. Evaluators stored without a workspace belong to the
+default workspace. v1.68.0 accepted any evaluator of the organization. A CI job that
+names an evaluator of another workspace gets `400`: create the evaluator in the
+project's workspace, or run the job on a project in the evaluator's workspace.
+
+### Scenarios created under a fixed name
+
+`POST /simulate/scenarios/create/` now answers `400` when the workspace already has a
+scenario with the same name, in upper or lower case. Deleted and failed scenarios do not
+count. v1.68.0 accepted any name. If a script creates its scenario under one fixed name
+on every run, give each run its own name or delete the earlier scenario first.
+
 ### Omega data of a deleted workspace (`omega.enabled=true`)
 
 With Omega enabled, deleting or deactivating a workspace now also asks Omega EE to
@@ -269,10 +296,12 @@ config.adminRequire2fa=false` if password-only admin sign-in is intended).
 
 fi-collector's `/metrics`, and the counters in its `/healthz`, on port 9464 now
 require `Authorization: Bearer <FI_COLLECTOR_ADMIN_TOKEN>`; without it
-`/metrics` answers `401`. The chart generates the token in `<release>-secrets`;
-with `secrets.existingSecret`, add the key to that Secret yourself. Give it to
-your Prometheus scrape job when you upgrade, or its graphs and alerts go
-silent. Probes, which read only the status code, are not affected.
+`/metrics` answers `401`, and a Prometheus scrape job stops collecting. The
+chart generates the token in `<release>-secrets` during the upgrade. To choose
+it first, set `secrets.extra.FI_COLLECTOR_ADMIN_TOKEN`; with
+`secrets.existingSecret`, add the key to that Secret yourself. The scrape job
+can send the header before the upgrade: earlier releases ignore it. Probes,
+which read only the status code, are not affected.
 
 A saved `fiCollector.extraEnv.FI_ADMIN_ADDR: ":9500"` now moves the collector's
 Pod listener, readiness probe, Service target and optional GKE health check
@@ -447,7 +476,9 @@ config version, and `--apply` encrypts them. Run `--apply` only after every pod
 runs a release that has this command and you no longer plan to roll back: an
 earlier release sends the encrypted values to the gateway as they are, which
 breaks those integrations until you move forward again or enter each secret
-again.
+again. The app runs this command and `integrations_reencrypt` below only with
+`SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false`,
+as in the `kubectl exec` command at the end of this section.
 
 Encrypted org-config secrets, including those a config save encrypts, can be
 read only with the integration encryption keys. When you rotate those keys, keep

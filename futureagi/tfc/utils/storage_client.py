@@ -533,6 +533,19 @@ def _shared_provider_host(host: str) -> bool:
     return host.endswith(".amazonaws.com")
 
 
+# S3-compatible providers whose endpoint, set as MINIO_URL or S3_ENDPOINT_URL,
+# also answers for every other customer's buckets. Unlike _shared_provider_host,
+# this says nothing about how our own objects there are read.
+_SHARED_ENDPOINT_SUFFIXES = (
+    ".r2.cloudflarestorage.com",
+    ".digitaloceanspaces.com",
+    ".wasabisys.com",
+    ".backblazeb2.com",
+    ".linodeobjects.com",
+    ".your-objectstorage.com",
+)
+
+
 _ENDPOINT_LOOKUP_TIMEOUT_SECONDS = 5.0
 _ENDPOINT_RESOLVERS = ThreadPoolExecutor(
     max_workers=4, thread_name_prefix="storage-endpoint-resolver"
@@ -547,10 +560,10 @@ def _storage_endpoint_addresses() -> set[tuple[_Address | None, int]]:
     times out records a ``(None, port)`` wildcard for its listener ports so
     restricted reads refuse connections on those ports rather than treating
     the timeout as empty. Hosts of a cloud provider shared by every customer
-    (_shared_provider_host) are left out."""
+    (_shared_provider_host, _SHARED_ENDPOINT_SUFFIXES) are left out."""
     addresses: set[tuple[_Address | None, int]] = set()
     for host, listeners, _ in _own_endpoints():
-        if _shared_provider_host(host):
+        if _shared_provider_host(host) or host.endswith(_SHARED_ENDPOINT_SUFFIXES):
             continue
         deadline = time.monotonic() + _ENDPOINT_LOOKUP_TIMEOUT_SECONDS
         try:

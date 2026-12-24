@@ -195,7 +195,8 @@ def dataset_scores(
                 if summary and summary["total"]:
                     values[run.id] = summary["passed"] / summary["total"]
         scores[dataset_id] = DatasetScores(
-            baseline=values.get(pinned.get(dataset_id)),
+            # Without a pinned run there is no baseline.
+            baseline=values.get(pinned.get(dataset_id)),  # type: ignore[arg-type]
             best=(max if higher else min)(values.values()) if best and values else None,
         )
     return scores

@@ -1056,16 +1056,6 @@ if [[ -n "$sandbox_unenforced" ]]; then
   preflight_fail "This host has the AppArmor profile ${sandbox_unenforced% *} loaded in ${sandbox_unenforced#* } mode, not enforce: it is the older profile of that name, which leaves the code executor unconfined. Reload deploy/apparmor/fa-code-executor on the Docker host (INSTALLATION.md › Code evals and the sandbox), or opt out in .env with CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed"
 fi
 
-# A Compose override written for the UI image that ran as root (up to v1.68)
-# would leave the dashboard down: stop while the running release serves it.
-# Without python3 the frontend container's own log says what to change.
-if (( DISTRIBUTED == 1 && COMPOSE_RENDERS == 1 )) && command -v python3 >/dev/null 2>&1; then
-  frontend_problems="$({ $DC config --format json 2>/dev/null || true; } | python3 -I "$ROOT/deploy/update/frontend_listener.py" 2>/dev/null || true)"
-  if [[ -n "$frontend_problems" ]]; then
-    preflight_fail "Nothing was restarted: ${frontend_problems//$'\n'/. Also, }"
-  fi
-fi
-
 sandbox_conditions="$(sandbox_host_conditions)"
 if [[ -n "$sandbox_conditions" ]]; then
   warn "Code evaluations will not run on this host as configured: the code-evaluation sandbox cannot isolate a run here, so each code evaluation will fail with \"The code sandbox could not start a run on this host\"."

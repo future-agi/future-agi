@@ -485,23 +485,32 @@ def _is_json_container(text: str) -> bool:
     return isinstance(parsed, (dict, list))
 
 
-def _serialize_cell_value(value, *, data_type=None, field_name=None):
-    """Serialize a value for storage in a Cell's TextField."""
+def _serialize_cell_value(value, *, data_type=None, field_name=None, json_text=False):
+    """Serialize a value for storage in a Cell's TextField.
+
+    Text is stored as it is, in a json column too: prompts and evaluators read
+    the cell's text. ``json_text`` stores a json column's text as a JSON string
+    instead, for a dataset that refuses a json cell which does not parse.
+    """
     from tracer.services.dataset_bulk import unwrap_single_key_text_envelope
 
     if value is None:
         return None
-    if data_type == "json":
+    if data_type != "json":
+        value = unwrap_single_key_text_envelope(value)
+    elif json_text:
         if value == "":
             return None
-        if isinstance(value, (dict, list, bool, int, float)):
-            return json.dumps(value, default=str)
         if isinstance(value, str):
             if field_name not in ("input", "output") and _is_json_container(value):
                 return value
-            return json.dumps(value)
+            try:
+                value.encode()
+            except UnicodeEncodeError:
+                # Half of an emoji can only be stored escaped.
+                return json.dumps(value)
+            return json.dumps(value, ensure_ascii=False)
         return json.dumps(value, default=str)
-    value = unwrap_single_key_text_envelope(value)
     if isinstance(value, (dict, list)):
         return json.dumps(value, default=str)
     return str(value)
@@ -809,17 +818,10 @@ def _replay_import_chunk(receipt, dataset_id):
     }
 
 
-def _schema_mismatches(dataset_id, column_mappings, rows):
-    """``{row index: reason}`` of the rows a dataset set to reject refuses.
-
-    Raises ``RowsRefusedBySchema`` when the dataset can take no row at all.
-    """
-    from model_hub.models.develop_dataset import Column, Dataset
-    from model_hub.services.dataset_schema import (
-        SchemaMismatch,
-        added_row_mismatches,
-        rejecting_schema,
-    )
+def _rejecting_dataset(dataset_id):
+    """The dataset when it is set to reject rows that don't match its schema."""
+    from model_hub.models.develop_dataset import Dataset
+    from model_hub.services.dataset_schema import rejecting_schema
 
     dataset = (
         Dataset.no_workspace_objects.filter(id=dataset_id)
@@ -827,6 +829,20 @@ def _schema_mismatches(dataset_id, column_mappings, rows):
         .first()
     )
     if dataset is None or rejecting_schema(dataset) is None:
+        return None
+    return dataset
+
+
+def _schema_mismatches(dataset_id, column_mappings, rows):
+    """``{row index: reason}`` of the rows a dataset set to reject refuses.
+
+    Raises ``RowsRefusedBySchema`` when the dataset can take no row at all.
+    """
+    from model_hub.models.develop_dataset import Column
+    from model_hub.services.dataset_schema import SchemaMismatch, added_row_mismatches
+
+    dataset = _rejecting_dataset(dataset_id)
+    if dataset is None:
         return {}
     ids = [str(mapping["column_id"]) for mapping in column_mappings]
     names = {
@@ -977,6 +993,9 @@ def _write_span_rows_and_cells(
         )
 
     column_types = _column_data_types(column_span_mapping_data)
+    json_text = (
+        "json" in column_types.values() and _rejecting_dataset(dataset_id) is not None
+    )
 
     def stored_values(observation_span):
         """One span's cell texts, in the order of the column mapping."""
@@ -1001,6 +1020,7 @@ def _write_span_rows_and_cells(
                     value,
                     data_type=column_types.get(str(column_mapping["column_id"])),
                     field_name=field_name,
+                    json_text=json_text,
                 )
             )
         return values

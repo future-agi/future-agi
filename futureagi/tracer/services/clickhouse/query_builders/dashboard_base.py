@@ -178,6 +178,9 @@ class DashboardQueryBuilderBase:
         series_data, series_total = self._build_series_data(
             rows, name_map, name_map_breakdown
         )
+        # A trace metric in a mixed widget: ``gate_breakdown_results`` left
+        # these out before the ranking.
+        series_total += metric_info.get("breakdown_series_below_cap", 0)
 
         series = []
         for name, data_map in series_data.items():

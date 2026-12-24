@@ -38,8 +38,9 @@ try:
         log_and_deduct_cost_for_resource_request,
     )
 except ImportError:
-    ROW_LIMIT_REACHED_MESSAGE = None
-    log_and_deduct_cost_for_resource_request = None
+    # An install without ee/.
+    ROW_LIMIT_REACHED_MESSAGE = None  # type: ignore[assignment]
+    log_and_deduct_cost_for_resource_request = None  # type: ignore[assignment]
 
 logger = structlog.get_logger(__name__)
 
@@ -127,7 +128,7 @@ def _synthetic_feature_refusal(gm, organization):
     try:
         from ee.usage.services.entitlements import Entitlements
     except ImportError:
-        Entitlements = None
+        Entitlements = None  # type: ignore[assignment,misc]  # an install without ee/
     if Entitlements is not None:
         check = Entitlements.check_feature(str(organization.id), "has_synthetic_data")
         if not check.allowed:

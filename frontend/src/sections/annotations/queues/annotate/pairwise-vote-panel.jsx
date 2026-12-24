@@ -3,9 +3,10 @@ import { useEffect, useState } from "react";
 import {
   Alert,
   Box,
-  Button,
   Stack,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
   Typography,
 } from "@mui/material";
 import CellMarkdown from "src/sections/common/CellMarkdown";
@@ -79,20 +80,26 @@ export default function PairwiseVotePanel({
         }}
         helperText="Optional. Write your reason before you vote."
       />
-      <Stack spacing={1}>
+      {/* onClick, not the group's onChange: choosing the saved result again
+          saves a changed comment. */}
+      <ToggleButtonGroup
+        exclusive
+        fullWidth
+        size="small"
+        value={vote?.choice ?? null}
+        disabled={readOnly || isPending}
+        aria-label="Your vote"
+      >
         {CHOICES.map(({ value, label }) => (
-          <Button
+          <ToggleButton
             key={value}
-            variant={vote?.choice === value ? "contained" : "outlined"}
-            color="primary"
-            aria-pressed={vote?.choice === value}
-            disabled={readOnly || isPending}
+            value={value}
             onClick={() => onSubmit({ choice: value, comment })}
           >
             {label}
-          </Button>
+          </ToggleButton>
         ))}
-      </Stack>
+      </ToggleButtonGroup>
       {!readOnly && (
         <Typography variant="caption" color="text.secondary">
           Your vote is saved at once and the next pair opens.

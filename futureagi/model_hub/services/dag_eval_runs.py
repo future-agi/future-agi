@@ -41,7 +41,8 @@ def askable_eval(template_id, org, workspace):
         EvalTemplate.no_workspace_objects.filter(id=template_id, deleted=False)
         .filter(
             Q(owner=OwnerChoices.SYSTEM.value)
-            | Q(organization=org, workspace=workspace)
+            # The same evals the Evals list shows this workspace.
+            | (Q(organization=org) & workspace_filter(workspace))
         )
         .exclude(eval_type="dag")
         .exclude(template_type="composite")

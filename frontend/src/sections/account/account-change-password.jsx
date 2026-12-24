@@ -207,8 +207,12 @@ export default function AccountChangePassword({
           }}
           helperText={
             <Stack component="span" direction="row" alignItems="center">
-              <Iconify icon="eva:info-fill" width={14} sx={{ mr: 0.5 }} /> At
-              least 8 characters with a letter and a number or symbol
+              <Iconify
+                icon="solar:info-circle-bold"
+                width={14}
+                sx={{ mr: 0.5 }}
+              />{" "}
+              At least 8 characters with a letter and a number or symbol
             </Stack>
           }
         />

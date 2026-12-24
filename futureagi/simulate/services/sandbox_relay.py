@@ -49,15 +49,6 @@ HOP_BY_HOP_HEADERS = frozenset(
         "upgrade",
     }
 )
-INBOUND_CREDENTIAL_HEADERS = frozenset(
-    {
-        "authorization",
-        "cookie",
-        "proxy-authorization",
-        "x-api-key",
-        "x-api-secret",
-    }
-)
 RESPONSE_HEADERS_TO_SKIP = HOP_BY_HOP_HEADERS | {
     "content-length",
     "content-encoding",
