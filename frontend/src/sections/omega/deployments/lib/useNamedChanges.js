@@ -18,7 +18,11 @@ import { isBusy } from "./format";
 const isUnnamed = ({ status, revision, liveRevision }) =>
   isBusy(status) && liveRevision >= revision;
 
-const answers = (results) => results.map(({ data }) => data ?? null);
+// A change that has ended meanwhile is not what the row speaks of.
+const running = (results) =>
+  results
+    .map(({ data }) => data)
+    .filter((data) => isBusy(data?.operation?.status));
 
 /**
  * The answer of the list, where such a row comes with its running change
@@ -34,21 +38,18 @@ export function useNamedChanges(list) {
       queryKey: [...deploymentKeys.one(scope, id), "change"],
       // Only the change is kept: a reply may carry more than a list may hold.
       queryFn: async () => {
-        const { operation } = await api.get(id);
-        // One that has ended meanwhile is not what the row speaks of.
-        return isBusy(operation?.status) ? { id, operation } : null;
+        const { status, operation } = await api.get(id);
+        return { id, status, operation };
       },
       refetchInterval: detailPollInterval,
       retry: retryRead,
       // The next change of this deployment must not start with this one's name.
       gcTime: 0,
     })),
-    combine: answers,
+    combine: running,
   });
   const named = useMemo(() => {
-    const byId = new Map(
-      changes.filter(Boolean).map(({ id, operation }) => [id, operation]),
-    );
+    const byId = new Map(changes.map(({ id, operation }) => [id, operation]));
     return data?.map((row) =>
       byId.has(row.id) ? { ...row, operation: byId.get(row.id) } : row,
     );

@@ -460,6 +460,30 @@ describe("A server that cannot tell how the test stands", () => {
   );
 });
 
+describe("The words while the page asks by itself", () => {
+  it("leave out the server's advice to ask again", async () => {
+    const message =
+      "The agent did not answer, so how the run stands is not known. Ask again.";
+    await openPage(withTest(), {
+      invokeEndpoint: vi.fn(async () => RUNNING),
+      testRun: vi.fn(async () => ({
+        ...RUNNING,
+        status: "unreachable",
+        error: { code: "agent_unreachable", message },
+      })),
+    });
+    const dialog = await openTest();
+    await user.click(runButton(dialog));
+    await dialog.findByTestId("test-open");
+    await pass(2_100);
+    const open = dialog.getByTestId("test-open");
+    expect(open).toHaveTextContent("The test may still be running");
+    expect(open).toHaveTextContent("how the run stands is not known.");
+    expect(open).toHaveTextContent("This page asks how it stands");
+    expect(open).not.toHaveTextContent("Ask again");
+  });
+});
+
 describe("A test whose agent is held meanwhile", () => {
   const goingOn = { available: true, needsToken: false, followsRuns: true };
   it.each([

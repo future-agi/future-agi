@@ -129,13 +129,16 @@ describe("One change, the same words in the list and on the page", () => {
     expect(chip()).toHaveTextContent(/^Updating$/);
   });
 
-  it("does not name a change that has ended since the list was read", async () => {
+  it("asks at the pace of the page, and does not name a change that has ended", async () => {
     const ended = { ...RESTART.detail.operation, status: "live" };
-    const get = vi.fn(async () => ({ ...live, operation: ended }));
+    const get = vi
+      .fn(async () => ({ ...live, operation: ended }))
+      .mockImplementationOnce(async () => RESTART.detail);
     openList([RESTART.row], { get });
-    await waitFor(() => expect(get).toHaveBeenCalled());
-    await waitFor(() =>
-      expect(chip()).toHaveTextContent(/^Live · Update deploying$/),
+    await waitFor(() => expect(chip()).toHaveTextContent("Live · Restarting"));
+    await waitFor(
+      () => expect(chip()).toHaveTextContent(/^Live · Update deploying$/),
+      { timeout: 4_000 },
     );
   });
 

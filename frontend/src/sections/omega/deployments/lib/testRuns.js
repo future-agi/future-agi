@@ -40,7 +40,10 @@ const HELD_WORDS = {
 };
 const RUN_ID = /^[A-Za-z0-9_.:-]{1,256}$/;
 
-const reasonOf = (answer) => answer?.error?.message ?? null;
+// The server's sentence about a run may end with "Ask again.", but the page asks
+// by itself, and a person could take it as advice to run the test again.
+const reasonOf = (answer) =>
+  answer?.error?.message?.replace(/ Ask again\.$/, "") ?? null;
 const running = (status, note = null, more = {}) => ({
   phase: TEST.RUNNING,
   ...(status ? { status } : {}),
