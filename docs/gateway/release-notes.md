@@ -6075,8 +6075,16 @@ session id. Every result a call returns carries
   reads only the calls made as that user. The same rule covers one call
   (`GET /agentcc/mcp/tool-calls/{id}/`, 404 for a colleague's), the export,
   and the arguments, their hash (`args_hash`) and the result shown on an
-  approval (`GET /agentcc/mcp/approvals/`). The MCP tools page's Tool calls
-  tab shows the calls.
+  approval (`GET /agentcc/mcp/approvals/`). Connectors & MCP shows the calls
+  under Analytics & tool calls, Call log. Before, that page said that the log is
+  switched off, on every deployment, because the console was never told that
+  it is on.
+- The log is on by default. `AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED=false`
+  in the backend's environment closes the page and the API together: the
+  API answers 404 `mcp_tool_calls_disabled`. Calls are still recorded.
+  `AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED=false` turns off only the export.
+- In MCP analytics, a workspace-bound API key also counts only the calls
+  made as its own user.
 
 **N17. Apps from the connector catalogue.** The gateway ships a catalogue
 of apps (`agentcc-gateway/catalog/connectors`), and the Integrations page

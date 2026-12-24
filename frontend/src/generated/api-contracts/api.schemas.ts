@@ -5491,6 +5491,10 @@ export interface GatewayMCPFeaturesApi {
   catalog?: boolean;
   credential_vault?: boolean;
   client_oauth?: boolean;
+  /** Whether this deployment lists MCP tool calls in the Call log. */
+  tool_call_explorer?: boolean;
+  /** Whether the Call log can be exported as a file. Off when the Call log is off. */
+  tool_call_download?: boolean;
   siem_export?: boolean;
 }
 

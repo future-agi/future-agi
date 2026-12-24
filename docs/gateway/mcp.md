@@ -257,6 +257,27 @@ OAuth is OFF. K2 OAuth apps need **both** K2 and upstream OAuth enabled, but nei
 switch enables the other. Core platform MCP OAuth is a separate service; these
 gates apply to the gateway's `/agentcc/mcp-oauth` authorization server.
 
+### The Call log switch
+
+The Call log (Connectors & MCP, Analytics & tool calls) lists the recorded tool
+calls: all of the organization for an Owner or Admin, and only their own for
+everyone else. It is on by default, also when a switch is empty. The backend reads
+the two switches, not the gateway:
+
+| Environment variable                     | What `false` does                                                                         |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED` | The Call log page says that the log is off, and `/agentcc/mcp/tool-calls/` answers `404`. |
+| `AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED` | The log cannot be exported as CSV or JSON. The page stays.                                |
+
+With Compose, set them in the `.env` file next to the Compose file and run
+`docker compose up -d`; a `restart` keeps the old values. In Production, set them in
+the file you pass with `--env-file` and run your usual production command. With
+Helm, set them in `config.extraEnv`.
+
+Calls are recorded even when the log is off, and MCP analytics still shows its
+totals and its recent calls. Stop and Resume for one agent run are only on the Call
+log page; without the page, use the API (`/agentcc/mcp/runs/<run scope>/resume/`).
+
 ### Known issues when a gate ships OFF
 
 - **W08:** Upstream OAuth app connections are not available in this deployment;
