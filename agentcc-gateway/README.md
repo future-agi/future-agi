@@ -348,6 +348,8 @@ When shared Redis state (`redis.enabled: true`) is enabled, the budget, credit, 
 - `appendonly yes`
 - `appendfsync everysec`
 
+`redis.pool_size` (`AGENTCC_REDIS_POOL_SIZE`) is the most connections that this client keeps open. Unset, it is 16 for each CPU, and at least 64. Each replica has its own, so keep replicas times this value, plus the connections of a Redis response cache if you use one (its own `pool_size`, 10 if not set), below the connection limit of your Redis. A higher value helps when a burst gets 503 `budget_state_unavailable` although Redis works.
+
 At startup the gateway probes Redis once via `INFO memory` and `INFO persistence` (falling back from `CONFIG GET` when managed Redis restricts `CONFIG`), logs the classification once naming each dependent store, exports the Prometheus gauge `agentcc_state_store_durable{store,reason}`, and reports the `state_store` object on `GET /-/health`, which needs the admin token and answers on the serving port, also when `admin.listen_addr` is set. Classifications are:
 
 - `durable`: `noeviction` and `aof_enabled=1` (`agentcc_state_store_durable = 1`).
@@ -364,8 +366,8 @@ A gateway without Redis keeps uploaded files, stored responses, batches and the 
 
 ```yaml
 state_dir:
-  path: /var/lib/agentcc-gateway/state   # env: AGENTCC_STATE_DIR
-  max_mb: 4096                           # env: AGENTCC_STATE_DIR_MAX_MB (default 4096)
+  path: /var/lib/agentcc-gateway/state # env: AGENTCC_STATE_DIR
+  max_mb: 4096 # env: AGENTCC_STATE_DIR_MAX_MB (default 4096)
 ```
 
 - The folder must outlive the gateway: on a container, a volume. Without the setting this state is in memory, and the gateway says so at startup. The Standalone install sets it to `/data/gateway`, on its `app-data` volume.

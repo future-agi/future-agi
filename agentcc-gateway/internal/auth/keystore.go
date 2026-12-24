@@ -450,6 +450,12 @@ type Identity struct {
 	// KeyPrint names a key of the config file by its value. It is "" for a key
 	// that is not of that file: its KeyID names it.
 	KeyPrint string
+	// Internal marks a key of type "internal": the deployment's own, set by its
+	// config or control plane. No caller can set it.
+	Internal bool
+	// FromConfig marks a key of the gateway's own config, such as the backend's
+	// from AGENTCC_INTERNAL_API_KEY, not one the control plane synced.
+	FromConfig bool
 }
 
 func (k *APIKey) print() string {
@@ -468,7 +474,10 @@ func (k *APIKey) print() string {
 func (ks *KeyStore) Identity(key *APIKey) Identity {
 	ks.mu.RLock()
 	defer ks.mu.RUnlock()
-	id := Identity{KeyID: key.ID, OrgID: key.Metadata["org_id"], KeyPrint: key.print()}
+	id := Identity{
+		KeyID: key.ID, OrgID: key.Metadata["org_id"], KeyPrint: key.print(),
+		Internal: key.KeyType == "internal", FromConfig: key.Source == "config",
+	}
 	// Only the control-plane transport and verified in-process delegation
 	// write authority metadata. Config seeds (including standalone ones) and
 	// keys of unknown provenance never identify a person. The same canonical
