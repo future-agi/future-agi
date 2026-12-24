@@ -1,3 +1,6 @@
+import { tookTooLong } from "../api/makeOnce";
+import { wasNotSent } from "./notSent";
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const madeAt = (snapshot) => Date.parse(snapshot?.createdAt || "");
 
@@ -63,13 +66,15 @@ export function stillOld(chosen, snapshots, numbers) {
 const count = (n) => `${n} snapshot${n === 1 ? "" : "s"}`;
 
 /** "Deleted 9 snapshots. 1 was already gone." */
-export function deletedLine({ deleted, gone, kept = 0 }) {
+export function deletedLine({ deleted, gone, vanished = 0, kept = 0 }) {
   const lines = [];
   if (deleted > 0) lines.push(`Deleted ${count(deleted)}.`);
   if (gone > 0)
     lines.push(
       `${deleted > 0 ? gone : count(gone)} ${gone === 1 ? "was" : "were"} already gone.`,
     );
+  if (vanished > 0)
+    lines.push(`${count(vanished)} ${vanished === 1 ? "is" : "are"} gone.`);
   if (kept > 0)
     lines.push(
       `${count(kept)} ${kept === 1 ? "is" : "are"} among the newest now and stayed.`,
@@ -77,19 +82,30 @@ export function deletedLine({ deleted, gone, kept = 0 }) {
   return lines.join(" ");
 }
 
+/** For snapshots that are `late`: "3 snapshots may still be deleted: …" */
+export const lateLine = (what) =>
+  `${what} may still be deleted: the server is taking longer than usual. Look at the list again in a few minutes.`;
+
 // Signed out or not allowed: the next one would get the same answer.
 const REFUSED = new Set([401, 403]);
 
 /**
  * Deletes each snapshot, going on after one that fails, unless the next one
- * would fail in the same way. Afterwards the list says what became of those
- * that failed: an answer can be lost, and "not found" can be about the sandbox.
- * -> { deleted, gone, failed: [{ snapshot, error }], left }
+ * would fail in the same way (`stopped` says why, `left` how many were not
+ * tried and are still there). Afterwards the list says what became of the
+ * others: an answer can be lost, and "not found" can be about the sandbox.
+ * `gone`: somebody else was quicker. `vanished`: gone after an error in the
+ * server, so nobody knows by whom. `unknown`: the list could not be read, and
+ * they may be deleted. `late`: the server took too long to answer and goes on,
+ * so one that is still in the list may be deleted in a while.
+ * -> { deleted, gone, vanished, failed: [{ snapshot, error }], unknown: [same],
+ *      late: [same], left, stopped }
  */
 export async function deleteEach(snapshots, { remove, list, onProgress }) {
   const failures = [];
   let deleted = 0;
   let tried = 0;
+  let stopped;
   for (const snapshot of snapshots) {
     onProgress?.(tried);
     tried += 1;
@@ -99,21 +115,41 @@ export async function deleteEach(snapshots, { remove, list, onProgress }) {
     } catch (error) {
       const before = failures[failures.length - 1];
       failures.push({ snapshot, error, at: tried });
-      if (REFUSED.has(error?.status)) break;
       // Two in a row without any answer: the server can't be reached.
-      if (!error?.status && before?.at === tried - 1 && !before.error?.status)
+      const lost =
+        !error?.status && before?.at === tried - 1 && !before.error?.status;
+      if (REFUSED.has(error?.status) || lost) {
+        stopped = error;
         break;
+      }
     }
   }
   const now = failures.length > 0 ? await list().catch(() => null) : null;
   const failed = [];
+  const unknown = [];
+  const late = [];
   let gone = 0;
+  let vanished = 0;
   for (const { snapshot, error } of failures) {
-    if (!now || has(now, snapshot)) failed.push({ snapshot, error });
-    else if (error?.status === 404) gone += 1;
+    // A refusal says that this request deleted nothing. Any other failure
+    // doesn't, and without an answer it was most likely this one.
+    const refused =
+      wasNotSent(error) || (error?.status >= 400 && error.status < 500);
+    if (tookTooLong(error) && (!now || has(now, snapshot)))
+      late.push({ snapshot, error });
+    else if (now ? has(now, snapshot) : refused)
+      failed.push({ snapshot, error });
+    else if (!now) unknown.push({ snapshot, error });
+    else if (refused) gone += 1;
+    else if (error?.status) vanished += 1;
     else deleted += 1;
   }
-  return { deleted, gone, failed, left: snapshots.length - tried };
+  const untried = snapshots.slice(tried);
+  const { length: left } = now
+    ? untried.filter((snapshot) => has(now, snapshot))
+    : untried;
+  gone += untried.length - left;
+  return { deleted, gone, vanished, failed, unknown, late, left, stopped };
 }
 
 export { count as countSnapshots };
