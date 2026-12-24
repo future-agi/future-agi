@@ -187,11 +187,11 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/cache/semantic_pinecone.go|*PineconeBackend.search|Do": {
+  "internal/cache/semantic_pinecone.go|*PineconeBackend.Search|Do": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/cache/semantic_pinecone.go|*PineconeBackend.set|Do": {
+  "internal/cache/semantic_pinecone.go|*PineconeBackend.Set|Do": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
@@ -207,11 +207,11 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/cache/semantic_qdrant.go|*QdrantBackend.search|Do": {
+  "internal/cache/semantic_qdrant.go|*QdrantBackend.Search|Do": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/cache/semantic_qdrant.go|*QdrantBackend.set|Do": {
+  "internal/cache/semantic_qdrant.go|*QdrantBackend.Set|Do": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
@@ -227,7 +227,7 @@
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
-  "internal/cache/semantic_weaviate.go|*WeaviateBackend.search|Do": {
+  "internal/cache/semantic_weaviate.go|*WeaviateBackend.Search|Do": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
@@ -235,7 +235,7 @@
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
-  "internal/cache/semantic_weaviate.go|*WeaviateBackend.set|Do": {
+  "internal/cache/semantic_weaviate.go|*WeaviateBackend.Set|Do": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
