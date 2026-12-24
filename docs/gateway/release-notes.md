@@ -2347,6 +2347,47 @@ call. The first start after the
 upgrade does not use the saved price list of the earlier version. It uses the
 bundled list until the first refresh.
 
+### A budget that refuses a call for its estimate says so
+
+A budget with money left can refuse a call, because the estimated cost of the
+call is more than what is left. The texts now say this.
+
+- **A budget in the gateway's config file** names the estimate and what is left:
+  `key 'ci' has spent $0.00 of $15.00 monthly limit; this request's worst-case
+cost $24.30 exceeds the $15.00 left`. Before, it named only the money spent.
+- **The price for a long prompt is given as the reason** when it raises the
+  estimate and something is left of the limit: "This request's estimated cost
+  uses the model's higher price for long prompts: by our count, the prompt may
+  be that long." This is for config-file budgets, `budgets.admission_estimate`,
+  the cost cap of a call, run budgets and the strict daily cap on chat
+  completions.
+- **"Lower max_tokens"** is in the text only when a call with fewer output tokens
+  can fit the limit.
+- The strict caps still give no amounts.
+- `error.cause` no longer says that the budget is used up when money is
+  left.
+- When several limits in the config file refuse a call for one model, a limit
+  that is reached is named before one that only the estimate would pass. A call
+  through a model alias is checked for two models, and the first refusal is
+  given.
+- The status, the codes and `remedy_hint` stay as they are.
+
+Proof: `TestBudgetRefusalsOnTheEstimateSayWhy`,
+`TestDailyCapBlockSaysWhenThePriceIsForALongPrompt`,
+`TestBlockSaysWhetherTheEstimateOrTheSpendIsTheReason`,
+`TestBlockByAnotherReplicasHoldsNamesTheLimit`,
+`TestLongPromptIsOnlyThePriceForALongPrompt`,
+`TestHoldAttemptSaysWhenThePriceIsForALongPrompt`,
+`TestCallBudgetSaysWhenALowerMaxTokensFits`,
+`TestBlockByAReachedLimitWinsOverTheEstimate`.
+
+**Who notices:** callers whose request a budget refuses, and operators who read
+the budget webhook, the alert mail or the audit log. For budgets in the config
+file, when a reached limit and the estimate refuse the same call for one model,
+these now name the reached limit and its period. Before, they could name the
+other one. **What to do:** nothing, unless a client compares the text of
+`error.message`. Use `error.code` instead.
+
 ### Managed accounting and availability
 
 These guarantees apply when managed models are explicitly enabled; this change
