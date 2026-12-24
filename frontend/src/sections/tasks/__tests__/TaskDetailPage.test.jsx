@@ -1081,7 +1081,7 @@ describe("TaskDetailPage", () => {
       const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
       });
-      const ui = (
+      const renderUi = () => (
         <QueryClientProvider client={queryClient}>
           <MemoryRouter initialEntries={["/dashboard/tasks/task-1"]}>
             <Routes>
@@ -1093,7 +1093,7 @@ describe("TaskDetailPage", () => {
           </MemoryRouter>
         </QueryClientProvider>
       );
-      const view = render(ui);
+      const view = render(renderUi());
 
       const initialStartDate = screen.getByTestId("test-start-date").value;
       fireEvent.change(screen.getByTestId("test-name"), {
@@ -1113,7 +1113,7 @@ describe("TaskDetailPage", () => {
         isLoading: false,
         isError: false,
       });
-      view.rerender(ui);
+      view.rerender(renderUi());
 
       expect(screen.getByTestId("test-start-date").value).toBe(initialStartDate);
       expect(screen.getByTestId("test-name").value).toBe("Edited");
@@ -1132,7 +1132,7 @@ describe("TaskDetailPage", () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
-    const ui = (
+    const renderUi = () => (
       <QueryClientProvider client={queryClient}>
         <MemoryRouter initialEntries={["/dashboard/tasks/task-1"]}>
           <Routes>
@@ -1141,7 +1141,7 @@ describe("TaskDetailPage", () => {
         </MemoryRouter>
       </QueryClientProvider>
     );
-    const view = render(ui);
+    const view = render(renderUi());
     expect(screen.getByTestId("test-sampling-rate").value).toBe("100");
 
     useGetTaskData.mockReturnValue({
@@ -1149,7 +1149,7 @@ describe("TaskDetailPage", () => {
       isLoading: false,
       isError: false,
     });
-    view.rerender(ui);
+    view.rerender(renderUi());
 
     expect(screen.getByTestId("test-sampling-rate").value).toBe("50");
     expect(screen.getByTestId("test-name").value).toBe("Renamed Inline Task");
@@ -1169,7 +1169,7 @@ describe("TaskDetailPage", () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
-    const ui = (
+    const renderUi = () => (
       <QueryClientProvider client={queryClient}>
         <MemoryRouter initialEntries={["/dashboard/tasks/task-1"]}>
           <Routes>
@@ -1178,7 +1178,7 @@ describe("TaskDetailPage", () => {
         </MemoryRouter>
       </QueryClientProvider>
     );
-    const view = render(ui);
+    const view = render(renderUi());
 
     fireEvent.change(screen.getByTestId("test-name"), {
       target: { value: "Edited Name" },
@@ -1186,7 +1186,7 @@ describe("TaskDetailPage", () => {
     expect(screen.getByTestId("test-name").value).toBe("Edited Name");
 
     // Identical taskDetails object rerender.
-    view.rerender(ui);
+    view.rerender(renderUi());
     expect(screen.getByTestId("test-name").value).toBe("Edited Name");
 
     // Subsequent last_run-only refetch.
@@ -1199,7 +1199,7 @@ describe("TaskDetailPage", () => {
       isLoading: false,
       isError: false,
     });
-    view.rerender(ui);
+    view.rerender(renderUi());
     expect(screen.getByTestId("test-name").value).toBe("Edited Name");
   });
 });
