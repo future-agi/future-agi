@@ -49,6 +49,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/rotation"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/scheduled"
+	"github.com/futureagi/agentcc-gateway/internal/statedir"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/video/lifecycle"
 )
@@ -164,6 +165,12 @@ type Server struct {
 	scheduler    *scheduled.Scheduler
 	catalogue    *modeldb.Catalogue
 	onCloseStep  func(string)
+
+	// stateRoot is the folder that keeps files and responses, nil without one.
+	// It is held here because its lock ends when nothing refers to it.
+	stateRoot    *statedir.Root
+	stopCleaning context.CancelFunc // ends the removal of expired responses
+	cleaningDone chan struct{}
 }
 
 // routeStub is one routes_<concern>.go file's registration function.
@@ -221,7 +228,10 @@ func (s *Server) SetEnvelopeNonceStore(store auth.NonceStore) {
 // that took a batch runs it and any replica gets, lists and cancels it; the
 // batch's owner is this node's cluster id.
 func (s *Server) newBatchProcessor(redisClient *redisstate.Client) *batch.Processor {
-	opts := []batch.Option{batch.WithKeyStore(s.keyStore, s.cfg.Auth.Enabled)}
+	opts := []batch.Option{
+		batch.WithKeyStore(s.keyStore, s.cfg.Auth.Enabled),
+		batch.WithRetention(s.cfg.Batches.Retention(redisClient != nil)),
+	}
 	handler := batch.RunAsChatRequest(func() http.Handler { return s.httpServer.Handler })
 	if redisClient != nil {
 		prefix := s.cfg.Redis.Prefix
@@ -1253,7 +1263,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		})
 		slog.Info("scheduled completions enabled", "workers", cfg.Routing.Scheduled.WorkerCount)
 	}
+	sessionStreams := newSessionStreamRoutes(cfg)
 	handler = enforceCallerMetadataLimits(cfg.Server.MaxRequestBodySize)(handler)
+	// Bound total and per-org in-flight request body bytes after key auth has
+	// resolved the org identity and before any middleware reads r.Body.
+	handler = middleware.MaxInFlightBodyBytes(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, sessionStreams.match)(handler)
 	// One ceiling, server.max_request_timeout, on every route, chat
 	// completions included. The MCP endpoint and its OAuth metadata are the
 	// exception: the GET stream sets its own write deadline on every write,
@@ -1263,7 +1277,6 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// KeyAuth applies the pipeline's IP rules on every gated path, with its
 	// own ip_acl instance (keyGateIPACL). It also applies a scoped key's
 	// scope on every route (key_scope.go).
-	sessionStreams := newSessionStreamRoutes(cfg)
 	// Per-org in-flight cap runs right after KeyAuthScoped so one organization's
 	// slow or retrying upstream cannot fill the global MaxInFlight gate.
 	handler = middleware.MaxInFlightPerOrg(cfg.Server.EffectiveMaxInFlightPerOrg(), sessionStreams.match)(handler)
@@ -1521,7 +1534,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 	s.keyScopes.stop(ctx)
 	// A listener or worker drain that ran out of time is reported, but never
 	// skips the closes below: they release what the process still holds.
-	shutdownErr := errors.Join(err, drainBatches(), drainAsync(), drainA2A(), drainScheduled())
+	shutdownErr := errors.Join(err, drainBatches(), drainAsync(), drainA2A(), drainScheduled(), s.stopCleaningResponses(ctx))
 	if shutdownErr != nil {
 		slog.Warn("shutdown: listeners or the batch drain did not finish in time; closing the remaining resources")
 	}
@@ -1537,6 +1550,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 	if shutdownErr != nil {
 		return fmt.Errorf("shutdown error: %w", shutdownErr)
 	}
+	s.closeStateDir()
 	slog.Info("gateway shut down cleanly")
 	return nil
 }
@@ -1888,6 +1902,7 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 			"storage":                 s.batchStorage(),
 			"default_max_concurrency": 10,
 			"max_body_bytes":          10485760,
+			"result_retention_s":      int(cfg.Batches.Retention(s.batchProcessor.Shared()).Seconds()),
 		},
 		// The node's defaults for an organization's guardrail checks: without
 		// guardrails.enabled no org check runs; fail_open is the node's
@@ -2177,6 +2192,9 @@ func batchGetResponse(b *batch.Batch) map[string]interface{} {
 	}
 	if snapshot.CompletedAt != nil {
 		resp["completed_at"] = snapshot.CompletedAt
+	}
+	if snapshot.ExpiresAt != nil {
+		resp["expires_at"] = snapshot.ExpiresAt
 	}
 
 	if snapshot.Status == "completed" || snapshot.Status == "cancelled" || snapshot.Status == "failed" {

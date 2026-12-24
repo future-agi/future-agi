@@ -26,10 +26,11 @@ var ErrBatchPayloadTooLarge = errors.New("batch payload exceeds the maximum sing
 // prefix, a batch id keys its record (<id>), its item results by index
 // (<id>:results), its owner's lease (<id>:lease) and a cancel request
 // (<id>:cancel); org:<org> is the set of an org's batch ids and all the set
-// of every batch id. Each write keeps what it touches for its ttl. An
-// unavailable Redis (or an open circuit) is an error, so no batch starts
-// that other replicas cannot see, and no lookup answers not found for a
-// batch it could not read.
+// of every batch id. Each write keeps what it touches for its ttl, and the
+// two sets for at least that long: other batches in them may have been
+// written with a longer one. An unavailable Redis (or an open circuit) is an
+// error, so no batch starts that other replicas cannot see, and no lookup
+// answers not found for a batch it could not read.
 type BatchStore struct {
 	client       *Client
 	prefix       string
@@ -68,13 +69,29 @@ func (s *BatchStore) Create(ctx context.Context, id, orgID, owner string, record
 			p.Set(ctx, s.recordKey(id), record, ttl)
 			p.Set(ctx, s.leaseKey(id), owner, lease)
 			p.SAdd(ctx, s.orgKey(orgID), id)
-			p.PExpire(ctx, s.orgKey(orgID), ttl)
 			p.SAdd(ctx, s.allKey(), id)
-			p.PExpire(ctx, s.allKey(), ttl)
+			s.keepSets(ctx, p, orgID, ttl)
 			return nil
 		})
 		return err
 	})
+}
+
+// keepSetsScript lengthens the time the sets KEYS are kept to ARGV[1] ms. It
+// never shortens it.
+var keepSetsScript = redis.NewScript(`
+for _, key in ipairs(KEYS) do
+  if redis.call('PTTL', key) < tonumber(ARGV[1]) then
+    redis.call('PEXPIRE', key, ARGV[1])
+  end
+end
+return 1
+`)
+
+// keepSets keeps the set of orgID's batch ids and the set of all of them for
+// at least ttl.
+func (s *BatchStore) keepSets(ctx context.Context, p redis.Pipeliner, orgID string, ttl time.Duration) {
+	keepSetsScript.Eval(ctx, p, []string{s.orgKey(orgID), s.allKey()}, ttl.Milliseconds())
 }
 
 // batchSaveScript writes a batch's record and results while its owner holds
@@ -109,8 +126,11 @@ for i = 7, #ARGV, 2 do
   redis.call('HSET', KEYS[2], ARGV[i], ARGV[i + 1])
 end
 redis.call('PEXPIRE', KEYS[2], ARGV[2])
-redis.call('PEXPIRE', KEYS[5], ARGV[2])
-redis.call('PEXPIRE', KEYS[6], ARGV[2])
+for i = 5, 6 do
+  if redis.call('PTTL', KEYS[i]) < tonumber(ARGV[2]) then
+    redis.call('PEXPIRE', KEYS[i], ARGV[2])
+  end
+end
 if ARGV[3] == '1' then
   redis.call('DEL', KEYS[3], KEYS[4])
 end
@@ -217,8 +237,7 @@ func (s *BatchStore) Renew(ctx context.Context, id, orgID, owner string, lease, 
 			requested = p.Exists(ctx, s.cancelKey(id))
 			p.PExpire(ctx, s.recordKey(id), ttl)
 			p.PExpire(ctx, s.resultsKey(id), ttl)
-			p.PExpire(ctx, s.orgKey(orgID), ttl)
-			p.PExpire(ctx, s.allKey(), ttl)
+			s.keepSets(ctx, p, orgID, ttl)
 			return nil
 		})
 		if err != nil {

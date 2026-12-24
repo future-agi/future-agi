@@ -375,6 +375,9 @@ def _dashboard_query_attribute_keys(query_config: Any) -> Iterator[Any]:
         if isinstance(breakdown, dict):
             yield breakdown.get("name")
             yield breakdown.get("attribute_key")
+    group_by = query_config.get("group_by")
+    if isinstance(group_by, dict) and group_by.get("type") == "attribute":
+        yield group_by.get("key")
     filters: list[Any] = []
     top_level_filters = query_config.get("filters")
     if isinstance(top_level_filters, list):
@@ -6888,6 +6891,25 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
         except DashboardQueryScopeError as exc:
             return self._gm.bad_request(str(exc))
+
+        if query_config.get("group_by"):
+            from tracer.services.dashboard_group_by import bind_dashboard_group_by
+
+            try:
+                query_config = bind_dashboard_group_by(
+                    query_config,
+                    organization_id=str(workspace.organization_id),
+                    workspace_id=str(workspace.id),
+                    deadline=read_deadline,
+                )
+            except ValueError as exc:
+                return self._gm.bad_request(str(exc))
+            except PropertyCatalogUnavailable:
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "Group-by attribute catalog is temporarily unavailable. Please retry.",
+                    code="service_unavailable",
+                )
 
         try:
             query_config = _bind_dashboard_annotation_completeness(

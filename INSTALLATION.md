@@ -870,6 +870,65 @@ is published by Omega EE's `publish-ee-registry` workflow to
 and pinned by `@sha256:...` digest, and the check that `/omega/console/?embed=1`
 answers 200).
 
+#### Let the Console use the models of Future AGI
+
+A Console chat can answer with a model from Future AGI's model list. Omega EE
+signs each of these calls with a private key of its own, and Future AGI accepts
+them only after you registered the public half. Until then such a chat answers
+`host_model_unavailable`.
+
+1. On the Omega EE machine, make the key pair. The private key stays there, as
+   a `0600` file in a `0700` folder, owned by the user Omega EE runs as:
+
+   ```bash
+   install -d -m 700 ~/omega-run-key
+   (umask 077 && openssl genpkey -algorithm ed25519 -out ~/omega-run-key/key.pem)
+   openssl pkey -in ~/omega-run-key/key.pem -pubout -out ~/omega-run-key/key.pub.pem
+   ```
+
+   (macOS ships LibreSSL, which may not know `ed25519`: use OpenSSL 1.1.1 or newer.)
+
+2. In the Future AGI checkout, register the public key. Choose a deployment id
+   and a key id, up to 64 letters, digits, `.`, `_` or `-`. Use `app` for
+   Standalone and `backend` for Distributed:
+
+   ```bash
+   docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
+     -e NO_STARTUP_DB_MUTATIONS=false app python manage.py agentcc_console_run_signer_keys \
+     --add --deployment selfhost-1 --kid run-key-1 --operator you@example.com \
+     --public-key="$(cat ~/omega-run-key/key.pub.pem)"
+   ```
+
+3. List the keys. This changes nothing and needs no extra settings:
+
+   ```bash
+   docker compose exec -T app python manage.py agentcc_console_run_signer_keys
+   ```
+
+4. Set all five settings on Omega EE and restart it. With only some of them it
+   does not start and names the missing ones:
+
+   | Setting on Omega EE | Set it to |
+   | --- | --- |
+   | `OMEGA_CONSOLE_RUN_SIGNER_KEY_PATH` | the path of `key.pem` as Omega EE sees it |
+   | `OMEGA_CONSOLE_RUN_SIGNER_KID` | the key id, `run-key-1` above |
+   | `OMEGA_EE_DEPLOYMENT_ID` | the deployment id, `selfhost-1` above |
+   | `OMEGA_FA_API_ORIGIN` | the address of the Future AGI API, without a path |
+   | `OMEGA_FA_GATEWAY_ORIGIN` | the address of the LLM gateway, without a path |
+
+   Omega EE accepts `https://` addresses, and `http://` only for its own
+   machine (`localhost`). If Omega EE runs in a container, Future AGI therefore
+   needs [HTTPS](deploy/README.md#reverse-proxy--tls).
+
+To change a key, register the new one first (two may be active for a
+deployment), switch Omega EE over, then revoke the old one:
+
+```bash
+docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
+  -e NO_STARTUP_DB_MUTATIONS=false app python manage.py agentcc_console_run_signer_keys \
+  --revoke --kid run-key-1 --operator you@example.com
+```
+
 ### Hosted agent runs on boxd
 
 With `HOSTED_SANDBOX_PROVIDER=boxd`, each hosted run gets its own
