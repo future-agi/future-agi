@@ -518,7 +518,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			httpReq.Header.Set("Authorization", "Bearer "+credential)
 		}
 
-		resp, err := p.do(httpReq)
+		resp, err := p.doStream(httpReq)
 		if err != nil {
 			if common.TimedOut(ctx, err) {
 				errs <- models.ErrGatewayTimeout("provider request timed out")
@@ -588,14 +588,8 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				if (c.Delta.Content != nil && *c.Delta.Content != "") ||
 					(c.Delta.Refusal != nil && *c.Delta.Refusal != "") ||
 					(c.Delta.ReasoningContent != nil && *c.Delta.ReasoningContent != "") ||
-					len(c.Delta.Images) > 0 {
+					len(c.Delta.Images) > 0 || c.Delta.CallBytes() > 0 {
 					sawOutput = true
-				}
-				for _, tc := range c.Delta.ToolCalls {
-					if tc.Function != nil && (tc.Function.Name != "" || tc.Function.Arguments != "") {
-						sawOutput = true
-						break
-					}
 				}
 			}
 
@@ -738,7 +732,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 		httpReq.Header.Set("Authorization", "Bearer "+credential)
 	}
 
-	resp, err := p.do(httpReq)
+	resp, err := p.doStream(httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {
@@ -922,7 +916,7 @@ func (p *Provider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadC
 		httpReq.Header.Set("Authorization", "Bearer "+credential)
 	}
 
-	resp, err := p.do(httpReq)
+	resp, err := p.doStream(httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {
@@ -1280,7 +1274,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 		httpReq.Header.Set("Authorization", "Bearer "+credential)
 	}
 
-	resp, err := p.do(httpReq)
+	resp, err := p.doStream(httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {

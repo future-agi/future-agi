@@ -11,7 +11,7 @@ import { observeSettingOf } from "../api/deploymentsApi";
 import { liveRevisionOf } from "./format";
 import {
   DEFAULT_TRACING,
-  defaultScalingForPlan,
+  defaultScalingFor,
   normalizeScaling,
   normalizeTracing,
 } from "./scalingTracing";
@@ -40,6 +40,8 @@ export function redeployBase(detail) {
     scaling: detail.scaling || detail.scale || null,
     tracing: detail.tracing,
     observe: detail.observe,
+    limits: detail.limits,
+    replicaFiles: detail.replicaFiles,
   };
 }
 
@@ -52,20 +54,10 @@ export const noEdits = (name = "") => ({
   // Only the fields the person changed, and the deployment (its id, null for a
   // new one) they were changed for.
   tracing: { of: null, fields: {} },
-  // The Observe project the page picked by itself; never the person's choice.
-  pageProject: null,
 });
 
-/**
- * What a person can change about tracing on this page; the fields of one group
- * are changed together. Whether calls are recorded with their content is not
- * among them: it stays as the deployment has it.
- */
-const TRACING_FIELDS = [
-  ["enabled"],
-  ["projectId", "projectName"],
-  ["sampleRate"],
-];
+/** What a person can change about tracing on this page, each by itself. */
+const TRACING_FIELDS = ["enabled", "captureContent"];
 
 /**
  * The tracing a new revision starts from. EE's observe view reports the
@@ -91,22 +83,32 @@ function tracingFromBase(base) {
   };
 }
 
-/** The values of an untouched form. */
-function startOf(base, plan) {
+/**
+ * The values of an untouched form. `replicaCap` is `replicaCapOf`'s answer;
+ * `scaling` is null on a server where scaling is not set up.
+ */
+function startOf(base, replicaCap) {
+  const byDefault = defaultScalingFor(replicaCap);
   if (!base)
     return {
-      scaling: defaultScalingForPlan(plan),
+      scaling: byDefault,
       tracing: { ...DEFAULT_TRACING },
       studio: false,
+      savedScaling: byDefault,
+      // With no limit to go by, the form shows what the server does by itself.
+      serverDefault: replicaCap.cap === null,
     };
-  const saved = base.scaling ? normalizeScaling(base.scaling) : null;
-  const scaling = saved || defaultScalingForPlan(plan);
+  const saved =
+    base.scaling && !replicaCap.off ? normalizeScaling(base.scaling) : null;
+  const scaling = saved || byDefault;
   const studio =
-    typeof base.studio === "boolean" ? base.studio : scaling.minReplicas >= 1;
+    typeof base.studio === "boolean"
+      ? base.studio
+      : !scaling || scaling.minReplicas >= 1;
   // Studio runs on replica 0, so a deployment that serves it without a warm
   // replica starts with one: EE refuses the pair (409 studio_unreachable).
   const warm =
-    studio && scaling.minReplicas < 1
+    studio && scaling?.minReplicas < 1
       ? {
           ...scaling,
           minReplicas: 1,
@@ -136,22 +138,18 @@ function variablesOf(base, edits) {
 
 /**
  * The person's tracing choices over what the deployment has. Choices made for
- * another deployment do not count here; `leftOut` says that they would have
- * changed something, so the page can tell.
+ * another deployment do not count here; `tracingLeftOut` says that they would
+ * have changed something, so the page can tell.
  */
 function tracingOf(edits, start, id) {
   const { of, fields } = edits.tracing;
   const chosen = { ...start.tracing, ...fields };
-  const leftOut =
-    of !== id &&
-    !same(observeSettingOf(chosen), observeSettingOf(start.tracing));
-  const tracing = of === id ? chosen : { ...start.tracing };
-  if (tracing.enabled && !tracing.projectId) {
-    if (edits.pageProject) Object.assign(tracing, edits.pageProject);
-    else if (!tracing.projectName && edits.name)
-      tracing.projectName = `deploy-${edits.name}`;
-  }
-  return { tracing, tracingLeftOut: leftOut };
+  if (of === id) return { tracing: chosen, tracingLeftOut: false };
+  const leftOut = !same(
+    observeSettingOf(chosen),
+    observeSettingOf(start.tracing),
+  );
+  return { tracing: start.tracing, tracingLeftOut: leftOut };
 }
 
 /**
@@ -160,8 +158,8 @@ function tracingOf(edits, start, id) {
  * sends, what the deployment has. `id` is the deployment the name belongs to,
  * known before its settings are read.
  */
-export function formSettings(edits, base, plan, id = base?.id ?? null) {
-  const start = startOf(base, plan);
+export function formSettings(edits, base, replicaCap, id = base?.id ?? null) {
+  const start = startOf(base, replicaCap);
   const picked = new Set(base?.secretRefs);
   for (const [name, on] of Object.entries(edits.secrets)) {
     if (on) picked.add(name);
@@ -176,7 +174,8 @@ export function formSettings(edits, base, plan, id = base?.id ?? null) {
     variables: variablesOf(base, edits),
     secretRefs: [...picked].sort(),
     studio: edits.studio ?? start.studio,
-    scaling: edits.scaling ?? start.scaling,
+    // Limits typed before the server said that it has no scaling do not count.
+    scaling: replicaCap.off ? null : edits.scaling ?? start.scaling,
     ...tracingOf(edits, start, id),
   };
 }
@@ -184,21 +183,13 @@ export function formSettings(edits, base, plan, id = base?.id ?? null) {
 /** The tracing fields that differ, over those already changed for `of`. */
 function tracingEdits(previous, of, before, after) {
   const fields = previous.of === of ? { ...previous.fields } : {};
-  for (const group of TRACING_FIELDS)
-    if (group.some((field) => after[field] !== before[field]))
-      for (const field of group) fields[field] = after[field];
+  for (const field of TRACING_FIELDS)
+    if (after[field] !== before[field]) fields[field] = after[field];
   return { of, fields };
 }
 
-/**
- * `next` is `settings` with the fields one control changed; -> new edits.
- * `byPage` marks an Observe project the page picked without being asked.
- */
-export function recordEdits(edits, settings, next, { byPage = false } = {}) {
-  if (byPage) {
-    const { projectId, projectName } = next.tracing;
-    return { ...edits, pageProject: { projectId, projectName } };
-  }
+/** `next` is `settings` with the fields one control changed; -> new edits. */
+export function recordEdits(edits, settings, next) {
   const out = { ...edits, name: next.name, rows: next.rows };
   for (const field of ["studio", "scaling"]) {
     if (next[field] !== settings[field]) out[field] = next[field];
@@ -236,7 +227,9 @@ export function recordEdits(edits, settings, next, { byPage = false } = {}) {
 const limits = ({ minReplicas, maxReplicas }) => [minReplicas, maxReplicas];
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+/** Never true where scaling is not set up: there both sides are null. */
 const scalingChanged = ({ scaling, start }) =>
+  Boolean(scaling && start.savedScaling) &&
   !same(limits(normalizeScaling(scaling)), limits(start.savedScaling));
 const tracingChanged = ({ tracing, start }) =>
   !same(observeSettingOf(tracing), observeSettingOf(start.tracing));
@@ -248,19 +241,19 @@ const tracingChanged = ({ tracing, start }) =>
  * the page only guessed.
  */
 export function deployInput({ bundle, settings, checks }) {
-  const { base, name, secretRefs, studio, scaling, tracing } = settings;
+  const { base, start, name, secretRefs, studio, scaling, tracing } = settings;
   const input = { name, bundle, env: checks.env, secretRefs, studio };
-  if (!base)
+  if (!base) {
+    // The server's own default is left out: one with scaling off refuses the
+    // field, and a small one a maximum it cannot give.
+    const sends =
+      scaling && (!start?.serverDefault || scalingChanged(settings));
     return {
       ...input,
-      ...(scaling ? { scaling: normalizeScaling(scaling) } : {}),
-      ...(tracing
-        ? {
-            observe: observeSettingOf(tracing),
-            tracing: normalizeTracing(tracing),
-          }
-        : {}),
+      ...(sends ? { scaling: normalizeScaling(scaling) } : {}),
+      ...(tracing ? { observe: observeSettingOf(tracing) } : {}),
     };
+  }
   return {
     ...input,
     ...(base.keepsEnv ? { keepEnv: checks.keepEnv } : {}),
@@ -295,7 +288,7 @@ export function redeployChanges(settings, checks) {
       removed: base.secretRefs.filter((name) => !picked.includes(name)),
     },
     scaling: {
-      known: Boolean(base.scaling),
+      known: Boolean(base.scaling && settings.scaling),
       changed: scalingChanged(settings),
       before: start.savedScaling,
     },

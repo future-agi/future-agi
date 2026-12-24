@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -399,7 +400,8 @@ type RequestFlags struct {
 	NoSpend bool
 	// CacheBypass is set by a handler whose wire response cannot be rebuilt
 	// from a cached entry: the cache key does not cover the option that
-	// shapes it (native /v1/completions echo and best_of). The response cache
+	// shapes it (native /v1/completions echo, best_of and a list of prompts).
+	// The response cache
 	// neither looks up nor stores such a request, so it never gets edge cache
 	// headers either.
 	CacheBypass bool
@@ -1022,6 +1024,15 @@ func (rc *RequestContext) SetResponseHeader(name, value string) {
 		}
 	}
 	rc.responseHeaders = append(rc.responseHeaders, ResponseHeader{Name: name, Value: value})
+}
+
+// DeleteResponseHeader removes a header set with SetResponseHeader.
+func (rc *RequestContext) DeleteResponseHeader(name string) {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	rc.responseHeaders = slices.DeleteFunc(rc.responseHeaders, func(h ResponseHeader) bool {
+		return strings.EqualFold(h.Name, name)
+	})
 }
 
 // ResponseHeaders returns a copy of the headers set with SetResponseHeader, in

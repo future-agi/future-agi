@@ -9,7 +9,9 @@ const REASONS = {
 
 export const describeConfigurationHealth = (health, now = new Date()) => {
   if (!health) return null;
-  const reason = REASONS[health.last_error_code] ?? "the last import failed";
+  const reason =
+    REASONS[health.last_error_code ?? health.reason_code] ??
+    "the last import failed";
   const nextTry = health.next_retry_at ? new Date(health.next_retry_at) : null;
   let when = "";
   if (nextTry && isValid(nextTry)) {

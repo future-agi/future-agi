@@ -105,9 +105,10 @@ func (p *Plugin) secondPricer(rc *models.RequestContext, a *models.Attempt, moda
 	}
 	if modality {
 		// A unit price of 0 an operator set reads as no price, so here any
-		// entry in the first list counts as its answer.
+		// entry in the first list counts as its answer. A managed provider's
+		// listing is not one: it has no price for these units.
 		for _, model := range modelCandidates(rc, a.Model) {
-			if _, listed := p.pricer().modelDB().ForProvider(a.Provider, model); listed {
+			if _, listed := p.pricer().modelDB().WithoutManaged().ForProvider(a.Provider, model); listed {
 				return nil
 			}
 		}

@@ -122,7 +122,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve timeout and context.
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, rc.IsStream)
 	defer cancel()
 
 	// Resolve org config.
@@ -448,6 +448,7 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 
 	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
 		h.recordAccountPoolOutcome(ctx, rc, failure)
+		shortWaitWhenNextServed(rc, failure)
 		h.setAgentccErrorHeaders(w, rc)
 		writeGenAIErrorFromError(w, failure)
 		return
@@ -655,6 +656,9 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	var sawTerminal bool
 	for {
 		ev, readErr := events.Next()
+		if !keepsAlive(ev) {
+			models.StreamStarted(ctx)
+		}
 		// The usage is counted before any read error: tokens a cut-off event
 		// reported were still spent, and the request is priced for them.
 		usage.Write(ev.Raw)
@@ -854,6 +858,7 @@ func (h *Handlers) handleGenAINativeOnlyWithOwnership(ctx context.Context, w htt
 	}
 	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
 		h.recordAccountPoolOutcome(ctx, rc, failure)
+		shortWaitWhenNextServed(rc, failure)
 		h.setAgentccErrorHeaders(w, rc)
 		writeGenAIErrorFromError(w, failure)
 		return
@@ -1087,6 +1092,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		return
 	}
 	defer func() { cancelAndDrainStream(cancel, rawChunkCh) }()
+	models.StreamStarted(ctx)
 
 	// Tee for usage from the final chunk. It assembles the text for an output
 	// check that reads the answer.

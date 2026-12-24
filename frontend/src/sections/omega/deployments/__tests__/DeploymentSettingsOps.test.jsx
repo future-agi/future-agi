@@ -4,7 +4,13 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DeploymentEnvSecretsPane } from "../detail/DeploymentLiveWorkspace";
-import { ID, detailView, fakeApi, renderDeployments } from "./helpers";
+import {
+  ID,
+  detailView,
+  fakeApi,
+  questionIsRead,
+  renderDeployments,
+} from "./helpers";
 import { session, workspace } from "./session-mock";
 
 const auth = vi.hoisted(() => ({ role: "Admin" }));
@@ -132,8 +138,14 @@ function opsFakeApi(overrides = {}) {
       nextCursor: null,
     })),
     listNotifications: vi.fn(async () => ({
-      rules: [{ id: "notif-1", kind: "slack", events: ["failed"] }],
-      targetKinds: { slack: { channels: [{ id: "C123", name: "deploys" }] } },
+      rules: [
+        { id: "notif-1", kind: "slack", events: ["failed"], slackChannelId: "C123" },
+      ],
+      targetKinds: [
+        { kind: "webhook", state: "ready" },
+        { kind: "slack", state: "ready", channels: [{ id: "C123", name: "deploys" }] },
+        { kind: "email", state: "unavailable" },
+      ],
     })),
     createNotification: vi.fn(async () => ({ id: "notif-2" })),
     deleteNotification: vi.fn(async () => ({ deleted: "notif-1" })),
@@ -160,6 +172,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.clearAllMocks();
+  vi.useRealTimers();
 });
 
 describe("Deployment settings ops sections (Resources, Health & Alerts, Automation & Hooks, Activity & Usage)", () => {
@@ -239,6 +252,9 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
     await waitFor(() => expect(api.createAlert).toHaveBeenCalledTimes(1));
 
     await userEvent.click(screen.getByTestId("alert-delete-al-1"));
+    const deleteAlert = await screen.findByTestId("alert-delete-al-1-dialog-submit");
+    questionIsRead();
+    await userEvent.click(deleteAlert);
     await waitFor(() => expect(api.deleteAlert).toHaveBeenCalledWith(ID, "al-1"));
   });
 
@@ -287,8 +303,15 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
     await waitFor(() => expect(api.updateRevisionEnv).toHaveBeenCalledTimes(1));
 
     // Notifications
-    expect(await screen.findByTestId("notification-row-notif-1")).toBeInTheDocument();
-    await userEvent.type(screen.getByTestId("notification-target-input"), "sub-99");
+    expect(await screen.findByTestId("notification-row-notif-1")).toHaveTextContent(
+      "Slack #deploys: failed",
+    );
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "Webhook subscription" }),
+    );
+    await userEvent.click(
+      screen.getByRole("option", { name: "PagerDuty (webhook)" }),
+    );
     await userEvent.click(screen.getByTestId("notification-create-btn"));
     await waitFor(() => expect(api.createNotification).toHaveBeenCalledTimes(1));
   });

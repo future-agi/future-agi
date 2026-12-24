@@ -17,7 +17,8 @@
     },
     {
       "variables": [
-        "INTEGRATION_ENCRYPTION_KEY"
+        "INTEGRATION_ENCRYPTION_KEY",
+        "GATEWAY_POOL_MASTER_KEY"
       ],
       "path": "bin/lib/secrets.sh",
       "language": "shell",

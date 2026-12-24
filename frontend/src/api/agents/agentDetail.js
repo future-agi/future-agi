@@ -256,7 +256,16 @@ export function useProviderConfigurationHealth(providerId) {
           )
         ).data,
       ),
-    select: (d) => (d?.sync_health?.status === "error" ? d.sync_health : null),
+    select: (d) => {
+      if (d?.sync_health?.status === "error") {
+        return {
+          ...d.sync_health,
+          reason_code: d.sync_health.last_error_code ?? null,
+        };
+      }
+      if (d?.configuration_health) return d.configuration_health;
+      return null;
+    },
     enabled: !!providerId,
     // A link to a deleted provider answers 400; the warning is optional, so
     // that is not worth an error toast on the agent page.

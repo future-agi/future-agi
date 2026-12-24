@@ -184,20 +184,29 @@ def catalog_digest(files: dict[str, dict[str, bytes]], manifest: dict) -> str:
     return digest_files(copyable)
 
 
+def _shown_paths(files: dict[str, dict[str, bytes]]) -> dict[str, bytes]:
+    """Each file under the one path that names it on a page. The files of an entry keep their own
+    path; one that the source folder also has is shown under `entry/`."""
+    source = {f"source/{rel}": files["source"][rel] for rel in sorted(files["source"])}
+    shown = {}
+    for rel in sorted(files["entry"]):
+        path = rel
+        while path in source or (path != rel and path in files["entry"]):
+            path = f"entry/{path}"
+        shown[path] = files["entry"][rel]
+    return {**shown, **source}
+
+
 def file_list(files: dict[str, dict[str, bytes]]) -> list[dict]:
-    rows = []
-    for top in ("entry", "source"):
-        for rel in sorted(files[top]):
-            data = files[top][rel]
-            rows.append(
-                {
-                    "path": rel if top == "entry" else f"source/{rel}",
-                    "bytes": len(data),
-                    "sha256": hashlib.sha256(data).hexdigest(),
-                    "lang": lang_of(rel),
-                }
-            )
-    return rows
+    return [
+        {
+            "path": path,
+            "bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "lang": lang_of(path),
+        }
+        for path, data in _shown_paths(files).items()
+    ]
 
 
 def readme_of(files: dict[str, dict[str, bytes]]) -> str:
@@ -206,6 +215,4 @@ def readme_of(files: dict[str, dict[str, bytes]]) -> str:
 
 
 def file_bytes(files: dict[str, dict[str, bytes]], path: str) -> bytes | None:
-    if path.startswith("source/"):
-        return files["source"].get(path[len("source/") :])
-    return files["entry"].get(path)
+    return _shown_paths(files).get(path)

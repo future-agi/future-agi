@@ -26,7 +26,7 @@ func QualifyCapChat(rc *models.RequestContext, prices models.PriceLookup, manage
 	}
 	for _, msg := range req.Messages {
 		var text string
-		if json.Unmarshal(msg.Content, &text) != nil || len(msg.ToolCalls) != 0 || msg.Audio != nil || len(msg.Images) != 0 {
+		if json.Unmarshal(msg.Content, &text) != nil || len(msg.ToolCalls) != 0 || msg.FunctionCall != nil || msg.Audio != nil || len(msg.Images) != 0 {
 			return CapUnenforceable("strict caps do not support multimodal or tool-dependent prompt dimensions")
 		}
 	}
@@ -69,16 +69,21 @@ func QualifyCapChat(rc *models.RequestContext, prices models.PriceLookup, manage
 		}
 		set = []models.EndpointRef{{Price: card}}
 	}
+	reachable := billing.Reachable(req)
 	for _, ep := range set {
 		p := ep.Price
 		if p.Inclusive != nil {
 			return CapUnenforceable("strict caps do not support inclusive price cards")
 		}
-		if !p.Billable() || p.Source == "" || p.Image != 0 || p.WebSearch != 0 || p.CacheWrite > p.Prompt || p.CacheRead > p.Prompt || p.Reasoning > p.Completion {
+		bounded := p.Billable() && p.Source != "" && !p.UnknownPrice
+		for _, c := range reachable(p) {
+			bounded = bounded && c.Image == 0 && c.WebSearch == 0 && c.CacheWrite <= c.Prompt && c.CacheRead <= c.Prompt && c.Reasoning <= c.Completion
+		}
+		if !bounded {
 			return CapUnenforceable("strict caps require fixed prices whose dimensions are bounded by the chat estimator")
 		}
 	}
-	_, estimate, ok := billing.HighestCard(set, req, markup, out)
+	card, estimate, ok := billing.HighestCard(set, req, markup, out)
 	if !ok || estimate > 1_000_000_000_000_000 {
 		return CapUnenforceable("strict quote unavailable or out of range")
 	}
@@ -92,6 +97,7 @@ func QualifyCapChat(rc *models.RequestContext, prices models.PriceLookup, manage
 	}
 	a.forwarded, a.priceSnapshot = forwarded, priceSnapshot
 	a.quoteMicros, a.quoteReady = estimate, true
+	a.quoteLongPrompt = len(reachable(card)) > 1 && billing.LongPrompt(req, card, estimate, markup, out)
 	a.provider, a.model, a.endpoint = rc.Provider, req.Model, rc.Billing.EndpointID
 	return nil
 }

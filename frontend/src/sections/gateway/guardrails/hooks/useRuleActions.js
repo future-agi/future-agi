@@ -30,7 +30,8 @@ import {
 } from "../catalog/rule-model";
 import { writableOrgConfig } from "../../utils/orgConfig";
 
-const REQUEST_CONFIG = { timeout: 30000 };
+// The writes here report a missing plan or license themselves.
+const REQUEST_CONFIG = { timeout: 30000, upgradeRefusalHandled: true };
 
 // What every guardrail write reports: a warning when Django saved the config
 // but could not push it to the gateway (`gateway_synced: false`), in the

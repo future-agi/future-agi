@@ -339,4 +339,58 @@ describe("ErrorFeedView empty and failure states", () => {
     expect(await screen.findByText(NO_PROJECTS_TITLE)).toBeInTheDocument();
     expect(enqueueSnackbar).not.toHaveBeenCalled();
   });
+
+  it("clamps page back to the last page when the list shrinks under the current offset", async () => {
+    useErrorFeedStore.setState({
+      selectedStatus: "for_review",
+      page: 1,
+      pageSize: 10,
+    });
+    fetchAllObserveProjects.mockResolvedValue([
+      { id: "p-1", name: "Checkout bot" },
+    ]);
+    const tenRows = Array.from({ length: 10 }, (_, i) => ({
+      cluster_id: `c-${i + 1}`,
+      error: { name: `Issue ${i + 1}`, type: "ToolError" },
+      source: "scanner",
+      severity: "high",
+      status: "for_review",
+      trace_count: 2,
+      users_affected: 1,
+      fix_layer: "tools",
+      trends: [],
+      last_seen: new Date().toISOString(),
+    }));
+    axiosGet.mockImplementation(async (_url, config) => {
+      if (config?.params?.offset === 10) {
+        return {
+          data: {
+            status: true,
+            result: { data: [], total: 10, limit: 10, offset: 10 },
+          },
+        };
+      }
+      return {
+        data: {
+          status: true,
+          result: { data: tenRows, total: 10, limit: 10, offset: 0 },
+        },
+      };
+    });
+
+    renderPage();
+
+    expect(await screen.findByText("Issue 1")).toBeInTheDocument();
+    expect(screen.getByText("Issue 10")).toBeInTheDocument();
+    expect(useErrorFeedStore.getState().page).toBe(0);
+    expect(screen.queryByText(NO_MATCH_TITLE)).not.toBeInTheDocument();
+    expect(screen.queryByText(NO_ERRORS_TITLE)).not.toBeInTheDocument();
+    expect(screen.getByText(/1[–-]10 of 10/)).toBeInTheDocument();
+    expect(axiosGet).toHaveBeenCalledWith(
+      "/tracer/feed/issues/",
+      expect.objectContaining({
+        params: expect.objectContaining({ offset: 0 }),
+      }),
+    );
+  });
 });
