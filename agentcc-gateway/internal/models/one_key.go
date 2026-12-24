@@ -3,13 +3,15 @@ package models
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // KeyShape names the fields the gateway reads in a JSON object. OneKeyPerField
 // gives such an object each of these fields once and in its plain spelling, so
 // everything that reads the object, in the gateway or behind it, reads the same
-// value.
+// value. A nil shape names none.
 type KeyShape struct {
 	Fields []string
 	// In is the shape of a field's value: an object, or a list of objects.
@@ -19,144 +21,177 @@ type KeyShape struct {
 }
 
 // contentPartShape is a part of a chat message's content.
-var contentPartShape = &KeyShape{Fields: []string{"type", "text"}}
+var contentPartShape = &KeyShape{
+	Fields: []string{"type", "text", "image_url"},
+	In:     map[string]*KeyShape{"image_url": {Fields: []string{"url"}}},
+}
 
-// OneKeyPerField returns data, one valid JSON value, with each field of shape
-// written once, in data itself or, when it is a list, in each of its objects:
+// OneKeyPerField returns data, one valid JSON value, with no key repeated in any
+// object: of each key the last value stays. In data itself, or in the objects of
+// the list that it is, a field of shape also stays once whatever its spelling:
 // the last value under the plain spelling, or without one the last under a
 // spelling that encoding/json reads as the field, renamed to the plain one. The
 // other members keep their bytes and their order. data itself is returned when
 // there is nothing to change, and it is never changed in place.
 func OneKeyPerField(data []byte, shape *KeyShape) []byte {
-	if _, plain := shape.scan(data, 0); plain {
+	var w keyWalk
+	end := w.value(data, 0, shape)
+	if len(w.edits) == 0 {
 		return data
 	}
-	out, _ := shape.appendPlain(make([]byte, 0, len(data)), data, 0)
-	return out
+	return w.apply(data[:end], 0)
 }
 
-// scan returns where the value at pos ends and whether every object of the
-// shape in it already has each field at most once and in its plain spelling.
-func (s *KeyShape) scan(data []byte, pos int) (end int, plain bool) {
+// keyWalk walks a JSON value once and collects what OneKeyPerField changes.
+type keyWalk struct {
+	members []keyMember // of the objects around the current position
+	edits   []keyEdit
+}
+
+// keyMember is a member of an object: data[start:keyEnd] is its key, and its
+// value ends at end.
+type keyMember struct {
+	name               []byte
+	start, keyEnd, end int
+	field              int // its number in KeyShape.Fields, -1 for none
+	spelled            bool
+	dropped            bool
+}
+
+// keyEdit replaces data[start:end] with text.
+type keyEdit struct {
+	start, end int
+	text       string
+}
+
+// value walks the value at pos and returns where it ends.
+func (w *keyWalk) value(data []byte, pos int, s *KeyShape) int {
 	pos = skipJSONWS(data, pos)
-	plain = true
-	if pos < len(data) && data[pos] == '[' {
-		for pos = skipJSONWS(data, pos+1); pos < len(data) && data[pos] != ']'; pos = nextJSONMember(data, pos) {
-			var ok bool
-			if pos, ok = s.scanObject(data, pos); !ok {
-				plain = false
-			}
-		}
-		return pos + 1, plain
+	if pos >= len(data) || data[pos] != '[' && data[pos] != '{' {
+		return skipJSONValue(data, pos)
 	}
-	return s.scanObject(data, pos)
-}
-
-func (s *KeyShape) scanObject(data []byte, pos int) (end int, plain bool) {
-	if pos >= len(data) || data[pos] != '{' {
-		return skipJSONValue(data, pos), true
+	if data[pos] == '{' {
+		return w.object(data, pos, s)
 	}
-	plain = true
-	var seen uint64
-	for pos = skipJSONWS(data, pos+1); pos < len(data) && data[pos] != '}'; pos = nextJSONMember(data, pos) {
-		keyEnd := skipJSONString(data, pos)
-		field, spelled := s.field(data[pos:keyEnd])
-		pos = jsonMemberValue(data, keyEnd)
-		if field >= 0 {
-			plain = plain && spelled && seen&(1<<field) == 0
-			seen |= 1 << field
-		}
-		if in := s.in(field); in != nil {
-			var ok bool
-			if pos, ok = in.scan(data, pos); !ok {
-				plain = false
-			}
-		} else {
-			pos = skipJSONValue(data, pos)
-		}
-	}
-	return pos + 1, plain
-}
-
-// appendPlain appends the value at pos to out as OneKeyPerField returns it.
-func (s *KeyShape) appendPlain(out, data []byte, pos int) ([]byte, int) {
-	pos = skipJSONWS(data, pos)
-	if pos >= len(data) || data[pos] != '[' {
-		return s.appendObject(out, data, pos)
-	}
-	out = append(out, '[')
-	first := true
 	for pos = skipJSONWS(data, pos+1); pos < len(data) && data[pos] != ']'; pos = nextJSONMember(data, pos) {
-		if !first {
-			out = append(out, ',')
+		in := s
+		if data[pos] != '{' {
+			in = nil // s is the shape of the list's objects
 		}
-		first = false
-		out, pos = s.appendObject(out, data, pos)
+		pos = w.value(data, pos, in)
 	}
-	return append(out, ']'), pos + 1
+	return pos + 1
 }
 
-func (s *KeyShape) appendObject(out, data []byte, pos int) ([]byte, int) {
-	if pos >= len(data) || data[pos] != '{' {
-		end := skipJSONValue(data, pos)
-		return append(out, data[pos:end]...), end
+// manyKeys is how many keys of one object are compared one by one.
+const manyKeys = 16
+
+func (w *keyWalk) object(data []byte, pos int, s *KeyShape) int {
+	first := len(w.members)
+	changed := false
+	var fields uint64         // the fields seen
+	var byName map[string]int // the last member of each other key, when there are many
+	for pos = skipJSONWS(data, pos+1); pos < len(data) && data[pos] != '}'; pos = nextJSONMember(data, pos) {
+		m := keyMember{start: pos, keyEnd: skipJSONString(data, pos)}
+		m.name = jsonKeyName(data[pos:m.keyEnd])
+		m.field, m.spelled = s.field(m.name)
+		seen := w.members[first:]
+		before := -1 // the member that is kept of the same key so far
+		switch {
+		case m.field >= 0:
+			if fields&(1<<m.field) != 0 {
+				before = lastMember(seen, func(o *keyMember) bool { return !o.dropped && o.field == m.field })
+			}
+			fields |= 1 << m.field
+		case len(seen) < manyKeys:
+			before = lastMember(seen, func(o *keyMember) bool { return o.field < 0 && bytes.Equal(o.name, m.name) })
+		default:
+			if byName == nil {
+				byName = make(map[string]int, 2*manyKeys)
+				for i := range seen {
+					if seen[i].field < 0 {
+						byName[string(seen[i].name)] = i
+					}
+				}
+			}
+			if i, ok := byName[string(m.name)]; ok {
+				before = i
+			}
+			byName[string(m.name)] = len(seen)
+		}
+		if before >= 0 {
+			if m.field >= 0 && seen[before].spelled && !m.spelled {
+				m.dropped = true
+			} else {
+				seen[before].dropped = true
+			}
+		}
+		changed = changed || before >= 0 || m.field >= 0 && !m.spelled
+		at := len(w.members)
+		w.members = append(w.members, m)
+		pos = w.value(data, jsonMemberValue(data, m.keyEnd), s.in(m.field))
+		w.members[at].end = pos
 	}
-	// The first walk finds the member to keep of each field, the second writes.
-	kept := make([]int, len(s.Fields)) // the number of the member, from 1
-	plain := make([]bool, len(s.Fields))
-	start := skipJSONWS(data, pos+1)
-	n := 0
-	for pos = start; pos < len(data) && data[pos] != '}'; pos = nextJSONMember(data, pos) {
-		keyEnd := skipJSONString(data, pos)
-		field, spelled := s.field(data[pos:keyEnd])
-		pos = skipJSONValue(data, jsonMemberValue(data, keyEnd))
-		n++
-		if field >= 0 && (spelled || !plain[field]) {
-			kept[field], plain[field] = n, spelled
+	if changed {
+		w.edit(w.members[first:], s)
+	}
+	w.members = w.members[:first]
+	return pos + 1
+}
+
+// lastMember is the last of members that is one asked for, -1 for none.
+func lastMember(members []keyMember, is func(*keyMember) bool) int {
+	for i := len(members) - 1; i >= 0; i-- {
+		if is(&members[i]) {
+			return i
 		}
 	}
-	out = append(out, '{')
-	first := true
-	n = 0
-	for pos = start; pos < len(data) && data[pos] != '}'; pos = nextJSONMember(data, pos) {
-		key, keyEnd := pos, skipJSONString(data, pos)
-		field, _ := s.field(data[key:keyEnd])
-		value := jsonMemberValue(data, keyEnd)
-		pos = skipJSONValue(data, value)
-		n++
-		if field >= 0 && kept[field] != n {
+	return -1
+}
+
+// edit adds the changes to the members of one object, of which at least one is
+// kept.
+func (w *keyWalk) edit(members []keyMember, s *KeyShape) {
+	kept := -1
+	for i := range members {
+		m := &members[i]
+		if m.dropped {
 			continue
 		}
-		if !first {
-			out = append(out, ',')
+		if i > kept+1 { // the dropped members before this one, with their commas
+			w.edits = append(w.edits, keyEdit{start: members[kept+1].start, end: m.start})
 		}
-		first = false
-		if field >= 0 {
-			out = append(append(append(out, '"'), s.Fields[field]...), '"')
-		} else {
-			out = append(out, data[key:keyEnd]...)
+		if m.field >= 0 && !m.spelled {
+			w.edits = append(w.edits, keyEdit{m.start, m.keyEnd, `"` + s.Fields[m.field] + `"`})
 		}
-		out = append(out, ':')
-		if in := s.in(field); in != nil {
-			out, _ = in.appendPlain(out, data, value)
-		} else {
-			out = append(out, data[value:pos]...)
-		}
+		kept = i
 	}
-	return append(out, '}'), pos + 1
+	if last := len(members) - 1; kept < last { // the ones at the end, with the comma before
+		w.edits = append(w.edits, keyEdit{start: members[kept].end, end: members[last].end})
+	}
 }
 
-// field is the number of the field that key, a JSON string, names, -1 for
-// none, and whether it names it in its plain spelling. Keys are compared as
-// decoded, and as encoding/json matches them to a struct's fields.
-func (s *KeyShape) field(key []byte) (int, bool) {
-	name := key[1 : len(key)-1]
-	if bytes.IndexByte(name, '\\') >= 0 {
-		var decoded string
-		if json.Unmarshal(key, &decoded) != nil {
-			return -1, false
+// apply returns a copy of data[pos:] with the edits made.
+func (w *keyWalk) apply(data []byte, pos int) []byte {
+	// An object's edits come after those in its members.
+	slices.SortStableFunc(w.edits, func(a, b keyEdit) int { return a.start - b.start })
+	out := make([]byte, 0, len(data)-pos+8*len(w.edits))
+	for _, e := range w.edits {
+		if e.start < pos {
+			continue // in a dropped member
 		}
-		name = []byte(decoded)
+		out = append(append(out, data[pos:e.start]...), e.text...)
+		pos = e.end
+	}
+	return append(out, data[pos:]...)
+}
+
+// field is the number of the field that name, a decoded key, names, -1 for none,
+// and whether it is the field's plain spelling. Names are compared as
+// encoding/json matches them to a struct's fields.
+func (s *KeyShape) field(name []byte) (int, bool) {
+	if s == nil {
+		return -1, false
 	}
 	for i, field := range s.Fields {
 		if string(name) == field {
@@ -171,13 +206,30 @@ func (s *KeyShape) field(key []byte) (int, bool) {
 	return -1, false
 }
 
+// in is the shape of the value of field, or of a key that is no field.
 func (s *KeyShape) in(field int) *KeyShape {
+	if s == nil {
+		return nil
+	}
 	if field >= 0 {
 		if in := s.In[s.Fields[field]]; in != nil {
 			return in
 		}
 	}
 	return s.Each
+}
+
+// jsonKeyName is what key, a JSON string, decodes to.
+func jsonKeyName(key []byte) []byte {
+	name := key[1 : len(key)-1]
+	for _, c := range name {
+		if c == '\\' || c >= utf8.RuneSelf {
+			var decoded string
+			_ = json.Unmarshal(key, &decoded) // key is part of valid JSON
+			return []byte(decoded)
+		}
+	}
+	return name
 }
 
 // jsonMemberValue is where the value of the member whose key ends at keyEnd

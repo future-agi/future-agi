@@ -5,9 +5,12 @@ import "github.com/futureagi/agentcc-gateway/internal/models"
 // The fields that a view reads as text, or by which it finds the text, in a
 // body that is sent as the client wrote it.
 var (
-	partShape = &models.KeyShape{Fields: []string{
-		"type", "text", "refusal", "title", "output", "content", "stdout", "stderr", "logs", "lines",
-	}}
+	partShape = &models.KeyShape{
+		Fields: []string{
+			"type", "text", "refusal", "title", "output", "content", "stdout", "stderr", "logs", "lines", "image_url",
+		},
+		In: map[string]*models.KeyShape{"image_url": {Fields: []string{"url"}}},
+	}
 	toolShape = &models.KeyShape{
 		Fields: []string{"type", "name", "description", "server_label", "function"},
 		In:     map[string]*models.KeyShape{"function": {Fields: []string{"name", "description"}}},
@@ -56,8 +59,9 @@ var (
 	}
 )
 
-// ResponsesOneKey is body, a Responses API body that is valid JSON, with each
-// field that a view reads written once (models.OneKeyPerField).
+// ResponsesOneKey is body, a Responses API body that is valid JSON, with no key
+// repeated and each field that a view reads written once
+// (models.OneKeyPerField).
 func ResponsesOneKey(body []byte) []byte { return models.OneKeyPerField(body, responsesShape) }
 
 // AssistantsOneKey is ResponsesOneKey for a body of the Assistants or Vector

@@ -20,16 +20,21 @@ func TestOneKeyPerField(t *testing.T) {
 	}{
 		{"plain", contentPartShape, ` { "type" : "text", "text" : "a", "other": {"Text":1,"text":2} } `, ""},
 		{"escaped once", contentPartShape, `{"te\u0078t":"a"}`, ""},
-		{"no fields", contentPartShape, `{"kind":"a","kind":"b"}`, ""},
+		{"another key repeated", contentPartShape, `{"kind":"a", "n":1,"k\u0069nd":"b"}`, `{"n":1,"k\u0069nd":"b"}`},
+		{"another key in two spellings", contentPartShape, `{"kind":"a","Kind":"b"}`, ""},
+		{"repeated anywhere", nil, `{"a":[{"b":{"c":1,"c":2,"C":3}, "b":[{"d":1,"d":2} ]}]}`, `{"a":[{"b":[{"d":2} ]}]}`},
+		{"all but one dropped", nil, ` {"a":1, "a":2, "a" : 3 } `, ` {"a" : 3 }`},
+		{"dropped first, in the middle and last", contentPartShape, `{"text":"a","n":1,"text":"b","m":2,"Text":"c", "TEXT":"d"}`, `{"n":1,"text":"b","m":2}`},
+		{"dropped with a change in it", contentPartShape, `{"image_url":{"Url":"a"},"image_url":{"URL":"b"}}`, `{"image_url":{"url":"b"}}`},
 		{"not an object", contentPartShape, `[null,1,"text",[{"Text":"a"}],{}]`, ""},
 		{"empty", contentPartShape, `[ ]`, ""},
 		{"repeated", contentPartShape, `{"type":"text","text":"a","text":"b"}`, `{"type":"text","text":"b"}`},
-		{"repeated, escaped", contentPartShape, `{"text":"a","te\u0078t":"b"}`, `{"text":"b"}`},
-		{"plain spelling first", contentPartShape, `{"text":"a", "n":1, "Text":"b"}`, `{"text":"a","n":1}`},
+		{"repeated, escaped", contentPartShape, `{"text":"a","te\u0078t":"b"}`, `{"te\u0078t":"b"}`},
+		{"plain spelling first", contentPartShape, `{"text":"a", "n":1, "Text":"b"}`, `{"text":"a", "n":1}`},
 		{"plain spelling last", contentPartShape, `{"Text":"b","text":"a"}`, `{"text":"a"}`},
 		{"other spellings only", contentPartShape, `{"TEXT":"a","Text":"b","Type":"text"}`, `{"text":"b","type":"text"}`},
 		{"null last", contentPartShape, `{"text":"a","text":null}`, `{"text":null}`},
-		{"one part of a list", contentPartShape, `[{"text":"a"},{"Text":"b","x":[1, 2]}, 3]`, `[{"text":"a"},{"text":"b","x":[1, 2]},3]`},
+		{"one part of a list", contentPartShape, `[{"text":"a"},{"Text":"b","x":[1, 2]}, 3]`, `[{"text":"a"},{"text":"b","x":[1, 2]}, 3]`},
 		{"long s", nested, `{"me\u017f\u017fages":[1],"messages":[2]}`, `{"messages":[2]}`},
 		{"in a list", nested, `{"input":[{"content":[{"text":"a","Text":"b"}]}],"n":1}`, `{"input":[{"content":[{"text":"a"}]}],"n":1}`},
 		{"in a dropped member", nested, `{"Input":[{"content":[{"text":"a","Text":"b"}]}],"input":"c"}`, `{"input":"c"}`},
@@ -76,6 +81,27 @@ func TestOneKeyPerFieldReadsTheSameEveryWay(t *testing.T) {
 		if after["other"] != before["other"] || after["Other"] != before["Other"] {
 			t.Fatalf("%s -> %s: another field changed", in, out)
 		}
+	}
+}
+
+// The cost of a body does not depend on how deep its values are nested, and an
+// object with very many keys is read like one with a few.
+func TestOneKeyPerFieldDeepAndWide(t *testing.T) {
+	const deep = 9000
+	in := strings.Repeat(`{"a":1,"a":`, deep) + `"` + strings.Repeat("x", 1<<20) + `"` + strings.Repeat("}", deep)
+	want := strings.ReplaceAll(in, `"a":1,`, "")
+	if got := string(OneKeyPerField([]byte(in), nil)); got != want {
+		t.Errorf("deep: got %d bytes, want %d", len(got), len(want))
+	}
+	var wide, last []string
+	for i := range 3 * manyKeys {
+		wide = append(wide, fmt.Sprintf(`"k%d":0`, i))
+		last = append(last, fmt.Sprintf(`"k%d":1`, i))
+	}
+	in = "{" + strings.Join(append(append(wide, `"text":0`), last...), ",") + "}"
+	want = "{" + `"text":0,` + strings.Join(last, ",") + "}"
+	if got := string(OneKeyPerField([]byte(in), contentPartShape)); got != want {
+		t.Errorf("wide: got %s, want %s", got, want)
 	}
 }
 

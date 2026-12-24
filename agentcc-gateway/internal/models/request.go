@@ -311,6 +311,7 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 	}
 
 	msgs := make([]Message, 0)
+	var walk keyWalk
 	hasUnknown := false
 	pos := skipJSONWS(trimmed, 1)
 	for pos < len(trimmed) && trimmed[pos] != ']' {
@@ -336,9 +337,9 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 				fpos = skipJSONWS(elem, keyEnd)
 				fpos = skipJSONWS(elem, fpos+1) // skip ':'
 				var valEnd int
-				plainParts := true
 				if k == "content" {
-					valEnd, plainParts = contentPartShape.scan(elem, fpos)
+					walk.edits = walk.edits[:0]
+					valEnd = walk.value(elem, fpos, contentPartShape)
 				} else {
 					valEnd = skipJSONValue(elem, fpos)
 				}
@@ -349,10 +350,8 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 				case "role":
 					err = json.Unmarshal(val, &msg.Role)
 				case "content":
-					if plainParts {
-						msg.Content = bytes.Clone(val)
-					} else {
-						msg.Content = OneKeyPerField(val, contentPartShape)
+					if msg.Content = bytes.Clone(val); len(walk.edits) > 0 {
+						msg.Content = walk.apply(elem[:valEnd], fpos)
 					}
 				case "name":
 					err = json.Unmarshal(val, &msg.Name)
