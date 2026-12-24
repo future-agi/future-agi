@@ -314,9 +314,14 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 
 	// Provider call
 	if err := ctx.Err(); err != nil {
-		rc.Flags.Timeout = true
+		ended := models.ErrEndedBeforeCall(ctx)
+		if models.ShutdownError(ctx, err) != nil {
+			rc.AddError(ended)
+		} else {
+			rc.Flags.Timeout = true
+		}
 		e.RunPostPlugins(ctx, rc)
-		return models.ErrRequestTimeout("request timed out before provider call")
+		return ended
 	}
 
 	// Request-side commit step: runs only after all pre-plugins admit the
@@ -369,6 +374,9 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 		providerElapsed := time.Since(start)
 		rc.AddTiming("provider", providerElapsed)
 		models.RecordProviderLatency(ctx, providerElapsed)
+		if cut := models.ShutdownError(ctx, err); cut != nil {
+			err = cut
+		}
 		rc.AddError(err)
 		slog.Warn("provider call failed",
 			"request_id", rc.RequestID,

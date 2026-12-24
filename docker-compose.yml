@@ -118,6 +118,8 @@ services:
       ALK_RUNNER_API_URL: ${ALK_RUNNER_API_URL:-http://127.0.0.1:8000}
       OMEGA_EE_INTERNAL_URL: ${OMEGA_EE_INTERNAL_URL:-}
       OMEGA_EE_INTERNAL_TOKEN: ${OMEGA_EE_INTERNAL_TOKEN:-}
+      OMEGA_OS_API_KEY: ${OMEGA_OS_API_KEY:-}
+      OMEGA_TRIGGER_ASSERTION_SECRET: ${OMEGA_TRIGGER_ASSERTION_SECRET:-}
       # Dedicated non-privileged code-executor container.
       CODE_EXECUTOR_URL: ${CODE_EXECUTOR_URL:-http://code-executor:8060}
       # Never fall back to running eval code inside the API process when the
@@ -269,6 +271,8 @@ services:
       # gateways read it:
       # https://docs.futureagi.com/docs/self-hosting/configuration/reference#application-behaviour
       AGENTCC_SYNC_INTERVAL: ${AGENTCC_SYNC_INTERVAL:-60s}
+      # The most bytes of org settings in one load (empty: 500 MiB).
+      AGENTCC_ORG_SYNC_MAX_BYTES: ${AGENTCC_ORG_SYNC_MAX_BYTES:-}
       # Provider base URLs on private networks (a local Ollama or vLLM); read
       # by the gateway and the API. Off: ClickHouse and the rest of the Docker
       # network would be reachable through a provider URL. Which gateways and
@@ -554,7 +558,6 @@ services:
           memory: 1G
           cpus: "2"
     restart: unless-stopped
-
 
 volumes:
   app-data:

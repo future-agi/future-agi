@@ -137,18 +137,23 @@ const STATE_LABELS = {
   hibernated: "Hibernated",
   recovery_required: "Needs recovery",
   destroyed: "Deleted",
-  // Not an API state: an active sandbox with `pausedAt` (see `sandboxState`).
   paused: "Paused",
 };
 
 /**
- * The state to show: a paused sandbox stays "active" in the API and carries
- * `pausedAt`, so it reads as "paused" here, through the same map.
+ * The state to show. The server says "paused"; an older one says "active" and
+ * gives only the time of the pause (`pausedAt`).
  */
 export function sandboxState(sandbox) {
   if (sandbox?.state === "active" && sandbox.pausedAt) return "paused";
   return sandbox?.state;
 }
+
+const RESUMABLE = new Set(["hibernated", "paused", "recovery_required"]);
+
+/** Whether the page offers Resume: not for a sandbox of an agent run. */
+export const mayResume = (sandbox) =>
+  !sandbox.readOnly && RESUMABLE.has(sandboxState(sandbox));
 
 export function stateLabel(state) {
   return STATE_LABELS[state] || state || EMPTY;
@@ -177,17 +182,33 @@ const VERB_LABELS = {
   "sandbox.create": "Created",
   "sandbox.restore": "Restored from a snapshot",
   "sandbox.update": "Settings changed",
+  "sandbox.resize": "Changed the size",
+  "sandbox.start": "Container started",
   "sandbox.exec": "Ran a command",
   "sandbox.exec.cancel": "Cancelled a command",
+  "sandbox.exec.signal": "Sent a signal to a command",
+  "sandbox.exec.stdin": "Sent input to a command",
+  "sandbox.computer_pipe": "Ran a command",
+  "sandbox.code": "Ran code",
+  "sandbox.code.context.create": "Started a code session",
+  "sandbox.code.context.restart": "Restarted a code session",
+  "sandbox.code.context.remove": "Ended a code session",
+  "sandbox.startService": "Started a service",
+  "sandbox.stopService": "Stopped a service",
+  "sandbox.previewToken": "Made a preview link",
   "sandbox.file.write": "Wrote a file",
   "sandbox.file.upload": "Uploaded a file",
   "sandbox.file.download": "Downloaded a file",
   "sandbox.file.delete": "Deleted a file or folder",
   "sandbox.file.move": "Renamed or moved",
   "sandbox.file.mkdir": "Created a folder",
+  "sandbox.storage.cleanup": "Cleaned up files",
   "sandbox.snapshot": "Took a snapshot",
+  "sandbox.snapshot.delete": "Deleted a snapshot",
+  "sandbox.pause": "Paused",
   "sandbox.hibernate": "Hibernated",
   "sandbox.resume": "Resumed",
+  "sandbox.stop-intent": "Emergency stop",
   "sandbox.destroy": "Deleted",
 };
 

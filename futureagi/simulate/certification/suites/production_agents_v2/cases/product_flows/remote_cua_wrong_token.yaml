@@ -1,0 +1,18 @@
+case_key: remote_cua_wrong_token
+name: Remote CUA endpoint with invalid bearer token (auth failure)
+tiers:
+- full
+source:
+  kind: remote
+  endpoint: ${PRODUCTION_CERTIFICATION_ECHO_BASE_URL}/cua/turn?case=browser
+agent:
+  connector: cua_endpoint
+  credentials:
+  - remote-cua-invalid
+  hints:
+    surface_works_by: page
+authorization: futureagi
+expect:
+  outcome: failed
+  code: cua_endpoint_auth_failed
+  attribution: user_actionable

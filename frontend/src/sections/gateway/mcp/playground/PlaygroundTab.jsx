@@ -64,6 +64,7 @@ import { GATEWAY_MONO } from "../../utils/fonts";
 import RuntimeNotice from "../runtimeNotice";
 import { MCP_PREVIOUS_RESULT } from "../runtimeStrings";
 import { startingArguments, toolFacts, toolSchema } from "./toolFacts";
+import { didNotRun, NOT_SENT_CODES, RUN_UNCONFIRMED } from "./toolRun";
 import { forgetCarriedRun, hasCarriedRun, readCarriedRun } from "./carriedRun";
 import {
   connectorHref,
@@ -324,7 +325,9 @@ const PlaygroundRunner = ({
     isFetching,
     refetch,
   } = useMCPTools(gatewayId, { enabled: active && !runtimeOff });
-  const testMutation = useTestMCPTool();
+  // The result below words each failure: no toast beside it, which would call a
+  // run that may have happened a failure.
+  const testMutation = useTestMCPTool({ meta: { errorHandled: true } });
   const [selectedTool, setSelectedTool] = useState(
     () => searchParams.get("tool") || null,
   );
@@ -399,6 +402,8 @@ const PlaygroundRunner = ({
   );
   const result = execution?.response;
   const requestSequence = useRef(0);
+  // Set at once, so a second click before the next render sends nothing.
+  const inFlight = useRef(false);
   useEffect(
     () => () => {
       requestSequence.current += 1;
@@ -526,7 +531,7 @@ const PlaygroundRunner = ({
   };
 
   const handleExecute = (confirmed = false) => {
-    if (runDisabled) return;
+    if (runDisabled || inFlight.current) return;
     let args;
     if (fields) {
       const parsed = validateToolArguments(
@@ -563,21 +568,23 @@ const PlaygroundRunner = ({
     const request = { gatewayId, name: toolName, arguments: args };
     const sequence = ++requestSequence.current;
     setExecution({ request, response: null });
+    inFlight.current = true;
     const complete = (response) => {
+      inFlight.current = false;
       if (sequence === requestSequence.current)
         setExecution({ request, response });
     };
     testMutation.mutate(request, {
       onSuccess: complete,
       onError: (err) =>
-        complete({
-          error:
-            err?.response?.data?.result ||
-            err?.response?.data?.message ||
-            err?.message ||
-            "Request failed",
-          is_error: true,
-        }),
+        complete(
+          didNotRun(err)
+            ? {
+                error: { message: err.message, code: err.code },
+                is_error: true,
+              }
+            : RUN_UNCONFIRMED,
+        ),
     });
   };
 
@@ -637,7 +644,7 @@ const PlaygroundRunner = ({
       <Panel>
         <SectionTitle
           title="Run a tool"
-          note="Choose a tool and edit its arguments here. Running a tool requires MCP to be on and an organization Owner or Admin. A run invokes the tool on its server."
+          note="Choose a tool and edit its arguments here. Running a tool requires MCP to be on and an organization Owner or Admin. A run invokes the tool on its server. This runs as an organization admin, not as one of your keys."
         />
         <Autocomplete
           options={toolNames}
@@ -839,10 +846,16 @@ const PlaygroundRunner = ({
           {result && (
             <>
               <Box>
-                <GatewayStatusChip
-                  tone={result.is_error || result.error ? "error" : "healthy"}
-                  label={result.is_error || result.error ? "Error" : "Success"}
-                />
+                {result.code === RUN_UNCONFIRMED.code ? (
+                  <GatewayStatusChip tone="warning" label="Run not confirmed" />
+                ) : (
+                  <GatewayStatusChip
+                    tone={result.is_error || result.error ? "error" : "healthy"}
+                    label={
+                      result.is_error || result.error ? "Error" : "Success"
+                    }
+                  />
+                )}
               </Box>
               <KeyValueList
                 rows={[
@@ -875,13 +888,14 @@ const PlaygroundRunner = ({
                   },
                 ]}
               />
-              <Typography typography="s2" color="text.secondary">
-                {
-                  "The guard checks are the gateway operator's. The organization's MCP guardrails are not applied on this gateway."
-                }
-              </Typography>
               {result.error && (
-                <Alert severity="error">{errorText(result.error)}</Alert>
+                <Alert
+                  severity={
+                    result.code === RUN_UNCONFIRMED.code ? "warning" : "error"
+                  }
+                >
+                  {errorText(result.error)}
+                </Alert>
               )}
               {(result.content || []).map((part, index) => (
                 <JsonBlock
@@ -921,9 +935,11 @@ const PlaygroundRunner = ({
                 >
                   {resultCopied ? "Copied JSON" : "Copy result JSON"}
                 </Button>
-                <PageLink to={`${paths.dashboard.gateway.mcp}?tab=calls`}>
-                  View in Tool calls
-                </PageLink>
+                {!NOT_SENT_CODES.has(result.error?.code) && (
+                  <PageLink to={`${paths.dashboard.gateway.mcp}?tab=calls`}>
+                    View in Tool calls
+                  </PageLink>
+                )}
               </Box>
             </>
           )}

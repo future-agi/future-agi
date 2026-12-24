@@ -1,4 +1,7 @@
-import { samplingPolicyErrors } from "./samplingPolicyForm";
+import { samplingPolicyErrors,
+  hasTimezoneDesignator,
+  toSamplingIsoTimestamp,
+} from "./samplingPolicyForm";
 
 // The task screen intentionally edits only the two simple selection methods.
 // Anything else remains an opaque, read-only policy until explicitly replaced.
@@ -172,17 +175,19 @@ export function samplingContextError(values) {
   return "";
 }
 
+export { hasTimezoneDesignator, toSamplingIsoTimestamp };
+
 export const samplingWindowInvalid = (policy) => {
   if (!policy) return false;
   const start = +new Date(policy.window?.start),
     end = +new Date(policy.window?.end);
   return (
-    typeof policy.window?.start !== "string" ||
+    !hasTimezoneDesignator(policy.window?.start) ||
     !Number.isFinite(start) ||
     start > Date.now() ||
     (policy.mode === "live" && policy.window?.end != null) ||
     (policy.mode === "closed" &&
-      (typeof policy.window?.end !== "string" ||
+      (!hasTimezoneDesignator(policy.window?.end) ||
         !Number.isFinite(end) ||
         end <= start ||
         end - start > 31 * 86400000 ||
@@ -207,7 +212,10 @@ export function simpleSamplingPolicy({
     mode: live ? "live" : "closed",
     window: live
       ? { start: new Date(Date.now() - 1000).toISOString(), end: null }
-      : { start: startDate, end: endDate },
+      : {
+          start: toSamplingIsoTimestamp(startDate),
+          end: toSamplingIsoTimestamp(endDate),
+        },
     default: live ? { rate: Number(samplingRate ?? 10) } : { target_n: 100 },
     strata: [],
     group_by: [],

@@ -1,0 +1,19 @@
+case_key: livekit_alderway
+name: LiveKit Alderway voice agent
+tiers:
+- full
+source:
+  kind: archive
+  fixture: livekit-alderway-agentcc
+  source_fingerprint: 5033c944a36cf0bd53b17bfed2b46a04776e657efe04b982a92df911ed6f5d7e
+  origin:
+    repository: future-agi/certification-agents
+    commit_sha: b1644fa9c1190b7f4f61c7871de3ad556f5ea69f
+    path: voice_providers/livekit-alderway-agentcc
+agent:
+  connector: auto
+  credentials:
+  - livekit-voice
+authorization: futureagi
+expect:
+  outcome: completed

@@ -399,7 +399,8 @@ type RequestFlags struct {
 	NoSpend bool
 	// CacheBypass is set by a handler whose wire response cannot be rebuilt
 	// from a cached entry: the cache key does not cover the option that
-	// shapes it (native /v1/completions echo and best_of). The response cache
+	// shapes it (native /v1/completions echo, best_of and a list of prompts).
+	// The response cache
 	// neither looks up nor stores such a request, so it never gets edge cache
 	// headers either.
 	CacheBypass bool
