@@ -1545,6 +1545,7 @@ const PrimaryGraph = ({
                   metric={metricDef}
                   filters={combinedFilters}
                   interval={selectedInterval}
+                  topic={topic}
                 />
               </React.Suspense>
             )}

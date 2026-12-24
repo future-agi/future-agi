@@ -198,4 +198,5 @@ ObserveGraphWhy.propTypes = {
   metric: PropTypes.object.isRequired,
   filters: PropTypes.array,
   interval: PropTypes.string,
+  topic: PropTypes.string,
 };

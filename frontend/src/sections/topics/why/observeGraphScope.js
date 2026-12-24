@@ -28,14 +28,17 @@ function measureFor(metric, trafficLabel) {
 
 // An unsupported predicate invalidates the entire handoff. Never broaden a
 // selected cohort to a whole-project diagnosis, even if one filter is usable.
+// `topic` is the topic the graph is of, which the analysis is not told.
 export function observeGraphScope({
   projectId,
   metric,
   trafficLabel,
   filters,
   interval,
+  topic,
 }) {
   if (
+    topic ||
     !projectId ||
     !["traces", "spans"].includes(trafficLabel) ||
     !Array.isArray(filters)

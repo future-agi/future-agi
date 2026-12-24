@@ -202,6 +202,9 @@ describe("Observe and Error Feed change analysis", () => {
       filters: [windowFilter],
       metric: { ...evaluation.metric, outputType: "CHOICES" },
     },
+    // A graph of one topic: the analysis would be of the whole project.
+    { ...evaluation, filters: [windowFilter], topic: "want:t1" },
+    { ...span, filters: [windowFilter], topic: "want:t1;outcome=unresolved" },
   ])("refuses unsupported scope or measure %#", (props) => {
     expect(observeGraphScope(props)).toBeNull();
   });
