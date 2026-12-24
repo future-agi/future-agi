@@ -1805,7 +1805,7 @@ paths:
         - name: q
           in: query
           required: false
-          description: Only publishers whose handle or name holds this text
+          description: Only publishers whose handle or name holds every one of these words, in any order; accents and capitals do not matter
           schema:
             type: string
         - name: limit

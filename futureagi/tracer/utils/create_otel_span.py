@@ -1689,6 +1689,7 @@ def _store_otel_span(
             prompt_template_name=prompt_details.get("prompt_template_name"),
             prompt_template_version=prompt_details.get("prompt_template_version"),
             prompt_template_label=prompt_details.get("prompt_template_label"),
+            workspace=getattr(parsed_data.get("project"), "workspace", None),
         )
         if prompt_version is not None:
             val["prompt_version"] = prompt_version
