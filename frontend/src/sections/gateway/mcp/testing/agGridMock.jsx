@@ -14,9 +14,10 @@ export function MockAgGrid({
   columnDefs = [],
   onRowClicked,
   context,
+  rowHeight,
 }) {
   return (
-    <div data-testid="ag-grid">
+    <div data-testid="ag-grid" data-row-height={rowHeight}>
       {rowData.map((data, index) => (
         <div
           role="row"

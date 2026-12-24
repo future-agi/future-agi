@@ -29,6 +29,25 @@ import {
   metadataVersionOf,
 } from "./SettingsPrimitives";
 
+const NO_MESSAGE = "No message, only shown in the app";
+
+/** Whom an alert tells; the server sends a message only to the rule's own target. */
+const toldBy = (rule, targets) => {
+  const id = rule.notificationSubscriptionId;
+  if (!id) return "sends no message";
+  const target = (targets ?? []).find((row) => row.id === id);
+  return target ? `to ${target.name}` : "to a webhook subscription";
+};
+
+/** Why nobody can be chosen for a new alert; "" when somebody can. */
+function noTargetWords(targets) {
+  if (targets === null)
+    return "Your webhook subscriptions could not be read, so a new alert would send no message. Reload the page to choose one.";
+  return targets?.length === 0
+    ? "A new alert sends no message, it is only shown in the app: you have no webhook subscription that is active and has a signing secret."
+    : "";
+}
+
 /** What an alert is called, in its row and in the question before it goes. */
 const alertName = (rule) =>
   rule.kind === "event"
@@ -676,8 +695,9 @@ VerifiedImagesAndVulnCard.propTypes = {
 
 function DeploymentAlertsCard({ deployment, canManage }) {
   const api = useDeploymentsApi();
-  const [alerts, setAlerts] = useState([]);
-  const [targets, setTargets] = useState([]);
+  // Undefined while they are being read; null when they could not be read.
+  const [alerts, setAlerts] = useState(undefined);
+  const [targets, setTargets] = useState(undefined);
   const [unavailable, setUnavailable] = useState(false);
   const [alertKind, setAlertKind] = useState("metric");
   const [metric, setMetric] = useState("error_rate");
@@ -692,20 +712,25 @@ function DeploymentAlertsCard({ deployment, canManage }) {
 
   const load = async () => {
     if (typeof api?.listAlerts !== "function") return;
-    try {
-      const [rows, tRows] = await Promise.all([
-        api.listAlerts(deployment.id),
-        typeof api.listAlertNotificationTargets === "function"
-          ? api.listAlertNotificationTargets(deployment.id).catch(() => [])
-          : Promise.resolve([]),
-      ]);
-      setAlerts(Array.isArray(rows) ? rows : []);
-      setTargets(Array.isArray(tRows) ? tRows : []);
-      setUnavailable(false);
-    } catch (err) {
-      if (isFeatureUnavailable(err)) setUnavailable(true);
-      else setError(errorText(err, "Failed to load deployment alerts."));
-    }
+    const loadTargets = async () => {
+      if (typeof api.listAlertNotificationTargets !== "function") return;
+      const listed = await api
+        .listAlertNotificationTargets(deployment.id)
+        .catch(() => null);
+      setTargets(Array.isArray(listed) ? listed : null);
+    };
+    const loadAlerts = async () => {
+      try {
+        const rows = await api.listAlerts(deployment.id);
+        setAlerts(Array.isArray(rows) ? rows : []);
+        setUnavailable(false);
+      } catch (err) {
+        if (isFeatureUnavailable(err)) setUnavailable(true);
+        else setError(errorText(err, "Failed to load deployment alerts."));
+        setAlerts((before) => before ?? null);
+      }
+    };
+    await Promise.all([loadAlerts(), loadTargets()]);
   };
 
   useEffect(() => {
@@ -782,11 +807,17 @@ function DeploymentAlertsCard({ deployment, canManage }) {
         </Typography>
       ) : (
         <>
-          {alerts.length === 0 ? (
+          {alerts === undefined ? (
+            <Typography typography="s2" color="text.secondary">
+              Loading alert rules…
+            </Typography>
+          ) : null}
+          {alerts?.length === 0 ? (
             <Typography typography="s2" color="text.secondary">
               No alert rules configured.
             </Typography>
-          ) : (
+          ) : null}
+          {alerts?.length > 0 ? (
             <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
               {alerts.map((rule) => (
                 <Box
@@ -808,6 +839,9 @@ function DeploymentAlertsCard({ deployment, canManage }) {
                     <Typography typography="s2" fontWeight={600}>
                       {alertName(rule)}
                     </Typography>
+                    <Typography typography="s2" color="text.secondary">
+                      {toldBy(rule, targets)}
+                    </Typography>
                     {rule.state ? (
                       <Chip
                         size="small"
@@ -820,7 +854,11 @@ function DeploymentAlertsCard({ deployment, canManage }) {
                   {canManage ? (
                     <DangerButton
                       title="Delete this alert?"
-                      description={`${alertName(rule)}. This alert tells nobody any more when it happens.`}
+                      description={
+                        rule.notificationSubscriptionId
+                          ? `${alertName(rule)}. This alert tells nobody any more when it happens.`
+                          : `${alertName(rule)}. This alert sends no message. After this the page does not show it any more.`
+                      }
                       disabled={pending}
                       onConfirm={() => handleDelete(rule.id)}
                       testId={`alert-delete-${rule.id}`}
@@ -831,7 +869,7 @@ function DeploymentAlertsCard({ deployment, canManage }) {
                 </Box>
               ))}
             </Box>
-          )}
+          ) : null}
 
           {canManage ? (
             <Box
@@ -929,7 +967,7 @@ function DeploymentAlertsCard({ deployment, canManage }) {
                 </TextField>
               )}
 
-              {targets.length > 0 ? (
+              {targets?.length > 0 ? (
                 <TextField
                   select
                   size="small"
@@ -938,8 +976,10 @@ function DeploymentAlertsCard({ deployment, canManage }) {
                   onChange={(e) => setTargetId(e.target.value)}
                   disabled={pending}
                   sx={{ minWidth: 170 }}
+                  InputLabelProps={{ shrink: true }}
+                  SelectProps={{ displayEmpty: true }}
                 >
-                  <MenuItem value="">Default</MenuItem>
+                  <MenuItem value="">{NO_MESSAGE}</MenuItem>
                   {targets.map((t) => (
                     <MenuItem key={t.id} value={t.id}>
                       {t.name} ({t.channel})
@@ -957,6 +997,16 @@ function DeploymentAlertsCard({ deployment, canManage }) {
               >
                 {pending ? "Adding…" : "Add alert"}
               </Button>
+              {noTargetWords(targets) ? (
+                <Typography
+                  typography="s2"
+                  color="text.secondary"
+                  sx={{ flexBasis: "100%" }}
+                  data-testid="alert-no-target"
+                >
+                  {noTargetWords(targets)}
+                </Typography>
+              ) : null}
             </Box>
           ) : null}
         </>

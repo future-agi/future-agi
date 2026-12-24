@@ -360,6 +360,15 @@ At startup the gateway probes Redis once via `INFO memory` and `INFO persistence
 
 Startup defaults to warn-only (`redis.require_durable: false`). Set `redis.require_durable: true`, `AGENTCC_REDIS_REQUIRE_DURABLE=true`, or pass `--require-durable-state-store` to fail closed at startup whenever the state store is not classified as `durable`.
 
+With Redis, the balance of a prepaid key (`key_type: managed` with `credit_balance`) is kept in Redis. If Redis loses it while the gateway runs, calls on that key get 503 `credit_state_unavailable`, and the gateway logs an error once for the key. A running gateway does not set the balance again, because another gateway may have charged the key since. There are two ways back:
+
+- Restore Redis from a backup. The backup does not have what was spent after it was made. The charges that wait in the memory of the gateways are booked on it.
+- Restart one gateway. The key starts at `credit_balance` again. Earlier spend and the charges that wait in the memory of that gateway are then forgotten. Charges that wait in the other gateways are booked.
+
+A running gateway sets a missing balance in one case only: it got no answer from Redis when it started. When Redis answers and has no balance for the key, the gateway sets it to `credit_balance` and logs the key and the amount.
+
+Every start of a gateway sets a missing balance, also after a crash, during a deploy or when you add a gateway. To keep the earlier spend, restore the backup before a gateway starts.
+
 ### State without Redis
 
 A gateway without Redis keeps uploaded files and stored responses in a folder on disk, so that a restart, also after a crash or a kill, does not lose them:

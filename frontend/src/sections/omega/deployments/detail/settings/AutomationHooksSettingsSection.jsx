@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Autocomplete from "@mui/material/Autocomplete";
 import Box from "@mui/material/Box";
@@ -24,6 +24,7 @@ import {
   notificationChoices,
   notificationName,
   nothingToChooseWords,
+  whyNothing,
 } from "../../lib/notificationTargets";
 import {
   CopyableValue,
@@ -730,12 +731,19 @@ const KIND_NOTE = {
 function NotificationTarget({
   kind,
   choices,
+  why,
   cutOff,
   ids,
   onChange,
   disabled,
 }) {
-  const { label, none } = NOTIFICATION_KINDS.find((row) => row.kind === kind);
+  const { label } = NOTIFICATION_KINDS.find((row) => row.kind === kind);
+  // The same list as long as nothing else is chosen: another one, drawn with
+  // the page's next reading, would wipe what is being typed.
+  const chosen = useMemo(
+    () => (choices ?? []).filter(({ id }) => ids.includes(id)),
+    [choices, ids],
+  );
   if (kind === "webhook" && choices === null)
     return (
       <TextField
@@ -755,12 +763,11 @@ function NotificationTarget({
         sx={{ alignSelf: "center" }}
         data-testid="notification-no-target"
       >
-        {none}
+        {why}
       </Typography>
     );
   const several = kind === "email";
   const full = several && ids.length >= MAX_MEMBERS;
-  const chosen = choices.filter(({ id }) => ids.includes(id));
   return (
     <Autocomplete
       multiple={several}
@@ -774,7 +781,11 @@ function NotificationTarget({
       isOptionEqualToValue={(option, value) => option.id === value.id}
       getOptionDisabled={({ id }) => full && !ids.includes(id)}
       disabled={disabled}
-      noOptionsText="No such name"
+      noOptionsText={
+        cutOff
+          ? `Not among the first ${choices.length} names`
+          : "No such name"
+      }
       sx={{
         flex: "1 1 260px",
         // A long address stays inside the card.
@@ -804,6 +815,8 @@ function NotificationTarget({
 NotificationTarget.propTypes = {
   kind: PropTypes.string.isRequired,
   choices: PropTypes.array,
+  /** Said when there is nothing to choose. */
+  why: PropTypes.string,
   cutOff: PropTypes.bool,
   ids: PropTypes.array.isRequired,
   onChange: PropTypes.func.isRequired,
@@ -863,7 +876,10 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
     );
   };
 
-  const choices = notificationChoices(targetKinds, subscriptions);
+  const choices = useMemo(
+    () => notificationChoices(targetKinds, subscriptions),
+    [targetKinds, subscriptions],
+  );
   const kind =
     chosenKind ??
     NOTIFICATION_KINDS.find((row) => choices[row.kind]?.length)?.kind ??
@@ -1036,7 +1052,8 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
                   key={kind}
                   kind={kind}
                   choices={choices[kind]}
-                  cutOff={isCutOff(targetKinds, kind)}
+                  why={whyNothing(targetKinds, kind)}
+                  cutOff={isCutOff(targetKinds, kind, subscriptions)}
                   ids={targetIds}
                   onChange={setTargetIds}
                   disabled={pending}

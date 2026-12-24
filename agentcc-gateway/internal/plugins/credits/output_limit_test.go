@@ -314,8 +314,9 @@ func TestUnansweredCallPaysNeitherForAStepNorForTheLargerLimit(t *testing.T) {
 			if sent != tc.sent || spent != want || want == 0 || low <= want {
 				t.Errorf("sent %d, spent %d, want %d and %d", sent, spent, tc.sent, want)
 			}
-			if tc.sent > 0 && held <= low || tc.sent == 0 && held != low {
-				t.Errorf("held %d beside %d with the smallest limit", held, low)
+			// Without a limit the hold covers the model's maximum of 128,000 tokens.
+			if tc.sent > 0 && held >= low || tc.sent == 0 && held != low {
+				t.Errorf("held %d beside %d without a limit from the gateway", held, low)
 			}
 		})
 	}

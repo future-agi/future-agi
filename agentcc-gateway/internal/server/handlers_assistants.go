@@ -311,7 +311,6 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	defer stream.Close()
-	models.StreamStarted(ctx)
 	// The pipeline skips the response plugins of a stream; they run here,
 	// after the relay, with a context the client's leaving does not cancel.
 	defer h.engine.RunPostPlugins(context.WithoutCancel(ctx), rc)
@@ -350,6 +349,9 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 	events := streaming.NewEventReader(stream)
 	for {
 		ev, readErr := events.Next()
+		if !keepsAlive(ev) {
+			models.StreamStarted(ctx)
+		}
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the
 			// error event, it would hide that event from the client's parser.

@@ -746,6 +746,9 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 			if json.Unmarshal([]byte(data), &ev) != nil {
 				continue
 			}
+			if common.ResponsesModelBegun(ev.Type) {
+				models.StreamStarted(ctx)
+			}
 			switch ev.Type {
 			case "response.created":
 				if ev.Response != nil {

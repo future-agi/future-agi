@@ -24,7 +24,7 @@ import (
 // org check. Monitor policies inspect snapshots only: they never block, redact,
 // or change any response, including when a check fails closed. Streaming requests
 // with selected-key Enforce Block post checks are refused during admission.
-func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.RequestContext, orgID string, cfg *tenant.GuardrailConfig, stage Stage) pipeline.PluginResult {
+func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.RequestContext, orgID string, cfg *tenant.GuardrailConfig, stage Stage, diagnostics *postDiagnostics) pipeline.PluginResult {
 	_, keyID := selectedPrincipal(rc)
 	if keyID == "" {
 		return pipeline.ResultContinue()
@@ -76,6 +76,9 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 		}
 		ranChecks = true
 		input := selectedCheckInput(rc, stage == StagePost)
+		if stage == StagePost {
+			input.postDiagnostics = diagnostics
+		}
 		// An Enforce rewrite of a request passed through to the provider is
 		// written into the body sent (writeKeyPolicyRewrites). The policy's
 		// projection stays as the client sent it: it may hold text the body's
@@ -122,6 +125,10 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 		}
 		if blockIdx >= 0 {
 			result.Blocked = true
+			if stage == StagePost {
+				result = postDenialDiagnostics(result)
+			}
+			message := p.buildBlockMessage(result)
 			storeGuardrailResults(rc, result)
 			if len(result.Warnings) > 0 {
 				rc.Metadata["guardrail_warnings"] = joinNonEmpty("; ", rc.Metadata["guardrail_warnings"], strings.Join(result.Warnings, "; "))
@@ -134,9 +141,9 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 				rc.Response = &models.ChatCompletionResponse{Model: rc.Response.Model, Usage: rc.Response.Usage}
 			}
 			if err := outcomes[blockIdx].Err; err != nil {
-				return pipeline.ResultError(failureReply(err, p.buildBlockMessage(result)))
+				return pipeline.ResultError(failureReply(err, message))
 			}
-			return pipeline.ResultError(models.ErrGuardrailBlocked("content_blocked", p.buildBlockMessage(result)))
+			return pipeline.ResultError(models.ErrGuardrailBlocked("content_blocked", message))
 		}
 		if len(result.Triggered) > 0 {
 			p.addKeyPolicyMetadata(rc, result)
