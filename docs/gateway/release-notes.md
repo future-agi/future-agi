@@ -7,6 +7,28 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A wrong provider key is noticed in more cases
+
+- Hugging Face lists its models for any key. The gateway's backend now asks
+  Hugging Face about the key itself, when a new key is typed on the Providers
+  page and in the connection test. Before, a wrong key read "Connected".
+- xAI answers a wrong key with status 400. It is now reported as a refused key,
+  like the 401 of the other providers. A refused Deepgram key is reported so too.
+- When a saved key is replaced on the Providers page, Save waits up to 10 seconds
+  for the provider's answer about the new one.
+- A provider that is only named `openrouter`, with an address of its own, is no
+  longer asked about a new key at OpenRouter's path.
+
+Proof: `test_a_typed_key_hugging_face_rejects_lists_no_models`,
+`test_the_connection_test_asks_hugging_face_about_the_key`,
+`test_a_400_of_xai_is_a_refusal_only_when_it_names_the_key`,
+`test_an_own_address_named_openrouter_is_not_asked_about_the_key`,
+`AddProviderDialog.refusedKey.test.jsx`.
+
+**Who notices:** admins who add or replace a provider key. **What to do:** where
+the backend may only reach listed hosts, allow `huggingface.co` beside
+`router.huggingface.co`, or the key is saved without this check.
+
 ### The Webhooks page says when nothing is sent
 
 - While request logging is off, the gateway makes no webhook events for
@@ -119,8 +141,35 @@ each batch that has to run.
   is kept in memory, as before.
 - With Redis the folder is not used. A move to Redis does not take its files
   and responses along.
-- Erasing an organization in the app does not remove its files and responses
-  from the folder. The gateway's README, State without Redis, says how to.
+- The app's `hard_erase_organization` command removes the organization's files
+  and responses from the gateway too, and needs a running gateway for it. When
+  the gateway does not confirm, the organization stays, and the command gives the
+  gateway's reason. Files and responses that the gateway had removed by then are
+  gone, and people may have to sign in to the MCP server again: run the command
+  again to finish. `--skip-gateway` is for an install that has no gateway.
+- For an hour after that the gateway takes no new file of the organization, with
+  Redis on every replica.
+- The command calls the gateway with `AGENTCC_ADMIN_TOKEN`. A Standalone install
+  without that value in its `.env` makes a new one at every start, which the
+  command cannot know: set it and restart first.
+- After a move to Redis the command refuses while the old folder still holds
+  something of the organization. The gateway's README has the command that
+  removes it (State without Redis).
+- The gateway's admin routes for this are
+  `DELETE /-/orgs/{org_id}/stored-content` and
+  `POST /-/orgs/{org_id}/stored-content/resume`. On a Standalone install the
+  command is:
+
+  ```bash
+  docker compose exec --user 10001 --workdir /app/backend \
+    -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
+    app python manage.py hard_erase_organization --organization-id ORGANIZATION_ID
+  ```
+- A file or a response that got damaged on the disk answers 410 with
+  `file_damaged` or `response_damaged`, and the log names its record. After the
+  next start of the gateway it answers 404. A damaged response is deleted 24
+  hours after it was written. A damaged file stays: after that start only you
+  can delete it, from `files/unreadable`.
 - A download is sent from the disk as it is read. Before, the gateway held the
   whole file in memory for it.
 - Expired responses are now removed from memory too. They were hidden, but
@@ -134,9 +183,21 @@ Proof: `TestARecordSurvivesAKill`, `TestDirStore_ARestartKeepsFiles`,
 `TestDirStore_ARestartKeepsResponses`,
 `TestDirStore_OneOrganizationTakesHalfAtMost`,
 `TestDirStore_ExpiredResponsesLeaveWithoutACaller`,
+`TestDirStore_ADamagedAnswerLeavesTheDiskAfterItsTime`,
+`TestAServingGatewayRemovesExpiredResponsesFromTheDisk`,
+`TestStateDirNeverSendsACutOffFile`, `TestStateDirNeverSendsACutOffResponse`,
 `TestStateDirDownloadIsNotReadIntoMemory`,
 `TestStateDirKeepsFilesAndResponsesOverARestart`,
-`TestARunningGatewayKeepsItsStateFolderToItself`.
+`TestARunningGatewayKeepsItsStateFolderToItself`,
+`TestRemoveStoredContentOfOneOrganization`,
+`TestStoredContentInAFolderLeftBehindByAMoveToRedis`,
+`TestStoredContentInAFolderTheGatewayCouldNotUse`,
+`TestStoredContentWithAFileTheStartCouldNotRead`,
+`TestStoredContentIsTakenAgainAfterAResume`,
+`TestRedisStore_NoReplicaTakesFilesOfARemovedOrganization`,
+`test_hard_erase_organization_needs_the_gateway`,
+`test_hard_erase_organization_asks_the_database_before_the_gateway`,
+`test_hard_erase_organization_tells_a_later_fault_from_a_failed_commit`.
 
 **Who notices:** the operator of a Standalone install: the `app-data` volume
 grows by at most 4 GB. The folder holds uploads and answers as they are.
@@ -1068,6 +1129,84 @@ opt-out for a rolling upgrade from a release that cannot read `enc::`; before
 rolling back to such a release, set it and run
 `python manage.py encrypt_provider_credentials --reverse`.
 
+### Response cache: a stored answer goes only to a request that asks the same
+
+- The exact cache compares the whole request. It had left out some settings,
+  such as `reasoning_effort`, `top_k`, `stop`, `presence_penalty`,
+  `frequency_penalty`, `logit_bias`, `functions`, `function_call`,
+  `web_search_options` and any field that the gateway does not know, so a request
+  could get the answer to one that differed only in those. All of them count now,
+  and so do a provider named in the model (`a/gpt-5.5` and `b/gpt-5.5`), `provider`,
+  `models`, `route`, `plugins`, `transforms`, a provider lock
+  (`x-agentcc-provider-lock`), the provider that a conditional route chose and
+  the `fallback` section of `x-agentcc-config`.
+  Only `stream`, `stream_options`, `user`, `metadata`, `safety_identifier` and
+  `prompt_cache_key` are left out.
+- The semantic tier of a self-hosted gateway (`cache.semantic`) no longer answers
+  from a similar question. The last user message must have the same words in the
+  same order. Only letter case, runs of spaces, and one `.`, `,`, `;` or `:`
+  directly after a word are ignored, so "US" and "us" match, and "It is ready?"
+  and "It is ready." do not. Indentation is a run of spaces: the same code
+  indented by two and by four spaces matches.
+- `cache.semantic.threshold` is accepted and has no effect. A semantic hit
+  reports the similarity `1.0000`.
+- A `/v1/completions` request with a list of prompts is not cached on an
+  OpenAI-compatible provider. It could share an entry with the one prompt that
+  the joined list spells.
+- A cost cap can lower the output limit of a call
+  (`x-agentcc-max-tokens-clamped`). A cost cap, a budget or the organization's
+  own limit for the model can also set one on a call that has none. The answer is
+  then stored only when every choice ended with `stop`. Before, the same request
+  without that limit could get an answer that the limit cut.
+- `/v1/completions` and `/v1/chat/completions` still share an entry when the
+  prompt is the only message and the settings are equal. Each gets the answer in
+  the shape of its own endpoint, also through an OpenAI-compatible provider.
+  There, a completion without `max_tokens` shares no entry with chat, because the
+  provider's default limit for that endpoint can be a few tokens.
+- Entries stored before the upgrade are not read, except under a caller's own
+  key. They expire as before.
+- Known limit: when an organization lowers its output limit for a model, longer
+  answers stored before the change are served until they expire.
+- Known limit: under an output limit that the gateway set or lowered, an answer
+  with a tool call is not stored. The Gemini adapter reports a tool call that
+  the limit cut as complete.
+- Known limit: when a call without `max_tokens` falls back to an Anthropic or a
+  Bedrock model, the gateway sends a limit of 4,096 tokens there. An answer that
+  this limit cut is stored.
+- A caller's own key (`x-agentcc-cache-key`) works as before: the request is not
+  mixed into it, so requests that send the same key share an entry. One
+  exception is new: on an OpenAI-compatible provider, a `/v1/completions` request
+  without `max_tokens` does not share it with chat.
+
+Proof: `TestResponseCacheKeyCoversEverySetting`,
+`TestResponseCacheTextMatchKeepsTheQuestion`,
+`TestCacheKeyDecidesEveryRequestField`,
+`TestCacheKeyDecidesEveryRoutingOption`, `TestCacheKeyOfExtraFields`,
+`TestTextToken`, `TestBackendMatrix_OnlyTheSameTextHits`,
+`TestBackendMatrix_OldEntryIsNeverServed`,
+`TestRemoteBackendsCheckTheEntryTheyGet`, `TestOldKeyIsNeverRead`,
+`TestSemanticCacheOrgThresholdHasNoEffect`, `TestResponseCacheKeepsProvidersApart`,
+`TestResponseCacheKeepsNamedProvidersApart`,
+`TestResponseCacheKeepsAConnectedAccountApart`,
+`TestResponseCacheKeepsTheProviderOfASentKeyApart`,
+`TestResponseCacheSharesAnAliasWithItsModel`,
+`TestNativeCompletionWithoutALimitIsKeptFromChat`,
+`TestResponseCacheKeepsLocksAndRulesApart`,
+`TestResponseCacheKeepsTheLockOfAQueuedJob`,
+`TestResponseCacheKeepsCompletionPromptListsApart`,
+`TestResponseCacheHitsAcrossBalancedProviders`,
+`TestResponseCacheKeepsOpenRouterFieldsApart`,
+`TestResponseCacheLeavesOutCallsWithALoweredLimit`,
+`TestResponseCacheLeavesOutMessagesWithALoweredLimit`,
+`TestResponseCacheLeavesOutCallsLimitedByAStrictBudget`,
+`TestResponseCacheKeepsCompleteAnswersUnderTheOrgModelLimit`,
+`TestResponseCacheHitKeepsTheShapeOfTheEndpoint`,
+`TestChatCacheHitFromNativeCompletion`.
+
+**Who notices:** organizations with the response cache on. They get fewer hits,
+and none just after the upgrade. **What to do:** nothing, or remove
+`threshold` from `cache.semantic`.
+
 ### The memory response cache has a limit in bytes
 
 - The `memory` cache backend removed old replies by count only, 10,000 by
@@ -1405,6 +1544,28 @@ need `tools.managed.enabled`, an account and credit (`402` when credit is
 short, `503 managed_billing_unavailable` with no account), are held and
 settled as before, and respect `max_cost_usd_per_call`.
 
+### A virtual bundle, the managed tools switch or a guardrail policy sync no longer loses a config save made at the same moment
+
+- A virtual MCP bundle saved while a connector, another bundle or another config
+  change is being saved is now kept, and so is the other save. Before, one of
+  them could fail, and the bundle save could say that a connected server was not
+  connected.
+- `POST /agentcc/guardrail-policies/sync/` no longer makes a config save, a
+  connector save or a push that runs beside it fail.
+- `PUT /agentcc/managed-tools/settings/` is new in this release. A change that
+  the gateway cannot accept answers 400 with the reason. The switch is set only
+  there: `POST /agentcc/org-configs/` and
+  `POST /agentcc/gateways/{id}/update-config/` answer 400 for a new or changed
+  `tool_policy.managed`.
+- Do not set the switch for a single workspace (`workspace_override`) yet. With
+  an override for any workspace, the gateway refuses managed tools for every
+  normal API key of the organization.
+
+Proof: `agentcc/tests/test_managed_tools_switch.py`.
+
+**Who notices:** an organization whose admins, or scripts, save gateway settings
+at the same time. **What to do:** nothing.
+
 ### Deployment grants end with their agent key
 
 An agent key can have deployment grants, each a gateway key of its own.
@@ -1468,12 +1629,12 @@ status. **What to do:** try again on a 503.
   ended with a 504 `gateway_timeout` event when it reached the shorter of them,
   also while words still arrived.
 - What the provider sends to keep a connection open, such as a `ping` event,
-  counts as a sign of life once the first words are there.
+  counts as a sign of life once the first words are there, and not before.
 - Three limits still bound the whole answer: `server.max_request_timeout`
   (300 s by default), the caller's `x-agentcc-timeout` and, on chat, the
   caller's `x-agentcc-deadline-ms`.
-- A provider that was still sending when one of these three ended the stream is
-  no longer counted as failing.
+- A provider that was still sending when one of these three ended the stream,
+  if only to keep the connection open, is no longer counted as failing.
 - `x-agentcc-timeout-ms` on a stream is the time for the first words and for
   each silence.
 - This holds for every route that streams: chat, Messages, Responses,
@@ -1486,8 +1647,10 @@ Proof: `TestAStreamThatStillArrivesOutlivesTheTimeout`,
 `TestDoStreamKeepsAnAnswerThatStillArrives`.
 
 **Who notices:** callers whose long answers ended after a minute. Operators: a
-long stream now holds its place among the provider's `max_concurrent` calls,
-and its hold on a budget, for as long as it runs. **What to do:** nothing. For
+long stream now holds its place among the provider's `max_concurrent` calls and
+the gateway's own calls in flight (all, and those of one organization), the size
+of its request, and its hold on a budget, for as long as it runs.
+**What to do:** nothing. For
 answers of more than 5 minutes, raise `server.max_request_timeout`. To end
 streams earlier, lower it, or send `x-agentcc-timeout`.
 
@@ -1511,6 +1674,27 @@ Proof: `TestAccountPoolCooldownIsOnlyForTheAccountsOwnFailure`,
 `TestAccountPoolFailoverPastTheDeadlineCoolsOnlyTheCalledAccount`,
 `TestCallerDeadlineOnRequestStoresDoesNotOpenTheSharedBreaker`,
 `TestHungRedisOpensTheBreakerForRequestStores`.
+
+### Streams on `/v1/completions` that end early are counted as on chat
+
+- A stream on `/v1/completions` that ends before the provider has sent its usage
+  is now included in usage, spend and limits, as one on chat is: on an estimate
+  of the prompt and of the text that had arrived. The request log marks it
+  `usage_estimated`. A stream that ends before its first words is not estimated.
+- The same holds for a provider that sends no usage at all. The stream then ends
+  with the estimate: on the usage piece for a caller that asked for usage, and
+  on the last piece of the answer for one that did not.
+
+Proof: `TestStreamCutShortIsPricedFromItsOutput`,
+`TestStreamItsCallerLeavesIsPricedFromItsOutput`,
+`TestStreamWithoutUsageIsPricedFromItsOutput`,
+`TestScopedKeyBudgetCountsABYOKChatStreamWithNoUsage`,
+`TestScopedKeyBudgetDoesNotCountAStreamThatBroughtNothing`.
+
+**Who notices:** organizations whose clients stream from `/v1/completions` and
+often stop early: their usage and spend may rise, and these calls count toward
+budgets and toward limits on tokens per minute.
+**What to do:** nothing. Review the limits of such clients if needed.
 
 ### Provider failures name their cause class
 
@@ -4119,8 +4303,8 @@ asked. The `agentcc` 1.0.0 and `@agentcc/client` 1.0.0 SDKs never set
 `usage` stream event carry it. Two limits: a provider stream that never
 sends a `finish_reason` gives a client that did not ask no usage, because no
 chunk can carry it; and on `/v1/completions` a client that did not ask gets
-the usage when the provider sends it. Before, every chat stream ended with
-two chunks with
+the usage, or the gateway's estimate when the provider sends none. Before,
+every chat stream ended with two chunks with
 empty `choices` (the provider's usage chunk and the gateway's own final
 chunk), whatever the request asked, and the OpenAI SDK loop raised
 `IndexError` in Python or `TypeError` in TypeScript at the end of every
@@ -4646,9 +4830,9 @@ session id. Every result a call returns carries
   whole organization's calls; anyone else, and a workspace-bound API key,
   reads only the calls made as that user. The same rule covers one call
   (`GET /agentcc/mcp/tool-calls/{id}/`, 404 for a colleague's), the export,
-  and the arguments and result shown on an approval
-  (`GET /agentcc/mcp/approvals/`). The MCP tools page's Tool calls tab
-  shows them.
+  and the arguments, their hash (`args_hash`) and the result shown on an
+  approval (`GET /agentcc/mcp/approvals/`). The MCP tools page's Tool calls
+  tab shows the calls.
 
 **N17. Apps from the connector catalogue.** The gateway ships a catalogue
 of apps (`agentcc-gateway/catalog/connectors`), and the Integrations page
@@ -5721,17 +5905,6 @@ neither served nor named is dropped, as before.
 - **A cached answer is not rate-limited** (C66). An answer served from the
   response cache is not counted against, or refused by, any rate limit: the
   cache answers before the rate limit is checked.
-- **A cache hit on `/v1/completions` through an OpenAI-compatible provider
-  is answered 500.** Such a provider gets the legacy request as written.
-  Its answer is stored, but a later request that hits the entry is answered
-  500 `internal_error` ("no response from provider") without calling the
-  upstream, and without the cached answer. Entries are keyed by the chat
-  form of the request, not by its route, so an entry a matching
-  `/v1/chat/completions` request stored is hit the same way. A
-  `/v1/completions` request translated for any other provider is served
-  from the cache. This needs a response cache the gateway's operator turned
-  on and an organization that turned its own on; the hosted gateway's cache
-  is off (H2).
 - **An organization's settings reach the other replicas at their next
   sync.** A change saved in the console is pushed to one gateway replica,
   which applies it at once. Additive or relaxing changes reach every other

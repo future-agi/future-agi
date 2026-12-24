@@ -188,6 +188,10 @@ def waiting(lines: list[str]) -> bool:
 UNROUTED_LOG_COOLDOWN_SECONDS = 3600
 
 
+def alert_subject(alert_id: str) -> str:
+    return f"Omega Hub alert: {alert_id}"
+
+
 def ops_alert(alert: dict) -> bool:
     recipients = ops_recipients()
     if not recipients:
@@ -205,7 +209,7 @@ def ops_alert(alert: dict) -> bool:
                 reason="no active hub_maintainer and no OMEGA_HUB_OPS_ALERT_EMAILS",
             )
         return False
-    subject = f"Omega Hub alert: {alert.get('id', 'operations')}"
+    subject = alert_subject(alert.get("id", "operations"))
     body = f"{alert.get('message', 'Hub operations alert')}\n\n{alert}"
     return (
         outbox.enqueue(

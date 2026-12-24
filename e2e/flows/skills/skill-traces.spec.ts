@@ -6,7 +6,7 @@ import { E2E } from '../../lib/env';
 import type { Page, Response, TestInfo } from '@playwright/test';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { POLL } from '../../lib/state-probe';
-import { awaitPageRead, isActivityRead, isRuntimeRead, pollRuntime } from '../../lib/skills-runtime-read';
+import { awaitPageRead, isActivityRead, isMoveRead, isRuntimeRead, pollRuntime } from '../../lib/skills-runtime-read';
 // Each flow id is a whole quoted string literal, so `yarn catalog:check` and e2e-coverage
 // read the same ids from this file that Playwright lists (e2e/scripts/flow-ids.mjs).
 const FLOW_IDS: Record<number, string> = {
@@ -133,19 +133,22 @@ async ({ scenario: s, page },info) => {
   s.emit('python', [s.agent('support', [s.refund, s.tone])]);
   // Wait for the ingested loads before the UI fixes its query window.
   await s.waitForTraces(1);
-  await page.goto(`/dashboard/skills/contexts/${s.context.id}?tab=runtime`);
+  await awaitPageRead(page, isRuntimeRead(s.context.id), 'skills-104.runtime',
+    () => page.goto(`/dashboard/skills/contexts/${s.context.id}?tab=runtime`));
   const table = page.getByRole('table', { name: 'Skills loaded at runtime' });
   await expect(table).toContainText(s.refund.name);
   await expect(table).toContainText(s.tone.name);
   await expect(table).not.toContainText(s.unread.name);
   await expect(page.getByText('Linked, no loads recorded', { exact: true })).toBeVisible();
   await expect(page.getByText(s.unread.name, { exact: true }).first()).toBeVisible();
-  await captureState(page,info,'context-runtime--populated',() => expect(table).toContainText(s.refund.name));
-  await page.getByRole('tab', { name: 'Linked skills' }).click();
+  await captureState(page,info,'context-runtime--populated',() => expect(table).toContainText(s.refund.name), isRuntimeRead(s.context.id));
+  // The Loaded column sends its own runtime read when the tab opens.
+  await awaitPageRead(page, isRuntimeRead(s.context.id), 'skills-104.linked-skills',
+    () => page.getByRole('tab', { name: 'Linked skills' }).click());
   for (const [skill,value] of [[s.refund,'1 trace'],[s.tone,'1 trace'],[s.unread,'No loads recorded']] as const) {
     await expect(page.getByRole('row').filter({hasText:skill.name}).locator('[data-extra-column]')).toContainText(value);
   }
-  await captureState(page,info,'context-linked-skills--loaded-column',() => expect(page.getByText('No loads recorded',{exact:true}).first()).toBeVisible());
+  await captureState(page,info,'context-linked-skills--loaded-column',() => expect(page.getByText('No loads recorded',{exact:true}).first()).toBeVisible(), isRuntimeRead(s.context.id));
 });
 
 test('SKILLS-E2E-105: F5 tracing off retains the request without skill loads', meta(5, 'Understand missing loads for an opted-out application',
@@ -155,8 +158,9 @@ async ({ scenario: s, probe, page },info) => {
   await expect.poll(() => probe.ch<{name:string}>('SELECT name FROM spans FINAL WHERE trace_id={t:String} ORDER BY name', { t:id }), POLL.SPAN_VISIBLE)
     .toEqual([{name:'Python support request'}, {name:'prepare answer'}]);
   expect(await probe.pg('SELECT sdk_version,tracing_mode FROM model_hub_hubskillusagedaily WHERE skill_id=$1 AND channel=$2', [s.refund.id,'sdk'])).toEqual([{sdk_version:installedPythonSdkVersion(),tracing_mode:'off'}]);
-  await page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`);
-  await captureState(page,info,'skill-runtime--tracing-off',() => expect(page.getByText(/ha(?:s|ve) tracing switched off/).first()).toBeVisible());
+  await awaitPageRead(page, isRuntimeRead(s.refund.id), 'skills-105.runtime',
+    () => page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`));
+  await captureState(page,info,'skill-runtime--tracing-off',() => expect(page.getByText(/ha(?:s|ve) tracing switched off/).first()).toBeVisible(), isRuntimeRead(s.refund.id));
 });
 
 test('SKILLS-E2E-107: F7 read files without OpenTelemetry', meta(7, 'Load a skill without installing a telemetry stack',
@@ -347,7 +351,8 @@ for (const [flow, goal] of [[3,'Read production adoption and the reason an agent
     if (flow !== 11) s.emit('python',[pinned, follower]);
     // Runtime pins its window at mount; wait for every post-move request first.
     await s.waitForTraces(flow === 11 ? 64 : 4);
-    await page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`);
+    await awaitPageRead(page, isMoveRead(s.refund.id), `skills-${100 + flow}.move`,
+      () => page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`));
     if (flow === 11) {
       await expect(page.getByRole('link', { name: /v2: failed requests up so far · 1 agent crossed the threshold · \d+ of 24 h/i })).toBeVisible();
       await expect(page.locator('[data-section="same-agents"]')).toBeVisible();
@@ -382,7 +387,8 @@ for (const [flow, goal] of [[3,'Read production adoption and the reason an agent
       expect(params.get('skillSource')).toBeTruthy();
       await page.getByRole('button',{name:'Compare with v1 before the move'}).click();
       await expect.poll(() => new URL(page.url()).searchParams.get('observeLinkFilter')).not.toBe(params.get('observeLinkFilter'));
-      await page.getByRole('link',{name:/back/i}).first().click();
+      await awaitPageRead(page, isMoveRead(s.refund.id), 'skills-111.move-again',
+        () => page.getByRole('link',{name:/back/i}).first().click());
       await expect(page.locator('[data-section="same-agents"]')).toBeVisible();
     } else if (flow === 16) {
       const reason = page.locator('[data-reason="waiting_for_context_release"]').filter({hasText:'follower'});
@@ -468,11 +474,11 @@ scopeTest('SKILLS-E2E-115: F15 inspect the changed skill on both release cards',
     const ctx = await scopeActors.openContext(browser,scopeActors.ownerA);
     const page = await ctx.newPage();
     for (const url of [`/dashboard/skills/contexts/${s.context.id}?tab=runtime`,`/dashboard/skills/contexts/${s.context.id}/review?request=${sent.id}`]) {
-      await page.goto(url);
+      await awaitPageRead(page, isMoveRead(s.context.id), 'skills-115.release', () => page.goto(url));
       const changed = page.locator('[data-section="changed-skills"]');
       await expect(changed).toContainText(s.refund.name);
       await expect(changed).not.toContainText(s.tone.name);
-      if (url.endsWith('tab=runtime')) await captureState(page,info,'context-runtime--release-card',() => expect(changed).toContainText(s.refund.name));
+      if (url.endsWith('tab=runtime')) await captureState(page,info,'context-runtime--release-card',() => expect(changed).toContainText(s.refund.name), isMoveRead(s.context.id));
     }
   } finally { await s.revoke(); }
 });
