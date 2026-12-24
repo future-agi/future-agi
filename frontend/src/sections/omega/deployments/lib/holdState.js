@@ -122,6 +122,17 @@ export const isDown = (deployment) =>
   (deployment.health?.status === "unreachable" && !restsAtZero(deployment));
 
 /**
+ * Whether the containers of a stopped agent run on. Behind a public address a
+ * stop only holds the calls. Where the agent answers calls itself, EE also
+ * shuts it down (an older EE does not), and then nothing answers EE's check.
+ */
+export const runsWhileStopped = (deployment) =>
+  holdOf(deployment)?.kind === "stopped" &&
+  !deployment.suspended &&
+  Number.isSafeInteger(deployment.liveRevision) &&
+  deployment.health?.status !== "unreachable";
+
+/**
  * Why the last delete did not finish, or null. EE keeps that delete on the
  * record until the next one, also when somebody deploys the agent again. It is
  * over once a new version went live after it, whatever failed since then. A
