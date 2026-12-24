@@ -23,6 +23,7 @@ import {
   kindState,
   notificationChoices,
   notificationName,
+  nothingToChooseWords,
 } from "../../lib/notificationTargets";
 import {
   CopyableValue,
@@ -719,8 +720,6 @@ RunWebhooksAndNoticesCard.propTypes = {
   onUpdated: PropTypes.func,
 };
 
-/** Which sentence says why a kind has nothing to choose. */
-const NO_CHOICE = { ready: "none", unavailable: "off", unknown: "unsaid" };
 /** Why a kind cannot be chosen, after its name in the list. */
 const KIND_NOTE = {
   unavailable: " (not available)",
@@ -878,8 +877,6 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
     ...row,
     state: kindState(targetKinds, row.kind),
   }));
-  const nobodyYet =
-    rules?.length === 0 && states.every(({ state }) => state !== "unknown");
 
   const handleCreate = async () => {
     if (typeof api?.createNotification !== "function") return;
@@ -1000,13 +997,7 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
               color="text.secondary"
               data-testid="notification-nobody"
             >
-              {[
-                nobodyYet
-                  ? "Nobody can be told yet."
-                  : "There is nobody to choose for a new rule.",
-                ...states.map((row) => row[NO_CHOICE[row.state]]),
-                "The app has no page yet to connect Slack for these messages or to add a webhook subscription.",
-              ].join(" ")}
+              {nothingToChooseWords(targetKinds, rules)}
             </Typography>
           ) : null}
           {canManage && loaded && !nobody ? (

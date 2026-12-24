@@ -7,9 +7,12 @@ export const MAX_MEMBERS = 10;
 /** The server lists no more channels or members than this. */
 const LIST_LIMIT = 200;
 
+const NO_ADDRESS = "The server knows no email address of a member.";
+
 /**
- * `none`: it can be used, but there is nothing to choose. `off`: it cannot be
- * used. `unsaid`: not known.
+ * Why there is nothing to choose. `none`: it can be used, but its list is
+ * empty. `off`: it cannot be used; `reasons` where the server says why.
+ * `unsaid`: not known.
  */
 export const NOTIFICATION_KINDS = [
   {
@@ -24,14 +27,19 @@ export const NOTIFICATION_KINDS = [
     word: "Slack",
     none: "Slack lists no channel: its app has to be connected, and invited to a channel.",
     off: "Slack is not available: no Slack workspace is connected.",
+    reasons: {
+      channels_not_listed:
+        "Slack did not send its list of channels. Reload the page to try again.",
+    },
     unsaid: "The server did not say whether Slack is available.",
   },
   {
     kind: "email",
     label: "Member email",
     word: "Email",
-    none: "The server knows no email address of a member.",
+    none: NO_ADDRESS,
     off: "Email is not available: the server sends no mail, or knows no email address of a member.",
+    reasons: { nobody_reachable: NO_ADDRESS },
     unsaid: "The server did not say whether email is available.",
   },
 ];
@@ -55,6 +63,43 @@ export function kindState(targetKinds, kind) {
   const row = rowOf(targetKinds, kind);
   if (!row) return "unknown";
   return row.state === "ready" ? "ready" : "unavailable";
+}
+
+/**
+ * Slack is connected, only its channels are not known at the moment: rules that
+ * are there can work, and the next look can show the channels.
+ */
+const isSlackWaiting = (targetKinds) => {
+  const row = rowOf(targetKinds, "slack");
+  return row?.state !== "ready" && row?.reason === "channels_not_listed";
+};
+
+/** What is said instead of the form when no kind has anything to choose. */
+export function nothingToChooseWords(targetKinds, rules) {
+  const slackWaits = isSlackWaiting(targetKinds);
+  const states = NOTIFICATION_KINDS.map(({ kind }) =>
+    kindState(targetKinds, kind),
+  );
+  const nobodyIsTold =
+    rules?.length === 0 && !slackWaits && !states.includes("unknown");
+  const why = NOTIFICATION_KINDS.map(
+    ({ kind, none, off, reasons, unsaid }, i) =>
+      ({
+        ready: none,
+        unknown: unsaid,
+        // A reason that is not known here reads like none.
+        unavailable: reasons?.[rowOf(targetKinds, kind)?.reason] ?? off,
+      })[states[i]],
+  );
+  return [
+    nobodyIsTold
+      ? "Nobody can be told yet."
+      : "There is nobody to choose for a new rule.",
+    ...why,
+    slackWaits
+      ? "The app has no page yet to add a webhook subscription."
+      : "The app has no page yet to connect Slack for these messages or to add a webhook subscription.",
+  ].join(" ");
 }
 
 /** Two of the same name are told apart by the end of their ID. */

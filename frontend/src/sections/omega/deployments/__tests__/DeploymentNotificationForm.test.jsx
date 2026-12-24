@@ -305,6 +305,50 @@ describe("Who is told about a deployment", () => {
     expect(words).not.toHaveTextContent("Nobody can be told");
   });
 
+  it.each([
+    [
+      "only the channels did not come",
+      "slack",
+      "channels_not_listed",
+      /^There is nobody to choose for a new rule\..* Slack did not send its list of channels\. Reload the page to try again\..* The app has no page yet to add a webhook subscription\.$/,
+      /no Slack workspace|Nobody can be told|connect Slack/,
+    ],
+    [
+      "no Slack workspace is connected",
+      "slack",
+      "not_connected",
+      /^Nobody can be told yet\..* Slack is not available: no Slack workspace is connected\./,
+      /list of channels/,
+    ],
+    [
+      "nobody has a known address",
+      "email",
+      "nobody_reachable",
+      /^Nobody can be told yet\..* The server knows no email address of a member\./,
+      /sends no mail/,
+    ],
+    [
+      "a reason that this page does not know",
+      "email",
+      "something_new",
+      /^Nobody can be told yet\..* Email is not available: the server sends no mail, or knows no email address of a member\./,
+      /something_new/,
+    ],
+  ])(
+    "uses the server's reason: %s",
+    async (_, kind, reason, sentence, neverSaid) => {
+      const { card } = await show({
+        targetKinds: [WEBHOOK, off("slack"), off("email")].map((row) =>
+          row.kind === kind ? { ...row, reason } : row,
+        ),
+        subscriptions: async () => [],
+      });
+      const words = card.getByTestId("notification-nobody");
+      expect(words).toHaveTextContent(sentence);
+      expect(words).not.toHaveTextContent(neverSaid);
+    },
+  );
+
   it("claims nothing about Slack and email when the server did not say", async () => {
     const failing = async () => {
       throw Object.assign(new Error("Try again."), { status: 500 });
