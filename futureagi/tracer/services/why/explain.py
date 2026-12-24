@@ -411,6 +411,20 @@ def _alike(cmp: dict, units: str, kind: str = "") -> dict:
     return {"reason": f"{had} {before} of {units} before and {after} after"}
 
 
+def _left_out(comparisons: dict, event: dict) -> bool:
+    """Whether a change could be compared and was left out: only the shares
+    of the two stretches that ran it were read."""
+    return bool((comparisons.get(event["id"]) or {}).get("left_out"))
+
+
+def _uncompared(left) -> str:
+    """How many changes the same-days comparisons left out: a question
+    compares only the few most likely to be what set the days apart."""
+    if len(left) == 1:
+        return "1 more change was not compared."
+    return f"{len(left)} more changes were not compared."
+
+
 def _ran(events: list[dict]) -> str:
     """What sessions did with the changes: an eval is not one they ran."""
     return "had" if any(event["kind"] == EVAL for event in events) else "ran"
@@ -646,6 +660,8 @@ def _tangled(
         if event["kind"] not in loose
         and roles[event["id"]] == NOT_TESTED
         and _gap(comparisons.get(event["id"])) is None
+        # Nobody looked whether sessions ran one of these without the other.
+        and not _left_out(comparisons, event)
     ]
     return [
         event
@@ -1211,13 +1227,15 @@ def _verdict(
     stretch=None,
     both=frozenset(),
     less=None,
+    left=frozenset(),
 ) -> dict:
     """A headline of at most ten words with the numbers, and one sentence.
     Changes that landed together are named run by run. ``idle`` holds the
     changes ruled out because they hold none of the metric, ``both`` those
     ruled out because two compared stretches ran them alike; ``less`` says of
     each part of the change that the later stretch ran less how much less
-    (``_less``); ``quiet`` is the
+    (``_less``); ``left`` holds the open leads that were left out of the
+    comparisons, which are counted and not named; ``quiet`` is the
     sentence when no change fits by timing. Normal ups and downs inside a
     range the run read name the day and the range (``band_method`` says how
     it was read, ``unit`` writes its limits)."""
@@ -1298,7 +1316,11 @@ def _verdict(
     else:
         headline = "Not sure yet"
         sentence = quiet
-        open_leads = [event for event in fits if roles[event["id"]] == NOT_TESTED]
+        open_leads = [
+            event
+            for event in fits
+            if roles[event["id"]] == NOT_TESTED and event["id"] not in left
+        ]
         if open_leads:
             it = "them" if len(_names(open_leads)) > 1 else "it"
             sentence = (
@@ -1306,6 +1328,12 @@ def _verdict(
                 f"{_landed_by(open_leads, at, started, stretch)}; we have no "
                 f"clear same-days comparison for {it} yet."
             )
+            if left:
+                sentence += f" {_uncompared(left)}"
+        elif left:
+            shown = "explain" if idle else "show"
+            sentence = f"The changes compared do not {shown} the {move}. "
+            sentence += _uncompared(left)
         elif fits and all(event["id"] in both for event in fits):
             many = len(_names(fits)) > 1
             it, they = ("them", "they do") if many else ("it", "it does")
@@ -1380,12 +1408,14 @@ def _checks(
     unit="",
     stretch=None,
     both=frozenset(),
+    left=frozenset(),
 ) -> list[dict]:
     """Timing, the same-days comparison, and replay (not built yet). ``band``
     is the last point against the normal band, when there is a band; ``idle``
     holds the changes ruled out because they hold none of the metric, ``both``
-    those two compared stretches ran alike. The groups' levels are written in
-    ``unit`` when it is known."""
+    those two compared stretches ran alike and ``left`` the open leads left
+    out of the comparisons. The groups' levels are written in ``unit`` when it
+    is known."""
     same = "Same days, side by side"
     if kind == NOISE:
         state, text = FAIL, "It stays within its normal ups and downs."
@@ -1411,7 +1441,11 @@ def _checks(
         text = f"No change landed {IN_STRETCH if stretch else where}."
         timing = ("Timing fits", FAIL, text)
     ruled = [event for event in fits if roles[event["id"]] == NOT_IT]
-    unsettled = [event for event in fits if roles[event["id"]] == NOT_TESTED]
+    unsettled = [
+        event
+        for event in fits
+        if roles[event["id"]] == NOT_TESTED and event["id"] not in left
+    ]
     if lead_cmp is not None:
         # The two groups' values and sizes; the p-value reads as the odds.
         got, other = _sides(lead_cmp)
@@ -1448,10 +1482,13 @@ def _checks(
         if alike:
             text = f"About the same share of sessions {_ran(alike)} {_labels(alike)}"
             texts.append(f"{text} in both periods.")
-        state = NOT_APPLICABLE if unsettled else FAIL
+        state = NOT_APPLICABLE if unsettled or left else FAIL
         same_days = (same, state, " ".join(texts))
     else:
         same_days = (same, NOT_APPLICABLE, "No comparison yet.")
+    if left:
+        label, state, text = same_days
+        same_days = (label, state, f"{text} {_uncompared(left)}".strip())
     replay = ("Replay", NOT_AVAILABLE, "Replay is not available yet.")
     return _items(timing, same_days, replay)
 
@@ -1694,6 +1731,11 @@ def explain(
     quiet = ""
     if at is not None:
         quiet = _quiet(at, delta, later, unread, missing, partly, stretch)
+    left = {
+        event["id"]
+        for event in fits
+        if roles[event["id"]] == NOT_TESTED and _left_out(comparisons, event)
+    }
     verdict = _verdict(
         kind,
         leads,
@@ -1713,6 +1755,7 @@ def explain(
         stretch=stretch,
         both=both,
         less=less,
+        left=left,
     )
     if users is not None and isinstance(mix, dict):
         verdict = _users_verdict(users, mix, leads, unit)
@@ -1731,6 +1774,7 @@ def explain(
             unit,
             stretch,
             both,
+            left,
         )
     if noise and stretch:
         # Read by the two levels and their sessions, not by a normal range.

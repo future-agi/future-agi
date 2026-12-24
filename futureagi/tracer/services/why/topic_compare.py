@@ -613,39 +613,69 @@ def shares(project, metric, sides, changes) -> dict[str, dict[str, float]]:
     that ran each of ``changes`` in the two stretches of days ``sides``
     compares (``(start, end)`` each), out of every session the measure
     counts there. A change explains of the gap between the two only what it
-    ran more in the second than in the first. One read for all of them; {}
-    when a stretch counts no session."""
-    ran = []
-    for event in changes:
-        values = _values_of(project, event, [])
-        if values is not None:
-            ran.append((str(event["id"]), event["kind"], sorted(values[0])))
+    ran more in the second than in the first. One read for all of them, a
+    row for each mix of values the sessions ran, however many changes there
+    are; {} when a stretch counts no session."""
+    ran = _ran_values(project, changes)
     if not ran:
         return {}
-    counts = {}
-    for name, (start, end) in zip(("before", "after"), sides, strict=True):
-        inside = Q(started_at__gte=start, started_at__lt=end)
-        counts[name] = Count("reading", filter=inside)
-        for index, (_, kind, got) in enumerate(ran):
-            had = inside & Q(**{f"ran_{kind}__in": got})
-            counts[f"{name}_{index}"] = Count("reading", filter=had)
-    row = (
-        topic_series._facts(project, metric, sides[0][0], sides[1][1])
-        .annotate(
-            reading=_reading(metric),
-            **{
-                f"ran_{kind}": KeyTextTransform(KEYS[kind], "attrs")
-                for kind in {kind for _, kind, _ in ran}
-            },
-        )
-        .aggregate(**counts)
+    levels = {
+        f"ran_{kind}": KeyTextTransform(KEYS[kind], "attrs")
+        for kind in sorted({kind for _, kind, _ in ran})
+    }
+    before, after = (
+        Count("reading", filter=Q(started_at__gte=start, started_at__lt=end))
+        for start, end in sides
     )
-    if not (row["before"] and row["after"]):
+    rows = (
+        topic_series._two_sides(project, metric, *sides)
+        .annotate(reading=_reading(metric), **levels)
+        .values(*levels)
+        .annotate(before=before, after=after)
+        .order_by()
+    )
+    whole = {"before": 0, "after": 0}
+    held = {key: {"before": 0, "after": 0} for key, _, _ in ran}
+    for row in rows:
+        for name in whole:
+            whole[name] += row[name]
+            for key, kind, got in ran:
+                if row[f"ran_{kind}"] in got:
+                    held[key][name] += row[name]
+    if not (whole["before"] and whole["after"]):
         return {}
     return {
-        key: {name: row[f"{name}_{i}"] / row[name] for name in ("before", "after")}
-        for i, (key, _, _) in enumerate(ran)
+        key: {name: found[name] / whole[name] for name in whole}
+        for key, found in held.items()
     }
+
+
+def _ran_values(project, changes) -> list[tuple[str, str, set[str]]]:
+    """``(event id, kind, values)`` for each change: the values of its lane a
+    session holds when it ran it (``_values_of``), the names of the prompt
+    versions in one read. A change that is neither a prompt version, a model
+    nor a named release is left out."""
+    refs = [str(event["ref"]) for event in changes if event["kind"] == PROMPT]
+    names: dict[str, str] = {}
+    if refs:
+        versions = PromptVersion.no_workspace_objects.filter(id__in=refs)
+        names = {
+            str(pk): str(name)
+            for pk, name in versions.values_list("id", "template_version")
+        }
+    ran = []
+    for event in changes:
+        kind, ref = event["kind"], str(event.get("ref") or "")
+        got: set[str] = set()
+        if kind == PROMPT and ref in names:
+            got = {ref, names[ref]}
+        elif kind == MODEL:
+            got = model_values(ref)
+        elif kind == AGENT:
+            got = release_values(event)
+        if got:
+            ran.append((str(event["id"]), kind, got))
+    return ran
 
 
 def compare_change(project, metric, start, end, event, peers=None) -> dict | None:

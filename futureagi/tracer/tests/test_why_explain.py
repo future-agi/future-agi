@@ -1685,6 +1685,42 @@ def test_a_change_with_no_share_of_each_week_stays_not_tested():
     assert result["verdict"]["kind"] == explain.TIMING
 
 
+def test_changes_left_out_of_the_comparisons_are_counted_not_named():
+    """More changes than are compared: the answer names those it looked at
+    and says how many it did not, and two of the others that landed together
+    are not called one change."""
+    model = event("model", EARLY["at"] + 5 * MINUTE, "openai/gpt-5.1-mini")
+    late = event("agent", ONSET + 3 * DAY, "Agent 1.9")
+
+    def left(share):
+        return {"left_out": True, "shares": {"before": 0.0, "after": share}}
+
+    others = {EARLY["id"]: left(0.1), model["id"]: left(0.1)}
+    found = {**others, late["id"]: ran(0.0, 0.5, p=0.03)}
+    result = across([EARLY, model, late], found)
+    assert result["verdict"]["kind"] == explain.TIMING
+    assert result["verdict"]["sentence"] == (
+        "Agent 1.9 landed within the days compared; we have no clear same-days "
+        "comparison for it yet. 2 more changes were not compared."
+    )
+    assert check(result, "same_days")["text"] == (
+        "No clear comparison yet for Agent 1.9. 2 more changes were not compared."
+    )
+    # Ruled out, all that was compared: the others are still open.
+    found[late["id"]] = ran(0.0, 0.5, effect=20.0)
+    result = across([EARLY, model, late], found)
+    assert result["verdict"]["sentence"] == (
+        "The changes compared do not show the drop. 2 more changes were not compared."
+    )
+    # One that both weeks ran alike needs no comparison to be ruled out.
+    found[model["id"]] = {**left(0.4), "shares": {"before": 0.4, "after": 0.4}}
+    result = across([EARLY, model, late], found)
+    assert states(result)["model"] == explain.NOT_IT
+    assert check(result, "same_days")["text"].endswith(
+        "1 more change was not compared."
+    )
+
+
 def test_an_eval_that_scored_both_weeks_is_not_what_sets_them_apart():
     """The number is the Tone eval's pass rate. Its new version is the answer
     only where it took over between the two weeks; one that scored much of

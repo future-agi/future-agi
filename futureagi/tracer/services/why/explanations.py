@@ -104,6 +104,8 @@ NO_CHANGE = "no_change"
 METRIC_NOT_SUPPORTED = "metric_not_supported"
 NOT_FOUND = "not_found"
 SESSIONS_ONLY = "sessions_only"
+# More changes than MAX_COMPARED, and others said more about the two stretches.
+LEFT_OUT = "left_out"
 UNAVAILABLE = "unavailable"
 TOO_MANY_SEGMENTS = "too_many_segments"
 # A topic's behaviour part reads every topic's runs, and says so; its
@@ -1041,6 +1043,14 @@ def candidates(found: list[dict], onset: datetime, bucket: str) -> list[dict]:
 def topic_candidates(
     found: list[dict], onset: datetime, bucket: str, stretch=None
 ) -> list[dict]:
+    """The changes to compare over a topic's own sessions, nearest the onset
+    first: at most MAX_COMPARED of ``_topic_changes``."""
+    return _topic_changes(found, onset, bucket, stretch)[:MAX_COMPARED]
+
+
+def _topic_changes(
+    found: list[dict], onset: datetime, bucket: str, stretch=None
+) -> list[dict]:
     """The changes a topic's sessions can be split by: as ``candidates``,
     but a prompt version or a model needs no ramp on the spans. A topic's
     sessions keep what they ran themselves, so a version the sampled spans
@@ -1062,7 +1072,51 @@ def topic_candidates(
             continue
         seen.add(key)
         picked.append(event)
-    return picked[:MAX_COMPARED]
+    return picked
+
+
+def _broke_at(explanation) -> datetime | None:
+    """Where the number shifted most inside the days a question reads,
+    whatever it sets against each other; None when no shift stands out."""
+    kept = explanation.result.get("series") or {}
+    points = [{**point, "t": _at(point["t"])} for point in kept.get("points") or []]
+    fewest = _fewest(str(kept.get("unit") or ""))
+    onset = _onset(change_points.detect(points, largest=True, fewest=fewest))
+    return lanes.utc(onset["t"]) if onset else None
+
+
+def _topic_picks(explanation, metric, found, at, bucket):
+    """``(picked, left, shares)``: the changes to compare over a topic's own
+    sessions, those left out of it, and how much of each compared stretch of
+    days ran each of them. Any question but one across two stretches takes
+    those nearest its onset, and says nothing of the others.
+
+    Two stretches meet where the range asked about starts, which says nothing
+    of where the number broke, so their changes go by how much more, or less,
+    of the sessions ran them in the second: one read tells all of them. The
+    ones that differ at least half as much as the most come first, nearest
+    the day the number shifted most, as an agent that ships every day has
+    many that ran as much as each other."""
+    stretch = _compared_stretch(explanation)
+    if stretch is None:
+        return topic_candidates(found, at, bucket), [], {}
+    named = _topic_changes(found, at, bucket, stretch)
+    shares = _stretch_shares(explanation, metric, named)
+    differs = {key: abs(ran["after"] - ran["before"]) for key, ran in shares.items()}
+    most = max(differs.values(), default=0.0)
+    broke = at
+    if len(named) > MAX_COMPARED:
+        broke = _broke_at(explanation) or at
+
+    def rank(event) -> tuple[bool, float, float]:
+        differ = differs.get(event["id"], 0.0)
+        away = abs(lanes.utc(event["at"]) - broke).total_seconds()
+        if differ >= most / 2:
+            return False, away, 0.0
+        return True, -differ, away
+
+    named.sort(key=rank)
+    return named[:MAX_COMPARED], named[MAX_COMPARED:], shares
 
 
 def _named_release(event: dict) -> bool:
@@ -1106,33 +1160,37 @@ def _compare_window(event, onset, start, end) -> tuple[datetime, datetime]:
 
 def _topic_comparisons(
     explanation: WhyExplanation, metric: dict, onset: dict | None, window, bucket
-) -> tuple[dict[str, dict], dict[str, str], str | None]:
-    """``(comparisons, skipped, reason)`` for a topic's measure: each
+) -> tuple[dict[str, dict], dict[str, str], str | None, dict[str, dict | None]]:
+    """``(comparisons, skipped, reason, left out)`` for a topic's measure: each
     candidate change's same-days comparison over the topic's own sessions
-    (``topic_compare``), read up to the window's last closed bucket. A saved
-    report's sample is not compared: its units are a sample, not the topic's
-    sessions on each day. A percentile is not a mean of its sessions, so it
-    is not compared either."""
+    (``topic_compare``), read up to the window's last closed bucket, and the
+    shares of the changes two compared stretches left out (``_topic_picks``).
+    A saved report's sample is not compared: its units are a sample, not the
+    topic's sessions on each day. A percentile is not a mean of its sessions,
+    so it is not compared either."""
     from tracer.services.why import topic_compare
 
     comparisons: dict[str, dict] = {}
     skipped: dict[str, str] = {}
     if metric.get("run_id"):
-        return comparisons, skipped, SCOPE_NOT_SUPPORTED
+        return comparisons, skipped, SCOPE_NOT_SUPPORTED, {}
     if onset is None:
-        return comparisons, skipped, NO_CHANGE
+        return comparisons, skipped, NO_CHANGE, {}
     if not topic_compare.supported(metric):
-        return comparisons, skipped, METRIC_NOT_SUPPORTED
+        return comparisons, skipped, METRIC_NOT_SUPPORTED, {}
     at = lanes.utc(onset["t"])
     found = _read_events(explanation, explanation.result.get("events") or [])
-    picked = topic_candidates(found, at, bucket, _compared_stretch(explanation))
-    comparisons, skipped = _topic_reads(explanation, metric, picked, at, window)
-    return comparisons, skipped, None
+    picked, left, shares = _topic_picks(explanation, metric, found, at, bucket)
+    comparisons, skipped = _topic_reads(explanation, metric, picked, at, window, shares)
+    skipped.update({event["id"]: LEFT_OUT for event in left})
+    left_out = {event["id"]: shares.get(event["id"]) for event in left}
+    return comparisons, skipped, None, left_out
 
 
-def _topic_reads(explanation, metric, picked, at, window):
+def _topic_reads(explanation, metric, picked, at, window, shares):
     """``(comparisons, skipped)``: each picked change's same-days comparison
-    over the topic's own sessions, or why it has none."""
+    over the topic's own sessions, with its ``shares`` of two compared
+    stretches of days, or why it has none."""
     from tracer.services.why import topic_compare
 
     comparisons: dict[str, dict] = {}
@@ -1162,24 +1220,23 @@ def _topic_reads(explanation, metric, picked, at, window):
         if read is None:
             skipped[event["id"]] = NOT_FOUND
         else:
+            if event["id"] in shares:
+                read["shares"] = shares[event["id"]]
             comparisons[event["id"]] = read
-    compared = [event for event in picked if event["id"] in comparisons]
-    for key, ran in _stretch_shares(explanation, metric, compared).items():
-        comparisons[key]["shares"] = ran
     return comparisons, skipped
 
 
-def _stretch_shares(explanation, metric, compared) -> dict[str, dict]:
+def _stretch_shares(explanation, metric, changes) -> dict[str, dict]:
     """How much of each compared stretch of days ran each change
     (``topic_compare.shares``), which says what it explains of the gap
     between them; {} for any other question, or when it can't be read."""
     from tracer.services.why import topic_compare
 
     sides = _compared_sides(explanation)
-    if sides is None or not compared:
+    if sides is None or not changes:
         return {}
     try:
-        return topic_compare.shares(explanation.project, metric, sides, compared)
+        return topic_compare.shares(explanation.project, metric, sides, changes)
     except ValueError:
         # A filtered topic whose sessions could not all be resolved.
         return {}
@@ -1252,7 +1309,7 @@ def compare_candidates(explanation_id: str) -> None:
     if metric["type"] == topic_series.TYPE:
         as_of = _at(explanation.result["series"]["as_of"])
         topic = _topic_metric(explanation, metric)
-        comparisons, skipped, reason = _topic_comparisons(
+        comparisons, skipped, reason, left_out = _topic_comparisons(
             explanation, topic, onset, (start, min(end, as_of)), bucket
         )
         _keep(
@@ -1261,6 +1318,7 @@ def compare_candidates(explanation_id: str) -> None:
             comparisons=comparisons,
             compare_skipped=skipped,
             compare_reason=reason,
+            not_compared=left_out,
             topic_evidence=topic_series.evidence(
                 explanation.project, topic, start, min(end, as_of)
             ),
@@ -1577,6 +1635,8 @@ def _explained(explanation: WhyExplanation, result: dict) -> dict:
     last = (change_points.settled(points, _fewest(unit)) or points or [None])[-1]
     events_read = _read_events(explanation, result.get("events") or [])
     comparisons = dict(result.get("comparisons") or {})
+    for key, ran in (result.get("not_compared") or {}).items():
+        comparisons.setdefault(key, {"left_out": True, "shares": ran})
     if stretch is not None and eval_config_id:
         sides = _compared_sides(explanation)
         comparisons.update(
@@ -2504,8 +2564,8 @@ def _compare_added(explanation, change: dict, added: list[dict]) -> dict:
         topic = _topic_metric(explanation, metric)
         if metric.get("run_id") or not topic_compare.supported(topic):
             return {}
-        picked = topic_candidates(added, at, bucket, _compared_stretch(explanation))
-        found, _ = _topic_reads(explanation, topic, picked, at, (start, end))
+        picked, _, shares = _topic_picks(explanation, topic, added, at, bucket)
+        found, _ = _topic_reads(explanation, topic, picked, at, (start, end), shares)
         return cast(dict, found)
     if scope_filters(explanation.request) or metric.get("type") == series.ASK_ANSWER:
         return {}

@@ -22,6 +22,7 @@ from tracer.services.why import (
     lanes,
     topic_series,
 )
+from tracer.services.why.collectors import agent as agent_lane
 from tracer.tests._topics import live, topic
 from tracer.tests.test_why_markers import (
     VIEWER,
@@ -282,12 +283,14 @@ def _decided(row) -> dict:
     return kept
 
 
-def _seeded(project, subject, now, sides, model=None):
+def _seeded(project, subject, now, sides, model=None, release=None):
     """``sides``: ``(days ago, sessions, resolved)`` each."""
     for ago, sessions, resolved in sides:
         for i in range(sessions):
             at = now - timedelta(days=ago) + timedelta(minutes=i)
             attrs = {"model": model(at)} if model else {}
+            if release:
+                attrs["service_version"] = release
             unit = str(uuid4())
             fact = TopicSessionFact.no_workspace_objects.create(
                 project=project,
@@ -676,6 +679,87 @@ def test_a_model_both_weeks_ran_is_not_the_drop_between_them(
     lane = next(row for row in result["sources"] if row["source"] == "model")
     assert lane["state"] == "not_it"
     assert lane["reason"] == "Ran in 80% of sessions in both periods"
+
+
+def _release(name, at):
+    """A release the spans first name at ``at``."""
+    ramp = [{"t": at, "share": 0.5}]
+    origin = agent_lane.FROM_SPANS
+    return lanes.event("agent", name, at, name, origin, name, ramp=ramp)
+
+
+def test_the_changes_the_later_month_ran_most_more_of_are_compared(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """Five small releases landed about where the two months meet, and the
+    model that brought the number down ten days before the end. The model is
+    compared, and the answer says how many changes were not."""
+    now = timezone.now().replace(minute=0, second=0, microsecond=0)
+    old, new = (lambda at: "old"), (lambda at: "new")
+    for ago in (55, 45, 35, 25, 15):
+        _seeded(observe_project, subject, now, [(ago, 40, 36)], old, "base")
+    small = [
+        _release(f"r{i}", now - timedelta(days=ago, hours=1))
+        for i, ago in enumerate((32, 31, 29, 28, 27))
+    ]
+    for release in small:
+        ago = (now - release["at"]).days
+        for name, sessions in (("base", 6), (release["label"], 4)):
+            _seeded(
+                observe_project,
+                subject,
+                now,
+                [(ago, sessions, sessions - 1)],
+                old,
+                name,
+            )
+    for ago in range(3, 10):
+        _seeded(observe_project, subject, now, [(ago, 10, 9)], old, "base")
+        _seeded(observe_project, subject, now, [(ago, 30, 6)], new, "base")
+    switch = _arrival("new", now - timedelta(days=10))
+
+    row = _asked_across(auth_client, observe_project, subject, days=30, now=now)
+    result, _ = _explained(row, monkeypatch, [*small, switch])
+
+    assert result["cause_event_id"] == switch["id"]
+    assert len(result["comparisons"]) == explanations.MAX_COMPARED
+    skipped = result["compare_skipped"]
+    assert list(skipped.values()) == [explanations.LEFT_OUT] * 3
+    assert set(skipped) < {release["id"] for release in small}
+    same_days = next(c for c in result["checks"] if c["id"] == "same_days")
+    assert same_days["text"].endswith(" 3 more changes were not compared.")
+
+
+def test_an_agent_that_ships_every_day_is_compared_where_the_number_broke(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """A release a day, each run by as many sessions as the next: the ones
+    compared are those around the day the number fell, four days ago, not
+    those around the day the later week starts."""
+    now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    releases = []
+    for ago in range(14, 0, -1):
+        # Each day starts on the last release and goes on on its own.
+        for name, hours in ((f"r{ago + 1}", 1), (f"r{ago}", 12)):
+            bad = int(name[1:]) <= 4
+            _seeded(
+                observe_project,
+                subject,
+                now + timedelta(hours=hours),
+                [(ago, 20, 6 if bad else 17)],
+                release=name,
+            )
+        releases.append(_release(f"r{ago}", now - timedelta(days=ago, hours=-12)))
+
+    row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
+    result, _ = _explained(row, monkeypatch, releases)
+
+    broke = next(release for release in releases if release["label"] == "r4")
+    read = result["comparisons"][broke["id"]]
+    assert read["effect"] < 0 and read["p"] < 0.01
+    assert len(result["comparisons"]) == explanations.MAX_COMPARED
+    # Of the other eleven, r8 ran as much in both weeks, so it is ruled out.
+    assert "10 more changes were not compared." in json.dumps(result["checks"])
 
 
 def test_an_eval_version_that_scored_both_weeks_is_not_their_difference(

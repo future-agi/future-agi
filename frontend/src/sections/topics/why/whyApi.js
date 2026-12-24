@@ -1811,6 +1811,9 @@ function designHeadline(result, text, bucket) {
     return NO_LASTING_CHANGE;
   }
   if ((kind === "unknown" || kind === "timing") && text === NOT_SURE) {
+    // Between two stretches of days a change anywhere in them can count, so
+    // those just before the later one say nothing; the sentence has the rest.
+    if (comparesStretches(result)) return null;
     // Changes that fit by timing only: no same-days comparison read them.
     const unread = (event) => !comparisonFor(result, event?.id);
     const n = timingFits(result, bucket).filter(unread).length;

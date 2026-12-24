@@ -2148,6 +2148,16 @@ describe("the headline", () => {
     expect(unsure([sameDay], "day")).toBe(
       "Not sure yet · 1 change fits by timing",
     );
+    // Two stretches of days have no start to fit: their levels count rows.
+    const [was, now] = base.change.segments;
+    const segments = [
+      { ...was, n: 90 },
+      { ...now, n: 80 },
+    ];
+    const change = { ...base.change, segments };
+    const verdict = { kind: "timing", headline: "Not sure yet" };
+    const across = { ...base, change, comparisons: {}, verdict };
+    expect(headlineOf(across, "day").text).toBe("Not sure yet");
     // A change a same-days comparison read is not one that fits by timing
     // only.
     expect(unsure(base.events, null, base.comparisons)).toBe("Not sure yet");
