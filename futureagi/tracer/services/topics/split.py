@@ -707,8 +707,9 @@ def _quartiles(numbers: list[float]) -> list[float]:
 
 def range_label(lo, hi, shown: Callable[[float], str], whole: bool = False) -> str:
     """A range's name, from ``lo`` up to but not with ``hi`` (None: open):
-    "< 2.5", "2.5–4", "≥ 4". Whole numbers are named by the ones it holds, so
-    two ranges never name the same one: "< 2", "2–4", "≥ 5", and "3" alone."""
+    "< 2.5", "2.5–4", "≥ 4". Whole numbers are named by the ones it holds:
+    "< 2", "2–4", "≥ 5", and "3" alone. Two ranges name the same one only where
+    ``shown`` rounds: 12,300 and 12,301 both print as "12.3k"."""
     if whole:
         lo = None if lo is None else math.ceil(lo)
         hi = None if hi is None else math.ceil(hi)
