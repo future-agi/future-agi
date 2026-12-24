@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "src/utils/test-utils";
+import { act, render, screen, waitFor, fireEvent } from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const mockGet = vi.fn();
@@ -284,6 +284,45 @@ describe("AutoReloadSettingsCard", () => {
         expect.objectContaining({ payment_method_id: "pm_card_5555" }),
       ),
     );
+  });
+
+  // "Set default" on the same page reads the settings again.
+  it("keeps what was typed when the default card changes, and asks to agree again", async () => {
+    const { default: AutoReloadSettingsCard } = await import(
+      "../AutoReloadSettingsCard"
+    );
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <AutoReloadSettingsCard />
+      </QueryClientProvider>,
+    );
+    const toggle = await screen.findByLabelText(
+      "Enable automatic credit reload",
+    );
+    fireEvent.click(toggle);
+    const amount = () => screen.getByLabelText("Auto-reload amount (USD)");
+    const authorization = () =>
+      screen.getByLabelText("Authorize automatic credit reload");
+    fireEvent.change(amount(), { target: { value: "70" } });
+    fireEvent.click(authorization());
+    expect(authorization()).toBeChecked();
+
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_AUTO_RELOAD_OFF.data.result,
+          default_payment_method_id: "pm_card_5555",
+        },
+      },
+    });
+    await act(() => qc.invalidateQueries({ queryKey: ["v2-auto-reload"] }));
+
+    await waitFor(() => expect(authorization()).not.toBeChecked());
+    expect(toggle).toBeChecked();
+    expect(amount()).toHaveValue(70);
   });
 
   it("says when a reload that is on charges nothing, and asks to agree again", async () => {

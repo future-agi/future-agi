@@ -30,6 +30,9 @@ describe("why automatic reload is off or adds nothing", () => {
     ["receivable_open", /payment is still open/],
     ["dispute_open", /payment is still open/],
     ["no_billing_customer", /cannot be charged right now/],
+    ["daily_amount_cap_below_reload", /lower than one reload.*smaller amount/],
+    ["marketplace_billed", /through a cloud marketplace.*turn it off/],
+    ["reload_unsettled", /earlier reload has no result yet.*Contact support/],
   ])("%s keeps it from adding credits while it is on", (reason, words) => {
     expect(text(reason, true)).toMatch(words);
     expect(text(reason, true)).toMatch(
