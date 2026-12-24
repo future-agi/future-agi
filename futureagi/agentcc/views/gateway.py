@@ -1727,7 +1727,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             value = mcp_with_virtual_server_ids(value, existing)
                         except DRFValidationError as e:
                             # Worded from the virtual server's name and the rule.
-                            raise SettingsRefused(str(e.detail[0])) from None
+                            detail = e.detail
+                            raise SettingsRefused(
+                                str(detail[0] if isinstance(detail, list) else detail)
+                            ) from None
                     if field == "guardrails":
                         # The key policies the request sends, checked as the
                         # key-policy API checks them. After the merged

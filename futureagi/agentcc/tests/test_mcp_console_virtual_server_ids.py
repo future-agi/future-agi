@@ -9,6 +9,7 @@ from rest_framework.test import APIClient
 
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.serializers.org_config import _ISSUED_VS_IDS
+from agentcc.tests.test_managed_connector_integration import _configure_test_catalog
 from agentcc.views.connector_catalog import _persist_org_mcp_server
 
 URL = "/agentcc/gateways/default/update-config/"
@@ -122,6 +123,25 @@ def test_a_connector_gives_the_default_virtual_server_an_id(organization, user):
     assert ids[0]["kept"] == STORED_ID
     default = _virtual_servers(organization)["default"]
     assert default["members"] == ["first", "second"]
+
+
+@pytest.mark.django_db
+def test_a_connector_beside_a_broken_virtual_server_is_refused(
+    auth_client, organization, tmp_path, monkeypatch
+):
+    _configure_test_catalog(tmp_path, monkeypatch)
+    monkeypatch.setenv("AGENTCC_MCP_DJANGO_BASE_URL", "http://127.0.0.1:8000")
+    monkeypatch.setenv("AGENTCC_MCP_DJANGO_SECRET", "x" * 24)
+    _seed(organization, {"broken": None})
+    response = auth_client.post(
+        "/agentcc/connectors/apps/tavily/add/",
+        {"provider": "tavily-key"},
+        format="json",
+    )
+    assert response.status_code == 400, response.content
+    assert response.json()["status"] is False
+    assert response.json()["result"].startswith("mcp.virtual_servers.broken")
+    assert _virtual_servers(organization) == {"broken": None}
 
 
 @pytest.mark.django_db(transaction=True)

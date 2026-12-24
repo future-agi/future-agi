@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -130,7 +129,7 @@ func TestVirtualServersWithoutAnIDKeepTheirOwnLimits(t *testing.T) {
 // alpha has no id, and beta's id is alpha's name.
 func TestAVirtualServerWhoseNameIsAnotherOnesID(t *testing.T) {
 	const alpha, beta = "/mcp", "/mcp/v/alpha"
-	logs := &bytes.Buffer{}
+	logs := &lockedAsyncLogBuffer{}
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
@@ -143,9 +142,9 @@ func TestAVirtualServerWhoseNameIsAnotherOnesID(t *testing.T) {
 		f := w5Gateway(t)
 		f.storeVirtualServers(t, servers("", approveAll))
 		onAlpha, onBeta := f.session(t, alpha, "w5-owner"), f.session(t, beta, "w5-owner")
-		logs.Reset()
+		before := len(logs.String())
 		wantRefused(t, f, f.call(alpha, "w5-owner", onAlpha, ""), "policy_unavailable", 0)
-		if line := logs.String(); !strings.Contains(line, "check=approval") || !strings.Contains(line, "virtual_server=alpha") {
+		if line := logs.String()[before:]; !strings.Contains(line, "check=approval") || !strings.Contains(line, "virtual_server=alpha") {
 			t.Errorf("log = %q, want the approval check and alpha", line)
 		}
 		id := w5ApprovalID(t, f.call(beta, "w5-owner", onBeta, ""))
@@ -174,9 +173,9 @@ func TestAVirtualServerWhoseNameIsAnotherOnesID(t *testing.T) {
 		f.limitCalls(t)
 		f.storeVirtualServers(t, servers("", onePerMin))
 		onAlpha, onBeta := f.session(t, alpha, "w5-owner"), f.session(t, beta, "w5-owner")
-		logs.Reset()
+		before := len(logs.String())
 		wantRefused(t, f, f.call(alpha, "w5-owner", onAlpha, ""), "policy_unavailable", 0)
-		if line := logs.String(); !strings.Contains(line, "check=limits") || !strings.Contains(line, "virtual_server=alpha") {
+		if line := logs.String()[before:]; !strings.Contains(line, "check=limits") || !strings.Contains(line, "virtual_server=alpha") {
 			t.Errorf("log = %q, want the limits check and alpha", line)
 		}
 		wantRan(t, f, f.call(beta, "w5-owner", onBeta, ""), 1)
