@@ -37,7 +37,7 @@ func TestStreamChecker_RecordsNonBlockingWarnLogMatchesOnce(t *testing.T) {
 		"warn-rule": warnRule,
 		"log-rule":  logRule,
 	})
-	sc := NewStreamChecker(eng, cfg.Streaming, nil, policy.RequestPolicy{}, &models.ChatCompletionRequest{Model: "gpt-4o"}, nil)
+	sc := NewStreamChecker(eng, cfg.Streaming, nil, policy.RequestPolicyNone, &models.ChatCompletionRequest{Model: "gpt-4o"}, nil)
 
 	c1 := "hello "
 	c2 := "world!"
@@ -83,7 +83,7 @@ func TestStreamChecker_BlockMessageUsesBlockingRuleNotEarlierWarnRule(t *testing
 		"warn-first":   warnRule,
 		"block-second": blockRule,
 	})
-	sc := NewStreamChecker(eng, cfg.Streaming, nil, policy.RequestPolicy{}, &models.ChatCompletionRequest{Model: "gpt-4o"}, nil)
+	sc := NewStreamChecker(eng, cfg.Streaming, nil, policy.RequestPolicyNone, &models.ChatCompletionRequest{Model: "gpt-4o"}, nil)
 
 	c := "hello world"
 	res := sc.ProcessChunk(context.Background(), models.StreamChunk{
@@ -107,7 +107,7 @@ func TestStreamChecker_DisclaimerModeRecordsMatchesAndDoesNotBlock(t *testing.T)
 		Streaming: config.StreamingGuardrailConfig{Enabled: true, CheckInterval: 5, FailureAction: "disclaimer"},
 	}
 	eng := NewEngine(cfg, map[string]Guardrail{"block-rule": blockRule})
-	sc := NewStreamChecker(eng, cfg.Streaming, nil, policy.RequestPolicy{}, &models.ChatCompletionRequest{Model: "gpt-4o"}, nil)
+	sc := NewStreamChecker(eng, cfg.Streaming, nil, policy.RequestPolicyNone, &models.ChatCompletionRequest{Model: "gpt-4o"}, nil)
 
 	c := "hello world"
 	res := sc.ProcessChunk(context.Background(), models.StreamChunk{
