@@ -1031,7 +1031,7 @@ def test_reader_hidden_sentinel_is_not_flagged(setup, user, monkeypatch):
     span_id = "0000000000000001"
     rows_by_span, spans = _bound_span_rows(setup, monkeypatch, {span_id: 4})
     ordered = sorted(rows_by_span[span_id], key=lambda row: row.id)
-    AttachmentOccurrence.objects.filter(pk=ordered[-1].pk).update(
+    Attachment.objects.filter(pk=ordered[-1].attachment_id).update(
         state=AttachmentState.EXPIRED
     )
     target = target_for(scope, ordered[0])

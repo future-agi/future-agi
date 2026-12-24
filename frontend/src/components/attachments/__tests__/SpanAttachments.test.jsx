@@ -483,10 +483,10 @@ describe("attachment truncation notes", () => {
     const item = spanImage(0);
     const placedSpan = span([item], { attachments_truncated: true });
     function PlaceAll() {
-      const ctx = useContext(SpanAttachmentsContext);
+      const { place } = useContext(SpanAttachmentsContext);
       useLayoutEffect(
-        () => ctx.place([item.reference.occurrence_id]),
-        [ctx],
+        () => place([item.reference.occurrence_id]),
+        [place],
       );
       return null;
     }
