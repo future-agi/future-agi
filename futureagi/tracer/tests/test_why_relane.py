@@ -526,7 +526,12 @@ def test_relane_bumps_why_lookup_generation_only_when_changed(
     monkeypatch.setattr(
         explanations.events,
         "collect",
-        lambda *_a, **_kw: {"events": [], "lanes": lanes.source_states({})},
+        lambda *_a, **_kw: {"events": [], "sources": lanes.source_states({})},
+    )
+    monkeypatch.setattr(
+        explanations.events,
+        "recorded",
+        lambda *_a, **_kw: {"events": [], "sources": []},
     )
 
     with django_capture_on_commit_callbacks(execute=True):
