@@ -119,6 +119,18 @@ func refusal(t *testing.T, cfg *config.Config, shared *redisstate.Client) string
 	return result.Error.Code
 }
 
+// usageStateAnswers is what /readyz asks the quota plugin.
+func usageStateAnswers(t *testing.T, cfg *config.Config) bool {
+	t.Helper()
+	plugin, err := newQuotaPlugin(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	return plugin.Check(ctx) == nil
+}
+
 func quotaURL(address string, db int) string {
 	return fmt.Sprintf("redis://:%s@%s/%d", quotaTestPassword, address, db)
 }
@@ -144,6 +156,9 @@ func TestQuotaPluginSeesAPauseInTheBackendsDatabase(t *testing.T) {
 	}
 	if code := refusal(t, cfg, nil); code != "usage_paused" {
 		t.Fatalf("without shared Redis the refusal = %q, want usage_paused", code)
+	}
+	if !usageStateAnswers(t, cfg) {
+		t.Fatal("the check for /readyz says that this Redis does not answer")
 	}
 	cfg.Redis.QuotaURL = quotaURL(address, 1)
 	if code := refusal(t, cfg, shared); code != "" {
@@ -184,6 +199,9 @@ func TestQuotaPluginRefusesWhileItsRedisDoesNotAnswer(t *testing.T) {
 			log := captureStartLog(t, func() { code = refusal(t, cfg, nil) })
 			if code != "budget_state_unavailable" {
 				t.Errorf("refusal = %q, want budget_state_unavailable", code)
+			}
+			if usageStateAnswers(t, cfg) {
+				t.Error("the check for /readyz says that this Redis answers")
 			}
 			if took := time.Since(started); took > 5*time.Second {
 				t.Errorf("start and one request took %s", took)

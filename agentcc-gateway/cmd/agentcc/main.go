@@ -708,6 +708,9 @@ func main() {
 	if redisDurability != nil {
 		srv.SetStateStoreDurability(redisDurability)
 	}
+	if cfg.Redis.QuotaURL != "" {
+		srv.SetUsageState(quotaPlugin.Check)
+	}
 	if spendSeed != nil {
 		// The spend seed's hold on the blocking budgets, in /readyz,
 		// /-/health and the metrics, and the operator's re-seed (OME-1159).
