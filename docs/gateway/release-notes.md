@@ -22,8 +22,8 @@ no test is not listed here as a feature.
 - A wrong Perplexity key is reported as refused. Its connection test says
   "Connected" for a right key. Before, it said "Provider model endpoint was not
   found" for every key.
-- The check of a key in Settings, AI providers follows the same rules: a wrong
-  xAI, Hugging Face or Perplexity key is refused, and not saved unchecked.
+- Settings, AI providers now checks a Hugging Face or Perplexity key too. A wrong
+  one is refused. Before, it was saved unchecked.
 - Where a network drops the traffic to `huggingface.co` or `api.perplexity.ai`,
   the check of a typed key ends after 3 seconds in all.
 
