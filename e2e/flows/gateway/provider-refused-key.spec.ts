@@ -19,13 +19,14 @@ test('GW-E2E-082: A provider key that the provider refuses does not silently rep
     userGoal: 'A platform engineer who pastes a wrong provider key is told so and keeps the working key',
     steps: [
       'create a provider with a saved key and open its Edit dialog',
-      'choose Update key, type a key that the provider refuses and press Save changes before its answer',
+      'choose Update key, type a key that the provider refuses and a model by hand',
+      'press Save changes before the provider has answered',
       'read the answer of the provider, then press Go back',
       'press Save changes again and choose Save this key anyway',
     ],
     backendChecks: [
       'after Go back the gateway config still shows the hint of the first key',
-      'after Save this key anyway it shows the hint of the new key, and the models are kept',
+      'after Save this key anyway it shows the hint of the new key, and the models are kept with the typed one',
     ],
     browserChecks: [
       'the API key field says that the provider refused the key and that the saved key stays in use',
@@ -39,6 +40,7 @@ test('GW-E2E-082: A provider key that the provider refuses does not silently rep
   const firstKey = `e2e-key-${suffix}-1111`;
   const refusedKey = `e2e-key-${suffix}-2222`;
   const model = `e2e-model-${suffix}`;
+  const typedModel = `e2e-typed-${suffix}`;
   // A name that never resolves: nothing leaves the stack.
   const { id } = (await actor.api.post<{ result: { id: string } }>(CREDENTIALS, {
     provider_name: provider,
@@ -80,7 +82,11 @@ test('GW-E2E-082: A provider key that the provider refuses does not silently rep
   await dialog.getByRole('button', { name: 'Update key' }).click();
   await dialog.getByLabel(/^API key/).fill(refusedKey);
 
-  // Saved before the provider has answered: Save waits for the answer.
+  // A model typed by hand frees Save while the lookup is still open. Pressed now, it waits for
+  // the answer about the key.
+  const modelInput = dialog.getByRole('combobox', { name: 'Model ID', exact: true });
+  await modelInput.fill(typedModel);
+  await modelInput.press('Enter');
   const save = dialog.getByRole('button', { name: 'Save changes', exact: true });
   const question = page.getByRole('dialog').filter({ hasText: 'Replace the saved key with a refused one?' });
   await save.click();
@@ -105,5 +111,5 @@ test('GW-E2E-082: A provider key that the provider refuses does not silently rep
   await expect(dialog).toBeHidden({ timeout: UI_READY });
   const after = await saved();
   expect(after.key_hint?.fragment).toMatch(/2222$/);
-  expect(after.models).toEqual([model]);
+  expect([...(after.models ?? [])].sort()).toEqual([model, typedModel].sort());
 });

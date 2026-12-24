@@ -158,7 +158,7 @@ def answer_within(
     for four times the limit. The call that got no answer ends by itself.
     """
     try:
-        return run_before_deadline(
+        response: requests.Response = run_before_deadline(
             partial(get, url, **kwargs),
             (),
             time.monotonic() + seconds,
@@ -169,6 +169,7 @@ def answer_within(
         raise requests.exceptions.Timeout(
             f"no answer about the key within {seconds} seconds"
         ) from None
+    return response
 
 
 def should_validate_provider_keys_on_save() -> bool:
