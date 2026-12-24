@@ -264,11 +264,12 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 
 			data := strings.TrimPrefix(line, "data: ")
-			if strings.HasPrefix(currentEvent, "content_block") {
-				models.StreamStarted(ctx) // also when the model thinks, which gives no chunk
-			}
+			_ = currentEvent // Event type is also embedded in the JSON data.
 
 			chunk, done, err := state.parseSSELine(currentEvent, data)
+			if state.begun {
+				models.StreamStarted(ctx)
+			}
 			if err != nil {
 				var apiErr *models.APIError
 				if errors.As(err, &apiErr) {

@@ -88,6 +88,9 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 			}
 			return &pending, nil, models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream closed before model output")
 		}
+		if chunkShowsWork(chunk) {
+			models.StreamStarted(ctx) // also by reasoning that is only kept for later here
+		}
 		if chunk.Usage != nil {
 			pending.Usage = models.MergeUsage(pending.Usage, chunk.Usage)
 		}

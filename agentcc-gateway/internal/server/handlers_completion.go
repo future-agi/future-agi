@@ -618,10 +618,14 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 
 	// The startup chunk follows exactly the same metering/capture/rendering
 	// path as all later chunks. In particular, do not lose usage on it.
+	anyChunk := false
 	consumeChunk := func(chunk models.StreamChunk) error {
-		if chunkCarriesOutput(chunk) {
+		// The first chunk can be a role alone. A second one shows that the model
+		// works, in whatever form it does.
+		if anyChunk || chunkShowsWork(chunk) {
 			models.StreamStarted(ctx)
 		}
+		anyChunk = true
 		if streamID == "" && chunk.ID != "" {
 			streamID = chunk.ID
 		}

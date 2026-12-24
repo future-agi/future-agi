@@ -903,3 +903,22 @@ func TestStreamViaResponsesCarriesAFunctionCallOnlyInTheFinalResponse(t *testing
 		t.Errorf("tool call %q %q, finish %q", name, args, finish)
 	}
 }
+
+// A model that reasons has begun its stream, although the caller gets nothing of
+// it. That the answer was accepted says nothing yet.
+func TestReasoningBeginsAStreamViaResponses(t *testing.T) {
+	const reasons = `{"type":"response.reasoning_summary_text.delta","delta":"so"}`
+	for name, events := range map[string][]string{
+		"accepted only": {`{"type":"response.created","response":{"id":"resp_1"}}`, `{"type":"response.in_progress"}`},
+		"reasoning":     {`{"type":"response.created","response":{"id":"resp_1"}}`, reasons},
+	} {
+		ts := fakeOpenAI(t, func(w http.ResponseWriter, r *http.Request) { sse(w, events...) })
+		defer ts.Close()
+		ctx, cancel := models.WithStreamLimit(t.Context(), time.Minute)
+		defer cancel()
+		_, _ = collect(newTestProvider(t, ts.URL).StreamChatCompletionViaResponses(ctx, toolTurnRequest("gpt-5.6-terra")))
+		if _, waits := models.StreamStartDeadline(ctx); waits != (name == "accepted only") {
+			t.Errorf("%s: the stream still has to begin: %v", name, waits)
+		}
+	}
+}

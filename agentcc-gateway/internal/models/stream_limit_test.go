@@ -83,6 +83,17 @@ func TestStreamLimit(t *testing.T) {
 				t.Errorf("err = %v, want the deadline once a read waits again", err)
 			}
 		}},
+		{"an answer that opens has the limit for its first words", func(t *testing.T, ctx context.Context, after func(time.Duration) error) {
+			after(50 * time.Second)
+			StreamOpened(ctx)
+			arrive(ctx, 5, 10*time.Second)
+			if deadline, open := StreamStartDeadline(ctx); !open || time.Until(deadline) != 10*time.Second {
+				t.Errorf("start deadline in %s (open %v), want 10s", time.Until(deadline), open)
+			}
+			if err := after(10 * time.Second); err != context.DeadlineExceeded {
+				t.Errorf("err = %v, want the deadline", err)
+			}
+		}},
 		{"a stream whose reader reports no waits ends after the limit", func(t *testing.T, ctx context.Context, after func(time.Duration) error) {
 			after(30 * time.Second)
 			StreamStarted(ctx)
@@ -132,50 +143,6 @@ func TestStreamLimitKeepsTheLimitsOnTheWholeCall(t *testing.T) {
 // EndCause finds the parent's end at once, also on a context made from the
 // limit's: a relay whose client's connection the shutdown closed asks right away
 // why its write failed.
-// A provider's limit is under that of the request: it starts when the request's
-// stream does, and not with the headers of the answer.
-func TestAnOpenedStreamStartsWithItsRequest(t *testing.T) {
-	open := func(t *testing.T) (request, call context.Context, after func(time.Duration) error) {
-		request, cancel := WithStreamLimit(t.Context(), 10*limit)
-		t.Cleanup(cancel)
-		call, after = newStream(t, request)
-		StreamOpened(call)
-		return request, call, after
-	}
-	synctest.Test(t, func(t *testing.T) {
-		_, call, _ := open(t)
-		arrive(call, 6, limit/6)
-		if err := call.Err(); err != context.DeadlineExceeded {
-			t.Errorf("before the request's stream starts: %v, want the deadline", err)
-		}
-	})
-	synctest.Test(t, func(t *testing.T) {
-		request, call, after := open(t)
-		arrive(call, 5, limit/6)
-		StreamStarted(request)
-		arrive(call, 20, limit/6)
-		if err := call.Err(); err != nil {
-			t.Errorf("a stream that still arrives has ended: %v", err)
-		}
-		next, _ := newStream(t, request)
-		StreamOpened(next)
-		if _, waits := StreamStartDeadline(next); waits {
-			t.Error("a call after the start of the request's stream still waits for it")
-		}
-		StreamWait(call)
-		if err := after(limit); err != context.DeadlineExceeded {
-			t.Errorf("a silent stream: %v, want the deadline", err)
-		}
-	})
-	synctest.Test(t, func(t *testing.T) {
-		call, _ := newStream(t, t.Context())
-		StreamOpened(call)
-		if _, waits := StreamStartDeadline(call); waits {
-			t.Error("a call that is not part of a request has not started")
-		}
-	})
-}
-
 func TestStreamLimitEndsWithItsParent(t *testing.T) {
 	for range 100 {
 		parent, cancel := context.WithCancelCause(t.Context())

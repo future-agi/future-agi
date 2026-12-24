@@ -112,3 +112,74 @@ func TestDoStreamMovesTheRequestsLimitOn(t *testing.T) {
 		t.Fatalf("read %q, err %v, request ended with %v; want 12 words, then a timeout", body, err, ctx.Err())
 	}
 }
+
+// What the provider sends only to keep the connection open is no answer: it does
+// not move the timeout on before the first event, and does after it. The headers
+// give the first event the whole timeout.
+func TestDoStreamWaitsForTheFirstEvent(t *testing.T) {
+	const timeout = 300 * time.Millisecond
+	for _, tt := range []struct {
+		name          string
+		headers       time.Duration // the wait for them
+		before, after int           // keep-alives, one every 50 ms
+		event         string
+		ends          bool
+	}{
+		{"keep-alives only", 0, 100, 0, "", true},
+		{"an event in time, then keep-alives", 0, 3, 12, "data: {}\n\n", false},
+		{"an event of a form nobody knows", 0, 3, 12, "event: musing\ndata: {\"so\":1}\n\n", false},
+		{"slow headers", 200 * time.Millisecond, 4, 0, "data: {}\n\n", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				time.Sleep(tt.headers)
+				w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+				keepAlive := func(n int) {
+					for i := 0; i < n && r.Context().Err() == nil; i++ {
+						_, _ = io.WriteString(w, []string{": waiting\n\n", "event: ping\ndata: {\"type\":\"ping\"}\n\n"}[i%2])
+						w.(http.Flusher).Flush()
+						time.Sleep(50 * time.Millisecond)
+					}
+				}
+				keepAlive(tt.before)
+				_, _ = io.WriteString(w, tt.event)
+				w.(http.Flusher).Flush()
+				keepAlive(tt.after)
+				_, _ = io.WriteString(w, "data: [DONE]\n\n")
+			}))
+			defer srv.Close()
+			began := time.Now()
+			body, err := io.ReadAll(openStream(t, t.Context(), srv.URL, timeout).Body)
+			if ended := ReadTimedOut(err); ended != tt.ends || ended == strings.Contains(string(body), "[DONE]") {
+				t.Errorf("read %q, err %v after %s; want a timeout: %v", body, err, time.Since(began), tt.ends)
+			}
+		})
+	}
+}
+
+// Its bytes arrive split anywhere.
+func TestFirstEvent(t *testing.T) {
+	for raw, want := range map[string]bool{
+		": waiting\n\n:\r\n\r\n":                               false,
+		"event: ping\ndata: {\"a\":1}\n\n":                    false,
+		"event: ping\n\ndata: {\"a\":1}\n\n":                 true, // the name is that of the event before
+		"data: {\"type\":\"keepalive\"}\r\n\r\n":              false,
+		"event: heartbeat\r\ndata:\r\n\r\nid: 1\nretry: 9\n": false,
+		"data: {\"type\":\"message_start\"}\n\n":             true,
+		"event: message_start\ndata: {\"type\":\"ping\"}\n":  true,
+		": waiting\ndata: [DONE]\n\n":                        true,
+		"{\"error\":{}}\n":                                   true,
+		"data: " + strings.Repeat("a", maxKeepAliveLine):    true,
+	} {
+		for _, size := range []int{1, 2, 7, len(raw)} {
+			e, got := new(firstEvent), false
+			for p := []byte(raw); len(p) > 0 && !got; p = p[min(size, len(p)):] {
+				got = e.in(p[:min(size, len(p))])
+			}
+			if got != want {
+				t.Errorf("%.60q in pieces of %d: %v, want %v", raw, size, got, want)
+			}
+		}
+	}
+}

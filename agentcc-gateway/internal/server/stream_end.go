@@ -8,40 +8,23 @@ import (
 	"net/http"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
-// keepAliveTypes are the events that upstreams send to keep a connection open.
-var keepAliveTypes = map[string]bool{"ping": true, "keepalive": true, "heartbeat": true}
-
 // keepsAlive reports whether an upstream sent ev only to keep the connection
-// open: such an event, comments, or an event without data. A relayed stream has
-// not begun with it, and does not end with it.
+// open: such an event (common.KeepsAlive), or comments. A relayed stream has not
+// begun with it, and does not end with it.
 func keepsAlive(ev streaming.Event) bool {
-	if keepAliveTypes[ev.Name] {
-		return true
-	}
-	hasData := false
 	for line := range bytes.Lines(ev.Raw) {
-		field, value, _ := bytes.Cut(bytes.TrimRight(line, "\r\n"), []byte{':'})
+		field, _, _ := bytes.Cut(bytes.TrimRight(line, "\r\n"), []byte{':'})
 		switch string(field) {
-		case "data":
-			hasData = hasData || len(bytes.TrimSpace(value)) > 0
-		case "", "event", "id", "retry": // "" is an empty line or a comment
+		case "data", "", "event", "id", "retry": // "" is an empty line or a comment
 		default:
-			return false // bytes that are no events
+			return common.KeepsAlive(ev.Name, line) // bytes that are no events
 		}
 	}
-	if !hasData {
-		return true
-	}
-	if ev.Name != "" {
-		return false
-	}
-	var data struct {
-		Type string `json:"type"`
-	}
-	return json.Unmarshal(ev.Data(), &data) == nil && keepAliveTypes[data.Type]
+	return common.KeepsAlive(ev.Name, ev.Data())
 }
 
 // errServerShutdown is the cancellation cause applied to active request
