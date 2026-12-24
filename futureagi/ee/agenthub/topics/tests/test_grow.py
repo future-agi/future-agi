@@ -4,6 +4,7 @@ assignments, topics and centroids are real rows; the models are stubs."""
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import timedelta
 
 import numpy as np
@@ -21,7 +22,7 @@ from tracer.models.topics import (
     TopicConfigStatus,
     TopicTaxonomyVersion,
 )
-from tracer.services.topics import store
+from tracer.services.topics import same, store
 
 pytestmark = pytest.mark.django_db
 
@@ -55,16 +56,29 @@ def refunds(project):
     return topic
 
 
-def add(project, count, want, vector, topic=None, *, by="centroid", lens="want", **kw):
+def add(
+    project,
+    count,
+    want,
+    vector,
+    topic=None,
+    *,
+    by="centroid",
+    lens="want",
+    alike=False,
+    ids=(),
+    **kw,
+):
     facts = []
     for n in range(count):
         at = timezone.now() - timedelta(days=1 + n % 6)
+        answer = want if alike else f"{want} {n}"
         fact = store.upsert_fact(
             project,
             "sessions",
             f"{lens}-{want}-{by}-{n}",
             started_at=at,
-            lens_readings={lens: {"label": "", "answer": f"{want} {n}"}},
+            lens_readings={lens: {"label": "", "answer": answer}},
             embeddings={lens: vector},
             embed_model="hash-v1",
             language="English",
@@ -77,6 +91,7 @@ def add(project, count, want, vector, topic=None, *, by="centroid", lens="want",
             str(topic.pk) if topic else None,
             assigned_by=by,
             taxonomy_version=1,
+            ids=ids,
         )
         facts.append(fact)
     return facts
@@ -266,6 +281,96 @@ def test_what_no_topic_fits_is_not_asked_about_every_night(
     # A quarter more may be enough for a topic.
     add(project, 10, "odd three", E2)
     assert grow.grow(project.pk, "want") == 0 and len(prompts) == 2
+
+
+@pytest.mark.parametrize(("steps", "nights"), [(1, 3), (2, 2), (4, 1)])
+def test_every_unsorted_answer_is_looked_at_in_the_end(
+    project, refunds, monkeypatch, steps, nights
+):
+    """More than one step looks at: the next step, or the next night, goes on
+    behind the last one, also once the share in none is small."""
+    monkeypatch.setattr(grow, "MAX_UNITS", 50)
+    monkeypatch.setattr(grow, "STEPS", steps)
+    prompts = models(monkeypatch, {"invoice": "Invoices", "card": "Cards"}, [BILLING])
+    monkeypatch.setattr(
+        choose, "chat_json", _offered(choose.chat_json, "Invoices", "Cards")
+    )
+    add(project, 200, "refund", E1, refunds)
+    add(project, 60, "invoice", E2)
+    add(project, 60, "card", E3)
+
+    added = []
+    for night in range(1, nights + 1):
+        added.append(grow.grow(project.pk, "want"))
+        places = Counter(top for top, _ in where(project).values())
+        assert places["Billing"] == min(120, 50 * steps * night)
+
+    assert added == [3, *[0] * (nights - 1)] and len(prompts) == 1
+    # Nothing is left to ask about.
+    monkeypatch.setattr(choose, "chat_json", None)
+    assert grow.grow(project.pk, "want") == 0
+
+
+def test_an_answer_that_gets_a_topic_takes_every_session_that_gave_it(
+    project, refunds, monkeypatch
+):
+    monkeypatch.setattr(grow, "MAX_UNITS", 60)
+    monkeypatch.setattr(grow, "STEPS", 1)
+    ids = same.answer_ids(project, "want", "invoice")
+    add(project, 150, "invoice", E2, alike=True, ids=ids)
+    add(project, 150, "card", E3, alike=True)
+    add(project, 3, "invoice", E2, alike=True, by="human")
+    models(monkeypatch, {"invoice": "Invoices", "card": "Cards"}, [BILLING])
+    monkeypatch.setattr(
+        choose, "chat_json", _offered(choose.chat_json, "Invoices", "Cards")
+    )
+
+    assert grow.grow(project.pk, "want") == 3
+
+    places = Counter(where(project).values())
+    assert places == {
+        ("Billing", "Invoices"): 150,
+        ("Billing", "Cards"): 150,
+        (None, None): 3,
+    }
+    # And the sessions that give it from now on.
+    sorted_now = same.sorted_before(project, {"want": {"invoice"}})["want"]
+    names = {str(t.pk): t.name for t in Topic.objects.filter(project=project)}
+    assert [names[key] for key in sorted_now["invoice"]] == ["Billing", "Invoices"]
+
+
+def test_only_a_session_that_shows_the_shortfall_goes_with_its_answer(
+    project, monkeypatch
+):
+    monkeypatch.setattr(grow, "MAX_UNITS", 60)
+    monkeypatch.setattr(grow, "STEPS", 1)
+    add(project, 90, "Wrong date", E2, lens="short", alike=True, failure_present=True)
+    add(
+        project,
+        5,
+        "Wrong date",
+        E2,
+        lens="short",
+        by="refit",
+        alike=True,
+        failure_present=False,
+    )
+    models(monkeypatch, {"date": "Wrong dates"}, [{"name": "Wrong dates"}])
+    assert grow.grow(project.pk, "short") == 1
+    places = Counter(top for top, _ in where(project, "short").values())
+    assert places == {"Wrong dates": 90, None: 5}
+
+
+def test_an_answer_that_is_in_a_topic_already_is_not_asked_about(
+    project, refunds, monkeypatch
+):
+    ids = same.answer_ids(project, "want", "card")
+    add(project, 1, "card", E1, refunds, alike=True, by="refit", ids=ids)
+    add(project, 60, "card", E3, alike=True)
+    monkeypatch.setattr(choose, "chat_json", None)
+    monkeypatch.setattr(design, "chat_json", None)
+    assert grow.grow(project.pk, "want") == 0
+    assert set(where(project).values()) == {("Refunds", None)}
 
 
 def test_sessions_without_a_shortfall_are_not_unsorted(project, monkeypatch):

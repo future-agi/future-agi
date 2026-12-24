@@ -15,9 +15,14 @@ were found with). Topics there are keep their ids, names and sessions; a
 person's placements are never touched. New topics and the sessions they take
 are written under a taxonomy version of their own.
 
+MAX_UNITS answers are looked at in one step, at most STEPS steps in a night;
+the next night goes on where the last one stopped, until every unsorted
+answer was looked at. An answer that got a topic takes every other unsorted
+session that gave the same one with it, looked at or not.
+
 What no topic could be made for is not put to the model night after night:
-the lens is tried again once its unsorted answers have grown by a quarter, or
-TRIED_FOR later.
+once all of it was looked at, the lens is tried again when its unsorted
+answers have grown by a quarter, or TRIED_FOR later.
 
 Its spend is logged, never billed: Topics bills per unit read. Without a
 model nothing grows, and a night when either model does not answer changes
@@ -27,8 +32,9 @@ nothing: the next one starts from the same answers.
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import timedelta
+from time import monotonic
 
 import numpy as np
 import structlog
@@ -39,20 +45,28 @@ from django.utils import timezone
 from ee.agenthub.insights.llm import InsightModelError, Spend
 from ee.agenthub.topics import assign, choose, design, discover, drain, summarise
 from ee.agenthub.topics.refit import _next_version, _unit
-from tracer.services.topics import store
+from tracer.services.topics import same, store
 
 logger = structlog.get_logger(__name__)
 
 DAYS = 30
 MIN_SHARE = 0.2
 MIN_UNITS = 50
-# Unsorted answers looked at in one night, picked by a stable hash.
+# Unsorted answers looked at in one step, in the order of a stable hash.
 MAX_UNITS = 5000
-# How long a night's leftovers are remembered, and how many times as many
-# there must be before they are looked at again.
+# Steps in one night. A full one takes about five minutes: 200 questions, eight
+# at a time, of 7 to 10 seconds each with Claude Haiku 5.5, and half a minute
+# in the database of a lens with 600,000 sorted sessions. None begins later
+# than this: the lens's nightly activity ends after 30 minutes.
+STEPS = 4
+BEGIN_WITHIN_S = 15 * 60
+# How long what was looked at is remembered, and how many times as many
+# unsorted answers there must be before they are looked at again.
 TRIED_FOR = timedelta(days=14)
 GROWN = 1.25
 GROWING_STATUSES = ("live", "backfilling")
+# Answers looked up at once (``_before``).
+LOOKUPS = 500
 NEW = "new:"
 
 
@@ -67,9 +81,20 @@ def _tried_key(project, lens_id: str) -> str:
     return f"topics_grow_tried:{project.pk}:{lens_id}"
 
 
-def _unsorted(project, lens_id: str, window) -> tuple[list, float, float]:
-    """(the facts whose answer is in no topic, at most MAX_UNITS; about how
-    many there are; the share of the lens's answers that is)."""
+@dataclass
+class _Pool:
+    """The unsorted answers one step looks at."""
+
+    facts: list
+    # About how many of the lens's answers are in no topic, and their share.
+    without: float = 0.0
+    share: float = 0.0
+    # Where the next step goes on in the hash order; "" when none is left.
+    after: str = ""
+
+
+def _unsorted(project, lens_id: str, window, after: str = "") -> _Pool:
+    """The next MAX_UNITS unsorted rows of the lens behind ``after``."""
     from django.db.models.functions import MD5
 
     rows = store.assignments(project, lens_id, window=window).exclude(
@@ -78,24 +103,26 @@ def _unsorted(project, lens_id: str, window) -> tuple[list, float, float]:
     total = rows.count()
     left = rows.filter(topic__isnull=True)
     count = left.count()
-    if count < MIN_UNITS:
-        return [], 0.0, 0.0
-    picked = (
-        left.select_related("fact")
-        .annotate(order_hash=MD5("unit_id"))
-        .order_by("order_hash", "unit_id")[:MAX_UNITS]
-    )
+    if count < MIN_UNITS and not after:
+        return _Pool([])
+    ordered = left.select_related("fact").annotate(order_hash=MD5("unit_id"))
+    if after:
+        ordered = ordered.filter(order_hash__gt=after)
+    picked = ordered.order_by("order_hash", "unit_id")[:MAX_UNITS]
     seen = 0
+    last = ""
     facts = []
     for row in picked.iterator(chunk_size=500):
         seen += 1
+        last = row.order_hash
         fact = row.fact
         reading = (fact.lens_readings or {}).get(lens_id) or {}
         answer = str(reading.get("answer") or "")
         if assign.takes_part(lens_id, answer, bool(fact.failure_present)):
             facts.append(fact)
     without = count * len(facts) / max(1, seen)
-    return facts, without, without / max(1.0, total - count + without)
+    share = without / max(1.0, total - count + without)
+    return _Pool(facts, without, share, last if seen == MAX_UNITS else "")
 
 
 def _context(project, config, lens: dict, facts: list) -> str:
@@ -126,26 +153,77 @@ def grow(project_id, lens_id: str, *, model_allowed: bool = True) -> int:
         return 0
     now = timezone.now()
     window = (now - timedelta(days=DAYS), now)
-    facts, without, share = _unsorted(project, lens_id, window)
-    if len(facts) < MIN_UNITS or share <= MIN_SHARE:
-        return 0
-    tried = cache.get(_tried_key(project, lens_id))
-    if tried is not None and without < tried * GROWN:
-        return 0
-    texts = {
-        str(fact.id): choose.statement((fact.lens_readings or {}).get(lens_id))
-        for fact in facts
-    }
+    key = _tried_key(project, lens_id)
+    spend = Spend()
+    began = monotonic()
+    looked_at = added = placed = 0
+    for step in range(STEPS):
+        if step and monotonic() - began > BEGIN_WITHIN_S:
+            break
+        tried = cache.get(key) or {}
+        after = tried.get("after") or ""
+        pool = _unsorted(project, lens_id, window, after)
+        if not after and (
+            len(pool.facts) < MIN_UNITS
+            or pool.share <= MIN_SHARE
+            or pool.without < tried.get("left", 0) * GROWN
+        ):
+            break
+        left = tried.get("left", 0)
+        if pool.facts:
+            try:
+                made, moved = _step(project, config, lens, pool, window, now, spend)
+            except InsightModelError:
+                logger.warning(
+                    "topics_grow_model_unavailable", project_id=str(project.id)
+                )
+                break
+            looked_at += len(pool.facts)
+            added += made
+            placed += moved
+            left = max(pool.without - moved, 1.0)
+        cache.set(
+            key,
+            {"after": pool.after, "left": left},
+            timeout=int(TRIED_FOR.total_seconds()),
+        )
+        if not pool.after:
+            break
+    if looked_at:
+        logger.info(
+            "topics_grown",
+            project_id=str(project.id),
+            lens=lens_id,
+            looked_at=looked_at,
+            added=added,
+            placed=placed,
+            cost_usd=round(spend.cost_usd, 6),
+        )
+    return added
+
+
+def _step(project, config, lens, pool: _Pool, window, now, spend) -> tuple[int, int]:
+    """Sorts one step's answers into the topics there are, and into new ones
+    while a large part fits none of them. Returns how many topics it added
+    and how many sessions it placed. InsightModelError when a model does not
+    answer: nothing was written then."""
+    lens_id = lens["id"]
+    facts = pool.facts
+    readings = {fact.id: (fact.lens_readings or {}).get(lens_id) for fact in facts}
+    texts = {pk: choose.statement(reading) for pk, reading in readings.items()}
     question = choose.question_of(lens)
     open_topics = assign.topic_choices(project, lens_id)
-    spend = Spend()
-    chosen: dict[str, str | None] = dict.fromkeys(texts.values())
-    try:
-        if open_topics:
-            chosen = choose.answers(question, open_topics, texts.values(), spend)
-        # The model said that no topic covers these. What it left out is put
-        # to it once more, with the new topics.
-        left = [text for text in texts.values() if chosen.get(text, "") is None]
+    chosen = _before(project, lens_id, texts.values(), open_topics)
+    asked = {text for text in texts.values() if text not in chosen}
+    if open_topics:
+        chosen.update(choose.answers(question, open_topics, asked, spend))
+    else:
+        chosen.update(dict.fromkeys(asked))
+    # The model said that no topic covers these. What it left out is put to
+    # it once more, with the new topics.
+    left = [text for text in texts.values() if chosen.get(text, "") is None]
+    drafts: list[design.Draft] = []
+    if len(left) >= MIN_UNITS and pool.share * len(left) / len(facts) > MIN_SHARE:
         drafts = design.design(
             left[: discover.SAMPLE_SIZE],
             context=_context(project, config, lens, facts),
@@ -156,20 +234,17 @@ def grow(project_id, lens_id: str, *, model_allowed: bool = True) -> int:
                 if not choice.under
             ],
         )
-        if drafts:
-            new = [
-                replace(choice, key=f"{NEW}{choice.key}")
-                for choice in discover.choices_of(drafts)
-            ]
-            rest = [text for text in texts.values() if chosen.get(text) is None]
-            every = [*open_topics, *new]
-            chosen.update(choose.answers(question, every, rest, spend))
-    except InsightModelError:
-        logger.warning("topics_grow_model_unavailable", project_id=str(project.id))
-        return 0
+    if drafts:
+        new = [
+            replace(choice, key=f"{NEW}{choice.key}")
+            for choice in discover.choices_of(drafts)
+        ]
+        rest = [text for text in texts.values() if chosen.get(text) is None]
+        every = [*open_topics, *new]
+        chosen.update(choose.answers(question, every, rest, spend))
     held: dict[str, list] = {}
     for fact in facts:
-        key = chosen.get(texts[str(fact.id)])
+        key = chosen.get(texts[fact.id])
         if key:
             held.setdefault(key, []).append(fact)
     fresh = {
@@ -177,31 +252,43 @@ def grow(project_id, lens_id: str, *, model_allowed: bool = True) -> int:
     }
     found = discover.folded(drafts, fresh, design.least(len(left)))
     old = {key: members for key, members in held.items() if not key.startswith(NEW)}
-    added = _write(project, config, lens_id, found, old, now)
-    placed = sum(len(members) for members in old.values())
-    placed += sum(len(members) for _, members, _ in found)
-    cache.set(
-        _tried_key(project, lens_id),
-        max(without - placed, 1.0),
-        timeout=int(TRIED_FOR.total_seconds()),
-    )
-    logger.info(
-        "topics_grown",
-        project_id=str(project.id),
-        lens=lens_id,
-        unsorted=len(facts),
-        share=round(share, 3),
-        added=added,
-        placed=placed,
-        cost_usd=round(spend.cost_usd, 6),
-    )
-    return added
+    version, spots = _write(project, config, lens_id, found, old, now)
+    placed = sum(len(members) for _, _, members in spots)
+    where = {
+        texts[fact.id]: (topic_id, sub_id)
+        for topic_id, sub_id, members in spots
+        for fact in members
+    }
+    answers = {
+        str((readings[fact.id] or {}).get("answer") or "")
+        for _, _, members in spots
+        for fact in members
+    }
+    placed += _spread(project, config, lens_id, where, answers, window, version, now)
+    return sum(1 + len(subs) for _, _, subs in found), placed
 
 
-def _write(project, config, lens_id: str, found, old: dict, now) -> int:
+def _before(project, lens_id: str, texts, open_topics) -> dict[str, str | None]:
+    """{answer: the open topic or subtopic that a session with exactly this
+    answer is in already} (``same``): it is not asked about again."""
+    keys = {choice.key for choice in open_topics}
+    distinct = sorted({text for text in texts if text})
+    found: dict[str, str | None] = {}
+    for start in range(0, len(distinct), LOOKUPS):
+        some = set(distinct[start : start + LOOKUPS])
+        before = same.sorted_before(project, {lens_id: some}).get(lens_id, {})
+        for text, (topic_id, sub_id) in before.items():
+            key = sub_id if sub_id in keys else topic_id
+            if key in keys:
+                found[text] = key
+    return found
+
+
+def _write(project, config, lens_id: str, found, old: dict, now) -> tuple[int, list]:
     """The new topics with their centroids and sessions, and the sessions
     that fit a topic there was, in one transaction. Every centroid the lens
-    sorts against is carried into the new version (``refit``)."""
+    sorts against is carried into the new version (``refit``). Returns the
+    version and [(topic id, subtopic id, the facts put there)]."""
     from tracer.models.topics import Topic, TopicCentroid, TopicOrigin
 
     model = config.embed_model or ""
@@ -269,8 +356,9 @@ def _write(project, config, lens_id: str, found, old: dict, now) -> int:
             )
             _count_centroids(project, lens_id, version, len(rows))
         for topic_id, sub_id, members in spots:
-            _place(project, lens_id, topic_id, sub_id, members, version, now)
-    return sum(1 + len(subs) for _, _, subs in found)
+            ids = [fact.id for fact in members]
+            _place(project, lens_id, topic_id, sub_id, ids, version, now)
+    return version, spots
 
 
 def _count_centroids(project, lens_id: str, version: int, count: int) -> None:
@@ -281,16 +369,17 @@ def _count_centroids(project, lens_id: str, version: int, count: int) -> None:
     ).update(centroid_count=count)
 
 
-def _place(project, lens_id, topic_id, sub_id, members, version, now) -> None:
-    """Moves the members' rows that are still in no topic."""
+def _place(project, lens_id, topic_id, sub_id, fact_ids, version, now) -> int:
+    """Moves the facts' rows that are still in no topic; returns how many."""
     from tracer.models.topics import TopicAssignment
 
-    TopicAssignment.no_workspace_objects.filter(
+    rows = TopicAssignment.no_workspace_objects.filter(
         project=project,
         lens=lens_id,
         topic__isnull=True,
-        fact_id__in=[fact.id for fact in members],
-    ).exclude(assigned_by=store.HUMAN).update(
+        fact_id__in=fact_ids,
+    ).exclude(assigned_by=store.HUMAN)
+    moved: int = rows.update(
         topic_id=topic_id,
         sub_topic_id=sub_id,
         distance=None,
@@ -298,3 +387,44 @@ def _place(project, lens_id, topic_id, sub_id, members, version, now) -> None:
         taxonomy_version=version,
         updated_at=now,
     )
+    return moved
+
+
+def _spread(
+    project, config, lens_id: str, where: dict, answers: set, window, version, now
+) -> int:
+    """Puts every other unsorted session whose answer is one of ``where``
+    ({answer: (topic id, subtopic id)}) there too, whether a step looked at
+    it or not: equal answers are never sorted apart. ``answers`` are the same
+    answers as they are stored. One day of the window at a time, so what is
+    held is bounded. Returns how many moved."""
+    from django.db.models.fields.json import KeyTextTransform, KeyTransform
+
+    reading = KeyTransform(lens_id, "fact__lens_readings")
+    moved = 0
+    day = window[0]
+    while where and day < window[1]:
+        until = min(day + timedelta(days=1), window[1])
+        rows = (
+            store.assignments(project, lens_id, window=(day, until))
+            .filter(topic__isnull=True)
+            .exclude(assigned_by=store.HUMAN)
+            .annotate(said=reading, answer=KeyTextTransform("answer", reading))
+            .filter(answer__in=answers)
+            .values_list("fact_id", "said", "fact__failure_present")
+        )
+        spots: dict[tuple, list] = {}
+        for fact_id, said, failed in rows:
+            place = where.get(choose.statement(said))
+            answer = str(said.get("answer") or "")
+            if place and assign.takes_part(lens_id, answer, bool(failed)):
+                spots.setdefault(place, []).append(fact_id)
+        if spots:
+            with transaction.atomic():
+                store.lock_for_write(project, config)
+                for (topic_id, sub_id), ids in spots.items():
+                    moved += _place(
+                        project, lens_id, topic_id, sub_id, ids, version, now
+                    )
+        day = until
+    return moved
