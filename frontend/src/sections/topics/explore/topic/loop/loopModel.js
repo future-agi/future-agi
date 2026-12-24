@@ -379,6 +379,31 @@ export function watchKind({ basic, now, threshold }) {
 
 // The alert a count goal saves: back under N units a day.
 export const COUNT_KIND = "volume_below";
+// The rate alerts Watch after release saves, the drop below first.
+export const WATCH_RATE_KINDS = ["measure_below", "measure_above"];
+
+/** The rate Watch after release watches: errors on a basic read. */
+export const watchMeasure = ({ basic }) =>
+  basic ? "error_share" : "resolution_rate";
+
+/**
+ * The topic's alert Watch after release shows and changes, from the
+ * topic's alert list (E39): a count goal's alert, else the rate alert on
+ * the step's measure (of `kind` when given). A topic keeps one alert per
+ * condition and measure, so another measure's alert is never it. Null when
+ * there is none.
+ */
+export function watchAlert(alerts, { counts, measure, kind = null }) {
+  const list = Array.isArray(alerts) ? alerts : [];
+  if (counts) return list.find((alert) => alert?.kind === COUNT_KIND) ?? null;
+  return (
+    (kind ? [kind] : WATCH_RATE_KINDS)
+      .map((each) =>
+        list.find((alert) => alert?.kind === each && alert.measure === measure),
+      )
+      .find(Boolean) ?? null
+  );
+}
 
 /**
  * "Refund status is back above 90%" (or, on a count goal, "Said it was done

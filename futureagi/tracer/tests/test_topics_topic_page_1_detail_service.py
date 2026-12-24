@@ -1401,6 +1401,45 @@ def test_the_measure_line_leads_when_the_default_alert_saves_two(
     assert alert["threshold"] == pytest.approx(0.5)
 
 
+def test_the_page_measures_alert_leads_when_two_measures_have_one(
+    observe_project, config
+):
+    """A topic may hold the same condition on two measures; the page reads
+    the one on its own measure, whichever was saved last."""
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 3)
+
+    def save(measure, threshold):
+        return alerts.save_alert(
+            observe_project,
+            organization=observe_project.organization,
+            workspace=observe_project.workspace,
+            user=None,
+            topic=refunds,
+            lens="want",
+            kind="measure_below",
+            measure=measure,
+            threshold=threshold,
+            emails=["owner@example.com"],
+        )
+
+    resolution = save("resolution_rate", 0.8)
+    satisfied = save("satisfied_share", 0.6)
+
+    alert = read(observe_project, refunds)["alert"]
+    assert alert["id"] == str(resolution.id)
+    assert alert["measure"] == "resolution_rate"
+    other = read(observe_project, refunds, measure_id="satisfied_share")["alert"]
+    assert other["id"] == str(satisfied.id)
+
+    # A row saved before the measure was stored reads as the default one.
+    resolution.filters = {k: v for k, v in resolution.filters.items() if k != "measure"}
+    resolution.save()
+    legacy = read(observe_project, refunds)["alert"]
+    assert legacy["id"] == str(resolution.id)
+    assert legacy["measure"] == "resolution_rate"
+
+
 def test_the_chart_draws_the_changes_marked_as_expected(observe_project, config):
     """A change marked as expected is a break on every chart of the
     project: the topic page lists it with its explainer name, beside the

@@ -13,7 +13,14 @@ import {
   useTopicAlerts,
 } from "../../api/alertsApi";
 import ConfirmStepDrawer from "../ConfirmStepDrawer";
-import { COUNT_KIND, capital, watchCondition, watchKind } from "./loopModel";
+import {
+  COUNT_KIND,
+  capital,
+  watchAlert,
+  watchCondition,
+  watchKind,
+  watchMeasure,
+} from "./loopModel";
 import { CreatedDrawer, LoopStep } from "./LoopParts";
 import { GoalBullet } from "./LoopVisuals";
 
@@ -24,9 +31,6 @@ import { GoalBullet } from "./LoopVisuals";
 // topic's alert is on; the page reads that alert back on every request.
 
 const HTTPS = /^https:\/\/\S+$/i;
-// The topic alerts this step saves, and so the ones it can change in place.
-// A growth alert on the topic is a different condition.
-const WATCH_KINDS = new Set(["measure_below", "measure_above", COUNT_KIND]);
 
 export default function WatchStep({
   n,
@@ -55,15 +59,12 @@ export default function WatchStep({
       mounted.current = false;
     };
   }, []);
-  const targetMeasure = basic ? "error_share" : "resolution_rate";
-  const ours = counts
-    ? alert?.kind === COUNT_KIND
-    : alert?.measure === targetMeasure && alert?.kind !== COUNT_KIND;
-  const alarm = ours ? alert : null;
-  // The alert a save changes rather than adds to. Its condition may flip
-  // (an older one watched for a drop below), so it is matched by id, not
-  // by kind, or the old one would stay and keep firing.
-  const editing = alarm && WATCH_KINDS.has(alarm.kind) ? alarm : null;
+  const targetMeasure = watchMeasure({ basic });
+  // The alert a save changes rather than adds to (watchAlert picks it from
+  // the topic's alerts). Its condition may flip (an older one watched for
+  // a drop below), so it is matched by id, not by kind, or the old one
+  // would stay and keep firing.
+  const editing = alert ?? null;
   const startThreshold = () => {
     if (counts) return String(Math.round(editing?.threshold ?? countGoal.goal));
     const share = editing?.threshold ?? (basic ? 0.05 : goal ?? 0.9);
@@ -176,10 +177,18 @@ export default function WatchStep({
       };
       // An alert already on the topic is changed in place, as a save over
       // the same condition is: turned back on, and a blank email keeps its
-      // recipients.
-      const variables = alertId
+      // recipients. The topic's alert of the kind being saved is that
+      // alert, else the one shown: one condition, one alert.
+      const sameKind = watchAlert(saved.data?.alerts, {
+        counts,
+        measure: targetMeasure,
+        kind,
+      });
+      const changeId =
+        sameKind && sameKind.id !== removedAlertId ? sameKind.id : alertId;
+      const variables = changeId
         ? {
-            alertId,
+            alertId: changeId,
             body: {
               ...body,
               is_mute: false,
@@ -412,6 +421,7 @@ WatchStep.propTypes = {
   // The falls-short lens's goal, units a day ({now, goal}): the alert
   // tells you when the topic is back under it.
   countGoal: PropTypes.object,
+  // The topic's alert this step watches with (watchAlert), if any.
   alert: PropTypes.object,
   filtered: PropTypes.bool,
   open: PropTypes.bool.isRequired,

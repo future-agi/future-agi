@@ -3,7 +3,7 @@
 
 An alert is an Observe alert monitor with a topic metric type, so it is also
 listed in Observe › Alerts with its type's label. A second alert for the same
-topic, grouping and condition updates the first. An alert on a hidden or
+topic, grouping, condition and measure updates the first. An alert on a hidden or
 merged topic can't be added or turned back on, and reads as disabled as soon
 as the topic is hidden, without waiting for the hourly check. Project-wide
 drop, growth and new-topic alerts carry no topic. Viewers may read but not
@@ -14,7 +14,9 @@ The live value the rows show is stubbed.
 
 from __future__ import annotations
 
+import json
 import uuid
+from pathlib import Path
 
 import pytest
 from rest_framework import status
@@ -31,6 +33,14 @@ pytestmark = pytest.mark.django_db
 
 ALERTS = "/tracer/topics/alerts/"
 SLACK = "https://hooks.slack.com/services/T000/B000/topics-fixture"
+SAME_CONDITION = json.loads(
+    (
+        Path(__file__).resolve().parents[3]
+        / "api_contracts"
+        / "topics"
+        / "alert-same-condition-cases.json"
+    ).read_text()
+)
 
 
 @pytest.fixture(autouse=True)
@@ -130,6 +140,85 @@ def test_a_second_alert_for_the_same_condition_updates_the_first(
     # No webhook on the second call keeps the saved one.
     assert monitor.slack_webhook_url == SLACK
     assert monitor.name.endswith("below 80%")
+
+
+def test_an_alert_on_another_measure_is_a_second_alert(auth_client, observe_project):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    first = create(auth_client, observe_project, topic_id=str(refunds.id))
+    second = create(
+        auth_client,
+        observe_project,
+        topic_id=str(refunds.id),
+        measure="satisfied_share",
+        threshold=0.6,
+    )
+
+    assert second.status_code == status.HTTP_200_OK, second.content
+    first_id = first.json()["result"]["alert"]["id"]
+    assert second.json()["result"]["alert"]["id"] != first_id
+    assert UserAlertMonitor.objects.filter(project=observe_project).count() == 2
+    kept = UserAlertMonitor.objects.get(id=first_id)
+    assert kept.filters["measure"] == "resolution_rate"
+    assert kept.critical_threshold_value == 0.85
+    rows = listed(auth_client, observe_project, topic_id=str(refunds.id)).json()
+    assert sorted(row["measure"] for row in rows["result"]["alerts"]) == [
+        "resolution_rate",
+        "satisfied_share",
+    ]
+
+
+def test_an_alert_saved_without_a_measure_is_updated_on_the_default_one(
+    auth_client, observe_project
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    first = create(auth_client, observe_project, topic_id=str(refunds.id))
+    old = UserAlertMonitor.objects.get(id=first.json()["result"]["alert"]["id"])
+    old.filters = {k: v for k, v in old.filters.items() if k != "measure"}
+    old.save()
+
+    again = create(
+        auth_client, observe_project, topic_id=str(refunds.id), threshold=0.8
+    )
+
+    assert again.status_code == status.HTTP_200_OK, again.content
+    assert again.json()["result"]["alert"]["id"] == str(old.id)
+    monitors = UserAlertMonitor.objects.filter(project=observe_project)
+    assert monitors.count() == 1
+    assert monitors.get().filters["measure"] == "resolution_rate"
+
+
+@pytest.mark.parametrize(
+    "case", SAME_CONDITION["cases"], ids=[c["name"] for c in SAME_CONDITION["cases"]]
+)
+def test_when_a_save_updates_the_saved_alert(observe_project, case):
+    """The frontend's sameTopicAlert and trackedAlerts read the same cases."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+
+    def save(spec, on_topic):
+        return alerts.save_alert(
+            observe_project,
+            organization=observe_project.organization,
+            workspace=observe_project.workspace,
+            user=None,
+            topic=refunds if on_topic else None,
+            lens=spec["lens"],
+            kind=spec["kind"],
+            measure=spec["measure"],
+            threshold=0.5,
+            slack_webhook_url=SLACK,
+        )
+
+    saved = save(case["saved"], case["saved"]["topic"])
+    if case.get("stored_without_measure"):
+        saved.filters = {k: v for k, v in saved.filters.items() if k != "measure"}
+        saved.save()
+
+    again = save(case["save"], True)
+
+    assert (again.id == saved.id) is case["updates"]
 
 
 def test_one_monitor_per_condition(auth_client, observe_project):

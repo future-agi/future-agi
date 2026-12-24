@@ -768,6 +768,7 @@ describe("A topic's alert from its explanation", () => {
         topic_id: TOPIC_ID,
         lens: "want",
         kind: "measure_drop_points",
+        measure: "resolution_rate",
       },
     ]);
     renderPage({ user: { email: "ana@example.com" } });
@@ -784,5 +785,30 @@ describe("A topic's alert from its explanation", () => {
     expect(axios.post.mock.calls[0][1]).not.toHaveProperty("emails");
     await waitFor(() => expect(toasts("success")).toHaveLength(1));
     expect(toasts("success")[0][0]).toBe(`Alert updated: ${NAME}`);
+  });
+
+  it("creates a new alert, with its own recipient, when the same condition watches another measure", async () => {
+    listTopicAlerts([
+      {
+        id: "other-measure",
+        name: "Topic · Refund status · satisfied share drops 5 points",
+        topic_id: TOPIC_ID,
+        lens: "want",
+        kind: "measure_drop_points",
+        measure: "satisfied_share",
+      },
+    ]);
+    renderPage({ user: { email: "ana@example.com" } });
+    const drawer = await openAlert("Alert on repeat");
+    await within(drawer).findByRole("textbox", { name: /Email recipient/ });
+    expect(within(drawer).queryByTestId("why-alert-replaces")).toBeNull();
+    fireEvent.click(createButton(drawer));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(axios.post.mock.calls[0][1]).toMatchObject({
+      measure: "resolution_rate",
+      emails: ["ana@example.com"],
+    });
+    await waitFor(() => expect(toasts("success")).toHaveLength(1));
+    expect(toasts("success")[0][0]).toBe(`Alert created: ${NAME}`);
   });
 });

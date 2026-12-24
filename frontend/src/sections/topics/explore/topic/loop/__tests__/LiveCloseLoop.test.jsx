@@ -139,6 +139,9 @@ const ON = {
   kind: "measure_above",
   status: "on",
 };
+// The topic's alerts (E39), as the loop reads them.
+const topicAlerts = (...alerts) =>
+  h.alerts.mockReturnValue({ data: { alerts } });
 const DATASET = "Refund status · cases from Dec 14";
 const STEPS = /^(Create eval|Build dataset|Simulate fix|Watch after release)$/;
 
@@ -304,7 +307,8 @@ describe("Close the loop's head", () => {
   it("counts a step done when what it made exists", () => {
     h.evalTask = { data: { id: TASK, status: "running" }, isLoading: false };
     h.dataset = { data: { id: "d1", name: DATASET }, isLoading: false };
-    mount({ alert: ON });
+    topicAlerts(ON);
+    mount();
     expect(within(card()).getByText("3/4 done")).toBeVisible();
     expect(tile("Create eval")).toHaveAttribute("data-step-done", "true");
     expect(tile("Build dataset")).toHaveAttribute("data-step-done", "true");
@@ -344,7 +348,8 @@ describe("Close the loop's head", () => {
   });
 
   it("does not count a muted alert", () => {
-    mount({ alert: { ...ON, status: "muted" } });
+    topicAlerts({ ...ON, status: "muted" });
+    mount();
     expect(within(card()).getByText("0/4 done")).toBeVisible();
   });
 
@@ -792,18 +797,12 @@ describe("Watch after release", () => {
   });
 
   it("keeps a saved alert's recipients when it is changed", async () => {
-    h.alerts.mockReturnValue({
-      data: {
-        alerts: [
-          {
-            ...ON,
-            threshold: 0.85,
-            send_to: { slack: true, emails: ["ops@example.com"] },
-          },
-        ],
-      },
+    topicAlerts({
+      ...ON,
+      threshold: 0.85,
+      send_to: { slack: true, emails: ["ops@example.com"] },
     });
-    mount({ alert: { ...ON, threshold: 0.85 } });
+    mount();
     fireEvent.click(tile("Watch after release"));
     const view = await drawer("Alert: Refund status is back above 85%");
     fireEvent.click(within(view).getByRole("button", { name: "Change alert" }));
@@ -823,6 +822,94 @@ describe("Watch after release", () => {
     );
   });
 
+  // The page leads with the alert on its own measure; the step watches the
+  // resolution rate whichever measure the page shows.
+  const elsewhere = {
+    id: "a9",
+    measure: "satisfied_share",
+    kind: "measure_below",
+    status: "on",
+    threshold: 0.6,
+    send_to: { slack: false, emails: ["cx@example.com"] },
+  };
+
+  it("changes the resolution alert when another measure's alert leads", async () => {
+    topicAlerts(elsewhere, {
+      ...ON,
+      threshold: 0.85,
+      send_to: { slack: false, emails: ["ops@example.com"] },
+    });
+    mount();
+    expect(tile("Watch after release")).toHaveAttribute(
+      "data-step-done",
+      "true",
+    );
+    fireEvent.click(tile("Watch after release"));
+    const view = await drawer("Alert: Refund status is back above 85%");
+    fireEvent.click(within(view).getByRole("button", { name: "Change alert" }));
+    const panel = await drawer("Watch after release");
+    expect(within(panel).getByLabelText("Email recipient")).toHaveValue(
+      "ops@example.com",
+    );
+    fireEvent.click(within(panel).getByRole("button", { name: "Save alert" }));
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
+    const { alertId, body } = h.save.mock.calls[0][0];
+    expect(alertId).toBe("a1");
+    expect(body).toMatchObject({ measure: "resolution_rate" });
+    expect(body).not.toHaveProperty("emails");
+  });
+
+  it("adds a resolution alert when only another measure has one", async () => {
+    topicAlerts(elsewhere);
+    mount();
+    expect(tile("Watch after release")).toHaveAttribute(
+      "data-step-done",
+      "false",
+    );
+    fireEvent.click(tile("Watch after release"));
+    const panel = await drawer("Watch after release");
+    fireEvent.click(within(panel).getByRole("button", { name: "Save alert" }));
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
+    const call = h.save.mock.calls[0][0];
+    expect(call).not.toHaveProperty("alertId");
+    expect(call.body).toMatchObject({
+      measure: "resolution_rate",
+      emails: ["me@example.com"],
+    });
+  });
+
+  it("changes the alert of the kind it saves when the topic has both", async () => {
+    // 61% now, under 85%: the save watches for it to get back above.
+    topicAlerts(
+      {
+        id: "below",
+        measure: "resolution_rate",
+        kind: "measure_below",
+        status: "on",
+        threshold: 0.85,
+        send_to: { slack: false, emails: ["ops@example.com"] },
+      },
+      {
+        id: "above",
+        measure: "resolution_rate",
+        kind: "measure_above",
+        status: "on",
+        threshold: 0.95,
+        send_to: { slack: false, emails: ["cx@example.com"] },
+      },
+    );
+    mount();
+    fireEvent.click(tile("Watch after release"));
+    const view = await drawer(/^Alert: /);
+    fireEvent.click(within(view).getByRole("button", { name: "Change alert" }));
+    const panel = await drawer("Watch after release");
+    fireEvent.click(within(panel).getByRole("button", { name: "Save alert" }));
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
+    const { alertId, body } = h.save.mock.calls[0][0];
+    expect(body.kind).toBe("measure_above");
+    expect(alertId).toBe("above");
+  });
+
   it("opens by address when Alert me asks for it", async () => {
     mount();
     fireEvent.click(screen.getByRole("button", { name: "Ask for the alert" }));
@@ -830,7 +917,8 @@ describe("Watch after release", () => {
   });
 
   it("opens the alert it made from the done step, with Undo", async () => {
-    mount({ alert: { ...ON, threshold: 0.85 } });
+    topicAlerts({ ...ON, threshold: 0.85 });
+    mount();
     fireEvent.click(tile("Watch after release"));
     const view = await drawer("Alert: Refund status is back above 85%");
     fireEvent.click(within(view).getByRole("button", { name: "Undo" }));
@@ -888,10 +976,14 @@ describe("Watch after release", () => {
   });
 
   it("counts the step done while a back-under alert is on", () => {
-    mount({
-      ...short,
-      alert: { id: "a2", kind: "volume_below", threshold: 640, status: "on" },
+    topicAlerts({
+      id: "a2",
+      kind: "volume_below",
+      measure: "topic_volume",
+      threshold: 640,
+      status: "on",
     });
+    mount(short);
     expect(tile("Watch after release")).toHaveAttribute(
       "data-step-done",
       "true",

@@ -1,0 +1,43 @@
+{
+  "description": "When a topic alert save updates an alert already saved rather than adding one. The backend decides (save_alert in futureagi/tracer/services/topics/alerts.py); the frontend reads the same rule to say Update or Create and whose recipients the form starts with (sameTopicAlert in frontend/src/sections/topics/why/whyAlerts.js, trackedAlerts in frontend/src/sections/topics/explore/topic/trackModel.js, watchAlert in frontend/src/sections/topics/explore/topic/loop/loopModel.js). Read by futureagi/tracer/tests/test_topics_topic_page_2_alerts_api.py and both helpers' vitest files, so the copies cannot drift apart unnoticed. Hand-written, not generated. saved: the alert already there, as the alert list (E39) shows it; topic false is a project-wide alert (topic_id null). stored_without_measure: the row was saved before the measure was stored (the list still shows the default measure). save: the new alert on the same topic. updates: whether the save changes the saved alert.",
+  "cases": [
+    {
+      "name": "the same condition on the same measure",
+      "saved": {"topic": true, "lens": "want", "kind": "measure_below", "measure": "resolution_rate"},
+      "save": {"lens": "want", "kind": "measure_below", "measure": "resolution_rate"},
+      "updates": true
+    },
+    {
+      "name": "the same condition on another measure",
+      "saved": {"topic": true, "lens": "want", "kind": "measure_below", "measure": "satisfied_share"},
+      "save": {"lens": "want", "kind": "measure_below", "measure": "resolution_rate"},
+      "updates": false
+    },
+    {
+      "name": "a row saved before the measure was stored, saved again on the default measure",
+      "saved": {"topic": true, "lens": "want", "kind": "measure_below", "measure": "resolution_rate"},
+      "stored_without_measure": true,
+      "save": {"lens": "want", "kind": "measure_below", "measure": "resolution_rate"},
+      "updates": true
+    },
+    {
+      "name": "a row saved before the measure was stored, saved on another measure",
+      "saved": {"topic": true, "lens": "want", "kind": "measure_below", "measure": "resolution_rate"},
+      "stored_without_measure": true,
+      "save": {"lens": "want", "kind": "measure_below", "measure": "satisfied_share"},
+      "updates": false
+    },
+    {
+      "name": "another condition on the same measure",
+      "saved": {"topic": true, "lens": "want", "kind": "measure_drop_points", "measure": "resolution_rate"},
+      "save": {"lens": "want", "kind": "measure_below", "measure": "resolution_rate"},
+      "updates": false
+    },
+    {
+      "name": "a project-wide alert of the same condition",
+      "saved": {"topic": false, "lens": "want", "kind": "measure_drop_points", "measure": "resolution_rate"},
+      "save": {"lens": "want", "kind": "measure_drop_points", "measure": "resolution_rate"},
+      "updates": false
+    }
+  ]
+}
