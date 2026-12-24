@@ -22,7 +22,7 @@ func retryConsumesHold(rc *models.RequestContext) bool {
 			continue
 		}
 		inclusive := a.Pricing != nil && a.Pricing.ReservePrice != nil && a.Pricing.ReservePrice.Inclusive != nil
-		return a.CredentialType == models.CredentialManaged && (inclusive || a.DispatchedWithoutUsage || a.PromptTokens+a.CompletionTokens > 0 || (a.Usage != nil && a.Usage.Cost != nil && *a.Usage.Cost > 0))
+		return a.BilledByUsage() || a.CredentialType == models.CredentialManaged && (inclusive || a.DispatchedWithoutUsage)
 	}
 	return false
 }

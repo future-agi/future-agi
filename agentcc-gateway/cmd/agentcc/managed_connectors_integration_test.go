@@ -387,6 +387,9 @@ func TestManagedConnectorsEndToEnd_DjangoAddProbeCallAndLedger(t *testing.T) {
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
 	mux.HandleFunc("/mcp", mcpSrv.HandlePost)
+	mux.HandleFunc("/mcp/v/{vs_id}", func(w http.ResponseWriter, r *http.Request) {
+		mcpSrv.HandlePost(w, mcp.WithVirtualServer(r, r.PathValue("vs_id")))
+	})
 
 	gwHTTP := httptest.NewServer(mux)
 	t.Cleanup(gwHTTP.Close)
@@ -476,10 +479,8 @@ func TestManagedConnectorsEndToEnd_DjangoAddProbeCallAndLedger(t *testing.T) {
 					},
 				},
 				"virtual_servers": map[string]any{
-					"default": map[string]any{
-						"members": []string{"tavily", "brave-search"},
-						"access":  map[string]any{"default_for_org": true},
-					},
+					"tavily":       map[string]any{"id": "vs_01M4ZEB9E0J3AADR85Z4T4421X", "members": []string{"tavily"}},
+					"brave-search": map[string]any{"id": "vs_01M4ZEB9E0J3AADR85Z4T4422X", "members": []string{"brave-search"}},
 				},
 			},
 		}
@@ -498,8 +499,9 @@ func TestManagedConnectorsEndToEnd_DjangoAddProbeCallAndLedger(t *testing.T) {
 		t.Fatalf("PUT org config HTTP %d: %s", pushResp.StatusCode, string(pushBody))
 	}
 
-	// Helper to send real JSON-RPC requests to gateway POST /mcp over HTTP.
-	mcpPost := func(session, method string, params any) (string, map[string]any) {
+	// Helper to send real JSON-RPC requests to the gateway over HTTP: to /mcp, or
+	// to the endpoint of one connector's own virtual server.
+	mcpPost := func(endpoint, session, method string, params any) (string, map[string]any) {
 		t.Helper()
 		payload, _ := json.Marshal(map[string]any{
 			"jsonrpc": "2.0",
@@ -507,7 +509,7 @@ func TestManagedConnectorsEndToEnd_DjangoAddProbeCallAndLedger(t *testing.T) {
 			"method":  method,
 			"params":  params,
 		})
-		req, _ := http.NewRequest(http.MethodPost, gwHTTP.URL+"/mcp", bytes.NewReader(payload))
+		req, _ := http.NewRequest(http.MethodPost, gwHTTP.URL+endpoint, bytes.NewReader(payload))
 		req.Header.Set("Authorization", "Bearer caller-key-e2e")
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json, text/event-stream")
@@ -516,41 +518,62 @@ func TestManagedConnectorsEndToEnd_DjangoAddProbeCallAndLedger(t *testing.T) {
 		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
-			t.Fatalf("POST /mcp %s: %v", method, err)
+			t.Fatalf("POST %s %s: %v", endpoint, method, err)
 		}
 		raw, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("POST /mcp %s HTTP %d: %s", method, resp.StatusCode, string(raw))
+			t.Fatalf("POST %s %s HTTP %d: %s", endpoint, method, resp.StatusCode, string(raw))
 		}
 		var out map[string]any
 		if err := json.Unmarshal(raw, &out); err != nil {
-			t.Fatalf("POST /mcp %s decode: %v (%s)", method, err, string(raw))
+			t.Fatalf("POST %s %s decode: %v (%s)", endpoint, method, err, string(raw))
 		}
 		if errObj, hasErr := out["error"]; hasErr && errObj != nil {
-			t.Fatalf("POST /mcp %s returned jsonrpc error: %v", method, errObj)
+			t.Fatalf("POST %s %s returned jsonrpc error: %v", endpoint, method, errObj)
 		}
 		return resp.Header.Get("MCP-Session-Id"), out
 	}
 
-	// 8. Step C: Real MCP initialize -> tools/list -> tools/call over HTTP for BOTH tavily and brave-search.
-	session, _ := mcpPost("", "initialize", map[string]any{
-		"protocolVersion": mcp.ProtocolVersion,
-		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]any{"name": "e2e-client", "version": "1.0.0"},
-	})
-	if session == "" {
-		t.Fatal("gateway initialize returned empty MCP-Session-Id")
+	// 8. Step C: Real MCP initialize -> tools/list -> tools/call over HTTP for BOTH
+	// tavily and brave-search, each on its own virtual server and not on /mcp.
+	open := func(endpoint string) (session, tools string) {
+		t.Helper()
+		session, _ = mcpPost(endpoint, "", "initialize", map[string]any{
+			"protocolVersion": mcp.ProtocolVersion,
+			"capabilities":    map[string]any{},
+			"clientInfo":      map[string]any{"name": "e2e-client", "version": "1.0.0"},
+		})
+		if session == "" {
+			t.Fatalf("initialize on %s returned empty MCP-Session-Id", endpoint)
+		}
+		_, listed := mcpPost(endpoint, session, "tools/list", map[string]any{})
+		raw, _ := json.Marshal(listed)
+		return session, string(raw)
 	}
-
-	_, listResp := mcpPost(session, "tools/list", map[string]any{})
-	listRaw, _ := json.Marshal(listResp)
-	if !strings.Contains(string(listRaw), "tavily__tavily_search") || !strings.Contains(string(listRaw), "brave-search__web_search") {
-		t.Fatalf("tools/list missing expected managed tools: %s", string(listRaw))
+	ownEndpoint := func(connector string) string {
+		t.Helper()
+		id, _ := orgPayload["mcp"].(map[string]any)["virtual_servers"].(map[string]any)[connector].(map[string]any)["id"].(string)
+		if id == "" {
+			t.Fatalf("connector %s has no virtual server of its own", connector)
+		}
+		return "/mcp/v/" + id
+	}
+	if _, tools := open("/mcp"); strings.Contains(tools, "tavily_search") || strings.Contains(tools, "web_search") {
+		t.Fatalf("a connector's tools are listed on /mcp: %s", tools)
+	}
+	tavilyEndpoint, braveEndpoint := ownEndpoint("tavily"), ownEndpoint("brave-search")
+	tavilySession, tavilyTools := open(tavilyEndpoint)
+	if !strings.Contains(tavilyTools, "tavily__tavily_search") || strings.Contains(tavilyTools, "web_search") {
+		t.Fatalf("tools/list on tavily's own virtual server: %s", tavilyTools)
+	}
+	braveSession, braveTools := open(braveEndpoint)
+	if !strings.Contains(braveTools, "brave-search__web_search") || strings.Contains(braveTools, "tavily_search") {
+		t.Fatalf("tools/list on brave-search's own virtual server: %s", braveTools)
 	}
 
 	// Call Tavily managed connector over HTTP.
-	_, tavilyRes := mcpPost(session, "tools/call", map[string]any{
+	_, tavilyRes := mcpPost(tavilyEndpoint, tavilySession, "tools/call", map[string]any{
 		"name":      "tavily__tavily_search",
 		"arguments": map[string]any{"query": "managed connectors"},
 	})
@@ -560,7 +583,7 @@ func TestManagedConnectorsEndToEnd_DjangoAddProbeCallAndLedger(t *testing.T) {
 	}
 
 	// Call Brave Search managed REST connector over HTTP.
-	_, braveRes := mcpPost(session, "tools/call", map[string]any{
+	_, braveRes := mcpPost(braveEndpoint, braveSession, "tools/call", map[string]any{
 		"name":      "brave-search__web_search",
 		"arguments": map[string]any{"q": "future agi"},
 	})

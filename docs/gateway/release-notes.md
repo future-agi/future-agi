@@ -648,9 +648,12 @@ the text of `error.message`. **What to do:** match `upstream_status` instead.
   blocks then closed the session with `guardrail_unavailable` at the next text,
   and one that only logs noted a hit for each text, whatever it said. The checks
   now go on until the session ends.
-- A voice session that is open when the gateway stops is closed with
-  `server_shutdown`, after the time that other requests have to finish, and its
-  use is recorded.
+- A voice session that is open when the gateway stops is closed with code 1012
+  and the reason `server_shutdown`, after the time that other requests have to
+  finish, and its use is recorded. A gateway that is killed, or told to stop a
+  second time meanwhile, records none of it or only a part. A session on
+  `/v1/realtime` gets the same code; it was 1000, which many clients take for the
+  end.
 
 Proof: `TestSpeechRelayOrgBYOKRealtimeGuardrails`,
 `TestShutdownEndsAVoiceSessionAndRecordsItsUse`.
@@ -1495,6 +1498,43 @@ Proof: `agentcc/tests/test_connector_key_vault.py`,
 nothing for a new connector. For a key that an org config already holds, follow the
 steps in the next section, or remove the connector and add it again.
 
+### A connector from the catalog gets its own virtual server
+
+- `POST /agentcc/connectors/apps/<app>/add/` puts the connector on its own virtual
+  server, and only there. It does not touch the default virtual server or the access
+  default of the organization. Which tools run at once and which ask first follows the
+  catalog's rules for each tool.
+- An add lists the provider's tools first. If the provider refuses the key, does not
+  answer, or the gateway cannot be reached, the add is refused and nothing is saved.
+  The answer says which of these it was.
+- A connector that takes a key needs the key in the add: `credential.value`, or
+  `credential.parts` where a provider takes two values, such as an email and a token.
+  Without it, the answer is 400.
+- A second add of the same app answers 409 `connector_already_added`.
+- For an app whose people sign in, the organization sets up its OAuth app first. Until
+  then the answer is 409.
+- An add counts toward the limit of 10 tool listings a minute for one organization.
+- `DELETE` on the same address removes the connector with its virtual server, its key
+  and its tool pins. The other MCP servers and the access settings stay as they are.
+- If MCP is turned off for the deployment, the add answers 404. If
+  `AGENTCC_MCP_CATALOG_ENABLED`, `AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED` or
+  `AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED` is off, the add and the removal answer 409.
+
+**Who notices:** administrators who add connectors, and scripts that call this route.
+Clients use the address of the connector's own virtual server.
+
+**What to do:** nothing for a new installation. A build from before this release may
+have put connectors on the default virtual server. They stay as they are. To move one,
+remove it, check the members of the default virtual server and the access default, and
+add it again. A deployment with its own connectors runtime sets
+`AGENTCC_CONNECTORS_RUNTIME_URL` in the backend to the runtime of the gateway's
+`AGENTCC_CONNECTORS_RUNTIME_ADDR`.
+
+Proof: `agentcc/tests/test_connector_own_virtual_server.py`,
+`agentcc/tests/test_connector_key_vault.py`,
+`agentcc/tests/test_connector_sign_in_flow.py`,
+`agentcc-gateway/internal/server/added_connector_test.go`.
+
 ### An MCP server's token that you save in the console goes into the credential vault
 
 - `update-mcp-server`, which the console's server dialog uses, stores a new
@@ -1767,6 +1807,61 @@ the budgets still wait for the read. Also a client that matches the reason
 Match `spend_not_read` where you matched the old reason. Alert on
 `agentcc_budget_held_seconds`, and see the "Budget spend seed runbook" in the
 gateway README when it stays above zero.
+
+### A rate limit per model holds with and without the provider in the name
+
+- `gpt-4o` and `openai/gpt-4o`, sent to the provider `openai`, are one model for
+  `rate_limiting`: they share the count of `per_model_rpm` and of
+  `defaults.model`. Before, each name had a count of its own.
+- Two providers that requests name, `openai/gpt-4o` and `azure/gpt-4o`, keep a
+  count each, as before. Requests that send the plain name `gpt-4o` also count
+  together, whichever provider serves them, as before.
+- What is saved for a name in `rate_limiting.models` stays valid for the requests
+  that send this name. With 20 for `gpt-4o` and 2 for `openai/gpt-4o`, each keeps its
+  own limit and its own count, as before.
+- A name without a limit of its own now has the one of the other name. A limit for
+  `openai/gpt-4o` also holds for the requests to `openai` that send `gpt-4o`, and one
+  for `gpt-4o` for each full name. The general limit holds where neither has one.
+- Requests per minute, tokens per minute, requests per second and requests at the
+  same time are looked up one by one. An entry that sets only tokens leaves the
+  limit of requests to the other name.
+- The letter case of the provider does not matter, in a request or in a saved name.
+  Where two spellings have a limit, the larger holds.
+- `openai/gpt-4o` can also be a model that another provider lists, such as
+  OpenRouter. It has a count of its own there, and a limit for that name then holds
+  for the requests that send it, not for `gpt-4o` at `openai`. The general limit
+  holds at each of the two providers by itself.
+- The usage of a limit (`GET /-/orgs/{org_id}/ratelimits/usage`) is that of the
+  fullest count it holds for, so a limit that refuses does not look unused.
+- `gpt-4o:nitro` and `gpt-4o:floor` count as `gpt-4o`, the model they are served
+  with, unless a provider lists that name itself.
+- Only the provider that the request goes to counts as the part in front.
+  `deepseek/deepseek-r1` on OpenRouter is still one name.
+
+Proof: `TestModelLimitCountsBothNamesOfAModelTogether`,
+`TestModelLimitCountsEachNamedProviderApart`,
+`TestModelLimitKeepsOtherNamesApart`, `TestModelLimitCountsARequestOnce`,
+`TestModelLimitSetForEitherName`, `TestModelLimitSetForOneNameAndTheOther`,
+`TestModelLimitOfEachKindIsLookedUpByItself`,
+`TestModelLimitKeepsAModelOfAnotherProviderApart`,
+`TestModelLimitOfANameAnotherProviderListsIsForThatName`,
+`TestModelLimitSavedInAnotherLetterCase`,
+`TestModelLimitUsageShowsTheCountThatRefuses`,
+`TestModelLimitUsageShowsALimitOfTheOtherName`,
+`TestModelLimitCountsAnEndingRoutingCuts`,
+`TestR7PerModelRPMThroughGatewayWithProviderInTheName`,
+`TestR7PerModelRPMThroughGatewayOfTwoNamedProviders`,
+`TestR7PerModelRPMThroughGatewayOfAModelAnotherProviderLists`,
+`TestR7PerModelRPMThroughGatewayWithAnEnding`.
+
+**Who notices:** an organization with a limit per model whose clients use both
+names of one provider's model: they share it now and reach it sooner. An
+organization that saved a limit for one of the names only: it now holds for the
+other name too, instead of the general limit, be it lower or higher. While old and
+new gateways run side by side in an update, they count the full names apart. **What
+to do:** save a limit for each name where they should differ. For up to two
+minutes, earlier requests with the plain name still count against the new limit of
+the full one.
 
 ### A budget switched on in the middle of a period counts the earlier spend on large installs
 
@@ -3235,9 +3330,9 @@ many times the hold and take the balance below zero.
   as before. While the call runs they can count less than it will cost; its real
   cost is counted when it ends.
 
-These calls still get no limit. They are held for 4,096 output tokens (or the
-organization's own estimate) as before, so a long answer can cost many times the
-hold:
+These calls still get no limit. They are held for the model's maximum output when
+the balance covers it (see the next section), and else for 4,096 output tokens or
+the organization's own estimate as before:
 
 - A long prompt. The gateway counts one and a half times its estimate of the
   prompt. When the context has room for less than 16,384 tokens beside that (or
@@ -3256,9 +3351,6 @@ hold:
 A provider can now refuse a call that is near the full context and has many
 large images, a document or large tool definitions, because the prompt is larger
 than the gateway's estimate. A `max_tokens` from the caller avoids this.
-
-For a call with a limit the hold still uses an estimate of the prompt, so such a
-call can cost a little more than its hold.
 
 **Who notices:** callers on Future AGI credits that set no `max_tokens` and get
 answers above the limit: the answer ends with `finish_reason: "length"`. Several
@@ -3371,6 +3463,49 @@ Proof: `TestOrgHoldWithALostAnswerEndsWithItsCall`,
 
 **Who notices:** organizations on Future AGI credits, after a Redis fault.
 **What to do:** nothing.
+
+### A credit hold covers the most that a call can cost
+
+The hold of a call on Future AGI credits was an estimate: four characters to a
+token, a fixed size for every image, a file or a video, and the plain input
+price. Dense text, a cache write, a large image or a PDF could cost many times
+that, and calls at the same time could take a balance far below zero.
+
+- The hold now counts text at the most tokens that we expect of the model's
+  tokenizer, a cache write at its own price, an image at the largest size that
+  its model's maker publishes, and output at the dearest kind of token. It is
+  never more than the model's context. Some inputs have no published size; the
+  gateway still estimates them, higher than before.
+- A PDF inside the request counts by its size, as 50 pages at most, and a text,
+  JSON or XML file as one token for each byte. Any other document, and one that is
+  sent as a link or a file id, counts as 50 pages. A file that is not known to be a
+  document counts at the model's audio price, when that is higher.
+- When the free balance does not cover that, the call is held for the same
+  estimate as before. So a balance that was enough for a request before is still
+  enough to start it. The gateway logs one line for each such call, with the model
+  and the amounts. The hold is a careful estimate, not a guarantee.
+- When a request goes on to another attempt, the attempt before it is held at
+  its estimate again. One that failed after it reported usage keeps its whole hold.
+  Then a small balance may give the next attempt a lower output limit, or not allow
+  it. In that case the caller gets the error of the attempt that failed.
+- What is held above the real cost comes back when the call ends. While it runs,
+  the free balance is lower than before.
+- A PDF or a video inside an `image_url` part now gets the limit of 16,384 output
+  tokens that other files get.
+- Budgets, run budgets, the spend guard, prepaid keys and models on
+  `managed.catalogue_families` keep their own estimates. The price of a call does
+  not change.
+- An answer more than 1% above the output limit it was sent with is logged. It is
+  charged in full, as before.
+
+**Who notices:** organizations on Future AGI credits with a small balance and
+several calls at the same time. Fewer of them fit: with $5, 12 KB of English and
+no output limit, `gpt-5.5` ran 19 together before and runs 15 now, and with a
+link to one file in each call 19 before and 6 now. The next call gets the 402 that
+asks it to try again shortly.
+**What to do:** add credits, or run fewer of these calls at the same time. When the
+answer is the larger part of the cost, `max_tokens` makes the hold smaller too. With
+a long text or a file it changes little.
 
 ### W4: your own MCP accounts
 
@@ -5431,7 +5566,8 @@ it):
   the key itself (`auth.keys` `rate_limit_rpm`) is used instead.
 - `per_key_tpm`: each key's tokens per minute.
 - `per_model_rpm`: each model's requests per minute from every key of the
-  organization, counted by the model name the request sends.
+  organization. `gpt-4o` and `openai/gpt-4o` count as one model when `openai`
+  serves both. The model at another provider, named in full, has its own count.
 - `per_user_rpm`: each end user's requests per minute from every key. On
   chat completions the user is `x-agentcc-user-id` (or
   `metadata.agent.user_id`), else the body's `user`; on completions and
@@ -6263,8 +6399,16 @@ session id. Every result a call returns carries
   reads only the calls made as that user. The same rule covers one call
   (`GET /agentcc/mcp/tool-calls/{id}/`, 404 for a colleague's), the export,
   and the arguments, their hash (`args_hash`) and the result shown on an
-  approval (`GET /agentcc/mcp/approvals/`). The MCP tools page's Tool calls
-  tab shows the calls.
+  approval (`GET /agentcc/mcp/approvals/`). Connectors & MCP shows the calls
+  under Analytics & tool calls, Call log. Before, that page said that the log is
+  switched off, on every deployment, because the console was never told that
+  it is on.
+- The log is on by default. `AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED=false`
+  in the backend's environment closes the page and the API together: the
+  API answers 404 `mcp_tool_calls_disabled`. Calls are still recorded.
+  `AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED=false` turns off only the export.
+- In MCP analytics, a workspace-bound API key also counts only the calls
+  made as its own user.
 
 **N17. Apps from the connector catalogue.** The gateway ships a catalogue
 of apps (`agentcc-gateway/catalog/connectors`), and the Integrations page

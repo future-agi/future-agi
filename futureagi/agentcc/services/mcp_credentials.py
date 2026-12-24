@@ -56,7 +56,6 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from functools import partial
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -126,9 +125,6 @@ URL_VARIABLE = "url_variable"
 PLACEMENTS = (HEADER, QUERY, URL_VARIABLE)
 _QUERY_NAME = re.compile(r"^[A-Za-z0-9._~-]{1,64}$")
 _VARIABLE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,31}$")
-_CATALOG_BUNDLE_PATH = (
-    Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json.gz"
-)
 
 
 def _field_input_names(contract_model, field_name: str) -> set[str]:
@@ -152,7 +148,7 @@ def _server_catalog_ref(entry: dict) -> str | None:
 
 
 def _connector_catalog_parts():
-    return connector_catalog_parts.load(_CATALOG_BUNDLE_PATH)
+    return connector_catalog_parts.load(connector_catalog_parts.bundle_path())
 
 
 # mcp.managed_tools under every spelling the contract reads, managed_tools first.

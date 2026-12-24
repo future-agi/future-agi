@@ -536,4 +536,47 @@ describe("LLMTracingView user-mode cross-project comparison", () => {
       expect(harness.callLogsAutoRefresh).toHaveBeenCalledTimes(1);
     });
   });
+
+  it("omits onSaveAsNewView in user mode and passes a handler in project mode", async () => {
+    const userClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    harness.params = { userId: "user-1" };
+    harness.toolbarProps = [];
+
+    const userView = render(
+      <QueryClientProvider client={userClient}>
+        <ThemeProvider theme={createTheme()}>
+          <LLMTracingView mode="user" />
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(harness.toolbarProps.length).toBeGreaterThan(0));
+    expect(
+      harness.toolbarProps[harness.toolbarProps.length - 1].onSaveAsNewView,
+    ).toBeUndefined();
+    userView.unmount();
+
+    const projectClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    harness.params = { observeId: "proj-1" };
+    harness.toolbarProps = [];
+
+    const projectView = render(
+      <QueryClientProvider client={projectClient}>
+        <ThemeProvider theme={createTheme()}>
+          <LLMTracingView mode="project" />
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(harness.toolbarProps.length).toBeGreaterThan(0));
+    expect(
+      typeof harness.toolbarProps[harness.toolbarProps.length - 1]
+        .onSaveAsNewView,
+    ).toBe("function");
+    projectView.unmount();
+  });
 });

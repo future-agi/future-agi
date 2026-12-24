@@ -792,11 +792,19 @@ class MetricWindowSerializer(StrictInputSerializer):
 
         from django.utils import timezone
 
+        from tracer.services.derived_metrics.reads import QUARTER
+
+        now = timezone.now()
+        # A browser clock slightly ahead of the server must not fail a "now"
+        # window: an end within one bucket of the server's now reads the same
+        # floored window as an end at the server's now.
+        if attrs["window_start"] <= now < attrs["window_end"] <= now + QUARTER:
+            attrs["window_end"] = now
         if not attrs["window_start"] < attrs["window_end"]:
             raise serializers.ValidationError("Window end must follow its start.")
         if attrs["window_end"] - attrs["window_start"] > timedelta(days=90):
             raise serializers.ValidationError("A read may cover at most 90 days.")
-        if attrs["window_end"] > timezone.now():
+        if attrs["window_end"] > now:
             raise serializers.ValidationError("Only closed windows can be read.")
         return attrs
 
