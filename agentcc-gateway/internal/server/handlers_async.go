@@ -134,6 +134,11 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 	// Async jobs always produce full stored responses; never replay HTTP
 	// conditional revalidation headers into the background worker.
 	stripEdgeRevalidation(jobMeta)
+	var jobRouting *models.RoutingOptions
+	if rc != nil && hasJobRoutingOptions(&rc.Routing) {
+		r := rc.Routing
+		jobRouting = &r
+	}
 	job := &async.Job{
 		ID:                 async.GenerateJobID(),
 		Status:             async.StatusQueued,
@@ -146,6 +151,7 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 		Request:            queuedReq,
 		Metadata:           jobMeta,
 		CallerMetadataKeys: slices.Clone(rc.CustomMetadataKeys),
+		Routing:            jobRouting,
 		Exec:               h.asyncExecutor(r.Context(), r.Header, rc, provider, orgCfg),
 		CreatedAt:          now,
 		TTL:                ttl,
@@ -223,7 +229,9 @@ func (h *Handlers) asyncExecutor(reqCtx context.Context, header http.Header, rc 
 		// A key rotation promoted since the job was queued: run on the
 		// instance serving now (an org's own provider stays as captured).
 		_, err := h.runNonStream(jobCtx, jobRC, h.registry.CurrentInstance(provider), orgCfg)
-		err = budgetHopError(jobRC, err)
+		if err != nil {
+			err, _ = attemptLimitAnswer(jobRC, err)
+		}
 		// A job whose answer an output check withheld fails with that
 		// guardrail's error, as its synchronous request would.
 		err = pipelineErr(jobRC, err)
@@ -508,4 +516,21 @@ func storeUnavailableAPIError(feature string, err error) *models.APIError {
 
 func writeStoreUnavailable(w http.ResponseWriter, feature string, err error) {
 	models.WriteError(w, storeUnavailableAPIError(feature, err))
+}
+
+func hasJobRoutingOptions(r *models.RoutingOptions) bool {
+	if r == nil {
+		return false
+	}
+	return r.Provider != nil ||
+		r.Gateway != nil ||
+		len(r.Models) > 0 ||
+		r.Route != "" ||
+		len(r.Plugins) > 0 ||
+		len(r.Transforms) > 0 ||
+		r.Preset != "" ||
+		len(r.Caching) > 0 ||
+		r.SessionID != "" ||
+		r.Effective.ZDR ||
+		r.Effective.DataCollection != ""
 }

@@ -146,9 +146,10 @@ func (p *Plugin) releaseOrgHolds(rc *models.RequestContext) {
 // estimate of the attempt that answered, which is the last one held, as
 // attempts run one after another. It is unpricedCost for a call with no
 // estimate (a default hold is a guess), with no blocking level, or whose answer
-// has no token usage, as after a failure.
+// has no token usage, as after a failure; and for one served on Future AGI
+// credits, which charge nothing for it.
 func (p *Plugin) unpricedSpend(rc *models.RequestContext) float64 {
-	if v, ok := p.orgHolds.Load(rc); ok && chatAccountingUsage(rc) != nil {
+	if v, ok := p.orgHolds.Load(rc); ok && chatAccountingUsage(rc) != nil && !servedOnCredits(rc) {
 		res := v.(*orgBudgetReservation)
 		res.mu.Lock()
 		defer res.mu.Unlock()
@@ -157,6 +158,24 @@ func (p *Plugin) unpricedSpend(rc *models.RequestContext) float64 {
 		}
 	}
 	return unpricedCost(rc.Provider)
+}
+
+// servedOnCredits reports whether the attempt that answered rc was paid with
+// Future AGI credits: the last that succeeded, else the last that was sent. The
+// billing mode decides only when none is on record: a chain that mixes credits
+// and the org's own keys changes it on the way, also for a model it never calls.
+func servedOnCredits(rc *models.RequestContext) bool {
+	paid, answered := models.CredentialType(rc.Metadata["billing_mode"]), false
+	for _, a := range rc.AttemptsSnapshot() {
+		if a.Outcome == models.OutcomeSuccess {
+			paid, answered = a.CredentialType, true
+		} else if !answered && a.Outcome != models.OutcomeSkipped && a.Outcome != models.OutcomeCircuitOpen {
+			paid = a.CredentialType
+		}
+	}
+	// An internal key may call a managed provider with no credits involved.
+	return paid == models.CredentialManaged &&
+		(rc.Metadata["key_type"] != "internal" || rc.Metadata["billing_mode"] == models.BillingModeManaged)
 }
 
 // roll starts the counter's current period when a new one has begun. What is
@@ -346,7 +365,9 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 	if res.released {
 		return nil
 	}
-	amount = max(amount, res.amount)
+	if res.amount > amount {
+		amount, e.LongPrompt = res.amount, res.estimate.LongPrompt
+	}
 	now := p.clock()
 	type held struct {
 		hold   *orgHold
@@ -366,7 +387,7 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 		if h.amount == amount {
 			limit = 0
 		}
-		err := p.judgeMove(rc, res, h, amount, booked, limit, modelLimit, e.strict(res.admit), now)
+		err := p.judgeMove(rc, res, h, amount, booked, limit, modelLimit, e, now)
 		if err == nil && !p.reserveShared(res, h, amount, booked, limit, modelLimit, e.strict(res.admit), now) {
 			err = holdsFullRefusal(rc, h.level, h.key, h.period, max(limit, modelLimit), now)
 		}
@@ -391,7 +412,8 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 // judgeMove holds a move of h to amount under model to the level's limits, as
 // checkLevel does a new call, leaving out what h holds already. A limit of 0
 // is not checked.
-func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, strict bool, now time.Time) *models.APIError {
+func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, e CallEstimate, now time.Time) *models.APIError {
+	strict := e.strict(res.admit)
 	spend, modelSpend, ledgerOK := p.getCounterSpendLedger(h.counter, h.orgID, h.level, h.key, h.period, now)
 	if res.admit && !ledgerOK {
 		return ledgerUnreadableRefusal(h.level, h.key)
@@ -401,11 +423,61 @@ func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation,
 	if h.model != "" {
 		modelOthers[h.model] -= h.amount
 	}
-	if limit > 0 && judgeHold(limit, spend, others, amount, strict) != holdFits {
+	refusal := func(v holdVerdict, limit, spent float64, named string) *models.APIError {
+		switch v {
+		case holdFits:
+			return nil
+		case limitSpent:
+			return blockedMove(rc, h, spentMessage(h.level, h.key, named, spent, limit, h.period), nil, now)
+		case overWorstCase:
+			msg := worstCaseMessage(h.level, h.key, float64(amount)/1e6, limit-spent)
+			if named != "" {
+				msg += " (" + named + " per-model budget)"
+			}
+			return blockedMove(rc, h, msg, &e, now)
+		}
 		return holdsFullRefusal(rc, h.level, h.key, h.period, limit, now)
 	}
-	if modelLimit > 0 && judgeHold(modelLimit, modelSpend[model], modelOthers[model], amount, strict) != holdFits {
-		return holdsFullRefusal(rc, h.level, h.key, h.period, modelLimit, now)
+	if limit > 0 {
+		if err := refusal(judgeHold(limit, spend, others, amount, strict), limit, spend, ""); err != nil {
+			return err
+		}
+	}
+	if modelLimit > 0 {
+		// As at admission, the model named is the one the caller asked for.
+		named := "model '" + rc.Model + "'"
+		if model != budgetpkg.CanonicalModel(rc.Model) {
+			named += " as routed"
+		}
+		return refusal(judgeHold(modelLimit, modelSpend[model], modelOthers[model], amount, strict), modelLimit, modelSpend[model], named)
 	}
 	return nil
+}
+
+// blockedMove is the refusal of a move that no call in flight can make room
+// for, as the limit is spent or the move alone costs more than is left: the one
+// a new call gets (checkLevel), which asks for no retry. onEstimate is the
+// move's estimate when that is what the limit refuses, nil when it is spent.
+func blockedMove(rc *models.RequestContext, h *orgHold, detail string, onEstimate *CallEstimate, now time.Time) *models.APIError {
+	period := budgetpkg.RefusalPeriod(h.period)
+	start := budgetpkg.PeriodStart(period, now)
+	rc.Metadata["org_budget_blocked"] = "true"
+	stampRefusal(rc, budgetpkg.RefusalLevel(h.level, h.key), period, start, tenant.BudgetActionBlock)
+	if onEstimate != nil {
+		return orgEstimateBlock(orgScope(h.level, h.key), detail, onEstimate.LongPrompt, period, start, now)
+	}
+	return orgBudgetBlock(orgScope(h.level, h.key), detail, period, start, now)
+}
+
+// spentMessage says that a limit is spent: the level's, or with named the one
+// it has for that model.
+func spentMessage(level, key, named string, spent, limit float64, period string) string {
+	of := fmt.Sprintf("spent $%s of $%s %s limit", usdAmount(spent), usdAmount(limit), period)
+	switch {
+	case named != "":
+		return fmt.Sprintf("%s '%s' per-model budget exceeded: %s %s", level, key, named, of)
+	case level != "org":
+		return fmt.Sprintf("%s '%s' budget exceeded: %s", level, key, of)
+	}
+	return "org budget exceeded: " + of
 }

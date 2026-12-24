@@ -23,11 +23,11 @@ import (
 
 // A managed request whose attempt was sent upstream and ended unanswered (the
 // gateway's client timed it out after the send) and that then moved on to
-// another attempt is charged for every such attempt at that attempt's own
-// hold, added to what the later attempts billed, in one settlement: the
+// another attempt is charged for every such attempt for that attempt's
+// output limit, added to what the later attempts billed, in one settlement: the
 // provider was asked each time and may have charged for it. A retry of such
 // an attempt takes a hold of its own, as a fallback does, rather than
-// reusing the one its predecessor is charged at. An attempt that was never
+// reusing its predecessor's. An attempt that was never
 // written is never charged.
 
 // attemptTimeout is the managed provider's client timeout in these tests: an
@@ -170,7 +170,7 @@ func attemptsBody(primary string, fallbacks ...string) string {
 		}
 		list += strconv.Quote(m)
 	}
-	return `{"model":"` + primary + `","models":[` + list + `],"messages":[{"role":"user","content":"hi"}]}`
+	return `{"model":"` + primary + `","models":[` + list + `],"max_tokens":4096,"messages":[{"role":"user","content":"hi"}]}`
 }
 
 // servedBilled is what the served fallback bills: the upstream's charge plus
@@ -180,7 +180,7 @@ func servedBilled() int64 {
 }
 
 // The primary is sent and times out at the gateway; the fallback serves. The
-// request settles once at the primary's own hold plus the fallback's usage:
+// request settles once at the primary's estimate plus the fallback's usage:
 // the ledger, the account and the spend guard's window move once, by that sum.
 func TestTimedOutPrimaryIsChargedAtItsHoldWhenAFallbackServes(t *testing.T) {
 	probe := &attemptsAtHoldProbe{}
@@ -195,29 +195,29 @@ func TestTimedOutPrimaryIsChargedAtItsHoldWhenAFallbackServes(t *testing.T) {
 	if g.managed.calls() != 2 || g.managed.lastModel() != "openai/gpt-6-sol" {
 		t.Fatalf("upstream calls = %d (last %q), want the primary then the fallback", g.managed.calls(), g.managed.lastModel())
 	}
-	primaryHold := held.at(0)
-	if primaryHold <= 0 {
-		t.Fatalf("no hold was observed while the primary was in flight (%d)", primaryHold)
+	charge := holdAt(4_096)
+	if hold := held.at(0); hold <= charge {
+		t.Fatalf("held %d while the primary was in flight, want more than its charge %d", hold, charge)
 	}
 	obs := probe.only(t)
 	if len(obs.attempts) != 2 {
 		t.Fatalf("attempts = %+v, want the primary and the fallback", obs.attempts)
 	}
 	primary, fallback := obs.attempts[0], obs.attempts[1]
-	if !primary.Billable || primary.BilledCostMicros != primaryHold || primary.CostSource != models.CostSourceCatalogMax {
-		t.Errorf("primary attempt billable=%v billed=%d source=%q, want charged at its hold %d, catalog_max",
-			primary.Billable, primary.BilledCostMicros, primary.CostSource, primaryHold)
+	if !primary.Billable || primary.BilledCostMicros != charge || primary.CostSource != models.CostSourceCatalogMax {
+		t.Errorf("primary attempt billable=%v billed=%d source=%q, want charged %d, catalog_max",
+			primary.Billable, primary.BilledCostMicros, primary.CostSource, charge)
 	}
 	if fallback.BilledCostMicros != servedBilled() {
 		t.Errorf("fallback attempt billed %d, want its usage %d", fallback.BilledCostMicros, servedBilled())
 	}
-	want := primaryHold + servedBilled()
+	want := charge + servedBilled()
 	recs := g.outbox("org-m")
 	if len(recs) != 1 || recs[0]["kind"] != "spend" || recs[0]["billed_micros"] != strconv.FormatInt(want, 10) {
-		t.Fatalf("settlement records = %v, want one spend at the primary's hold + the fallback's usage = %d", recs, want)
+		t.Fatalf("settlement records = %v, want one spend of the primary's charge + the fallback's usage = %d", recs, want)
 	}
-	if up := strconv.FormatInt(primaryHold*10000/10500+fallback.UpstreamCostMicros, 10); recs[0]["upstream_micros"] != up {
-		t.Errorf("upstream_micros = %s, want %s (the hold without its 5%% markup, plus the fallback's upstream charge)", recs[0]["upstream_micros"], up)
+	if up := strconv.FormatInt(charge*10000/10500+fallback.UpstreamCostMicros, 10); recs[0]["upstream_micros"] != up {
+		t.Errorf("upstream_micros = %s, want %s (the charge without its 5%% markup, plus the fallback's upstream charge)", recs[0]["upstream_micros"], up)
 	}
 	if recs[0]["usage_estimated"] != "1" {
 		t.Errorf("usage_estimated = %q, want 1 (part of the charge is a hold)", recs[0]["usage_estimated"])
@@ -239,7 +239,7 @@ func TestTimedOutPrimaryIsChargedAtItsHoldWhenAFallbackServes(t *testing.T) {
 }
 
 // Two attempts are sent and time out at the gateway, then the last model's
-// upstream refuses the call: the request settles once at both holds.
+// upstream refuses the call: the request settles once at both estimates.
 func TestEverySentUnansweredAttemptIsChargedBeforeARefusal(t *testing.T) {
 	probe := &attemptsAtHoldProbe{}
 	g := timeoutGateway(t, probe, nil)
@@ -255,25 +255,28 @@ func TestEverySentUnansweredAttemptIsChargedBeforeARefusal(t *testing.T) {
 		t.Fatalf("upstream calls = %d (last %q), want all three models", g.managed.calls(), g.managed.lastModel())
 	}
 	first, both := held.at(0), held.at(1)
-	if first <= 0 || both <= first {
-		t.Fatalf("held while in flight: %d then %d; want the primary's hold, then both holds", first, both)
+	// The second model: (8 x $5 + 4,096 x $25) per million, plus 5%.
+	charges := []int64{holdAt(4_096), 107_562}
+	if first <= charges[0] || both-first <= charges[1] {
+		t.Fatalf("held while in flight: %d then %d; want more than the charges %v, one hold after the other", first, both, charges)
 	}
 	obs := probe.only(t)
 	if len(obs.attempts) != 3 {
 		t.Fatalf("attempts = %+v, want three sent attempts", obs.attempts)
 	}
-	for i, hold := range []int64{first, both - first} {
-		if a := obs.attempts[i]; !a.Billable || a.BilledCostMicros != hold || a.CostSource != models.CostSourceCatalogMax {
-			t.Errorf("attempt %d billable=%v billed=%d source=%q, want charged at its own hold %d, catalog_max",
-				i+1, a.Billable, a.BilledCostMicros, a.CostSource, hold)
+	for i, charge := range charges {
+		if a := obs.attempts[i]; !a.Billable || a.BilledCostMicros != charge || a.CostSource != models.CostSourceCatalogMax {
+			t.Errorf("attempt %d billable=%v billed=%d source=%q, want charged %d, catalog_max",
+				i+1, a.Billable, a.BilledCostMicros, a.CostSource, charge)
 		}
 	}
 	if a := obs.attempts[2]; a.BilledCostMicros != 0 {
 		t.Errorf("the refused attempt billed %d, want nothing", a.BilledCostMicros)
 	}
+	want := charges[0] + charges[1]
 	recs := g.outbox("org-m")
-	if len(recs) != 1 || recs[0]["kind"] != "spend" || recs[0]["billed_micros"] != strconv.FormatInt(both, 10) {
-		t.Fatalf("settlement records = %v, want one spend at both holds = %d", recs, both)
+	if len(recs) != 1 || recs[0]["kind"] != "spend" || recs[0]["billed_micros"] != strconv.FormatInt(want, 10) {
+		t.Fatalf("settlement records = %v, want one spend of both charges = %d", recs, want)
 	}
 	if recs[0]["cost_source"] != "catalog_max" || recs[0]["usage_estimated"] != "1" {
 		t.Errorf("cost_source=%q usage_estimated=%q, want catalog_max and 1", recs[0]["cost_source"], recs[0]["usage_estimated"])
@@ -282,11 +285,11 @@ func TestEverySentUnansweredAttemptIsChargedBeforeARefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if acct.SpentMicros != both || acct.HeldMicros != 0 {
-		t.Errorf("account spent=%d held=%d, want spent %d once and nothing held", acct.SpentMicros, acct.HeldMicros, both)
+	if acct.SpentMicros != want || acct.HeldMicros != 0 {
+		t.Errorf("account spent=%d held=%d, want spent %d once and nothing held", acct.SpentMicros, acct.HeldMicros, want)
 	}
-	if obs.billed != both || obs.metaCostSource != "catalog_max" || obs.usageEstimated != "true" {
-		t.Errorf("window %d, cost_source %q, usage_estimated %q; want %d, catalog_max, true", obs.billed, obs.metaCostSource, obs.usageEstimated, both)
+	if obs.billed != want || obs.metaCostSource != "catalog_max" || obs.usageEstimated != "true" {
+		t.Errorf("window %d, cost_source %q, usage_estimated %q; want %d, catalog_max, true", obs.billed, obs.metaCostSource, obs.usageEstimated, want)
 	}
 }
 
@@ -330,10 +333,11 @@ func retryUpstream(g *managedTestGateway) *heldAtCalls {
 
 // A non-streamed /v1/messages call is sent and times out at the gateway
 // (504), the org's policy retries it once, and the retry serves. The request
-// settles once at the first try's own hold plus the retry's usage, and the
+// settles once at the first try's estimate plus the retry's usage, and the
 // retry took its own hold (ReserveAdd) before it was sent: the ledger holds
 // two reservations while the retry is in flight, the settlement releases
-// both, and the retry's pricing snapshot is its own hold, so the first try's
+// both, and the retry's pricing snapshot is its own bound, of which the ledger
+// adds only the part above the first try's excess, so the first try's
 // hold is never charged and spent again by the retry.
 func TestTimedOutTryIsChargedAtItsHoldAndItsRetryReservesItsOwn(t *testing.T) {
 	probe := &attemptsAtHoldProbe{}
@@ -349,25 +353,26 @@ func TestTimedOutTryIsChargedAtItsHoldAndItsRetryReservesItsOwn(t *testing.T) {
 		t.Fatalf("upstream calls = %d, want the first try and one retry", g.managed.calls())
 	}
 	first, both := held.at(0), held.at(1)
-	if first <= 0 {
-		t.Fatalf("no hold was observed while the first try was in flight (%d)", first)
+	charge := holdAt(64)
+	if first <= charge {
+		t.Fatalf("held %d while the first try was in flight, want more than its charge %d", first, charge)
 	}
 	obs := probe.only(t)
 	if len(obs.attempts) != 2 || obs.attempts[1].Kind != models.AttemptRetry {
 		t.Fatalf("attempts = %+v, want the first try and its retry", obs.attempts)
 	}
 	try, retry := obs.attempts[0], obs.attempts[1]
-	if !try.Billable || try.BilledCostMicros != first || try.CostSource != models.CostSourceCatalogMax {
-		t.Errorf("first try billable=%v billed=%d source=%q, want charged at its hold %d, catalog_max",
-			try.Billable, try.BilledCostMicros, try.CostSource, first)
+	if !try.Billable || try.BilledCostMicros != charge || try.CostSource != models.CostSourceCatalogMax {
+		t.Errorf("first try billable=%v billed=%d source=%q, want charged %d, catalog_max",
+			try.Billable, try.BilledCostMicros, try.CostSource, charge)
 	}
 	if retry.BilledCostMicros != servedBilled() {
 		t.Errorf("retry billed %d, want its usage %d", retry.BilledCostMicros, servedBilled())
 	}
-	want := first + servedBilled()
+	want := charge + servedBilled()
 	recs := g.outbox("org-m")
 	if len(recs) != 1 || recs[0]["kind"] != "spend" || recs[0]["billed_micros"] != strconv.FormatInt(want, 10) {
-		t.Fatalf("settlement records = %v, want one spend at the first try's hold + the retry's usage = %d", recs, want)
+		t.Fatalf("settlement records = %v, want one spend of the first try's charge + the retry's usage = %d", recs, want)
 	}
 	// Two reservations: the retry's own hold (ReserveAdd) on top of the
 	// first try's, both released by the one settlement.
@@ -377,11 +382,13 @@ func TestTimedOutTryIsChargedAtItsHoldAndItsRetryReservesItsOwn(t *testing.T) {
 	if recs[0]["hold_micros"] != strconv.FormatInt(both, 10) {
 		t.Errorf("hold_micros = %s, want %d: the first try's and the retry's reservations", recs[0]["hold_micros"], both)
 	}
-	if retry.Pricing == nil || retry.Pricing.HoldMicros != both-first {
-		t.Errorf("retry pricing snapshot %+v, want its own reservation %d", retry.Pricing, both-first)
+	// While an attempt runs, the hold is the charge of every ended one and the
+	// most of the running one.
+	if retry.Pricing == nil || both != charge+retry.Pricing.HoldMicros || retry.Pricing.HoldMicros <= holdAt(64) {
+		t.Errorf("retry pricing snapshot %+v, want the %d held above the first try's charge, and more than the estimate %d", retry.Pricing, both-charge, holdAt(64))
 	}
-	if up := strconv.FormatInt(first*10000/10500+retry.UpstreamCostMicros, 10); recs[0]["upstream_micros"] != up {
-		t.Errorf("upstream_micros = %s, want %s (the hold without its 5%% markup, plus the retry's upstream charge)", recs[0]["upstream_micros"], up)
+	if up := strconv.FormatInt(charge*10000/10500+retry.UpstreamCostMicros, 10); recs[0]["upstream_micros"] != up {
+		t.Errorf("upstream_micros = %s, want %s (the charge without its 5%% markup, plus the retry's upstream charge)", recs[0]["upstream_micros"], up)
 	}
 	if recs[0]["usage_estimated"] != "1" {
 		t.Errorf("usage_estimated = %q, want 1 (part of the charge is a hold)", recs[0]["usage_estimated"])
@@ -445,7 +452,7 @@ func TestNeverWrittenAttemptIsNotChargedWhenAFallbackServes(t *testing.T) {
 	}
 	for _, a := range obs.attempts {
 		if a.CostSource == models.CostSourceCatalogMax {
-			t.Errorf("attempt %d was charged at a hold: %+v", a.Index, a)
+			t.Errorf("attempt %d was charged without an answer: %+v", a.Index, a)
 		}
 	}
 }

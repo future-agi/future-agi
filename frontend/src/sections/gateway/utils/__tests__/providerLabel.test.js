@@ -36,6 +36,17 @@ describe("billing mode names", () => {
   it("keeps the provider label apart: a credit call's provider is Future AGI", () => {
     expect(MANAGED_PROVIDER_LABEL).toBe("Future AGI");
     expect(providerLabel("openrouter", "managed")).toBe("Future AGI");
-    expect(providerLabel("openrouter", "byok")).toBe("openrouter");
+    expect(providerLabel("openrouter", "byok")).toBe("OpenRouter");
+  });
+
+  it("shows a known provider's brand name, an unknown one as saved, and nothing for none", () => {
+    expect(providerLabel("anthropic")).toBe("Anthropic");
+    expect(providerLabel("acme-llm")).toBe("acme-llm");
+    expect(["", " ", null, undefined].map((id) => providerLabel(id))).toEqual([
+      "",
+      "",
+      "",
+      "",
+    ]);
   });
 });

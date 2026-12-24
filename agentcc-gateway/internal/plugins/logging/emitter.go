@@ -162,6 +162,9 @@ func emitToLog(rec TraceRecord) {
 	if rec.NativeFinishReason != "" {
 		attrs = append(attrs, slog.String("native_finish_reason", rec.NativeFinishReason))
 	}
+	if rec.OutputLimit > 0 {
+		attrs = append(attrs, slog.Int("output_limit", rec.OutputLimit))
+	}
 
 	// Pipeline flags (only log when true).
 	if rec.CacheHit {

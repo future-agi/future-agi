@@ -17,6 +17,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentbounds"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentpolicy"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/protocol"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 )
 
 // HandlePost handles POST on the MCP endpoint, the one JSON-RPC entry of
@@ -65,6 +66,9 @@ func (s *Server) HandlePost(w http.ResponseWriter, r *http.Request) {
 	body, err := contentpolicy.ReadObject(src, maxBody)
 	clearDeadline()
 	if err != nil {
+		if middleware.AnsweredBodyWithoutRoom(w, req) {
+			return
+		}
 		var bound *contentbounds.Error
 		if errors.As(err, &bound) && bound.Code() == contentbounds.CodeReadBytes {
 			writeHTTPRefusal(w, http.StatusRequestEntityTooLarge, "request_too_large",

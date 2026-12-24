@@ -37,6 +37,7 @@ import {
   moneySign,
   sumMoneyValues,
 } from "src/sections/common/format/money";
+import { GATEWAY_CONFIG_QUERY_KEY } from "src/sections/gateway/providers/hooks/gatewayConfigCache";
 import {
   PLAN_ALLOWED_WINDOWS,
   PLAN_UPGRADE_WINDOW_HINTS,
@@ -273,6 +274,10 @@ export default function RetentionChangeDialog({
     },
     onSuccess: () => {
       invalidateRetentionQueries();
+      // The gateway pages show the mode from the config they keep.
+      if (logModeChanged) {
+        queryClient.invalidateQueries({ queryKey: [GATEWAY_CONFIG_QUERY_KEY] });
+      }
       const message =
         logModeChanged && !daysChanged
           ? `Gateway log storage updated to ${selectedLogOption?.label || selectedLogMode}`

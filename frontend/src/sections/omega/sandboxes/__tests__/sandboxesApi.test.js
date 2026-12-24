@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { OmegaError } from "src/sections/omega/shared";
+
 import {
   createSandboxesApi,
   encodeFilePath,
@@ -54,6 +56,15 @@ describe("sandboxes client (unit)", () => {
     expect(omegaJson.mock.calls[7][1]).toEqual({ method: "DELETE" });
   });
 
+  it("explains an answer without a list of snapshots in words", async () => {
+    for (const reply of [null, undefined, {}, { snapshots: "none" }]) {
+      const { api } = setup(reply ?? null);
+      const error = await api.snapshots("sbx_1").catch((reason) => reason);
+      expect(error).toBeInstanceOf(OmegaError);
+      expect(error.message).not.toMatch(/undefined|null|reading/);
+    }
+  });
+
   it("creates with the given body and unwraps the sandbox", async () => {
     const { api, omegaJson } = setup({ sandbox: { id: "sbx_9" } });
     const input = {
@@ -91,6 +102,20 @@ describe("sandboxes client (unit)", () => {
     expect(sandboxRoutes.one("a/b")).toBe("/workspace/sandboxes/a%2Fb");
     expect(() => encodeFilePath("../etc/passwd")).toThrow(TypeError);
     expect(() => sandboxRoutes.one("")).toThrow(TypeError);
+  });
+
+  it("writes a file only over the one that was read, or only when there was none", async () => {
+    const { api, omegaJson } = setup({ file: { path: "a.txt" } });
+    const headers = async (over) => {
+      await api.writeFile("sbx_1", "a.txt", "hello", over);
+      return omegaJson.mock.lastCall[1].headers;
+    };
+    expect(await headers({ content: "hi", version: "0a1b" })).toEqual({
+      "If-Match": '"0a1b"',
+    });
+    expect(await headers(null)).toEqual({ "If-None-Match": "*" });
+    // An older server, or a file that was read only in part, names no version.
+    expect(await headers({ content: "hi" })).toBeUndefined();
   });
 
   it("streams exec as a non-resumable POST so a reconnect never re-runs the command", () => {

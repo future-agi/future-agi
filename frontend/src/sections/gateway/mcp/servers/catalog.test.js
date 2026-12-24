@@ -134,6 +134,7 @@ describe("serverRows and filters", () => {
     expect(by({ search: "MCP-CRM" })).toEqual(["crm-tools"]);
     expect(STATUS_FILTERS.map((f) => f.value)).toEqual([
       "connected",
+      "configured",
       "unhealthy",
       "disabled",
       "not_connected",
@@ -144,6 +145,52 @@ describe("serverRows and filters", () => {
       "api_key",
       "stored",
     ]);
+  });
+});
+
+// What the status API answers for a server today: that it is configured,
+// without its health or a tool count.
+describe("serverRows for a server the status only calls configured", () => {
+  const mcp = { servers: { "crm-tools": {}, "support-tools": {} } };
+  const status = {
+    servers: [
+      { id: "crm-tools", status: "configured" },
+      { id: "support-tools", status: "configured" },
+    ],
+  };
+  const counts = (tools) =>
+    serverRows(mcp, status, [], { tools }).map((r) => r.toolCount);
+
+  it("takes the tool count from the organization's tool list", () => {
+    const tools = [
+      { name: "a", server_id: "crm-tools" },
+      { name: "b", server: "crm-tools" },
+      { name: "c" },
+    ];
+    expect(counts(tools)).toEqual([2, 0]);
+  });
+
+  it("counts the tools of a server with the name of a program word", () => {
+    const [row, other] = serverRows(
+      { servers: { constructor: {}, toString: {} } },
+      { servers: [{ id: "constructor", status: "configured" }] },
+      [],
+      { tools: [{ name: "find", server_id: "constructor" }] },
+    );
+    expect([row.toolCount, row.health.label]).toEqual([1, "Configured"]);
+    expect([other.toolCount, other.health.label]).toEqual([0, "Not connected"]);
+  });
+
+  it("leaves the count unknown until that list is read", () => {
+    expect(counts(undefined)).toEqual([null, null]);
+  });
+
+  it("files it under Configured, the word on its card", () => {
+    const rows = serverRows(mcp, status);
+    expect(rows[0].health.label).toBe("Configured");
+    const by = (key) => filterServers(rows, { status: key }).length;
+    expect(by("configured")).toBe(2);
+    expect(by("not_connected")).toBe(0);
   });
 });
 

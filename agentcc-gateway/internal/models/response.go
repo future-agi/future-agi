@@ -77,7 +77,7 @@ type Choice struct {
 func (c Choice) MarshalJSON() ([]byte, error) {
 	type Alias Choice
 	if c.Message.Content == nil {
-		if len(c.Message.ToolCalls) > 0 || c.Message.Audio != nil || c.Message.Refusal != nil {
+		if c.Message.HasCalls() || c.Message.Audio != nil || c.Message.Refusal != nil {
 			c.Message.Content = json.RawMessage(`null`)
 		} else {
 			c.Message.Content = json.RawMessage(`""`)
@@ -347,6 +347,8 @@ type PromptTokensDetails struct {
 // gateway reads.
 type CompletionTokensDetails struct {
 	ReasoningTokens int `json:"reasoning_tokens,omitempty"`
+	AudioTokens     int `json:"audio_tokens,omitempty"`
+	ImageTokens     int `json:"image_tokens,omitempty"`
 }
 
 // ServerToolUsage mirrors Anthropic's usage.server_tool_use block, and
@@ -504,6 +506,8 @@ type Delta struct {
 	Reasoning        *string         `json:"reasoning,omitempty"`
 	ReasoningDetails json.RawMessage `json:"reasoning_details,omitempty"`
 	ToolCalls        []ToolCallDelta `json:"tool_calls,omitempty"`
+	// FunctionCall is a part of the legacy form of one call.
+	FunctionCall *FunctionCallDelta `json:"function_call,omitempty"`
 }
 
 type ToolCallDelta struct {

@@ -30,6 +30,7 @@ import { formatMs } from "src/utils/utils";
 import InlineAnnotator from "src/components/InlineAnnotator";
 import { CaptureCoverageNotice } from "src/components/traceDetail/TraceDetailPanel";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 import { formatCost } from "../LLMTracing/formatters";
 
 function a11yProps(index) {
@@ -50,13 +51,14 @@ const TracesDrawer = ({
   open,
   onClose,
   rowData,
+  projectId: projectIdProp,
   userIdForUserMode,
   navigationContext,
   topic,
 }) => {
   const theme = useTheme();
   const { projectId, observeId } = useParams();
-  const projectIdToUse = projectId || observeId;
+  const projectIdToUse = projectIdProp || projectId || observeId;
   const sessionId = rowData?.session_id;
   const [currentSessionId, setCurrentSessionId] = React.useState(null);
   const [navigationDirection, setNavigationDirection] = React.useState(null);
@@ -65,6 +67,7 @@ const TracesDrawer = ({
 
   const activeSessionId = currentSessionId || sessionId;
   const { currentWorkspaceId } = useWorkspace();
+  const { canEdit } = useObserveProjectPermissions();
   const hasListContext = navigationContext !== undefined;
   const contextInScope =
     !hasListContext ||
@@ -537,6 +540,7 @@ const TracesDrawer = ({
                 sourceType="trace_session"
                 sourceId={activeSessionId}
                 projectId={projectIdToUse}
+                canEdit={canEdit}
                 compact
               />
             </Box>
@@ -576,6 +580,7 @@ TracesDrawer.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   rowData: PropTypes.object,
+  projectId: PropTypes.string,
   userIdForUserMode: PropTypes.string,
   navigationContext: PropTypes.object,
   // The conversation's topic, shown as a chip leading to it: {name, href}.

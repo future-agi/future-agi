@@ -23,20 +23,25 @@ can also edit ``mcp.pinning`` as a whole, which is an admin write too.
 """
 
 import copy
+import random
 import re
+import time
 from collections.abc import Callable, Iterable, Mapping
 from typing import TypedDict
 
+import httpx
 import structlog
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, OperationalError, connection, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from psycopg.errors import LockNotAvailable
 
 from accounts.models import Organization, User
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.mcp_tool_revision import AgentccMCPToolRevision
-from agentcc.services import config_push
+from agentcc.services import config_push, org_config_writer
 from agentcc.services.gateway_admin import mcp_revisions as gateway_revisions
+from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.guardrail_sync import lock_active_org_config, org_config_versions
 
 
@@ -83,8 +88,12 @@ _ORG_CONFIG_COPY_FIELDS = (
 )
 
 
-def lock_org(org_id: object) -> None:
-    config_push.lock_org_payload(org_id)
+# One tick of ``pull_all`` starts no org past this many seconds. The admin client
+# gives up on a call after 10 s and a pull makes at most three, so a tick ends
+# inside its activity's 120 s limit even with a slow gateway.
+PULL_BUDGET_SECONDS = 60
+# How long a tick waits for one lock of an org that a config save holds.
+PULL_LOCK_WAIT = "1s"
 
 
 def is_gateway_synced(warnings: list[ConfigWarning]) -> bool:
@@ -100,7 +109,7 @@ def write_config_version_with(
 ) -> tuple[AgentccOrgConfig, list[ConfigWarning]]:
     """Create a new active ``AgentccOrgConfig`` version via ``updater`` and push to gateway."""
     with transaction.atomic():
-        lock_org(org.pk)
+        org_config_writer.lock_org(org.pk)
         active = lock_active_org_config(org)
         latest = org_config_versions(org).order_by("-version").first()
         next_version = (latest.version + 1) if latest is not None else 1
@@ -279,21 +288,23 @@ def _servers(mcp: Mapping[str, object]) -> dict:
 def pull(org: Organization, *, baseline: bool = True) -> PullResult:
     """Bring the org's rows in line with the gateway: one row per held
     revision the gateway reports (new rows ``pending``), each pending row it
-    no longer reports ``superseded``. With ``baseline``, a server with no pins
-    yet is pinned as the gateway first listed it (``auto_baseline``).
+    no longer reports ``superseded``, until it is reported again. With
+    ``baseline``, a server with no pins yet is pinned as the gateway first
+    listed it (``auto_baseline``).
 
     A failed inventory fetch or refused baseline rolls back the whole pull.
     An ordinary baseline push failure keeps both inventory and pins and returns
     the writer's warnings with ``gateway_synced=False``.
     """
     with transaction.atomic():
-        lock_org(org.pk)
+        org_config_writer.lock_org(org.pk)
         mcp = _active_mcp(org)
         records = gateway_revisions.list_revisions(str(org.pk)) if _servers(mcp) else []
+        pins = pins_of(mcp)
         reported = set()
         for record in records:
             reported.add((record["server_id"], record["tool"], record["revision"]))
-            _upsert(org, record)
+            _upsert(org, record, pins.get(f"{record['server_id']}/{record['tool']}"))
         stale = AgentccMCPToolRevision.objects.filter(
             organization=org, status=Status.PENDING
         )
@@ -318,11 +329,14 @@ def pull(org: Organization, *, baseline: bool = True) -> PullResult:
     }
 
 
-def _upsert(org: Organization, record: Mapping[str, object]) -> AgentccMCPToolRevision:
-    """One row per reported revision, created pending. A row an admin decided
-    keeps its decision. The accepted definition the gateway sends with it is
-    kept on the accepted revision's row, so its diff outlives the gateway's
-    memory."""
+def _upsert(
+    org: Organization, record: Mapping[str, object], pinned: str | None
+) -> AgentccMCPToolRevision:
+    """One row per reported revision, created pending. A rejected row stays
+    rejected. A superseded or accepted one that the gateway holds is pending
+    again, unless it is the ``pinned`` one: then the gateway has not applied
+    the pin yet. The accepted definition the gateway sends with it is kept on
+    the accepted revision's row, so its diff outlives the gateway's memory."""
     previous = record.get("previous_revision") or ""
     previous_definition = record.get("previous_definition")
     if previous and isinstance(previous_definition, dict):
@@ -368,7 +382,20 @@ def _upsert(org: Organization, record: Mapping[str, object]) -> AgentccMCPToolRe
             for key, value in changed.items():
                 setattr(row, key, value)
             row.save(update_fields=list(changed))
-    if created:
+    reopened = (
+        row.status in (Status.SUPERSEDED, Status.APPROVED) and row.revision != pinned
+    )
+    if reopened:
+        changed = {
+            **defaults,
+            "status": Status.PENDING,
+            "decided_by": None,
+            "decided_at": None,
+        }
+        for key, value in changed.items():
+            setattr(row, key, value)
+        row.save(update_fields=list(changed))
+    if created or reopened:
         logger.info(
             "mcp_tool_revision_held",
             org_id=str(org.pk),
@@ -487,37 +514,86 @@ def _baseline(
     return pinned, warnings
 
 
+def _now() -> float:
+    return time.monotonic()
+
+
+def _same_for_every_org(error: GatewayClientError) -> bool:
+    """Whether the next org would get the same answer: the gateway is out of
+    reach, refuses the admin token or serves no MCP."""
+    if isinstance(error.__cause__, httpx.HTTPError):
+        return True
+    if error.status_code == 404:
+        return error.error_code != "org_not_found"
+    return error.status_code in (401, 403)
+
+
+def _pull_unless_locked(org: Organization) -> PullResult | None:
+    """``pull``, or None when a config save holds the org's locks."""
+    try:
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT set_config('lock_timeout', %s, true)", [PULL_LOCK_WAIT]
+                )
+            return pull(org)
+    except OperationalError as error:
+        if isinstance(error.__cause__, LockNotAvailable):
+            return None
+        raise
+
+
 def pull_all() -> dict[str, int]:
-    """``pull`` for every org whose active config has MCP servers (the
-    schedule). An org whose gateway call fails is skipped and logged."""
+    """``pull`` for the orgs whose active config has MCP servers (the schedule).
+
+    In random order and within ``PULL_BUDGET_SECONDS``, so a slow org cannot
+    starve the rest; an org not reached (``deferred``) or in the middle of a
+    config save (``skipped_locked``) waits for a later tick. An org whose
+    gateway call fails is skipped and logged. A failure that every org would
+    get ends the tick with one log line."""
+    deadline = _now() + PULL_BUDGET_SECONDS
     configs = AgentccOrgConfig.no_workspace_objects.filter(
-        is_active=True, deleted=False
+        is_active=True, deleted=False, mcp__enabled=True
     ).select_related("organization")
-    pulled = failed = unsynced = 0
-    for config in configs.iterator():
-        mcp = config.mcp if isinstance(config.mcp, dict) else {}
-        if mcp.get("enabled") is not True or not _servers(mcp):
-            continue
+    orgs = [
+        config.organization for config in configs.iterator() if _servers(config.mcp)
+    ]
+    random.shuffle(orgs)
+    result = {"pulled": 0, "failed": 0, "skipped_locked": 0, "deferred": 0}
+    unsynced = 0
+    for index, org in enumerate(orgs):
+        if _now() >= deadline:
+            result["deferred"] = len(orgs) - index
+            break
         try:
-            result = pull(config.organization)
-            pulled += 1
-            if not result["gateway_synced"]:
+            pulled = _pull_unless_locked(org)
+        except GatewayClientError as error:
+            result["failed"] += 1
+            if _same_for_every_org(error):
+                result["deferred"] = len(orgs) - index - 1
+                logger.warning(
+                    "mcp_tool_revision_pull_stopped",
+                    status_code=error.status_code,
+                    error=str(error),
+                )
+                break
+            logger.exception("mcp_tool_revision_pull_failed", org_id=str(org.pk))
+        except Exception:
+            result["failed"] += 1
+            logger.exception("mcp_tool_revision_pull_failed", org_id=str(org.pk))
+        else:
+            if pulled is None:
+                result["skipped_locked"] += 1
+                continue
+            result["pulled"] += 1
+            if not pulled["gateway_synced"]:
                 unsynced += 1
                 logger.warning(
                     "mcp_tool_revision_pull_unsynced",
-                    org_id=str(config.organization_id),
-                    warnings=result["warnings"],
+                    org_id=str(org.pk),
+                    warnings=pulled["warnings"],
                 )
-        except Exception:
-            failed += 1
-            logger.exception(
-                "mcp_tool_revision_pull_failed", org_id=str(config.organization_id)
-            )
-    return {
-        "pulled": pulled,
-        "failed": failed,
-        **({"unsynced": unsynced} if unsynced else {}),
-    }
+    return {**result, **({"unsynced": unsynced} if unsynced else {})}
 
 
 # --- Reads --------------------------------------------------------------------
@@ -625,9 +701,10 @@ def _supersede_others(org, accepted: list[AgentccMCPToolRevision]) -> None:
 def approve(org: Organization, revision_id: int, actor: User) -> dict[str, object]:
     """Accept one held revision: its pin is written and pushed, so the
     gateway serves the tool as it is now. A pending or rejected revision can
-    be accepted; an accepted or superseded one is ``mcp_revision_decided``."""
+    be accepted; an accepted or superseded one is ``mcp_revision_decided``,
+    until the gateway holds it again and a pull makes it pending."""
     with transaction.atomic():
-        lock_org(org.pk)
+        org_config_writer.lock_org(org.pk)
         row = _locked_row(org, revision_id)
         if row.status not in (Status.PENDING, Status.REJECTED):
             raise RevisionConflict(
@@ -664,7 +741,7 @@ def reject(org: Organization, revision_id: int, actor: User) -> dict[str, object
     """Reject one pending revision: the pin stays as it is, so the tool stays
     held (and a revert to the accepted definition is served again)."""
     with transaction.atomic():
-        lock_org(org.pk)
+        org_config_writer.lock_org(org.pk)
         row = _locked_row(org, revision_id)
         if row.status != Status.PENDING:
             raise RevisionConflict(
@@ -687,7 +764,7 @@ def approve_baseline(org: Organization, server_id: str, actor: User) -> Baseline
     tools are all new, such as one added while auto_baseline is off), in one
     config version. Nothing pending writes nothing."""
     with transaction.atomic():
-        lock_org(org.pk)
+        org_config_writer.lock_org(org.pk)
         rows = list(
             AgentccMCPToolRevision.objects.select_for_update()
             .filter(organization=org, server_id=server_id, status=Status.PENDING)
