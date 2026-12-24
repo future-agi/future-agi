@@ -37,7 +37,13 @@ export default function MaintainerGate({
       </HubFrame>
     );
   }
-  if (me.isError && me.error?.status !== 401 && me.error?.status !== 403) {
+  // A failed repeat of /me keeps the page: a half-written review is on it.
+  if (
+    me.isError &&
+    !me.data &&
+    me.error?.status !== 401 &&
+    me.error?.status !== 403
+  ) {
     return (
       <HubFrame nav={<HubNav />} title={title} documentTitle={documentTitle}>
         <HubError error={me.error} onRetry={() => me.refetch()} />
