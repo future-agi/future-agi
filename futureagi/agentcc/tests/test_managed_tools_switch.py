@@ -2,6 +2,7 @@
 a refused one says why, and of two at once none is lost."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from itertools import permutations
 from unittest.mock import MagicMock, patch
 
@@ -9,15 +10,19 @@ import pytest
 from django.db import connection, connections, transaction
 
 from agentcc.models.org_config import AgentccOrgConfig
-from agentcc.services import config_push, connector_virtual_bundles
+from agentcc.services import (
+    config_push,
+    connector_virtual_bundles,
+    managed_tool_usage,
+)
 from agentcc.services.guardrail_sync import push_active_org_config
 from agentcc.services.org_config_writer import lock_org, write_config_version
 from agentcc.tests.test_org_payload_limit_concurrency import (
     _wait_for_blocked_peer_or_done,
     _worker_client,
 )
-from agentcc.views import guardrail_policy
-from agentcc.views.connector_catalog import _persist_org_mcp_server
+from agentcc.views import connector_catalog, guardrail_policy
+from agentcc.views import gateway as gateway_views
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
@@ -123,35 +128,36 @@ class TestSwitchInToolPolicy:
         assert active.tool_policy.get("managed") == value
 
 
-def _then(start, call):
-    """``call``, then ``start``: the save has its result and has not committed."""
+def _then(start, module, name="validate_org_config"):
+    """Run ``start`` after ``module.name``: the save has its result and has not
+    committed. The second save has no ``start``, so only one thread patches."""
+    if start is None:
+        return nullcontext()
+    call = getattr(module, name)
 
     def called(*args, **kwargs):
         result = call(*args, **kwargs)
         start()
         return result
 
-    return called
+    return patch.object(module, name, called)
 
 
 def _switch(user, workspace, start):
-    check = _then(start, config_push.validate_org_config)
-    with patch("agentcc.services.managed_tool_usage.validate_org_config", check):
+    with _then(start, managed_tool_usage):
         return _put(_worker_client(user, workspace), workspace, enabled=False)
 
 
 def _update_config(user, workspace, start):
-    check = _then(start, config_push.validate_org_config)
-    with patch("agentcc.views.gateway.validate_org_config", check):
+    with _then(start, gateway_views):
         return _worker_client(user, workspace).post(
             UPDATE_CONFIG_URL, {"rate_limiting": {"enabled": True}}, format="json"
         )
 
 
 def _connector(user, workspace, start):
-    check = _then(start, config_push.validate_org_config)
-    with patch("agentcc.views.connector_catalog.validate_org_config", check):
-        _persist_org_mcp_server(
+    with _then(start, connector_catalog):
+        connector_catalog._persist_org_mcp_server(
             workspace.organization,
             server_id="wiki",
             server_entry={"url": "https://wiki.example.com/mcp"},
@@ -161,8 +167,7 @@ def _connector(user, workspace, start):
 
 
 def _bundle(user, workspace, start, slug="ops-bundle"):
-    check = _then(start, config_push.validate_org_config)
-    with patch.object(connector_virtual_bundles, "validate_org_config", check):
+    with _then(start, connector_virtual_bundles):
         connector_virtual_bundles.save_virtual_bundle(
             workspace.organization, slug=slug, connectors=["docs"], actor=user
         )
@@ -177,14 +182,13 @@ def _writer(user, workspace, start):
     write_config_version(
         workspace.organization,
         {"cache": {"enabled": False}},
-        prepare=lambda config: start(),
+        prepare=lambda config: start and start(),
         user=user,
     )
 
 
 def _policy_sync(user, workspace, start):
-    prepare = _then(start, guardrail_policy.prepare_global_policy_eval_ids)
-    with patch.object(guardrail_policy, "prepare_global_policy_eval_ids", prepare):
+    with _then(start, guardrail_policy, "prepare_global_policy_eval_ids"):
         return _worker_client(user, workspace).post(POLICY_SYNC_URL, {}, format="json")
 
 
@@ -210,8 +214,9 @@ SAVES = {
     _writer: lambda config: config.cache == {"enabled": False},
     _policy_sync: lambda config: True,
 }
-# The shared writer locks the organization row and these two only the payload,
-# so one of the pair can still fail.
+# The shared writer locks the organization row. A connector save locks the payload,
+# and update-config the payload and the config writer lock, so neither waits for the
+# shared writer before the config row, and one of the pair can still fail.
 NOT_ORDERED = {
     (_writer, _connector),
     (_connector, _writer),
@@ -241,7 +246,7 @@ def test_two_saves_at_once_are_both_kept(first, second, organization, workspace,
 
     def save_second():
         try:
-            return second(user, workspace, lambda: None)
+            return second(user, workspace, None)
         finally:
             connections.close_all()
 

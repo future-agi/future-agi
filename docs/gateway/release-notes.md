@@ -1397,7 +1397,7 @@ need `tools.managed.enabled`, an account and credit (`402` when credit is
 short, `503 managed_billing_unavailable` with no account), are held and
 settled as before, and respect `max_cost_usd_per_call`.
 
-### Two config saves at the same moment are both kept
+### A virtual bundle, the managed tools switch or a guardrail policy sync no longer loses a config save made at the same moment
 
 - A virtual MCP bundle saved while a connector, another bundle or another config
   change is being saved is now kept, and so is the other save. Before, one of
