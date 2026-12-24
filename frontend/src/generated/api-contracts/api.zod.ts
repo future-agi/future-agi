@@ -12251,7 +12251,7 @@ export const AgentccMcpApprovalsListResponse = zod.object({
       org_id: zod.string().min(1),
       virtual_server_id: zod.string().min(1),
       tool: zod.string().min(1),
-      args_hash: zod.string().min(1),
+      args_hash: zod.string().min(1).optional(),
       agent_run_id: zod.string().min(1).optional(),
       principal: zod.object({
         kind: zod.string().min(1),
@@ -12339,7 +12339,7 @@ export const AgentccMcpApprovalsReadResponse = zod.object({
     org_id: zod.string().min(1),
     virtual_server_id: zod.string().min(1),
     tool: zod.string().min(1),
-    args_hash: zod.string().min(1),
+    args_hash: zod.string().min(1).optional(),
     agent_run_id: zod.string().min(1).optional(),
     principal: zod.object({
       kind: zod.string().min(1),
@@ -12446,7 +12446,7 @@ export const AgentccMcpApprovalsDecisionCreateResponse = zod.object({
     org_id: zod.string().min(1),
     virtual_server_id: zod.string().min(1),
     tool: zod.string().min(1),
-    args_hash: zod.string().min(1),
+    args_hash: zod.string().min(1).optional(),
     agent_run_id: zod.string().min(1).optional(),
     principal: zod.object({
       kind: zod.string().min(1),
