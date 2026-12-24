@@ -358,15 +358,18 @@ export function scalingProblems(
   }
   if (!Number.isInteger(maxR) || maxR < 1) {
     problems.maxReplicas = "Max replicas must be at least 1.";
-  } else if (Number.isInteger(minR) && maxR < minR) {
-    problems.maxReplicas = "Max replicas must be at least min replicas.";
   } else if (capFrom === "server" && numericCap !== null) {
     // Its limit has no exception: only limits that stay as they are pass.
     const stays =
       maxR === Number(existingMaxReplicas) &&
       minR === Number(existingMinReplicas ?? minR);
-    if (maxR > numericCap && !stays)
-      problems.maxReplicas = `This server allows at most ${numericCap} ${numericCap === 1 ? "replica" : "replicas"}.`;
+    const atMost = `This server allows at most ${numericCap} ${numericCap === 1 ? "replica" : "replicas"}.`;
+    if (minR > numericCap && !stays) problems.minReplicas = atMost;
+    if (maxR > numericCap && !stays) problems.maxReplicas = atMost;
+    else if (maxR < minR && !problems.minReplicas)
+      problems.maxReplicas = "Max replicas must be at least min replicas.";
+  } else if (Number.isInteger(minR) && maxR < minR) {
+    problems.maxReplicas = "Max replicas must be at least min replicas.";
   } else if (maxAllowed !== null && maxR > maxAllowed) {
     problems.maxReplicas = grandfathered
       ? `Exceeds plan cap of ${numericCap} replicas (existing deployment is grandfathered at ${maxAllowed}).`

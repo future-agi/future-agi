@@ -67,6 +67,8 @@ describe("Deployments list", () => {
       expect(link).toHaveAttribute("href", `/dashboard/deployments/${ID}`);
       expect(link.tabIndex).toBe(-1);
       expect(card.tabIndex).toBe(0);
+      // A name too long for the card goes on in a second line.
+      expect(link).not.toHaveStyle({ whiteSpace: "nowrap" });
       expect(within(card).getByTestId("deployment-status")).toHaveStyle({
         flexShrink: "0",
       });

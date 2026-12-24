@@ -1,6 +1,6 @@
 import React from "react";
-import { screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import OpenInStudio from "../components/OpenInStudio";
 import DeploymentDetailPage from "../DeploymentDetailPage";
@@ -129,17 +129,44 @@ describe("One change, the same words in the list and on the page", () => {
     expect(chip()).toHaveTextContent(/^Updating$/);
   });
 
-  it("asks at the pace of the page, and does not name a change that has ended", async () => {
-    const ended = { ...RESTART.detail.operation, status: "live" };
-    const get = vi
-      .fn(async () => ({ ...live, operation: ended }))
-      .mockImplementationOnce(async () => RESTART.detail);
-    openList([RESTART.row], { get });
-    await waitFor(() => expect(chip()).toHaveTextContent("Live · Restarting"));
-    await waitFor(
-      () => expect(chip()).toHaveTextContent(/^Live · Update deploying$/),
-      { timeout: 4_000 },
+  it.each([
+    ["restart", RESTART, "Live, last restart failed"],
+    ["new token", NEW_TOKEN, "Live, last restart failed"],
+    ["pause", { row: RESTART.row, detail: PAUSE.detail }, "Live, last pause failed"],
+  ])("a %s that failed", async (_, { row, detail }, words) => {
+    const failed = { status: "failed", latestOutcome: "failed", suspended: null };
+    const after = {
+      ...detail,
+      ...failed,
+      operation: { ...detail.operation, status: "failed" },
+      health: answers.health.health,
+    };
+    const list = openList([{ ...row, ...failed }], {
+      get: vi.fn(async () => after),
+    });
+    await waitFor(() => expect(chip()).toHaveTextContent(words));
+    list.unmount();
+    openPage(after);
+    expect(
+      await screen.findByTestId("deployment-live-status"),
+    ).toHaveTextContent(words);
+  });
+
+  it("a start again that failed", async () => {
+    const failed = { ...START.row, status: "failed" };
+    openList([failed], {
+      get: vi.fn(async () => ({
+        ...START.detail,
+        status: "failed",
+        operation: { ...START.detail.operation, status: "failed" },
+      })),
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("last-change-failed")).toHaveTextContent(
+        /^Last start again failed$/,
+      ),
     );
+    expect(chip()).toHaveTextContent(/^Paused$/);
   });
 
   it("counts a stopped one as stopped only, also while a change runs", async () => {
@@ -179,6 +206,202 @@ describe("One change, the same words in the list and on the page", () => {
   });
 });
 
+describe("What the names in the list cost", () => {
+  // In steps: React shows what came in at the end of each `act`.
+  const pass = async (ms) => {
+    for (let gone = 0; gone < ms; gone += 100)
+      await act(() => vi.advanceTimersByTimeAsync(100));
+  };
+  const many = (count) =>
+    Array.from({ length: count }, (_, index) => ({
+      ...RESTART.row,
+      id: `dep-${String(index).padStart(16, "0")}`,
+    }));
+  const chips = () =>
+    screen
+      .queryAllByTestId("deployment-status")
+      .map(({ textContent }) => textContent);
+
+  const passUntil = async (words) => {
+    for (let gone = 0; gone < 20_000 && chips()[0] !== words; gone += 100)
+      await pass(100);
+    expect(chips()).toEqual([words]);
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("reads a row once, and keeps the name until the row itself has changed", async () => {
+    const server = { row: RESTART.row, detail: RESTART.detail };
+    const get = vi.fn(async () => server.detail);
+    openList([], { list: vi.fn(async () => [server.row]), get });
+    await pass(60_000);
+    expect(chips()).toEqual(["Live · Restarting"]);
+    expect(get).toHaveBeenCalledTimes(1);
+    // The change ends a moment before the list says so.
+    server.detail = live;
+    await pass(6_000);
+    expect(chips()).toEqual(["Live · Restarting"]);
+    server.row = listRow(live);
+    await passUntil("Running on this host");
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not call the next change by the name of the last one", async () => {
+    const server = { row: RESTART.row, detail: RESTART.detail };
+    const get = vi.fn(async () => server.detail);
+    openList([], { list: vi.fn(async () => [server.row]), get });
+    await passUntil("Live · Restarting");
+    server.row = listRow(live);
+    await passUntil("Running on this host");
+    server.row = NEW_TOKEN.row;
+    // The first read of the new change gets no answer.
+    get.mockRejectedValueOnce(Object.assign(new Error("off"), { status: 503 }));
+    server.detail = NEW_TOKEN.detail;
+    await passUntil("Live · Update deploying");
+    await passUntil("Live · Restarting with the new token");
+    // It fails: read once more, and then not again.
+    server.row = { ...NEW_TOKEN.row, status: "failed" };
+    server.detail = { ...NEW_TOKEN.detail, status: "failed" };
+    get.mockClear();
+    await pass(60_000);
+    expect(chips()).toEqual(["Live, last restart failed"]);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it("does so also when the list never saw the last one end", async () => {
+    const server = { row: PAUSE.row, detail: PAUSE.detail };
+    const get = vi.fn(async () => server.detail);
+    openList([], { list: vi.fn(async () => [server.row]), get });
+    await passUntil("Pausing");
+    server.row = START.row;
+    get.mockRejectedValueOnce(Object.assign(new Error("off"), { status: 503 }));
+    server.detail = START.detail;
+    await passUntil("Updating");
+    await passUntil("Starting again");
+  });
+
+  it.each([
+    ["with another sentence", "Revision 1 could not be paused."],
+    ["with the same sentence", "Revision 1 could not be started."],
+  ])("tells two changes apart that failed, %s", async (_, message) => {
+    const failed = (action, row) => {
+      const after = { ...row, status: "failed", latestOutcome: "failed" };
+      return {
+        row: { ...RESTART.row, ...after },
+        detail: {
+          ...RESTART.detail,
+          ...after,
+          operation: { action, ...after },
+        },
+      };
+    };
+    let server = failed("restart", {
+      message: "Revision 1 could not be started.",
+      updatedAt: "2026-12-24T02:00:00.000Z",
+    });
+    const get = vi.fn(async () => server.detail);
+    openList([], { list: vi.fn(async () => [server.row]), get });
+    await passUntil("Live, last restart failed");
+    server = failed("suspend", {
+      message,
+      updatedAt: "2026-12-24T02:01:00.000Z",
+    });
+    // The first read of it gets no answer: not the old name meanwhile.
+    get.mockRejectedValueOnce(Object.assign(new Error("off"), { status: 503 }));
+    await passUntil("Live, last change failed");
+    await passUntil("Live, last pause failed");
+    await pass(30_000);
+    expect(get).toHaveBeenCalledTimes(3);
+  });
+
+  it("reads a few rows at a time, at the pace of the list", async () => {
+    const rows = many(10);
+    const get = vi.fn(async (id) => ({ ...RESTART.detail, id }));
+    openList(rows, { get });
+    await pass(100);
+    expect(get).toHaveBeenCalledTimes(3);
+    await pass(2_500);
+    expect(get).toHaveBeenCalledTimes(3);
+    await pass(500);
+    expect(get).toHaveBeenCalledTimes(6);
+    await pass(60_000);
+    expect(chips()).toEqual(rows.map(() => "Live · Restarting"));
+    expect(get.mock.calls.map(([id]) => id)).toEqual(rows.map(({ id }) => id));
+  });
+
+  it("gives up on rows that cannot be read, after those that can", async () => {
+    const rows = many(5);
+    const off = new Set(rows.slice(0, 3).map(({ id }) => id));
+    const get = vi.fn(async (id) => {
+      if (off.has(id)) throw Object.assign(new Error("off"), { status: 404 });
+      return { ...RESTART.detail, id };
+    });
+    openList(rows, { get });
+    await pass(3_100);
+    expect(chips().slice(3)).toEqual(["Live · Restarting", "Live · Restarting"]);
+    await pass(60_000);
+    expect(chips()[0]).toBe("Live · Update deploying");
+    expect(get).toHaveBeenCalledTimes(3 * 3 + 2);
+  });
+
+  it("shows the good answers beside one that does not come", async () => {
+    const rows = many(5);
+    const get = vi.fn((id) =>
+      id === rows[0].id
+        ? new Promise(() => {})
+        : Promise.resolve({ ...RESTART.detail, id }),
+    );
+    openList(rows, { get });
+    await pass(300);
+    expect(chips().slice(1, 3)).toEqual([
+      "Live · Restarting",
+      "Live · Restarting",
+    ]);
+    await pass(10_000);
+    expect(chips()).toEqual([
+      "Live · Update deploying",
+      ...rows.slice(1).map(() => "Live · Restarting"),
+    ]);
+    await pass(60_000);
+    expect(get).toHaveBeenCalledTimes(3 + 4);
+  });
+
+  it("keeps the good answers beside one that is refused", async () => {
+    const rows = many(3);
+    const get = vi.fn(async (id) => ({ ...RESTART.detail, id }));
+    get.mockRejectedValueOnce(
+      Object.assign(new Error("later"), { code: "session_exchange_throttled" }),
+    );
+    openList(rows, { get });
+    await pass(300);
+    expect(chips()).toEqual([
+      "Live · Update deploying",
+      "Live · Restarting",
+      "Live · Restarting",
+    ]);
+    await pass(10_000);
+    expect(chips()[0]).toBe("Live · Restarting");
+    expect(get).toHaveBeenCalledTimes(4);
+  });
+
+  it("waits longer once the person has used up the sign-ins", async () => {
+    const get = vi.fn(async () => RESTART.detail);
+    get.mockRejectedValueOnce(
+      Object.assign(new Error("later"), { code: "session_exchange_throttled" }),
+    );
+    openList([RESTART.row], { get });
+    await pass(4_500);
+    expect(get).toHaveBeenCalledTimes(1);
+    await pass(1_000);
+    expect(chips()).toEqual(["Live · Restarting"]);
+  });
+});
+
 describe("What is only so while something else is", () => {
   it("counts no replica as ready while the health check gets no answer", async () => {
     openPage(RESTART.detail);
@@ -197,10 +420,32 @@ describe("What is only so while something else is", () => {
       /^Live · Maintenance mode$/,
     );
     list.unmount();
-    openPage({ ...live, maintenance }, answers.health);
+    const page = openPage({ ...live, maintenance }, answers.health);
     expect(
       await screen.findByTestId("deployment-live-status"),
     ).toHaveTextContent(/^Live · Maintenance mode$/);
+    // Nobody is sent to an address that refuses the call.
+    expect(screen.getByTestId("no-test-reason")).toHaveTextContent(
+      /^This server cannot run a test from this page\. Maintenance mode is on, so calls from outside are refused\.$/,
+    );
+    page.unmount();
+    openPage(
+      { ...live, maintenance },
+      { health: { ...answers.health.health, status: "unavailable" } },
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("deployment-live-status")).toHaveTextContent(
+        /^Live · Unhealthy · Maintenance mode$/,
+      ),
+    );
+  });
+
+  it("shows a long name in full", async () => {
+    openList([RESTART.row], { get: vi.fn(async () => NEW_TOKEN.detail) });
+    await waitFor(() =>
+      expect(chip()).toHaveTextContent("Live · Restarting with the new token"),
+    );
+    expect(chip()).toHaveStyle({ whiteSpace: "normal", height: "auto" });
   });
 
   it("says where to get a token when this tab holds none", () => {

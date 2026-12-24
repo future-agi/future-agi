@@ -70,7 +70,7 @@ func errorCategory(apiErr *models.APIError, source string) string {
 	switch apiErr.Code {
 	case "budget_exceeded", "org_budget_exceeded", "budget_throttled", "usage_paused", "managed_spend_velocity":
 		return "budget"
-	case "rate_limit_exceeded", "token_rate_limit_exceeded", "concurrency_limit_exceeded":
+	case "rate_limit_exceeded", "token_rate_limit_exceeded", "concurrency_limit_exceeded", "account_pool_exhausted":
 		return "rate_limit"
 	default:
 		return ""
