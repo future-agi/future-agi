@@ -518,11 +518,15 @@ const TaskConfigPanel = ({
         } else {
           const { data: resp } = await axios.post(
             endpoints.project.createEvalTaskConfig(),
-            { project, ...corePayload },
+            {
+              ...(isDatasetSource ? { source_type: "dataset" } : { project }),
+              ...corePayload,
+            },
           );
           finalEval = {
             ...evalConfig,
             id: resp?.result?.id,
+            name: resp?.result?.name ?? evalConfig.name,
             template_id: tplId,
             templateId: tplId,
             config: {
@@ -550,7 +554,15 @@ const TaskConfigPanel = ({
       }
       setEditingIndex(null);
     },
-    [project, mode, addEval, updateEval, editingIndex, configuredEvals],
+    [
+      project,
+      mode,
+      isDatasetSource,
+      addEval,
+      updateEval,
+      editingIndex,
+      configuredEvals,
+    ],
   );
 
   const handleEditEval = useCallback((index) => {

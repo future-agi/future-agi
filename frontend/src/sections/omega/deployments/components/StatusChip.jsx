@@ -72,19 +72,26 @@ Dot.propTypes = { tone: PropTypes.string, pulse: PropTypes.bool };
  * Queued, Building, Deploying, Live, Failed or Superseded, with a dot. A live
  * deployment only this host can reach says "Running on this host" instead of
  * "Live" (`hostOnly`, lib/reach.js). A deployment with a `stopped` record
- * says "Stopped" whatever its status (the raw status stays in `data-status`).
+ * says "Stopped" whatever its status, one with a `suspended` record (`paused`)
+ * "Paused", or "Updating" while it is being paused or started again (the raw
+ * status stays in `data-status`).
  */
 export function StatusChip({
   status,
   testId = "deployment-status",
   hostOnly,
   stopped,
+  paused,
 }) {
   const theme = useTheme();
   const isStopped = Boolean(stopped);
-  const local = hostOnly === true && status === "live" && !isStopped;
-  const label = local ? HOST_ONLY_STATUS : statusLabel(status, { stopped });
-  const role = isStopped ? "neutral" : STATUS_ROLE[status] || "neutral";
+  const isPaused = Boolean(paused) && !isStopped && !isBusy(status);
+  const off = isStopped || isPaused;
+  const local = hostOnly === true && status === "live" && !off;
+  const label = local
+    ? HOST_ONLY_STATUS
+    : statusLabel(status, { stopped, paused });
+  const role = off ? "neutral" : STATUS_ROLE[status] || "neutral";
   const colors = statusColors(theme, role);
   return (
     <Box
@@ -100,9 +107,10 @@ export function StatusChip({
       data-testid={testId}
       data-status={status}
       {...(isStopped ? { "data-stopped": "true" } : {})}
+      {...(isPaused ? { "data-paused": "true" } : {})}
       {...(local ? { "data-reach": "deployment-host" } : {})}
     >
-      <Dot tone={colors.solid} pulse={!isStopped && isBusy(status)} />
+      <Dot tone={colors.solid} pulse={!off && isBusy(status)} />
       <Box
         component="span"
         title={label}
@@ -119,6 +127,7 @@ StatusChip.propTypes = {
   testId: PropTypes.string,
   hostOnly: PropTypes.bool,
   stopped: PropTypes.object,
+  paused: PropTypes.object,
 };
 
 export function HealthChip({ status }) {

@@ -405,6 +405,10 @@ func (p *Provider) ListModels(ctx context.Context) ([]models.ModelObject, error)
 // EmbeddingModelName identifies the deployment selected by the URL, not the body.
 func (p *Provider) EmbeddingModelName(model string) string { return resolveDeployment(model) }
 
+// EmbeddingPriceTableName qualifies the deployment name for provenance only,
+// even when the gateway registers this Azure adapter under another name.
+func (p *Provider) EmbeddingPriceTableName() string { return "azure" }
+
 // CreateEmbedding sends an embedding request to Azure OpenAI.
 func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingRequest) (*models.EmbeddingResponse, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {

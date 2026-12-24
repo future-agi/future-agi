@@ -1147,14 +1147,15 @@ export const dashboardRoutes = (
     },
   ];
 
-  // Conditionally include billing routes:
+  // Billing routes:
   // - Hidden entirely in OSS mode (no billing infrastructure)
-  // - Role-gated in Cloud/EE mode
+  // - In Cloud mode registered for every role: pages that everybody sees link
+  //   here, and RoleProtection tells the others whom to ask instead of a 404
   const billingAllowedRoles = ["Owner", "Admin", "workspace_admin"];
   const hasBillingAccess =
     isCloud && (isOwner || billingAllowedRoles.includes(effectiveWsRole));
 
-  if (hasBillingAccess) {
+  if (isCloud) {
     settingsRoute.push(
       ...[
         {
