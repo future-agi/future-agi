@@ -32,7 +32,6 @@ func initCredits(d *wiringDeps) error {
 	if spool := newSettlementSpool(d, "managed_credits"); spool != nil {
 		plugin.SetSettlementStore(spool)
 	}
-	plugin.SetOrgLedger(d.orgLedger, d.cfg.Managed.RequireCredits)
 	m := d.cfg.Managed
 	plugin.SetSettings(creditsplugin.Settings{
 		MarkupPercent:              m.MarkupPercent,
@@ -43,6 +42,7 @@ func initCredits(d *wiringDeps) error {
 		AccountMissingRetryAfter:   m.AccountMissingRetryAfter,
 		GrantOnlyCredits:           m.GrantOnlyCredits,
 	})
+	plugin.SetOrgLedger(d.orgLedger, d.cfg.Managed.RequireCredits)
 	if d.creditStore != nil {
 		plugin.SetRedisCredit(d.creditStore)
 		seedKeyBalances(d)
