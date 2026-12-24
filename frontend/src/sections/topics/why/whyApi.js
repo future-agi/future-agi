@@ -1,4 +1,9 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath, isContractedApiPath } from "src/api/contracts/api-surface";
 import {
@@ -41,6 +46,8 @@ export const whyKeys = {
   ],
   promptVersion: (versionId) => ["why", "prompt-version", versionId],
   evalMeasures: (projectId) => ["why", "eval-measures", projectId],
+  // Every read of a project's changes summary starts with this key.
+  changesSummary: (projectId) => ["why", "changes-summary", projectId],
 };
 
 // A run still working: the page polls until it completes or fails.
@@ -111,11 +118,34 @@ export async function fetchExplanation(explanationId, signal, config = {}) {
     }),
     { ...config, signal },
   );
-  return response?.data?.result ?? null;
+  return withRangeThatSays(response?.data?.result ?? null);
+}
+
+/**
+ * Reads the project's changes summary again (the Reports badge, the Topics
+ * pill) once a run this browser saw working completes: a change counts there
+ * once an explanation names it. `runs` is one run or a list of them.
+ */
+export function useCountsAfterRuns(projectId, runs) {
+  const queryClient = useQueryClient();
+  const working = useRef(new Set());
+  useEffect(() => {
+    const rows = [runs].flat().filter((run) => run?.id);
+    const idsOf = (list) => list.map((run) => String(run.id));
+    const done = idsOf(rows.filter((run) => run.status === "completed"));
+    const finished = done.some((id) => working.current.has(id));
+    working.current = new Set(
+      idsOf(rows.filter((run) => OPEN_STATUSES.includes(run.status))),
+    );
+    if (!finished || !projectId) return;
+    queryClient.invalidateQueries({
+      queryKey: whyKeys.changesSummary(projectId),
+    });
+  }, [projectId, runs, queryClient]);
 }
 
 export function useWhyExplanation(explanationId, { enabled = true } = {}) {
-  return useQuery({
+  const query = useQuery({
     queryKey: whyKeys.explanation(explanationId),
     queryFn: ({ signal }) => fetchExplanation(explanationId, signal),
     enabled: enabled && Boolean(explanationId),
@@ -126,6 +156,8 @@ export function useWhyExplanation(explanationId, { enabled = true } = {}) {
     // …", or an error with a retry): no toast on top of it.
     meta: { errorHandled: true },
   });
+  useCountsAfterRuns(query.data?.project_id, query.data);
+  return query;
 }
 
 // ---------------------------------------------------------------- lanes
@@ -579,6 +611,17 @@ export function eventById(result, eventId) {
 }
 
 /**
+ * What the sessions that had a change are called: its label, or for a model
+ * that took another's place, which is named by both ("gpt-4o → gpt-5.1"),
+ * the new model alone ("openai/gpt-5.1"). "" with no name.
+ */
+export function groupNameOf(event) {
+  const replaced = isText(event?.diff?.replaces) && isText(event?.ref);
+  const name = replaced ? event.ref : event?.label;
+  return isText(name) ? name.trim() : "";
+}
+
+/**
  * The same-days comparison for a change, when both sides carry a value:
  * `{ withValue, withoutValue, withCi, withoutCi, withN, withoutN, effect,
  * reweighted, balanced }`. `effect` is the gap inside each day and
@@ -709,6 +752,50 @@ export function heldRange(lo, hi, unit) {
   };
 }
 
+// A rate's normal range this wide, in points of 100, holds nearly any value
+// (the server's WIDE_RANGE).
+const WIDE_RANGE = 75;
+const NO_RANGE = { lo: null, hi: null, method: "none" };
+
+/**
+ * An explanation as the pages read it: one saved with a rate's normal range
+ * that says nothing ("3.6% to 100%") reads as the server saves such a run
+ * now, with no range, no chance of noise worked out from it, and `wide` for
+ * why there is none. Any other is returned as it is.
+ */
+export function withRangeThatSays(explanation) {
+  const result = explanation?.result;
+  const band = result?.change?.normal_band;
+  if (unitOf(result) !== "%" || !isNumber(band?.lo) || !isNumber(band?.hi)) {
+    return explanation;
+  }
+  const { lo, hi } = heldRange(band.lo, band.hi, "%");
+  if (hi - lo < WIDE_RANGE) return explanation;
+  const change = { ...result.change, normal_band: NO_RANGE, wide: true };
+  const read = { ...result, change };
+  if (result.verdict?.kind === "noise") {
+    read.odds = null;
+    read.verdict = {
+      ...result.verdict,
+      headline: NOISE_HEADLINE,
+      sentence:
+        "It swings too widely to have a normal range, and no lasting change stands out.",
+    };
+  }
+  return { ...explanation, result: read };
+}
+
+// A rate read from fewer rows than this says little: one session is 0% or
+// 100% (the server's FEW_ROWS).
+export const FEW_ROWS = 5;
+
+/**
+ * Whether a point of a daily rate was read from too few rows to be drawn as
+ * that day's level. Any other unit's day is what it is, however few.
+ */
+export const isThinDay = (point, unit) =>
+  unit === "%" && isNumber(point?.n) && point.n < FEW_ROWS;
+
 /**
  * A range in the unit: "85%–87%", or "−4 to 5" when it starts below zero,
  * so a minus sign beside a dash never reads as one range.
@@ -832,6 +919,15 @@ export function changeOf(result) {
     return null;
   }
   return { before, after: before + onset.delta, delta: onset.delta };
+}
+
+/**
+ * Whether the run holds two stretches of a topic's days against each other,
+ * as its page does ("vs the previous 7 days"): each level then counts its
+ * sessions (`n`), and the change's time is only where the later one starts.
+ */
+export function comparesStretches(result) {
+  return isNumber(result?.change?.segments?.[0]?.n);
 }
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -1184,9 +1280,7 @@ export function doseModel(
     title = follows ? "Rise follows rollout" : `${line} rises`;
   }
   // The change by its short name, as the design writes it: "v2.4".
-  const name = isText(event?.label)
-    ? event.label.trim().replace(/^Prompt\s+/i, "")
-    : "";
+  const name = groupNameOf(event).replace(/^Prompt\s+/i, "");
   const before = model?.columns?.find((column) => column.key === "before");
   const rest = model?.columns?.find((column) => column.kind === "rest");
   const own = model?.columns?.find(
@@ -1338,19 +1432,29 @@ export function topicMeasureName(request) {
   return metric.id === TOPIC_OWN_MEASURE ? TOPIC_OWN_WORD : "";
 }
 
+// A system metric that is a total for each bucket of its series is named
+// with what each total is for, or its amounts are of nobody knows what.
+const TOTAL_LABEL = { cost: "cost", span_count: "span count" };
+
 /**
  * The measure in the page's words: the request's label, or the
  * explanation's, with the system metrics the page names itself mapped to
- * that name. A topic's own measure is named by its topic, as Topics names
- * it ("Why did Refund status drop?"): the page, its card and what Share
- * copies ask the same question. Another measure of a topic keeps its saved
- * label, the topic and the measure ("Refund status · Escalation rate"), so
- * two measures of one topic read apart. "" with none of these.
+ * that name ("cost per hour" on an hourly series). A topic's own measure is
+ * named by its topic, as Topics names it ("Why did Refund status drop?"):
+ * the page, its card and what Share copies ask the same question. Another
+ * measure of a topic keeps its saved label, the topic and the measure
+ * ("Refund status · Escalation rate"), so two measures of one topic read
+ * apart. "" with none of these.
  */
 export function metricLabel(explanation) {
   const metric = explanation?.request?.metric ?? explanation?.metric;
   if (metric?.type === "system_metric" && METRIC_LABEL[metric.id]) {
     return METRIC_LABEL[metric.id];
+  }
+  const { bucket } = explanation?.request?.window ?? explanation?.window ?? {};
+  if (metric?.type === "system_metric" && TOTAL_LABEL[metric.id]) {
+    const total = TOTAL_LABEL[metric.id];
+    return ["hour", "day"].includes(bucket) ? `${total} per ${bucket}` : total;
   }
   // A measure over every topic is named by the measure alone, as the
   // design asks it ("Why did Resolution rate drop?").
@@ -1680,6 +1784,8 @@ const toNumber = (text) => Number(String(text).replace(/,/g, ""));
 // the design does.
 const NOISE_HEADLINE = "Not a real change";
 const INSIDE_RANGE = "Inside the normal range";
+/** Normal ups and downs of a rate too wide-ranging to have a range. */
+export const NO_LASTING_CHANGE = "No lasting change";
 const NOT_SURE = "Not sure yet";
 // A change new kinds of requests caused, as the headline names it.
 const NEW_REQUEST = "New request: ";
@@ -1733,7 +1839,13 @@ function designHeadline(result, text, bucket) {
   ) {
     return INSIDE_RANGE;
   }
+  if (kind === "noise" && text === NOISE_HEADLINE && result?.change?.wide) {
+    return NO_LASTING_CHANGE;
+  }
   if ((kind === "unknown" || kind === "timing") && text === NOT_SURE) {
+    // Between two stretches of days a change anywhere in them can count, so
+    // those just before the later one say nothing; the sentence has the rest.
+    if (comparesStretches(result)) return null;
     // Changes that fit by timing only: no same-days comparison read them.
     const unread = (event) => !comparisonFor(result, event?.id);
     const n = timingFits(result, bucket).filter(unread).length;
@@ -1755,7 +1867,8 @@ function designHeadline(result, text, bucket) {
  * causes read as their share of the change, "Prompt v2.4 · explains 97%",
  * and their points ("30 of 31 points") move to the ⓘ; one new kinds of
  * requests caused starts "New request: ". Normal ups and downs read
- * "Inside the normal range"; "Not sure yet" counts the changes that fit by
+ * "Inside the normal range", or "No lasting change" with no range that says
+ * anything; "Not sure yet" counts the changes that fit by
  * timing ("Not sure yet · 2 changes fit by timing"); changes that landed
  * together are named with the change they made together ("Prompt v5.1 +
  * Long-run routing · +22% together"). Any other headline shows as the
@@ -2698,7 +2811,7 @@ export function interactionGridOf(result, eventId) {
   const event = eventById(result, eventId);
   return {
     by: grid.by,
-    withName: isText(event?.label) ? event.label.trim() : LANE_WORD[lane],
+    withName: groupNameOf(event) || LANE_WORD[lane],
     withoutName: OTHER_GROUP[lane],
     rows,
   };
@@ -2957,7 +3070,7 @@ export function modelTableOf(result, eventId, label = "") {
           },
         ]
       : [];
-  const name = isText(event.label) ? event.label.trim() : LANE_WORD.model;
+  const name = groupNameOf(event) || LANE_WORD.model;
   return {
     ...cohortNames(cmp?.sides, name),
     rows: [...head, ...measures],
@@ -3419,7 +3532,10 @@ export function ruledOutRows(result, sources = stripSources(result)) {
           // A tool change ruled out says why: the sessions that held.
           reason = source.reason ?? null;
         } else {
-          reason = notItReason(result, source.eventId, source.lane);
+          // One that both of two compared stretches ran says so: its groups
+          // do differ on the same days.
+          reason =
+            source.reason ?? notItReason(result, source.eventId, source.lane);
         }
         return {
           lane: source.lane,
@@ -4057,7 +4173,7 @@ export function versionSplit(result) {
   return {
     lane: event.kind,
     value: String(ref),
-    label: isText(event.label) ? event.label : String(ref),
+    label: groupNameOf(event) || String(ref),
   };
 }
 
@@ -4712,7 +4828,9 @@ export function customDayRequest(body, day) {
 export function customSplitDay(explanation) {
   const request = explanation?.request ?? {};
   if ((request.metric ?? explanation?.metric)?.type === ASK_ANSWER) return "";
-  if (comparesPreviousDays(explanation)) return "";
+  if (comparesPreviousDays(explanation) || isText(request.before_end)) {
+    return "";
+  }
   const split = timeOf(request.split_at);
   if (split === null || split % DAY_SPAN_MS !== 0) return "";
   return dayOfTime(split);
@@ -4722,6 +4840,37 @@ export function customSplitDay(explanation) {
 function wholeBucketEnd(t, bucket) {
   const step = bucket === "day" ? 24 * HOUR_MS : HOUR_MS;
   return Math.floor(t / step) * step;
+}
+
+/**
+ * What a topic's days were set against, as its page names it: "Previous 30
+ * days" for as many days before them, "The 7 days before" for a shorter
+ * range, "Same day last week" where those days end before the range starts
+ * (`before_end`). "" for any other explanation: only a topic's page asks
+ * across the time its range begins.
+ */
+export function comparedDaysLabel(explanation) {
+  const request = explanation?.request ?? {};
+  if ((request.metric ?? explanation?.metric)?.type !== "topic_measure") {
+    return "";
+  }
+  const start = timeOf(request.window?.start);
+  const split = timeOf(request.split_at);
+  const end = timeOf(request.window?.end);
+  if (start === null || split === null || end === null) return "";
+  const until = timeOf(request.before_end);
+  if (until !== null && until < split) {
+    if (split - start !== PREVIOUS_MS) return dayRange(start, until - 1);
+    return until - start > DAY_SPAN_MS
+      ? "Same days last week"
+      : "Same day last week";
+  }
+  const days = Math.round((split - start) / DAY_SPAN_MS);
+  if (days < 1) return "";
+  const noun = days === 1 ? "day" : "days";
+  return end - split === split - start
+    ? `Previous ${days} ${noun}`
+    : `The ${days} ${noun} before`;
 }
 
 /**
@@ -4865,13 +5014,29 @@ export function baselineWord(explanation) {
   return isText(compare.name) ? `Before and after ${compare.name}` : "";
 }
 
+// The longest window the server looks for a change in. Two stretches of a
+// topic's days set against each other (`split_at`) may reach further.
+const SEARCHED_MS = 42 * 24 * HOUR_MS;
+
+// A question over the window it can be asked over: one asked again from a
+// month against the month before it, with no split of its own, takes the
+// last days the server reads.
+function withinReach(body) {
+  const start = timeOf(body?.start);
+  const end = timeOf(body?.end);
+  if (body?.split_at || start === null || end === null) return body;
+  if (end - start <= SEARCHED_MS) return body;
+  return { ...body, start: new Date(end - SEARCHED_MS).toISOString() };
+}
+
 /**
  * Starts an explanation: `{ id, status }`. `config` goes to the request,
  * e.g. `{ upgradeRefusalHandled: true }` from a caller that says a licence
  * refusal itself, so the app does not also say it in a toast.
  */
-export async function startExplanation(body, config = null) {
+export async function startExplanation(question, config = null) {
   const path = apiPath("/tracer/why/explanations/");
+  const body = withinReach(question);
   const args = config ? [path, body, config] : [path, body];
   const response = await axios.post(...args);
   return response?.data?.result ?? null;
@@ -5058,8 +5223,10 @@ export function topicMeasureOptions(catalog, { report = false } = {}) {
  * The body that asks a topic's explanation again, shaped as Topics starts
  * one: the topic's measure over the saved window and bucket. `measureId`
  * and `topicId` ask about another measure, or another topic of the same
- * lens. A comparison around a release keeps that release and asks with one
- * side's length, as explanationRequest does; `markerId` picks a release,
+ * lens. Two stretches of days set against each other stay so, with the days
+ * between them left out where the page left them out (`split_at`,
+ * `before_end`). A comparison around a release keeps that release and asks
+ * with one side's length, as explanationRequest does; `markerId` picks a release,
  * and `auto` asks the saved window again with the change found in the
  * series. A live topic asked inside filters keeps them through
  * `filters_from`: the server copies them from this explanation, so their
@@ -5111,6 +5278,12 @@ export function topicExplanationRequest(
     explanation?.id !== null
   ) {
     body.filters_from = String(explanation.id);
+  }
+  // The days set against each other stay, unless what moved the number is
+  // asked instead ("When it started") or a release is.
+  if (!release && !auto && !runId && isText(request.split_at)) {
+    body.split_at = request.split_at;
+    if (isText(request.before_end)) body.before_end = request.before_end;
   }
   return body;
 }

@@ -84,6 +84,31 @@ describe("the suggested questions", () => {
       screen.getByRole("button", { name: "Which users are hit hardest?" }),
     ).toHaveStyle({ borderRadius: "6px" });
   });
+
+  it("keep their words in a narrow composer, whose row scrolls", () => {
+    renderPanel(true);
+    const chip = screen.getByRole("button", {
+      name: "Which users are hit hardest?",
+    });
+    // jsdom lays nothing out, so this reads the rules the row is given.
+    const css = Array.from(document.querySelectorAll("style[data-emotion]"))
+      .map((style) => style.textContent)
+      .join("\n");
+    const narrow = (el, rule) => {
+      const own = [...el.classList]
+        .filter((name) => name.startsWith("css-"))
+        .map((name) => name.replace(/[^\w-]/g, "\\$&"))
+        .join("|");
+      return new RegExp(
+        `@container \\(max-width: ?639\\.95px\\)\\{\\.(${own})\\{([^}]*;)?${rule}`,
+      );
+    };
+    expect(css).toMatch(narrow(chip, "flex-shrink:0"));
+    expect(css).toMatch(narrow(chip.parentElement, "overflow-x:auto"));
+    expect(css).toMatch(/container-type:inline-size/);
+    // Side by side, each shrinking to fit, where there is room.
+    expect(chip).toHaveStyle({ flexShrink: 1 });
+  });
 });
 
 describe("the composer", () => {

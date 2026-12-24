@@ -352,6 +352,7 @@ def _summarise_all(
                     "lenses": reading["lenses"],
                     "outcome": reading["outcome"],
                     "failure_present": reading["failure_present"],
+                    "reading_mode": mode or MODEL,
                 }
     if stopped:
         raise stopped[0]
@@ -636,7 +637,8 @@ def discover(
     how many units the scope holds, how many were drawn and how many were
     read (what a caller bills for), and per lens its topics, largest first,
     each ``{lens, name, description, sessions, outcomes, session_ids,
-    subtopics}``. With ``keep`` each topic also says who named it
+    subtopics}``. With a unit read, ``reading_mode`` says how: ``basic`` when
+    any was read without a model. With ``keep`` each topic also says who named it
     (``named_by``), and the result carries ``readings`` ({unit id: the whole
     reading with its ``reading_mode``}) and ``vectors`` ({lens: {unit id:
     vector}}). A drawn unit past the organization's retention, or with an
@@ -713,6 +715,11 @@ def discover(
             attribute_lens.stored_attrs(project_id, unit, list(readings), window),
         )
     result["summarised"] = len(readings)
+    if readings:
+        # How they were read, which the settings do not say: a model that
+        # refuses this install leaves its units to Basic reading.
+        basic = any(r["reading_mode"] == "basic" for r in readings.values())
+        result["reading_mode"] = "basic" if basic else MODEL
     for lens in resolved:
         topics, vectors, embed_model = _lens_topics(
             lens,

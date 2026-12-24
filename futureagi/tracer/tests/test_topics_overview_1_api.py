@@ -11,6 +11,7 @@ tests run before the shared urls.py gains them.
 
 from __future__ import annotations
 
+import inspect
 import json
 import uuid
 from contextlib import contextmanager
@@ -21,10 +22,12 @@ from django.core.cache import cache
 from django.urls import include, path
 from django.utils import timezone
 from rest_framework import status
+from rest_framework.schemas.inspectors import ViewInspector
 from rest_framework.test import APIClient
 
 from accounts.models.user import OrgApiKey
 from tfc.middleware.workspace_context import clear_workspace_context
+from tracer import topics_urls
 from tracer.models.insights import InsightConfig, InsightRun
 from tracer.models.topics import TopicConfig, TopicConfigStatus
 from tracer.services.topics import analytics, changes, faults, scope, store
@@ -742,6 +745,45 @@ def test_a_live_overview_marks_the_landing_viewed(
     assert seen == [observe_project.id]
 
 
+def test_the_first_sort_shows_its_topics_and_what_they_hold_so_far(
+    auth_client, observe_project, monkeypatch
+):
+    """While the first 30 days are sorted the list answers with the counts so
+    far, compared with nothing (the days before are sorted last) and with no
+    topic called new; every other read of the project still waits."""
+    seen: list = []
+    monkeypatch.setattr(hurt_snapshot, "mark_viewed", seen.append)
+    TopicConfig.objects.create(
+        project=observe_project, status=TopicConfigStatus.BACKFILLING, enabled=True
+    )
+    refunds = topic(observe_project, "Refund status", first_seen_at=NOW)
+    for _ in range(40):
+        fact(observe_project, refunds)
+    for _ in range(35):
+        fact(
+            observe_project,
+            refunds,
+            outcome="unresolved",
+            started_at=NOW - timedelta(days=9),
+        )
+
+    response = read(auth_client, OVERVIEW, observe_project, compare="prev7")
+
+    assert response.status_code == 200, response.content
+    result = response.json()["result"]
+    assert result["compare"]["mode"] == "none"
+    (row,) = result["topics"]
+    assert (row["name"], row["sessions"]) == ("Refund status", 40)
+    assert row["measure"]["value"] == 1.0
+    assert row["measure"]["previous"] is None
+    assert row["measure"]["significant"] is False
+    assert row["chips"] == []
+    assert seen == []
+    assert read(auth_client, CHANGES, observe_project).status_code == 409
+    public = auth_client.get(PUBLIC.format(observe_project.id))
+    assert public.status_code == 409, public.content
+
+
 def test_paused_project_keeps_its_last_overview_without_permitting_writes(
     auth_client, observe_project
 ):
@@ -757,3 +799,19 @@ def test_paused_project_keeps_its_last_overview_without_permitting_writes(
     assert topics_off(GeneralMethods(), config).status_code == 409
     config.refresh_from_db()
     assert config.status == TopicConfigStatus.PAUSED_CREDITS
+
+
+def test_the_api_reference_holds_every_topics_description_whole():
+    """The reference is written from the handlers' docstrings, where a line
+    that starts with one word and a colon is read as the title of a section
+    of its own: the text from there on is left out."""
+    cut = [
+        f"{route.callback.cls.__name__}.{method}: {line}"
+        for route in topics_urls.urlpatterns
+        for method in ("get", "post", "put", "patch", "delete")
+        for line in (
+            inspect.getdoc(getattr(route.callback.cls, method, None)) or ""
+        ).splitlines()
+        if ViewInspector.header_regex.match(line)
+    ]
+    assert cut == []

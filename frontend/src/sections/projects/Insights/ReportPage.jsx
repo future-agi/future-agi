@@ -217,11 +217,15 @@ export function ReportHeader({
   return (
     <Stack
       direction="row"
-      spacing={2}
+      flexWrap="wrap"
+      columnGap={2}
+      rowGap={1}
       alignItems="flex-start"
       justifyContent="space-between"
     >
-      <Box sx={{ minWidth: 0, flex: 1 }}>
+      {/* Where the name would have less than 240px beside the actions, they
+          go under it. */}
+      <Box sx={{ minWidth: 0, flex: "1 1 240px" }}>
         {/* In the hub the report's question is its name's tooltip, not a
             second heading over the findings. */}
         <InlineName

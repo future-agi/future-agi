@@ -338,6 +338,18 @@ class TestTopicsPerLens:
         assert set(lenses) == {"want", "short", "feel", "c_plan"}
         assert lenses == sorted(lenses, key=["want", "short", "feel", "c_plan"].index)
 
+    def test_the_result_says_how_its_sample_was_read(self, world, monkeypatch):
+        from ee.agenthub.topics import basic
+
+        def read(text, lenses, **_):
+            return basic.basic_reading(text, lenses), "basic"
+
+        assert _run(sample_size=16)["reading_mode"] == "model"
+        # The models refuse this install, found out by the read itself: each
+        # unit is left to Basic reading, with no error.
+        monkeypatch.setattr(discover, "_reader", lambda: read)
+        assert _run(sample_size=16)["reading_mode"] == "basic"
+
     def test_what_users_want_is_organised_under_top_level_topics(self, world):
         want = _lens(_run(), "want")
 

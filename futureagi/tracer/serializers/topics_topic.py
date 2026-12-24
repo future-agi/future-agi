@@ -238,6 +238,9 @@ class TopicSeriesPointSerializer(serializers.Serializer):
     date = serializers.CharField()
     sessions = serializers.IntegerField()
     measure = serializers.FloatField(allow_null=True)
+    # How many of the sessions the measure was read from: the scored ones for
+    # an eval.
+    readings = serializers.IntegerField(allow_null=True, required=False)
     # The units that ended badly that day; null on a day with none read.
     ended_badly = serializers.IntegerField(allow_null=True, required=False)
 
@@ -381,6 +384,9 @@ class TopicDetailResultSerializer(serializers.Serializer):
     # units a day instead: {now, previous, goal, why}.
     goal = serializers.FloatField(allow_null=True, required=False)
     goal_why = serializers.CharField(allow_null=True, required=False)
+    # Whether the topic is behind where it was, or the project; a healthy one
+    # is under its goal too, as a goal is always better than today.
+    goal_behind = serializers.BooleanField(allow_null=True, required=False)
     count_goal = TopicCountGoalSerializer(allow_null=True, required=False)
     # How many of the topic's units logged an error. The API field is named
     # errors, as Serializer's own.

@@ -59,6 +59,17 @@ class TestUnitText:
         at = [text.index(line) for line in order]
         assert at == sorted(at)
 
+    def test_a_units_messages_are_given_as_written_when_asked(self, load, monkeypatch):
+        sessions = seeded("sess_refund_failed")
+        out, _ = load(sessions)
+        assert out["sess_refund_failed"].said == []
+
+        whole = units.load_sessions("project", list(sessions), whole=True)
+        said = whole["sess_refund_failed"].said
+        assert said[0][0].startswith("Order HB-48213 shows two charges")
+        assert said[0][1].startswith("Done. I've refunded $61.20")
+        assert said[1][0] == "Great, so I don't need to do anything else?"
+
     def test_an_image_it_cant_see_is_marked_once_and_never_inlined(self, load):
         out, _ = load(seeded("sess_screenshot_read", "sess_screenshot_ignored"))
         read = out["sess_screenshot_read"].content

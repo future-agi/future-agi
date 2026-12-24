@@ -69,7 +69,9 @@ describe("Topic diagnosis", () => {
   it("does not start an analysis from a URL alone", async () => {
     h.start.mockResolvedValue({ id: "saved" });
     mount(<TopicWhyButton {...props} runId="r1" />);
-    expect(screen.getByRole("dialog")).toHaveTextContent("Saved report sample");
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "Resolution rate · this topic's sessions in the report",
+    );
     expect(h.start).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Start analysis" }));
     expect(h.start).toHaveBeenCalledWith(
@@ -106,6 +108,141 @@ describe("Topic diagnosis", () => {
       topicWhyBody({ ...props, end: "2026-01-02T00:00:00Z" }),
     ).toMatchObject({ bucket: "hour", metric: { topic_id: "refund" } });
   });
+  it("asks about the change the page shows, across the days it compares", () => {
+    const week = {
+      start: "2026-01-08T10:00:00.000Z",
+      end: "2026-01-15T10:00:00.000Z",
+    };
+    const compare = {
+      mode: "prev7",
+      start: "2026-01-01T10:00:00Z",
+      end: "2026-01-08T10:00:00Z",
+    };
+    const ask = (patch) => topicWhyBody({ ...props, ...week, ...patch });
+    expect(ask({ compare })).toMatchObject({
+      start: "2026-01-01T10:00:00.000Z",
+      split_at: week.start,
+      end: week.end,
+      bucket: "day",
+    });
+    // Today against the same day last week: that day's level alone, though the
+    // days between are looked in too.
+    expect(
+      topicWhyBody({
+        ...props,
+        start: "2026-01-14T00:00:00Z",
+        end: "2026-01-15T00:00:00Z",
+        compare: {
+          mode: "prev7",
+          start: "2026-01-07T00:00:00Z",
+          end: "2026-01-08T00:00:00Z",
+        },
+      }),
+    ).toMatchObject({
+      start: "2026-01-07T00:00:00.000Z",
+      before_end: "2026-01-08T00:00:00.000Z",
+      split_at: "2026-01-14T00:00:00.000Z",
+      bucket: "hour",
+    });
+    expect(ask({ compare })).not.toHaveProperty("before_end");
+    // No compare, or a saved report's sample: what moved most in the range.
+    for (const patch of [
+      {},
+      { compare: { mode: "none", start: null, end: null } },
+      { compare, runId: "r1" },
+    ]) {
+      expect(ask(patch)).toMatchObject(week);
+      expect(ask(patch)).not.toHaveProperty("split_at");
+    }
+    // A month reaches the month before it, and no further.
+    const month = {
+      start: "2026-03-02T00:00:00Z",
+      end: "2026-04-01T00:00:00Z",
+    };
+    const before = (start) => ({ mode: "prev7", start, end: month.start });
+    expect(
+      ask({ ...month, compare: before("2026-01-31T00:00:00Z") }),
+    ).toHaveProperty("split_at", "2026-03-02T00:00:00.000Z");
+    expect(
+      ask({ ...month, compare: before("2026-01-01T00:00:00Z") }),
+    ).not.toHaveProperty("split_at");
+  });
+
+  it("asks about the release the page compares with", () => {
+    const compare = {
+      mode: "release",
+      start: "2026-01-01T00:00:00Z",
+      end: "2026-01-09T00:00:00Z",
+      marker: { id: "m1", name: "Prompt v2.4" },
+    };
+    expect(topicWhyBody({ ...props, compare })).toMatchObject({
+      compare: "before_marker",
+      marker_id: "m1",
+    });
+    // The server takes no filters around a release: the range is asked about.
+    const filters = [{ column_id: "session_id" }];
+    const filtered = topicWhyBody({ ...props, compare, filters });
+    expect(filtered).not.toHaveProperty("marker_id");
+    expect(filtered).toMatchObject({ topic_filters: filters });
+  });
+
+  it("says which days it sets against which", () => {
+    mount(
+      <TopicWhyButton
+        {...props}
+        start="2026-01-08T00:00:00Z"
+        end="2026-01-15T00:00:00Z"
+        compare={{
+          mode: "prev7",
+          start: "2026-01-01T00:00:00Z",
+          end: "2026-01-08T00:00:00Z",
+        }}
+      />,
+    );
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "2026-01-08 – 2026-01-14 UTC, against 2026-01-01 – 2026-01-07",
+    );
+  });
+
+  it("names the day a day is set against, not the week between", () => {
+    mount(
+      <TopicWhyButton
+        {...props}
+        start="2026-01-14T00:00:00Z"
+        end="2026-01-14T15:00:00Z"
+        compare={{
+          mode: "prev7",
+          start: "2026-01-07T00:00:00Z",
+          end: "2026-01-07T15:00:00Z",
+        }}
+      />,
+    );
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "2026-01-14 UTC, against 2026-01-07",
+    );
+  });
+
+  it("names the days a release is read over, not the page's own", () => {
+    mount(
+      <TopicWhyButton
+        {...props}
+        start="2026-01-08T00:00:00Z"
+        end="2026-01-15T00:00:00Z"
+        compare={{
+          mode: "release",
+          start: "2025-12-19T00:00:00Z",
+          end: "2025-12-26T00:00:00Z",
+          marker: { id: "m1", name: "v2.4", at: "2025-12-26T09:00:00Z" },
+        }}
+      />,
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent(
+      "Up to 7 days after v2.4 (2025-12-26 UTC), against as long before it",
+    );
+    expect(dialog).not.toHaveTextContent("2026-01-08");
+  });
+
   it("links evidence back to the saved run, not a later sample", () => {
     mount(
       <TopicEvidence

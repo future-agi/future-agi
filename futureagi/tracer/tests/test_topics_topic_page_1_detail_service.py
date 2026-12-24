@@ -671,6 +671,42 @@ def test_a_sub_topic_is_worse_at_ten_points_on_thirty_units(observe_project, con
     )
 
 
+@pytest.mark.parametrize("with_analytics", [False, True])
+def test_a_sub_topics_own_page_counts_its_sessions(
+    observe_project, config, monkeypatch, with_analytics
+):
+    """With the list's reads installed, as the app runs, and without them."""
+    if with_analytics:
+        monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+    refunds = make_topic(observe_project, "Refund status")
+    late = make_topic(observe_project, "Late refund", parent=refunds)
+    add_facts(observe_project, refunds, 6, user_id="u-1")
+    add_facts(
+        observe_project,
+        refunds,
+        4,
+        sub_topic=late,
+        outcome="unresolved",
+        user_id="u-2",
+    )
+
+    page = read(observe_project, late)
+
+    assert page["topic"]["sessions"] == 4
+    assert page["topic"]["share"] == pytest.approx(0.4)
+    assert page["topic"]["users"] == 1
+    assert page["topic"]["outcomes"]["unresolved"] == 4
+    assert page["topic"]["parent_id"] == str(refunds.id)
+    whole = read(observe_project, refunds)
+    # The topic's own page still counts them with the rest of it.
+    assert whole["topic"]["sessions"] == 10
+    if with_analytics:
+        # Each page's trend holds the units it counts, a day at a time.
+        for shown, units, bad in ((page, 4, 4), (whole, 10, 4)):
+            days = [day for day in shown["series"] if day["sessions"]]
+            assert [(d["sessions"], d["ended_badly"]) for d in days] == [(units, bad)]
+
+
 def test_cross_lens_is_high_at_twice_its_usual_share(observe_project, config):
     refunds = make_topic(observe_project, "Refund status")
     tool_failed = make_topic(observe_project, "Tool failed", lens="short")

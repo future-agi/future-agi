@@ -13,7 +13,14 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import TopicExamples from "./TopicExamples";
-import { formatValue, unitOf } from "./whyApi";
+import {
+  changeDayWindows,
+  comparesStretches,
+  dailyOnset,
+  formatPair,
+  formatValue,
+  unitOf,
+} from "./whyApi";
 import { rescoredResult } from "./whyRescore";
 
 const dimensions = {
@@ -43,8 +50,10 @@ const symptomNames = {
   partially_resolved: "Partly resolved",
 };
 const missing = {
-  too_large:
-    "Too many records for a full version comparison. Choose a narrower time window.",
+  // The server compares the records nearest the change when there are more
+  // than it reads: this is one hour or day with more on its own, or a
+  // snapshot from before it did. Nothing on the page can narrow the window.
+  too_large: "Too many records to compare versions around this change.",
   population_changed:
     "The source records changed or are incomplete. Version comparisons are unavailable.",
   no_versions: "No version identifiers were recorded in this selection.",
@@ -102,8 +111,46 @@ function safeURL(raw) {
     return null;
   }
 }
-function Phase({ name, period, unit, tone, hour }) {
-  const last = Date.parse(period.end) - (hour ? 3600000 : 86400000);
+const bucketMs = (hour) => (hour ? 3600000 : 86400000);
+
+/**
+ * The level before the change (`side` 0) or the one it moved to (1), as the
+ * title gives it: the change's own two stretches. A stretch that counts its
+ * sessions (`n`) was read over all of them at once, from its first minute to
+ * its last. A snapshot saved before the server kept to these averages every
+ * level before the change, or since it, the ones it came back to included.
+ */
+function titled(result, period, side, hour) {
+  const level = result?.change?.segments?.[side];
+  if (!Number.isFinite(level?.mean)) return period;
+  if (Number.isFinite(level.n)) {
+    const { mean: value, n, start, end } = level;
+    return { ...period, value, n, start, last: Date.parse(end) + 1000 };
+  }
+  const start = Date.parse(level.start);
+  const end = Date.parse(level.end) + bucketMs(hour);
+  const from = Date.parse(period.start);
+  if (!(start > from) && !(end < Date.parse(period.end))) return period;
+  const first = start > from ? start : from;
+  const points = result.series?.points ?? [];
+  const n = points
+    .filter((p) => Date.parse(p?.t) >= first)
+    .filter((p) => Date.parse(p.t) < end)
+    .reduce((sum, p) => sum + (Number(p.n) || 0), 0);
+  return {
+    ...period,
+    value: level.mean,
+    start: new Date(first).toISOString(),
+    end: new Date(end).toISOString(),
+    n,
+  };
+}
+
+// `days` are the period's days as the rest of the page names them; by the
+// hour, or without them, its own first and last time. `text` is its level as
+// the title writes it.
+function Phase({ name, period, unit, tone, hour, days = "", text = null }) {
+  const last = period.last ?? Date.parse(period.end) - bucketMs(hour);
   const showRange = Number.isFinite(last) && last > Date.parse(period.start);
   const count = period.n;
 
@@ -122,12 +169,16 @@ function Phase({ name, period, unit, tone, hour }) {
           overflowWrap: "anywhere",
         }}
       >
-        {formatValue(period.value, unit, unit === "%" ? 1 : null)}
+        {text ?? formatValue(period.value, unit, unit === "%" ? 1 : null)}
       </Typography>
       <Box sx={fine}>
-        {date(period.start, hour)}
-        {showRange && " – " + date(new Date(last).toISOString(), hour)} · n=
-        {num(count)}
+        {(!hour && days) || (
+          <>
+            {date(period.start, hour)}
+            {showRange && " – " + date(new Date(last).toISOString(), hour)}
+          </>
+        )}{" "}
+        · n={num(count)}
       </Box>
     </Box>
   );
@@ -138,6 +189,8 @@ Phase.propTypes = {
   unit: PropTypes.string,
   tone: PropTypes.string,
   hour: PropTypes.bool,
+  days: PropTypes.string,
+  text: PropTypes.string,
 };
 function Revision({ value, field }) {
   return (
@@ -385,6 +438,9 @@ export default function ChangeJourney({
   const step = steps[selected];
   const changes = Array.isArray(step.changes) ? step.changes : [];
   const stable = Array.isArray(step.stable) ? step.stable : [];
+  // The records the versions were read from: every one of both periods, or
+  // those nearest the change when there were more than one read takes.
+  const read = step.read ?? { before: step.before.n, after: step.after.n };
   const notes = (
     Array.isArray(explanation.change_context) ? explanation.change_context : []
   )
@@ -399,6 +455,22 @@ export default function ChangeJourney({
   const last = steps.length > 1 ? steps[1] : null;
   const unit = unitOf(explanation.result),
     hour = explanation.request?.window?.bucket === "hour";
+  // The days either side of the change, as the levels under the chart name
+  // them, and whether the levels were read over all of them at once.
+  const days = changeDayWindows(explanation);
+  const whole = comparesStretches(explanation.result);
+  // Two stretches that meet inside a day: the later one is drawn, and its
+  // level named, from the first whole day in it, so its start is that day too.
+  const firstDay =
+    whole && !hour && selected === 0 ? dailyOnset(explanation.result) : null;
+  const startsAt =
+    firstDay === null ? step.at : new Date(firstDay).toISOString();
+  const was = titled(explanation.result, steps[0].before, 0, hour);
+  const movedTo = titled(explanation.result, steps[0].after, 1, hour);
+  // Any unit but a rate keeps the digits that tell the two apart, as the
+  // title does: a cost of $0.0002, not "$0".
+  const [wasText, movedToText] =
+    unit === "%" ? [] : formatPair(was.value, movedTo.value, unit);
   const titles = [
     bad ? "What failed" : improved ? "What improved" : "What changed",
     bad ? "What changed at recovery" : "What changed on return",
@@ -476,7 +548,13 @@ export default function ChangeJourney({
               : "Observed window"}{" "}
           · UTC
         </Box>
-        <Tooltip title="Averages of closed time buckets; n counts readings. Recovered: three readings back past the change's midpoint.">
+        <Tooltip
+          title={`${
+            whole
+              ? "Each level counts every reading of its days alike"
+              : "Averages of closed time buckets"
+          }; n counts readings. Recovered: the level is back past the change's midpoint, from the first bucket shown.`}
+        >
           <IconButton
             size="small"
             aria-label="How recovery is measured"
@@ -494,17 +572,21 @@ export default function ChangeJourney({
         }}
       >
         <Phase
-          period={steps[0].before}
+          period={was}
           unit={unit}
           name="Baseline"
           hour={hour}
+          days={days?.before}
+          text={wasText}
         />
         <Phase
-          period={steps[0].after}
+          period={movedTo}
           unit={unit}
           name={bad ? "Regression" : improved ? "Improved" : "After"}
           tone={firstTone}
           hour={hour}
+          days={days?.after}
+          text={movedToText}
         />
         {last && (
           <Phase
@@ -556,8 +638,12 @@ export default function ChangeJourney({
           </ButtonBase>
         ))}
         <Box sx={{ ...small, ml: "auto" }}>
-          {date(step.at, hour)} ·{" "}
-          {selected ? "Return detected" : "Change detected"}
+          {date(startsAt, hour)} ·{" "}
+          {selected
+            ? "Return detected"
+            : whole
+              ? "Later period starts"
+              : "Change detected"}
         </Box>
       </Stack>
       <Box
@@ -592,8 +678,8 @@ export default function ChangeJourney({
                     component="span"
                     sx={{ color: "text.primary", fontWeight: 500 }}
                   >
-                    {num(r.before)} / {num(step.before.n)} → {num(r.after)} /{" "}
-                    {num(step.after.n)}
+                    {num(r.before)} / {num(read.before)} → {num(r.after)} /{" "}
+                    {num(read.after)}
                   </Box>
                 </Stack>
               ))}
@@ -611,7 +697,19 @@ export default function ChangeJourney({
           )}
           <Box sx={small}>{note}</Box>
         </Stack>
-        <Changes items={changes} quality={step.quality} compared={compared} />
+        <Stack gap={0.5} sx={{ minWidth: 0 }}>
+          <Changes items={changes} quality={step.quality} compared={compared} />
+          {/* The symptoms beside it are counted in those records too. */}
+          {step.read && (!compared || step.symptoms?.length > 0) && (
+            <Box sx={fine} data-testid="why-journey-nearest">
+              {`${compared ? "Counted in" : "Versions read from"} the ${num(
+                read.before + read.after,
+              )} records ${
+                whole ? "of the whole days " : ""
+              }nearest the change.`}
+            </Box>
+          )}
+        </Stack>
       </Box>
       <Stack {...inline}>
         <Box

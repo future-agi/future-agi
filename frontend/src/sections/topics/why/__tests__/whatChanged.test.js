@@ -16,10 +16,11 @@ import {
   cardTitle,
   changeRow,
   changesLine,
-  countLine,
+  daysLine,
   eventRoles,
   fetchRecentChanges,
   fetchRecentRead,
+  looseChanges,
   movedCount,
   noEffectChanges,
   occurrenceOf,
@@ -29,7 +30,6 @@ import {
   readRange,
   roleOf,
   sparkModel,
-  unnamedChanges,
 } from "../whatChanged";
 import { windowText } from "../whyApi";
 import { PROMPT_EVENT, explanation } from "./whyFixtures";
@@ -128,23 +128,11 @@ describe("readRange", () => {
   });
 });
 
-describe("countLine", () => {
-  const week = {
-    start: "2026-11-30T11:00:00.000Z",
-    end: "2026-12-07T11:00:00.000Z",
-  };
-
-  it("says how many changes this week, and on which days", () => {
-    expect(countLine(9, week)).toBe("This week · 9 changes · Nov 30 – Dec 7");
-    expect(countLine(1, week)).toBe("This week · 1 change · Nov 30 – Dec 7");
-    expect(countLine(0, week)).toBe("This week · 0 changes · Nov 30 – Dec 7");
-  });
-
-  it("gives the week and its days alone without a count", () => {
-    expect(countLine(null, week)).toBe("This week · Nov 30 – Dec 7");
-    expect(countLine(undefined, week)).toBe("This week · Nov 30 – Dec 7");
-    expect(countLine(3, null)).toBe("This week · 3 changes");
-    expect(countLine(null, null)).toBe("This week");
+describe("daysLine", () => {
+  it("names the fourteen days with no count of their changes", () => {
+    const days = allChangesWindow(Date.parse("2026-12-07T10:20:00Z"));
+    expect(daysLine(days)).toBe("Last 14 days · Nov 24 – Dec 7");
+    expect(daysLine(null)).toBe("Last 14 days");
   });
 });
 
@@ -341,6 +329,70 @@ describe("eventRoles", () => {
     });
   });
 
+  describe("when a number is asked about again", () => {
+    const ID = "model:mini:20261215T1800";
+    const landed = event(ID, "model", "2026-12-15T18:00:00Z");
+    // A run that found the drop of `day` in one topic's error share.
+    const asked = (id, state, day = "17", topic = "t1") => ({
+      id,
+      status: "completed",
+      request: {
+        metric: { type: "topic_measure", id: "error_share", topic_id: topic },
+        window: { start: "2026-12-10T00:00:00Z", end: "2026-12-24T00:00:00Z" },
+      },
+      result: {
+        change: { onset: { t: `2026-12-${day}T00:00:00Z` } },
+        sources: [{ source: "model", state, event_id: ID }],
+      },
+    });
+    const said = (...runs) => {
+      const role = roleOf(eventRoles(runs), landed);
+      return [role.state, role.explanationId];
+    };
+
+    it("takes back what the earlier run ruled out", () => {
+      const roles = eventRoles([
+        asked("later", "not_tested"),
+        asked("earlier", "not_it"),
+      ]);
+      expect(roles.get(ID)).toMatchObject({ explanationId: "later" });
+      expect(noEffectChanges([landed], roles, null)).toEqual([]);
+      expect(looseChanges([landed], roles, null)).toEqual([landed]);
+      expect(changeRow(landed, roles, true).role).toBe("Not checked");
+    });
+
+    it("rules a change out once the newest run does", () => {
+      const runs = [asked("later", "not_it"), asked("earlier", "not_tested")];
+      expect(said(...runs)).toEqual(["not_it", "later"]);
+      expect(noEffectChanges([landed], eventRoles(runs), null)).toEqual([
+        landed,
+      ]);
+    });
+
+    it("rules a change out only when each number's newest run does", () => {
+      const other = asked("other", "not_tested", "17", "t2");
+      expect(said(asked("later", "not_it"), other)).toEqual([
+        "not_tested",
+        "other",
+      ]);
+      // Another move of the same number is a card of its own too.
+      const move = asked("move", "not_tested", "12");
+      expect(said(asked("later", "not_it"), move)).toEqual([
+        "not_tested",
+        "move",
+      ]);
+      expect(
+        said(asked("later", "not_it"), asked("other", "not_it", "17", "t2")),
+      ).toEqual(["not_it", "later"]);
+    });
+
+    it("keeps a cause its card still names", () => {
+      expect(
+        said(asked("later", "not_tested"), asked("earlier", "cause")),
+      ).toEqual(["cause", "earlier"]);
+    });
+  });
+
   it("names the cause and every measured part, not only each lane's row", () => {
     const second = `prompt:${OTHER_VERSION}:20261126T1200`;
     const together = "gateway:long-run-route:20261128T0920";
@@ -425,7 +477,7 @@ describe("eventRoles", () => {
       lead: false,
       explanationId: null,
     });
-    expect(unnamedChanges([unsure], roles, null)).toEqual([]);
+    expect(looseChanges([unsure], roles, null)).toEqual([]);
     // After the window, or on another version, no explanation read it.
     expect(
       roleOf(roles, change("prompt-version-24", "2026-12-03T10:00:00Z")),
@@ -558,7 +610,7 @@ describe("eventRoles", () => {
       lead: true,
       explanationId: "e1",
     });
-    expect(unnamedChanges([listed], roles, null)).toEqual([]);
+    expect(looseChanges([listed], roles, null)).toEqual([]);
     // Read over another window, seen at another minute: the same release.
     const again = {
       ...listed,
@@ -600,7 +652,7 @@ describe("eventRoles", () => {
       role: "Cause",
       lead: true,
     });
-    expect(unnamedChanges([listed], roles, null)).toEqual([]);
+    expect(looseChanges([listed], roles, null)).toEqual([]);
     // Another name, more than a day away, or not from release markers: a
     // change of its own, which nothing named.
     const apart = [
@@ -634,7 +686,7 @@ describe("eventRoles", () => {
   });
 });
 
-describe("unnamedChanges", () => {
+describe("looseChanges", () => {
   const events = [
     event("old", "prompt", "2026-11-25T00:00:00Z"),
     event("named", "prompt", "2026-12-02T00:00:00Z"),
@@ -645,16 +697,31 @@ describe("unnamedChanges", () => {
 
   it("keeps the changes since the start that nothing names", () => {
     expect(
-      unnamedChanges(events, roles, "2026-11-30T11:00:00Z").map((e) => e.id),
+      looseChanges(events, roles, "2026-11-30T11:00:00Z").map((e) => e.id),
     ).toEqual(["kb"]);
   });
 
+  it("keeps the ones an explanation names as no cause of its number", () => {
+    const states = { after: "after", "not-tested": "not_tested" };
+    const shown = { cause: "cause", part: "partly", "ruled-out": "not_it" };
+    const all = { ...states, ...shown };
+    const listed = Object.keys(all).map((id) =>
+      event(id, "model", "2026-12-02T00:00:00Z"),
+    );
+    const found = new Map(
+      Object.entries(all).map(([id, state]) => [id, { state }]),
+    );
+    expect(looseChanges(listed, found, null).map((e) => e.id)).toEqual(
+      Object.keys(states),
+    );
+  });
+
   it("takes every dated change without a start", () => {
-    expect(unnamedChanges(events, roles, null).map((e) => e.id)).toEqual([
+    expect(looseChanges(events, roles, null).map((e) => e.id)).toEqual([
       "old",
       "kb",
     ]);
-    expect(unnamedChanges(null, roles, null)).toEqual([]);
+    expect(looseChanges(null, roles, null)).toEqual([]);
   });
 });
 
@@ -690,10 +757,72 @@ describe("No effect found, and the count line", () => {
     expect(movedCount(events, roles, false)).toBeNull();
   });
 
+  // The server's test_the_badge_counts_the_changes_the_page_counts reads the
+  // same runs and changes.
+  it("counts the changes the server's changes summary counts", () => {
+    const run = (id, from, to, result) => ({
+      id,
+      status: "completed",
+      request: {
+        metric: { type: "system_metric", id },
+        window: { start: `2026-12-${from}`, end: `2026-12-${to}` },
+      },
+      result,
+    });
+    const found = eventRoles([
+      run("error_rate", "08T00:00:00Z", "15T00:00:00Z", {
+        cause_event_id: "prompt:v24:20261212T0900",
+        sources: [
+          {
+            source: "model",
+            state: "partly",
+            event_id: "model:mini:20261212T0800",
+          },
+          { source: "kb", state: "not_it", event_id: "kb:faq:20261212T1100" },
+          {
+            source: "eval",
+            state: "not_tested",
+            event_id: "eval:tone:20261212T1200",
+          },
+        ],
+      }),
+      run("latency_p95", "08T00:00:00Z", "15T00:00:00Z", {
+        sources: [],
+        waterfall: [
+          {
+            kind: "joint",
+            d: 300,
+            event_ids: [
+              "tool:search:20261213T0100",
+              "gateway:eu:20261213T0130",
+            ],
+          },
+        ],
+      }),
+      // Read other days than the ones the change it names landed in.
+      run("cost", "01T00:00:00Z", "05T00:00:00Z", {
+        cause_event_id: "model:large:20261202T0000",
+      }),
+    ]);
+    const at = {
+      "prompt:v24:20261212T0900": "12T09:00:00Z",
+      "model:mini:20261212T1000": "12T10:00:00Z",
+      "kb:faq:20261212T1100": "12T11:00:00Z",
+      "eval:tone:20261212T1200": "12T12:00:00Z",
+      "tool:search:20261213T0100": "13T01:00:00Z",
+      "model:large:20261220T0000": "20T00:00:00Z",
+      "agent:unasked:20261214T0000": "14T00:00:00Z",
+    };
+    const listed = Object.entries(at).map(([id, time]) =>
+      event(id, id.split(":")[0], `2026-12-${time}`),
+    );
+    expect(movedCount(listed, found, true)).toBe(3);
+  });
+
   it("reads as the design's line over the same days as All changes", () => {
     expect(changesLine(events, RANGE, 2)).toEqual({
       count: "5 changes",
-      tail: ` · ${windowText(RANGE)} · 2 moved your numbers`,
+      tail: ` · ${windowText(RANGE)} · 2 moved a number`,
     });
     expect(changesLine([events[0]], RANGE, null)).toEqual({
       count: "1 change",
@@ -890,6 +1019,31 @@ describe("sparkModel", () => {
     // The onset is Nov 24, 22:00: the change shows from Nov 25, so the
     // stretch starts where Nov 24 ends.
     expect(model.from).toBe(3);
+  });
+
+  it("leaves a rate's day of a few sessions a gap, not a swing", () => {
+    const day = (d, value, n) => ({
+      t: `2026-11-${d}T00:00:00+00:00`,
+      value,
+      n,
+    });
+    const points = [
+      day("21", 60, 40),
+      day("22", 100, 1),
+      day("23", 40, 30),
+      day("24", 0, 2),
+    ];
+    const line = (unit) =>
+      sparkModel({ series: { unit, points } }).points.map((p) => p.y);
+    // Nov 24, the last day, is left off: the line ends with Nov 23.
+    expect(line("%")).toEqual([0, 0, null, null, 1, 1]);
+    // A cost of one call is that day's cost.
+    expect(line("USD")).toHaveLength(8);
+    // With hardly a day left, every day is drawn.
+    const few = points.map((p) => ({ ...p, n: 1 }));
+    expect(
+      sparkModel({ series: { unit: "%", points: few } }).points,
+    ).toHaveLength(8);
   });
 
   it("draws each day flat across it, the onset on the midnight its after days start", () => {

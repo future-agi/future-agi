@@ -98,6 +98,7 @@ export default function TopicTrackDrawer({
   higherIsBetter = true,
   now,
   goal,
+  behind,
   units = "sessions",
   series = [],
   marker = null,
@@ -123,6 +124,7 @@ export default function TopicTrackDrawer({
     : trackForm({
         now,
         goal,
+        behind,
         higherIsBetter,
         existing,
         email: user?.email || "",
@@ -364,6 +366,8 @@ TopicTrackDrawer.propTypes = {
   // The rate now and the goal, as fractions.
   now: PropTypes.number,
   goal: PropTypes.number,
+  // Whether the topic is behind, as the server says; undefined when unknown.
+  behind: PropTypes.bool,
   units: PropTypes.string,
   // The page's 14 days of the rate ({day, sessions, resolution}) and its
   // release marker, for the chart.

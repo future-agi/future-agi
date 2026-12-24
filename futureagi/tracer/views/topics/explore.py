@@ -128,9 +128,9 @@ class TopicExploreView(TopicsLicenseRequired, APIView):
         },
     )
     def get(self, request, view):
-        """One Explore view of a lens's topics over the window, in the common
-        envelope: title, scope tag, a numbers-first answer, the state, a note,
-        the per-view items and extras."""
+        """One Explore view of a lens's topics over the window, in the envelope
+        every view has (title, scope tag, a numbers-first answer, the state,
+        a note, the per-view items and extras)."""
         data = request.validated_query_data
         if view not in explore.VIEWS:
             return self._gm.not_found("Unknown Explore view")

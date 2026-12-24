@@ -244,6 +244,8 @@ def test_rows_carry_the_description_and_when_first_seen(observe_project):
     assert [p["date"] for p in daily] == [p["date"] for p in spark]
     read = [p["value"] for p in daily if p["value"] is not None]
     assert read and read[-1] == pytest.approx(0.5)
+    # Every session has an outcome, so each is a reading of this rate.
+    assert [p["readings"] for p in daily] == [p["value"] for p in spark]
 
 
 def test_over_time_rows_name_only_the_release_each_topic_is_worse_on(

@@ -84919,6 +84919,7 @@ export const TopicConfigV2ApiReadingMode = {
 export interface TopicBackfillApi {
   done: number;
   total: number;
+  capped: boolean;
   started_at: string;
 }
 
@@ -84985,6 +84986,7 @@ export interface TopicConfigV2Api {
   environment: string;
   reading_model: TopicConfigV2ApiReadingModel;
   reading_mode: TopicConfigV2ApiReadingMode;
+  agent_description: string;
   backfill: TopicBackfillApi;
   topics_per_lens: TopicConfigV2ApiTopicsPerLens;
   pipeline: TopicPipelineApi;
@@ -85123,6 +85125,8 @@ export interface TopicConfigUpdateV2Api {
   environment?: string;
   reading_model?: TopicConfigUpdateV2ApiReadingModel;
   reading_mode?: TopicConfigUpdateV2ApiReadingMode;
+  /** @maxLength 500 */
+  agent_description?: string;
   /** @minimum 0 */
   credit_cap?: number;
 }
@@ -86841,6 +86845,13 @@ export interface OverviewTopicSortingApi {
   pct: number;
 }
 
+export interface TopicMeasurePointApi {
+  /** @minLength 1 */
+  date: string;
+  value: number;
+  readings?: number;
+}
+
 export interface TopicRowApi {
   /** @minLength 1 */
   id: string;
@@ -86872,7 +86883,7 @@ export interface TopicRowApi {
   description?: string;
   /** @minLength 1 */
   first_seen_at?: string;
-  measure_daily?: TopicSparkPointApi[];
+  measure_daily?: TopicMeasurePointApi[];
   release?: OverviewTopicMarkerApi;
 }
 
@@ -87225,6 +87236,7 @@ export interface TopicSetupPreviewV2Api {
   error: string;
   kind: TopicSetupPreviewV2ApiKind;
   daily: TopicDailyCountApi[];
+  judged: boolean;
   first_finding: TopicFirstFindingApi;
   error_code?: string;
 }
@@ -87903,6 +87915,7 @@ export interface TopicTranscriptTurnApi {
   broke: boolean;
   turn?: number;
   omitted_before?: number;
+  steps_unlisted?: boolean;
 }
 
 export interface TopicTranscriptLinksApi {
@@ -88082,6 +88095,7 @@ export interface TopicSeriesPointApi {
   date: string;
   sessions: number;
   measure: number;
+  readings?: number;
   ended_badly?: number;
 }
 
@@ -88258,6 +88272,7 @@ export interface TopicDetailResultApi {
   goal?: number;
   /** @minLength 1 */
   goal_why?: string;
+  goal_behind?: boolean;
   count_goal?: TopicCountGoalApi;
   errors?: number;
   route?: TopicRouteApi;
@@ -92531,8 +92546,9 @@ export interface WhyChangeEventApi {
   label: string;
   at: string;
   origin: string;
-  moved: boolean;
-  explanation_id: string;
+  replaces?: string;
+  moved?: boolean;
+  explanation_id?: string;
 }
 
 export interface WhyChangesSummaryApi {
@@ -92729,6 +92745,7 @@ export interface WhyCompareResultApi {
   effect: number | null;
   p: number | null;
   share: number | null;
+  later_share: number | null;
   balance: WhyBalanceApi;
   reweighted_effect: number | null;
   also_moved: WhyAlsoMovedApi[];
@@ -93183,6 +93200,7 @@ export interface WhyExplanationRequestApi {
   topic_filters?: WhyExplanationRequestApiTopicFiltersItem[];
   filters_from?: string;
   split_at?: string;
+  before_end?: string;
 }
 
 export type WhyExplanationCreatedApiStatus =

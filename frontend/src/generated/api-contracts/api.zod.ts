@@ -197976,9 +197976,11 @@ export const TracerTopicsConfigListResponse = zod.object({
     environment: zod.string(),
     reading_model: zod.enum(["fast", "balanced", "thorough"]),
     reading_mode: zod.enum(["model", "basic"]),
+    agent_description: zod.string(),
     backfill: zod.object({
       done: zod.number(),
       total: zod.number(),
+      capped: zod.boolean(),
       started_at: zod.string(),
     }),
     topics_per_lens: zod.record(zod.string(), zod.number()),
@@ -198019,6 +198021,8 @@ export const tracerTopicsConfigUpdateBodyScopeFiltersItemGroupMax = 2147483647;
 export const tracerTopicsConfigUpdateBodyNamingLanguageMax = 32;
 
 export const tracerTopicsConfigUpdateBodyEnvironmentMax = 32;
+
+export const tracerTopicsConfigUpdateBodyAgentDescriptionMax = 500;
 
 export const tracerTopicsConfigUpdateBodyCreditCapMin = 0;
 
@@ -198151,6 +198155,10 @@ export const TracerTopicsConfigUpdateBody = zod.object({
     .optional(),
   reading_model: zod.enum(["fast", "balanced", "thorough"]).optional(),
   reading_mode: zod.enum(["model", "basic"]).optional(),
+  agent_description: zod
+    .string()
+    .max(tracerTopicsConfigUpdateBodyAgentDescriptionMax)
+    .optional(),
   credit_cap: zod
     .number()
     .min(tracerTopicsConfigUpdateBodyCreditCapMin)
@@ -198293,9 +198301,11 @@ export const TracerTopicsConfigUpdateResponse = zod.object({
     environment: zod.string(),
     reading_model: zod.enum(["fast", "balanced", "thorough"]),
     reading_mode: zod.enum(["model", "basic"]),
+    agent_description: zod.string(),
     backfill: zod.object({
       done: zod.number(),
       total: zod.number(),
+      capped: zod.boolean(),
       started_at: zod.string(),
     }),
     topics_per_lens: zod.record(zod.string(), zod.number()),
@@ -198809,7 +198819,9 @@ export const TracerTopicsEditsCreateResponse = zod.object({
 });
 
 /**
- * One Explore view of a lens's topics over the window, in the common
+ * One Explore view of a lens's topics over the window, in the envelope
+every view has (title, scope tag, a numbers-first answer, the state,
+a note, the per-view items and extras).
  */
 export const TracerTopicsExploreReadParams = zod.object({
   view: zod.string(),
@@ -199249,7 +199261,12 @@ export const TracerTopicsLensesPreviewGroupsCreateResponse = zod.object({
 });
 
 /**
- * Read a few of the project's sessions through a lens before adding
+ * Read a few of the project's sessions through a lens before it is
+added, for each session's opening words and the label it gets.
+Nothing is stored. With ``preview_id`` they are units that grouping
+preview put in its groups, read with no model (``page`` moves on to
+the next ones); without one they are read with the model, and a
+project that can't reach one is answered 409 ``no_model``.
  */
 export const tracerTopicsLensesPreviewCreateBodyQuestionMax = 500;
 
@@ -200035,7 +200052,9 @@ export const TracerTopicsOrgOverviewListResponse = zod.object({
  * A lens's topics over the window: each topic's units, outcomes and
 measure with its change against the compare, plus Other, totals and
 the filters in words. ``source=insights_report`` reads a finished
-report run's kept units instead (no compare).
+report run's kept units instead (no compare). While the project's
+first sort runs, the counts are the ones so far, with no change
+against the compare, as the days before are sorted last.
  */
 export const tracerTopicsOverviewListQueryLensDefault = `want`;
 export const tracerTopicsOverviewListQueryLensMax = 64;
@@ -200195,6 +200214,7 @@ export const TracerTopicsOverviewListResponse = zod.object({
             zod.object({
               date: zod.string().min(1),
               value: zod.number(),
+              readings: zod.number().optional(),
             }),
           )
           .optional(),
@@ -200327,7 +200347,8 @@ export const TracerTopicsRateListResponse = zod.object({
 });
 
 /**
- * The possible new topics still waiting for a decision, largest
+ * The possible new topics still waiting for a decision, the largest
+first, of one lens, or of every lens when none is named.
  */
 export const tracerTopicsReviewListQueryLensMax = 64;
 
@@ -200599,6 +200620,7 @@ export const TracerTopicsSetupPreviewReadResponse = zod.object({
         sessions: zod.number(),
       }),
     ),
+    judged: zod.boolean(),
     first_finding: zod.object({
       lens: zod.string().min(1),
       name: zod.string().min(1),
@@ -201203,6 +201225,7 @@ export const TracerTopicsTranscriptListResponse = zod.object({
         broke: zod.boolean(),
         turn: zod.number().optional(),
         omitted_before: zod.number().optional(),
+        steps_unlisted: zod.boolean().optional(),
       }),
     ),
     links: zod.object({
@@ -201349,6 +201372,7 @@ export const TracerTopicsReadResponse = zod.object({
         date: zod.string().min(1),
         sessions: zod.number(),
         measure: zod.number(),
+        readings: zod.number().optional(),
         ended_badly: zod.number().optional(),
       }),
     ),
@@ -201446,6 +201470,7 @@ export const TracerTopicsReadResponse = zod.object({
     story: zod.enum(["silent", "concentrated", "falls_short", "default"]),
     goal: zod.number().optional(),
     goal_why: zod.string().min(1).optional(),
+    goal_behind: zod.boolean().optional(),
     count_goal: zod
       .object({
         now: zod.number(),
@@ -210840,6 +210865,7 @@ export const TracerV1ProjectsTopicsListResponse = zod.object({
             zod.object({
               date: zod.string().min(1),
               value: zod.number(),
+              readings: zod.number().optional(),
             }),
           )
           .optional(),
@@ -211243,8 +211269,9 @@ export const TracerWhyChangesSummaryListResponse = zod.object({
           label: zod.string(),
           at: zod.iso.datetime({ offset: true }),
           origin: zod.string(),
-          moved: zod.boolean(),
-          explanation_id: zod.guid(),
+          replaces: zod.string().optional(),
+          moved: zod.boolean().optional(),
+          explanation_id: zod.guid().optional(),
         }),
       )
       .optional(),
@@ -211366,6 +211393,7 @@ export const TracerWhyCompareCreateResponse = zod.object({
     effect: zod.union([zod.number(), zod.null()]),
     p: zod.union([zod.number(), zod.null()]),
     share: zod.union([zod.number(), zod.null()]),
+    later_share: zod.union([zod.number(), zod.null()]),
     balance: zod.object({
       dimension: zod.array(
         zod.object({
@@ -211868,6 +211896,7 @@ export const TracerWhyExplanationsCreateBody = zod.object({
     .optional(),
   filters_from: zod.guid().optional(),
   split_at: zod.iso.datetime({ offset: true }).optional(),
+  before_end: zod.iso.datetime({ offset: true }).optional(),
 });
 
 export const tracerWhyExplanationsCreateResponseStatusDefault = true;

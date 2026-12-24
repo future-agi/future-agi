@@ -121,9 +121,9 @@ def test_why_refs_never_invent_a_topic_or_unavailable_change(
 def test_changes_summary_counts_the_numbers_that_moved_this_week(
     editor, observe_project, monkeypatch
 ):
-    """The pill's "M moved your numbers" is What changed this week's "Moved
-    your numbers" group: the week's completed explanations of a number that
-    moved, not normal ups and downs and not one that read no number."""
+    """``moved`` is What changed's "Moved your numbers" group: the window's
+    completed explanations of a number that moved, not normal ups and downs
+    and not one that read no number."""
     now = timezone.now()
     monkeypatch.setattr(
         events, "collect", lambda *_: {"events": [], "sources": lanes.source_states({})}
@@ -182,7 +182,9 @@ def test_changes_summary_counts_the_numbers_that_moved_this_week(
     assert response.status_code == 200, response.content
     result = response.json()["result"]
     assert result["moved"] == 6
-    assert result["tooltip"] == "0 changes detected · 6 moved your numbers"
+    # Six numbers moved, and no change is named as what moved one.
+    assert (result["changes"], result["new_since_last_visit"]) == (0, 0)
+    assert result["tooltip"] == "0 changes moved a number · 0 detected"
     # A window that starts later counts only the moves inside it.
     week = {"start": (now - timedelta(days=7)).isoformat(), "end": now.isoformat()}
     response = editor.get(
@@ -190,6 +192,226 @@ def test_changes_summary_counts_the_numbers_that_moved_this_week(
         {"project_id": str(observe_project.pk), **week},
     )
     assert response.json()["result"]["moved"] == 4
+
+
+def test_the_badge_counts_the_changes_the_page_counts(
+    editor, observe_project, monkeypatch
+):
+    """The badge counts the changes named as what moved a number, by the same
+    runs as What changed's own count (whatChanged.test.js, "counts the
+    changes the server's changes summary counts"): a cause, a part cause seen
+    at another minute, and one of two that landed together. Not one ruled
+    out, one left as an open lead, one no run names, or one another run named
+    over other days. Every change detected is still listed."""
+    at = {
+        "prompt:v24:20261212T0900": datetime(2026, 12, 12, 9, tzinfo=UTC),
+        "model:mini:20261212T1000": datetime(2026, 12, 12, 10, tzinfo=UTC),
+        "kb:faq:20261212T1100": datetime(2026, 12, 12, 11, tzinfo=UTC),
+        "eval:tone:20261212T1200": datetime(2026, 12, 12, 12, tzinfo=UTC),
+        "tool:search:20261213T0100": datetime(2026, 12, 13, 1, tzinfo=UTC),
+        "model:large:20261220T0000": datetime(2026, 12, 20, tzinfo=UTC),
+        "agent:unasked:20261214T0000": datetime(2026, 12, 14, tzinfo=UTC),
+    }
+    detected = [
+        {"id": key, "kind": key.split(":")[0], "label": key, "at": when}
+        for key, when in at.items()
+    ]
+    monkeypatch.setattr(
+        events,
+        "collect",
+        lambda *_: {"events": detected, "sources": lanes.source_states({})},
+    )
+
+    def run(measure, first, last, status=COMPLETED, **result):
+        WhyExplanation.no_workspace_objects.create(
+            project=observe_project,
+            organization_id=observe_project.organization_id,
+            workspace_id=observe_project.workspace_id,
+            status=status,
+            request={
+                "metric": {"type": "system_metric", "id": measure},
+                "window": {
+                    "start": f"2026-12-{first}T00:00:00Z",
+                    "end": f"2026-12-{last}T00:00:00Z",
+                },
+            },
+            result={"family": "agent", **result},
+        )
+
+    run(
+        "error_rate",
+        "08",
+        "15",
+        cause_event_id="prompt:v24:20261212T0900",
+        sources=[
+            {
+                "source": "model",
+                "state": "partly",
+                "event_id": "model:mini:20261212T0800",
+            },
+            {"source": "kb", "state": "not_it", "event_id": "kb:faq:20261212T1100"},
+            {
+                "source": "eval",
+                "state": "not_tested",
+                "event_id": "eval:tone:20261212T1200",
+            },
+        ],
+    )
+    together = ["tool:search:20261213T0100", "gateway:eu:20261213T0130"]
+    joint = {"kind": "joint", "d": 300.0, "event_ids": together}
+    run("latency_p95", "08", "15", sources=[], waterfall=[joint])
+    run("cost", "01", "05", cause_event_id="model:large:20261202T0000")
+    # A run that never finished names nothing.
+    run("cost", "08", "21", "failed", cause_event_id="agent:unasked:20261214T0000")
+
+    query = {
+        "project_id": str(observe_project.pk),
+        "start": "2026-12-08T00:00:00Z",
+        "end": "2026-12-22T00:00:00Z",
+    }
+    path = "/tracer/why/changes-summary/"
+    result = editor.get(path, query).json()["result"]
+    assert (result["changes"], result["new_since_last_visit"]) == (3, 3)
+    assert (result["text"], result["tooltip"]) == (
+        "3 changes",
+        "3 changes moved a number · 7 detected",
+    )
+    assert {event["id"] for event in result["events"]} == set(at)
+    # New are the counted ones after the last visit: not the knowledge base,
+    # the eval or the release, which landed after it too and moved nothing.
+    seen = {**query, "seen_at": "2026-12-12T10:30:00Z"}
+    assert editor.get(path, seen).json()["result"]["new_since_last_visit"] == 1
+
+
+@pytest.mark.parametrize(
+    ("newer", "onset", "saved", "counted"),
+    [
+        ("names the model", "12", False, 1),
+        # The page shows the run saved to the project's changes.
+        ("names the model", "12", True, 2),
+        # It shows the older one too when the newer could not tell.
+        ("could not tell", "12", False, 2),
+        # Another move of the number has a card of its own.
+        ("names the model", "16", False, 3),
+    ],
+)
+def test_the_badge_leaves_out_what_an_answer_the_page_no_longer_shows_named(
+    observe_project, monkeypatch, newer, onset, saved, counted
+):
+    """Error rate was asked about twice. The first run named a prompt version
+    and a knowledge base change; the second a model, and ruled the version
+    out. Of one move only the run What changed shows says what moved the
+    number (whyList.test.js, "counts only what the run its card shows
+    named")."""
+    from tracer.services.why import lookup
+
+    at = {
+        "prompt:v24:20261212T0900": datetime(2026, 12, 12, 9, tzinfo=UTC),
+        "model:mini:20261212T1000": datetime(2026, 12, 12, 10, tzinfo=UTC),
+        "kb:faq:20261212T1100": datetime(2026, 12, 12, 11, tzinfo=UTC),
+    }
+    prompt, model, kb = at
+    detected = [
+        {"id": key, "kind": key.split(":")[0], "label": key, "at": when}
+        for key, when in at.items()
+    ]
+    monkeypatch.setattr(
+        events,
+        "collect",
+        lambda *_: {"events": detected, "sources": lanes.source_states({})},
+    )
+
+    def run(day, saved_at=None, **result):
+        change = {
+            "onset": {"t": f"2026-12-{day}T00:00:00+00:00", "delta": -31.0},
+            "segments": [{"mean": 92.0}, {"mean": 61.0}],
+        }
+        WhyExplanation.no_workspace_objects.create(
+            project=observe_project,
+            organization_id=observe_project.organization_id,
+            workspace_id=observe_project.workspace_id,
+            status=COMPLETED,
+            saved_at=saved_at,
+            request={
+                "metric": {"type": "system_metric", "id": "error_rate"},
+                "window": {
+                    "start": "2026-12-08T00:00:00Z",
+                    "end": "2026-12-20T00:00:00Z",
+                },
+            },
+            result={"change": change, **result},
+        )
+
+    def lane(state, event_id):
+        kind = event_id.split(":")[0]
+        return {"source": kind, "state": state, "event_id": event_id}
+
+    run(
+        "12",
+        timezone.now() if saved else None,
+        family="agent",
+        cause_event_id=prompt,
+        sources=[lane("cause", prompt), lane("partly", kb)],
+    )
+    if newer == "names the model":
+        run(
+            onset,
+            family="agent",
+            cause_event_id=model,
+            sources=[lane("not_it", prompt), lane("cause", model)],
+        )
+    else:
+        run(onset, family=None, sources=[lane("not_tested", prompt)])
+
+    window = (datetime(2026, 12, 8, tzinfo=UTC), datetime(2026, 12, 22, tzinfo=UTC))
+    summary = lookup.changes_summary(observe_project, *window)
+    assert summary["changes"] == counted
+    assert summary["moved"] == (2 if onset == "16" else 1)
+
+
+@pytest.mark.parametrize(
+    ("finished", "new"),
+    [
+        # Named by the time of the visit, whoever names it again since.
+        ([12], 0),
+        ([12, 40], 0),
+        # Landed before the visit, and named as the cause only after it.
+        ([40], 1),
+    ],
+)
+def test_a_change_is_new_until_a_visit_could_show_it(
+    observe_project, monkeypatch, finished, new
+):
+    """A prompt version landed at 09:00 and the page was opened at 16:00. It
+    counts once an explanation names it, so it is new when that came after."""
+    from tracer.services.why import lookup
+
+    day = datetime(2026, 12, 12, tzinfo=UTC)
+    prompt = "prompt:v24:20261212T0900"
+    landed = {"id": prompt, "kind": "prompt", "label": "v2.4"}
+    landed["at"] = day + timedelta(hours=9)
+    monkeypatch.setattr(
+        events,
+        "collect",
+        lambda *_: {"events": [landed], "sources": lanes.source_states({})},
+    )
+    for hour in finished:
+        WhyExplanation.no_workspace_objects.create(
+            project=observe_project,
+            organization_id=observe_project.organization_id,
+            workspace_id=observe_project.workspace_id,
+            status=COMPLETED,
+            snapshot_at=day + timedelta(hours=hour),
+            request={
+                "metric": {"type": "system_metric", "id": "error_rate"},
+                "window": {"start": day.isoformat(), "end": "2026-12-20T00:00:00Z"},
+            },
+            result={"family": "agent", "cause_event_id": prompt},
+        )
+    window = (day - timedelta(days=4), day + timedelta(days=10))
+    visit = day + timedelta(hours=16)
+    summary = lookup.changes_summary(observe_project, *window, seen_at=visit)
+    assert (summary["changes"], summary["new_since_last_visit"]) == (1, new)
 
 
 class Kept:
@@ -248,10 +470,16 @@ def test_changes_summary_reads_which_changes_moved_only_when_they_are_listed(
     from tracer.services.why import lookup
 
     _, reads, window = summary_reads(monkeypatch)
-    # The pill asks for the counts alone.
+    # The pill's count comes with every change detected, from the same read,
+    # and not with what each moved.
     counted = lookup.changes_summary(observe_project, *window)
-    assert (counted["changes"], reads) == (1, ["events"])
-    assert "events" not in counted
+    assert (len(counted["events"]), reads) == (1, ["events"])
+    # Nobody explained a number, so the change detected moved none.
+    assert counted["changes"] == 0
+    [named] = counted["events"]
+    assert (named["id"], named["label"]) == ("tool:a", "a slower")
+    assert named["replaces"] == ""
+    assert "moved" not in named
     # The list takes the kept events and reads what they moved, once.
     for _ in range(2):
         listed = lookup.changes_summary(observe_project, *window, include_events=True)
@@ -266,7 +494,7 @@ def test_changes_summary_keeps_an_unchecked_read_only_briefly(
     from tracer.services.why import lookup
 
     kept, _, window = summary_reads(monkeypatch, unchecked)
-    assert lookup.changes_summary(observe_project, *window)["changes"] == 1
+    assert len(lookup.changes_summary(observe_project, *window)["events"]) == 1
     # A part of a lane left unchecked may hold more changes: it is tried
     # again soon.
     expected = lookup.UNCHECKED_CACHE_S if unchecked else lookup.SUMMARY_CACHE_S
@@ -317,8 +545,8 @@ def test_a_whole_summary_says_nothing_of_unchecked_changes(
 
 def test_the_moved_count_follows_the_lists_rules(observe_project):
     """The same runs the list's test groups (whyList.test.js, "counts the
-    moves as the server's changes summary does"): "M moved your numbers"
-    counts the list's Moved cards. A run that named a cause counts though
+    moves as the server's changes summary does"): ``moved`` counts the
+    list's Moved cards. A run that named a cause counts though
     it read no move, placed at its onset; a run made just before the window
     whose days end inside it counts; a run with no time is a card of its
     own; a topic's runs under other filters of the same count share a card,
@@ -390,8 +618,8 @@ def test_the_moved_count_follows_the_lists_rules(observe_project):
 
 
 def test_runs_of_one_number_are_one_move_by_day_or_by_cause():
-    """As What changed this week shows one card a move: one number's runs a
-    day apart, or naming the same cause, are one move."""
+    """As What changed shows one card a move: one number's runs a day apart,
+    or naming the same cause, are one move."""
     from tracer.services.why import lookup
 
     dec16 = datetime(2026, 12, 16, tzinfo=UTC)

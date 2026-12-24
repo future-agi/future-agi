@@ -249,6 +249,12 @@ class TopicSparkPointSerializer(serializers.Serializer):
     value = serializers.FloatField(allow_null=True)
 
 
+class TopicMeasurePointSerializer(TopicSparkPointSerializer):
+    # How many of the day's sessions the value was read from: the scored ones
+    # for an eval.
+    readings = serializers.IntegerField(allow_null=True, required=False)
+
+
 class TopicSortingSerializer(serializers.Serializer):
     class Meta:
         ref_name = "OverviewTopicSorting"
@@ -298,7 +304,7 @@ class TopicRowSerializer(serializers.Serializer):
     first_seen_at = serializers.CharField(required=False, allow_null=True)
     # The measure a day over the sparkline's 14 days (null on a day with no
     # reading).
-    measure_daily = TopicSparkPointSerializer(many=True, required=False)
+    measure_daily = TopicMeasurePointSerializer(many=True, required=False)
     # The release the topic is clearly worse on over those 14 days, by the
     # release attribution rule, which its Over time card draws; only a read
     # that draws the measure a day has it.

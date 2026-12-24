@@ -46,6 +46,9 @@ import {
 // opens its Topics; clicking a topic opens it in its project.
 
 const title = { typography: "m3", fontWeight: 600 };
+// A mover's six columns need this much of the list's own width. In a
+// narrower one its project and numbers go under its name, without the line.
+const MOVERS_WIDE = "@container (min-width: 760px)";
 
 // "183,123 sessions this week · 171,557 last week", in the project's unit.
 function weekTip(row) {
@@ -670,7 +673,11 @@ export default function OrgOverview({
 
       {holding && held?.movers > 0 && <HeldMovers rows={held.movers} />}
       {movers.length > 0 && (
-        <Box component="section" aria-labelledby="org-movers">
+        <Box
+          component="section"
+          aria-labelledby="org-movers"
+          sx={{ containerType: "inline-size" }}
+        >
           {/* describeChild: the heading keeps its own name, Biggest
               movers; the sentence describes it. */}
           <Tooltip
@@ -697,10 +704,15 @@ export default function OrgOverview({
                 onClick={() => openTopic(mover)}
                 sx={{
                   display: "grid",
-                  gridTemplateColumns:
-                    "28px minmax(160px,1.4fr) 130px 130px 120px 90px",
+                  gridTemplateColumns: "28px minmax(0, 1fr) auto",
                   alignItems: "center",
-                  gap: 2,
+                  columnGap: 1.5,
+                  rowGap: 0.75,
+                  [MOVERS_WIDE]: {
+                    gridTemplateColumns:
+                      "28px minmax(160px, 1.4fr) 130px 130px 120px 90px",
+                    gap: 2,
+                  },
                   px: 2,
                   py: 1.25,
                   textAlign: "left",
@@ -729,30 +741,66 @@ export default function OrgOverview({
                   arrow
                   title={`${mover.lens_name} · ${formatCount(mover.sessions)} ${mover.unit_label?.many ?? "sessions"}`}
                 >
-                  <Typography variant="s1" noWrap sx={{ fontWeight: 500 }}>
+                  <Typography
+                    variant="s1"
+                    sx={{
+                      fontWeight: 500,
+                      minWidth: 0,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      [MOVERS_WIDE]: { whiteSpace: "nowrap" },
+                    }}
+                  >
                     {mover.name}
                   </Typography>
                 </Tooltip>
-                <Box>
+                <Box
+                  sx={{
+                    minWidth: 0,
+                    gridRow: 2,
+                    gridColumn: 2,
+                    [MOVERS_WIDE]: { gridRow: "auto", gridColumn: "auto" },
+                  }}
+                >
                   <Chip
                     size="small"
                     variant="outlined"
                     label={mover.project_name}
+                    sx={{ maxWidth: "100%" }}
                   />
                 </Box>
                 <Typography
                   variant="s1"
                   color="text.secondary"
-                  sx={{ textAlign: "right" }}
+                  sx={{
+                    textAlign: "right",
+                    gridRow: 2,
+                    gridColumn: 3,
+                    [MOVERS_WIDE]: { gridRow: "auto", gridColumn: "auto" },
+                  }}
                   title={mover.measure_label}
                 >
                   {`${measureText(mover.from)} → ${measureText(mover.to)}`}
                 </Typography>
-                <Spark
-                  values={mover.sparkline ?? []}
-                  tone={mover.improved ? "good" : "bad"}
-                />
-                <Box sx={{ textAlign: "right" }}>
+                <Box
+                  sx={{
+                    display: "none",
+                    [MOVERS_WIDE]: { display: "block" },
+                  }}
+                >
+                  <Spark
+                    values={mover.sparkline ?? []}
+                    tone={mover.improved ? "good" : "bad"}
+                  />
+                </Box>
+                <Box
+                  sx={{
+                    textAlign: "right",
+                    gridRow: 1,
+                    gridColumn: 3,
+                    [MOVERS_WIDE]: { gridRow: "auto", gridColumn: "auto" },
+                  }}
+                >
                   <DeltaChip
                     delta={mover.delta}
                     good={mover.improved}

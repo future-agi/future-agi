@@ -284,8 +284,8 @@ class TopicLensPreviewView(TopicsLicenseRequired, APIView):
         },
     )
     def post(self, request):
-        """Read a few of the project's sessions through a lens before adding
-        it: each session's opening words and the label the lens gives it.
+        """Read a few of the project's sessions through a lens before it is
+        added, for each session's opening words and the label it gets.
         Nothing is stored. With ``preview_id`` they are units that grouping
         preview put in its groups, read with no model (``page`` moves on to
         the next ones); without one they are read with the model, and a
@@ -335,6 +335,7 @@ class TopicLensPreviewView(TopicsLicenseRequired, APIView):
                 mode=data["mode"],
                 labels=data["labels"],
                 scope_filters=bind_request_my_annotations_principal(request, scope),
+                agent_description=config.agent_description if config else "",
                 redact_pii=bool(config and config.redact_pii),
                 sample_size=data["sample_size"],
                 spend=spend,

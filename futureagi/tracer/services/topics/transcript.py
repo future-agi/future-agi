@@ -49,6 +49,12 @@ BUCKET_OUTCOMES = {
 BUCKETS = ("resolved", "partial", "escalated", "unresolved", "unclear")
 
 TEXT_CHARS = 4000
+# How much of one message, and of a conversation's, the drawer is sent as it
+# was written (``whole_messages``).
+WHOLE_CHARS = 40_000
+CONVERSATION_CHARS = 400_000
+# How many exchanges the reading left out the drawer is sent (``_put_back``).
+WHOLE_TURNS = 500
 CHIP_CHARS = 60
 UNREAD_NOTE = "[tool calls and other steps could not be read for this analysis]"
 
@@ -56,8 +62,13 @@ _USER = re.compile(r"^\s*(?:\[Turn (\d+)\] )?User: ?(.*)$")
 _AGENT = re.compile(r"^\s*Assistant: ?(.*)$")
 _TOOL = re.compile(r'^\s*(Tool|Step) ("(?:[^"\\]|\\.)*"|\S+)(.*)$')
 _RETURNED = re.compile(r"^\s*-> ?(.*)$")
-_OMITTED = re.compile(r"^\[… (\d+) (?:turns|steps) omitted …\]$")
+_OMITTED = re.compile(r"^\[… (\d+) turns omitted …\]$")
+_STEPS_OMITTED = re.compile(r"^\[… \d+ steps omitted …\]$")
 _EARLIER = re.compile(r"^\[(\d+) earlier sessions not shown\]$")
+# What a message held that is no text, and what was cut from it, as the
+# loaders note them.
+_ATTACHED = re.compile(r"\[(?:image|audio) attached: [^\[\]]*\]")
+_NOTED = re.compile(r"\[[^\[\]]*\bthis analysis\]")
 _ERROR = re.compile(r"(?:^|\s)-> ?ERROR(?:\s|$)")
 # The words a tool reply says the step did not happen with, as the topic
 # page reads them (topicPageModel.brokeReason).
@@ -176,7 +187,9 @@ def _tool_name(raw: str) -> str:
     return raw
 
 
-def _message(index, role, text, exchange, *, tool=None, omitted=0) -> dict:
+def _message(
+    index, role, text, exchange, *, tool=None, omitted=0, unlisted=False
+) -> dict:
     return {
         "index": index,
         "role": role,
@@ -185,23 +198,41 @@ def _message(index, role, text, exchange, *, tool=None, omitted=0) -> dict:
         "broke": False,
         "turn": exchange,
         "omitted_before": omitted,
+        "steps_unlisted": unlisted,
     }
+
+
+def _mark_broke(messages: list[dict], broke_turn) -> None:
+    """Marks the last agent message of exchange ``broke_turn``."""
+    try:
+        target = int(broke_turn)
+    except (TypeError, ValueError):
+        return
+    agents = [m for m in messages if m["role"] == "agent" and m["turn"] == target]
+    if agents:
+        agents[-1]["broke"] = True
 
 
 def parse_turns(
     content: str | None, *, unit: str = "sessions", broke_turn=None
 ) -> list[dict]:
     """The unit text as messages ``{index, role: user|agent|tool, text, tool:
-    {name, status} | None, broke, turn, omitted_before}``. ``broke`` marks the
-    last agent message of exchange ``broke_turn``. Omitted-turn notes add to
-    the next message's ``omitted_before``; the unread note is dropped."""
+    {name, status} | None, broke, turn, omitted_before, steps_unlisted}``.
+    ``broke`` marks the last agent message of exchange ``broke_turn``.
+    Omitted-turn notes add to the next message's ``omitted_before``, and a
+    note of steps left out sets its ``steps_unlisted``; the unread note is
+    dropped."""
     messages: list[dict] = []
     exchange = 0
     omitted = 0
+    unlisted = False
     for raw in str(content or "").splitlines():
         line = raw.rstrip()
         stripped = line.strip()
         if not stripped or stripped == UNREAD_NOTE:
+            continue
+        if _STEPS_OMITTED.match(stripped):
+            unlisted = True
             continue
         note = _OMITTED.match(stripped) or _EARLIER.match(stripped)
         if note:
@@ -226,9 +257,10 @@ def parse_turns(
                     agent.group(1),
                     max(exchange, 1),
                     omitted=omitted,
+                    unlisted=unlisted,
                 )
             )
-            omitted = 0
+            omitted, unlisted = 0, False
             continue
         call = _TOOL.match(line)
         if call:
@@ -242,9 +274,10 @@ def parse_turns(
                     max(exchange, 1),
                     tool={"name": _tool_name(call.group(2)), "status": status},
                     omitted=omitted,
+                    unlisted=unlisted,
                 )
             )
-            omitted = 0
+            omitted, unlisted = 0, False
             continue
         returned = _RETURNED.match(line)
         if returned and messages:
@@ -258,14 +291,94 @@ def parse_turns(
     for message in messages:
         message["text"] = message["text"][:TEXT_CHARS]
     if broke_turn is not None:
-        try:
-            target = int(broke_turn)
-        except (TypeError, ValueError):
-            target = None
-        agents = [m for m in messages if m["role"] == "agent" and m["turn"] == target]
-        if agents:
-            agents[-1]["broke"] = True
+        _mark_broke(messages, broke_turn)
     return messages
+
+
+def _begins(text: str, written: str) -> bool:
+    """Whether ``text``, a message as the model reads it (on one line, a long
+    one cut), begins as ``written`` does, the loaders' notes left out of
+    both."""
+    read, wrote = (" ".join(_NOTED.sub(" ", t).split()) for t in (text, written))
+    return wrote.startswith(read[:60].rstrip("… "))
+
+
+def _shown(text) -> str:
+    """A written message as the drawer is sent it, at most WHOLE_CHARS."""
+    written = str(text or "").strip()
+    if len(written) <= WHOLE_CHARS:
+        return written
+    return f"{written[: WHOLE_CHARS - 1]}…"
+
+
+def _put_back(turns: list[dict], said: list, room: int) -> list[dict]:
+    """The messages with every exchange the text the model reads left out (a
+    long conversation is cut to what a reading takes) back in its place, as
+    ``said`` holds it. Its tool calls were not read, so it says they are not
+    listed (``steps_unlisted``). An exchange past ``room`` characters, or
+    WHOLE_TURNS of them, stays counted in the next message's
+    ``omitted_before``."""
+    read: dict[int, list[dict]] = {}
+    for message in turns:
+        read.setdefault(message["turn"], []).append(message)
+    if all(exchange in read for exchange in range(1, len(said) + 1)):
+        return turns
+    out: list[dict] = []
+    put, left_out = 0, 0
+    for exchange in sorted({*range(1, len(said) + 1), *read}):
+        if exchange in read:
+            messages = read[exchange]
+        else:
+            texts = [_shown(text) for text in said[exchange - 1]]
+            size = sum(map(len, texts))
+            if put >= WHOLE_TURNS or size > room:
+                left_out += 1
+                continue
+            put, room = put + 1, room - size
+            messages = [
+                _message(0, role, text, exchange, unlisted=True)
+                for role, text in zip(("user", "agent"), texts, strict=True)
+                if text
+            ]
+        if messages:
+            messages[0]["omitted_before"] = left_out
+            left_out = 0
+        out.extend(messages)
+    for index, message in enumerate(out):
+        message["index"] = index
+    return out
+
+
+def whole_messages(turns: list[dict], said, *, broke_turn=None) -> list[dict]:
+    """The conversation as it was written: what the user and the agent wrote
+    whole, with its line breaks, where the text the model reads holds each on
+    one line, cuts a long one and leaves out turns of a long conversation
+    (``_put_back``). ``said`` is each exchange's ``(user's, agent's)``, oldest
+    first. A message not found there, or past what the drawer is sent of a
+    conversation, stays as it was read. ``broke_turn`` as ``parse_turns``
+    takes it, for an exchange only found here."""
+    said = list(said or [])
+    replies = {m["turn"]: m["index"] for m in turns if m["role"] == "agent"}
+    room = CONVERSATION_CHARS
+    for message in turns:
+        exchange, role = message["turn"], message["role"]
+        if not 1 <= exchange <= len(said) or role not in ("user", "agent"):
+            continue
+        if role == "agent" and replies[exchange] != message["index"]:
+            continue
+        written = str(said[exchange - 1][role == "agent"] or "").strip()
+        if not written or not _begins(message["text"], written):
+            continue
+        written = _shown(written)
+        if len(written) > room:
+            continue
+        room -= len(written)
+        notes = [n for n in _ATTACHED.findall(message["text"]) if n not in written]
+        message["text"] = "\n".join([written, *notes])
+    turns = _put_back(turns, said, room)
+    if broke_turn is not None and not any(message["broke"] for message in turns):
+        _mark_broke(turns, broke_turn)
+    return turns
 
 
 def timeline(turns: list[dict]) -> list[dict]:
@@ -309,11 +422,14 @@ def tool_failed(turns: list[dict]) -> bool:
     )
 
 
-def load_turns(project_id, unit: str, unit_ids) -> dict[str, dict]:
+def load_turns(
+    project_id, unit: str, unit_ids, *, whole: bool = False
+) -> dict[str, dict]:
     """Each readable unit's text: ``{unit_id: {content, trace_ids, time,
-    content_unavailable}}``, keyed by the canonical unit id. ``{}`` when this
-    edition has no unit loaders. A failed read raises; callers decide what
-    to show.
+    content_unavailable}}``, keyed by the canonical unit id; ``whole`` adds
+    ``said``, its messages as they were written (``whole_messages``). ``{}``
+    when this edition has no unit loaders. A failed read raises; callers
+    decide what to show.
 
     A unit whose stored text exists but whose full content could not be
     read (lost or corrupt trajectory items, the kill switch) is kept, with
@@ -328,7 +444,7 @@ def load_turns(project_id, unit: str, unit_ids) -> dict[str, dict]:
     except ImportError:
         return {}
     loader = unit_texts.load_traces if unit == "traces" else unit_texts.load_sessions
-    loaded = loader(str(project_id), ids) or {}
+    loaded = loader(str(project_id), ids, **({"whole": True} if whole else {})) or {}
     out: dict[str, dict] = {}
     for unit_id, text in loaded.items():
         unavailable = bool(getattr(text, "content_unavailable", False))
@@ -341,6 +457,7 @@ def load_turns(project_id, unit: str, unit_ids) -> dict[str, dict]:
             "trace_ids": [str(t) for t in metrics.get("source_trace_ids") or [] if t],
             "time": getattr(text, "time", None),
             "content_unavailable": unavailable,
+            **({"said": list(getattr(text, "said", None) or [])} if whole else {}),
         }
     return out
 

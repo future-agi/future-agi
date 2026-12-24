@@ -95,6 +95,7 @@ import {
   rememberWindow,
 } from "./liveModel";
 import ReviewDrawer from "./customize/ReviewDrawer";
+import FirstSortTopics, { findingTopics, hasFirstTopics } from "./FirstSort";
 import LiveTiles from "./LiveTiles";
 import LiveFeelView from "./LiveFeelView";
 import {
@@ -316,9 +317,12 @@ function countText(config, view) {
 }
 
 // The first sort's line: "Sorting the last 30 days · 23% · 8 of 50
-// sessions".
+// sessions". Before that it reads a sample to find the first topics, which
+// has no share to show.
 function backfillLine(config) {
   const words = unitWords(config);
+  if (findingTopics(config))
+    return `Reading a sample of your ${words.many} for topics first. This can take several minutes.`;
   const { done = 0, total } = config.backfill ?? {};
   if (!total) return "Sorting the last 30 days";
   // Rounded down, as the status and the progress bar round it, so the
@@ -327,13 +331,14 @@ function backfillLine(config) {
   return `Sorting the last 30 days · ${pct}% · ${asNumber(done)} of ${asNumber(total)} ${words.many}`;
 }
 
-// The message when the first sort finishes.
-function finishedLine(config) {
-  const words = unitWords(config);
-  const sorted = config.coverage?.sessions_sorted ?? config.backfill?.done;
-  return Number.isFinite(sorted)
-    ? `Sorting finished. All ${asNumber(sorted)} ${words.many} are in topics.`
-    : `Sorting finished. All ${words.many} are in topics.`;
+// The message when the first sort finishes. The status beside it counts the
+// week the page reads, to the hour: a second count here, to the minute, would
+// not agree with it. A sort that stopped at the most it reads says so:
+// `config` is the last one read while it ran.
+function finishedText(config) {
+  const { capped, total } = config.backfill ?? {};
+  if (!capped) return "Sorting finished. Topics now count the last 30 days.";
+  return `Sorting finished with ${asNumber(total)} ${unitWords(config).many}, the most a first sort reads. Topics count part of the last 30 days, this week first.`;
 }
 
 // The one line of status on the toolbar: a coloured dot and the count
@@ -354,6 +359,7 @@ function resortProgress(config) {
 function statusText(config, view) {
   const words = unitWords(config);
   const { done = 0, total: scheduled } = config.backfill ?? {};
+  if (findingTopics(config)) return "Finding topics";
   if (config.status === "backfilling")
     return scheduled
       ? `Sorting ${Math.min(100, Math.floor((100 * done) / scheduled))}%`
@@ -550,7 +556,9 @@ ChangesUnread.propTypes = { onRetry: PropTypes.func.isRequired };
 function StatusNotices({ config, canWrite, onSettings }) {
   const backfill = config.status === "backfilling";
   const paused = config.status === "paused_credits";
-  const { done = 0, total: scheduled } = config.backfill ?? {};
+  const { done = 0, total } = config.backfill ?? {};
+  // No share to show while the first topics are looked for.
+  const scheduled = findingTopics(config) ? null : total;
   return (
     <>
       {backfill && (
@@ -668,20 +676,21 @@ PageMenu.propTypes = {
   onCopyApi: PropTypes.func,
 };
 
-// A backfill has no readable overview yet. The config query polls while
-// sorting, so only mount the data queries after the worker has committed.
+// While the first 30 days are sorted the page shows how far that is (the
+// settings read polls), then the topics found and what they hold so far
+// (`FirstSortTopics`). Everything else is read once the sort has ended.
 export default function LiveDashboard(props) {
   const { config, canWrite, onSettings } = props;
   const [params, setParams] = useSearchParams();
   const cohort = params.get("cohort");
   const selection = useLiveCohort(props.projectId, cohort);
-  // When the first sort finishes: "Sorting finished. All N sessions are in
-  // topics."
-  const wasSorting = useRef(config.status === "backfilling");
+  // Said once, when the first sort finishes.
+  // The settings as last read while the first sort ran; null once it ended.
+  const sorting = useRef(null);
   useEffect(() => {
-    if (wasSorting.current && config.status === "live")
-      enqueueSnackbar(finishedLine(config), { variant: "success" });
-    wasSorting.current = config.status === "backfilling";
+    if (sorting.current && config.status === "live")
+      enqueueSnackbar(finishedText(sorting.current), { variant: "success" });
+    sorting.current = config.status === "backfilling" ? config : null;
   }, [config]);
   if (selection.missing)
     return (
@@ -707,8 +716,14 @@ export default function LiveDashboard(props) {
   if (config.status !== "backfilling")
     return <ReadyDashboard {...props} cohort={cohort} selection={selection} />;
   // Group by stays reachable while the first sort runs, as in the design.
-  const firstLenses = liveLenses(config);
+  // Basic reading tells nothing of feelings, so that grouping stays out.
+  const firstLenses = liveLenses(config).filter(
+    (l) => config.reading_mode !== "basic" || l.id !== "feel",
+  );
   const firstLens = selected(firstLenses, params.get("lens"));
+  const found = Boolean(firstLens) && hasFirstTopics(config, firstLens.id);
+  // Another grouping has topics: this one found none in the sample.
+  const none = !found && firstLenses.some((l) => hasFirstTopics(config, l.id));
   return (
     <Stack gap={2} sx={{ px: { xs: 1.5, sm: 3 }, pt: 2, pb: 4, minWidth: 0 }}>
       <Stack {...row}>
@@ -733,22 +748,54 @@ export default function LiveDashboard(props) {
         canWrite={canWrite}
         onSettings={onSettings}
       />
-      <Stack alignItems="center" spacing={1} sx={{ py: 5 }} role="status">
-        <Iconify icon="solar:widget-4-linear" width={25} />
-        <Typography component="h2" sx={{ fontSize: 14, fontWeight: 600 }}>
-          Finding your first topics
-        </Typography>
-        <Typography variant="s1" color="text.secondary">
-          Topics is on. Sorting the last 30 days; this page fills in as it goes.
-        </Typography>
-        <Typography variant="s1" data-testid="backfill-progress">
-          {backfillLine(config)}
-        </Typography>
-        <Typography variant="s1" color="text.secondary">
-          You can leave this page while sorting continues.
-        </Typography>
-      </Stack>
-      <Box aria-hidden="true">{loading}</Box>
+      {found ? (
+        <>
+          <Typography
+            variant="s1"
+            role="status"
+            data-testid="backfill-progress"
+            sx={{ fontWeight: 500, fontVariantNumeric: "tabular-nums" }}
+          >
+            {backfillLine(config)}
+          </Typography>
+          <FirstSortTopics
+            key={firstLens.id}
+            projectId={props.projectId}
+            config={config}
+            lens={firstLens}
+          />
+        </>
+      ) : (
+        <>
+          <Stack alignItems="center" spacing={1} sx={{ py: 5 }} role="status">
+            <Iconify icon="solar:widget-4-linear" width={25} />
+            <Typography component="h2" sx={{ fontSize: 14, fontWeight: 600 }}>
+              {none
+                ? `No topics in ${firstLens?.name ?? "this grouping"} yet`
+                : "Finding your first topics"}
+            </Typography>
+            <Typography
+              variant="s1"
+              color="text.secondary"
+              sx={{ textAlign: "center" }}
+            >
+              Topics is on. Sorting the last 30 days; this page fills in as it
+              goes.
+            </Typography>
+            <Typography
+              variant="s1"
+              data-testid="backfill-progress"
+              sx={{ textAlign: "center" }}
+            >
+              {backfillLine(config)}
+            </Typography>
+            <Typography variant="s1" color="text.secondary">
+              You can leave this page while sorting continues.
+            </Typography>
+          </Stack>
+          {!none && <Box aria-hidden="true">{loading}</Box>}
+        </>
+      )}
     </Stack>
   );
 }

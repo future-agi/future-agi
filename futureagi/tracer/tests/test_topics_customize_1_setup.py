@@ -328,3 +328,75 @@ def test_a_done_preview_reads_back_with_its_v2_fields(
     assert result["estimate"]["sessions_per_month"] == 90
     # The session ids never leave the server.
     assert "session_ids" not in result["topics"][0]
+    assert result["judged"] is True
+
+
+@pytest.mark.parametrize("known", [False, None])
+def test_a_preview_read_without_a_model_judges_nothing(
+    auth_client, observe_project, organization, monkeypatch, known
+):
+    """The free preview groups by shared words: a session with a failed step
+    reads unresolved and every other one unclear, so there is no share
+    resolved to show and nothing to flag."""
+    Counts(monkeypatch, per_day=3)
+    preview_id = setup_preview.start(
+        organization_id=organization.id, project_id=observe_project.id
+    )
+    outcomes = {"unclear": 57, "unresolved": 3} if known is False else {"unclear": 60}
+    topics = [{"lens": "want", "name": "refund", "sessions": 60, "outcomes": outcomes}]
+    found = {"population": 90, "sampled": 90, "topics": topics}
+    judged = {"judged": known} if known is not None else {}
+    setup_preview.finish(preview_id, found, sessions_per_month=None, **judged)
+
+    result = auth_client.get(f"{PREVIEW}{preview_id}/").json()["result"]
+
+    assert result["judged"] is False
+    assert result["first_finding"] is None
+    assert result["topics"][0]["sessions"] == 60
+
+
+def test_the_preview_says_whether_a_model_read_it(
+    observe_project, organization, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from tfc.temporal.topics import activities
+    from tfc.temporal.topics.types import TopicSetupInput
+    from tracer.models.topics import TopicConfig
+
+    monkeypatch.setattr(activities, "require_license", lambda organization_id: None)
+    want = {"lens": "want", "name": "Refunds", "sessions": 4}
+    found = {
+        "population": 4,
+        "sampled": 4,
+        "summarised": 4,
+        "topics": [{**want, "outcomes": {"unresolved": 4}}],
+        "reading_mode": "model",
+    }
+    library = SimpleNamespace(
+        discover=lambda *a, **k: found,
+        scope_with_window=lambda scope, window: [*scope, "window"],
+        EmbeddingsUnavailable=type("EmbeddingsUnavailable", (Exception,), {}),
+    )
+
+    def previewed() -> bool:
+        preview_id = setup_preview.start(
+            organization_id=organization.id, project_id=observe_project.id
+        )
+        asked = TopicSetupInput(
+            preview_id=preview_id,
+            organization_id=str(organization.id),
+            project_id=str(observe_project.id),
+            scope_filters=[],
+            sample_size=10,
+        )
+        activities.run_preview(asked, library)
+        return setup_preview.is_judged(setup_preview.get(preview_id))
+
+    # A project not set up yet is read without a model.
+    assert previewed() is False
+    TopicConfig.objects.create(project=observe_project, basic_only=False)
+    assert previewed() is True
+    # Set up to read with one, which refused: its units were read without.
+    found["reading_mode"] = "basic"
+    assert previewed() is False

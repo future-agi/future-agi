@@ -115,11 +115,27 @@ def lens_ids(config: TopicConfig | None) -> list[str]:
     return [str(lens.get("id") if isinstance(lens, dict) else lens) for lens in lenses]
 
 
-def topics_off(gm, config: TopicConfig | None, *, read_only: bool = False):
-    """A 409 while Topics is not live for the project, else None."""
+def first_sorting(config: TopicConfig | None) -> bool:
+    """Whether the project's first sort runs: its topics exist and hold what
+    was sorted so far, this week before the older days, so nothing about them
+    can be set against an earlier period yet."""
+    return config is not None and config.status == TopicConfigStatus.BACKFILLING
+
+
+def topics_off(
+    gm,
+    config: TopicConfig | None,
+    *,
+    read_only: bool = False,
+    sorting: bool = False,
+):
+    """A 409 while Topics is not live for the project, else None. A read may
+    go on while the project is paused (``read_only``); one that shows counts
+    so far may during the first sort too (``sorting``)."""
     if config is not None and (
         config.status == TopicConfigStatus.LIVE
         or (read_only and config.status == TopicConfigStatus.PAUSED_CREDITS)
+        or (sorting and first_sorting(config))
     ):
         return None
     return gm.custom_error_response(

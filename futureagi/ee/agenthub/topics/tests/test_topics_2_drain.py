@@ -110,6 +110,7 @@ class World:
         self.loaded = []
         self.data_calls = []
         self.read_calls = []
+        self.told = []
         self.embedded = []
         monkeypatch.setattr(drain, "WORKERS", 1)
         monkeypatch.setattr(drain, "_map_on", lambda organization: False)
@@ -167,6 +168,7 @@ class World:
 
     def read_unit(self, unit_text, lenses, **kwargs):
         self.read_calls.append(unit_text.unit_id)
+        self.told.append(kwargs["agent_description"])
         if unit_text.unit_id in self.fail:
             raise InsightModelError("The model returned nothing")
         return model_reading(lenses), "model"
@@ -304,6 +306,17 @@ def test_a_batch_is_metered_once_the_project_is_free_again(
 
     assert result["billed_credits"] == 0.25
     assert (recorded, free) == ([True], [True])
+
+
+@pytest.mark.django_db
+def test_the_reader_is_told_what_the_project_says_its_agent_does(
+    project, config, refund, world
+):
+    drain.drain_units(str(project.id), ["s1"], reason="live")
+    config.agent_description = "Answers questions about parcels."
+    config.save(update_fields=["backfill_progress"])
+    drain.drain_units(str(project.id), ["s2"], reason="live")
+    assert world.told == ["", "Answers questions about parcels."]
 
 
 @pytest.mark.django_db

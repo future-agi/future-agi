@@ -40,9 +40,11 @@ import {
 } from "src/sections/projects/observeHandoff";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import TopicWhyButton from "../../why/TopicWhyButton";
-import { startExplanation } from "../../why/whyApi";
+import { useModelSwitches } from "../../why/modelSwitches";
+import { FEW_ROWS, startExplanation } from "../../why/whyApi";
 import {
   filteredWhyTip,
+  foundNoMove,
   refLine,
   releaseCompareRequest,
   seeWhyTip,
@@ -62,6 +64,7 @@ import {
   PERIODS,
   liveTopicPath,
   periodOfWindow,
+  readingsOf,
   reportWindow,
   settledDays,
 } from "../live/liveModel";
@@ -124,8 +127,6 @@ const nextHour = () => Math.ceil(Date.now() / HOUR) * HOUR;
 const EXPLORE_ACTIONS = ["explore", "evals"];
 // The states ?state= previews on this page.
 const TOPIC_PREVIEWS = ["loading", "error", "empty"];
-// Under filters, the fewest units a day needs for its rate to be drawn.
-const FILTERED_DAY_MIN = 5;
 
 // What a change chip's tooltip compares against, when the server does not
 // name its compare window.
@@ -209,8 +210,10 @@ function changeOf(cell, against, fresh = false) {
 // The header's way into an explanation that already exists. A move for the
 // better reads "Why it improved", as on the landing; a move for the worse
 // keeps its literal words. With no direction known, the move is named as it
-// went. On the short lens fewer sessions falling short is the better way.
-function whyLabel(lens, metrics) {
+// went. On the short lens fewer sessions falling short is the better way. One
+// that found no move is offered as the question its page asks.
+function whyLabel(lens, metrics, why) {
+  if (foundNoMove(why)) return "Did it change?";
   const cell = (metrics ?? []).find(
     (m) => m.id === (lens === "short" ? "sessions" : "measure"),
   );
@@ -256,16 +259,17 @@ const expectedLabel = (name) =>
 
 // The chart draws a dashed line for every group after the first. Only the
 // releases this topic is clearly worse on are drawn, each on the day it
-// shipped, and every change marked as expected, as a break named so. The
-// groups carry no counts, so the chart keeps its before and after reading
-// instead of a per-version comparison.
+// shipped, and every change marked as expected, as a break named so, as is a
+// model that took another's place (`switches`, useModelSwitches): it reached
+// every topic that day. The groups carry no counts, so the chart keeps its
+// before and after reading instead of a per-version comparison.
 // `opener(item)` gives a release's way into its explanation, or null.
-function releaseMarker(markers, series, opener = () => null) {
-  if (!Array.isArray(markers) || series.length < 2) return null;
+function releaseMarker(markers, series, opener = () => null, switches = []) {
+  if (series.length < 2) return null;
   const days = new Map(series.map((point) => [dayKey(point.day), point.day]));
   const seen = new Set();
   const releases = [];
-  markers.forEach((item) => {
+  (Array.isArray(markers) ? markers : []).forEach((item) => {
     const expected = item?.kind === EXPECTED_KIND;
     if (!item?.attributed && !expected) return;
     const day = days.get(dayKey(item.at));
@@ -282,6 +286,21 @@ function releaseMarker(markers, series, opener = () => null) {
       ...(expected ? { expected: true } : {}),
       ...(onOpen ? { onOpen } : {}),
     });
+  });
+  switches.forEach((change) => {
+    const day = days.get(dayKey(new Date(change.t).toISOString()));
+    if (!day) return;
+    // A day already marked names both.
+    const marked = releases.find((item) => item.date === day);
+    if (marked) marked.label = `${marked.label} + ${change.name}`;
+    else {
+      releases.push({
+        date: day,
+        label: change.name,
+        release: true,
+        expected: true,
+      });
+    }
   });
   if (!releases.length) return null;
   releases.sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
@@ -674,6 +693,7 @@ function ScopedTopic({
   const [params, setParams] = useSearchParams();
   const range = { start, end, ...(cohort ? { cohort, filters } : {}) };
   const why = useWhyInTopics();
+  const switches = useModelSwitches(why.on ? projectId : null);
   const config = useTopicsConfig(projectId);
   const basic =
     config.data?.reading_mode === "basic" ||
@@ -1008,6 +1028,11 @@ function ScopedTopic({
     rateGoal != null && Number.isFinite(data.goal)
       ? data.goal_why || null
       : null;
+  // Whether the topic is behind (worse than where it was or the project), as
+  // the server says with its goal; undefined when it did not say.
+  const goalBehind = Number.isFinite(data.goal)
+    ? data.goal_behind ?? undefined
+    : undefined;
   // The window the changes are measured against, as the server names it
   // ("Previous 7 days", "Same day last week").
   const comparedWith =
@@ -1393,12 +1418,17 @@ function ScopedTopic({
     date: d.date,
     value: d.measure,
     sessions: d.sessions,
+    // How many of them the measure was read from: an eval may have scored
+    // two of forty.
+    readings: readingsOf(d, d.sessions),
   }));
   // Any rate draws as the design's "<Measure> over time": its line over the
   // daily sessions (the chart's `resolution` is the measure's daily rate).
-  // Under filters a day with only a few sessions draws its volume and no
-  // rate: one session reads 0% or 100%, which the line would show as a swing.
-  const fewest = cohort ? FILTERED_DAY_MIN : 1;
+  // A day whose rate was read from only a few of them draws its volume and no
+  // rate, as the explainer's chart does: one session reads 0% or 100%, which
+  // the line would show as a swing.
+  const isThin = (entry) =>
+    entry.readings < FEW_ROWS && Number.isFinite(entry.value);
   const dailyResolution =
     unit === "pct"
       ? entries
@@ -1407,15 +1437,27 @@ function ScopedTopic({
             day: entry.date,
             sessions: entry.sessions,
             resolution:
-              entry.sessions >= fewest &&
+              !isThin(entry) &&
               Number.isFinite(entry.value) &&
               entry.value >= 0 &&
               entry.value <= 1
                 ? entry.value
                 : null,
+            ...(isThin(entry) && { thin: true }),
           }))
       : [];
-  const marker = releaseMarker(data.markers, dailyResolution, openRelease);
+  const thinDays = dailyResolution.some((day) => day.thin);
+  // Of a measure read from some of the sessions, the count that is too small
+  // is theirs, not the day's.
+  const fewOf = entries.some((d) => isThin(d) && d.sessions > d.readings)
+    ? `${units} with a reading`
+    : units;
+  const marker = releaseMarker(
+    data.markers,
+    dailyResolution,
+    openRelease,
+    switches,
+  );
   // What the Track drawer watches: the page's rate with its 14 days and
   // goal; on a measure that is not a rate, the topic's resolution rate.
   const resolvedShare =
@@ -1430,6 +1472,7 @@ function ScopedTopic({
           higherIsBetter: value?.higher_is_better !== false,
           now: value?.value,
           goal: Number.isFinite(goal) ? goal : undefined,
+          behind: goalBehind,
           series: dailyResolution,
           marker,
         }
@@ -1496,6 +1539,8 @@ function ScopedTopic({
           />
           <Box sx={{ ...subtitle, mt: 0.75 }} data-testid="topic-chart-span">
             Daily · last {seriesDays} days
+            {thinDays &&
+              ` · days of fewer than ${FEW_ROWS} ${fewOf} are too few for a rate`}
           </Box>
         </Box>
       ) : (
@@ -1524,6 +1569,7 @@ function ScopedTopic({
         key={basic ? "errors" : "resolution"}
         goal={rateGoal}
         goalWhy={rateWhy}
+        behind={rateGoal != null ? goalBehind : undefined}
         countGoal={data.count_goal ?? null}
         route={data.route ?? null}
         errors={Number.isFinite(data.errors) ? data.errors : null}
@@ -1713,7 +1759,7 @@ function ScopedTopic({
                   startIcon={<Iconify icon="solar:stars-minimalistic-linear" />}
                   data-testid="why-topic-header"
                 >
-                  {whyLabel(lens, data.metrics)}
+                  {whyLabel(lens, data.metrics, topic.why)}
                 </Button>
               </Tooltip>
             ) : (
@@ -1724,6 +1770,8 @@ function ScopedTopic({
                 measure={measure}
                 name={topic.name}
                 {...range}
+                // The change the page shows is against these days.
+                compare={data.compare}
               />
             ))}
           {/* Without explanations, the header keeps the design's Explain:

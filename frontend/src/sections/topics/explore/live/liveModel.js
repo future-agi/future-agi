@@ -848,6 +848,14 @@ export function settledDays(series, today = utcToday()) {
 }
 
 /**
+ * How many of a day's `sessions` its measure was read from (the point's
+ * `readings`): an eval may have scored two of forty. All of them when the
+ * point does not say.
+ */
+export const readingsOf = (point, sessions) =>
+  Number.isFinite(point?.readings) ? point.readings : sessions;
+
+/**
  * Simulate fix's hover: as many cases as the topic's simulate step replays
  * (`SIMULATE_CAP`), in the project's unit, so the card and the step it
  * opens give one number.

@@ -113,6 +113,157 @@ def test_messages_are_clipped():
     assert len(turns[0]["text"]) == transcript.TEXT_CHARS
 
 
+CODE = "def add(a, b):\n    return a + b\n\nprint(add(1, 2))"
+
+
+def test_messages_show_as_they_were_written():
+    long = "\n".join(f"{n}. a step of the answer" for n in range(200))
+    note = "[image attached: not visible to this analysis]"
+    text = "\n".join(
+        [
+            f"[Turn 1] User: Add two numbers {note}",
+            f"Assistant: {' '.join(CODE.split())}",
+            "[Turn 2] User: Explain it",
+            f"Assistant: {' '.join(long.split())[:600]}…",
+            "[Turn 3] User: Thanks",
+            "Assistant: You're welcome",
+        ]
+    )
+    said = [("Add two\nnumbers", CODE), ("Explain it", long), ("Something else", "")]
+
+    turns = transcript.whole_messages(transcript.parse_turns(text), said)
+
+    assert [m["text"] for m in turns] == [
+        f"Add two\nnumbers\n{note}",
+        CODE,
+        "Explain it",
+        long,
+        # What the loader holds for this exchange is another message.
+        "Thanks",
+        "You're welcome",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("read", "written"),
+    [
+        # A picture sent before the words about it.
+        (
+            "[image attached: not visible to this analysis] What is on it?",
+            "[image attached: not visible to this analysis]\nWhat is on it?",
+        ),
+        # A long message whose middle the model is told was left out.
+        (
+            f"{'one step ' * 20}[90 characters left out by this analysis] the end",
+            f"{'one step ' * 30}\n\nthe end",
+        ),
+    ],
+)
+def test_a_message_is_found_past_the_notes_in_it(read, written):
+    turns = transcript.parse_turns(f"[Turn 1] User: {read}")
+
+    transcript.whole_messages(turns, [(written, "")])
+
+    assert turns[0]["text"] == written
+
+
+def test_a_message_is_never_shown_shorter_than_it_can_be_read():
+    """A reading is given a conversation of up to 24,000 characters whole."""
+    reply = "The answer goes on. " * 1500
+    turns = transcript.parse_turns(f"User: Go on.\nAssistant: {reply[:600]}…")
+
+    transcript.whole_messages(turns, [("Go on.", reply)])
+
+    assert turns[1]["text"] == reply.strip()
+
+
+def test_a_long_conversation_is_sent_whole_as_far_as_the_drawer_takes(monkeypatch):
+    monkeypatch.setattr(transcript, "WHOLE_CHARS", 50)
+    monkeypatch.setattr(transcript, "CONVERSATION_CHARS", 70)
+    said = [("a " * 100, "b " * 100), ("c", "")]
+    text = "\n".join(
+        [
+            f"[Turn 1] User: {'a ' * 10}…",
+            f"Assistant: {'b ' * 10}…",
+            "[Turn 2] User: c",
+        ]
+    )
+
+    turns = transcript.whole_messages(transcript.parse_turns(text), said)
+
+    assert len(turns[0]["text"]) == 50 and turns[0]["text"].endswith("…")
+    # No room left for it: as the model read it. A short one still fits.
+    assert turns[1]["text"] == f"{'b ' * 10}…"
+    assert turns[2]["text"] == "c"
+
+
+def _long_session():
+    """Twelve turns of about 1,500 characters each, a tool call in every one:
+    ``(what the loaders give the model, what was written)``."""
+    from ee.agenthub.insights.units import _Turn, _turns_text
+
+    said = [
+        (f"Question {n}.\n" + "ask " * 150, f"Answer {n}.\n" + "say " * 150)
+        for n in range(1, 13)
+    ]
+    turns = [
+        _Turn(
+            f"[Turn {n}] User: {' '.join(user.split())}\n"
+            f'Tool search {{"q": {n}}} -> ok\n'
+            f"Assistant: {' '.join(agent.split())}"
+        )
+        for n, (user, agent) in enumerate(said, start=1)
+    ]
+    return _turns_text(turns, 9000), said
+
+
+def test_a_conversation_longer_than_a_reading_shows_every_turn():
+    content, said = _long_session()
+    read = transcript.parse_turns(content)
+    assert len({m["turn"] for m in read}) < 12
+    left_out = next(n for n in range(1, 13) if n not in {m["turn"] for m in read})
+
+    turns = transcript.whole_messages(read, said, broke_turn=left_out)
+
+    for role, side in (("user", 0), ("agent", 1)):
+        texts = [m["text"] for m in turns if m["role"] == role]
+        assert texts == [pair[side].strip() for pair in said]
+    assert [m["index"] for m in turns] == list(range(len(turns)))
+    assert not any(m["omitted_before"] for m in turns)
+    # The turns put back say their tool calls are not listed; the rest hold them.
+    listed = {m["turn"] for m in turns if m["role"] == "tool"}
+    unlisted = {m["turn"] for m in turns if m["steps_unlisted"]}
+    assert left_out in unlisted
+    assert listed | unlisted == set(range(1, 13)) and not listed & unlisted
+    assert [m["turn"] for m in turns if m["broke"]] == [left_out]
+
+
+def test_turns_past_what_the_drawer_takes_are_counted(monkeypatch):
+    content, said = _long_session()
+    read = {m["turn"] for m in transcript.parse_turns(content)}
+    monkeypatch.setattr(transcript, "WHOLE_TURNS", 1)
+
+    turns = transcript.whole_messages(transcript.parse_turns(content), said)
+
+    shown = {m["turn"] for m in turns}
+    assert shown > read and len(shown) == len(read) + 1
+    assert sum(m["omitted_before"] for m in turns) == 12 - len(shown)
+
+
+def test_steps_left_out_of_a_turn_are_not_turns():
+    text = "\n".join(
+        [
+            "[Turn 1] User: hi",
+            "Tool search {} -> ok",
+            "[… 7 steps omitted …]",
+            "Assistant: Done.",
+        ]
+    )
+    turns = transcript.parse_turns(text)
+    assert [m["omitted_before"] for m in turns] == [0, 0, 0]
+    assert [m["steps_unlisted"] for m in turns] == [False, False, True]
+
+
 def test_timeline_statuses():
     turns = transcript.parse_turns(SESSION_TEXT, unit="sessions", broke_turn=2)
 
@@ -320,15 +471,20 @@ def _reading(project, unit_id, *, broke_turn=2, attrs=None):
     )
 
 
-def _loaded(monkeypatch, texts, *, deleted=False):
-    """The unit texts there are; ``deleted``: whether a unit with none was
-    deleted, not aged out."""
+def _loaded(monkeypatch, texts, said=None, *, deleted=False):
+    """The unit texts there are; ``said``: the messages of each as they were
+    written; ``deleted``: whether a unit with none was deleted, not aged out."""
     calls = []
 
-    def load_turns(project_id, unit, unit_ids):
+    def load_turns(project_id, unit, unit_ids, *, whole=False):
         calls.append((str(project_id), unit, list(unit_ids)))
         return {
-            unit_id: {"content": texts[unit_id], "trace_ids": ["t-9"], "time": None}
+            unit_id: {
+                "content": texts[unit_id],
+                "trace_ids": ["t-9"],
+                "time": None,
+                **({"said": said or []} if whole else {}),
+            }
             for unit_id in unit_ids
             if unit_id in texts
         }
@@ -559,7 +715,7 @@ def test_e12_a_unit_whose_full_content_cannot_be_read_says_so(
 
     marked = {"content": "", "trace_ids": [], "time": None, "content_unavailable": True}
 
-    def load_turns(project_id, unit, unit_ids):
+    def load_turns(project_id, unit, unit_ids, *, whole=False):
         return {SID: marked}
 
     monkeypatch.setattr(transcript, "load_turns", load_turns)
@@ -592,6 +748,37 @@ def test_e12_a_readable_conversation_is_not_marked_unavailable(
 
     assert result["content_unavailable"] is False
     assert result["text_missing"] is False
+
+
+@pytest.mark.django_db
+def test_e12_shows_the_messages_as_they_were_written(
+    topics_on, auth_client, observe_project, monkeypatch
+):
+    live(observe_project)
+    _reading(observe_project, SID, broke_turn=1)
+    text = f"[Turn 1] User: Add two numbers\nAssistant: {' '.join(CODE.split())}"
+    _loaded(monkeypatch, {SID: text}, said=[("Add two numbers", CODE)])
+
+    turns = read(auth_client, observe_project, SID).json()["result"]["turns"]
+
+    assert [turn["text"] for turn in turns] == ["Add two numbers", CODE]
+    assert turns[1]["broke"] is True
+
+
+@pytest.mark.django_db
+def test_load_turns_gives_what_was_written_only_when_asked(monkeypatch):
+    from ee.agenthub.insights import units
+    from ee.agenthub.insights.units import UnitText
+
+    def load_sessions(project_id, session_ids, whole=False):
+        said = [("Add two numbers", CODE)] if whole else []
+        return {SID: UnitText(unit_id=SID, content=SESSION_TEXT, said=said)}
+
+    monkeypatch.setattr(units, "load_sessions", load_sessions)
+
+    assert "said" not in transcript.load_turns("p1", "sessions", [SID])[SID]
+    loaded = transcript.load_turns("p1", "sessions", [SID], whole=True)
+    assert loaded[SID]["said"] == [("Add two numbers", CODE)]
 
 
 @pytest.mark.django_db

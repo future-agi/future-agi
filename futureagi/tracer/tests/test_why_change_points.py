@@ -20,7 +20,7 @@ from tracer.models.project import Project
 from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
 from tracer.services.clickhouse.v2 import query_service
 from tracer.services.clickhouse.v2.query_builders import why_series
-from tracer.services.why import change_points, events, series
+from tracer.services.why import change_points, events, lookup, series
 from tracer.views.why import WhyChangePointsView, WhySeriesView
 
 SERIES = "/tracer/why/series/"
@@ -150,6 +150,93 @@ def test_the_onset_of_two_steps_is_the_first_against_the_middle_segment():
     assert len(single["segments"]) == 2
 
 
+def test_the_largest_step_leads_when_what_moved_the_number_is_asked():
+    # A small rise, then the large drop: the drop is what moved it.
+    values = steps(70, 74, 30)
+    first = change_points.detect(hourly(values), min_effect=2)
+    assert first["onset"]["t"] == T0 + timedelta(hours=24)
+    assert "earlier" not in first
+
+    result = change_points.detect(hourly(values), min_effect=2, largest=True)
+
+    onset = result["onset"]
+    assert onset["t"] == T0 + timedelta(hours=48)
+    assert onset["direction"] == "down"
+    assert onset["delta"] == pytest.approx(-44, abs=0.01)
+    # The segments start at the level it moved from; the one before is apart.
+    near = {"abs": 0.05}
+    assert [s["mean"] for s in result["segments"]] == pytest.approx([74, 30], **near)
+    assert [s["mean"] for s in result["earlier"]] == pytest.approx([70], **near)
+    # The band is what was normal just before it, not the level before that.
+    assert result["normal_band"]["lo"] > 70
+
+
+def test_the_first_step_still_leads_when_it_is_the_largest():
+    values = steps(90, 40, 45)
+    result = change_points.detect(hourly(values), min_effect=2, largest=True)
+    assert result == change_points.detect(hourly(values), min_effect=2)
+
+
+@pytest.mark.parametrize(
+    ("levels", "at", "delta"),
+    [
+        # A deploy breaks it and a rollback mends it, a little past where it
+        # was: the return is the larger step, and only the recovery.
+        ((10, 21, 9.5), 24, 11),
+        # The way down took two steps: the larger of them leads.
+        ((90, 70, 40, 92), 48, -30),
+        # It broke again after it had come back, and worse.
+        ((90, 70, 91, 30), 72, -61),
+        # Far past where it was is no return: that step moved it.
+        ((50, 40, 90), 48, 50),
+    ],
+)
+def test_a_recovery_is_not_what_moved_the_number(levels, at, delta):
+    values = hourly(steps(*levels))
+    result = change_points.detect(values, min_effect=2, largest=True)
+    assert result["onset"]["t"] == T0 + timedelta(hours=at)
+    assert result["onset"]["delta"] == pytest.approx(delta, abs=0.05)
+
+
+@pytest.mark.parametrize("levels", [(70, 74, 30), (10, 21, 9.5)])
+def test_a_row_offers_the_why_of_the_shift_its_explanation_starts_from(levels):
+    """The lookup behind a row and the explainer it opens read one series."""
+    points = hourly(steps(*levels))
+    asked = change_points.detect(points, largest=True)["onset"]
+    query = {
+        "metric": {"type": "system_metric", "id": "error_rate"},
+        "start": T0 + timedelta(hours=30) if levels[0] == 70 else T0,
+    }
+    plan = {"bucket": "hour", "end": T0 + timedelta(hours=72)}
+
+    found = lookup._onset(points, query, plan)
+
+    assert found == {"t": asked["t"], "direction": asked["direction"], "bucket": "hour"}
+
+
+def test_two_stretches_are_set_apart_by_their_own_levels():
+    at = T0 + timedelta(days=7)
+    before = {"start": T0, "end": at, "value": 35.0, "n": 60}
+    after = {"start": at, "end": at + timedelta(days=7), "value": 59.3, "n": 270}
+
+    found = change_points.level_split([], before, after, moved=True, p=0.002)
+
+    assert found["onset"] == {
+        "t": at,
+        "direction": "up",
+        "delta": pytest.approx(24.3),
+        "p": 0.002,
+    }
+    assert [(s["mean"], s["n"]) for s in found["segments"]] == [(35.0, 60), (59.3, 270)]
+    assert found["segments"][0]["end"] < at <= found["segments"][1]["start"]
+    # The caller's rule decides whether the gap is a change.
+    still = change_points.level_split([], before, after, moved=False, p=0.4)
+    assert still["onset"] is None and still["is_noise"] is True
+    none = {**before, "value": None, "n": 0}
+    empty = change_points.level_split([], none, after, moved=True)
+    assert empty["onset"] is None and len(empty["segments"]) == 1
+
+
 def test_noise_without_a_step_is_noise():
     noise = hourly([90 + w for w in WIGGLE * 6])
     result = change_points.detect(noise, min_effect=5)
@@ -192,6 +279,28 @@ def test_a_real_step_in_the_last_days_is_still_found():
     result = change_points.detect(daily(values), min_effect=5)
     assert result["onset"]["t"] == T0 + timedelta(days=11)
     assert result["onset"]["direction"] == "down"
+
+
+def test_a_step_too_short_to_tell_from_chance_still_parts_the_series():
+    """Half a day and two whole ones on a new level are no change yet, and
+    say where to look for one all the same."""
+
+    def parted(values, rows):
+        points = [
+            {"t": T0 + timedelta(days=i), "value": value, "n": n}
+            for i, (value, n) in enumerate(zip(values, rows, strict=True))
+        ]
+        return points, change_points.parted_at(points)
+
+    points, at = parted([90.0] * 11 + [75.0, 60.0, 60.0], [40] * 14)
+    assert change_points.detect(points)["onset"] is None
+    assert at == T0 + timedelta(days=11)
+    # A day of two sessions at 0% parts nothing: the rows count, not the days.
+    _, at = parted([90.0, 0.0, 90.0, 90.0, 60.0, 60.0], [40, 2, 40, 40, 40, 40])
+    assert at == T0 + timedelta(days=4)
+    assert parted([90.0] * 5, [40] * 5)[1] is None
+    assert parted([90.0, 60.0], [40, 0])[1] is None
+    assert change_points.parted_at([]) is None
 
 
 def test_a_step_on_top_of_a_weekly_rhythm_is_still_found():
@@ -328,6 +437,89 @@ def test_the_normal_band_leaves_out_points_from_the_onset_on():
     band = result["normal_band"]
     assert band["method"] == "same_weekday_4w"
     assert 49 < band["lo"] and band["hi"] < 52
+
+
+FEW = change_points.FEW_ROWS
+
+
+def counted(*days):
+    """A daily rate, ``(percent, rows)`` a day."""
+    return [
+        {"t": T0 + timedelta(days=i), "value": float(value), "n": n}
+        for i, (value, n) in enumerate(days)
+    ]
+
+
+STEADY = [(90, 40), (92, 40), (88, 40), (90, 40), (91, 40), (89, 40), (90, 40)]
+
+
+def test_a_rate_does_not_rise_in_three_days_of_one_session_each():
+    """Eleven days near 90%, then three holidays with one resolved session
+    each: three sessions are no change, and the answer is that they can't
+    tell, not that the rate rose to 100%."""
+    points = counted(*STEADY, *STEADY[:4], (100, 1), (100, 1), (100, 1))
+    # Each day counted alike, they read as one.
+    assert change_points.detect(points, largest=True)["onset"]["t"] == points[11]["t"]
+    result = change_points.detect(points, largest=True, fewest=FEW)
+    assert result["onset"] is None and result["is_noise"] is True
+    assert result["thin"] is True
+    [level] = result["segments"]
+    assert 89 < level["mean"] < 91
+    # The one level is of every day asked about.
+    assert (level["start"], level["end"]) == (points[0]["t"], points[-1]["t"])
+    # Without those days nothing was left untold.
+    assert "thin" not in change_points.detect(points[:11], largest=True, fewest=FEW)
+
+
+def test_a_change_is_read_from_its_settled_days():
+    down = [(56, 40), (55, 40), (58, 40), (54, 40), (57, 40)]
+    points = counted(*STEADY, *down, (100, 1), (0, 1), (100, 2))
+    result = change_points.detect(points, largest=True, fewest=FEW)
+    assert result["onset"]["t"] == points[7]["t"] and "thin" not in result
+    before, after = result["segments"]
+    assert before["mean"] == pytest.approx(90) and after["mean"] == pytest.approx(56)
+    assert "pooled" not in result
+
+
+def test_a_rate_of_a_few_rows_every_day_moves_by_all_its_rows():
+    """Three sessions a day hold no settled day. Fifteen days of them on each
+    side are 45 sessions a side, which can tell a drop, and the levels are the
+    sessions' own; the result says the days were read together, so the chart
+    does. Four days a side are not."""
+    before = [(100, 3), (67, 3), (100, 3), (100, 3), (67, 3)]
+    after = [(0, 3), (33, 3), (0, 3), (33, 3), (0, 3)]
+    points = counted(*before * 3, *after * 3)
+    result = change_points.detect(points, largest=True, fewest=FEW)
+    assert result["onset"]["t"] == points[15]["t"] and result["pooled"] is True
+    was, now = (segment["mean"] for segment in result["segments"])
+    assert was == pytest.approx(87, abs=0.5) and now == pytest.approx(13, abs=0.5)
+    assert result["onset"]["delta"] == pytest.approx(now - was)
+    short = change_points.detect(counted(*before, *after), largest=True, fewest=FEW)
+    assert short["onset"] is None and short["thin"] is True
+
+
+def test_days_of_a_few_rows_can_say_together_that_a_busy_topic_moved():
+    points = counted(*STEADY, *[(33, 3), (0, 3), (33, 3), (0, 3)] * 5)
+    result = change_points.detect(points, largest=True, fewest=FEW)
+    assert result["onset"]["t"] == points[7]["t"]
+    assert result["segments"][1]["mean"] == pytest.approx(16.5, abs=0.5)
+    # Not when it is a few rows among many that read otherwise.
+    mixed = counted((0, 1), (0, 1), (0, 1), (0, 1), (0, 1), (0, 1), *STEADY, *STEADY)
+    result = change_points.detect(mixed, largest=True, fewest=FEW)
+    assert result["is_noise"] is True and result["thin"] is True
+
+
+def test_a_side_of_only_days_of_a_few_rows_is_not_told_from_the_other():
+    at = T0 + timedelta(days=7)
+    for value in (100, 90):
+        points = counted(*STEADY, *[(value, 1)] * 4)
+        result = change_points.split_at(points, at, fewest=FEW)
+        assert result["onset"] is None and result["thin"] is True, value
+    held = change_points.split_at(counted(*STEADY, *STEADY), at, fewest=FEW)
+    assert held["is_noise"] is True and "thin" not in held
+    # A side that is short however many rows a day has is only short.
+    short = change_points.split_at(counted(*STEADY, (90, 40)), at, fewest=FEW)
+    assert short["is_noise"] is True and "thin" not in short
 
 
 def test_series_reads_are_bounded():

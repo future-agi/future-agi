@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import { Link as RouterLink } from "react-router-dom";
 import { Box, Button, Chip, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { causeTip } from "../../why/whyEntry";
+import { causeTip, foundNoMove } from "../../why/whyEntry";
 import { panel, titleStyle } from "../TopicAttention";
 
 // "Why it happens": the topic's reported cause in plain words, the quotes
@@ -27,7 +27,9 @@ export default function WhyItHappens({
   whyState,
   onOpenExample,
 }) {
-  const verdict = whyHref ? verdictLine(causeTip(why)) : "";
+  // A run that found no move names no cause: the topic's own cause leads.
+  const verdict =
+    whyHref && !foundNoMove(why) ? verdictLine(causeTip(why)) : "";
   const text = String(rootCause?.text || "").trim();
   const lead = verdict || text;
   const evidence = Array.isArray(rootCause?.evidence) ? rootCause.evidence : [];

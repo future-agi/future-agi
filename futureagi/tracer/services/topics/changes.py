@@ -181,37 +181,95 @@ def floor5(value: float) -> float:
     return math.floor(round(value * 100, 6) / 5) * 5 / 100
 
 
+def ceil5(value: float) -> float:
+    return math.ceil(round(value * 100, 6) / 5) * 5 / 100
+
+
 def nice_down(value: float) -> int:
+    if value < 10:
+        return max(1, math.floor(value))
     step = 5 if value < 100 else 10 if value < 1000 else 50
     return max(step, math.floor(value / step) * step)
 
 
+# What a rate's goal stands on: the level before a drop, the project's
+# average, or, for a topic with neither ahead of it, a step from today.
+GOAL_BEFORE = "before"
+GOAL_AVERAGE = "average"
+GOAL_STEP = "step"
+# A step is at least this far from today, up to the next 5 points.
+STEP_POINTS = 0.03
+# A falls-short topic with this many units a day or fewer is no bad topic.
+FEW_A_DAY = 5
+
+
+def _flipped(value, higher_is_better: bool):
+    """A rate with higher as better: itself, or what is left of it."""
+    return value if value is None or higher_is_better else 1 - value
+
+
+def _held(goal: float) -> float:
+    return max(0.05, min(0.95, goal))
+
+
+def _goal_line(value, previous, average, higher_is_better: bool):
+    """``(what the goal stands on, the level there)``, higher as better: the
+    level before a drop of 5 points or more, else the project's average when
+    the topic is under it, rounded down to 5 points and between 5% and 95%.
+    ``(GOAL_STEP, None)`` when neither is ahead of the topic."""
+    v, p, a = (_flipped(x, higher_is_better) for x in (value, previous, average))
+    if p is not None and p - v >= 0.05:
+        return GOAL_BEFORE, _held(floor5(p))
+    if a is not None and v < a:
+        return GOAL_AVERAGE, _held(floor5(a))
+    return GOAL_STEP, None
+
+
+def _better(line: float, today: float) -> bool:
+    """Whether a goal reads better than today, both as the page writes them."""
+    return _whole_pct(round(line, 6)) > _whole_pct(round(today, 6))
+
+
 def rate_goal(value, previous, average, higher_is_better: bool) -> float | None:
-    """A suggested goal for a rate (a fraction): back to the level before a
-    drop of 5 points or more, else up to the project's average, else 5
-    points under today; between 5% and 95%, mirrored for lower-is-better."""
+    """A suggested goal for a rate (a fraction), always better than today:
+    back to the level before a drop of 5 points or more, else up to the
+    project's average, else a step on from today (the next 5 points at least
+    3 away). Rounding never leaves a goal at or behind today: it moves a step
+    on too. Between 5% and 95%, mirrored for lower-is-better; None when there
+    is no better goal in that range (a topic already at 95%)."""
     if value is None:
         return None
-
-    def flip(v):
-        return v if v is None or higher_is_better else 1 - v
-
-    v, p, a = flip(value), flip(previous), flip(average)
-    if p is not None and p - v >= 0.05:
-        goal = floor5(p)
-    elif a is not None and v < a:
-        goal = floor5(a)
-    else:
-        goal = floor5(v - 0.05)
-    goal = max(0.05, min(0.95, goal))
-    rounded: float = round(flip(goal), 4)
+    _, line = _goal_line(value, previous, average, higher_is_better)
+    today = _flipped(value, higher_is_better)
+    if line is None or not _better(line, today):
+        line = _held(ceil5(today + STEP_POINTS))
+    if not _better(line, today):
+        return None
+    rounded: float = round(_flipped(line, higher_is_better), 4)
     return rounded
 
 
-def count_goal(per_day, prev_per_day) -> int:
+def behind(value, previous, average, higher_is_better: bool) -> bool:
+    """Whether a topic is worse than where it was or than the project: it
+    dropped 5 points or more, or is under the average by more than its
+    rounding. A goal a step on from today never makes a healthy topic one."""
+    if value is None:
+        return False
+    _, line = _goal_line(value, previous, average, higher_is_better)
+    return line is not None and _flipped(value, higher_is_better) < line
+
+
+def count_goal(per_day, prev_per_day) -> int | None:
+    """A suggested goal for the units a day of a topic that should have
+    fewer: the level before it grew, else a 30% cut to start from. Always
+    under today as the page writes it; None for a topic with one a day or
+    fewer, which has no lower whole count to aim for."""
     if prev_per_day and per_day >= prev_per_day * 1.15:
-        return nice_down(prev_per_day)
-    return nice_down(per_day * 0.7)
+        goal = nice_down(prev_per_day)
+    else:
+        goal = nice_down(per_day * 0.7)
+    goal = min(goal, math.floor(per_day + 0.5) - 1)
+    return goal if goal >= 1 else None
 
 
 def rate_goal_why(
@@ -225,26 +283,29 @@ def rate_goal_why(
 ) -> str | None:
     """Why ``rate_goal`` suggests its goal, as the goal's tooltip says it
     (overview.js:675-677): back to the level before a drop, up to the
-    project's average, or 5 points short of today. None without a goal.
+    project's average, or a step on from today. None without a goal.
     ``before`` names the level before: "of the week before", or "before
     Prompt v2.4" when the change is measured against a release."""
     goal = rate_goal(value, previous, average, higher_is_better)
     if goal is None:
         return None
-
-    def flip(v):
-        return v if v is None or higher_is_better else 1 - v
-
-    v, p, a = flip(value), flip(previous), flip(average)
-    if p is not None and p - v >= 0.05:
-        # "just under the 92%" when the goal is rounded down from it.
-        near = abs(flip(goal) - p) >= 0.005
-        word = ("just under " if higher_is_better else "just over ") if near else ""
-        return f"{word}the {_pct(previous)} {before}"
-    if a is not None and v < a:
-        return f"the average across all {many}: {_pct(average)}"
-    side = "under" if higher_is_better else "over"
-    return f"about 5 points {side} today, so a slip is caught early"
+    basis, _ = _goal_line(value, previous, average, higher_is_better)
+    if basis == GOAL_BEFORE:
+        # "just under the 92%" when the goal is rounded down from it, "just
+        # over" when rounding would have left it at today.
+        near = ""
+        if abs(goal - previous) >= 0.005:
+            near = "just over " if goal > previous else "just under "
+        return f"{near}the {_pct(previous)} {before}"
+    if basis == GOAL_AVERAGE:
+        ahead = _flipped(goal, higher_is_better) - _flipped(average, higher_is_better)
+        near = "just past " if ahead >= 0.005 else ""
+        return f"{near}the average across all {many}: {_pct(average)}"
+    way = "up" if higher_is_better else "down"
+    step = f"a step {way} from today's {_pct(value)}"
+    if average is None:
+        return step
+    return f"{step}, already no worse than the {_pct(average)} across all {many}"
 
 
 def count_goal_why(
@@ -258,12 +319,6 @@ def count_goal_why(
         f"a starting goal Topics suggests, 30% under today ({round(per_day):,} "
         "a day). Set your own any time"
     )
-
-
-def worse_than(value: float | None, goal: float | None, higher_is_better: bool) -> bool:
-    if value is None or goal is None:
-        return False
-    return value < goal if higher_is_better else value > goal
 
 
 # ── Reads ───────────────────────────────────────────────────────────────────
@@ -677,7 +732,12 @@ def cards(
         # Built by this read: its drops' why links are looked up already.
         return result
     rows = cached.get("why_rows") or []
-    refs = analytics.why_refs(project, lens, rows, window, measure_id) if rows else {}
+    against = _effective_compare(compare, window)
+    refs = (
+        analytics.why_refs(project, lens, rows, window, measure_id, against)
+        if rows
+        else {}
+    )
     for card in result["cards"]:
         if card["kind"] == "regression":
             card["why"] = refs.get(card["topic_id"])
@@ -956,7 +1016,7 @@ def _cards_body(
             return {
                 "goal": goal,
                 "why": count_goal_why(per, prev_per, before=goal_before),
-                "bad": per > goal,
+                "bad": per > FEW_A_DAY,
                 "count": True,
                 "per": per,
                 "prev_per": prev_per,
@@ -976,7 +1036,7 @@ def _cards_body(
             return {
                 "goal": goal,
                 "why": why,
-                "bad": worse_than(value, goal, hib),
+                "bad": behind(value, previous, average, hib),
                 "count": False,
             }
         worse = row["measure"]["significant"] and analytics.is_worse(
@@ -1490,8 +1550,9 @@ def _cards_body(
     why_rows.extend(
         {"id": row["id"], "measure": row["measure"]} for row in regression_rows
     )
+    against = _effective_compare(compare, window)
     refs = (
-        analytics.why_refs(project, lens, regression_rows, window, measure_id)
+        analytics.why_refs(project, lens, regression_rows, window, measure_id, against)
         if regression_rows
         else {}
     )

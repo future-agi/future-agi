@@ -1414,6 +1414,7 @@ def _envelope(ctx, topic_row: dict) -> dict:
         "alert": None,
         "goal": None,
         "goal_why": None,
+        "goal_behind": None,
         "count_goal": None,
         "measure_average": None,
         "errors": None,
@@ -1650,13 +1651,14 @@ def _daily_points(ctx, measure_id: str) -> list[dict]:
         measure_id=measure_id,
         unit_ids=ctx.own_ids,
         **stamp,
+        **({"under": ctx.tid} if ctx.topic.parent_id else {}),
     )
     return (found or {}).get(ctx.tid) or []
 
 
 def _series(ctx) -> list[dict]:
-    """The 14 days to the window's end: units, the measure, and how many
-    units ended badly that day (the transcript's "Ended badly · N this week"
+    """The 14 days to the window's end: units, the measure with how many of
+    the units it was read from (``readings``), and how many units ended badly that day (the transcript's "Ended badly · N this week"
     card), read from the same daily aggregate on Ended badly, so a second
     read only when the page's measure is another one."""
     if _optional("analytics") is None:
@@ -1682,6 +1684,7 @@ def _series(ctx) -> list[dict]:
             "date": _iso(point.get("date")),
             "sessions": int(point.get("sessions") or 0),
             "measure": _r4(point.get("measure")),
+            "readings": point.get("readings"),
             "ended_badly": bad.get(_iso(point.get("date"))),
         }
         for point in points
@@ -1931,29 +1934,35 @@ def _count_goal(ctx, changes) -> dict | None:
     days = max(1.0, (ctx.window[1] - ctx.window[0]).total_seconds() / 86400)
     per = ctx.n_now / days
     previous = _count_previous(ctx)
+    goal = changes.count_goal(per, previous)
+    if goal is None:
+        return None
     return {
         "now": round(per, 2),
         "previous": round(previous, 2) if previous is not None else None,
-        "goal": changes.count_goal(per, previous),
+        "goal": goal,
         "why": changes.count_goal_why(per, previous, before=_goal_before(ctx, changes)),
     }
 
 
 def _goal(ctx) -> dict:
-    """``{"goal", "goal_why", "count_goal", "measure_average"}`` for this
-    window and these filters.
+    """``{"goal", "goal_why", "goal_behind", "count_goal",
+    "measure_average"}`` for this window and these filters.
 
     The average is the selected measure over every unit in scope (the
     project, narrowed as the page is). The goal is the one the change cards
     suggest for a rate (``changes.rate_goal``): back to the level before a
     drop of 5 points or more, else up to that average, else 5 points better
-    than now, with the reason its tooltip gives (``goal_why``). No goal for
-    any other measure, on the falls-short lens (its cards set their goal on
-    the units a day: ``count_goal``), or without the changes module.
+    than now, with the reason its tooltip gives (``goal_why``) and whether the
+    topic is behind where it was or the project (``goal_behind``): a goal is
+    always ahead of today, so being under it says nothing by itself. No goal
+    for any other measure, on the falls-short lens (its cards set their goal
+    on the units a day: ``count_goal``), or without the changes module.
     """
     out: dict[str, Any] = {
         "goal": None,
         "goal_why": None,
+        "goal_behind": None,
         "count_goal": None,
         "measure_average": None,
     }
@@ -1980,6 +1989,8 @@ def _goal(ctx) -> dict:
         many=ctx.unit_label["many"],
         before=_goal_before(ctx, changes),
     )
+    if out["goal"] is not None:
+        out["goal_behind"] = changes.behind(ctx.measure_now, previous, average, higher)
     return out
 
 
@@ -3261,6 +3272,7 @@ def _detail_body(ctx) -> dict:
     result.update(
         goal=goal.get("goal"),
         goal_why=goal.get("goal_why"),
+        goal_behind=goal.get("goal_behind"),
         count_goal=goal.get("count_goal"),
         measure_average=goal.get("measure_average"),
         errors=_safe("errors", None, _errors, ctx, late["silent_failure"]),
@@ -3325,7 +3337,12 @@ def _attach_why(ctx, result: dict) -> None:
     if analytics is None or not hasattr(analytics, "why_refs"):
         return
     refs = analytics.why_refs(
-        ctx.project, ctx.lens, [row], ctx.window, _parsed_measure(ctx.measure_id)
+        ctx.project,
+        ctx.lens,
+        [row],
+        ctx.window,
+        _parsed_measure(ctx.measure_id),
+        ctx.compare,
     )
     ref = refs.get(str(row.get("id")))
     row["why"] = ref

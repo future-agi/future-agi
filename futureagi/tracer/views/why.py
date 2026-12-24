@@ -142,6 +142,9 @@ EARLIEST_START = datetime(2000, 1, 1, tzinfo=UTC)
 LATEST_END_AHEAD = timedelta(days=1)
 # Two weeks after a change plus the four weeks its normal band reads.
 MAX_SERIES_WINDOW = timedelta(days=42)
+# A topic's last 30 days against the 30 before them, as its page compares
+# them: its sessions are counted in PostgreSQL, a day at a time.
+MAX_STRETCHES_WINDOW = timedelta(days=60)
 MAX_COMPARE_WINDOW = timedelta(days=31)
 MAX_POINTS = 2000
 MAX_VALUE = 1e12
@@ -754,6 +757,9 @@ class WhyCompareResultSerializer(serializers.Serializer):
     # Tests reweighted_effect when balance.balanced is False, else effect.
     p = serializers.FloatField(allow_null=True)
     share = serializers.FloatField(allow_null=True)
+    # The same share over the level a number moved to, in an explanation's own
+    # comparison; null here, where no move is asked about.
+    later_share = serializers.FloatField(allow_null=True)
     balance = WhyBalanceSerializer()
     reweighted_effect = serializers.FloatField(allow_null=True)
     also_moved = WhyAlsoMovedSerializer(many=True)
@@ -1592,6 +1598,10 @@ class WhyExplanationRequestSerializer(serializers.Serializer):
     # for one: when an Ask page saw its share step, or the start of the last
     # days compared with the days before them (Compare's "Previous 7 days").
     split_at = serializers.DateTimeField(required=False)
+    # Where the days before end, when that is not at split_at: a live topic's
+    # day set against the same day last week. The days between are in
+    # neither, and are still looked in for what changed.
+    before_end = serializers.DateTimeField(required=False)
 
     def validate(self, data):
         filters = (data.get("scope") or {}).get("filters") or []
@@ -1633,6 +1643,16 @@ class WhyExplanationRequestSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     {"split_at": "Must be inside the window."}
                 )
+        if "before_end" in data:
+            live = data["metric"]["type"] == topic_series.TYPE
+            if not live or data["metric"].get("run_id") or "split_at" not in data:
+                raise serializers.ValidationError(
+                    {"before_end": "Only used to compare a live topic's days."}
+                )
+            if not data["start"] < data["before_end"] <= data["split_at"]:
+                raise serializers.ValidationError(
+                    {"before_end": "Must be after the start, by split_at."}
+                )
         if data["compare"] == explanations.BEFORE_MARKER:
             if data.get("marker_id") is None:
                 raise serializers.ValidationError(
@@ -1648,7 +1668,11 @@ class WhyExplanationRequestSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"split": "Only used to compare two groups."}
             )
-        return _check_window(data, MAX_SERIES_WINDOW)
+        topic = data["metric"]["type"] == topic_series.TYPE
+        stretches = topic and "split_at" in data
+        return _check_window(
+            data, MAX_STRETCHES_WINDOW if stretches else MAX_SERIES_WINDOW
+        )
 
 
 def _check_groups(data, filters) -> None:
@@ -1950,6 +1974,7 @@ class WhyExplanationsView(InsightsLicenseRequired, APIView):
             filters,
             data.get("split_at"),
             data.get("split"),
+            data.get("before_end"),
         )
         if topic_filters:
             from tracer.services.topics.scope import bound_filters

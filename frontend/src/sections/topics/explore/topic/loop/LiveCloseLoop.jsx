@@ -71,6 +71,7 @@ export default function LiveCloseLoop({
   window,
   goal = null,
   goalWhy = null,
+  behind,
   countGoal = null,
   route = null,
   errors = null,
@@ -255,6 +256,7 @@ export default function LiveCloseLoop({
           unit={unit}
           now={now ?? undefined}
           goal={goal ?? undefined}
+          behind={behind}
           basic={basic}
           result={simulation}
         />
@@ -267,6 +269,7 @@ export default function LiveCloseLoop({
         now={now ?? undefined}
         // On a route the plan's guard is what Watch after release keeps.
         goal={(route ? route.guard : goal) ?? undefined}
+        behind={route ? undefined : behind}
         countGoal={watchCount ? countGoal : null}
         alert={alert}
         filtered={filtered}
@@ -514,6 +517,8 @@ LiveCloseLoop.propTypes = {
   window: PropTypes.object.isRequired,
   goal: PropTypes.number,
   goalWhy: PropTypes.string,
+  // Whether the topic is behind, as the server says; undefined when unknown.
+  behind: PropTypes.bool,
   countGoal: PropTypes.object,
   route: PropTypes.object,
   errors: PropTypes.number,

@@ -110,8 +110,8 @@ export function releaseLabel(marker, dayOf = utcDay) {
 
 /**
  * The releases a chart draws, for its accessible name: "Releases: v1.4.2 on
- * Nov 28, v1.5.0 from Dec 6"; "" with none. `dayOf` writes the day (UTC
- * unless given).
+ * Nov 28, v1.5.0 from Dec 6", or "Changes: …" with a model switch among them;
+ * "" with none. `dayOf` writes the day (UTC unless given).
  */
 export function releasesText(releases, dayOf = utcDay) {
   const list = Array.isArray(releases) ? releases : [];
@@ -120,7 +120,8 @@ export function releasesText(releases, dayOf = utcDay) {
     (release) =>
       `${release.name} ${release.moved ? "from" : "on"} ${dayOf(release.t)}`,
   );
-  return `Releases: ${each.join(", ")}`;
+  const what = list.some((mark) => mark.model) ? "Changes" : "Releases";
+  return `${what}: ${each.join(", ")}`;
 }
 
 /**

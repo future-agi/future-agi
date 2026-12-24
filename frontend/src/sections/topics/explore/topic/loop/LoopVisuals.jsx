@@ -153,11 +153,14 @@ const AXIS = [0, 0.25, 0.5, 0.75, 1];
 
 /**
  * The bullet: the rate now on a 0-100% track, red under the goal and green
- * at or over it, with the goal as a dashed line labelled above it.
+ * at or over it, with the goal as a dashed line labelled above it. A goal
+ * is always better than today, so a topic doing well (`behind` false) is
+ * under one too: its bar takes the data colour.
  */
-export function GoalBullet({ now, goal, label = "Resolution" }) {
+export function GoalBullet({ now, goal, behind, label = "Resolution" }) {
   const hasGoal = Number.isFinite(goal);
   const below = hasGoal && now < goal;
+  const tone = behind === false ? "primary.main" : "status.danger.solid";
   return (
     <Box data-testid="goal-bullet">
       <Box
@@ -184,7 +187,7 @@ export function GoalBullet({ now, goal, label = "Resolution" }) {
             height: 12,
             width: at(now),
             borderRadius: "2px 0 0 2px",
-            bgcolor: below ? "status.danger.solid" : "status.success.solid",
+            bgcolor: below ? tone : "status.success.solid",
           }}
         />
         {hasGoal && (
@@ -242,5 +245,6 @@ export function GoalBullet({ now, goal, label = "Resolution" }) {
 GoalBullet.propTypes = {
   now: PropTypes.number.isRequired,
   goal: PropTypes.number,
+  behind: PropTypes.bool,
   label: PropTypes.string,
 };

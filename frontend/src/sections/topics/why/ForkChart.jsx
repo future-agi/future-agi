@@ -11,15 +11,19 @@ import {
 } from "./releaseMarkers";
 import {
   COMPARE_AFTER_MS,
+  FEW_ROWS,
   STATE_WORD,
   changeOf,
+  comparesStretches,
   comparisonFor,
   dailyOnset,
   eventById,
   formatAmount,
   formatValue,
   formatWhen,
+  groupNameOf,
   heldRange,
+  isThinDay,
   leadEventId,
   mixLevelDigits,
   mixModel,
@@ -210,6 +214,11 @@ const WINDOW_AVERAGE = "Compared days' average";
 // two-word name and its value ("Same requests 73.2%") without cutting it.
 // eslint-disable-next-line react-refresh/only-export-components
 export const END_LABEL_ROOM = 160;
+// The room without them, as the chart library leaves it. It is always set:
+// an update that leaves it out keeps the room of the draw before, and a
+// narrow page's chart, whose levels go to the legend, stays at half its width.
+// eslint-disable-next-line react-refresh/only-export-components
+export const PLOT_END_ROOM = 10;
 const END_LABEL_GUTTER = 12;
 const LABEL_GAP = 18;
 // A release line this close to the onset (px) puts its label right of the
@@ -234,6 +243,21 @@ function rampOf(ramp) {
 }
 
 const DAY_MS = 24 * HOUR_MS;
+
+// The days between two that are set against each other, in the chart's words.
+const NOT_COMPARED = "Not compared";
+
+// Where the earlier of two stretches of days ends, when that is before the
+// later one starts: a day against the same day last week leaves the days
+// between out of both. Null for any other question. A stretch's own end is
+// its last second.
+function beforeEndOf(result) {
+  if (!comparesStretches(result)) return null;
+  const end = timeOf(result.change.segments[0].end);
+  const start = timeOf(result.change.onset?.t);
+  if (end === null || start === null) return null;
+  return start - end > HOUR_MS ? end + 1000 : null;
+}
 const WEEK_MS = 7 * DAY_MS;
 
 /**
@@ -425,14 +449,28 @@ export function forkChartModel(
   )
     .map((p) => {
       const t = timeOf(p?.t);
-      return { x: t === null ? null : t + offset, y: p?.value };
+      const thin = daily && isThinDay(p, unitOf(result));
+      return {
+        x: t === null ? null : t + offset,
+        y: p?.value,
+        ...(thin && { thin, n: p.n }),
+      };
     })
     .filter((p) => p.x !== null && isNumber(p.y))
     .sort((a, b) => a.x - b.x);
   if (!points.length) return null;
-  const last = points[points.length - 1].x;
+  // A rate's day of a few sessions is a mark of its own, not a step of the
+  // line: one session would swing it to 0% or 100%.
+  const thinDays = points.filter((p) => p.thin);
+  const settled = points.filter((p) => !p.thin);
+  const last = (settled[settled.length - 1] ?? points[points.length - 1]).x;
   // Each day flat from its start to its end: the line moves at midnight.
-  const path = daily ? dayPath(points, offset) : points;
+  const path = daily
+    ? dayPath(
+        points.map((p) => (p.thin ? { ...p, y: null } : p)),
+        offset,
+      )
+    : points;
   const from = path[0].x;
   const end = path[path.length - 1].x;
   // Ranges are drawn first, under the lines (ApexCharts' range combos also
@@ -468,7 +506,7 @@ export function forkChartModel(
   if (grid) {
     // The labels' name; the chart's series and the readout take the fixed
     // words.
-    const name = event?.label || LEAD_NAME;
+    const name = groupNameOf(event) || LEAD_NAME;
     const other = OTHERS[event?.kind] ?? "The rest";
     // The overall line gives way to the groups on the days they hold.
     lines[0] = { ...lines[0], data: grid.overall };
@@ -534,7 +572,7 @@ export function forkChartModel(
       { x: compareEnd, y: [value - ci, value + ci] },
     ];
     // The labels' name; the chart's series take the fixed LEAD_NAME.
-    const name = event?.label || LEAD_NAME;
+    const name = groupNameOf(event) || LEAD_NAME;
     const other = OTHERS[event?.kind] ?? "The rest";
     lines.push({
       name: LEAD_NAME,
@@ -617,7 +655,8 @@ export function forkChartModel(
     bandLabel = weekly ? weekdayRange(last, bucket) : NORMAL;
     // The dot sits where the line ends: a daily line runs to its last
     // day's end.
-    lastPoint = { x: end, y: points[points.length - 1].y };
+    const at = settled[settled.length - 1];
+    lastPoint = at ? { x: at.x + offset, y: at.y } : null;
     ranges.push({
       name: normal.method === "same_weekday_4w" ? "Final bucket range" : NORMAL,
       type: "rangeArea",
@@ -657,6 +696,7 @@ export function forkChartModel(
     forkLines,
     cohorts,
     onset,
+    beforeEnd: beforeEndOf(result),
     counterfactual,
     overallName,
     groupLevel,
@@ -675,9 +715,22 @@ export function forkChartModel(
     breaks,
     markedAt,
     bandLabel,
+    // Why there is no range to set a number that held against.
+    noRange: !change && result?.change?.wide === true,
     lastPoint,
     offset,
+    thinDays,
+    // The change was read from every day's rows together, as no day of it
+    // holds enough to be read by itself.
+    pooled: Boolean(change) && result?.change?.pooled === true,
+    rowsWord: metric?.type === "topic_measure" ? metric.unit || "sessions" : "",
   };
+}
+
+// "1 session", "3 traces", or "2 readings" for a number that names none.
+function rowsText(n, word) {
+  const many = word || "readings";
+  return `${n} ${n === 1 ? many.replace(/s$/, "") : many}`;
 }
 
 /**
@@ -757,7 +810,8 @@ function shareAt(ramp, t) {
  * The hover readout for the point nearest `t`, or null with none:
  * `{ t, when, side, rows }`. A daily point is drawn at its day's middle, so
  * the point nearest `t` is the day that holds it, and `when` is the day's
- * own start. `side` is "Before" or "After" the onset (null
+ * own start. `side` is "Before" or "After" the onset, or "Not compared" for
+ * the days between two that are set against each other (null
  * with no onset, as on a group comparison), and each row is `{ key, label,
  * text }`: the overall value at that point, named by the group asked about
  * on a group comparison ("Spanish"); the other group's own value in that
@@ -784,6 +838,13 @@ export function readoutAt(model, t, unit) {
       text: formatValue(point.y, unit),
     },
   ];
+  if (point.thin) {
+    rows.push({
+      key: "thin",
+      label: model.pooled ? "Read with the other days" : "Too few to read",
+      text: rowsText(point.n, model.rowsWord),
+    });
+  }
   const offset = model.offset ?? 0;
   // A group comparison's other group, its own value in the same bucket.
   const other = model.reference?.byTime?.get(point.x - offset);
@@ -841,12 +902,12 @@ export function readoutAt(model, t, unit) {
       text: `${Math.round(share * 100)}%`,
     });
   }
-  const side =
-    model.onset === null || model.onset === undefined
-      ? null
-      : point.x < model.onset
-        ? "Before"
-        : "After";
+  let side = null;
+  if (isNumber(model.onset)) {
+    side = point.x < model.onset ? "Before" : "After";
+    const left = isNumber(model.beforeEnd) && point.x < model.onset;
+    if (left && point.x - offset >= model.beforeEnd) side = NOT_COMPARED;
+  }
   // A daily point is a whole day: its day alone, with no time of day.
   const when = offset
     ? tooltipWhen(point.x - offset).split(",")[0]
@@ -1493,9 +1554,10 @@ EndLabels.propTypes = {
   worse: PropTypes.bool,
 };
 
-// The room "Before" and "After" each need on their side of the onset, their
-// gaps from the plot's edge and the onset line included, in px.
-const SIDE_ROOM = { before: 48, after: 40 };
+// The room "Before" and "After" each need on their side of the onset, and
+// "Not compared" between the two, their gaps from the plot's edge and the
+// onset line included, in px.
+const SIDE_ROOM = { before: 48, between: 88, after: 40 };
 
 /**
  * Whether a release line at `t` sits within RELEASE_ROOM px of the onset on
@@ -1506,6 +1568,24 @@ function nearOnset(model, t, width = null) {
   if (!isNumber(model?.onset) || !isNumber(t) || !(span > 0)) return false;
   const px = isNumber(width) && width > 0 ? width : PLOT_WIDTH_GUESS;
   return (Math.abs(t - model.onset) / span) * px < RELEASE_ROOM;
+}
+
+// About how wide a character of a release's label is, in px.
+const RELEASE_CHAR = 5.5;
+
+/**
+ * Whether a release's label fits in the chart's box: right of its line when
+ * it sits `beside` the onset, else half of it on either side. True until the
+ * chart reports its box.
+ */
+function releaseLabelFits(model, drawn, plot, beside) {
+  const span = model.to - model.from;
+  if (!isNumber(plot?.outer) || !(span > 0)) return true;
+  const x = plot.left + ((drawn.x - model.from) / span) * plot.width;
+  const width = drawn.label.text.length * RELEASE_CHAR;
+  return beside
+    ? x + 6 + width <= plot.outer
+    : width / 2 <= Math.min(x, plot.outer - x);
 }
 
 // The room the "Marked as expected" note (drawn left of its line) and an
@@ -1534,10 +1614,13 @@ export function markedNoteCrowded(model, width = null) {
 
 // "Before" and "After", above the plot either side of the onset. A label is
 // left out when its side is too narrow for it, so the two never overlap, and
-// "After" gives way to a release labelled beside the onset.
+// "After" gives way to a release labelled beside the onset. Days left out of
+// both sides, between the two, say so.
 function SideLabels({ model, plot, scale, releases = NO_RELEASES }) {
-  const frac = (model.onset - model.from) / (model.to - model.from);
-  const x = plot.left + frac * plot.width;
+  const drawnAt = (t) =>
+    plot.left + ((t - model.from) / (model.to - model.from)) * plot.width;
+  const x = drawnAt(model.onset);
+  const beforeX = isNumber(model.beforeEnd) ? drawnAt(model.beforeEnd) : x;
   const sx = {
     position: "absolute",
     top: Math.max(0, scale.top - 18),
@@ -1550,7 +1633,8 @@ function SideLabels({ model, plot, scale, releases = NO_RELEASES }) {
     nearOnset(model, release.t, plot.width),
   );
   const fits = {
-    before: x - plot.left >= SIDE_ROOM.before,
+    before: beforeX - plot.left >= SIDE_ROOM.before,
+    between: x - beforeX >= SIDE_ROOM.between,
     after: plot.left + plot.width - x >= SIDE_ROOM.after * (crowded ? 3 : 1),
   };
   return (
@@ -1562,6 +1646,15 @@ function SideLabels({ model, plot, scale, releases = NO_RELEASES }) {
           sx={{ ...sx, left: plot.left + 4 }}
         >
           Before
+        </Typography>
+      )}
+      {fits.between && (
+        <Typography
+          variant="s3"
+          data-testid="why-fork-between"
+          sx={{ ...sx, left: beforeX + 6 }}
+        >
+          {NOT_COMPARED}
         </Typography>
       )}
       {fits.after && (
@@ -2027,7 +2120,7 @@ export default function ForkChart({
       borderColor: axis.gridColor,
       strokeDashArray: 3,
       // Room right of the plot for the levels' end labels.
-      ...(reaching.length ? { padding: { right: END_LABEL_ROOM } } : {}),
+      padding: { right: reaching.length ? END_LABEL_ROOM : PLOT_END_ROOM },
     },
     xaxis: {
       type: "datetime",
@@ -2042,7 +2135,9 @@ export default function ForkChart({
     },
     yaxis: {
       tickAmount: 4,
-      ...(unit === "%" ? percentScale(series) : axisRest),
+      ...(unit === "%"
+        ? percentScale([...series, { data: model.thinDays }])
+        : axisRest),
       labels: {
         formatter: (value) =>
           formatValue(value, unit, unit === "%" ? null : axisDigits),
@@ -2106,15 +2201,20 @@ export default function ForkChart({
               },
             ]
           : []),
-        ...releaseAnnotations(shownReleases, theme).map((drawn) => {
+        ...releaseAnnotations(shownReleases, theme).map((drawn, index) => {
           // A release beside the onset is labelled right of its line, where
           // "After" would sit, clear of the onset's dashed line.
-          const line = nearOnset(model, drawn.x, plot?.width)
-            ? {
-                ...drawn,
-                label: { ...drawn.label, textAnchor: "start", offsetX: 6 },
-              }
-            : drawn;
+          const beside = nearOnset(model, drawn.x, plot?.width);
+          const label = {
+            ...drawn.label,
+            // On a narrow chart a long name goes without its day, which its
+            // dot and All changes give, rather than being cut off.
+            text: releaseLabelFits(model, drawn, plot, beside)
+              ? drawn.label.text
+              : shownReleases[index].name,
+            ...(beside && { textAnchor: "start", offsetX: 6 }),
+          };
+          const line = { ...drawn, label };
           if (!canInspect) return line;
           const active = (line.x >= recoveryAt ? 1 : 0) === transition;
           const color = active
@@ -2165,34 +2265,47 @@ export default function ForkChart({
             ]
           : []),
       ],
-      // The last day, as a dot with its value.
-      points: model.lastPoint
-        ? [
-            {
-              x: model.lastPoint.x,
-              y: model.lastPoint.y,
-              marker: {
-                size: 5,
-                fillColor: theme.palette.text.primary,
-                strokeColor: theme.palette.background.paper,
-                strokeWidth: 2,
-              },
-              label: {
-                text: formatValue(model.lastPoint.y, unit),
-                borderWidth: 0,
-                // The dot is at the plot's right edge: the label ends at it,
-                // so it is never cut off.
-                textAnchor: "end",
-                offsetY: -4,
-                style: {
-                  color: theme.palette.text.primary,
-                  background: "transparent",
-                  fontSize: "10px",
+      // A day of too few rows as an empty ring where it read, and the last
+      // day, as a dot with its value.
+      points: [
+        ...model.thinDays.map((day) => ({
+          x: day.x,
+          y: day.y,
+          marker: {
+            size: 3,
+            fillColor: theme.palette.background.paper,
+            strokeColor: theme.palette.text.disabled,
+            strokeWidth: 1.5,
+          },
+        })),
+        ...(model.lastPoint
+          ? [
+              {
+                x: model.lastPoint.x,
+                y: model.lastPoint.y,
+                marker: {
+                  size: 5,
+                  fillColor: theme.palette.text.primary,
+                  strokeColor: theme.palette.background.paper,
+                  strokeWidth: 2,
+                },
+                label: {
+                  text: formatValue(model.lastPoint.y, unit),
+                  borderWidth: 0,
+                  // The dot is at the plot's right edge: the label ends at
+                  // it, so it is never cut off.
+                  textAnchor: "end",
+                  offsetY: -4,
+                  style: {
+                    color: theme.palette.text.primary,
+                    background: "transparent",
+                    fontSize: "10px",
+                  },
                 },
               },
-            },
-          ]
-        : [],
+            ]
+          : []),
+      ],
     },
   };
   // The chart's text says what it shows; while the normal range is drawn it
@@ -2201,8 +2314,7 @@ export default function ForkChart({
   if (model.lastPoint) {
     // The dot is at the line's end; its time is the last point's own, a
     // day by its start.
-    const lastAt = model.points[model.points.length - 1].x - model.offset;
-    const endDay = tooltipWhen(lastAt);
+    const endDay = tooltipWhen(model.lastPoint.x - 2 * model.offset);
     const endText = `${endDay}: ${formatValue(model.lastPoint.y, unit)}`;
     described = `${model.bandLabel}. ${endText}`;
   }
@@ -2321,6 +2433,43 @@ export default function ForkChart({
           />
           <Typography variant="s1" sx={{ color: "text.secondary" }}>
             {model.bandLabel}
+          </Typography>
+        </Stack>
+      )}
+      {model.noRange && (
+        <Typography
+          variant="s1"
+          component="p"
+          data-testid="why-no-range"
+          sx={{ m: 0, pl: 5, color: "text.secondary" }}
+        >
+          {`No normal range: it swings too widely from ${daily ? "day to day" : "hour to hour"}`}
+        </Typography>
+      )}
+      {model.thinDays.length > 0 && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          gap={0.75}
+          sx={{ pl: 5 }}
+          data-testid="why-thin-legend"
+        >
+          <Box
+            aria-hidden
+            sx={{
+              width: 7,
+              height: 7,
+              mx: 0.25,
+              flexShrink: 0,
+              borderRadius: "50%",
+              border: "1.5px solid",
+              borderColor: "text.disabled",
+            }}
+          />
+          <Typography variant="s1" sx={{ color: "text.secondary" }}>
+            {`Days of fewer than ${rowsText(FEW_ROWS, model.rowsWord)}: ${
+              model.pooled ? "read together, not one by one" : "too few to read"
+            }`}
           </Typography>
         </Stack>
       )}

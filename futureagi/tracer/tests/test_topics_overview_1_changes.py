@@ -173,14 +173,51 @@ def test_goal_rules():
     assert changes.rate_goal(0.61, 0.92, 0.8, True) == pytest.approx(0.9)
     # Below the average: up to it.
     assert changes.rate_goal(0.6, 0.62, 0.77, True) == pytest.approx(0.75)
-    # Healthy: 5 points under today.
-    assert changes.rate_goal(0.91, 0.9, 0.8, True) == pytest.approx(0.85)
-    # Clamped between 5% and 95%.
-    assert changes.rate_goal(1.0, None, None, True) == pytest.approx(0.95)
+    # Healthy: a step on from today.
+    assert changes.rate_goal(0.91, 0.9, 0.8, True) == pytest.approx(0.95)
+    assert changes.rate_goal(0.593, 0.36, 0.42, True) == pytest.approx(0.65)
+    # Rounded down to today or under it: a step on too.
+    assert changes.rate_goal(0.61, None, 0.63, True) == pytest.approx(0.65)
+    # Between 5% and 95%, with nothing better to suggest from 95%.
+    assert changes.rate_goal(1.0, None, None, True) is None
+    assert changes.rate_goal(0.95, 1.0, None, True) is None
     # Lower is better mirrors the rule.
     assert changes.rate_goal(0.4, 0.1, 0.2, False) == pytest.approx(0.1)
+    assert changes.rate_goal(0.2, 0.2, 0.4, False) == pytest.approx(0.15)
+    assert changes.rate_goal(0.03, 0.03, 0.4, False) is None
     assert changes.count_goal(231, 150) == 150
     assert changes.count_goal(100, 98) == 70
+    # A few a day still get a goal under today, down to one a day.
+    assert changes.count_goal(4, 3.4) == 3
+    assert changes.count_goal(3, 3) == 2
+    assert changes.count_goal(1.2, None) is None
+
+
+def test_a_suggested_goal_is_always_better_than_today():
+    rates = [n / 200 for n in range(201)]
+    for higher in (True, False):
+        for value in rates:
+            for other in (None, 0.0, 0.13, 0.42, 0.63, 0.97, 1.0):
+                for average in (None, 0.0, 0.31, 0.63, 0.98):
+                    goal = changes.rate_goal(value, other, average, higher)
+                    if goal is None:
+                        continue
+                    today, aim = changes._whole_pct(value), changes._whole_pct(goal)
+                    assert aim > today if higher else aim < today
+    for per_day in [n / 7 for n in range(1, 900)]:
+        for before in (None, per_day / 3, per_day / 1.2, per_day):
+            goal = changes.count_goal(per_day, before)
+            assert goal is None or 1 <= goal < per_day + 0.5
+
+
+def test_a_step_on_from_today_makes_no_healthy_topic_a_bad_one():
+    assert changes.behind(0.61, 0.92, 0.8, True)
+    assert changes.behind(0.6, 0.62, 0.77, True)
+    assert not changes.behind(0.91, 0.9, 0.8, True)
+    assert not changes.behind(0.61, None, 0.63, True)
+    assert changes.behind(0.4, 0.1, 0.2, False)
+    assert not changes.behind(0.1, 0.1, 0.3, False)
+    assert not changes.behind(None, 0.1, 0.3, False)
 
 
 def test_a_concentration_counts_the_points_between_the_rates_it_shows():

@@ -36,6 +36,14 @@ describe("the Track drawer's form", () => {
     expect(form).toMatchObject({ useDrop: true, drop: 88, useUp: false });
   });
 
+  it("watches a topic doing well under a goal ahead of today for a drop only", () => {
+    const well = trackForm({ now: 0.85, goal: 0.9, behind: false });
+    expect(well).toMatchObject({ useDrop: true, drop: 80, useUp: false });
+    expect(trackWarning(well, 0.85)).toBeNull();
+    const poor = trackForm({ now: 0.85, goal: 0.9, behind: true });
+    expect(poor).toMatchObject({ useDrop: true, drop: 80, useUp: true });
+  });
+
   it("without a goal, starts under the rate now, never at it", () => {
     const form = trackForm({ now: 0.61 });
     expect(form.drop).toBe(56);
