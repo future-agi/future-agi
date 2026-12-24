@@ -117,13 +117,13 @@ func (l *lossyRedis) serve(client net.Conn, addr string) {
 	}
 }
 
-// A charge names the settled hash or is a plain DECRBY; a hold script has five
+// A charge names the settled hash or is a plain DECRBY; a hold script has four
 // arguments after its three keys.
 func isCharge(cmd string) bool {
 	return strings.HasPrefix(cmd, "*3\r\n$6\r\ndecrby\r\n") || strings.Contains(cmd, ":settled\r\n")
 }
 func isHold(cmd string) bool {
-	return strings.HasPrefix(cmd, "*11\r\n") && strings.Contains(cmd, ":holdexp\r\n") && !strings.Contains(cmd, ":settled\r\n")
+	return strings.HasPrefix(cmd, "*10\r\n") && strings.Contains(cmd, ":holdexp\r\n") && !strings.Contains(cmd, ":settled\r\n")
 }
 func isWrite(cmd string) bool { return isCharge(cmd) || isHold(cmd) }
 
@@ -517,17 +517,33 @@ func TestReplayLogsWhatStillWaits(t *testing.T) {
 	for _, id := range []string{"key-1", "key-2"} {
 		p.keyHoldStateFor(id).pendingTTLSettles = []pendingKeySettle{{holdID: id, actualMicros: 1}}
 	}
-	var log bytes.Buffer
+	log := &lockedBuffer{}
 	defer slog.SetDefault(slog.Default())
-	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	slog.SetDefault(slog.New(slog.NewTextHandler(log, nil)))
 	p.replayQueuedKeys(context.Background())
 	if got := log.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "waiting=2") {
 		t.Errorf("log %q, want one line with two waiting", got)
 	}
-	log.Reset()
 	store.available = true
 	p.replayQueuedKeys(context.Background())
-	if log.Len() != 0 {
-		t.Errorf("log %q after Redis took them", log.String())
+	if got := log.String(); strings.Count(got, "\n") != 1 {
+		t.Errorf("log %q, want no new line after Redis took them", got)
 	}
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

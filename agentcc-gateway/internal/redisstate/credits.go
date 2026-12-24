@@ -98,15 +98,11 @@ end
 return {1, tonumber(raw) or 0}
 `)
 
-// keyHoldsTTL is how long Redis keeps the list of a key's open holds after its
-// last one. Only a call on the key gives an expired hold back, so when the list
-// goes first, the amount is lost. A finished hold leaves the list: it does not
-// grow.
-const keyHoldsTTL = 30 * 24 * time.Hour
-
 // keyReserveHoldScript sweeps expired holds, checks balance >= amount, deducts
 // the hold, and records it with its expiry, so that a hold of a crashed replica
-// comes back at the key's next call (within keyHoldsTTL).
+// comes back at the key's next call. The list of holds itself never expires, as
+// the balance does not: only a call on the key gives an expired hold back, and
+// without the list its amount is lost.
 var keyReserveHoldScript = redis.NewScript(`
 local bal_key = KEYS[1]
 local holds_key = KEYS[2]
@@ -115,7 +111,6 @@ local hold_id = ARGV[1]
 local amount = tonumber(ARGV[2])
 local expire_ms = tonumber(ARGV[3])
 local now_ms = tonumber(ARGV[4])
-local meta_ttl = tonumber(ARGV[5])
 if not amount or amount <= 0 then
     return -1
 end
@@ -132,10 +127,9 @@ end
 local new_bal = redis.call('DECRBY', bal_key, amount)
 redis.call('HSET', holds_key, hold_id, amount)
 redis.call('ZADD', holdexp_key, expire_ms, hold_id)
-if meta_ttl > 0 then
-    redis.call('EXPIRE', holds_key, meta_ttl)
-    redis.call('EXPIRE', holdexp_key, meta_ttl)
-end
+-- Gateways before this version gave both keys an expiry.
+redis.call('PERSIST', holds_key)
+redis.call('PERSIST', holdexp_key)
 return new_bal
 `)
 
@@ -449,7 +443,6 @@ func (s *CreditStore) ReserveKeyHold(keyID, holdID string, amount int64, ttl tim
 	}
 	now := s.nowTime()
 	expireMs := now.Add(ttl).UnixMilli()
-	metaTTL := int64(max(ttl*2, keyHoldsTTL) / time.Second)
 
 	var result int64
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
@@ -459,7 +452,7 @@ func (s *CreditStore) ReserveKeyHold(keyID, holdID string, amount int64, ttl tim
 	err := s.client.Do(func(rdb redis.UniversalClient) error {
 		res, err := keyReserveHoldScript.Run(ctx, rdb,
 			[]string{balKey, holdsKey, holdExpKey},
-			holdID, amount, expireMs, now.UnixMilli(), metaTTL,
+			holdID, amount, expireMs, now.UnixMilli(),
 		).Int64()
 		if err != nil {
 			return err

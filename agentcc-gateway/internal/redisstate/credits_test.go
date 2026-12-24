@@ -339,6 +339,13 @@ func TestCreditStore_Redis_HoldOfAQuietKeyComesBack(t *testing.T) {
 	if bal, ok := cs.ReserveKeyHold("key1", "hold-1", 400_000, 5*time.Minute); !ok || bal != 600_000 {
 		t.Fatalf("ReserveKeyHold = (%d, %v), want (600000, true)", bal, ok)
 	}
+	for _, key := range keys[1:] {
+		if left := rdb.PTTL(ctx, key).Val(); left > 0 {
+			t.Errorf("%s expires in %v", key, left)
+		}
+		rdb.Expire(ctx, key, 10*time.Minute) // as a gateway before this version does
+	}
+	cs.ReserveKeyHold("key1", "hold-2", 1, 5*time.Minute)
 	const quiet = 7 * 24 * time.Hour
 	now = now.Add(quiet)
 	for _, key := range keys {

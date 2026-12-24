@@ -2312,15 +2312,15 @@ client sent the command again, the key could pay twice.
   given back, or the call was refused with a wrong 402.
 - A hold whose answer was lost ends with its call. Before, it blocked its amount
   for 5 minutes.
-- A hold that a stopped gateway left behind comes back at the key's next call,
-  up to 30 days later. Before, the amount was lost when the key had no call
-  between 5 and 10 minutes after its last hold.
+- A hold that a stopped gateway left behind comes back at the key's next call.
+  Before, the amount was lost when the key had no call between 5 and 10 minutes
+  after its last hold.
 - A charge that Redis refused or did not answer counts against the balance at
   the key's next call. Before, a key could spend more than it had.
 - The gateway sends such a charge again every minute, and logs a warning with the
-  number of charges that still wait. Before, it waited for the
-  key's next call or for the shutdown. Redis remembers a charge for an hour, so
-  the charge of a quiet key could count twice.
+  number of charges that still wait. Before, it waited for the key's next call or
+  for the shutdown. Redis remembers a charge for an hour, so the charge of a quiet
+  key could count twice.
 
 Two gaps stay. If a gateway cannot reach Redis for more than an hour after a lost
 answer, that charge can still count twice. Charges that wait in memory are lost
