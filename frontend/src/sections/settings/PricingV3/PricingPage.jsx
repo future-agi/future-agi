@@ -104,6 +104,8 @@ import {
   resolvePlanIntervalQuote,
   securityPackFeatureLabels,
 } from "./pricingV2Catalog";
+import YearlyChangeDialog from "./YearlyChangeDialog";
+import { yearlyChangeOffer } from "./yearlyChange";
 
 function formatCompact(n) {
   if (n == null) return "—";
@@ -319,6 +321,8 @@ function V2PlanCard({
   plan,
   pricingV2,
   isCurrent,
+  yearlyChange = null,
+  onPayYearly,
   isAnnual,
   currentRank,
   onUpgrade,
@@ -380,9 +384,31 @@ function V2PlanCard({
   let action;
   if (isCurrent) {
     action = (
-      <Button variant="outlined" fullWidth disabled>
-        Current plan
-      </Button>
+      <>
+        {yearlyChange?.canChange ? (
+          <Button
+            variant="outlined"
+            fullWidth
+            onClick={() => onPayYearly({ planKey: tier.key, planName: name })}
+          >
+            Change to yearly payment
+          </Button>
+        ) : (
+          <Button variant="outlined" fullWidth disabled>
+            Current plan
+          </Button>
+        )}
+        {yearlyChange && (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            component="p"
+            mt={1}
+          >
+            {yearlyChange.note}
+          </Typography>
+        )}
+      </>
     );
   } else if (isDeveloper || isLower) {
     action = (
@@ -445,6 +471,11 @@ V2PlanCard.propTypes = {
   plan: PropTypes.object,
   pricingV2: PropTypes.object,
   isCurrent: PropTypes.bool,
+  yearlyChange: PropTypes.shape({
+    canChange: PropTypes.bool,
+    note: PropTypes.string,
+  }),
+  onPayYearly: PropTypes.func,
   isAnnual: PropTypes.bool,
   currentRank: PropTypes.number,
   onUpgrade: PropTypes.func.isRequired,
@@ -1211,6 +1242,8 @@ export default function PricingPage() {
     open: false,
     plan: null,
   });
+  // The current plan while its change to yearly payment is being confirmed.
+  const [yearlyDialog, setYearlyDialog] = useState(null);
   const [ratesDrawerOpen, setRatesDrawerOpen] = useState(false);
   const [previewState, setPreviewState] = useState({
     loading: false,
@@ -2222,6 +2255,16 @@ export default function PricingPage() {
                     plan={catalogPlan}
                     pricingV2={data?.pricing_v2}
                     isCurrent={isActiveTier}
+                    yearlyChange={
+                      isActiveTier
+                        ? yearlyChangeOffer({
+                            data,
+                            hasYearlyPrice: Number(catalogPlan?.annual_usd) > 0,
+                            isAnnual,
+                          })
+                        : null
+                    }
+                    onPayYearly={setYearlyDialog}
                     isAnnual={isAnnual}
                     currentRank={currentPlanRank}
                     onUpgrade={handleUpgrade}
@@ -2668,6 +2711,14 @@ export default function PricingPage() {
           )}
         </DialogContent>
       </CustomDialog>
+
+      {yearlyDialog && (
+        <YearlyChangeDialog
+          planKey={yearlyDialog.planKey}
+          planName={yearlyDialog.planName}
+          onClose={() => setYearlyDialog(null)}
+        />
+      )}
 
       {/* All usage rates drawer (OME-1838) */}
       <SideDrawer
