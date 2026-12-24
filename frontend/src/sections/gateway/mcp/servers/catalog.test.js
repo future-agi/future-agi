@@ -170,6 +170,17 @@ describe("serverRows for a server the status only calls configured", () => {
     expect(counts(tools)).toEqual([2, 0]);
   });
 
+  it("counts the tools of a server with the name of a program word", () => {
+    const [row, other] = serverRows(
+      { servers: { constructor: {}, toString: {} } },
+      { servers: [{ id: "constructor", status: "configured" }] },
+      [],
+      { tools: [{ name: "find", server_id: "constructor" }] },
+    );
+    expect([row.toolCount, row.health.label]).toEqual([1, "Configured"]);
+    expect([other.toolCount, other.health.label]).toEqual([0, "Not connected"]);
+  });
+
   it("leaves the count unknown until that list is read", () => {
     expect(counts(undefined)).toEqual([null, null]);
   });

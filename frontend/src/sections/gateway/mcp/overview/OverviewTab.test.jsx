@@ -304,6 +304,46 @@ describe("OverviewTab", () => {
     expect(screen.queryByText(/null| tools?$/)).toBeNull();
   });
 
+  it("counts the servers that are turned on and names the ones reported broken", async () => {
+    const server = (name, enabled = true) => ({
+      url: `http://demo-upstream:8080/${name}`,
+      enabled,
+    });
+    api.state.mcp = {
+      ...DEMO_MCP,
+      servers: { a: server("a"), b: server("b"), off: server("off", false) },
+    };
+    const report = (...servers) => {
+      api.state.status = { ...STATUS, servers };
+    };
+    const tile = async (value, hint) => {
+      const { unmount } = renderMcp(<OverviewTab gatewayId="gw-1" />);
+      const servers = await screen.findByTestId("mcp-kpi-Servers");
+      expect(await within(servers).findByText(value)).toBeInTheDocument();
+      expect(within(servers).getByText(hint)).toBeInTheDocument();
+      unmount();
+    };
+    report({ id: "a", status: "configured" }, { id: "b", healthy: false });
+    await tile("2", "configured, 1 unhealthy");
+    report({ id: "a", healthy: true }, { id: "b", healthy: false });
+    await tile("1 of 2", "healthy");
+    api.state.mcp = { ...DEMO_MCP, servers: { off: server("off", false) } };
+    await tile("1", "disabled");
+  });
+
+  it("does not ask for the tools of a gateway that cannot be reached", async () => {
+    api.state.status = { ...STATUS, reason: "gateway_unreachable" };
+    const { client } = renderMcp(<OverviewTab gatewayId="gw-1" />);
+    const tools = within(await screen.findByTestId("mcp-kpi-Tools"));
+    expect(await tools.findByText("Unknown")).toBeInTheDocument();
+    expect(api.get.mock.calls.map(([url]) => url)).not.toContain(toolsUrl);
+    // The tile says that the count is unknown, so no message pops up as well.
+    const query = client
+      .getQueryCache()
+      .find({ queryKey: ["agentcc-mcp-tools", "gw-1"] });
+    expect(query.meta).toEqual({ errorHandled: true });
+  });
+
   it("reports no virtual servers without promising future availability", async () => {
     api.state.mcp = { ...DEMO_MCP, virtual_servers: {} };
     renderMcp(<OverviewTab gatewayId="gw-1" />);

@@ -10,12 +10,12 @@ no test is not listed here as a feature.
 ### The MCP overview counts your servers' live tools
 
 - **Tools** on Gateway > Connectors & MCP > MCP servers & bundles, and the count
-  on each server, now come from the tools the gateway serves for your
-  organization. Before, a server that worked read "null tools", its card "Tools
-  unknown", and the total was 0.
-- A server whose health the gateway does not report reads **Configured**. It is
-  no longer counted as "0 of 1 healthy", and the status filter on **Servers** has
-  a Configured entry for it.
+  on each server, now come from the list of tools in your organization's
+  inventory, the list that the Servers tab shows. Before, a server that worked
+  read "null tools", its card "Tools unknown", and the total was 0.
+- A server whose health is not reported reads **Configured**. It is no longer
+  counted as "0 of 1 healthy", and the status filter on **Servers** has a
+  Configured entry for it. **Servers** counts the servers that are turned on.
 
 Proof: `OverviewTab.test.jsx`, `servers/catalog.test.js`.
 
