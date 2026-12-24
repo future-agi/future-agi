@@ -119,6 +119,7 @@ vi.mock("src/api/project/project-detail", () => ({
 }));
 vi.mock("src/api/project/saved-views", () => ({
   useUpdateSavedView: () => ({ mutate: vi.fn(), isPending: false }),
+  useUpdateWorkspaceSavedView: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 vi.mock("src/sections/projects/LLMTracing/common", () => ({
   useGetFilterColumns: () => ({ data: { result: [] } }),
