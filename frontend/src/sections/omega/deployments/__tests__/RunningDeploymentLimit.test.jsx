@@ -135,8 +135,17 @@ describe("The replica limits of a running deployment", () => {
     ["there is no plan to read", null, byPlan],
     ["the page reads a larger plan than the server", "business", byPlan],
     ["the page reads the same plan", "developer", byPlan],
-    ["an older server does not say whose limit it is", null, { maxReplicas: 2 }],
+    [
+      "an older server does not say whose limit it is",
+      null,
+      { maxReplicas: 2 },
+    ],
     ["an older server's number is the plan's", "developer", { maxReplicas: 2 }],
+    [
+      "an older server counts with another plan than the page",
+      "business",
+      { maxReplicas: 2 },
+    ],
     ["the server names no limit", "developer", undefined],
   ])("lets a saved maximum be lowered when %s", async (_case, read, limits) => {
     plan.current = read;
