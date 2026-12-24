@@ -187,7 +187,7 @@ describe("Whose access token this tab holds", () => {
     Object.assign(auth, { role: "Member", user: { id: next.userId } });
     sessionStorage.setItem("organizationId", next.organizationId);
     const second = renderDeployments(page, { api, route });
-    await screen.findByTestId("deployment-redeploy-btn");
+    await screen.findByTestId("deployment-live-status");
     expect(screen.queryByTestId("access-token-notice")).toBeNull();
     expect(document.body).not.toHaveTextContent("their-token");
     await waitFor(() => expect(accessTokenEntry(ID, TOKEN_OWNER)).toBeNull());
