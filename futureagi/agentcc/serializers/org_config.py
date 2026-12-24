@@ -1108,8 +1108,9 @@ class OrgConfigActivationSerializer(serializers.Serializer):
     at = serializers.DateTimeField()
     by = serializers.CharField(
         allow_null=True,
-        help_text="The person's name. Without one, Owners and Admins get the "
-        "email and others null. Null when the account no longer exists.",
+        help_text="The person's name, or the email of an account without one. "
+        "Null for readers who are no Owner or Admin, and when the account no "
+        "longer exists.",
     )
     from_version = serializers.IntegerField(
         allow_null=True, help_text="The version that was in use before."

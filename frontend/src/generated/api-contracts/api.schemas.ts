@@ -8730,13 +8730,8 @@ export interface VendorConnectResponseApi {
  */
 export interface OrgConfigActivationApi {
   at: string;
-  /**
-   * The person's name. Without one, Owners and Admins get the email and others null. Null when the account no longer exists.
-   * @minLength 1
-   */
-  by: string;
-  /** The version that was in use before. */
-  from_version: number;
+  by: string | null;
+  from_version: number | null;
 }
 
 export type OrgConfigVersionApiGuardrails = { [key: string]: unknown };
@@ -8802,12 +8797,8 @@ export interface OrgConfigVersionApi {
   change_description?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
-  /**
-   * Who saved the version, by the same rule as last_activation.by.
-   * @minLength 1
-   */
-  readonly created_by_name?: string;
-  last_activation?: OrgConfigActivationApi;
+  readonly created_by_name?: string | null;
+  last_activation?: OrgConfigActivationApi | null;
 }
 
 export interface OrgConfigListResponseApi {

@@ -262,7 +262,7 @@ class AgentccOrgConfigViewSet(
                 versions = versions.filter(version__lt=query["before_version"])
             # One more than the page, to know whether older versions remain.
             rows = list(versions[: limit + 1] if limit else versions)
-            page = with_history(rows[:limit], with_emails=is_gateway_admin(request))
+            page = with_history(rows[:limit], with_names=is_gateway_admin(request))
             serializer = OrgConfigVersionSerializer(page, many=True)
             response = self._gm.success_response(serializer.data)
             if limit and len(rows) > limit:

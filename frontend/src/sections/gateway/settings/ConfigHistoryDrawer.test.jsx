@@ -83,6 +83,7 @@ describe("ConfigHistoryDrawer", () => {
           version: 2,
           is_active: true,
           created_at: "2026-12-20T14:53:00Z",
+          created_by: null,
           created_by_name: null,
           last_activation: { at, by: "Ben", from_version: 3 },
         },
@@ -90,7 +91,8 @@ describe("ConfigHistoryDrawer", () => {
           id: "c1",
           version: 1,
           created_at: "2026-12-20T14:50:00Z",
-          created_by_name: "Ana",
+          created_by: "u1",
+          created_by_name: null,
           last_activation: { at, by: null, from_version: null },
         },
       ],
@@ -104,9 +106,10 @@ describe("ConfigHistoryDrawer", () => {
     expect(second).toHaveTextContent(
       `Put back into use ${formatEventTime(at)} by Ben, after v3`,
     );
-    // The account is gone, and nothing was in use before.
+    // The reader may not see the names, and nothing was in use before.
+    expect(first).toHaveTextContent("Saved by a colleague");
     expect(first.textContent).toContain(
-      `Put back into use ${formatEventTime(at)}View`,
+      `Put back into use ${formatEventTime(at)} by a colleagueView`,
     );
   });
 

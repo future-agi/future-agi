@@ -198375,7 +198375,7 @@
                 },
                 "by": {
                     "title": "By",
-                    "description": "The person's name. Without one, Owners and Admins get the email and others null. Null when the account no longer exists.",
+                    "description": "The person's name, or the email of an account without one. Null for readers who are no Owner or Admin, and when the account no longer exists.",
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true

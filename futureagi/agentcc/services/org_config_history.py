@@ -40,19 +40,19 @@ def record_activation(
 
 
 def with_history(
-    versions: Sequence[AgentccOrgConfig], *, with_emails: bool
+    versions: Sequence[AgentccOrgConfig], *, with_names: bool
 ) -> Sequence[AgentccOrgConfig]:
     """``versions`` with the two fields OrgConfigVersionSerializer adds.
 
     ``last_activation`` is None for a version that was never put back into use
-    since these entries are kept. A person without a name is given by email only
-    ``with_emails``: for those who may read the member list.
+    since these entries are kept. People are named only ``with_names``: for those
+    who may read the member list. A person without a name is given by email.
     """
 
     def person(user: User | None) -> str | None:
-        if user is None:
+        if user is None or not with_names:
             return None
-        return user.name or (user.email if with_emails else None)
+        return user.name or user.email
 
     entries = (
         AuditLog.objects.filter(

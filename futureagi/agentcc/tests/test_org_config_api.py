@@ -198,10 +198,11 @@ class TestOrgConfigHistory:
         newer.refresh_from_db()
         assert newer.is_active is True
 
-    def test_only_owners_and_admins_read_an_email(
-        self, mock_push, auth_client, user, workspace
+    @pytest.mark.parametrize("name", ["Ana", ""])
+    def test_only_owners_and_admins_read_who_it_was(
+        self, mock_push, auth_client, user, workspace, name
     ):
-        User.objects.filter(pk=user.pk).update(name="")
+        User.objects.filter(pk=user.pk).update(name=name)
         older = _make_config(
             user.organization, version=1, is_active=False, created_by=user
         )
@@ -233,10 +234,11 @@ class TestOrgConfigHistory:
         client.force_authenticate(user=member)
         client.set_workspace(workspace)
         try:
-            for reader, name in ((auth_client, user.email), (client, None)):
+            for reader, person in ((auth_client, name or user.email), (client, None)):
                 row = self._list(reader)[1]
-                assert row["created_by_name"] == name
-                assert row["last_activation"]["by"] == name
+                assert row["created_by"] == str(user.id)
+                assert row["created_by_name"] == person
+                assert row["last_activation"]["by"] == person
         finally:
             client.stop_workspace_injection()
 
