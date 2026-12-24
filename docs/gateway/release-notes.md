@@ -1364,30 +1364,6 @@ need `tools.managed.enabled`, an account and credit (`402` when credit is
 short, `503 managed_billing_unavailable` with no account), are held and
 settled as before, and respect `max_cost_usd_per_call`.
 
-### The managed tools switch and the saved tools settings reach the gateway
-
-- `PUT /agentcc/managed-tools/settings/` turns managed tools on or off on the
-  gateway. No release had this switch. In builds from dev it had no effect, and
-  the gateway stopped getting config updates of an organization that had used it.
-- The gateway now gets the whole stored `tools` section, so
-  `tools.capabilities` and `tools.policy` too. No API or page saves these two
-  yet: the config API leaves `tools` out of what it stores.
-- If the gateway cannot accept the saved `tools` section, managed tools are off
-  for that organization and its other settings still sync. The app logs
-  `tools_section_refused` with the field names. Until the section is repaired,
-  `GET /agentcc/managed-tools/settings/` does not show the state in force, and
-  the other rules under `tools`, such as zero data retention, are not in force.
-- Do not set the switch for a single workspace (`workspace_override`) yet. It
-  does not work with normal API keys: with an override for any workspace, the
-  gateway refuses managed tools for every such key of the organization.
-
-Proof: `agentcc/tests/test_managed_tools_switch.py`,
-`agentcc/tests/test_managed_tools_switch_config_push.py`.
-
-**Who notices:** an organization that used the switch in a build from dev.
-**What to do:** read the switch once with `GET /agentcc/managed-tools/settings/`
-and check that it is what you want.
-
 ### Deployment grants end with their agent key
 
 An agent key can have deployment grants, each a gateway key of its own.

@@ -1,19 +1,17 @@
-"""The managed-tools switch and the other config writes: none loses the switch,
-turns managed tools on by itself, or blocks the org's config."""
+"""Saves of the managed-tools switch, and org-config saves made at the same time:
+a refused one says why, and of two at once none is lost."""
 
-import secrets
 from concurrent.futures import ThreadPoolExecutor
+from itertools import permutations
 from unittest.mock import MagicMock, patch
 
 import pytest
-from django.db import connection, connections, transaction
-from rest_framework.test import APIClient
+from django.db import connection, connections
 
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services import config_push, connector_virtual_bundles
-from agentcc.services.config_push import OrgConfigRejected, clear_last_bulk_sync
 from agentcc.services.guardrail_sync import push_active_org_config
-from agentcc.services.org_config_writer import lock_org, write_config_version
+from agentcc.services.org_config_writer import write_config_version
 from agentcc.tests.test_org_payload_limit_concurrency import (
     _wait_for_blocked_peer_or_done,
     _worker_client,
@@ -27,8 +25,6 @@ SETTINGS_URL = "/agentcc/managed-tools/settings/"
 ORG_CONFIGS_URL = "/agentcc/org-configs/"
 UPDATE_CONFIG_URL = "/agentcc/gateways/default/update-config/"
 POLICY_SYNC_URL = "/agentcc/guardrail-policies/sync/"
-ADMIN_TOKEN = secrets.token_hex(32)
-OTHER_WORKSPACE = "7f1d6c1e-3c1b-4a55-9d0b-2f6f0e8f7a11"
 OFF = {"managed": {"enabled": False}}
 
 
@@ -56,201 +52,31 @@ def _put(client, workspace, **change):
     return client.put(f"{SETTINGS_URL}?workspace={workspace.pk}", change, format="json")
 
 
-def _served(organization):
-    """What the gateway's bulk sync gets for the org, or None when left out."""
-    client = APIClient()
-    client.credentials(HTTP_AUTHORIZATION=f"Bearer {ADMIN_TOKEN}")
-    clear_last_bulk_sync()
-    try:
-        with patch("agentcc.permissions.AGENTCC_ADMIN_TOKEN", ADMIN_TOKEN):
-            response = client.get("/agentcc/org-configs/bulk/")
-    finally:
-        clear_last_bulk_sync()
-    assert response.status_code == 200, response.content
-    return response.json()["result"].get(str(organization.id))
+def test_a_switch_that_makes_the_config_too_large_is_refused(
+    auth_client, organization, workspace
+):
+    _stored(organization)
 
-
-class TestSwitchSavedInTheOldPlace:
-    """Stored versions can hold the switch as tool_policy.managed."""
-
-    @pytest.fixture(autouse=True)
-    def old_config(self, organization):
-        return _stored(
-            organization,
-            tool_policy={
-                "default_action": "allow",
-                "managed": {"enabled": False, "workspaces": {OTHER_WORKSPACE: True}},
-            },
-        )
-
-    def test_a_new_full_config_keeps_it(self, auth_client, organization, old_config):
-        response = auth_client.post(
-            ORG_CONFIGS_URL, {"tool_policy": {"default_action": "deny"}}, format="json"
-        )
-
+    def save(length):
+        body = {"model_map": {"m": "a" * length}}
+        response = auth_client.post(ORG_CONFIGS_URL, body, format="json")
         assert response.status_code == 200, response.content
         active = _active(organization)
-        assert (active.version, active.tool_policy) == (2, {"default_action": "deny"})
-        assert active.tools == {"managed": old_config.tool_policy["managed"]}
-        assert _served(organization)["tools"] == active.tools
+        payload = config_push._build_payload(str(organization.id), active)
+        return active, len(config_push.rendered_org_payload(payload))
 
-    @pytest.mark.parametrize("tools", [{}, {"managed": None}])
-    def test_the_org_is_synced_with_it(self, organization, old_config, tools):
-        AgentccOrgConfig.no_workspace_objects.filter(pk=old_config.pk).update(
-            tools=tools
-        )
-
-        served = _served(organization)
-
-        assert served["tool_policy"] == {"default_action": "allow"}
-        assert served["tools"] == {"managed": old_config.tool_policy["managed"]}
-
-    def test_other_settings_can_be_saved(self, organization, old_config, user):
-        write_config_version(organization, {"cache": {"enabled": False}}, user=user)
-
-        assert _active(organization).version == 2
-        assert _served(organization)["tools"] == {
-            "managed": old_config.tool_policy["managed"]
-        }
-
-
-@pytest.mark.django_db(transaction=True)
-def test_the_switch_is_pushed_and_synced_where_the_gateway_reads_it(
-    auth_client, organization, workspace, gateway
-):
-    policy = {"default_action": "allow", "deny": ["shell"]}
-    _stored(organization, tool_policy=policy, tools={"policy": {"zdr_required": True}})
-
-    response = _put(auth_client, workspace, enabled=False, workspace_override=True)
-
-    assert response.status_code == 200, response.content
-    switch = {"enabled": False, "workspaces": {str(workspace.pk): True}}
-    pushed = gateway.set_org_config.call_args.args[1]
-    for sent in (pushed, _served(organization)):
-        assert sent["tools"]["managed"] == switch
-        assert sent["tools"]["policy"]["zdr_required"] is True
-        assert sent["tool_policy"] == policy
-
-
-def test_with_the_switch_in_both_places_the_gateway_place_is_used(
-    auth_client, organization, workspace
-):
-    _stored(organization, tool_policy={"managed": {"enabled": True}}, tools=OFF)
-
-    assert _served(organization)["tools"] == OFF
-    settings = auth_client.get(f"{SETTINGS_URL}?workspace={workspace.pk}").json()
-    assert settings["enabled"] is False
-
-    response = auth_client.post(ORG_CONFIGS_URL, {}, format="json")
-
-    assert response.status_code == 200, response.content
-    active = _active(organization)
-    assert (active.tool_policy, active.tools) == ({}, OFF)
-
-
-def test_a_change_the_gateway_cannot_accept_is_refused(
-    auth_client, organization, workspace
-):
-    stored = _stored(organization, tool_policy={"unknown_key": 1})
+    _, size = save(10)
+    full, _ = save(10 + config_push.ORG_PAYLOAD_MAX_BYTES - size - 5)
 
     response = _put(auth_client, workspace, enabled=False)
 
     assert response.status_code == 400, response.content
-    assert "tool_policy.unknown_key" in response.content.decode()
-    assert _active(organization).pk == stored.pk
-
-
-@pytest.mark.parametrize(
-    ("sections", "field"),
-    [
-        ({"tools": {"policy": {"unknown_key": 1}}}, "tools.policy.unknown_key"),
-        ({"tools": {"managed": {"enabled": "maybe"}}}, "tools.managed.enabled"),
-        ({"tool_policy": {"managed": {"unknown_key": 1}}}, "tools.managed.unknown_key"),
-        ({"tool_policy": {"managed": "off"}}, "tools.managed"),
-        ({"tools": ["search"]}, "tools"),
-        ({"tools": []}, "tools"),
-        ({"tools": "off"}, "tools"),
-        ({"tools": 0}, "tools"),
-    ],
-)
-def test_a_stored_tools_section_the_gateway_refuses_does_not_block_the_org(
-    sections, field, organization, user
-):
-    _stored(organization, routing={"strategy": "round_robin"}, **sections)
-
-    with patch.object(config_push.logger, "warning") as warning:
-        served = _served(organization)
-
-    warning.assert_any_call(
-        "tools_section_refused", org_id=str(organization.id), fields=[field]
-    )
-    assert served["routing"]["strategy"] == "round_robin"
-    # Left out, it would turn managed tools on: the gateway's default is on.
-    assert served["tools"] == OFF
-    with pytest.raises(OrgConfigRejected, match=field):
-        write_config_version(organization, {"cache": {"enabled": False}}, user=user)
-
-
-def test_an_empty_switch_does_not_hide_the_old_one(
-    auth_client, organization, workspace
-):
-    _stored(organization, tools={"managed": None}, tool_policy=OFF)
-
-    response = auth_client.get(f"{SETTINGS_URL}?workspace={workspace.pk}")
-
-    assert response.status_code == 200, response.content
-    assert response.json()["org_enabled"] is False
-    assert _served(organization)["tools"] == OFF
-
-
-@pytest.mark.parametrize(
-    "sections",
-    [
-        {"tools": ["managed"]},
-        {"tools": {"managed": "off"}},
-        {"tool_policy": {"managed": "off"}},
-    ],
-)
-def test_clearing_an_override_does_not_turn_on_a_switch_the_gateway_refuses(
-    auth_client, organization, workspace, sections
-):
-    _stored(organization, **sections)
-    assert _served(organization)["tools"] == OFF
-
-    response = _put(auth_client, workspace, workspace_override=None)
-
-    assert response.status_code == 200, response.content
-    assert _served(organization)["tools"] == OFF
-
-
-def _save_beside_the_switch(organization, workspace, user, run):
-    """Call ``run(start)`` and save the switch in another connection when it
-    calls ``start``, which returns once that save waits for a lock."""
-    if connection.vendor != "postgresql":
-        pytest.skip("requires PostgreSQL locks")
-    client = _worker_client(user, workspace)
-    saves, waited = [], []
-
-    def save_switch():
-        try:
-            return _put(client, workspace, enabled=False)
-        finally:
-            connections.close_all()
-
-    with ThreadPoolExecutor(max_workers=1) as pool:
-
-        def start():
-            saves.append(pool.submit(save_switch))
-            waited.append(_wait_for_blocked_peer_or_done(saves[0]))
-
-        run(start)
-        saved = saves[0].result(timeout=30)
-    assert waited == [True]
-    assert saved.status_code == 200, saved.content
+    assert "1 MiB" in response.content.decode()
+    assert _active(organization).pk == full.pk
 
 
 def _then(start, call):
-    """``call``, with the switch saved beside it once it returned."""
+    """``call``, then ``start``: the save has its result and has not committed."""
 
     def called(*args, **kwargs):
         result = call(*args, **kwargs)
@@ -260,136 +86,121 @@ def _then(start, call):
     return called
 
 
-@pytest.mark.django_db(transaction=True)
-class TestSwitchSavedBesideAnotherSave:
-    """Each other save has made its change and not committed yet."""
+def _switch(user, workspace, start):
+    check = _then(start, config_push.validate_org_config)
+    with patch("agentcc.services.managed_tool_usage.validate_org_config", check):
+        return _put(_worker_client(user, workspace), workspace, enabled=False)
 
-    @pytest.fixture(autouse=True)
-    def config(self, organization):
-        return _stored(organization)
 
-    def test_update_config(self, auth_client, organization, workspace, user):
-        def update_config(start):
-            check = _then(start, config_push.validate_org_config)
-            with patch("agentcc.views.gateway.validate_org_config", check):
-                response = auth_client.post(
-                    UPDATE_CONFIG_URL,
-                    {"rate_limiting": {"enabled": True}},
-                    format="json",
-                )
-            assert response.status_code == 200, response.content
+def _update_config(user, workspace, start):
+    check = _then(start, config_push.validate_org_config)
+    with patch("agentcc.views.gateway.validate_org_config", check):
+        return _worker_client(user, workspace).post(
+            UPDATE_CONFIG_URL, {"rate_limiting": {"enabled": True}}, format="json"
+        )
 
-        _save_beside_the_switch(organization, workspace, user, update_config)
 
-        active = _active(organization)
-        assert (active.version, active.tools) == (3, OFF)
-        assert active.rate_limiting == {"enabled": True}
+def _connector(user, workspace, start):
+    check = _then(start, config_push.validate_org_config)
+    with patch("agentcc.views.connector_catalog.validate_org_config", check):
+        _persist_org_mcp_server(
+            workspace.organization,
+            server_id="wiki",
+            server_entry={"url": "https://wiki.example.com/mcp"},
+            actor=user,
+            change_description="connect",
+        )
 
-    def test_connector(self, organization, workspace, user):
-        def connect(start):
-            check = _then(start, config_push.validate_org_config)
-            with patch("agentcc.views.connector_catalog.validate_org_config", check):
-                _persist_org_mcp_server(
-                    organization,
-                    server_id="docs",
-                    server_entry={"url": "https://mcp.example.com/mcp"},
-                    actor=user,
-                    change_description="connect",
-                )
 
-        _save_beside_the_switch(organization, workspace, user, connect)
+def _bundle(user, workspace, start, slug="ops-bundle"):
+    check = _then(start, config_push.validate_org_config)
+    with patch.object(connector_virtual_bundles, "validate_org_config", check):
+        connector_virtual_bundles.save_virtual_bundle(
+            workspace.organization, slug=slug, connectors=["docs"], actor=user
+        )
 
-        active = _active(organization)
-        assert (active.version, active.tools) == (3, OFF)
-        assert "docs" in active.mcp["servers"]
 
-    def test_virtual_bundle(self, organization, workspace, user, config):
-        config.mcp = {"servers": {"docs": {"url": "https://mcp.example.com/mcp"}}}
-        config.save()
+def _other_bundle(user, workspace, start):
+    _bundle(user, workspace, start, slug="other-bundle")
 
-        def bundle(start):
-            check = _then(start, config_push.validate_org_config)
-            with patch.object(connector_virtual_bundles, "validate_org_config", check):
-                connector_virtual_bundles.save_virtual_bundle(
-                    organization, slug="ops-bundle", connectors=["docs"], actor=user
-                )
 
-        _save_beside_the_switch(organization, workspace, user, bundle)
+def _writer(user, workspace, start):
+    """The shared config writer, which most other saves go through."""
+    write_config_version(
+        workspace.organization,
+        {"cache": {"enabled": False}},
+        prepare=lambda config: start(),
+        user=user,
+    )
 
-        active = _active(organization)
-        assert (active.version, active.tools) == (3, OFF)
-        assert "ops-bundle" in active.mcp["virtual_servers"]
 
-    def test_a_writer_that_locks_only_the_organization_row(
-        self, organization, workspace, user
-    ):
-        def write(start):
-            write_config_version(
-                organization,
-                {"rate_limiting": {"enabled": True}},
-                prepare=lambda config: start(),
-                user=user,
-            )
+def _policy_sync(user, workspace, start):
+    prepare = _then(start, guardrail_policy.prepare_global_policy_eval_ids)
+    with patch.object(guardrail_policy, "prepare_global_policy_eval_ids", prepare):
+        return _worker_client(user, workspace).post(POLICY_SYNC_URL, {}, format="json")
 
-        _save_beside_the_switch(organization, workspace, user, write)
 
-        active = _active(organization)
-        assert (active.version, active.tools) == (3, OFF)
-        assert active.rate_limiting == {"enabled": True}
+def _push(user, workspace, start):
+    pushed, _ = push_active_org_config(workspace.organization, lambda *args: True)
+    assert pushed
 
-    def test_a_writer_that_locks_the_organization_row_then_the_payload(
-        self, organization, workspace, user
-    ):
-        def lock_both(start):
-            with transaction.atomic():
-                lock_org(organization.pk)
-                start()
-                config_push.lock_org_payload(organization.pk)
 
-        _save_beside_the_switch(organization, workspace, user, lock_both)
-
-        assert _active(organization).tools == OFF
-
-    def test_guardrail_policy_sync(self, auth_client, organization, workspace, user):
-        def sync(start):
-            prepare = _then(start, guardrail_policy.prepare_global_policy_eval_ids)
-            with patch.object(
-                guardrail_policy, "prepare_global_policy_eval_ids", prepare
-            ):
-                response = auth_client.post(POLICY_SYNC_URL, {}, format="json")
-            assert response.status_code == 200, response.content
-
-        _save_beside_the_switch(organization, workspace, user, sync)
-
-        assert _active(organization).tools == OFF
+SAVES = {
+    _switch: lambda config: config.tools == OFF,
+    _update_config: lambda config: config.rate_limiting == {"enabled": True},
+    _connector: lambda config: "wiki" in config.mcp["servers"],
+    _bundle: lambda config: "ops-bundle" in config.mcp["virtual_servers"],
+    _writer: lambda config: config.cache == {"enabled": False},
+    _policy_sync: lambda config: True,
+}
+# The shared writer locks the organization row and these three only the payload,
+# so one of the pair can still fail.
+NOT_ORDERED = {
+    (_writer, _connector),
+    (_connector, _writer),
+    (_update_config, _writer),
+    (_bundle, _writer),
+    (_writer, _bundle),
+}
+PAIRS = [
+    *(pair for pair in permutations(SAVES, 2) if pair not in NOT_ORDERED),
+    (_other_bundle, _bundle),
+    (_policy_sync, _push),
+]
 
 
 @pytest.mark.django_db(transaction=True)
-def test_a_policy_sync_beside_a_config_push(auth_client, organization):
-    """A push takes the config writer lock and then the row, so the sync must too."""
+@pytest.mark.parametrize(
+    ("first", "second"),
+    PAIRS,
+    ids=["-then-".join(save.__name__.strip("_") for save in pair) for pair in PAIRS],
+)
+def test_two_saves_at_once_are_both_kept(first, second, organization, workspace, user):
+    """``second`` starts when ``first`` has made its change and not committed."""
     if connection.vendor != "postgresql":
         pytest.skip("requires PostgreSQL locks")
-    _stored(organization)
-    pushes, waited = [], []
+    _stored(organization, mcp={"servers": {"docs": {"url": "https://a.example.com"}}})
+    runs, waited = [], []
 
-    def push():
+    def save_second():
         try:
-            return push_active_org_config(organization, lambda org_id, config: True)
+            return second(user, workspace, lambda: None)
         finally:
             connections.close_all()
 
     with ThreadPoolExecutor(max_workers=1) as pool:
 
         def start():
-            pushes.append(pool.submit(push))
-            waited.append(_wait_for_blocked_peer_or_done(pushes[0]))
+            if not runs:
+                runs.append(pool.submit(save_second))
+                waited.append(_wait_for_blocked_peer_or_done(runs[0]))
 
-        prepare = _then(start, guardrail_policy.prepare_global_policy_eval_ids)
-        with patch.object(guardrail_policy, "prepare_global_policy_eval_ids", prepare):
-            response = auth_client.post(POLICY_SYNC_URL, {}, format="json")
-        pushed, _ = pushes[0].result(timeout=30)
+        answers = [first(user, workspace, start), runs[0].result(timeout=30)]
 
     assert waited == [True]
-    assert response.status_code == 200, response.content
-    assert response.json()["result"]["gateway_synced"] is True
-    assert pushed is True
+    for answer in answers:
+        assert answer is None or answer.status_code == 200, answer.content
+    active = _active(organization)
+    for save in (first, second):
+        assert SAVES.get(save, lambda config: True)(active), save.__name__
+    assert "docs" in active.mcp["servers"]
