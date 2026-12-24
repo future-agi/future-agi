@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.db import transaction
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from omega_hub.errors import HubError
@@ -339,20 +340,33 @@ def _last_removals(entries: list[Entry]) -> dict[str, AuditEvent]:
     return {row.target_id: row for row in rows}
 
 
-def removed_by_suspension(publisher: Publisher) -> list[Entry]:
-    """The entries that this suspension removed. One that was removed for its own reason is not
-    among them, whenever that was."""
-    if publisher.suspended_at is None:
-        return []
-    entries = list(
+def _removed_since(publisher: Publisher, since: datetime) -> QuerySet[Entry]:
+    """The removed entries of the publisher, and those that a suspension of it removed before a
+    maintainer moved them to another publisher. While that one is suspended itself, its entries
+    cannot come back, so they are left out."""
+    marked = AuditEvent.objects.filter(
+        action="entry.removed", at__gte=since, data__suspended=str(publisher.pk)
+    ).values_list("target_id", flat=True)
+    moved = Q(pk__in=list(marked), publisher__suspended_at__isnull=True)
+    return (
         Entry.objects.select_related("publisher")
-        .filter(
-            publisher=publisher,
-            status=Entry.Status.REMOVED,
-            removed_at__gte=publisher.suspended_at,
-        )
+        .filter(Q(publisher=publisher) | moved)
+        .filter(status=Entry.Status.REMOVED, removed_at__gte=since)
         .order_by("name")
     )
+
+
+def called(entry: Entry, publisher: Publisher) -> str:
+    """An entry in a list about this publisher: its name, or its whole reference elsewhere."""
+    return entry.name if entry.publisher_id == publisher.pk else entry.ref
+
+
+def removed_by_suspension(publisher: Publisher) -> list[Entry]:
+    """The entries that this suspension removed, wherever they are now. One that was removed for
+    its own reason is not among them, whenever that was."""
+    if publisher.suspended_at is None:
+        return []
+    entries = list(_removed_since(publisher, publisher.suspended_at))
     removals = _last_removals(entries)
 
     def ours(entry: Entry) -> bool:
@@ -376,11 +390,7 @@ def left_by_suspension(publisher: Publisher) -> list[Entry]:
     """The entries that an earlier suspension removed, that nobody restored, and whose files are
     still kept."""
     since = timezone.now() - timedelta(days=REMOVED_DAYS)
-    entries = list(
-        Entry.objects.filter(
-            publisher=publisher, status=Entry.Status.REMOVED, removed_at__gt=since
-        ).order_by("name")
-    )
+    entries = list(_removed_since(publisher, since))
     removals = _last_removals(entries)
     return [
         entry
@@ -433,7 +443,8 @@ def unsuspend_publisher(
     if restore_entries:
         for entry in entries:
             restore_entry(user, entry, note)
-    refs = [entry.ref for entry in entries]
+    # The email is about the publisher's own entries, not about one that belongs to another now.
+    refs = [entry.ref for entry in entries if entry.publisher_id == publisher.pk]
     notify.unsuspended(
         publisher,
         restored=refs if restore_entries else [],
