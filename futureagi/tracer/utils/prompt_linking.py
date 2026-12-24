@@ -13,7 +13,7 @@ Resolution rules:
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from django.db.models import Case, IntegerField, Q, Value, When
 
@@ -33,7 +33,10 @@ def prompt_template_scope(workspace: Workspace | None, organization_id: Any) -> 
     those without a workspace.
     """
     if workspace is not None:
-        return workspace_filter(workspace, field_name="original_template__workspace")
+        return cast(
+            Q,
+            workspace_filter(workspace, field_name="original_template__workspace"),
+        )
     return Q(original_template__workspace__isnull=True) | Q(
         original_template__workspace__is_default=True,
         original_template__workspace__organization_id=organization_id,
