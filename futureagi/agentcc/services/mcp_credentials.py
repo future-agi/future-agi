@@ -1591,12 +1591,21 @@ def store(
 
 
 def rotate_in_place(row: AgentccMCPCredential, secret: Secret, *, origin: str) -> None:
-    """Give a locked row a new secret, bound to ``origin``: ``version`` plus
-    one, ``rotated_at`` now, and for a shared one its slot's next grant
-    revision. The caller evicts the replaced one (``evict_shared``)."""
+    """Give a locked row a new static secret, bound to ``origin``: ``version``
+    plus one, ``rotated_at`` now, any OAuth metadata and expiry cleared, and
+    for a shared one its slot's next grant revision. The caller evicts the
+    replaced one (``evict_shared``)."""
     row.kind = secret.kind
     row.header_name = secret.stored_header_name
     row.encrypted_secret = encrypt_token(secret.sealed())
+    row.encrypted_refresh = None
+    row.token_expires_at = None
+    row.expiry_alerted_at = None
+    row.oauth_issuer = ""
+    row.oauth_client_id = ""
+    row.oauth_resource = None
+    row.oauth_org_only = False
+    row.scopes = []
     row.origin = origin
     row.version += 1
     row.rotated_at = timezone.now()
@@ -1607,6 +1616,14 @@ def rotate_in_place(row: AgentccMCPCredential, secret: Secret, *, origin: str) -
             "kind",
             "header_name",
             "encrypted_secret",
+            "encrypted_refresh",
+            "token_expires_at",
+            "expiry_alerted_at",
+            "oauth_issuer",
+            "oauth_client_id",
+            "oauth_resource",
+            "oauth_org_only",
+            "scopes",
             "origin",
             "version",
             "rotated_at",
