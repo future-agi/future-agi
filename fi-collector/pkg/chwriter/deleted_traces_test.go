@@ -36,9 +36,10 @@ func TestDeletedTracesQueriesClickHouseAndCachesHits(t *testing.T) {
 
 	now := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
 	w, err := New(Config{
-		URL:      srv.URL,
-		Database: "default",
-		Table:    "spans",
+		URL:            srv.URL,
+		Database:       "default",
+		Table:          "spans",
+		DeadLetterFile: t.TempDir() + "/dl.jsonl",
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -93,9 +94,10 @@ func TestDeletedTracesChunksLargeBatches(t *testing.T) {
 	defer srv.Close()
 
 	w, err := New(Config{
-		URL:      srv.URL,
-		Database: "default",
-		Table:    "spans",
+		URL:            srv.URL,
+		Database:       "default",
+		Table:          "spans",
+		DeadLetterFile: t.TempDir() + "/dl.jsonl",
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)

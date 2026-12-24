@@ -66,9 +66,10 @@ func TestDrainDropsSpansAndCuratedTracesForDeletedTraces(t *testing.T) {
 	defer ch.Close()
 
 	writer, err := chwriter.New(chwriter.Config{
-		URL:      ch.URL,
-		Database: "default",
-		Table:    "spans",
+		URL:            ch.URL,
+		Database:       "default",
+		Table:          "spans",
+		DeadLetterFile: t.TempDir() + "/dl.jsonl",
 	})
 	if err != nil {
 		t.Fatalf("chwriter.New: %v", err)
@@ -127,9 +128,10 @@ func TestDrainKeepsBatchWhenDeletedTraceLookupFails(t *testing.T) {
 	defer ch.Close()
 
 	writer, err := chwriter.New(chwriter.Config{
-		URL:      ch.URL,
-		Database: "default",
-		Table:    "spans",
+		URL:            ch.URL,
+		Database:       "default",
+		Table:          "spans",
+		DeadLetterFile: t.TempDir() + "/dl.jsonl",
 	})
 	if err != nil {
 		t.Fatalf("chwriter.New: %v", err)
