@@ -7,7 +7,7 @@ TopicRows, the report sample of the bridge), so no database is needed.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -546,3 +546,145 @@ def test_hidden_topics_unresolved_sessions_are_read_for_the_others_row(
     assert out["items"] == []
     assert out["extra"]["hidden_lost"] == 2
     assert out["answer"]["text"] == "Others (1) · 2 sessions unresolved"
+
+
+# --------------------------------------------------------------------------
+# Hub filters reach the compare window
+# --------------------------------------------------------------------------
+
+KEEP_ALL = {"column_id": "environment", "filter_config": {"filter_value": "prod"}}
+
+
+def test_compute_passes_request_filters_to_gather_live(monkeypatch):
+    seen = []
+
+    def gather(*args):
+        seen.append(args)
+        return {
+            "rows": [],
+            "project_value": None,
+            "hib": True,
+            "hidden_lost": 0,
+            "hidden_count": 0,
+            "sessions": 0,
+        }
+
+    config = SimpleNamespace(status="live", unit="sessions", lenses=[])
+    monkeypatch.setattr(fixfirst, "load_config", lambda project: config)
+    monkeypatch.setattr(fixfirst, "gather_live", gather)
+    kwargs = {
+        "lens": "want",
+        "window": WEEK,
+        "compare": "prev7",
+        "measure_id": "resolution_rate",
+        "unit_ids": {"u1"},
+        "topic_id": None,
+        "source": "live",
+    }
+    fixfirst.compute(project(), params={"filters": [KEEP_ALL]}, **kwargs)
+    fixfirst.compute(project(), params={}, **kwargs)
+
+    assert seen[0][6] == [KEEP_ALL]
+    assert seen[1][6] == []
+
+
+@pytest.mark.django_db
+def test_gather_live_hands_the_filters_to_topic_rows_in_a_lean_read(
+    monkeypatch, observe_project
+):
+    asked = []
+
+    def topic_rows(*args, **kwargs):
+        asked.append(kwargs)
+        return []
+
+    monkeypatch.setattr(fixfirst, "analytics", SimpleNamespace(topic_rows=topic_rows))
+    config = SimpleNamespace(status="live", unit="sessions", lenses=[])
+
+    fixfirst.gather_live(
+        observe_project, config, "want", WEEK, "prev7", {"u1"}, [KEEP_ALL]
+    )
+    fixfirst.gather_live(observe_project, config, "want", WEEK, "prev7", None)
+
+    assert asked[0]["filters"] == [KEEP_ALL]
+    assert asked[0]["unit_ids"] == {"u1"}
+    assert asked[0]["_context"]["lean"] is True
+    assert asked[1]["filters"] == []
+
+
+@pytest.mark.django_db
+def test_got_worse_survives_a_filter_that_keeps_every_session(
+    monkeypatch, observe_project
+):
+    # A hub filter that keeps every session must not empty the compare week:
+    # the topic that got worse stays "Got worse" with its Simulate fix.
+    from django.utils import timezone
+
+    from tracer.models.topics import TopicAssignment, TopicSessionFact
+    from tracer.services.topics import scope
+    from tracer.tests._topics import live, topic
+
+    now = timezone.now().replace(microsecond=0)
+    window = (now - timedelta(days=7), now)
+    project = observe_project
+    live(project)
+    refunds = topic(project, "Refunds")
+
+    def seed(n, resolved, at):
+        for i in range(n):
+            fact = TopicSessionFact.objects.create(
+                project=project,
+                unit="sessions",
+                unit_id=str(uuid.uuid4()),
+                started_at=at,
+                last_seen_at=at,
+                read_at=at,
+                outcome="resolved" if i < resolved else "unresolved",
+            )
+            TopicAssignment.objects.create(
+                project=project,
+                lens="want",
+                fact=fact,
+                unit_id=fact.unit_id,
+                started_at=at,
+                topic=refunds,
+                assigned_by="centroid",
+                taxonomy_version=1,
+            )
+
+    seed(100, 61, now - timedelta(hours=2))
+    seed(100, 92, now - timedelta(days=8))
+
+    windows = []
+
+    def matching(project_id, unit, filters, win, limit=None):
+        windows.append(tuple(win))
+        return set(
+            TopicSessionFact.objects.filter(
+                project=project, started_at__gte=win[0], started_at__lt=win[1]
+            ).values_list("unit_id", flat=True)
+        )
+
+    monkeypatch.setattr(scope, "matching_unit_ids", matching)
+    current = matching(str(project.id), "sessions", [KEEP_ALL], window)
+    windows.clear()
+    kwargs = {
+        "lens": "want",
+        "window": window,
+        "compare": "prev7",
+        "measure_id": "resolution_rate",
+        "topic_id": None,
+        "source": "live",
+    }
+
+    plain = fixfirst.compute(project, unit_ids=None, params={}, **kwargs)
+    filtered = fixfirst.compute(
+        project, unit_ids=current, params={"filters": [KEEP_ALL]}, **kwargs
+    )
+
+    for out in (plain, filtered):
+        (row,) = [i for i in out["items"] if i["topic_id"] == str(refunds.id)]
+        assert row["fix_kind"] == "prompt"
+        assert row["chips"][0] == "got_worse"
+        assert row["action"]["id"] == "simulate_fix"
+    assert (window[0] - timedelta(days=7), window[0]) in windows
