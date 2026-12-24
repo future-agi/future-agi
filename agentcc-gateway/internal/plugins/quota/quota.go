@@ -16,13 +16,10 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const (
-	defaultFreeGatewayLimit = 100000
-	// Allow enough headroom for a cold/new Redis connection (handshake + pipeline
-	// command) when Redis answers slowly, while still failing closed promptly if
-	// Redis hangs.
-	redisCmdTimeout = 1 * time.Second
-)
+// Allow enough headroom for a cold/new Redis connection (handshake + pipeline
+// command) when Redis answers slowly, while still failing closed promptly if
+// Redis hangs.
+const redisCmdTimeout = 1 * time.Second
 
 type RedisClient interface {
 	Get(ctx context.Context, key string) *redis.StringCmd
@@ -113,28 +110,19 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 		}).MarkLimitRefusal())
 	}
 
-	limit := int64(defaultFreeGatewayLimit)
-	if quotaVal, err := quotaCmd.Result(); err == nil {
-		if f, parseErr := strconv.ParseFloat(strings.TrimSpace(quotaVal), 64); parseErr == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
-			parsed := int64(f)
-			if parsed < 0 {
-				return pipeline.ResultContinue()
-			}
-			limit = parsed
-		}
+	// No published limit means no limit. The billing service publishes one with
+	// every usage it counts and lets it expire while an organization is idle, so
+	// a guess here refused paying organizations on their first calls after that.
+	limit, published := readNumber(quotaCmd)
+	if !published || limit < 0 {
+		return pipeline.ResultContinue()
 	}
 
-	var current int64
 	// Prefer the lifetime counter over the monthly key when EE has written it,
 	// so a Developer org's allowance does not reset at the month boundary.
-	if lifetimeVal, err := lifetimeCmd.Result(); err == nil && strings.TrimSpace(lifetimeVal) != "" {
-		if f, parseErr := strconv.ParseFloat(strings.TrimSpace(lifetimeVal), 64); parseErr == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
-			current = int64(f)
-		}
-	} else if usageVal, err := usageCmd.Result(); err == nil {
-		if f, parseErr := strconv.ParseFloat(strings.TrimSpace(usageVal), 64); parseErr == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
-			current = int64(f)
-		}
+	current, counted := readNumber(lifetimeCmd)
+	if !counted {
+		current, _ = readNumber(usageCmd)
 	}
 
 	if current >= limit {
@@ -147,6 +135,15 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	}
 
 	return pipeline.ResultContinue()
+}
+
+// readNumber is the whole number a key holds, false when it holds none.
+func readNumber(cmd *redis.StringCmd) (int64, bool) {
+	f, err := strconv.ParseFloat(strings.TrimSpace(cmd.Val()), 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	return int64(f), true
 }
 
 func (p *Plugin) ProcessResponse(_ context.Context, _ *models.RequestContext) pipeline.PluginResult {
