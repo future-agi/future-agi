@@ -144,8 +144,9 @@ export default function MapCard({
   ].join(" · ");
   const pickedGap = loaded && !drawable;
   // The map's answer is worked out on every session, so under filters the
-  // card says how many of them match instead. Filters the map can't draw
-  // leave it as it is, and its own note says so.
+  // card says how many of them match instead, and that the numbers beside the
+  // names count every one. Filters the map can't draw leave it as it is, and
+  // its own note says so.
   const matched =
     filters.length > 0 && Number.isFinite(meta?.matched) ? meta.matched : null;
   return (
@@ -172,7 +173,7 @@ export default function MapCard({
         )}
         {drawable && matched !== null && (
           <Typography variant="s1">
-            {`${formatCount(matched)} of ${formatCount(meta.total)} ${many} match the filters · ${weekWords(end)}. The others are faded.`}
+            {`${formatCount(matched)} of ${formatCount(meta.total)} ${many} match the filters · ${weekWords(end)}. The others are faded, and still counted in the number beside each name.`}
           </Typography>
         )}
         {drawable && meta.filter_note && (

@@ -182,7 +182,7 @@ describe("the map's Explore card", () => {
       expect(params.filters).toEqual(filters);
     expect(
       screen.getByText(
-        "115 of 1,800 sessions match the filters · 7 days to Dec 14. The others are faded.",
+        "115 of 1,800 sessions match the filters · 7 days to Dec 14. The others are faded, and still counted in the number beside each name.",
       ),
     ).toBeVisible();
     // Its answer is every session's: not said over some of them.
