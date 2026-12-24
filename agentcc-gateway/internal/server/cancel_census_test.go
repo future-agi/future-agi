@@ -113,6 +113,10 @@ var cancelCensus = map[string]int{
 	"server/handlers_completion.go Handlers.handleCompletionStream cancel":           1,
 	"server/handlers_anthropic.go Handlers.handleAnthropicStreamViaCanonical cancel": 1,
 	"server/handlers_genai.go Handlers.handleGenAIStreamViaCanonical cancel":         1,
+	// The length of a whole voice session, cancelled when its handler returns.
+	// No record site reads it, and the context that connects to the provider is
+	// not a child of it.
+	"server/handlers_speech.go Handlers.relaySpeech cancel": 1,
 	// Idempotency store calls on the trusted service path: each time limit
 	// bounds one Redis claim, release or finish and is never the request's
 	// context or an ancestor of it, so no provider record site reads it.
