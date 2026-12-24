@@ -150,7 +150,7 @@ export default function CodeInterpreterPanel({
             onClick={goToTerminal}
             data-testid="code-interpreter-terminal"
           >
-            Go to the terminal
+            Go to browser terminal
           </Button>
         )
       }

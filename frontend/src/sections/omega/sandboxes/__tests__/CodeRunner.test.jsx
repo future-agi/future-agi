@@ -176,7 +176,7 @@ it("leads from the cells to the terminal below them", async () => {
     { api: fakeApi(api) },
   );
   const link = () =>
-    screen.queryByRole("button", { name: "Go to the terminal" });
+    screen.queryByRole("button", { name: "Go to browser terminal" });
   expect(link()).toBeNull();
   await runCell("print(1)");
   await last().start();
