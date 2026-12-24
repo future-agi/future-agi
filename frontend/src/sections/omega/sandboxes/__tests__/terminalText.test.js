@@ -204,7 +204,7 @@ describe("the end of a command", () => {
       "[ended without an exit code (SIGTERM)]",
     ]);
     expect(texts({ ...killed, error: "channel closed" })).toEqual([
-      "[the end of this command is not known: channel closed] It may have run in part.",
+      "[the end of this command is not known: channel closed] It may have run in part, or not at all.",
     ]);
     // Two commands on one line: the shell reports the kill as 137.
     expect(texts({ exitCode: 137 })[0]).toMatch(/^\[exit 137\] .*memory/);

@@ -185,10 +185,11 @@ export function endLines(exit, { limit, caps }) {
   } else if (exit.cancelled) {
     lines.push({ kind: "system", text: `[stopped${took}]` });
   } else if (exit.error) {
-    // The sandbox lost sight of it, for example when its connection broke.
+    // The sandbox lost sight of it, for example when its connection broke, or
+    // could not even start it: the answer is the same for both.
     lines.push({
       kind: "stderr",
-      text: `[the end of this command is not known: ${exit.error}${took}] It may have run in part.`,
+      text: `[the end of this command is not known: ${exit.error}${took}] It may have run in part, or not at all.`,
     });
   } else if (typeof exit.exitCode !== "number") {
     // Killed: without this it would look like a good end.
