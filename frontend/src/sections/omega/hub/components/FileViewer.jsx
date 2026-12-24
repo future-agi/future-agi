@@ -23,6 +23,9 @@ export const isPicture = (path) => IMAGE.test(path || "");
 // its end is never left out in silence.
 export const LINES_AT_ONCE = 5000;
 
+// How many lines are drawn on each side of a marked line further down.
+const AROUND_A_MARK = 20;
+
 const CODE_SX = {
   m: 0,
   py: 1,
@@ -211,17 +214,35 @@ Picture.propTypes = {
 
 const count = (value) => value.toLocaleString("en-GB");
 
-// The last line that has a mark: the pane always draws as far as this, so
-// each finding shows with its line.
-const lastMarked = (marks) =>
-  marks.reduce((last, mark) => Math.max(last, Number(mark.line) || 0), 0);
+// The parts of a file that are drawn, as [first line, last line]: its first
+// `drawn` lines, and past them the lines around each mark. So each finding
+// shows with its line, and a mark at the end of a very long file does not draw
+// everything before it.
+export function partsOf(total, drawn, marks) {
+  const parts = [[1, Math.min(total, drawn)]];
+  const further = marks
+    .map((mark) => Number(mark.line) || 0)
+    .filter((line) => line > drawn && line <= total)
+    .sort((a, b) => a - b);
+  for (const line of further) {
+    const before = parts[parts.length - 1];
+    const last = Math.min(total, line + AROUND_A_MARK);
+    if (line - AROUND_A_MARK <= before[1] + 1) before[1] = last;
+    else parts.push([line - AROUND_A_MARK, last]);
+  }
+  return parts;
+}
+
+const linesIn = (parts) =>
+  parts.reduce((sum, [first, last]) => sum + last - first + 1, 0);
 
 // The file's lines in their pane, with the fade at its right edge while a
 // line is cut there. The edges are measured after each render that can
 // change the lines, on each scroll, and whenever the pane's box changes
 // size. While the pane scrolls, sideways or down, it is a named region that
 // takes keyboard focus, so it can be scrolled without a pointer. A file longer
-// than LINES_AT_ONCE says above the pane how many of its lines are drawn.
+// than LINES_AT_ONCE says above the pane how many of its lines are drawn, and
+// in the pane which ones are left out before a mark.
 function CodePane({ path, text, marks }) {
   const pane = useRef(null);
   const [edge, setEdge] = useState(FITS);
@@ -249,13 +270,16 @@ function CodePane({ path, text, marks }) {
   const lines = String(text ?? "")
     .replace(/\n$/, "")
     .split("\n");
-  const shown = Math.min(lines.length, Math.max(drawn, lastMarked(marks)));
+  const parts = partsOf(lines.length, drawn, marks);
+  const shown = linesIn(parts);
   const rest = lines.length - shown;
+  const further = parts[0][1] + LINES_AT_ONCE;
+  const next = linesIn(partsOf(lines.length, further, marks));
   const reachable = edge.wide || edge.tall;
   const showMore = () => {
-    setDrawn(shown + LINES_AT_ONCE);
+    setDrawn(further);
     // The last press takes its button away; the lines keep the focus.
-    if (rest <= LINES_AT_ONCE) pane.current?.focus({ preventScroll: true });
+    if (next === lines.length) pane.current?.focus({ preventScroll: true });
   };
   const viewer = (
     <Box data-testid="hub-file-viewer" data-path={path} sx={FRAME_SX}>
@@ -273,32 +297,42 @@ function CodePane({ path, text, marks }) {
           <MarkRow key={`0-${i}`} mark={mark} />
         ))}
         <Box component="pre" sx={CODE_SX}>
-          {lines.slice(0, shown).map((line, index) => {
-            const number = index + 1;
-            const lineMarks = byLine[number] || [];
-            const marked = lineMarks.length > 0;
-            return (
-              <React.Fragment key={number}>
-                <Box
-                  sx={{
-                    display: "flex",
-                    bgcolor: marked ? markedFill : "transparent",
-                    ...(marked ? ABOVE_FADE : null),
-                  }}
-                >
-                  <Box component="span" sx={NUMBER_SX}>
-                    {number}
-                  </Box>
-                  <Box component="span" sx={marked ? MARKED_LINE_SX : LINE_SX}>
-                    {line}
-                  </Box>
-                </Box>
-                {lineMarks.map((mark, i) => (
-                  <MarkRow key={`${number}-${i}`} mark={mark} />
-                ))}
-              </React.Fragment>
-            );
-          })}
+          {parts.map(([first, last], part) => (
+            <React.Fragment key={first}>
+              {part > 0 && (
+                <LeftOut from={parts[part - 1][1] + 1} to={first - 1} />
+              )}
+              {lines.slice(first - 1, last).map((line, index) => {
+                const number = first + index;
+                const lineMarks = byLine[number] || [];
+                const marked = lineMarks.length > 0;
+                return (
+                  <React.Fragment key={number}>
+                    <Box
+                      sx={{
+                        display: "flex",
+                        bgcolor: marked ? markedFill : "transparent",
+                        ...(marked ? ABOVE_FADE : null),
+                      }}
+                    >
+                      <Box component="span" sx={NUMBER_SX}>
+                        {number}
+                      </Box>
+                      <Box
+                        component="span"
+                        sx={marked ? MARKED_LINE_SX : LINE_SX}
+                      >
+                        {line}
+                      </Box>
+                    </Box>
+                    {lineMarks.map((mark, i) => (
+                      <MarkRow key={`${number}-${i}`} mark={mark} />
+                    ))}
+                  </React.Fragment>
+                );
+              })}
+            </React.Fragment>
+          ))}
         </Box>
       </Box>
       {edge.cut && (
@@ -324,10 +358,12 @@ function CodePane({ path, text, marks }) {
           }}
         >
           <Typography typography="s2" color="text.primary" role="status">
-            {`Showing the first ${count(shown)} of ${count(lines.length)} lines.`}
+            {parts.length > 1
+              ? `Showing ${count(shown)} of ${count(lines.length)} lines: the first ${count(parts[0][1])} and those around each mark.`
+              : `Showing the first ${count(shown)} of ${count(lines.length)} lines.`}
           </Typography>
           <Button size="small" variant="outlined" onClick={showMore}>
-            {`Show ${count(Math.min(rest, LINES_AT_ONCE))} more`}
+            {`Show ${count(next - shown)} more`}
           </Button>
         </Box>
       )}
@@ -340,6 +376,27 @@ CodePane.propTypes = {
   path: PropTypes.string.isRequired,
   text: PropTypes.string,
   marks: PropTypes.array.isRequired,
+};
+
+function LeftOut({ from, to }) {
+  return (
+    <Typography
+      component="div"
+      typography="s2"
+      color="text.secondary"
+      data-testid="hub-file-left-out"
+      sx={{ fontFamily: "inherit", fontSize: "inherit", pl: 6.5, py: 0.5 }}
+    >
+      {from === to
+        ? `Line ${count(from)} is left out here.`
+        : `Lines ${count(from)} to ${count(to)} are left out here.`}
+    </Typography>
+  );
+}
+
+LeftOut.propTypes = {
+  from: PropTypes.number.isRequired,
+  to: PropTypes.number.isRequired,
 };
 
 function MarkRow({ mark }) {
