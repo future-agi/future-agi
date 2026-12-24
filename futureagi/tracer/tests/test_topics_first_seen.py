@@ -19,7 +19,7 @@ from tracer.services.topics import (
     store,
     topic_detail,
 )
-from tracer.services.topics.explore import fixfirst, trends
+from tracer.services.topics.explore import fixfirst, moved, trends
 from tracer.services.why.collectors import traffic
 from tracer.tests._topics import live, topic
 from tracer.tests.test_topics_overview_2_reads import NOW, WINDOW, at, fact
@@ -336,6 +336,20 @@ def test_a_topic_quiet_last_week_is_back_not_new(project):
     assert (item["last_week"], item["this_week"]) == (0, 24)
     assert item["kind"] == "grow" and item["pct_change"] is None
     assert out["answer"]["text"] == "Lost parcel is back"
+    # Nor does What moved, beside it, call its step one.
+    steps = moved.compute(
+        project,
+        lens="want",
+        window=WINDOW,
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=None,
+        topic_id=None,
+        params={},
+        source="live",
+    )["items"]
+    step = next(step for step in steps if step["name"] == "Lost parcel")
+    assert step["is_new"] is False and step["before"] is None
 
 
 def test_a_topic_takes_the_days_of_one_merged_into_it(project):

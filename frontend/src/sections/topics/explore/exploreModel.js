@@ -113,10 +113,10 @@ export function anchorText(value, unit) {
 }
 
 // Worse or better when a topic is served worse or better; volume when more
-// or fewer people asked (a new topic is a new kind of request).
+// or fewer people asked (one with none before, new or not, is all of it more).
 function stepTone(item, step, { hib, mode }) {
   if (item.kind !== "others" && mode === "compare") {
-    if (item.is_new) return "volume";
+    if (item.is_new || item.before === null) return "volume";
     const rate = Math.abs(item.parts?.rate ?? step);
     const volume = Math.abs(item.parts?.volume ?? 0);
     if (volume > rate) return "volume";

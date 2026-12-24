@@ -425,6 +425,22 @@ describe("What moved", () => {
     expect(onPick).toHaveBeenCalledWith("release:abc");
   });
 
+  // One that was there earlier, or that there is too little before to tell of.
+  it("calls a step new only when its topic is", async () => {
+    const [, cancel] = items;
+    const back = { ...cancel, why: null, is_new: false, before: null };
+    reads.views.moved = { ...moved, items: [items[0], back, items.at(-1)] };
+    setup("moved");
+    const step = screen.getByRole("button", {
+      name: "Cancel subscription: −2.5, more or fewer asked",
+    });
+    expect(screen.queryByText("New")).toBeNull();
+    fireEvent.mouseOver(step);
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent("None in the period before");
+    expect(tip).not.toHaveTextContent(/new kind of request|Got worse/);
+  });
+
   it("diverges from the project average with no compare, as Down and Up", () => {
     reads.views.moved = envelope("moved", {
       title: "What pulls the number",

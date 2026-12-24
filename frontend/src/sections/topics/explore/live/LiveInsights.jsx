@@ -659,6 +659,10 @@ function stepTip(column, unit, mode) {
       column.value < 0 ? "Pulls the number down" : "Pulls the number up",
     );
   else if (item.is_new) lines.push("A new kind of request");
+  // There before, or there is too little before to say: only not in the
+  // period compared with (its number then is null, a count of it 0).
+  else if (item.before === null || (mode === "count" && item.before === 0))
+    lines.push("None in the period before");
   else if (parts) {
     lines.push(`Got worse or better: ${stepText(parts.rate, unit)}`);
     lines.push(

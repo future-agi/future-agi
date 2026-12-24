@@ -111,7 +111,7 @@ def fakes(monkeypatch):
         why_error=None,
         matched=[],
         base=0.8,
-        seen=Seen(history=PRIOR[0] - timedelta(days=30)),
+        seen=Seen(at={"c": WEEK[0]}, history=PRIOR[0] - timedelta(days=30)),
     )
 
     def gather(project, config, row_lens, window, unit_ids, measure_id, topic_id=None):
@@ -496,6 +496,28 @@ def test_compare_mode_units_are_pinned(fakes):
     assert out["title"] == "What moved this week"
     assert out["scope_tag"] == "What users want · Resolution rate"
     assert out["answer"]["tone"] == "bad"
+
+
+@pytest.mark.parametrize(
+    "seen",
+    [
+        # First seen 40 days ago, and quiet last week.
+        Seen(at={"c": WEEK[1] - timedelta(days=40)}, history=PRIOR[0]),
+        # First seen this week, in a project with three days before it.
+        Seen(at={"c": WEEK[0]}, history=WEEK[0] - timedelta(days=3)),
+    ],
+)
+def test_a_step_is_new_only_when_its_topic_is(fakes, seen):
+    """Its whole share of last week is missing all the same: ``before`` says
+    there was none."""
+    fakes.seen = seen
+    fakes.rows = {WEEK: [*NOW, other(50, 0.7)], PRIOR: PREV[:2]}
+    items = {i["name"]: i for i in run()["items"] if i["kind"] == "topic"}
+    step = items["Cancel subscription"]
+    assert step["is_new"] is False
+    assert step["before"] is None and step["prev_share"] == 0
+    assert step["parts"]["volume"] == 0
+    assert not any(item["is_new"] for item in items.values())
 
 
 def test_previous_30_days_starts_from_its_own_baseline(fakes, monkeypatch):

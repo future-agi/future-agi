@@ -1151,6 +1151,12 @@ def _compute(
             )
 
     assert res is not None
+    # A step with none before is of a new topic only when that was first seen
+    # in the window, as the Topics list says it.
+    fresh = [step for step in res["steps"] if step["is_new"]]
+    seen = load_seen(project, row_lens, [step["key"] for step in fresh if step["key"]])
+    for step in fresh:
+        step["is_new"] = seen.new(step["key"], window)
     decimals = DECIMALS[step_unit]
     items, named_items, numbers = assemble(
         res,
