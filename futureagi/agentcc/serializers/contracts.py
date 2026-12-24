@@ -308,6 +308,7 @@ class GatewayMCPFeaturesSerializer(serializers.Serializer):
     catalog = serializers.BooleanField(required=False)
     credential_vault = serializers.BooleanField(required=False)
     client_oauth = serializers.BooleanField(required=False)
+    siem_export = serializers.BooleanField(required=False)
 
 
 class GatewayMCPStatusResultSerializer(serializers.Serializer):
@@ -358,6 +359,15 @@ class GatewayMCPToolTestResultSerializer(serializers.Serializer):
         choices=("pass", "blocked", "skipped"), required=False
     )
     error = serializers.CharField(required=False, allow_blank=True)
+    code = serializers.ChoiceField(
+        choices=("mcp_run_unconfirmed", "mcp_result_withheld"),
+        required=False,
+        help_text=(
+            "Set when the tool's result is not here: the tool may have run "
+            "(mcp_run_unconfirmed), or it ran and the gateway withheld the "
+            "result (mcp_result_withheld)."
+        ),
+    )
     server = serializers.CharField(required=False, allow_blank=True)
 
 

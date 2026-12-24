@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 const (
@@ -383,7 +384,12 @@ func (p *CopilotUpstreamProvider) doChatRequest(ctx context.Context, req *models
 			httpReq.Header.Set("User-Agent", copilotUserAgent)
 		}
 
-		resp, err := p.httpClient.Do(httpReq)
+		var resp *http.Response
+		if stream {
+			resp, err = common.DoStream(p.httpClient, httpReq)
+		} else {
+			resp, err = p.httpClient.Do(httpReq)
+		}
 		if err != nil {
 			return nil, &models.APIError{
 				Status:  http.StatusBadGateway,

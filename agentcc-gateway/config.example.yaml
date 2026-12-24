@@ -11,6 +11,8 @@ server:
   shutdown_timeout: 30s
   max_request_body_size: 10485760 # 10MB
   max_header_bytes: 1048576 # request header cap; 0 or unset = 1MB
+  # For a streamed answer, the longest wait for its first words and then for
+  # more of them, as a model timeout and a provider's default_timeout are.
   default_request_timeout: 60s
   # The one ceiling on a request, over any x-agentcc-timeout header or
   # per-model timeout. It may be longer than write_timeout, which then applies
@@ -600,7 +602,7 @@ routing:
   #   failover:
   #     enabled: true                    # Auto-failover to next provider on error (default: true)
   #     max_attempts: 3                  # Max providers to try (default: 3)
-  #     on_status_codes: [429, 500, 502, 503, 504]  # HTTP codes that trigger failover
+  #     on_status_codes: [401, 402, 403, 404, 429, 500, 502, 503, 504]  # HTTP codes that trigger failover
   #     on_timeout: true                 # Failover on timeout errors (default: true)
   circuit_breaker:
     enabled: false # Turn on explicitly to use breakers
@@ -739,8 +741,7 @@ routing:
 # not speak that API; its native pass-through path bypasses the cache.
 # Streams (both tiers), embeddings and the Responses API are never cached.
 # Native pass-through /v1/messages and generateContent requests report
-# x-agentcc-cache: skip. A /v1/completions cache hit through an
-# OpenAI-compatible provider is answered 500 (README, Response cache).
+# x-agentcc-cache: skip.
 # Pre-stage guardrails run before it. A cache hit is not charged and has no
 # x-agentcc-cost header (not 0). Organizations opt in with their own
 # cache.enabled, on every deployment: off, or a request with no org config
@@ -898,6 +899,12 @@ guardrails:
 #       models: ["gpt-4o", "claude-sonnet-4-20250514"]
 #       members:
 #         alice@example.com: {}
+
+# How long a finished batch and its results can be read. Its expires_at says
+# until when. In memory (no Redis), a longer time takes more of the gateway's
+# memory. A change needs a restart of the gateway.
+# batches:
+#   result_retention: 72h    # 1m to 720h (env: AGENTCC_BATCH_RESULT_RETENTION); default 24h in Redis, 1h in memory
 
 # Spend caps per org / team / user / key / tag. Requires cost_tracking enabled.
 # These are the node's own budgets; an org's budgets apply without this switch
@@ -1200,6 +1207,14 @@ guardrails:
 #   prefix: "agentcc:"
 #   file_ttl: 168h                   # shared Files API retention TTL (default 7d; env: AGENTCC_REDIS_FILE_TTL)
 #   require_durable: false
+
+# Without Redis: the folder that keeps uploaded files and stored responses over
+# a restart. Use a volume that outlives the gateway, and one folder for each
+# gateway. Without it they are kept in memory. Files in it do not expire; a move
+# to Redis does not take them along (README, "State without Redis").
+# state_dir:
+#   path: "/var/lib/agentcc-gateway/state"   # env: AGENTCC_STATE_DIR
+#   max_mb: 4096                             # the most the folder may take (env: AGENTCC_STATE_DIR_MAX_MB)
 
 # Edge / region-aware routing.
 # After upgrading the gateway, regenerate the edge worker script from
