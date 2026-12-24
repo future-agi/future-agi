@@ -81,7 +81,7 @@ const LIVE_PAYLOAD = {
       label: "Dec 09",
       total_calls: 6,
       success_calls: 5,
-      errors: 0,
+      errors: 1,
       guardrail_blocks: 1,
     },
     {
@@ -226,7 +226,10 @@ describe("McpAnalyticsDashboard", () => {
     expect(screen.getByTestId("mcp-kpi-actors")).toHaveTextContent(
       "3 users · 2 keys",
     );
-    expect(screen.getByTestId("mcp-analytics-trend-chart")).toBeInTheDocument();
+    expect(JSON.parse(screen.getByTestId("chart").textContent)).toEqual([
+      { name: "Successful calls", data: [4, 6, 5, 7, 7, 5, 6] },
+      { name: "Errors & blocks", data: [0, 0, 0, 1, 0, 1, 0] },
+    ]);
     expect(
       screen.getByTestId("mcp-analytics-app-row-slack"),
     ).toBeInTheDocument();
@@ -287,6 +290,26 @@ describe("McpAnalyticsDashboard", () => {
       expect(api.get).toHaveBeenCalledWith(GW_URL, {
         params: { range: "30d", scope: "workspace" },
       }),
+    );
+  });
+
+  it("shows a call that waits for an approval as held, not as an error", async () => {
+    const [call] = LIVE_PAYLOAD.recent_calls;
+    const recent_calls = [
+      { ...call, id: 1, outcome: undefined, status: "held_for_approval" },
+      { ...call, id: 2, outcome: undefined, status: "denied" },
+    ];
+    api.get.mockResolvedValue({
+      data: { result: { ...LIVE_PAYLOAD, recent_calls } },
+    });
+    renderMcp(<McpAnalyticsDashboard gatewayId="gw-1" />);
+    fireEvent.click(await screen.findByTestId("mcp-analytics-subtab-recent"));
+
+    const chip = (label) => screen.getByText(label).parentElement;
+    expect(chip("Held for approval")).toBeVisible();
+    // Another tone than a refusal: the chip's style is another one.
+    expect(chip("Held for approval").className).not.toBe(
+      chip("Denied").className,
     );
   });
 

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // SelectRequest describes the criteria for choosing an account from the pool.
@@ -31,6 +32,10 @@ type SelectRequest struct {
 	Tools           []string
 	OpeningMessages []string
 	ExcludeIDs      map[string]bool
+	// Allowed, when set, limits selection to the accounts it reports true for.
+	// It gets the account with its stored credentials, before any refresh. An
+	// account whose credentials cannot be read is left out too.
+	Allowed func(*SelectedAccount) bool
 	// AccountID, when set, pins selection to that one account. It is applied
 	// after CanAccess, so a caller can never reach an account it cannot see.
 	AccountID string
@@ -39,6 +44,9 @@ type SelectRequest struct {
 	// atomically; an account whose reservation is refused is skipped like a capped one.
 	EstimatedTokens int64
 	EstimatedUSD    float64
+	// Peek only asks for an account that could take the request: nothing is
+	// reserved, refreshed, counted or bound to a session.
+	Peek bool
 }
 
 // ComputePrefixFingerprint computes a deterministic SHA-256 hex digest over the stable prompt prefix
@@ -68,6 +76,8 @@ type SelectedAccount struct {
 	// ReservationID is the quota reservation taken for this request ("" when the account has no
 	// caps). The caller must Settle it on success or Release it on any failure path.
 	ReservationID string
+	// ModelKey names the asked model on the account for the quota tracker, "" when none was asked.
+	ModelKey string
 }
 
 // AttemptResult captures the outcome of one upstream attempt inside ExecuteWithFailover.
@@ -643,25 +653,54 @@ func (m *Manager) UpdatePolicy(caller Caller, req UpdatePolicyRequest) (PoolPoli
 	return p, nil
 }
 
-// HasMatchingAccount reports whether caller has at least one active pooled account
-// matching model (even if currently rate-limited / cooled down / exhausted).
-func (m *Manager) HasMatchingAccount(caller Caller, model string) bool {
+// HoldReason is why no account of a caller can take a request, from the reason
+// that waiting helps least with to the one it helps most with.
+type HoldReason int
+
+const (
+	HoldNone       HoldReason = iota // the caller has no account for the model
+	HoldNotAllowed                   // only accounts of providers the key may not use
+	HoldReauth                       // needs a new sign-in
+	HoldCapped                       // at its own daily or monthly cap until ResetsAt
+	HoldResting                      // rate-limited, cooling down or full of calls in flight for Wait
+)
+
+// AccountHold is what keeps an account from taking a request.
+type AccountHold struct {
+	Reason   HoldReason
+	Provider string
+	Wait     time.Duration
+	Cap      string
+	ResetsAt time.Time
+}
+
+// Hold is why Select found no eligible account for caller and model: of all
+// the accounts that match, the hold that waiting helps most with, and the
+// shortest wait of those. Paused accounts do not count.
+func (m *Manager) Hold(caller Caller, model string, allowed func(provider string) bool) AccountHold {
+	var best AccountHold
 	wantModel := strings.TrimSpace(model)
-	if !caller.Valid() || wantModel == "" {
-		return false
-	}
-	if !m.HasWorkspaceAccounts(caller.WorkspaceID) {
-		return false
+	if !caller.Valid() || wantModel == "" || !m.HasWorkspaceAccounts(caller.WorkspaceID) {
+		return best
 	}
 	for _, a := range m.store.List(caller.WorkspaceID) {
-		if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) {
+		if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) || !accountSupportsModel(a, wantModel) {
 			continue
 		}
-		if accountSupportsModel(a, wantModel) {
-			return true
+		var h AccountHold
+		switch {
+		case !allowed(a.Provider):
+			h.Reason = HoldNotAllowed
+		case a.ReauthRequired:
+			h = AccountHold{Reason: HoldReauth, Provider: a.Provider}
+		default:
+			h = m.quota.hold(a, accountModelKey(a, wantModel))
+		}
+		if h.Reason > best.Reason || (h.Reason == best.Reason && h.Wait < best.Wait) {
+			best = h
 		}
 	}
-	return false
+	return best
 }
 
 // RecordUsage records token, spend, and prompt-cache telemetry for an account.
@@ -1195,6 +1234,11 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 	if len(candidates) == 0 {
 		return nil, ErrNoEligibleAccount
 	}
+	if req.Peek {
+		acct := withoutModelRests(candidates)[0].acct
+		mat, err := m.vault.Decrypt(acct.WorkspaceID, acct.ID, acct.Ciphertext)
+		return &SelectedAccount{Account: acct, Credentials: mat}, err
+	}
 
 	policy := m.GetPolicy(caller.WorkspaceID)
 	strategy := req.Strategy
@@ -1217,7 +1261,7 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 	var stickyHit bool
 	reservationID := ""
 	for {
-		chosen, stickyHit = m.pickCandidateWithAffinity(caller.WorkspaceID, caller.UserID, scopeKey, candidates, strategy, prefixHash, policy)
+		chosen, stickyHit = m.pickCandidateWithAffinity(caller.WorkspaceID, caller.UserID, scopeKey, withoutModelRests(candidates), strategy, prefixHash, policy)
 		// reserve the request's estimate atomically before dispatch, so concurrent requests
 		// cannot all pass a cap check made on a stale snapshot. A refused account is skipped.
 		id, ok := m.quota.Reserve(chosen.acct, req.EstimatedTokens, req.EstimatedUSD)
@@ -1291,6 +1335,7 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 		StickyAccountHit:     stickyHit,
 		ManagedPromptCaching: policy.ManagedPromptCaching,
 		ReservationID:        reservationID,
+		ModelKey:             accountModelKey(chosen.acct, strings.TrimSpace(req.Model)),
 	}, nil
 }
 
@@ -1704,7 +1749,7 @@ func (m *Manager) ExecuteWithFailover(
 		lastRes = res
 
 		if res.StatusCode > 0 || res.Headers != nil {
-			m.quota.ObserveResponse(sel.Account.ID, res.StatusCode, res.Headers)
+			m.quota.ObserveResponse(sel.Account.ID, RestingModel(sel.ModelKey, res.Err), res.StatusCode, res.Headers)
 		}
 		if res.CacheUsage != nil {
 			m.quota.RecordCacheUsage(sel.Account.ID, *res.CacheUsage)
@@ -1760,7 +1805,6 @@ func (m *Manager) ListPoolModels(caller Caller) ([]PoolModelSummary, error) {
 			continue
 		}
 		snap := m.quota.Snapshot(a)
-		cooling := m.quota.IsCooling(a.ID)
 		capped := m.quota.IsCapped(a)
 		for _, modelID := range a.Models {
 			if modelID == "" {
@@ -1776,7 +1820,7 @@ func (m *Manager) ListPoolModels(caller Caller) ([]PoolModelSummary, error) {
 				byModel[modelID] = entry
 			}
 			entry.total++
-			if cooling {
+			if m.quota.IsResting(a.ID, accountModelKey(a, modelID)) {
 				entry.cooling++
 			} else if !capped {
 				entry.active++
@@ -2444,6 +2488,24 @@ func (m *Manager) fetchLiveProviderModelsWithCreds(ctx context.Context, acct *Ac
 type scoredCandidate struct {
 	acct     *Account
 	headroom float64
+	// modelRests is set when a rate limit rests another model of the account.
+	modelRests bool
+}
+
+// withoutModelRests is the candidates on which no model rests, or all of them
+// when there is none: a provider's limit on one model can be the whole
+// account's, so such an account comes last.
+func withoutModelRests(candidates []scoredCandidate) []scoredCandidate {
+	free := make([]scoredCandidate, 0, len(candidates))
+	for _, c := range candidates {
+		if !c.modelRests {
+			free = append(free, c)
+		}
+	}
+	if len(free) == 0 {
+		return candidates
+	}
+	return free
 }
 
 func (m *Manager) eligibleCandidates(caller Caller, req SelectRequest) []scoredCandidate {
@@ -2471,11 +2533,17 @@ func (m *Manager) eligibleCandidates(caller Caller, req SelectRequest) []scoredC
 		if wantModel != "" && !accountSupportsModel(a, wantModel) {
 			continue
 		}
-		if m.quota.IsCooling(a.ID) || m.quota.IsCapped(a) {
+		if m.quota.IsResting(a.ID, accountModelKey(a, wantModel)) || m.quota.IsCapped(a) {
 			continue
 		}
+		if req.Allowed != nil {
+			mat, err := m.vault.Decrypt(a.WorkspaceID, a.ID, a.Ciphertext)
+			if err != nil || !req.Allowed(&SelectedAccount{Account: a, Credentials: mat}) {
+				continue
+			}
+		}
 		snap := m.quota.Snapshot(a)
-		out = append(out, scoredCandidate{acct: a, headroom: snap.HeadroomPct})
+		out = append(out, scoredCandidate{acct: a, headroom: snap.HeadroomPct, modelRests: m.quota.anyModelRests(a.ID)})
 	}
 	return out
 }
@@ -2820,25 +2888,53 @@ func validateOAuthScopes(scopes []string) error {
 }
 
 func accountSupportsModel(a *Account, model string) bool {
-	if len(a.Models) == 0 {
-		return false
-	}
+	return accountModelKey(a, model) != ""
+}
+
+// accountModelKey is the entry of a's model list that serves model, in lower
+// case and without the provider's prefix, or "" when none does. One model has
+// one key however it is asked for, and a caller cannot make up new ones.
+func accountModelKey(a *Account, model string) string {
+	found := ""
 	for _, m := range a.Models {
 		if m == "*" || !isValidModelID(m) {
 			continue
 		}
-		if strings.EqualFold(m, model) {
-			return true
-		}
 		// Match provider-prefixed form e.g. "openai/gpt-4o" vs "gpt-4o"
-		if strings.EqualFold(a.Provider+"/"+m, model) {
-			return true
+		if strings.EqualFold(m, model) || strings.EqualFold(a.Provider+"/"+m, model) {
+			found = m
+			break
 		}
-		if _, suffix, ok := strings.Cut(model, "/"); ok && strings.EqualFold(m, suffix) {
-			return true
+		if _, suffix, ok := strings.Cut(model, "/"); ok && found == "" && strings.EqualFold(m, suffix) {
+			found = m
 		}
 	}
-	return false
+	found = strings.ToLower(found)
+	if prefix, suffix, ok := strings.Cut(found, "/"); ok && strings.EqualFold(prefix, a.Provider) && suffix != "" {
+		return suffix
+	}
+	return found
+}
+
+// RestingModel is the model that a 429 with err rests on an account: key, or
+// "" (the whole account) when err says that the quota or the credits are used
+// up, which no other model of the account escapes.
+func RestingModel(key string, err error) string {
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) || apiErr == nil {
+		return key
+	}
+	// A failure rewritten for the client keeps the provider's own words there.
+	meta, _ := apiErr.Metadata.(map[string]any)
+	providerCode, _ := meta["provider_code"].(string)
+	providerType, _ := meta["provider_type"].(string)
+	for _, code := range []string{apiErr.Code, apiErr.Type, providerCode, providerType} {
+		switch strings.ToLower(code) {
+		case "insufficient_quota", "quota_exceeded", "usage_limit_reached", "codex_quota_exceeded":
+			return ""
+		}
+	}
+	return key
 }
 
 // isValidModelID strictly validates a model identifier: non-empty, <= 128 chars,

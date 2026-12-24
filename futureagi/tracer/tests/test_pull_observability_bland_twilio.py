@@ -258,6 +258,94 @@ def test_twilio_fetch_requires_sid_token_format():
     )
 
 
+def _bland_resp(payload, status_code=200):
+    return SimpleNamespace(
+        status_code=status_code,
+        raise_for_status=lambda: None,
+        json=lambda: payload,
+    )
+
+
+@pytest.mark.unit
+def test_fetch_bland_logs_keeps_only_agent_pathway_calls():
+    provider = _provider(ProviderChoices.BLAND, api_key="k", assistant_id="P1")
+    seen_urls: list[str] = []
+
+    def fake_get(url, **_kw):
+        seen_urls.append(url)
+        if url.endswith("/calls"):
+            return _bland_resp(
+                {
+                    "calls": [
+                        {"call_id": "c1", "pathway_id": "P1"},
+                        {"call_id": "c2", "pathway_id": "P2"},
+                    ]
+                }
+            )
+        if url.endswith("/c1"):
+            return _bland_resp({"call_id": "c1", "pathway_id": "P1"})
+        raise AssertionError(f"Unexpected detail request: {url}")
+
+    with patch("tracer.services.observability_providers.requests.get", fake_get):
+        logs = ObservabilityService._fetch_bland_logs(provider)
+
+    assert [row["call_id"] for row in logs] == ["c1"]
+    assert not any(url.endswith("/c2") for url in seen_urls)
+
+
+@pytest.mark.unit
+def test_fetch_bland_logs_filters_on_detail_pathway_when_listing_omits_it():
+    provider = _provider(ProviderChoices.BLAND, api_key="k", assistant_id="P1")
+
+    def fake_get(url, **_kw):
+        if url.endswith("/calls"):
+            return _bland_resp({"calls": [{"call_id": "c1"}, {"call_id": "c2"}]})
+        if url.endswith("/c1"):
+            return _bland_resp({"call_id": "c1", "pathway_id": "P1"})
+        if url.endswith("/c2"):
+            return _bland_resp({"call_id": "c2", "pathway_id": "P2"})
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    with patch("tracer.services.observability_providers.requests.get", fake_get):
+        logs = ObservabilityService._fetch_bland_logs(provider)
+
+    assert [row["call_id"] for row in logs] == ["c1"]
+
+
+@pytest.mark.unit
+def test_fetch_bland_logs_detail_failure_keeps_row_only_on_matching_pathway():
+    provider = _provider(ProviderChoices.BLAND, api_key="k", assistant_id="P1")
+
+    def fake_get(url, **_kw):
+        if url.endswith("/calls"):
+            return _bland_resp(
+                {
+                    "calls": [
+                        {"call_id": "c1", "pathway_id": "P1"},
+                        {"call_id": "c2", "pathway_id": "P2"},
+                        {"call_id": "c3"},
+                    ]
+                }
+            )
+        return _bland_resp({}, status_code=500)
+
+    with patch("tracer.services.observability_providers.requests.get", fake_get):
+        logs = ObservabilityService._fetch_bland_logs(provider)
+
+    assert [row["call_id"] for row in logs] == ["c1"]
+
+
+@pytest.mark.unit
+def test_fetch_bland_logs_without_pathway_returns_empty():
+    provider = _provider(ProviderChoices.BLAND, api_key="k", assistant_id="")
+
+    def fail_get(*_args, **_kw):
+        raise AssertionError("HTTP call must not happen without a pathway")
+
+    with patch("tracer.services.observability_providers.requests.get", fail_get):
+        assert ObservabilityService._fetch_bland_logs(provider) == []
+
+
 ELEVEN_LABS_RAW = {
     "conversation_id": "el-1",
     "status": "done",

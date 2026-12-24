@@ -13,6 +13,7 @@ import useCardLayout from "../components/useCardLayout";
 import EventTime from "../components/EventTime";
 import ChartPanel, { AnalyticsQueryState } from "./ChartPanel";
 import { buildLogsDrilldown } from "./logsDrilldown";
+import { unstoredGroupNote } from "./unstoredNote";
 import Link from "@mui/material/Link";
 import GroupByToggle from "./GroupByToggle";
 import { EMPTY } from "../utils/formatters";
@@ -401,6 +402,18 @@ const ErrorAnalytics = ({
       setGroupBy(newValue);
     }
   };
+  const note =
+    isLoading || isPlaceholderData
+      ? null
+      : unstoredGroupNote({
+          count: data?.unstored_errors,
+          noun: "error",
+          groupBy,
+          // Only the groups with the most errors are listed.
+          groupName: breakdown.some((item) => item.name === API_UNKNOWN_GROUP)
+            ? groupLabel(groupBy, API_UNKNOWN_GROUP)
+            : null,
+        });
 
   return (
     <AnalyticsQueryState
@@ -443,6 +456,12 @@ const ErrorAnalytics = ({
           />
         </Box>
       </Box>
+
+      {note && (
+        <Typography typography="s2" color="text.secondary">
+          {note}
+        </Typography>
+      )}
 
       <Box
         sx={{

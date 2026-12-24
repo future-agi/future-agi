@@ -195,12 +195,21 @@ export const answerLabels = ({ answerType, categories }) =>
 // choice criteria). Labels without one are left for Jev to read literally.
 export const MAX_DEFINITION_LENGTH = 2000;
 
+export const readDefinition = (definitions, label) => {
+  if (!definitions || typeof definitions !== "object") return "";
+  if (!Object.prototype.hasOwnProperty.call(definitions, label)) return "";
+  const value = definitions[label];
+  return value == null ? "" : `${value}`;
+};
+
 export const cleanDefinitions = (definitions = {}, labels = []) =>
   Object.fromEntries(
     labels
       .map((label) => [
         label,
-        `${definitions?.[label] ?? ""}`.trim().slice(0, MAX_DEFINITION_LENGTH),
+        readDefinition(definitions, label)
+          .trim()
+          .slice(0, MAX_DEFINITION_LENGTH),
       ])
       .filter(([, definition]) => definition),
   );
@@ -219,7 +228,7 @@ export function uniqueQuestionDrafts(questions) {
       text.toLowerCase(),
       question.answerType,
       labels,
-      labels.map((label) => definitions[label] || ""),
+      labels.map((label) => readDefinition(definitions, label)),
     ]);
     if (seen.has(key)) return false;
     seen.add(key);

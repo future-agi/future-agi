@@ -77,18 +77,24 @@ type APIError struct {
 	// relay's handshake refusals: those carry the provider's answer only in
 	// Code (provider_<status>, or the provider's error type or RPC status),
 	// from which routing's upstreamStatusOf reads a status when this is 0.
-	// Status is what the client gets (an upstream 5xx is a 502); retry,
-	// failover and circuit breaker status lists match either one. Never
-	// written to the client, except as x-agentcc-upstream-status when
-	// UpstreamStatusVisible is set.
+	// Status is what the client gets (an upstream 5xx is a 502); retry and
+	// circuit breaker status lists match either one, and a failover list
+	// judges a provider's 4xx by that status alone
+	// (routing.MatchesFailoverStatus). Never written to the client, except
+	// as x-agentcc-upstream-status when UpstreamStatusVisible is set.
 	UpstreamStatus int
 	// ProviderStatus is the HTTP status of the provider's own error answer
 	// that an adapter parsed into this error (the adapters' parse*Error);
 	// 0 on every other error. It marks the error as the provider's, so the
 	// answer the client gets can say which provider failed (the server's
-	// providerFailure); retry, failover and classification never read it.
-	// Never written to the client.
+	// providerFailure). Failover lists and auto routing read it before
+	// UpstreamStatus; retry and circuit breaker lists never read it. Never
+	// written to the client.
 	ProviderStatus int
+	// ContentModerated is set when the provider's error says, outside its
+	// code and message, that its moderation flagged the input. Failover
+	// reads it. Never written to the client.
+	ContentModerated bool `json:"-"`
 	// SyntheticType/SyntheticCode mark adapter-filled defaults when the
 	// provider omitted error.type or error.code in its JSON body.
 	SyntheticType bool `json:"-"`
@@ -122,6 +128,11 @@ type APIError struct {
 	// internal.
 	UpstreamStatusVisible bool `json:"-"`
 
+	// NotServed marks the answer that no provider the key may use serves the
+	// model, as opposed to a restriction of the key itself. A connected
+	// account for the model that only rests answers in its place.
+	NotServed bool `json:"-"`
+
 	// Refusal, Cause and Next mark an error as the gateway's own refusal and
 	// are written as error.refusal, error.cause and error.next. Set only by
 	// the gateway's checks, never from a provider's answer.
@@ -143,6 +154,9 @@ type APIError struct {
 
 	// Per-process HMAC-SHA256 digests of adapter-removed provider keys.
 	removedSecretFingerprints [][32]byte
+
+	// Set only by MarkLimitRefusal, never from the wire.
+	limitRefusal bool
 }
 
 // IsLocalAdmission distinguishes a routing refusal from an identically coded upstream error.
@@ -326,9 +340,12 @@ func IsGatewayRateLimit(err error) bool {
 // learn that the endpoint wants a bearer token.
 const BearerChallenge = `Bearer realm="agentcc-gateway"`
 
+// CodeGuardrailUnavailable is the code of ErrGuardrailUnavailable.
+const CodeGuardrailUnavailable = "guardrail_unavailable"
+
 // ErrGuardrailUnavailable distinguishes execution failures from content decisions.
 func ErrGuardrailUnavailable(message string) *APIError {
-	return newAPIError(http.StatusServiceUnavailable, "guardrail", "guardrail_unavailable", message)
+	return newAPIError(http.StatusServiceUnavailable, "guardrail", CodeGuardrailUnavailable, message)
 }
 
 // WriteError writes an OpenAI-compatible error JSON response. A 401 carries

@@ -160,15 +160,24 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 		if modelOverride != "" && modelOverride != rc.Model {
 			// A scheduled replay is held to the key's access groups on the
 			// requested model (scheduledTargetAdmission), not on the target's.
-			// A target that sends the requested model under its other name,
-			// bare or with the provider's prefix, was judged with the request.
-			if !isScheduledReplay(callCtx) && hopRouted(rc, id, modelOverride, "") != "" {
-				if err := h.routedModelACLFor(rc, modelOverride); err != nil {
+			// The key's groups and model list judged a target that sends the
+			// requested model under its other name, bare or with the
+			// provider's prefix, with the request: only role permissions and
+			// budgets are left.
+			replay := isScheduledReplay(callCtx)
+			if !replay && hopRouted(rc, id, modelOverride, "") == "" {
+				if err := h.engine.CheckHop(callCtx, rc, "", modelOverride); err != nil {
 					return nil, err, nil
 				}
-			}
-			if err := h.admitTargetModel(callCtx, rc, modelOverride); err != nil {
-				return nil, err, nil
+			} else {
+				if !replay {
+					if err := h.routedModelACLFor(rc, modelOverride); err != nil {
+						return nil, err, nil
+					}
+				}
+				if err := h.admitTargetModel(callCtx, rc, modelOverride); err != nil {
+					return nil, err, nil
+				}
 			}
 		}
 		// The org's provider lock and data policy hold on every target.

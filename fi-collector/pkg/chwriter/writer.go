@@ -189,6 +189,9 @@ type Writer struct {
 	// curatedDL is the curated dead-letter file, opened on first use and
 	// written under dlMu like dlFile.
 	curatedDL *os.File
+	// deletedCache remembers recently observed tombstoned traces so repeated
+	// retries of a deleted trace do not re-query ClickHouse.
+	deletedCache deletedTraceCache
 }
 
 // The per-row log lines about unencodable rows are rate-limited: at most
