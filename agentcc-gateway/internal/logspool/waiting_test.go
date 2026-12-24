@@ -239,3 +239,66 @@ func TestAPutTellsWhoseBatchesItDropped(t *testing.T) {
 		})
 	}
 }
+
+// Each gateway on one Redis sees whose logs any of them has dropped.
+func TestEveryGatewaySeesWhoseLogsWereDropped(t *testing.T) {
+	ctx, now := context.Background(), time.Now()
+	a, rdb := testStore(t, "monthly", 1<<20)
+	b := *a // another gateway
+	put := func(orgs ...string) string {
+		var entries []json.RawMessage
+		for _, org := range orgs {
+			entries = append(entries, entry(org, rand.Text(), 1, now))
+		}
+		one := batch(t, entries...)
+		if _, err := b.Put(ctx, one); err != nil {
+			t.Fatal(err)
+		}
+		return one.ID
+	}
+	lease := func() Lease {
+		l, err := b.Acquire(ctx)
+		if err != nil || l == nil {
+			t.Fatalf("no lease: %v", err)
+		}
+		return l
+	}
+	for _, tc := range []struct {
+		name string
+		do   func() error
+		lost []string // of org-a, org-b and org-c
+	}{
+		{"nothing", func() error { put("org-a"); return nil }, nil},
+		{"delivered", func() error { l := lease(); defer l.Release(ctx); return l.Delivered(ctx, put("org-a")) }, nil},
+		{"too old", func() error { l := lease(); defer l.Release(ctx); return l.Evict(ctx, put("org-a", "org-b")) }, []string{"org-a", "org-b"}},
+		{"damaged", func() error { l := lease(); defer l.Release(ctx); return l.Drop(ctx, put("org-a")) }, []string{"org-a", "org-b", "org-c"}},
+		{"malformed", func() error {
+			_, err := b.KeepRefused(ctx, []json.RawMessage{entry("org-c", "r", 1, now)})
+			return err
+		}, []string{"org-c"}},
+	} {
+		before, err := a.Snapshot(ctx, nil, testKey)
+		if err == nil {
+			err = tc.do()
+		}
+		if err != nil {
+			t.Fatal(tc.name, err)
+		}
+		after, err := a.Snapshot(ctx, before, testKey)
+		if err != nil {
+			t.Fatal(tc.name, err)
+		}
+		var lost []string
+		for _, org := range []string{"org-a", "org-b", "org-c"} {
+			if before.LostOf(org) != after.LostOf(org) {
+				lost = append(lost, org)
+			}
+		}
+		if !slices.Equal(lost, tc.lost) {
+			t.Errorf("%s: logs of %v are lost, want %v", tc.name, lost, tc.lost)
+		}
+	}
+	if ttl := rdb.TTL(ctx, a.tombPrefix()+"lost").Val(); ttl <= 0 {
+		t.Errorf("the note is kept for ever (%v)", ttl)
+	}
+}

@@ -43,7 +43,7 @@ type orgReseeder struct {
 	// yet; nil adds none.
 	waiting *waitingLogs
 	// seededInDoubt is spendSeeder.seededInDoubt. Nil when waiting is.
-	seededInDoubt func(*tenant.SpendSummary)
+	seededInDoubt func(summary *tenant.SpendSummary, orgID string)
 	reads         chan struct{}
 
 	mu sync.Mutex
@@ -125,7 +125,7 @@ func (r *orgReseeder) seed(orgID string, changed <-chan struct{}, logged map[str
 			return summary
 		})
 		for _, summary := range inDoubt {
-			r.seededInDoubt(summary)
+			r.seededInDoubt(summary, orgID)
 		}
 		if !failed {
 			return false

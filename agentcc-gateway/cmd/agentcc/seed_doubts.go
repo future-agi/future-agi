@@ -1,6 +1,8 @@
 package main
 
 import (
+	"maps"
+	"math/rand/v2"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -8,7 +10,6 @@ import (
 
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/logspool"
-	"github.com/futureagi/agentcc-gateway/internal/plugins/logging"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -35,8 +36,8 @@ type doubtfulSeed struct {
 	oneOrg bool // it is the seed of one org, not of all
 	seeded bool // the budgets have it
 	parted bool // doubts.cut has parted its logs, for the second read that runs now
-	// lost are the logs that the gateway had lost by then.
-	lost logging.Lost
+	// lost are the logs that had been lost by then.
+	lost lostLogs
 	// orgs are those that are not settled, and twice is what is known to count
 	// twice, by org.
 	orgs  map[string]map[spendName]*nameInDoubt
@@ -83,7 +84,7 @@ func (n nameSpend) at(level, key string) budgetpkg.Spend {
 
 // begin notes a seed with merged: what was recorded, the certain logs, and those in
 // doubt. It returns its number.
-func (d *doubts) begin(q spendQuery, start time.Time, recorded, merged *tenant.SpendSummary, doubt *logspool.Spend, lost logging.Lost) uint64 {
+func (d *doubts) begin(q spendQuery, start time.Time, recorded, merged *tenant.SpendSummary, doubt *logspool.Spend, lost lostLogs) uint64 {
 	seed := &doubtfulSeed{period: q.period, start: start, oneOrg: q.org != "", lost: lost,
 		orgs: map[string]map[spendName]*nameInDoubt{}, twice: map[string]nameSpend{}}
 	for org, spend := range doubt.Orgs {
@@ -95,6 +96,10 @@ func (d *doubts) begin(q spendQuery, start time.Time, recorded, merged *tenant.S
 		seed.orgs[org] = names
 	}
 	d.mu.Lock()
+	if d.last == 0 {
+		// Other gateways number their seeds too (budget.SharedDoubts).
+		d.last = rand.Uint64() >> 1
+	}
 	d.last++
 	id := d.last
 	if d.seeds == nil {
@@ -172,7 +177,7 @@ func (d *doubts) each(period string, do func(id uint64, seed *doubtfulSeed)) {
 // held, now has no log that came in after the cut, so what counts twice is known;
 // otherwise it can be more than what shows, unless that is all there can be. Of an org that lost logs since the seed
 // nothing can be told, and it is in unknown.
-func (d *doubts) settle(period string, now *tenant.SpendSummary, skip func(org string) bool, lost logging.Lost, held bool) (ids []uint64, unknown []string) {
+func (d *doubts) settle(period string, now *tenant.SpendSummary, skip func(org string) bool, lost lostLogs, held bool) (ids []uint64, unknown []string) {
 	start := logspool.SummaryPeriodStart(now, period, time.Now())
 	d.each(period, func(id uint64, seed *doubtfulSeed) {
 		if !seed.start.Equal(start) {
@@ -187,8 +192,10 @@ func (d *doubts) settle(period string, now *tenant.SpendSummary, skip func(org s
 			if skip(org) {
 				continue
 			}
-			if seed.lost.Of(org) != lost.Of(org) {
-				unknown = append(unknown, org)
+			if !seed.lost.sameFor(org, lost) {
+				if !slices.Contains(unknown, org) {
+					unknown = append(unknown, org)
+				}
 				if seed.twice[org] == nil {
 					seed.twice[org] = nameSpend{}
 				}
@@ -236,28 +243,44 @@ func allTwice(names map[spendName]*nameInDoubt, twice nameSpend) bool {
 	return true
 }
 
-// after is the spend of the org's logs that came in after the cut, until its seeds
-// are settled.
-func (d *doubts) after(period, org string) (spend float64) {
+// addAfter adds the org's logs that came in after the cut to its recorded spend, until
+// its seeds are settled.
+func (d *doubts) addAfter(period, org string, spend *tenant.OrgSpendSummary) {
+	after := nameSpend{}
 	d.each(period, func(_ uint64, seed *doubtfulSeed) {
-		if n := seed.orgs[org][spendName{level: "org"}]; n != nil && seed.parted {
-			spend = max(spend, n.since-n.cut)
+		if seed.parted {
+			for name, n := range seed.orgs[org] {
+				after[name] = max(after[name], n.since-n.cut)
+			}
 		}
 	})
-	return spend
+	added := func(level string, spends map[string]float64) map[string]float64 {
+		spends = maps.Clone(spends)
+		for name, more := range after {
+			if name.level == level && more > 0 {
+				if spends == nil {
+					spends = map[string]float64{}
+				}
+				spends[name.name] += more
+			}
+		}
+		return spends
+	}
+	spend.TotalSpend += after[spendName{level: "org"}]
+	spend.PerKey, spend.PerUser, spend.PerModel = added("key", spend.PerKey), added("user", spend.PerUser), added("model", spend.PerModel)
 }
 
 // known is what is known to count twice of a seed, by org, and the orgs that are
 // not settled. With seeded the budgets have the seed. One that is settled then is
 // forgotten, but for those of all orgs: an org whose settings come late is seeded
 // with its summary at any time.
-func (d *doubts) known(id uint64, seeded bool) (twice map[string]nameSpend, open map[string]bool) {
+func (d *doubts) known(id uint64, seeded bool) (period string, twice map[string]nameSpend, open map[string]bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	twice, open = map[string]nameSpend{}, map[string]bool{}
 	seed := d.seeds[id]
 	if seed == nil {
-		return twice, open
+		return "", twice, open
 	}
 	seed.seeded = seed.seeded || seeded
 	for org, names := range seed.twice {
@@ -269,5 +292,5 @@ func (d *doubts) known(id uint64, seeded bool) (twice map[string]nameSpend, open
 	if len(open) == 0 && seed.seeded && seed.oneOrg {
 		delete(d.seeds, id)
 	}
-	return twice, open
+	return seed.period, twice, open
 }

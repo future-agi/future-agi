@@ -100,7 +100,9 @@ type Raw struct {
 	unsure map[string]bool
 	// dropped are the batches that left the spool undelivered before that
 	// moment: their spend is in Tombs.
-	dropped   []string
+	dropped []string
+	// lost counts what the gateways on a shared spool have dropped, by org (LostOf).
+	lost      map[string]string
 	Tombs     map[string]float64
 	TombStart time.Time
 }
@@ -173,6 +175,16 @@ func (r *Raw) Delivered(before []string) bool {
 		_, waits := r.lines[name]
 		return !waits && !slices.Contains(r.dropped, name)
 	})
+}
+
+// LostOf says how often a gateway on this spool has dropped a batch that can have logs
+// of the org. It is to be compared with that of another moment. Always the same for a
+// folder: its only gateway knows what it drops.
+func (r *Raw) LostOf(org string) string {
+	if r == nil {
+		return "/"
+	}
+	return r.lost[org] + "/" + r.lost[""]
 }
 
 // Oldest is when the first of r's requests started, now if there is none.

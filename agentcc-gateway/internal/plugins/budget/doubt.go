@@ -9,8 +9,7 @@ import (
 
 // SeedDoubt raises an org's counters in memory to a summary that has the spend of
 // logs in doubt (tenant.SpendSummary.Sure). The seed with the certain part comes
-// after it. The counters in Redis never get that spend:
-// other gateways count there too, and nothing lowers one.
+// after it.
 func (p *Plugin) SeedDoubt(orgID string, summary *tenant.SpendSummary) {
 	now := time.Now().UTC()
 	if summary.Sure == nil || p.tenantStore == nil || !summary.CurrentAt(now) {
@@ -49,6 +48,36 @@ func (p *Plugin) SeedDoubt(orgID string, summary *tenant.SpendSummary) {
 	}
 	each("key", budgets.Keys, all.PerKey)
 	each("user", budgets.Users, all.PerUser)
+}
+
+// seedSharedDoubt puts the logs in doubt into the org's counters in Redis, those of
+// its budgets of the summary's period.
+func (p *Plugin) seedSharedDoubt(orgID string, budgets *tenant.BudgetsConfig, summary *tenant.SpendSummary, now time.Time, in budgetpkg.DoubtIn) {
+	shared, ok := p.redisBudget.(budgetpkg.SharedDoubts)
+	if !ok || summary.Sure == nil {
+		return
+	}
+	sure, all := summary.Sure.Orgs[orgID], summary.Orgs[orgID]
+	if all.TotalSpend == sure.TotalSpend {
+		return
+	}
+	raise := func(level, key, period string, sure, all budgetpkg.Spend) {
+		if period = restorePeriod(budgets, period); budgetpkg.CanonicalPeriod(period) == budgetpkg.CanonicalPeriod(summary.Period) {
+			shared.SeedDoubt(orgID, level, redisKeyPart(key), period, now, in, summary.Doubt, sure, all)
+		}
+	}
+	if budgets.OrgLimit > 0 {
+		raise("org", "", budgets.OrgPeriod, budgetpkg.Spend{Total: sure.TotalSpend, Models: sure.PerModel}, budgetpkg.Spend{Total: all.TotalSpend, Models: all.PerModel})
+	}
+	each := func(level string, levels map[string]*tenant.BudgetLevelConfig, sure, all map[string]float64) {
+		for key, lc := range levels {
+			if spend, ok := all[key]; ok && lc != nil {
+				raise(level, key, lc.Period, budgetpkg.Spend{Total: sure[key]}, budgetpkg.Spend{Total: spend})
+			}
+		}
+	}
+	each("key", budgets.Keys, sure.PerKey, all.PerKey)
+	each("user", budgets.Users, sure.PerUser, all.PerUser)
 }
 
 // LowerDoubt takes from each of the org's counters in memory what counts twice

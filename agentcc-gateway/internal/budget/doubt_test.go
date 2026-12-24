@@ -63,8 +63,8 @@ func TestACounterWithSeedsInDoubt(t *testing.T) {
 func TestADoubtOfAnEndedPeriodChangesNothing(t *testing.T) {
 	tracker := NewTracker(config.BudgetsConfig{DefaultPeriod: "daily", Org: &config.BudgetLevelConfig{Limit: 100}})
 	now := time.Now().UTC()
-	tracker.SeedDoubt(1, "daily", "org", "", now, Spend{Total: 9})
-	tracker.SeedDoubt(2, "monthly", "org", "", now, Spend{Total: 50})
+	tracker.SeedDoubt(1, "daily", "org", "", now, Spend{}, Spend{Total: 9})
+	tracker.SeedDoubt(2, "monthly", "org", "", now, Spend{}, Spend{Total: 50})
 	if got, _ := tracker.GetSpend("org", ""); got != 9 {
 		t.Fatalf("the day counts %v, want 9: another period's spend is not its own", got)
 	}
@@ -79,7 +79,7 @@ func TestADoubtOfAnEndedPeriodChangesNothing(t *testing.T) {
 // lowered for them.
 func TestADoubtOfAnEndedPeriodDoesNotLowerTheNextOne(t *testing.T) {
 	tracker := NewTracker(config.BudgetsConfig{DefaultPeriod: "daily", Org: &config.BudgetLevelConfig{Limit: 100}})
-	tracker.SeedDoubt(1, "daily", "org", "", time.Now().UTC(), Spend{Total: 9, Models: map[string]float64{"m": 9}})
+	tracker.SeedDoubt(1, "daily", "org", "", time.Now().UTC(), Spend{}, Spend{Total: 9, Models: map[string]float64{"m": 9}})
 	c := &tracker.org.counter
 	c.periodStart = c.periodStart.AddDate(0, 0, -1)
 	tracker.RecordSpend("", "", "", "m", nil, 7)

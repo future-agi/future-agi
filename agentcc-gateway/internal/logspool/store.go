@@ -144,19 +144,29 @@ func metaOf(period string, b *Batch) meta {
 // unless it was delivered or is dropped without spend (keepSpend 0).
 // A batch whose spend is kept so is named for an hour (Evicted): it has left the
 // spool without being delivered. orgs has whose spend that was, and unread counts
-// the batches without it.
+// the batches without it. The hash "lost" counts the same for every gateway, by org,
+// and under "" what can be anybody's (Raw.LostOf).
 // Shared by the put, evict and remove scripts.
 const evictLua = `
 local orgs, unread = {}, 0
+local function lose(org)
+  redis.call('HINCRBY', ARGV[1] .. 'lost', org, 1)
+  redis.call('PEXPIRE', ARGV[1] .. 'lost', 3024000000)
+end
 local function evict(id, keepSpend)
   local j = redis.call('HGET', KEYS[1], id)
   if keepSpend == 1 and redis.call('SISMEMBER', KEYS[3], id) == 0 then
     local m = redis.call('HGET', KEYS[4], id)
-    if not m then unread = unread + 1 end
+    if not m then
+      unread = unread + 1
+      lose('')
+    end
     if m then
       local meta = cjson.decode(m)
       for _, l in ipairs(meta['t'] or {}) do
-        orgs[string.match(l['f'], '^[^\31]*')] = true
+        local org = string.match(l['f'], '^[^\31]*')
+        if not orgs[org] then lose(org) end
+        orgs[org] = true
         local k = ARGV[1] .. l['k']
         redis.call('HINCRBYFLOAT', k, l['f'], l['c'])
         local ttl = redis.call('PTTL', k)
@@ -224,6 +234,7 @@ if redis.call('GET', KEYS[7]) ~= ARGV[4] then return -1 end
 local keep = 0
 if mode == 'evict' then keep = 1 end
 local n = evict(id, keep)
+if mode == 'drop' and n == 1 then lose('') end
 if n == 0 then redis.call('SREM', KEYS[3], id) end
 return n
 `)
@@ -553,10 +564,11 @@ func (s *Store) look(ctx context.Context) (*Raw, error) {
 		tx := rdb.TxPipeline()
 		spooled, done := tx.ZRangeWithScores(ctx, s.tKey(), 0, -1), tx.SMembersMap(ctx, s.dKey())
 		dropped, tombs := tx.ZRange(ctx, s.tombPrefix()+"ids", 0, -1), tx.HGetAll(ctx, s.tombKey(r.TombStart))
-		marked := tx.SMembersMap(ctx, s.uKey())
+		marked, lost := tx.SMembersMap(ctx, s.uKey()), tx.HGetAll(ctx, s.tombPrefix()+"lost")
 		if _, err := tx.Exec(ctx); err != nil {
 			return err
 		}
+		r.lost = lost.Val()
 		r.waiting, r.dropped = undelivered(spooled.Val(), done.Val()), dropped.Val()
 		for _, name := range r.waiting {
 			id, _, _ := strings.Cut(name, "@")
@@ -656,9 +668,22 @@ func tombstones(vals map[string]string) (map[string]float64, error) {
 }
 
 // KeepRefused keeps nothing: the Redis that the replicas share is no place for
-// logs that nobody reads.
-func (s *Store) KeepRefused(context.Context, []json.RawMessage) (string, error) {
-	return "", nil
+// logs that nobody reads. It only notes whose they are (Raw.LostOf).
+func (s *Store) KeepRefused(ctx context.Context, entries []json.RawMessage) (string, error) {
+	orgs := map[string]bool{}
+	for _, entry := range entries {
+		line, _ := SpendOf(entry) // without an org it can be anybody's
+		orgs[line.Org] = true
+	}
+	return "", s.do(ctx, func(rdb redis.UniversalClient) error {
+		pipe, lost := rdb.TxPipeline(), s.tombPrefix()+"lost"
+		for org := range orgs {
+			pipe.HIncrBy(ctx, lost, org, 1)
+		}
+		pipe.PExpire(ctx, lost, MaxAge)
+		_, err := pipe.Exec(ctx)
+		return err
+	})
 }
 
 // Stats are the spool's gauges.

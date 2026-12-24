@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/logspool"
+	budgetplugin "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -25,12 +26,13 @@ const (
 
 // seededInDoubt is called when budgets have been seeded with a summary. When that
 // has the spend of logs in doubt, they are corrected once the control plane has
-// answered for these logs, or now if it has.
-func (s *spendSeeder) seededInDoubt(summary *tenant.SpendSummary) {
+// answered for these logs, or now if it has. org is the one that was seeded, "" for
+// all of them.
+func (s *spendSeeder) seededInDoubt(summary *tenant.SpendSummary, org string) {
 	if summary.Sure == nil {
 		return
 	}
-	s.correct(summary.Doubt, true)
+	s.correct(summary.Doubt, org, true)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.recounting {
@@ -124,23 +126,33 @@ func (s *spendSeeder) recountPeriod(period string, orgs []string) {
 		}
 		return now.Sure != nil && now.Orgs[org].TotalSpend != now.Sure.Orgs[org].TotalSpend
 	}
-	s.floorShared(period, now, orgs, inDoubt, held)
+	floors := s.sharedFloors(period, now, orgs, inDoubt, held)
 	settled, unknown := doubts.settle(period, now, inDoubt, s.waiting.lost(), held)
 	for _, id := range settled {
-		s.correct(id, false)
+		s.correct(id, "", false)
 	}
+	s.floorShared(period, now, floors)
 	if len(unknown) > 0 {
 		slog.Warn("spend seed: request logs of these organizations were lost since the start, so nobody can tell which of those that the control plane may have had already count twice; what they added to the budgets stays until the next restart or the end of the budget period",
 			"period", period, "orgs", len(unknown), "org_ids", unknown[:min(len(unknown), 10)])
 	}
 }
 
-// correct takes from the budgets in memory what is known to count twice of a seed.
-func (s *spendSeeder) correct(seed uint64, seeded bool) {
-	twice, open := s.waiting.doubts.known(seed, seeded)
+// correct takes from the budgets what is known to count twice of a seed: in memory,
+// and in Redis for org, or for each when it is "".
+func (s *spendSeeder) correct(seed uint64, org string, seeded bool) {
+	only, now := org, time.Now().UTC()
+	period, twice, open := s.waiting.doubts.known(seed, seeded)
 	node := nameSpend{}
 	for org, names := range twice {
 		s.budgetPlugin.LowerDoubt(org, seed, names.at, !open[org])
+		if s.redisBudgetStore != nil && (only == "" || org == only) {
+			for name := range names {
+				if name.level != "model" { // they are in the org's
+					s.redisBudgetStore.LowerDoubt(org, name.level, budgetplugin.RedisLevelKey(name.name), period, now, seed, names.at(name.level, name.name), !open[org])
+				}
+			}
+		}
 		for name, spend := range names {
 			node[name] += spend
 		}
@@ -150,22 +162,31 @@ func (s *spendSeeder) correct(seed uint64, seeded bool) {
 	}
 }
 
-// floorShared raises the counters in Redis, which were seeded without the logs in
-// doubt, to what is recorded now and the logs that came in meanwhile. When these were
-// not all held, some of them can be recorded already. They are left out then, as
-// nothing lowers these counters, until a read that they are held for.
-func (s *spendSeeder) floorShared(period string, now *tenant.SpendSummary, orgs []string, inDoubt func(org string) bool, held bool) {
-	if s.redisBudgetStore == nil {
-		return
-	}
+// sharedFloors is what the counters in Redis have at least, by org: what is recorded
+// now and the logs that came in meanwhile. When these were not all held, some of them
+// can be recorded already, so they are left out.
+func (s *spendSeeder) sharedFloors(period string, now *tenant.SpendSummary, orgs []string, inDoubt func(org string) bool, held bool) map[string]tenant.OrgSpendSummary {
+	floors := map[string]tenant.OrgSpendSummary{}
 	for _, orgID := range orgs {
 		spend, ok := now.Orgs[orgID]
 		if !ok || inDoubt(orgID) {
 			continue
 		}
 		if held {
-			spend.TotalSpend += s.waiting.doubts.after(period, orgID)
+			s.waiting.doubts.addAfter(period, orgID, &spend)
 		}
+		floors[orgID] = spend
+	}
+	return floors
+}
+
+// floorShared raises the counters in Redis to floors. A log of another gateway that was
+// in its memory when a counter was seeded is recorded by now.
+func (s *spendSeeder) floorShared(period string, now *tenant.SpendSummary, floors map[string]tenant.OrgSpendSummary) {
+	if s.redisBudgetStore == nil {
+		return
+	}
+	for orgID, spend := range floors {
 		budgets := orgBudgetsEnabled(s.tenantStore, orgID)
 		if s.budgetPlugin.SeedsEveryOrgIn(period) && (s.tracker != nil || budgets) {
 			seedRedisSpend(s.redisBudgetStore.SeedSpendFloor, period, orgID, spend)

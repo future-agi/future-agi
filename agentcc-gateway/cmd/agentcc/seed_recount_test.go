@@ -40,7 +40,7 @@ type loggedCalls struct {
 	refuse string // an org whose logs it does not take
 	// malformed is a request whose log it calls malformed.
 	malformed string
-	reads  int
+	reads     int
 	// before and after are called once, before and after the next answer for the
 	// spend.
 	before, after func()
@@ -689,8 +689,119 @@ func TestALateOrgStopsCountingTwice(t *testing.T) {
 	g.wantLeft("after 4 calls of 10", paidCall{}, 6)
 }
 
-// Nothing lowers a counter in Redis, and other gateways count there too.
-func TestRedisNeverCountsALogTwice(t *testing.T) {
+// Two gateways on one Redis start one after the other while the control plane takes no
+// logs. The budget was set after the calls, so that Redis has no counter for it. What
+// one gateway lets through, the other one knows.
+func TestTwoGatewaysThatStartInAnOutageKeepOneBudget(t *testing.T) {
+	const limit, recorded, waiting = 100, 10, 40
+	levels := map[string]func(b *tenant.BudgetsConfig, period string){
+		"org": func(b *tenant.BudgetsConfig, period string) {
+			b.OrgLimit, b.OrgPeriod, b.HardLimit = limit, period, true
+		},
+		"key": func(b *tenant.BudgetsConfig, period string) {
+			b.Keys = map[string]*tenant.BudgetLevelConfig{"k": {Limit: limit, Period: period}}
+		},
+		"user": func(b *tenant.BudgetsConfig, period string) {
+			b.Users = map[string]*tenant.BudgetLevelConfig{"u": {Limit: limit, Period: period}}
+		},
+	}
+	for level, set := range levels {
+		for _, period := range []string{"monthly", "daily"} {
+			for _, arrived := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/arrived %v", level, period, arrived), func(t *testing.T) {
+					c, prefix := seedRedis(t)
+					call := paidCall{key: "k", user: "u"}
+					inDoubt := calls(waiting, "waiting", call)
+					plane := newLoggedCalls(t, calls(recorded, "earlier", call)...)
+					if arrived {
+						for _, one := range inDoubt {
+							plane.take([]json.RawMessage{one.entry()})
+						}
+					}
+					plane.status = http.StatusInternalServerError
+					budgets := &tenant.BudgetsConfig{Enabled: true}
+					set(budgets, period)
+					var gateways []*recountGateway
+					for range 2 {
+						g := newRecountGatewayWith(t, plane, config.BudgetsConfig{}, map[string]*tenant.BudgetsConfig{recountOrg: budgets},
+							redisstate.NewBudgetStore(c, prefix+"budget:"), func(logspool.Spool) logspool.Spool { return logspool.NewStore(c, prefix, "monthly", 0) })
+						if len(gateways) == 0 {
+							g.wait(true, inDoubt...)
+						} else { // one install has one key
+							g.key = gateways[0].key
+							g.seeder.waiting.key = g.key
+							g.flusher.SetSpool(g.spool, g.key)
+						}
+						g.seeder.run()
+						waitFor(t, "the start", 20*time.Second, func() bool { return len(g.seeder.budgetPlugin.UnreadSeedPeriods()) == 0 })
+						gateways = append(gateways, g)
+					}
+					settle := func() {
+						plane.set(func() { plane.status = 0 })
+						for _, g := range gateways {
+							g.settled()
+						}
+					}
+					if arrived { // they count twice until then
+						settle()
+					}
+					through := 0
+					for i, refused := 0, 0; refused < 2; i++ {
+						one := call
+						one.id = fmt.Sprint("new-", i)
+						if gateways[i%2].call(one) {
+							through, refused = through+1, 0
+						} else {
+							refused++
+						}
+					}
+					if through != limit-recorded-waiting {
+						t.Errorf("%d calls are let through, want %d", through, limit-recorded-waiting)
+					}
+					settle()
+					if spend, _, _ := gateways[0].seeder.redisBudgetStore.GetSpend(recountOrg, level, map[string]string{"key": "k", "user": "u"}[level], period); spend != limit {
+						t.Errorf("Redis counts %v in the end, want %d", spend, limit)
+					}
+				})
+			}
+		}
+	}
+}
+
+// Another gateway drops the waiting logs, here because it has another key. They are
+// never recorded then, and must not look as if they counted twice.
+func TestNothingIsTakenBackWhenAnotherGatewayDropsLogs(t *testing.T) {
+	c, prefix := seedRedis(t)
+	plane := newLoggedCalls(t, calls(10, "earlier", paidCall{})...)
+	plane.status = http.StatusInternalServerError
+	gateway := func() *recountGateway {
+		return newRecountGatewayWith(t, plane, config.BudgetsConfig{}, map[string]*tenant.BudgetsConfig{recountOrg: blocking(100, "daily")},
+			redisstate.NewBudgetStore(c, prefix+"budget:"), func(logspool.Spool) logspool.Spool { return logspool.NewStore(c, prefix, "monthly", 0) })
+	}
+	g, other := gateway(), gateway()
+	g.wait(true, calls(40, "waiting", paidCall{})...)
+	g.seeder.run()
+	waitFor(t, "the start", 20*time.Second, func() bool { return len(g.seeder.budgetPlugin.UnreadSeedPeriods()) == 0 })
+	lease, err := other.spool.Acquire(context.Background())
+	for ; lease == nil && err == nil; lease, err = other.spool.Acquire(context.Background()) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.flusher.SendUnsure(context.Background(), lease)
+	lease.Release(context.Background())
+	if waiting, err := g.spool.Waiting(context.Background()); err != nil || len(waiting) > 0 {
+		t.Fatalf("%v still wait (%v)", waiting, err)
+	}
+	plane.set(func() { plane.status = 0 })
+	g.settled()
+	g.wantLeft("after 50 calls of 100", paidCall{}, 50)
+}
+
+// A log in doubt counts in Redis too, and no longer than it is in doubt. Other gateways
+// count there.
+func TestRedisCountsALogTwiceOnlyWhileItIsInDoubt(t *testing.T) {
 	c, prefix := seedRedis(t)
 	for name, counted := range map[string]float64{"its counter is right": 11, "it has no counter": 0} {
 		t.Run(name, func(t *testing.T) {
@@ -710,8 +821,12 @@ func TestRedisNeverCountsALogTwice(t *testing.T) {
 			}
 			g.seeder.run()
 			g.changed(recountOrg, blocking(101, "monthly"))
-			if got := shared(); got > 11 {
-				t.Errorf("Redis counts %v, and 11 are spent", got)
+			want := 11.0
+			if counted == 0 {
+				want += 4 // those that arrived are in the read, too
+			}
+			if got := shared(); got != want {
+				t.Errorf("Redis counts %v at first, want %v", got, want)
 			}
 			plane.set(func() {
 				plane.status = 0
@@ -738,10 +853,10 @@ func TestADoubtEndsWithItsPeriod(t *testing.T) {
 		return &tenant.SpendSummary{Period: "daily", PeriodStart: start.Format(time.RFC3339), Orgs: map[string]tenant.OrgSpendSummary{recountOrg: {TotalSpend: total}}}
 	}
 	id := d.begin(spendQuery{period: "daily"}, start.AddDate(0, 0, -1), spend(4), spend(8),
-		&logspool.Spend{Orgs: map[string]*tenant.OrgSpendSummary{recountOrg: {TotalSpend: 4}}}, logging.Lost{})
+		&logspool.Spend{Orgs: map[string]*tenant.OrgSpendSummary{recountOrg: {TotalSpend: 4}}}, lostLogs{})
 	d.cut("daily")
-	d.settle("daily", spend(0), func(string) bool { return false }, logging.Lost{}, true)
-	if twice, open := d.known(id, true); len(twice) > 0 || len(open) > 0 {
+	d.settle("daily", spend(0), func(string) bool { return false }, lostLogs{}, true)
+	if _, twice, open := d.known(id, true); len(twice) > 0 || len(open) > 0 {
 		t.Errorf("%v count twice and %v is open, a day later", twice, open)
 	}
 	if d.Watching() {
@@ -766,11 +881,11 @@ func TestALogAfterTheCutLeavesAnOrgOpenOnlyWhenItCanHideSomething(t *testing.T) 
 		t.Run(name, func(t *testing.T) {
 			var d doubts
 			id := d.begin(spendQuery{period: "monthly"}, logspool.PeriodStart("monthly", time.Now()), summary(10), summary(14),
-				&logspool.Spend{Orgs: map[string]*tenant.OrgSpendSummary{recountOrg: {TotalSpend: 4}}}, logging.Lost{})
+				&logspool.Spend{Orgs: map[string]*tenant.OrgSpendSummary{recountOrg: {TotalSpend: 4}}}, lostLogs{})
 			d.cut("monthly")
 			d.Logged(logspool.SpendLine{Org: recountOrg, RequestID: "later", Cost: 1, StartedAt: time.Now()})
-			d.settle("monthly", summary(tc.now), func(string) bool { return false }, logging.Lost{}, false)
-			twice, open := d.known(id, true)
+			d.settle("monthly", summary(tc.now), func(string) bool { return false }, lostLogs{}, false)
+			_, twice, open := d.known(id, true)
 			if got := twice[recountOrg].at("org", "").Total; got != tc.twice || open[recountOrg] != tc.open {
 				t.Errorf("%v counts twice and the org is open: %v; want %v and %v", got, open[recountOrg], tc.twice, tc.open)
 			}
@@ -788,19 +903,19 @@ func TestASeedNewerThanTheSecondReadIsNotSettledByIt(t *testing.T) {
 	var d doubts
 	begin := func(recorded, doubt float64) uint64 {
 		return d.begin(spendQuery{org: recountOrg, period: "monthly"}, logspool.PeriodStart("monthly", time.Now()), summary(recorded), summary(recorded+doubt),
-			&logspool.Spend{Orgs: map[string]*tenant.OrgSpendSummary{recountOrg: {TotalSpend: doubt}}}, logging.Lost{})
+			&logspool.Spend{Orgs: map[string]*tenant.OrgSpendSummary{recountOrg: {TotalSpend: doubt}}}, lostLogs{})
 	}
 	never := func(string) bool { return false }
 	begin(10, 3)
 	d.cut("monthly")
 	newer := begin(12, 3) // two were recorded meanwhile, and the 3 are really missing
-	d.settle("monthly", summary(10), never, logging.Lost{}, true)
-	if twice, open := d.known(newer, true); len(twice) > 0 || !open[recountOrg] {
+	d.settle("monthly", summary(10), never, lostLogs{}, true)
+	if _, twice, open := d.known(newer, true); len(twice) > 0 || !open[recountOrg] {
 		t.Errorf("%v counts twice of the newer seed, and %v is open", twice, open)
 	}
 	d.cut("monthly")
-	d.settle("monthly", summary(15), never, logging.Lost{}, true)
-	if twice, open := d.known(newer, true); twice[recountOrg].at("org", "").Total != 0 || len(open) > 0 {
+	d.settle("monthly", summary(15), never, lostLogs{}, true)
+	if _, twice, open := d.known(newer, true); twice[recountOrg].at("org", "").Total != 0 || len(open) > 0 {
 		t.Errorf("%v counts twice of the newer seed after its own read, and %v is open", twice, open)
 	}
 }
@@ -834,10 +949,10 @@ func TestWhatIsTakenFromABudgetIsBounded(t *testing.T) {
 			merged := spend(tc.recorded.TotalSpend+tc.doubt.TotalSpend, map[string]float64{"k": tc.recorded.PerKey["k"] + tc.doubt.PerKey["k"]})
 			var d doubts
 			id := d.begin(spendQuery{period: "monthly"}, logspool.PeriodStart("monthly", time.Now()), summary(tc.recorded), summary(merged),
-				&logspool.Spend{Orgs: map[string]*tenant.OrgSpendSummary{recountOrg: &tc.doubt}}, logging.Lost{})
+				&logspool.Spend{Orgs: map[string]*tenant.OrgSpendSummary{recountOrg: &tc.doubt}}, lostLogs{})
 			d.cut("monthly")
-			d.settle("monthly", summary(tc.now), func(string) bool { return false }, logging.Lost{}, true)
-			twice, _ := d.known(id, true)
+			d.settle("monthly", summary(tc.now), func(string) bool { return false }, lostLogs{}, true)
+			_, twice, _ := d.known(id, true)
 			if org, key := twice[recountOrg].at("org", "").Total, twice[recountOrg].at("key", "k").Total; org != tc.org || key != tc.key {
 				t.Errorf("%v is taken from the org and %v from its key, want %v and %v", org, key, tc.org, tc.key)
 			}

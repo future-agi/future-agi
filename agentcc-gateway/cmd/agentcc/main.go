@@ -1257,7 +1257,7 @@ func (s *spendSeeder) seedPeriod(attempt int, l *seedRetryLog) error {
 		return errSpendOfAnotherPeriod
 	}
 	late := seedSummary(s.cfg, s.tenantStore, s.budgetPlugin, s.tracker, s.redisBudgetStore, period, summary)
-	s.seededInDoubt(summary)
+	s.seededInDoubt(summary, "")
 	s.periodSeeded(period, summary, late)
 	l.succeeded(attempt, len(summary.Orgs))
 	return nil
@@ -1662,7 +1662,7 @@ func seedSummary(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin *bu
 // without; another period's is seeded where the org has a budget of that period.
 func seedOrgSpend(budgetPlugin *budgetplugin.Plugin, redisBudgetStore *redisstate.BudgetStore, period, orgID string, summary *tenant.SpendSummary) {
 	if !budgetPlugin.SeedsEveryOrgIn(period) {
-		budgetPlugin.SeedOrgFromSummary(orgID, summary)
+		budgetPlugin.SeedOrgAtStart(orgID, summary)
 		return
 	}
 	budgetPlugin.SeedDoubt(orgID, summary)
@@ -1675,8 +1675,27 @@ func seedOrgSpend(budgetPlugin *budgetplugin.Plugin, redisBudgetStore *redisstat
 		PerTeam:    orgSpend.PerTeam,
 		PerTag:     orgSpend.PerTag,
 	})
-	if redisBudgetStore != nil {
-		seedRedisSpend(redisBudgetStore.SeedSpend, period, orgID, orgSpend)
+	if redisBudgetStore == nil {
+		return
+	}
+	if all := summary.Orgs[orgID]; summary.Sure != nil && all.TotalSpend != orgSpend.TotalSpend {
+		seedRedisDoubt(redisBudgetStore, period, orgID, summary.Doubt, orgSpend, all)
+	}
+	seedRedisSpend(redisBudgetStore.SeedSpend, period, orgID, orgSpend)
+}
+
+// seedRedisDoubt seeds the levels of an org's spend in Redis that are not there yet
+// with all, which has the logs in doubt, and sure is without them.
+func seedRedisDoubt(store *redisstate.BudgetStore, period, orgID string, doubt uint64, sure, all tenant.OrgSpendSummary) {
+	now := time.Now().UTC()
+	store.SeedDoubt(orgID, "org", "", period, now, budgetpkg.DoubtInNew, doubt,
+		budgetpkg.Spend{Total: sure.TotalSpend, Models: sure.PerModel}, budgetpkg.Spend{Total: all.TotalSpend, Models: all.PerModel})
+	sures := spendLevels(sure)
+	for level, names := range spendLevels(all) {
+		for name, spend := range names {
+			store.SeedDoubt(orgID, level, budgetplugin.RedisLevelKey(name), period, now, budgetpkg.DoubtInNew, doubt,
+				budgetpkg.Spend{Total: sures[level][name]}, budgetpkg.Spend{Total: spend})
+		}
 	}
 }
 
@@ -1706,12 +1725,12 @@ func spendLevels(spend tenant.OrgSpendSummary) map[string]map[string]float64 {
 func seedNodeTracker(tracker *budgetpkg.Tracker, period string, summary *tenant.SpendSummary) {
 	node := nodeSpend(summary.Certain())
 	if summary.Sure != nil {
-		// Not into Redis, as an org's (budgetplugin.Plugin.SeedDoubt).
-		all, now := nodeSpend(summary), time.Now()
-		tracker.SeedDoubt(summary.Doubt, period, "org", "", now, budgetpkg.Spend{Total: all.TotalSpend, Models: all.PerModel})
+		all, now, sures := nodeSpend(summary), time.Now().UTC(), spendLevels(node)
+		tracker.SeedDoubt(summary.Doubt, period, "org", "", now,
+			budgetpkg.Spend{Total: node.TotalSpend, Models: node.PerModel}, budgetpkg.Spend{Total: all.TotalSpend, Models: all.PerModel})
 		for level, spends := range spendLevels(all) {
 			for name, spend := range spends {
-				tracker.SeedDoubt(summary.Doubt, period, level, name, now, budgetpkg.Spend{Total: spend})
+				tracker.SeedDoubt(summary.Doubt, period, level, name, now, budgetpkg.Spend{Total: sures[level][name]}, budgetpkg.Spend{Total: spend})
 			}
 		}
 	}

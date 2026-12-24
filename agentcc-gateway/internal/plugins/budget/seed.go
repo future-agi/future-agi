@@ -187,8 +187,19 @@ func orgBudgetPeriods(budgets *tenant.BudgetsConfig, blocking bool) []string {
 }
 
 // SeedOrgFromSummary applies a current-period spend summary as a floor on the
-// org's matching in-memory and Redis budget counters.
+// org's matching in-memory and Redis budget counters. Logs in doubt go into a counter
+// in Redis that has not counted more itself: this gateway runs, and so did the counter.
 func (p *Plugin) SeedOrgFromSummary(orgID string, summary *tenant.SpendSummary) bool {
+	return p.seedOrgFrom(orgID, summary, budgetpkg.DoubtInBehind)
+}
+
+// SeedOrgAtStart is SeedOrgFromSummary for a gateway that starts. The logs in doubt
+// can be calls that no counter in Redis has, so they go into each.
+func (p *Plugin) SeedOrgAtStart(orgID string, summary *tenant.SpendSummary) bool {
+	return p.seedOrgFrom(orgID, summary, budgetpkg.DoubtInAny)
+}
+
+func (p *Plugin) seedOrgFrom(orgID string, summary *tenant.SpendSummary, in budgetpkg.DoubtIn) bool {
 	if summary == nil || p.tenantStore == nil || orgID == "" {
 		return false
 	}
@@ -204,6 +215,7 @@ func (p *Plugin) SeedOrgFromSummary(orgID string, summary *tenant.SpendSummary) 
 		return false
 	}
 	p.SeedDoubt(orgID, summary)
+	p.seedSharedDoubt(orgID, orgCfg.Budgets, summary, now, in)
 	p.seedOrgSpend(orgID, orgCfg.Budgets, summary.Period, now, summary.Certain().Orgs[orgID])
 	return true
 }
@@ -282,7 +294,7 @@ func (p *Plugin) seedOrgSpend(orgID string, budgets *tenant.BudgetsConfig, summa
 			seedCounter(hc.getOrCreateCounter(level, key), period, now, spend, models)
 		}
 		if seeder != nil {
-			seeder.SeedSpendFloorAt(orgID, level, key, period, now, spend, models)
+			seeder.SeedSpendFloorAt(orgID, level, redisKeyPart(key), period, now, spend, models)
 		}
 	}
 

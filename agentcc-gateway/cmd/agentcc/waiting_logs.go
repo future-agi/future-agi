@@ -48,6 +48,7 @@ type waitingLogs struct {
 	// are read by one at a time, and each batch once.
 	turn   chan struct{}
 	last   *logspool.Raw
+	seen   atomic.Pointer[logspool.Raw] // the newest last, without a turn
 	forget *time.Timer
 	pauses pauses
 	// unreadable is set when the logs could not be read, and that was logged.
@@ -69,12 +70,24 @@ func (w *waitingLogs) sendWith(sender logSender) {
 	sender.Watch(&w.doubts)
 }
 
-// lost are the logs that this gateway has lost.
-func (w *waitingLogs) lost() logging.Lost {
-	if w.sender == nil {
-		return logging.Lost{}
+// lostLogs are the logs that this gateway has lost, and those that any has dropped
+// from the spool, until the waiting logs were read last.
+type lostLogs struct {
+	mine  logging.Lost
+	spool *logspool.Raw
+}
+
+func (w *waitingLogs) lost() lostLogs {
+	l := lostLogs{spool: w.seen.Load()}
+	if w.sender != nil {
+		l.mine = w.sender.Lost()
 	}
-	return w.sender.Lost()
+	return l
+}
+
+// sameFor reports whether the org has lost none between l and later.
+func (l lostLogs) sameFor(org string, later lostLogs) bool {
+	return l.mine.Of(org) == later.mine.Of(org) && l.spool.LostOf(org) == later.spool.LostOf(org)
 }
 
 func newWaitingLogs(spool logspool.Spool, key []byte, longestCall time.Duration) *waitingLogs {
@@ -366,6 +379,7 @@ func (w *waitingLogs) now(ctx context.Context) (*logspool.Raw, error) {
 		return nil, err
 	}
 	w.last = raw
+	w.seen.Store(raw)
 	w.unreadable.Store(false)
 	if w.forget == nil {
 		w.forget = time.AfterFunc(keepWaitingLogs, func() {

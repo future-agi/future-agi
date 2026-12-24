@@ -115,31 +115,68 @@ func (d *inDoubt) lower(now *float64, seed uint64, twice float64, last bool) *in
 	return d
 }
 
-// SeedDoubt raises a level to the spend of a period with that of logs in doubt. The
-// seed with the spend without them comes after it.
-func (t *Tracker) SeedDoubt(seed uint64, period, level, key string, at time.Time, spend Spend) {
+// DoubtIn says when a seed puts logs in doubt into a shared counter that is there
+// already.
+type DoubtIn string
+
+const (
+	// DoubtInNew: never. A counter of the default period is only seeded when it is new.
+	DoubtInNew DoubtIn = "new"
+	// DoubtInBehind: when the counter has no more than what is certain. One that has
+	// more has counted calls itself, and these can be among them.
+	DoubtInBehind DoubtIn = "behind"
+	// DoubtInAny: always, as a floor.
+	DoubtInAny DoubtIn = "any"
+)
+
+// SharedDoubts is a shared ledger that takes logs in doubt and gives back what counts
+// twice of them (redisstate.BudgetStore).
+type SharedDoubts interface {
+	SeedDoubt(org, level, key, period string, at time.Time, in DoubtIn, seed uint64, sure, all Spend) bool
+	LowerDoubt(org, level, key, period string, at time.Time, seed uint64, twice Spend, last bool) bool
+}
+
+// SeedDoubt raises a level to the spend of a period with that of logs in doubt. sure
+// is the spend without them; the seed with it comes after this one.
+func (t *Tracker) SeedDoubt(seed uint64, period, level, key string, at time.Time, sure, all Spend) {
 	lb := t.lookupLevel(level, key)
 	if lb == nil || RefusalPeriod(lb.period) != RefusalPeriod(period) {
 		return
 	}
 	lb.counter.mu.Lock()
-	defer lb.counter.mu.Unlock()
-	if lb.counter.startSeed(period, at) {
-		lb.counter.doubts.Raise(&lb.counter.totalSpend, lb.counter.modelSpend, spend, seed)
+	current := lb.counter.startSeed(period, at)
+	if current {
+		lb.counter.doubts.Raise(&lb.counter.totalSpend, lb.counter.modelSpend, all, seed)
 	}
+	lb.counter.mu.Unlock()
+	if shared, ok := t.durable.(SharedDoubts); ok && current {
+		shared.SeedDoubt("", "global_"+level, sharedKey(level, key), period, at, DoubtInAny, seed, sure, all)
+	}
+}
+
+// sharedKey is a level's key as the shared ledger knows it.
+func sharedKey(level, key string) string {
+	if level == "org" {
+		return ""
+	}
+	return key
 }
 
 // LowerDoubt takes from each level what counts twice there in that seed
 // (Doubts.Lower).
 func (t *Tracker) LowerDoubt(seed uint64, twice func(level, key string) Spend, last bool) {
+	shared, _ := t.durable.(SharedDoubts)
 	lower := func(level, key string, lb *levelBudget) {
 		if lb == nil {
 			return
 		}
-		c := &lb.counter
+		c, much := &lb.counter, twice(level, key)
 		c.mu.Lock()
-		defer c.mu.Unlock()
-		c.doubts.Lower(&c.totalSpend, c.modelSpend, seed, twice(level, key), last)
+		c.doubts.Lower(&c.totalSpend, c.modelSpend, seed, much, last)
+		c.mu.Unlock()
+		if shared != nil {
+			shared.LowerDoubt("", "global_"+level, sharedKey(level, key), lb.period, time.Now().UTC(), seed, much, last)
+		}
 	}
 	lower("org", "", t.org)
 	for level, budgets := range map[string]map[string]*levelBudget{"team": t.teams, "user": t.users, "key": t.keys, "tag": t.tags} {
