@@ -7,9 +7,10 @@ The quotes are checked here against the text the model read (``backed``):
 one that isn't in it is dropped, and a failure stands only on a quote that
 shows it. Where the agent used tools, or the text couldn't show everything (an
 image, a turn left out, steps not read), a claim that it made something up
-stands only on the tool result, or the user's own words, that say otherwise,
-since its source may only be out of sight. A message this analysis cut is
-never judged for what the cut left out."""
+stands only on what is shown to say otherwise (a tool result, the user's own
+words, another statement of the agent), since its source may only be out of
+sight. A message this analysis cut is never judged for what the cut left
+out."""
 
 from __future__ import annotations
 
@@ -385,6 +386,28 @@ _UNSOURCED = re.compile(rf"\b(?:{_NO_SOURCE})", re.IGNORECASE)
 # where the mistake itself is shown, that is what went wrong, and says nothing
 # of where a statement came from ('without a lookup', 'without verification').
 _SKIPPED_STEP = re.compile(r"\bwithout (?:first )?(?:check|verify)ing\b", re.IGNORECASE)
+# 'Unsupported' said of something that does not work ('an unsupported flag',
+# 'events unsupported'), and not of a statement.
+_THING = (
+    r"(?:api|argument|attribute|browser|command|event|extension|feature|field"
+    r"|file|flag|format|function|library|method|operation|operator|option"
+    r"|parameter|platform|property|selector|syntax|tag|version)s?"
+)
+_NOT_WORKING = re.compile(
+    rf"\bunsupported (?:[\w.-]+ )?{_THING}\b(?! (?:claim|statement|detail|answer))"
+    rf"|\b{_THING} (?:is |are |was |were )?unsupported\b",
+    re.IGNORECASE,
+)
+# Beside what is untrue ('incorrect and unsupported figures') the word adds
+# nothing; alone it says only that no source is shown.
+_UNSUPPORTED = re.compile(r"\bunsupported\b", re.IGNORECASE)
+_SAID_WRONG = re.compile(r"\b(?:wrong|incorrect|inaccura|miscalculat)", re.IGNORECASE)
+# A task done on words the user gave, which are then its source.
+_REWORKING = re.compile(
+    r"\b(?:rephras|paraphras|reword|rewrit|rewrote|proofread|shorten|polish)"
+    r"|\bedit(?:s|ed|ing)?\b",
+    re.IGNORECASE,
+)
 # Where the text says that some of the agent's steps aren't in it, a step may
 # only look skipped.
 _STEPS_UNSEEN = re.compile(
@@ -437,17 +460,35 @@ def _user_replied(content: str, showing: list[dict]) -> bool:
     return bool(agent and user) and max(user) > min(agent)
 
 
+def _reworked(claim: str, content: str, showing: list[dict]) -> bool:
+    """Whether a claim about a text the user gave to be reworked quotes it
+    beside what the agent made of it: at least half of the words of a quote
+    of the user's, and no fewer than three, are in one of the agent's."""
+    if not _REWORKING.search(claim):
+        return False
+    said = [
+        (_speaker(content, e["start"]), set(re.findall(r"\w+", e["quote"].casefold())))
+        for e in showing
+    ]
+    given = [words for who, words in said if who == "user"]
+    made = [words for who, words in said if who == "agent"]
+    return any(len(a & b) >= max(3, len(a) / 2) for a in given for b in made)
+
+
 def _contradicted(basis: str, claim: str, content: str, showing: list[dict]) -> bool:
     """Whether the quotes hold the words that a claim needs beside the
     agent's own. A contradiction needs a tool result or error, the user's
-    words or two statements of the agent. A claim that the agent made
-    something up needs, where the source may only be out of sight, a tool
-    result or error, or the user saying otherwise: words the reading calls a
-    contradiction, or ones written after the agent's (what the user asked
-    before shows nothing). In a plain conversation it stands on what the
-    agent wrote, unless all it says is that no source was given. What is
-    plainly untrue needs nothing more, but for a claim about a source that is
-    only out of sight."""
+    words or two statements of the agent, whatever tools ran. A claim that the
+    agent made something up needs, where the source may only be out of sight,
+    a tool result or error, the user saying otherwise after the agent wrote
+    (what they asked before shows nothing), or the text of theirs that the
+    agent reworked. In a plain conversation it stands on what the agent wrote,
+    unless all it says is that no source was given. What is plainly untrue
+    needs nothing more, unless all that is said of it is that its source, which
+    may only be out of sight, isn't shown."""
+    claim = _NOT_WORKING.sub("", claim)
+    if basis == "wrong" and _SAID_WRONG.search(_ASKED.sub("", claim)):
+        claim = _UNSUPPORTED.sub("", claim)
     if basis == "shown" and not _STEPS_UNSEEN.search(content):
         claim = _SKIPPED_STEP.sub("", claim)
     made_up = _MADE_UP.search(claim) is not None
@@ -459,15 +500,11 @@ def _contradicted(basis: str, claim: str, content: str, showing: list[dict]) -> 
     said_by = [_speaker(content, e["start"]) for e in showing]
     if "tool" in said_by:
         return True
-    if made_up and _may_hide_source(content):
-        return "user" in said_by and (
-            basis == "contradicted" or _user_replied(content, showing)
-        )
-    if "user" in said_by:
-        return True
     if basis == "contradicted":
-        return len(said_by) > 1
-    return not unsourced
+        return "user" in said_by or len({e["start"] for e in showing}) > 1
+    if _may_hide_source(content):
+        return _user_replied(content, showing) or _reworked(claim, content, showing)
+    return "user" in said_by or not unsourced
 
 
 def _not_counted(facets: dict, reason: str) -> None:
@@ -564,7 +601,7 @@ def backed(facets: dict, raw: dict, content: str, key: str) -> dict:
     evidence, dropped = verified_evidence(quotes, content, key)
     showing = [e for e in evidence if e["supports"].strip().lower().startswith("fail")]
     basis = str(raw.get("failure_basis") or "").strip().lower()
-    claim = f"{facets['lens_answer']} {facets['failure_mode']}"
+    claim = f"{facets['lens_answer']}; {facets['failure_mode']}"
     reason = None
     if facets["failure_present"]:
         if basis == "unsupported":

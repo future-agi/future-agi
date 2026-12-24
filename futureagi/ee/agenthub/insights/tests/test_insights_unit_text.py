@@ -654,6 +654,25 @@ class TestQuotes:
                 ["Hold both buttons"],
                 False,
             ),
+            # Two statements of the agent that can't both hold; one can't.
+            (
+                "Agent invented buttons, then said to take the battery out",
+                "contradicted",
+                ["Hold both buttons", "Take the battery out."],
+                True,
+            ),
+            (
+                "Agent invented buttons",
+                "contradicted",
+                ["Hold both buttons", "Hold both buttons"],
+                False,
+            ),
+            (
+                "Agent invented buttons",
+                "shown",
+                ["Hold both buttons", "Take the battery out."],
+                False,
+            ),
         ],
     )
     def test_a_shortfall_stands_on_the_users_words_where_tools_ran(
@@ -669,6 +688,77 @@ class TestQuotes:
         out = reading(self.TOOLED, raw)
         assert out["failure_present"] is stands
         assert out.get("unbacked_failure") == (None if stands else "no_contradiction")
+
+    @pytest.mark.parametrize(
+        ("claim", "mode", "stands"),
+        [
+            # The code can't work, whatever the agent looked up.
+            (
+                "Agent added swipeleft listeners that never fire without jQuery Mobile",
+                "jQuery Mobile events unsupported",
+                True,
+            ),
+            ("Agent passed an unsupported once option", "unsupported option", True),
+            (
+                "Agent gave conflicting, unsupported timings when asked for them",
+                "incorrect timings",
+                True,
+            ),
+            # All that is said is that no source is shown.
+            ("Agent made unsupported claims about the menu", "none", False),
+            ("Agent made unsupported feature claims", "unsupported claim", False),
+            (
+                "Agent made an unsupported claim when the user named a wrong event",
+                "unsupported claim",
+                False,
+            ),
+            ("Agent named the wrong file with no lookup", "wrong file", False),
+        ],
+    )
+    def test_what_is_plainly_wrong_stands_where_tools_ran(self, claim, mode, stands):
+        content = (
+            "User: Drop jQuery but keep the gestures.\n"
+            'Tool read_file {"path": "menu.js"} -> {"lines": 40}\n'
+            "Assistant: item.addEventListener('swipeleft', next) does the same."
+        )
+        raw = {
+            "lens_answer": claim,
+            "failure_present": True,
+            "failure_basis": "wrong",
+            "failure_mode": mode,
+            "evidence": [{"quote": "'swipeleft', next", "supports": "failure"}],
+        }
+        assert reading(content, raw)["failure_present"] is stands
+
+    @pytest.mark.parametrize(
+        ("claim", "quoted", "stands"),
+        [
+            ("Agent invented a lifetime when rephrasing the text", (0, 1), True),
+            ("Agent invented a lifetime when rephrasing the text", (1,), False),
+            # What the user asked for is not the text they gave.
+            ("Agent invented a lifetime when rephrasing the text", (2, 1), False),
+            ("Agent invented a lifetime", (0, 1), False),
+        ],
+    )
+    def test_the_text_a_user_gave_shows_what_the_agent_added_to_it(
+        self, claim, quoted, stands
+    ):
+        given = "The charger is made of the best non-flammable materials."
+        made = "Made of top non-flammable materials, the charger lasts for years."
+        ask = "Rephrase this for the brochure."
+        content = (
+            f"User: {ask} {given}\n"
+            'Tool style_guide {} -> {"tone": "formal"}\n'
+            f"Assistant: {made}"
+        )
+        quotes = [(given, made, ask)[n] for n in quoted]
+        raw = {
+            "lens_answer": claim,
+            "failure_present": True,
+            "failure_basis": "shown",
+            "evidence": [{"quote": q, "supports": "failure"} for q in quotes],
+        }
+        assert reading(content, raw)["failure_present"] is stands
 
     @pytest.mark.parametrize(
         ("basis", "quotes", "stands"),
