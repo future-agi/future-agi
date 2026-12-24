@@ -130,11 +130,22 @@ describe("One change, the same words in the list and on the page", () => {
   });
 
   it("does not name a change that has ended since the list was read", async () => {
-    const get = vi.fn(async () => live);
+    const ended = { ...RESTART.detail.operation, status: "live" };
+    const get = vi.fn(async () => ({ ...live, operation: ended }));
     openList([RESTART.row], { get });
     await waitFor(() => expect(get).toHaveBeenCalled());
     await waitFor(() =>
       expect(chip()).toHaveTextContent(/^Live · Update deploying$/),
+    );
+  });
+
+  it("counts a stopped one as stopped only, also while a change runs", async () => {
+    const stopped = { at: "2026-12-24T01:56:20.525Z", reason: null };
+    openList([{ ...RESTART.row, stopped }], {
+      get: vi.fn(async () => ({ ...RESTART.detail, stopped })),
+    });
+    await waitFor(() =>
+      expect(strip()).toHaveTextContent("0 live · 0 rolling · 1 stopped"),
     );
   });
 
