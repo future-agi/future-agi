@@ -449,7 +449,7 @@ def moved(metric, before: dict, after: dict) -> tuple[bool, float | None]:
     return found, stats.fisher_p(hits[0], after["n"], hits[1], before["n"])
 
 
-def _groups(project, metric, start, end, key):
+def _groups(project, metric, start, end, key, between=None):
     code = metric["id"]
     if metric.get("run_id"):
         groups = defaultdict(list)
@@ -462,9 +462,11 @@ def _groups(project, metric, start, end, key):
         )[:MAX_GROUPS]:
             yield label, len(members), measures.reduce_python(code, members)
         return
+    facts = _facts(project, metric, start, end)
+    if between is not None:
+        facts = facts.exclude(started_at__gte=between[0], started_at__lt=between[1])
     rows = (
-        _facts(project, metric, start, end)
-        .filter(attrs__has_key=key)
+        facts.filter(attrs__has_key=key)
         .values(dimension=KeyTextTransform(key, "attrs"))
         .annotate(rows=Count("pk"), **_aggregates(metric))
         .order_by("-rows", "dimension")[:MAX_GROUPS]
@@ -477,13 +479,17 @@ def _groups(project, metric, start, end, key):
         )
 
 
-def evidence(project, metric, start: datetime, end: datetime):
-    """Descriptive cohorts in this topic, not evidence of causal attribution."""
+def evidence(project, metric, start: datetime, end: datetime, between=None):
+    """Descriptive cohorts in this topic, not evidence of causal attribution.
+    ``between`` are the days inside the window, ``(start, end)``, that a day
+    set against the same day last week leaves out."""
     result = []
     for key in DIMENSIONS:
         values = [
             {"label": str(label)[:100], "n": count, "value": _reading(metric, value)}
-            for label, count, value in _groups(project, metric, start, end, key)
+            for label, count, value in _groups(
+                project, metric, start, end, key, between
+            )
             if label and count >= MIN_GROUP and value is not None
         ]
         if len(values) > 1:

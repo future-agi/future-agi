@@ -1312,6 +1312,10 @@ def compare_candidates(explanation_id: str) -> None:
         comparisons, skipped, reason, left_out = _topic_comparisons(
             explanation, topic, onset, (start, min(end, as_of)), bucket
         )
+        sides = _compared_sides(explanation)
+        between = None
+        if sides is not None and sides[0][1] < sides[1][0]:
+            between = (sides[0][1], sides[1][0])
         _keep(
             explanation,
             COMPARE,
@@ -1320,7 +1324,7 @@ def compare_candidates(explanation_id: str) -> None:
             compare_reason=reason,
             not_compared=left_out,
             topic_evidence=topic_series.evidence(
-                explanation.project, topic, start, min(end, as_of)
+                explanation.project, topic, start, min(end, as_of), between
             ),
         )
         return

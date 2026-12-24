@@ -640,6 +640,32 @@ def test_a_day_is_set_against_the_same_day_last_week_not_the_week_between(
         assert "before_end" in response.content.decode()
 
 
+def test_the_groups_of_a_day_question_are_of_the_two_days(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """The groups shown beside a day against the same day last week count the
+    sessions of those two days, not of the days between them."""
+    now = timezone.now().replace(minute=0, second=0, microsecond=0)
+    for ago, n, name in ((7.5, 60, "old"), (4, 90, "between"), (0.5, 60, "new")):
+        _seeded(
+            observe_project, subject, now, [(ago, n, 30)], lambda at, name=name: name
+        )
+    body = {
+        **_request(observe_project, subject.pk),
+        "start": (now - timedelta(days=8)).isoformat(),
+        "before_end": (now - timedelta(days=7)).isoformat(),
+        "split_at": (now - timedelta(days=1)).isoformat(),
+        "end": now.isoformat(),
+        "bucket": "hour",
+    }
+
+    result, _ = _explained(_row(_start(auth_client, body)), monkeypatch)
+
+    [models] = [row for row in result["topic_evidence"] if row["key"] == "model"]
+    counts = {group["label"]: group["n"] for group in models["groups"]}
+    assert counts == {"old": 60, "new": 60}
+
+
 def _arrival(name, at):
     """A model new on the spans at ``at``."""
     ramp = [{"t": at, "share": 0.8}]

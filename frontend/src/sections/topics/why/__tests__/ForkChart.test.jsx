@@ -740,6 +740,39 @@ describe("ForkChart", () => {
     expect(px(after, "top")).toBe(2);
   });
 
+  it("ends Before where the earlier day did, and says the days between are not compared", () => {
+    // Two stretches of days, the earlier one Nov 23 alone.
+    const base = explanation().result;
+    const [was, now] = base.change.segments;
+    const across = (end) => ({
+      ...base,
+      change: {
+        ...base.change,
+        segments: [
+          { ...was, end, n: 90 },
+          { ...now, n: 80 },
+        ],
+      },
+    });
+    const day = across("2026-11-23T23:59:59+00:00");
+    renderChart(day);
+    measure();
+    expect(screen.getByTestId("why-fork-before")).toBeInTheDocument();
+    const between = screen.getByTestId("why-fork-between");
+    expect(between).toHaveTextContent(/^Not compared$/);
+    expect(px(between, "left")).toBeCloseTo(40 + (24 / 72) * 360 + 6);
+    const side = (result, t) =>
+      readoutAt(forkChartModel(result, { bucket: "hour" }), t, "%").side;
+    expect([at(23), at(24), at(25)].map((t) => side(day, t))).toEqual([
+      "Before",
+      "Not compared",
+      "After",
+    ]);
+    // Two stretches that meet have no days between.
+    const week = across("2026-11-24T21:59:59+00:00");
+    expect(side(week, at(24))).toBe("Before");
+  });
+
   it("leaves out Before when the onset is too near the plot's left edge", () => {
     // The onset an hour into the 72: 5px into the plot, too little for
     // "Before", while "After" has the rest.

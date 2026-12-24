@@ -14,6 +14,7 @@ import {
   FEW_ROWS,
   STATE_WORD,
   changeOf,
+  comparesStretches,
   comparisonFor,
   dailyOnset,
   eventById,
@@ -242,6 +243,21 @@ function rampOf(ramp) {
 }
 
 const DAY_MS = 24 * HOUR_MS;
+
+// The days between two that are set against each other, in the chart's words.
+const NOT_COMPARED = "Not compared";
+
+// Where the earlier of two stretches of days ends, when that is before the
+// later one starts: a day against the same day last week leaves the days
+// between out of both. Null for any other question. A stretch's own end is
+// its last second.
+function beforeEndOf(result) {
+  if (!comparesStretches(result)) return null;
+  const end = timeOf(result.change.segments[0].end);
+  const start = timeOf(result.change.onset?.t);
+  if (end === null || start === null) return null;
+  return start - end > HOUR_MS ? end + 1000 : null;
+}
 const WEEK_MS = 7 * DAY_MS;
 
 /**
@@ -680,6 +696,7 @@ export function forkChartModel(
     forkLines,
     cohorts,
     onset,
+    beforeEnd: beforeEndOf(result),
     counterfactual,
     overallName,
     groupLevel,
@@ -790,7 +807,8 @@ function shareAt(ramp, t) {
  * The hover readout for the point nearest `t`, or null with none:
  * `{ t, when, side, rows }`. A daily point is drawn at its day's middle, so
  * the point nearest `t` is the day that holds it, and `when` is the day's
- * own start. `side` is "Before" or "After" the onset (null
+ * own start. `side` is "Before" or "After" the onset, or "Not compared" for
+ * the days between two that are set against each other (null
  * with no onset, as on a group comparison), and each row is `{ key, label,
  * text }`: the overall value at that point, named by the group asked about
  * on a group comparison ("Spanish"); the other group's own value in that
@@ -881,12 +899,12 @@ export function readoutAt(model, t, unit) {
       text: `${Math.round(share * 100)}%`,
     });
   }
-  const side =
-    model.onset === null || model.onset === undefined
-      ? null
-      : point.x < model.onset
-        ? "Before"
-        : "After";
+  let side = null;
+  if (isNumber(model.onset)) {
+    side = point.x < model.onset ? "Before" : "After";
+    const left = isNumber(model.beforeEnd) && point.x < model.onset;
+    if (left && point.x - offset >= model.beforeEnd) side = NOT_COMPARED;
+  }
   // A daily point is a whole day: its day alone, with no time of day.
   const when = offset
     ? tooltipWhen(point.x - offset).split(",")[0]
@@ -1533,9 +1551,10 @@ EndLabels.propTypes = {
   worse: PropTypes.bool,
 };
 
-// The room "Before" and "After" each need on their side of the onset, their
-// gaps from the plot's edge and the onset line included, in px.
-const SIDE_ROOM = { before: 48, after: 40 };
+// The room "Before" and "After" each need on their side of the onset, and
+// "Not compared" between the two, their gaps from the plot's edge and the
+// onset line included, in px.
+const SIDE_ROOM = { before: 48, between: 88, after: 40 };
 
 /**
  * Whether a release line at `t` sits within RELEASE_ROOM px of the onset on
@@ -1592,10 +1611,13 @@ export function markedNoteCrowded(model, width = null) {
 
 // "Before" and "After", above the plot either side of the onset. A label is
 // left out when its side is too narrow for it, so the two never overlap, and
-// "After" gives way to a release labelled beside the onset.
+// "After" gives way to a release labelled beside the onset. Days left out of
+// both sides, between the two, say so.
 function SideLabels({ model, plot, scale, releases = NO_RELEASES }) {
-  const frac = (model.onset - model.from) / (model.to - model.from);
-  const x = plot.left + frac * plot.width;
+  const drawnAt = (t) =>
+    plot.left + ((t - model.from) / (model.to - model.from)) * plot.width;
+  const x = drawnAt(model.onset);
+  const beforeX = isNumber(model.beforeEnd) ? drawnAt(model.beforeEnd) : x;
   const sx = {
     position: "absolute",
     top: Math.max(0, scale.top - 18),
@@ -1608,7 +1630,8 @@ function SideLabels({ model, plot, scale, releases = NO_RELEASES }) {
     nearOnset(model, release.t, plot.width),
   );
   const fits = {
-    before: x - plot.left >= SIDE_ROOM.before,
+    before: beforeX - plot.left >= SIDE_ROOM.before,
+    between: x - beforeX >= SIDE_ROOM.between,
     after: plot.left + plot.width - x >= SIDE_ROOM.after * (crowded ? 3 : 1),
   };
   return (
@@ -1620,6 +1643,15 @@ function SideLabels({ model, plot, scale, releases = NO_RELEASES }) {
           sx={{ ...sx, left: plot.left + 4 }}
         >
           Before
+        </Typography>
+      )}
+      {fits.between && (
+        <Typography
+          variant="s3"
+          data-testid="why-fork-between"
+          sx={{ ...sx, left: beforeX + 6 }}
+        >
+          {NOT_COMPARED}
         </Typography>
       )}
       {fits.after && (
