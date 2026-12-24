@@ -217,6 +217,9 @@ class ScoreResponseSerializer(serializers.Serializer):
 class BulkCreateScoresResultSerializer(serializers.Serializer):
     scores = ScoreSerializer(many=True)
     errors = serializers.ListField(child=serializers.CharField())
+    failed_labels = serializers.ListField(child=serializers.CharField())
+    failed_reasons = serializers.DictField(child=serializers.CharField())
+    success_labels = serializers.ListField(child=serializers.CharField())
 
 
 class BulkCreateScoresResponseSerializer(serializers.Serializer):

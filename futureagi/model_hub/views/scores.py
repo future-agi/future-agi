@@ -82,6 +82,22 @@ def _span_source_trace_id(source_type, source_obj):
     return span_source_trace_id(source_type, source_obj)
 
 
+def _single_score_value_error(label: AnnotationsLabels, value: Any) -> str | None:
+    """Why ``value`` cannot be written to one score of ``label``, or None."""
+    from model_hub.views.annotation_queues import (
+        _annotation_value_is_blank,
+        _validate_annotation_value_for_label,
+    )
+
+    if _annotation_value_is_blank(value):
+        return "value is required; delete the score instead."
+    try:
+        _validate_annotation_value_for_label(label, value)
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
 def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, user):
     """Return a ``QueueItem`` to attribute a score to.
 
@@ -171,6 +187,38 @@ def _safe_auto_complete_queue_items(*args, **kwargs):
         _auto_complete_queue_items(*args, **kwargs)
     except Exception:
         logger.exception("auto_complete_queue_items_failed", args=str(args))
+
+
+def _safe_reopen_queue_item(queue_item: QueueItem) -> None:
+    """Reopen one completed item missing a required label, in ``on_commit``."""
+    from model_hub.views.annotation_queues import (
+        _reopen_items_missing_required_labels,
+    )
+
+    try:
+        _reopen_items_missing_required_labels(
+            queue_item.queue, item_ids=[queue_item.id]
+        )
+    except Exception:
+        logger.exception("reopen_queue_item_failed", queue_item_id=str(queue_item.id))
+
+
+def _bulk_scores_result(
+    # ``ScoreSerializer(many=True).data``: a ReturnList the stubs type as ReturnDict.
+    scores: Any = None,
+    errors: list[str] | None = None,
+    failed_reasons: dict[str, str] | None = None,
+    success_labels: list[str] | None = None,
+) -> dict[str, Any]:
+    """Bulk-create response; ``failed_reasons`` owns the per-label failures."""
+    failed_reasons = failed_reasons or {}
+    return {
+        "scores": scores or [],
+        "errors": errors or [],
+        "failed_labels": list(failed_reasons),
+        "failed_reasons": failed_reasons,
+        "success_labels": success_labels or [],
+    }
 
 
 def _auto_complete_queue_items(source_type, source_obj, annotator):
@@ -702,6 +750,10 @@ class ScoreViewSet(viewsets.ModelViewSet):
         except AnnotationsLabels.DoesNotExist:
             return self._gm.not_found(f"Label not found: {label_id}")
 
+        value_error = _single_score_value_error(label, data["value"])
+        if value_error:
+            return self._gm.bad_request(value_error)
+
         # Resolve the queue context the score belongs to. Every Score must
         # have a non-null queue_item — caller may pass an explicit one
         # (queue-flow annotation), otherwise we attribute it to the source's
@@ -890,7 +942,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 and span_notes is None
                 and not data.get("queue_item_id")
             ):
-                return self._gm.success_response({"scores": [], "errors": []})
+                return self._gm.success_response(_bulk_scores_result())
 
             try:
                 queue_item = _resolve_queue_item(
@@ -921,6 +973,14 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     code=ApiErrorCode.SCORE_PROJECT_MISMATCH,
                 )
 
+            from model_hub.views.annotation_queues import (
+                _annotation_value_is_blank,
+                _validate_annotation_value_for_label,
+            )
+
+            written_label_ids: list[uuid.UUID] = []
+            failed_reasons: dict[str, str] = {}
+            cleared_any = False
             for score_data in data["scores"]:
                 label_id = score_data["label_id"]
                 value = score_data["value"]
@@ -928,9 +988,43 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 label = labels.get(label_id)
                 if label is None:
                     errors.append(f"Label not found: {label_id}")
+                    failed_reasons[str(label_id)] = "Annotation label not found"
                     continue
                 if label.deleted:
                     continue
+
+                own_score_lookup = {
+                    f"{fk_field}_id": source_obj.pk,
+                    "label_id": label.pk,
+                    "annotator_id": request.user.pk,
+                    "queue_item": queue_item,
+                    "deleted": False,
+                }
+                # The blank check must run first: the label validator accepts
+                # blanks, so a blank value reaching update_or_create would be
+                # stored as an empty score. A blank value clears the caller's
+                # own score in this queue context.
+                if _annotation_value_is_blank(value):
+                    now = timezone.now()
+                    if Score.no_workspace_objects.filter(**own_score_lookup).update(
+                        deleted=True, deleted_at=now, updated_at=now
+                    ):
+                        cleared_any = True
+                    continue
+                # Only a changed answer is checked, so a stored answer that a
+                # later label change made out of range does not block a save.
+                stored_value = (
+                    Score.no_workspace_objects.filter(**own_score_lookup)
+                    .values_list("value", flat=True)
+                    .first()
+                )
+                if value != stored_value:
+                    try:
+                        _validate_annotation_value_for_label(label, value)
+                    except ValueError as exc:
+                        failed_reasons[str(label.pk)] = str(exc)
+                        errors.append(f"{label.name}: {exc}")
+                        continue
 
                 # Per-score notes: only saved if the label has allow_notes=True.
                 per_score_notes = (
@@ -941,11 +1035,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 # avoids FOR UPDATE + nullable LEFT JOIN issue; workspace is
                 # assigned via post-save signal.
                 score, _ = Score.no_workspace_objects.update_or_create(
-                    **{f"{fk_field}_id": source_obj.pk},
-                    label_id=label.pk,
-                    annotator_id=request.user.pk,
-                    queue_item=queue_item,
-                    deleted=False,
+                    **own_score_lookup,
                     defaults={
                         "source_type": source_type,
                         "value": value,
@@ -965,6 +1055,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     },
                 )
                 created_scores.append(score)
+                written_label_ids.append(label.pk)
 
             # span_notes is None when the field was omitted from the request.
             # For call annotations, labels save on the trace while item notes
@@ -1031,13 +1122,13 @@ class ScoreViewSet(viewsets.ModelViewSet):
             # so a failure can't poison the transaction that just wrote the
             # Score rows. Single hooks per side-effect (not N) since both
             # operate on the source object, not per-score.
-            if active_label_ids:
+            if written_label_ids:
                 # Only the resolved copy's scores; see create().
                 transaction.on_commit(
                     lambda: _safe_auto_create_queue_items_for_default_queues(
                         source_type,
                         source_obj,
-                        active_label_ids,
+                        written_label_ids,
                         request.organization,
                         score_project_id=tracer_project_id or None,
                     )
@@ -1047,12 +1138,17 @@ class ScoreViewSet(viewsets.ModelViewSet):
                         source_type, source_obj, request.user
                     )
                 )
+            if cleared_any and queue_item.status == QueueItemStatus.COMPLETED.value:
+                # A cleared required label leaves the completed item short.
+                transaction.on_commit(lambda: _safe_reopen_queue_item(queue_item))
 
         return self._gm.success_response(
-            {
-                "scores": ScoreSerializer(created_scores, many=True).data,
-                "errors": errors,
-            }
+            _bulk_scores_result(
+                scores=ScoreSerializer(created_scores, many=True).data,
+                errors=errors,
+                failed_reasons=failed_reasons,
+                success_labels=[str(label_id) for label_id in written_label_ids],
+            )
         )
 
     def _can_mutate_score(self, request, score):
@@ -1081,6 +1177,12 @@ class ScoreViewSet(viewsets.ModelViewSet):
             return self._gm.bad_request(
                 "You do not have permission to update this score."
             )
+        if "value" in request.validated_data:
+            value_error = _single_score_value_error(
+                score.label, request.validated_data["value"]
+            )
+            if value_error:
+                return self._gm.bad_request(value_error)
 
         update_fields = []
         for field_name in ("value", "notes", "score_source"):
@@ -1385,4 +1487,8 @@ class ScoreViewSet(viewsets.ModelViewSet):
         score.deleted = True
         score.deleted_at = timezone.now()
         score.save(update_fields=["deleted", "deleted_at", "updated_at"])
+        queue_item = score.queue_item if score.queue_item_id else None
+        if queue_item and queue_item.status == QueueItemStatus.COMPLETED.value:
+            # Same as a bulk clear: a deleted required label reopens the item.
+            transaction.on_commit(lambda: _safe_reopen_queue_item(queue_item))
         return self._gm.success_response({"deleted": True})

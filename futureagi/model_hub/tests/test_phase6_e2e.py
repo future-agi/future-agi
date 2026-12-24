@@ -701,9 +701,9 @@ class TestScoreValueFormatRoundtrip:
             "observation_span",
             observation_span.id,
             numeric_label,
-            {"value": 72.5},
+            {"value": 72},
         )
-        assert scores[0]["value"] == {"value": 72.5}
+        assert scores[0]["value"] == {"value": 72}
 
     def test_score_with_notes_roundtrip(
         self, auth_client, observation_span, star_label
