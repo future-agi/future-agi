@@ -5,10 +5,12 @@ Per batch of BATCH units: the credit caps are checked first (a project out
 of credits is paused, and nothing more is read); the units' text is loaded
 and read (``read.read_unit``, in basic mode when the organization may not
 use the model or after three failed calls in a row); each lens answer is
-embedded; the unit's attributes, evals and numbers are added; the reading is
-stored (``store.upsert_fact``) and sorted (``assign.assign_fact``); and the
-units read with the model are billed on Topics' own credit line. Basic reads
-cost nothing.
+embedded, and the model is asked which topic it belongs in (``assign.ask``);
+the unit's attributes, evals and numbers are added; the reading is stored
+(``store.upsert_fact``) and sorted (``assign.assign_fact``); and the units
+read with the model are billed on Topics' own credit line. Basic reads cost
+nothing, and neither does a conversation read before word for word: it takes
+that reading, so the same text is never read, or sorted, two ways.
 
 With ``lenses`` given (a new grouping on a live project), only those lenses'
 answers and vectors are merged into the stored readings; units without a
@@ -25,6 +27,7 @@ reading failed is noted and tried again later (``_note_unread``).
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import re
 import threading
@@ -37,7 +40,15 @@ from django.db import transaction
 
 from ee.agenthub.insights.facets import says_nothing
 from ee.agenthub.insights.llm import InsightModelError, Spend
-from ee.agenthub.topics import assign, attribute_lens, basic, embed, read, summarise
+from ee.agenthub.topics import (
+    assign,
+    attribute_lens,
+    basic,
+    choose,
+    embed,
+    read,
+    summarise,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -208,12 +219,6 @@ class _Reader:
         return reading, mode
 
 
-def _answer_text(answer: dict | None) -> str:
-    label = str((answer or {}).get("label") or "").strip()
-    text = str((answer or {}).get("answer") or "").strip()
-    return f"{label}. {text}" if label and text else (label or text)
-
-
 def _embed_all(
     readings: dict, lenses: list[dict], pinned: str | None, *, local_only=False
 ):
@@ -227,7 +232,7 @@ def _embed_all(
         for lens in lenses:
             if lens.get("mode") == "list":
                 continue
-            text = _answer_text((reading.get("lenses") or {}).get(lens["id"]))
+            text = choose.statement((reading.get("lenses") or {}).get(lens["id"]))
             if text:
                 keys.append((unit_id, lens["id"]))
                 texts.append(text)
@@ -323,8 +328,13 @@ def fact_fields(
     vectors: dict | None,
     embed_model: str,
     now: datetime,
+    mark: str = "",
 ) -> dict:
-    """Everything a fact stores for one full reading."""
+    """Everything a fact stores for one full reading. A model's reading keeps
+    the ``mark`` of what it comes from beside the lenses' answers."""
+    from tracer.services.topics.same import MARK
+
+    marked = {MARK: mark} if mark and mode == read.MODEL else {}
     started = (
         _parse_time((numbers or {}).get("started_at"))
         or getattr(unit_text, "time", None)
@@ -359,7 +369,8 @@ def fact_fields(
                 ),
             }
             for lens in lenses
-        },
+        }
+        | marked,
         "outcome": str(reading.get("outcome") or "unclear"),
         "sentiment": _sentiment(reading.get("sentiment")),
         "feeling": str(reading.get("feeling") or ""),
@@ -468,10 +479,54 @@ def _sort_by_attribute(project, config, unit, batch, lenses, existing, totals):
             totals["basic"] += 1
 
 
+def _marks(ready, lenses, config, existing=None) -> dict[str, str]:
+    """{unit id: the mark of what its reading comes from} (``read.mark_of``).
+    With ``existing`` facts (a new grouping's sort reads one more lens of
+    units already read) it is the mark beside each stored reading."""
+    from tracer.services.topics import same, store
+
+    marks = {}
+    for unit_text in ready:
+        unit_id = store.canonical_unit_id(unit_text.unit_id)
+        if existing is None:
+            mark = read.mark_of(
+                unit_text,
+                lenses,
+                agent_description=str(getattr(config, "agent_description", "") or ""),
+                redact_pii=bool(config.redact_pii),
+                reading_model=getattr(config, "reading_model", None) or "fast",
+            )
+        else:
+            stored = existing[unit_id].lens_readings or {}
+            mark = str(stored.get(same.MARK) or "")
+        if mark:
+            marks[unit_id] = mark
+    return marks
+
+
+def _split_repeats(ready, marks: dict, known: dict) -> tuple[list, dict[str, str]]:
+    """The units to read, and {unit id: the batch's first unit with the same
+    mark} of those that take a reading made before or of that first unit."""
+    from tracer.services.topics import store
+
+    first: dict[str, str] = {}
+    to_read, repeats = [], {}
+    for unit_text in ready:
+        unit_id = store.canonical_unit_id(unit_text.unit_id)
+        mark = marks.get(unit_id)
+        if mark and (mark in known or mark in first):
+            repeats[unit_id] = first.get(mark, unit_id)
+            continue
+        if mark:
+            first[mark] = unit_id
+        to_read.append(unit_text)
+    return to_read, repeats
+
+
 def _drain_batch(
     project, config, unit, batch, lenses, reason, restricted, gate_denied, totals
 ):
-    from tracer.services.topics import store
+    from tracer.services.topics import same, store
 
     now = _now()
     window = (now - DATA_WINDOW, now + timedelta(minutes=5))
@@ -530,11 +585,20 @@ def _drain_batch(
     if not ready:
         return
     spend = Spend()
+    marks = (
+        {}
+        if gate_denied
+        else _marks(ready, lenses, config, existing if restricted else None)
+    )
+    known = same.read_before(
+        project, unit, marks.values(), lenses=[lens["id"] for lens in lenses]
+    )
+    to_read, repeats = _split_repeats(ready, marks, known)
     reader = _Reader(lenses, config, spend, basic_only=gate_denied)
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        results = list(pool.map(reader.one, ready))
+        results = list(pool.map(reader.one, to_read))
     readings: dict[str, tuple[dict, str]] = {}
-    for unit_text, (reading, mode) in zip(ready, results, strict=True):
+    for unit_text, (reading, mode) in zip(to_read, results, strict=True):
         if reading is None and reader.switched:
             reading, mode = basic.basic_reading(unit_text.content, lenses), read.BASIC
         if reading is None:
@@ -548,6 +612,16 @@ def _drain_batch(
                 unit_text.content, lenses, redact_pii=config.redact_pii
             )
         readings[store.canonical_unit_id(unit_text.unit_id)] = (reading, mode)
+    read_now = set(readings)
+    for unit_id, first in repeats.items():
+        if marks[unit_id] in known:
+            stored_reading = read.copied(known[marks[unit_id]], lenses)
+            readings[unit_id] = (stored_reading, read.MODEL)
+        elif first in readings:
+            reading, mode = readings[first]
+            readings[unit_id] = (copy.deepcopy(reading), mode)
+        else:
+            totals["failed"] += 1
     if not readings:
         return
     if attribute_lens.of(lenses):
@@ -570,6 +644,13 @@ def _drain_batch(
         local_only=gate_denied
         or all(mode == read.BASIC for _, mode in readings.values()),
     )
+    by_model = {
+        unit_id: reading
+        for unit_id, (reading, mode) in readings.items()
+        if mode == read.MODEL
+    }
+    # Asked before the transaction: a model call never holds a lock.
+    chosen = assign.ask(project, lenses, by_model, spend) if by_model else {}
     with transaction.atomic():
         store.lock_for_write(project, config)
         if embed_model and not pinned:
@@ -579,7 +660,7 @@ def _drain_batch(
             config.embed_model = embed_model
         lens_ids = {lens["id"] for lens in lenses}
         model_reads = 0
-        frozen_centroids: dict[str, tuple[int, list]] = {}
+        frozen_centroids: dict[str, Any] = {}
         for unit_id, (reading, mode) in readings.items():
             unit_text = texts.get(unit_id) or next(
                 (t for t in ready if store.canonical_unit_id(t.unit_id) == unit_id),
@@ -607,10 +688,13 @@ def _drain_batch(
                     fields["embed_model"] = embed_model
                 fact = store.upsert_fact(project, unit, unit_id, **fields)
             else:
+                mark = marks.get(unit_id, "") if mode == read.MODEL else ""
                 fact = store.upsert_fact(
                     project,
                     unit,
                     unit_id,
+                    # Found again by the next unit with this conversation.
+                    ids=same.reading_ids(project, unit, mark),
                     **fact_fields(
                         reading,
                         mode,
@@ -623,14 +707,22 @@ def _drain_batch(
                         vectors=vectors.get(unit_id),
                         embed_model=embed_model,
                         now=now,
+                        mark=mark,
                     ),
                 )
-            assign.assign_fact(project, fact, lenses, frozen_centroids=frozen_centroids)
+            assign.assign_fact(
+                project,
+                fact,
+                lenses,
+                frozen_centroids=frozen_centroids,
+                chosen=chosen,
+            )
             if mode == read.BASIC:
                 totals["basic"] += 1
             else:
                 totals["summarised"] += 1
-                model_reads += 1
+                # A repeat was not read again, so it is not billed.
+                model_reads += unit_id in read_now
             totals["read"] += 1
         billing = totals.get("_billing")
         if billing is not None and model_reads > 0:

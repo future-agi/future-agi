@@ -21,7 +21,7 @@ from ee.agenthub.insights.facets import OUTCOMES
 from ee.agenthub.insights.llm import InsightModelError, InsightModelSetupError
 from ee.agenthub.insights.tests import seeded_support as seed
 from ee.agenthub.insights.units import UnitText
-from ee.agenthub.topics import discover, summarise
+from ee.agenthub.topics import design, discover, summarise
 from tracer.services import instant_eval_rows as rows
 
 pytestmark = pytest.mark.unit
@@ -221,6 +221,9 @@ class World:
             monkeypatch.setattr(units, "_user_labels", lambda ids: {})
         monkeypatch.setattr(summarise, "chat_json", self.summarise_reply)
         monkeypatch.setattr(clustering, "chat_json", _clustering_reply)
+        # Topics are not designed here but grouped by their vectors, as when
+        # the model can't take the whole sample (``test_design`` covers it).
+        monkeypatch.setattr(design, "chat_json", self.no_model)
         monkeypatch.setattr(clustering, "vectorise", self.never)
         monkeypatch.setattr(eval_clustering, "embed_texts", self.embed_texts)
         if serving is not None:
@@ -229,6 +232,10 @@ class World:
     @staticmethod
     def never(*args, **kwargs):
         raise AssertionError("TF-IDF vectorising was used")
+
+    @staticmethod
+    def no_model(*args, **kwargs):
+        raise InsightModelError("The model could not be used", unavailable=True)
 
     def count_population(self, project_id, unit, filters, **kwargs):
         self.counted.append((project_id, unit, copy.deepcopy(filters)))
@@ -469,7 +476,7 @@ class TestTopicsPerLens:
         language = "Write every name and description in German."
         assert contexts
         assert all(c.startswith("Agent: A parcel helper\n") for c in contexts)
-        assert all(c.endswith(language) for c in contexts)
+        assert all(f"\n{language}\n" in c for c in contexts)
         assert any(
             "Report question: What are users trying to do?" in c for c in contexts
         )

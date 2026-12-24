@@ -10,12 +10,21 @@ Reading goes through ``ee.agenthub.topics.read.read_unit``, which falls back
 to a basic reading without a model when no model can be used (CONTRACT C3),
 so a preview never stops for want of a provider.
 
-A lens the model answers freely (``auto``) is grouped as Insights groups a
-report: each unit's answer is embedded, k-means makes the base clusters, each
-is named against its nearest outside answers (``naming.name_group``: the
-thinking model, else the group's most distinctive words) and, when every
-name came from the model, organised under a few top-level topics. A lens
-with the project's own labels (``list``) is grouped by those labels.
+For a lens the model answers freely (``auto``) the thinking model designs the
+topics from the answers of the whole sample (``design``) and the fast model
+sorts each answer into them (``choose``), as the sessions read later are
+sorted. While a good part of the answers is in none, topics are designed for
+those as well; a topic that takes too few is given up.
+
+Where no model can do that, the answers are grouped by their vectors: k-means
+makes the base clusters, each is named against its nearest outside answers
+(``naming.name_group``: the thinking model, else the group's most distinctive
+words) and, when every name came from the model, organised under a few
+top-level topics. A group without a theme is no topic, and each answer is
+sorted by its vector, as those of later sessions are (``assign.place``).
+
+An answer in none of the topics is in no topic. A lens with the project's own
+labels (``list``) is grouped by those labels.
 
 Embeddings come from ``ee.agenthub.topics.embed.embed_texts``: model
 serving, else the configured provider, else a fixed hashing vectoriser that
@@ -36,19 +45,22 @@ on, which stores them as facts and centroids).
 
 from __future__ import annotations
 
+import copy
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import Any
 
 import numpy as np
 import structlog
 
-from ee.agenthub.insights import clustering, facets, units
+from ee.agenthub.insights import clustering, units
 from ee.agenthub.insights.facets import OUTCOMES
 from ee.agenthub.insights.llm import InsightModelError, InsightModelSetupError, Spend
-from ee.agenthub.topics import attribute_lens, summarise
+from ee.agenthub.topics import assign, attribute_lens, choose, design, summarise
+from ee.agenthub.topics.naming import is_leftover
+from ee.agenthub.topics.read import mark_of
 from tracer.services import instant_eval_rows as rows
 from tracer.services.analysis_retention import source_time
 from tracer.services.topics import session_source
@@ -74,6 +86,10 @@ LOAD_BATCH = 200
 SUMMARISE_WORKERS = 8
 NAMING_WORKERS = 6
 LANGUAGE_CHARS = 40
+# While more than this share of a lens's answers is in no topic, topics are
+# designed for those too, at most MORE_ROUNDS times.
+MORE_SHARE = 0.1
+MORE_ROUNDS = 2
 
 EMBEDDINGS_UNAVAILABLE = (
     "Topics can't be found right now because the embedding service is not "
@@ -281,9 +297,11 @@ def _summarise_all(
     keep=False,
 ):
     """{unit id: reading} for the units that could be read, and how many
-    could not. Without a basic fallback, after a setup error no other call
-    can succeed, so the units not started yet are left and the error is
-    raised. With ``keep`` the whole reading is kept, with its reading mode."""
+    could not. Units with the same text are read once and share the reading.
+    Without a basic fallback, after a setup error no other call can succeed,
+    so the units not started yet are left and the error is raised. With
+    ``keep`` the whole reading is kept, with its reading mode and the
+    ``mark`` of what it comes from (``read.mark_of``)."""
     read_unit = _reader()
     stopped: list[InsightModelSetupError] = []
 
@@ -324,20 +342,34 @@ def _summarise_all(
             return unit.unit_id, None, True, MODEL
         return unit.unit_id, reading, False, mode
 
+    marks = {
+        unit_text.unit_id: mark_of(
+            unit_text,
+            lenses,
+            agent_description=agent_description,
+            redact_pii=redact_pii,
+            reading_model=reading_model,
+        )
+        for unit_text in sessions
+    }
+    first: dict[str, Any] = {}
+    for unit_text in sessions:
+        first.setdefault(marks[unit_text.unit_id], unit_text)
     readings: dict[str, dict] = {}
     failed = 0
     with ThreadPoolExecutor(max_workers=SUMMARISE_WORKERS) as pool:
-        results = pool.map(one, sessions)
-        for unit_text, (unit_id, reading, lost, mode) in zip(
-            sessions, results, strict=True
-        ):
+        read = dict(zip(first, pool.map(one, first.values()), strict=True))
+        for unit_text in sessions:
+            unit_id, mark = unit_text.unit_id, marks[unit_text.unit_id]
+            _, reading, lost, mode = read[mark]
             failed += lost
             if reading is None:
                 continue
             if keep:
                 started = getattr(unit_text, "time", None)
                 readings[unit_id] = {
-                    **reading,
+                    **copy.deepcopy(reading),
+                    "mark": mark if (mode or MODEL) == MODEL else "",
                     "reading_mode": mode or MODEL,
                     "started_at": started.isoformat() if started else None,
                     "user_id": getattr(unit_text, "user_id", "") or "",
@@ -355,18 +387,9 @@ def _summarise_all(
     return readings, failed
 
 
-def _question(lens: dict) -> str:
-    if lens.get("question"):
-        return cast(str, lens["question"])
-    if lens["id"] in summarise.BUILT_IN:
-        return facets.LENSES[summarise.BUILT_IN[lens["id"]]].title
-    # A map-only lens (CONTRACT C4) reads its instruction.
-    return str(lens.get("instruction") or "What the agent did")
-
-
 def _context(lens: dict, agent_description: str, naming_language: str) -> str:
     agent = " ".join(agent_description.split()) or "an AI application"
-    lines = [f"Agent: {agent}", f"Report question: {_question(lens)}"]
+    lines = [f"Agent: {agent}", f"Report question: {choose.question_of(lens)}"]
     language = " ".join(str(naming_language or "").split())[:LANGUAGE_CHARS]
     if language:
         lines.append(f"Write every name and description in {language}.")
@@ -377,22 +400,9 @@ def _included(lens: dict, reading: dict) -> bool:
     """Whether a session takes part in a lens's topics, decided as Insights
     decides it for the lens (no backed failure, no shortfall topic)."""
     answer = reading["lenses"].get(lens["id"], {})
-    lens_key = summarise.BUILT_IN.get(lens["id"], "custom")
-    return facets.included(
-        {
-            "lens_answer": answer.get("answer", ""),
-            "failure_present": reading["failure_present"],
-            "attributes": {},
-        },
-        lens_key,
-        [],
+    return assign.takes_part(
+        lens["id"], answer.get("answer", ""), reading["failure_present"]
     )
-
-
-def _item_text(answer: dict) -> str:
-    label = answer.get("label", "").strip()
-    text = answer.get("answer", "").strip()
-    return f"{label}. {text}" if label else text
 
 
 def _namer():
@@ -449,13 +459,200 @@ def _name_groups(
         return list(pool.map(one, asks))
 
 
-def _cluster(items, context: str, spend: Spend, *, basic_only=False, pinned=None):
+def choices_of(drafts: list[design.Draft]) -> list[choose.Choice]:
+    """The designed topics as ``choose`` offers them: each topic after its
+    subtopics, keyed by its place ("2", "2.0")."""
+    choices = []
+    for t, top in enumerate(drafts):
+        choices += [
+            choose.Choice(f"{t}.{s}", sub.name, sub.description, under=top.name)
+            for s, sub in enumerate(top.subtopics)
+        ]
+        choices.append(
+            choose.Choice(
+                str(t), top.name, top.description, has_subs=bool(top.subtopics)
+            )
+        )
+    return choices
+
+
+def _designed(
+    items,
+    context: str,
+    question: str,
+    spend: Spend,
+    chosen_for: set | None = None,
+    silence: bool = True,
+):
+    """[(topic node, its subtopic nodes)] of the topics the model designs for
+    the items, each holding the items the model sorts into it; None when it
+    can't or finds none. An item may be in no topic. A subtopic that takes
+    too few is folded into its topic, a topic that does is given up. The keys
+    of the items the model sorted, into a topic or none, are added to
+    ``chosen_for``. ``silence``: whether an answer may say that nothing was
+    observed (``design.may_be_silent``)."""
+    by_text: dict[str, list[str]] = {}
+    for item in items:
+        by_text.setdefault(item.text, []).append(item.key)
+    every = [item.text for item in items]
+    try:
+        drafts = design.design(every, context=context, spend=spend, silence=silence)
+        if not drafts:
+            return None
+        chosen = _chosen(drafts, every, question, spend)
+    except InsightModelError:
+        logger.warning("topics_design_skipped", items=len(items))
+        return None
+    try:
+        for _ in range(MORE_ROUNDS):
+            left = [text for text in every if chosen.get(text) is None]
+            if len(left) <= MORE_SHARE * len(every):
+                break
+            more = design.design(
+                left,
+                context=context,
+                spend=spend,
+                existing=drafts,
+                # Counted over the whole sample, as ``folded`` does.
+                holding=design.least(len(items)),
+                silence=silence,
+            )
+            if not more:
+                break
+            drafts += more
+            chosen.update(_chosen(drafts, left, question, spend))
+    except InsightModelError:
+        # What fits none of the topics found so far is in none; the nightly
+        # run looks at it again (``grow``).
+        logger.warning("topics_design_cut_short", items=len(items))
+    held: dict[str | None, list[str]] = {}
+    for text, key in chosen.items():
+        held.setdefault(key, []).extend(by_text[text])
+    nodes = [
+        (
+            _node(top, members, level=1),
+            [_node(sub, mine, level=2) for sub, mine in subs],
+        )
+        for top, members, subs in folded(drafts, held, design.least(len(items)))
+    ]
+    if nodes and chosen_for is not None:
+        silent = [str(t) for t, draft in enumerate(drafts) if draft.silent]
+        for key in (None, *silent):
+            chosen_for.update(held.get(key, []))
+        for top, _ in nodes:
+            chosen_for.update(top.members)
+    return nodes or None
+
+
+def folded(drafts: list[design.Draft], held: dict, least: int) -> list[tuple]:
+    """[(topic, its members, [(subtopic, its members)])] of the drafts, from
+    what each holds under its ``choices_of`` key. A subtopic holding fewer
+    than ``least`` is folded into its topic, a topic holding fewer is left
+    out, and one subtopic alone is too: it says nothing its topic doesn't. The
+    draft that gathers silence is no topic; the log says how much was left out
+    under which name."""
+    kept = []
+    for t, top in enumerate(drafts):
+        members = list(held.get(str(t), []))
+        if top.silent:
+            logger.info("topics_silence_left_out", topic=top.name, held=len(members))
+            continue
+        subs = []
+        for s, sub in enumerate(top.subtopics):
+            mine = held.get(f"{t}.{s}", [])
+            members += mine
+            if len(mine) >= least:
+                subs.append((sub, mine))
+        if len(members) >= least:
+            kept.append((top, members, subs if len(subs) > 1 else []))
+    return kept
+
+
+def _chosen(drafts, texts: list[str], question: str, spend: Spend) -> dict:
+    """{text: key of its topic or None}. InsightModelError when most of the
+    texts got no answer."""
+    return choose.answers(question, choices_of(drafts), texts, spend)
+
+
+def _node(draft: design.Draft, members: list[str], *, level: int):
+    return clustering.Node(
+        id=clustering._new_id(),
+        name=draft.name,
+        description=draft.description,
+        level=level,
+        members=list(members),
+    )
+
+
+def _settled(nodes, by_key: dict, embed_model: str):
+    """The groups with each item where its vector puts it (``assign.place``):
+    the rule the sessions read later are sorted by, so the sample is sorted
+    no more loosely than they are. A group left with none is dropped."""
+
+    def centre(node):
+        mean = np.mean([by_key[key] for key in node.members], axis=0)
+        length = float(np.linalg.norm(mean))
+        return [float(x) for x in (mean / length if length else mean)]
+
+    centroids = []
+    for top, subs in nodes:
+        centroids.append({"topic_id": top.id, "vector": centre(top)})
+        centroids += [
+            {"topic_id": sub.id, "parent_id": top.id, "vector": centre(sub)}
+            for sub in subs
+        ]
+    keys = list(by_key)
+    held: dict[str | None, list[str]] = {}
+    spots = assign.place([by_key[key] for key in keys], centroids, embed_model)
+    for key, (topic_id, sub_id, _) in zip(keys, spots, strict=True):
+        for node_id in (topic_id, sub_id):
+            if node_id:
+                held.setdefault(node_id, []).append(key)
+    settled = []
+    for top, subs in nodes:
+        if not held.get(top.id):
+            continue
+        top.members = held[top.id]
+        kept = [sub for sub in subs if held.get(sub.id)]
+        for sub in kept:
+            sub.members = held[sub.id]
+        settled.append((top, kept))
+    return settled
+
+
+def _cluster(
+    items,
+    context: str,
+    question: str,
+    spend: Spend,
+    *,
+    basic_only=False,
+    pinned=None,
+    chosen_for: set | None = None,
+    silence: bool = True,
+):
     """([(topic node, its subtopic nodes)], {item key: vector}, embed_model,
-    {node id: named_by}) for one lens's items. Groups named by their words,
-    not the model, stay flat: organising them needs the model too."""
+    {node id: named_by}) for one lens's items: the topics the model designs
+    for them (``chosen_for``, ``silence``: ``_designed``), else the groups
+    their vectors make."""
     vectors, embed_model = _vectors(
         [item.text for item in items], local_only=basic_only, pinned=pinned
     )
+    by_key = {item.key: vectors[index] for index, item in enumerate(items)}
+    if not basic_only:
+        nodes = _designed(items, context, question, spend, chosen_for, silence)
+        if nodes is not None:
+            named_by = {n.id: MODEL for top, subs in nodes for n in (top, *subs)}
+            return nodes, by_key, embed_model, named_by
+    nodes, named_by = _grouped(items, vectors, context, spend, basic_only=basic_only)
+    return _settled(nodes, by_key, embed_model), by_key, embed_model, named_by
+
+
+def _grouped(items, vectors, context: str, spend: Spend, *, basic_only=False):
+    """([(topic node, its subtopic nodes)], {node id: named_by}) of the
+    groups the items' vectors make. Groups named by their words, not the
+    model, stay flat: organising them needs the model too. A group without a
+    theme of its own is left out."""
     n = len(items)
     labels = clustering.kmeans(
         vectors, clustering.base_cluster_count(n), min_size=3 if n < 300 else 5
@@ -466,6 +663,8 @@ def _cluster(items, context: str, spend: Spend, *, basic_only=False, pinned=None
     by_name: dict[str, clustering.Node] = {}
     named_by: dict[str, str] = {}
     for group, (name, description, namer) in zip(groups, names, strict=True):
+        if is_leftover(name):
+            continue
         members = [items[i].key for i in group]
         existing = by_name.get(name.lower())
         if existing:  # two clusters the model saw as one theme
@@ -481,19 +680,21 @@ def _cluster(items, context: str, spend: Spend, *, basic_only=False, pinned=None
         by_name[name.lower()] = node
         named_by[node.id] = namer or MODEL
         subs.append(node)
-    by_key = {item.key: vectors[index] for index, item in enumerate(items)}
     flat: list[tuple[clustering.Node, list]] = [(sub, []) for sub in subs]
     if len(subs) <= 3 or any(namer == KEYWORDS for namer in named_by.values()):
-        return flat, by_key, embed_model, named_by
+        return flat, named_by
     try:
         tops = clustering.organise(subs, context, spend)
     except InsightModelError:
         logger.warning("topics_organise_skipped", groups=len(subs))
-        return flat, by_key, embed_model, named_by
+        return flat, named_by
+    tops = [top for top in tops if not is_leftover(top.name)]
     for top in tops:
         named_by.setdefault(top.id, MODEL)
-    nodes = [(top, [s for s in subs if s.parent_id == top.id]) for top in tops]
-    return nodes, by_key, embed_model, named_by
+    return (
+        [(top, [s for s in subs if s.parent_id == top.id]) for top in tops],
+        named_by,
+    )
 
 
 def _by_label(lens: dict, readings: dict) -> list[tuple[clustering.Node, list]]:
@@ -531,7 +732,7 @@ def _lens_items(lens, readings) -> list:
     return [
         clustering.Item(
             key=session_id,
-            text=_item_text(reading["lenses"].get(lens["id"], {})),
+            text=choose.statement(reading["lenses"].get(lens["id"])),
         )
         for session_id, reading in readings.items()
         if _included(lens, reading)
@@ -548,10 +749,11 @@ def _lens_topics(
     keep=False,
     basic_only=False,
     pinned=None,
+    chosen_for: set | None = None,
 ):
     """(the lens's topics, {unit id: vector} when kept, embed_model). A list
     lens is grouped by its labels; with ``keep`` its answers are embedded
-    too, so its topics get centroids."""
+    too, so its topics get centroids. ``chosen_for``: ``_designed``."""
     vectors: dict = {}
     embed_model = ""
     named_by: dict[str, str] = {}
@@ -562,7 +764,7 @@ def _lens_topics(
             items = [
                 clustering.Item(
                     key=session_id,
-                    text=_item_text(reading["lenses"].get(lens["id"], {})),
+                    text=choose.statement(reading["lenses"].get(lens["id"])),
                 )
                 for session_id, reading in readings.items()
             ]
@@ -577,7 +779,14 @@ def _lens_topics(
             return [], {}, ""
         context = _context(lens, agent_description, naming_language)
         nodes, vectors, embed_model, named_by = _cluster(
-            items, context, spend, basic_only=basic_only, pinned=pinned
+            items,
+            context,
+            choose.question_of(lens),
+            spend,
+            basic_only=basic_only,
+            pinned=pinned,
+            chosen_for=chosen_for,
+            silence=design.may_be_silent(lens["id"]),
         )
     topics = []
     for top, children in nodes:
@@ -635,9 +844,10 @@ def discover(
     each ``{lens, name, description, sessions, outcomes, session_ids,
     subtopics}``. With ``keep`` each topic also says who named it
     (``named_by``), and the result carries ``readings`` ({unit id: the whole
-    reading with its ``reading_mode``}) and ``vectors`` ({lens: {unit id:
-    vector}}). A drawn unit past the organization's retention, or with an
-    unknown arrival under a finite one, is not read.
+    reading with its ``reading_mode``}), ``vectors`` ({lens: {unit id:
+    vector}}) and ``chosen`` ({lens: the unit ids a model sorted, into a
+    topic or none}). A drawn unit past the organization's retention, or with
+    an unknown arrival under a finite one, is not read.
 
     Raises ValueError with no lens to read or for a project that can't be
     found (``PopulationUnavailable``, also a ValueError, when the scope can't
@@ -666,6 +876,7 @@ def discover(
     if keep:
         result["readings"] = {}
         result["vectors"] = {}
+        result["chosen"] = {}
     if not session_ids:
         return result
     loaded = {}
@@ -711,6 +922,7 @@ def discover(
         )
     result["summarised"] = len(readings)
     for lens in resolved:
+        chosen_for: set[str] = set()
         topics, vectors, embed_model = _lens_topics(
             lens,
             readings,
@@ -720,12 +932,14 @@ def discover(
             keep=keep,
             basic_only=basic_only,
             pinned=pinned or (result["embed_model"] if basic_only else None),
+            chosen_for=chosen_for,
         )
         result["topics"].extend(topics)
         if embed_model:
             result["embed_model"] = embed_model
         if keep:
             result["vectors"][lens["id"]] = vectors
+            result["chosen"][lens["id"]] = chosen_for
     if keep:
         result["readings"] = readings
     # Why sampled units were not summarised, by count (never their text):

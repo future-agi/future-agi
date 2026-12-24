@@ -54,6 +54,12 @@ _COUNTED_STATUSES = ("live", "paused_credits", "backfilling")
 PAUSED = "paused_credits"
 LIVE = "live"
 CREDITS = "credits"
+# Tokens sorting one session into the topics of the three built-in lenses takes
+# (``choose``), on the fast model whatever model reads: measured with Claude
+# Haiku 5.5 on real chats, a third of which fell short, with 23 to 38 topics a
+# lens and five sessions a question. One alone takes three times as much, 25
+# together less than half.
+SORT_TOKENS = (1_200, 320)
 
 
 def _now() -> datetime:
@@ -84,14 +90,15 @@ def _read_price(reading_model, read=READ_TOKENS) -> float:
 
 
 def _own_read_price(project, reading_model) -> float:
-    """One of the project's sessions read on ``reading_model``, in USD, for
-    the caps: the usual estimate or, where its sessions took more than that
-    this month and in the last OWN_COST_DAYS, what they did take, as long ones
-    do. Never more than the longest that is sent takes, so what an earlier
-    reading model cost holds nothing back for long."""
+    """One of the project's sessions read on ``reading_model`` and sorted, in
+    USD, for the caps: the usual estimate or, where its sessions took more
+    than that this month and in the last OWN_COST_DAYS, what they did take
+    (both are charged as one), as long ones do. Never more than the longest
+    that is sent takes, so what an earlier reading model cost holds nothing
+    back for long."""
     from tracer.models.topics import TopicCreditEntry
 
-    usual = _read_price(reading_model)
+    usual = _read_price(reading_model) + _sort_price()
     now = _now()
     spent = TopicCreditEntry.objects.filter(
         project_id=project.pk,
@@ -101,7 +108,8 @@ def _own_read_price(project, reading_model) -> float:
     if expected <= 0:
         return usual
     own = usual * float(spent["credits"]) / expected
-    return min(max(usual, own), _read_price(reading_model, LONG_READ_TOKENS))
+    longest = _read_price(reading_model, LONG_READ_TOKENS) + _sort_price()
+    return min(max(usual, own), longest)
 
 
 def applies(organization) -> bool:
@@ -109,13 +117,18 @@ def applies(organization) -> bool:
     return organization is not None and insights_billing.applies()
 
 
+def _sort_price() -> float:
+    """One session sorted into its topics, in USD (an estimate)."""
+    return insights_billing.price(FAST, SORT_TOKENS)
+
+
 def price_per_1k(reading_model) -> float | None:
-    """About what 1,000 sessions cost to read on ``reading_model``, in
-    credits; None where nothing is billed or the price is unknown. An
-    estimate: the charge is the actual model cost."""
+    """About what 1,000 sessions cost to read on ``reading_model`` and to
+    sort, in credits; None where nothing is billed or the price is unknown.
+    An estimate: the charge is the actual model cost."""
     if not insights_billing.applies():
         return None
-    usd = 1000 * _read_price(reading_model)
+    usd = 1000 * (_read_price(reading_model) + _sort_price())
     credits = insights_billing.credits(usd)
     return round(credits, 1) if credits > 0 else None
 

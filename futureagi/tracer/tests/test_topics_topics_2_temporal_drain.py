@@ -20,7 +20,11 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from tfc.temporal.topics import drain as live
-from tracer.models.topics import TopicConfig, TopicConfigStatus
+from tracer.models.topics import (
+    TopicConfig,
+    TopicConfigStatus,
+    TopicTaxonomyVersion,
+)
 from tracer.services.topics import unread
 from tracer.services.topics.explore import hurt_snapshot
 from tracer.tests._topics import elsewhere, switch_on
@@ -514,6 +518,49 @@ def test_sweep_requires_the_original_organization(observe_project, topics_on):
     )["advanced"]
     config.refresh_from_db()
     assert config.last_swept_at is None
+
+
+@pytest.mark.django_db
+def test_a_few_sessions_wait_a_little_for_more(observe_project, topics_on, monkeypatch):
+    """A question that sorts sessions costs about the same for one of them as
+    for several: they are read and sorted together, a few minutes later."""
+    from ee.agenthub.topics import choose
+
+    assert live.QUESTION == choose.BATCH
+    now = timezone.now()
+    monkeypatch.setattr(live, "_now", lambda: now)
+    config = live_config(observe_project, readiness_s=600)
+    TopicTaxonomyVersion.objects.create(project=observe_project, lens="want", version=1)
+    ready = ["a", "b", "c"]
+    monkeypatch.setattr(
+        "tracer.services.topics.sweep.scan", lambda c, now: (list(ready), True)
+    )
+
+    def read(behind, readiness_s=600, **fields):
+        """The units a pass reads with the watermark ``behind`` minutes."""
+        last = now - timedelta(seconds=readiness_s, minutes=behind)
+        TopicConfig.objects.filter(pk=config.pk).update(
+            last_swept_at=last, readiness_s=readiness_s, **fields
+        )
+        found = live.run_sweep_candidates({"project_id": str(observe_project.id)})
+        # Left where it is, the watermark brings them back.
+        assert bool(found["watermark"]) == bool(found["unit_ids"])
+        return found["unit_ids"]
+
+    assert read(4) == [] and read(5) == ready
+    # A question's worth never waits.
+    ready.extend(str(n) for n in range(live.QUESTION - 4))
+    assert read(1) == []
+    ready.append("last")
+    assert read(1) == ready
+    # Never longer than the project waits for a session to end.
+    del ready[3:]
+    assert read(0.5, readiness_s=60) == [] and read(1, readiness_s=60) == ready
+    # No model, no question.
+    assert read(1, basic_only=True) == ready
+    # The first ones make the project's topics.
+    TopicTaxonomyVersion.objects.filter(project=observe_project).delete()
+    assert read(1, basic_only=False) == ready
 
 
 @pytest.mark.django_db
