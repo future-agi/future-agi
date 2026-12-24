@@ -8,7 +8,6 @@ from concurrent.futures import (
     FIRST_COMPLETED,
     Future,
     ThreadPoolExecutor,
-    as_completed,
     wait,
 )
 from contextlib import suppress
@@ -359,13 +358,13 @@ class _SlowFailures:
     def of(self, webhook_id):
         """Those in a row, and at least one for a while after the last."""
         in_a_row, last = self._known.get(webhook_id, (0, 0))
-        lately = time.time() - last < SLOW_LATELY_SECONDS
+        lately = timezone.now().timestamp() - last < SLOW_LATELY_SECONDS
         return max(in_a_row, int(lately))
 
     def count(self, webhook_id, slow_failure):
         in_a_row, last = self._known.get(webhook_id, (0, 0))
         if slow_failure:
-            self._known[webhook_id] = in_a_row + 1, time.time()
+            self._known[webhook_id] = in_a_row + 1, timezone.now().timestamp()
         elif in_a_row:
             self._known[webhook_id] = 0, last
         else:
@@ -576,22 +575,25 @@ class _Senders:
     def finish_after_error(self):
         """Store the result of every POST that ended or is still open. An event
         without a stored result is sent again, though its receiver has it."""
-        self._store_what_can_be_stored(time.monotonic() + 1)
-        for post in as_completed(list(self._open)):
-            # The first error is the one that is passed on.
-            with suppress(BaseException):
-                self._end(post)
-            self._store_what_can_be_stored(time.monotonic() + 1)
+        self._store_what_can_be_stored()
+        while self._open:
+            done, _ = wait(self._open, return_when=FIRST_COMPLETED)
+            for post in done:
+                # The first error is the one that is passed on.
+                with suppress(BaseException):
+                    self._end(post)
+            self._store_what_can_be_stored()
         give_up = time.monotonic() + STORE_AGAIN_SECONDS
         while self._not_stored and time.monotonic() < give_up:
             time.sleep(1)
-            self._store_what_can_be_stored(give_up)
+            self._store_what_can_be_stored()
         for event, _ in self._not_stored:
             logger.error("webhook_event_result_not_stored", event_id=str(event.id))
 
-    def _store_what_can_be_stored(self, until):
+    def _store_what_can_be_stored(self):
         """Try once to store each answer, those that were refused before last.
-        Past ``until`` the others wait for the next time."""
+        After a second the others wait for the next time: the database may hang."""
+        until = time.monotonic() + 1
         self._ended.extend(self._not_stored)
         self._not_stored.clear()
         while self._ended:

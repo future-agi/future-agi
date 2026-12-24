@@ -594,15 +594,17 @@ def test_webhooks_that_answer_only_some_requests_leave_room_for_the_others(
         slow = _webhook(other, f"slow{n}", f"https://slow{n}.example.com/x")
         slow_failures.add(slow, 1, answered_since=True)
         make_event("slow", webhook=slow)
-        receiver.on_post_of[slow.url] = _until_sent(receiver, "answered")
     make_event("answered")
+    # Every request stays open until those that may be open together are.
+    receiver.on_post = _until(
+        lambda: '"answered"' in receiver.sent and _most_slow_ones(receiver) >= 9
+    )
 
     assert deliver_webhook_events() == {"delivered": 16, "failed": 0}
     assert _most_slow_ones(receiver) == 9
 
     # Long after the last request without an answer they are like the others.
     receiver.together.clear()
-    receiver.on_post_of.clear()
     receiver.on_post = _until(lambda: max(map(len, receiver.together)) >= 12)
     for hook in AgentccWebhook.no_workspace_objects.filter(name__startswith="slow"):
         make_event("slow", webhook=hook)
@@ -1015,8 +1017,9 @@ def test_a_run_does_not_wait_for_each_answer_when_the_database_hangs(
     with pytest.raises(OperationalError):
         deliver_webhook_events()
 
-    # The one that failed first, those of one second, and one more at the end.
-    assert len(tries) <= 6
+    # One, those of a second when the first requests ended and when the others did,
+    # and one more at the end.
+    assert len(tries) <= 8
 
 
 def test_a_run_ends_when_the_database_stays_away(receiver, three_webhooks, monkeypatch):
