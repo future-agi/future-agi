@@ -1007,7 +1007,10 @@ describe("A delete that failed", () => {
         updatedAt: minutesAgo(0),
       });
       await act(() => vi.advanceTimersByTimeAsync(15_000));
-      expect(screen.queryByTestId("delete-failed")).toBeNull();
+      // The list is there now; the row's own answer comes after it.
+      await waitFor(() =>
+        expect(screen.queryByTestId("delete-failed")).toBeNull(),
+      );
       expect(get).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
