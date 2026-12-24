@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
@@ -62,6 +62,7 @@ export default function NewTokenDialog({ deployment, onClose }) {
   const press = useRef(null);
   const sending = useRef(false);
   const minted = useRef(false);
+  const bodyId = useId();
 
   const rotate = useDeploymentMutation(
     async (api, { keep, key }) => {
@@ -134,6 +135,10 @@ export default function NewTokenDialog({ deployment, onClose }) {
     old = plan.cutsOff
       ? ""
       : `The token from before no longer works, so every program that calls ${name} needs the new one.`;
+  // Two tokens stop, so the text tells the older one from the current one.
+  const before = plan.lost
+    ? "The access token from before, which your programs use now, stops at once."
+    : "The access token from before, which the current one replaced, stops at once too.";
   const consequence = plan.live
     ? `${name} restarts with the new token and answers no calls for a short time. ${old}`
     : `Nothing is running yet: ${name} starts with the new token.`;
@@ -144,6 +149,7 @@ export default function NewTokenDialog({ deployment, onClose }) {
       onClose={rotate.isPending ? undefined : close}
       maxWidth="xs"
       fullWidth
+      aria-describedby={result === "shown" ? undefined : bodyId}
       PaperProps={replayBlockProps()}
     >
       <DialogTitle sx={{ typography: "m1", fontWeight: 600 }}>
@@ -175,7 +181,7 @@ export default function NewTokenDialog({ deployment, onClose }) {
                 nobody can use it. Make another one.
               </Alert>
             )}
-            <Typography typography="s1" color="text.secondary">
+            <Typography id={bodyId} typography="s1" color="text.secondary">
               {consequence}
             </Typography>
             {plan.cutsOff && (
@@ -184,7 +190,7 @@ export default function NewTokenDialog({ deployment, onClose }) {
                 variant="outlined"
                 data-testid="token-from-before"
               >
-                Programs that still use the token from before stop at once.
+                {before}
                 {plan.earlier &&
                   ` If you do not make another token now, that one works until ${absoluteTime(plan.earlier)}.`}
               </Alert>

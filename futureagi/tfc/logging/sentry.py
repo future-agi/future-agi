@@ -1131,6 +1131,7 @@ _STRUCTURED_EVENTS = (
     "retell_poll_backoff",
     "retell_store_incomplete",
     "retell_watermark_stale",
+    "omega_hub_email_dead",
     # Sign-in callback failures (saml2_auth.views), titled by stage.
     "oauth_callback_failed",
     "oauth_token_exchange_failed",

@@ -102932,6 +102932,10 @@ export type OmegaHubV1ReviewSubmissionsTakeOverCreateBody = {
   [key: string]: unknown;
 };
 
+export type OmegaHubV1ReviewVersionsUnyankCreateBody = {
+  note: string;
+};
+
 export type OmegaHubV1ReviewVersionsYankCreateBody = {
   reason: string;
 };
