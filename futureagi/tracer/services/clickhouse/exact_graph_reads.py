@@ -2139,9 +2139,10 @@ def read_exact_agent_graph(
     """
 
     started = monotonic()
+    filters = _with_topic_units(project_id, list(filters or []), started)
     builder = AgentGraphQueryBuilderV2(
         project_id=str(project_id),
-        filters=list(filters or []),
+        filters=filters,
         annotation_label_ids=_annotation_label_ids_for_filters(project_id, filters),
     )
     if builder.empty_window:
@@ -2405,7 +2406,8 @@ def read_exact_eval_graph(
         raise ValueError("unsupported eval graph aggregation context")
     if aggregation_context in {"session", "user"} and observe_type != "trace":
         raise ValueError("aggregate eval graphs require trace observation mode")
-    if aggregation_context == "session":
+    # The Sessions, Trace and voice call lists open on a topic; a span's do not.
+    if observe_type == "trace":
         filters = _with_topic_units(project_id, filters, started)
     config_id = str(req_data_config.get("id") or "")
     with application_postgres_reads(
@@ -2735,7 +2737,8 @@ def read_exact_annotation_graph(
         raise ValueError("unsupported annotation graph aggregation context")
     if aggregation_context in {"session", "user"} and observe_type != "trace":
         raise ValueError("aggregate annotation graphs require trace observation mode")
-    if aggregation_context == "session":
+    # The Sessions, Trace and voice call lists open on a topic; a span's do not.
+    if observe_type == "trace":
         filters = _with_topic_units(project_id, filters, started)
     label_id = str(req_data_config.get("id") or "")
     with application_postgres_reads(

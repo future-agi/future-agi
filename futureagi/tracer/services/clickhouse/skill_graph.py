@@ -3,6 +3,7 @@
 import hashlib
 import json
 from datetime import UTC, datetime
+from time import monotonic
 
 from django.core.cache import cache
 
@@ -58,6 +59,21 @@ def skill_graph_cache_key(
     )
 
 
+def _of_the_topic(project_id, filters):
+    """The filters with a topic's traces in its place, as the chart without a
+    split reads them; a topic too large to chart is refused as that chart is."""
+    from tracer.services.clickhouse.bounded_graph_reads import BoundedGraphReadError
+    from tracer.services.clickhouse.exact_graph_reads import (
+        ExactGraphReadError,
+        _with_topic_units,
+    )
+
+    try:
+        return _with_topic_units(project_id, filters, monotonic())
+    except ExactGraphReadError as exc:
+        raise BoundedGraphReadError("read_budget_exceeded") from exc
+
+
 def fetch_skill_version_graph(
     *,
     analytics,
@@ -89,7 +105,7 @@ def fetch_skill_version_graph(
             return cached
     builder = TimeSeriesQueryBuilder(
         project_id=str(project_id),
-        filters=filters,
+        filters=_of_the_topic(str(project_id), filters),
         interval=interval,
         observe_type="trace",
         split_by="skill_version",

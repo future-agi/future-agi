@@ -330,6 +330,102 @@ def test_the_session_chart_shows_every_session_where_its_list_does(
     assert len(session_chart(topics_on=False, topic=f"want:{refunds.id}")) == 1
 
 
+# ─── The charts over the trace and voice call lists ─────────────────────────
+@pytest.fixture
+def trace_chart(auth_client, observe_project):
+    """Posts the request of what stands over the Trace tab's list; returns the
+    response and the topics it was read for."""
+
+    def post(over, topics_on=True, **body):
+        empty = {
+            "query_complete": True,
+            "query_status": "complete",
+            "query_sampled": False,
+        }
+        body = {"project_id": str(observe_project.id), "filters": [], **body}
+        if over == "agent graph":
+            path, read = "agent_graph", "fetch_agent_graph_ch"
+            graph = {"nodes": [], "edges": [], "path_edges": [], **empty}
+        else:
+            path, read = "get_graph_methods", "fetch_system_metric_graph_ch"
+            graph = {"metric_name": "latency", "data": [], **empty}
+            body = {
+                "interval": "day",
+                "observe_type": over,
+                "req_data_config": {"id": "latency", "type": "SYSTEM_METRIC"},
+                **body,
+            }
+        with (
+            mock.patch(f"tracer.views.trace.{read}", return_value=graph) as read,
+            mock.patch(
+                "tracer.services.topics.gate.topics_enabled", return_value=topics_on
+            ),
+        ):
+            response = auth_client.post(f"/tracer/trace/{path}/", body, format="json")
+        if not read.called:
+            return response, None
+        return response, [
+            item["filter_config"]["filter_value"]
+            for item in read.call_args.kwargs["filters"]
+            if item["column_id"] == "insights_topic"
+        ]
+
+    return post
+
+
+OVER_THE_TRACE_LIST = pytest.mark.parametrize("over", ["trace", "voice", "agent graph"])
+
+
+@pytest.mark.django_db
+@OVER_THE_TRACE_LIST
+def test_the_trace_charts_are_narrowed_to_the_topic_of_their_list(
+    observe_project, trace_chart, over
+):
+    refunds = _sorted(observe_project, 1)
+    param = f"want:{refunds.id};outcome=unresolved"
+
+    response, topics = trace_chart(over, topic=param)
+
+    assert response.status_code == 200, response.data
+    assert topics == [param]
+
+
+@pytest.mark.django_db
+@OVER_THE_TRACE_LIST
+def test_a_trace_chart_filter_never_names_a_topic(observe_project, trace_chart, over):
+    refunds = _sorted(observe_project, 1)
+    named = {
+        "column_id": "insights_topic",
+        "filter_config": {
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": f"want:{refunds.id}",
+        },
+    }
+
+    response, topics = trace_chart(over, filters=[named])
+
+    assert response.status_code == 400, response.data
+    assert topics is None
+
+
+@pytest.mark.django_db
+@OVER_THE_TRACE_LIST
+def test_the_trace_charts_show_every_trace_where_their_list_does(
+    observe_project, trace_chart, over
+):
+    refunds = _sorted(observe_project, 1)
+    for asked in (
+        {},
+        {"topic": ""},
+        {"topic": f"want:{TOPIC}"},
+        {"topics_on": False, "topic": f"want:{refunds.id}"},
+    ):
+        response, topics = trace_chart(over, **asked)
+        assert response.status_code == 200, response.data
+        assert topics == [], asked
+
+
 @pytest.mark.django_db
 def test_an_unknown_read_post_field_is_still_refused(observe_project):
     from tracer.views.trace_session import TraceSessionView

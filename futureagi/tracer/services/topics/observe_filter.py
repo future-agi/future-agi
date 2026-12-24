@@ -55,8 +55,9 @@ MAX_IDS = 10000
 # "degraded", then a 503). The list reads newest first, so the newest 1,500
 # units fill its first pages all the same; the meta says what it holds.
 TRACE_LIST_MAX_IDS = 1500
-# The most units the chart over the Sessions list reads for a topic, as many as
-# a split of one reads. Its statement checks each session once against them.
+# The most units a chart over the Sessions or Trace list reads for a topic, as
+# many as a split of one reads. Its statement checks each unit against them in
+# one read, so it does not take the Trace list's cap.
 CHART_MAX_IDS = 200_000
 # An empty topic matches nothing rather than everything.
 NIL_ID = "00000000-0000-0000-0000-000000000000"
