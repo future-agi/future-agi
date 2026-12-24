@@ -3,6 +3,9 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,5 +68,22 @@ func callerReadsBatchKeptFor(t *testing.T, cfg *config.Config, want time.Duratio
 	}
 	if len(list.Data) != 1 || !list.Data[0].ExpiresAt.Equal(one.ExpiresAt) {
 		t.Fatalf("the listing says %+v, want %s", list.Data, one.ExpiresAt)
+	}
+}
+
+// Batches take the time at the start, so a reload does not change it, and
+// GET /-/config says what is in use.
+func TestConfigShowsTheRetentionInUseAfterAReload(t *testing.T) {
+	srv := r7ConfigServer(t, func(cfg *config.Config) { cfg.Batches.ResultRetention = 2 * time.Hour })
+	srv.configPath = filepath.Join(t.TempDir(), "config.yaml")
+	text := "admin:\n  token: " + r7ConfigAdmin + "\nbatches:\n  result_retention: 48h\n"
+	if err := os.WriteFile(srv.configPath, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if w := serve(srv, "POST", "/-/reload", "", "Bearer "+r7ConfigAdmin); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"reloaded"`) {
+		t.Fatalf("reload = %d %s", w.Code, w.Body)
+	}
+	if out, _ := r7GetConfig(t, srv); !strings.Contains(string(out["batch"]), `"result_retention_s":7200`) {
+		t.Fatalf("after the reload: %s, want the 2 hours in use", out["batch"])
 	}
 }

@@ -2990,7 +2990,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["AGENTCC_BATCH_RESULT_RETENTION"]
     default = "`24h` with Redis (`AGENTCC_REDIS_ADDRESS`) or `AGENTCC_STATE_DIR`, `1h` in memory"
     setups = ["S", "D", "H"]
-    text = "How long the LLM gateway keeps a finished batch and its results, as a Go duration from `1m` to `720h`. A batch says until when in `expires_at`. Without Redis and without `AGENTCC_STATE_DIR` the results are in the gateway's memory: a longer time takes more of it. Helm: `agentccGateway.extraEnv`."
+    text = "How long the LLM gateway keeps a finished batch and its results, as a Go duration from `1m` to `720h`. With another value the gateway does not start. A change needs a restart of the gateway. A batch says until when in `expires_at`. Without Redis and without `AGENTCC_STATE_DIR` the results are in the gateway's memory: a longer time takes more of it. Helm: `agentccGateway.extraEnv`."
 
     [[part.section.row]]
     keys = ["AGENTCC_ORG_SYNC_MAX_BYTES"]

@@ -159,6 +159,9 @@ func WithRetention(d time.Duration) Option {
 	}
 }
 
+// Retention is how long a finished batch is kept.
+func (p *Processor) Retention() time.Duration { return p.retention }
+
 // NewProcessor creates a batch processor with the given handler. It removes
 // a finished batch after its retention (WithRetention).
 func NewProcessor(handler BatchHandler, opts ...Option) *Processor {

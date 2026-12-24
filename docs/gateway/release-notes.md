@@ -80,8 +80,9 @@ match the new ones.
 - With Redis, finished batches are now kept for 24 hours. In the memory of a
   gateway without Redis and without a state folder it is still 1 hour.
 - `batches.result_retention`, or `AGENTCC_BATCH_RESULT_RETENTION`, sets another
-  time, from `1m` to `720h`. `GET /-/config` shows it as
-  `batch.result_retention_s`.
+  time, from `1m` to `720h`. With another value in the environment the gateway
+  does not start, and says why. A change needs a restart. `GET /-/config` shows
+  the time in use as `batch.result_retention_s`.
 - With Redis, the `Idempotency-Key` of a batch is taken for as long as the batch
   is kept, and for at least 24 hours after the submit. The same request under it
   gets the stored batch and runs nothing.
@@ -92,7 +93,10 @@ Proof: `TestAFinishedBatchSaysUntilWhenItIsKept`, `TestARunningBatchHasNoExpiry`
 `TestASharedBatchLeavesTheOwnersMemoryBeforeTheStore`,
 `TestAReplicatedBatchExpiresWithItsKeys`, `TestCallerReadsUntilWhenABatchIsKept`,
 `TestBatchStoreAShorterRetentionKeepsOlderBatchesListed`, `TestBatchRetention`,
-`TestBatchRetentionIsLoaded`, `TestBatchRetentionLimits`.
+`TestBatchRetentionIsLoaded`, `TestBatchRetentionLimits`,
+`TestBatchRetentionRefusesABadEnvironment`,
+`TestABatchThatLostItsLeaseSaysUntilWhenItIsKept`,
+`TestConfigShowsTheRetentionInUseAfterAReload`.
 
 **Who notices:** the operator of a gateway with Redis: batch results stay there
 24 times as long. A job that sends the same batch again under the same key. **What
