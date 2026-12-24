@@ -102618,6 +102618,8 @@ export type OmegaHubInternalCheckerJobsContextCreateBody = {
   name?: string;
   version?: string;
   remixOf?: string;
+  /** The SHA-256 of each code file of the upload. codeHashes then names only the listed entries that hold one of them. It is empty for a new version of an entry, which is not compared. */
+  fileHashes?: string[];
 };
 
 /**

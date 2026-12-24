@@ -92,6 +92,80 @@ Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
 **Who notices:** a client that matches the old status or code. **What to do:**
 match the new ones.
 
+### With the default limit, a full gateway keeps places for the other organizations
+
+An organization with a slow or failing provider could hold every place under
+`server.max_in_flight`. Every other organization then got 503
+`server_overloaded`. With `max_in_flight` not set, this now holds:
+
+- Below `max_in_flight` nothing changes: one organization may use every place.
+- At `max_in_flight`, an organization that already holds its share gets 503
+  `org_overloaded` with `Retry-After: 1`. An organization below its share is
+  still served, up to 50% above `max_in_flight`.
+- The share is a quarter of `max_in_flight`. The platform's own key, from
+  `AGENTCC_INTERNAL_API_KEY` or `auth.keys` with type `internal` and no
+  organization, keeps half. At the default of 512 places an organization keeps
+  128 and the platform's key 256, and at most 768 calls run at once.
+
+A `max_in_flight` that you set, in the file or with `AGENTCC_MAX_IN_FLIGHT`, is
+never exceeded. Without a positive `server.max_in_flight_per_org`
+(`AGENTCC_MAX_IN_FLIGHT_PER_ORG`, new) nothing changes there: there is no share
+and no `org_overloaded`, and one organization can still hold every place. The
+Helm chart sets `max_in_flight: 1024`, so chart installs are in this case.
+
+`server.max_in_flight_per_org` works with both:
+
+- A positive number is the share, and also a cap on each organization at any
+  time. An organization that is alone on the gateway loses places by it.
+- A key without an organization counts as its own organization, and a license
+  token as its customer.
+- Every `internal` key without an organization in `auth.keys` of the gateway's
+  own config file is exempt from a set limit, also the platform's own key. To
+  limit a service, give it a key with an organization. Synced internal keys
+  count. With `max_in_flight` set, a burst on an exempt key can fill the gateway
+  and take places from the other callers.
+- The cap does not hold for calls that name no organization to this check: those
+  with key auth off, and MCP sign-in. These calls share one count.
+- A negative number turns off the share and the extra 50%.
+
+The gateway reads both settings at start only; a config reload does not change
+them. Calls still in the key check count toward the 50%, so slow key checks
+reduce the extra places.
+
+**Who notices:** a client of an organization that holds its share while the
+gateway is full: the code is `org_overloaded`, not `server_overloaded`. With a
+positive `max_in_flight_per_org`, an organization at its cap gets
+`org_overloaded` at any time, not only on a full gateway.
+On the native Google API the error has only the status `UNAVAILABLE` and the
+message, no code, so a client there cannot match `org_overloaded`.
+**What to do:** wait for `Retry-After` and retry, as before. An operator who did
+not set `max_in_flight` must allow memory for 50% more calls, or set it. An
+operator who sets `max_in_flight` by hand, or uses the Helm chart, and serves
+several organizations should set `max_in_flight_per_org` too, for example to 512
+of 1,024. Until then, one organization can hold every place. We measured this on
+one gateway with 2 CPUs and `max_in_flight: 1024`, while one organization sent
+1,100 slow calls at once: about 85% of the calls of the other organizations were
+refused, and about 0.3% with `max_in_flight_per_org: 512`.
+
+A sudden burst can bring 503 `budget_state_unavailable`, although Redis works:
+the quota check waits at most 200 ms for Redis. In our test it came with 768
+calls in progress and not with 512, and also in builds without this change. With
+the default limit, 768 is new. The call can be repeated after `Retry-After`. More
+connections to Redis helped: in a test with bursts of 1,200 calls,
+`AGENTCC_REDIS_POOL_SIZE=192` (`redis.pool_size`) had none of these errors in
+three runs. The default is now 16 for each CPU, and at least 64; the last release
+opened 10. Each replica can open that many connections, so keep replicas times
+this value, plus the connections of a Redis response cache if you use one (its
+own `pool_size`, 10 if not set), below the connection limit of your Redis.
+
+Proof: `TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders`,
+`TestInFlightLimitsFromTheEnvironment`,
+`TestMaxInFlightSetByAnOperatorIsTheCeiling`,
+`TestMaxInFlightPerOrgAppliesOnlyWhenFull`,
+`TestMaxInFlightPerOrgValueWithTheOperatorsLimit`,
+`TestInFlightExtraSlotsCanAllGoToTheBackendsKey`,
+`TestMaxInFlightPerOrgRefusalShape`.
+
 ### Finished batches say until when they are kept, and there is a setting
 
 - A finished batch has `expires_at`: at least until then it and its results can
@@ -148,7 +222,12 @@ each batch that has to run.
   gone, and people may have to sign in to the MCP server again: run the command
   again to finish. `--skip-gateway` is for an install that has no gateway.
 - For an hour after that the gateway takes no new file of the organization, with
-  Redis on every replica.
+  Redis on every replica. When the erase did not happen and the gateway may go on
+  refusing files, the command says so, and which call ends it. Cut off with
+  Ctrl-C while it waits for the gateway, it says nothing: run it again.
+- With Redis, a gateway of an older version that runs beside a new one can still
+  store a file of the organization after the erase. Send the first of the two
+  routes below once more when every gateway is updated.
 - The command calls the gateway with `AGENTCC_ADMIN_TOKEN`. A Standalone install
   without that value in its `.env` makes a new one at every start, which the
   command cannot know: set it and restart first.
@@ -196,9 +275,18 @@ Proof: `TestARecordSurvivesAKill`, `TestDirStore_ARestartKeepsFiles`,
 `TestStoredContentWithAFileTheStartCouldNotRead`,
 `TestStoredContentIsTakenAgainAfterAResume`,
 `TestRedisStore_NoReplicaTakesFilesOfARemovedOrganization`,
+`TestRedisStore_RemovalAtEachStepOfAnUpload`,
+`TestRedisStore_AStoreCommandAfterTheRollbackLeavesNothing`,
+`TestRedisStore_AFileThatTheRollbackCannotRemoveStaysCounted`,
+`TestRedisStore_ARemovalThatIsCutOffIsFinishedByTheNext`,
+`TestRedisStore_RemovalLeavesAnotherOrganizationsFile`,
+`TestRedisStore_AFileIsCountedOnce`,
+`TestStoredContentWhenRedisDoesNotTakeTheRefusal`,
 `test_hard_erase_organization_needs_the_gateway`,
 `test_hard_erase_organization_asks_the_database_before_the_gateway`,
-`test_hard_erase_organization_tells_a_later_fault_from_a_failed_commit`.
+`test_hard_erase_organization_tells_a_later_fault_from_a_failed_commit`,
+`test_hard_erase_organization_resumes_the_gateway_after_a_failed_commit`,
+`test_hard_erase_organization_does_not_guess_while_the_commit_goes_on`.
 
 **Who notices:** the operator of a Standalone install: the `app-data` volume
 grows by at most 4 GB. The folder holds uploads and answers as they are.
