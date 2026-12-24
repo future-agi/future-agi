@@ -678,11 +678,7 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 		}
 		switch judgeHold(c.limit, spend, held, holdAmt, strict) {
 		case limitSpent:
-			msg := fmt.Sprintf("org budget exceeded: spent $%s of $%s %s limit", usdAmount(spend), usdAmount(c.limit), c.period)
-			if c.level != "org" {
-				msg = fmt.Sprintf("%s '%s' budget exceeded: spent $%s of $%s %s limit", c.level, c.key, usdAmount(spend), usdAmount(c.limit), c.period)
-			}
-			if err := past(msg); err != nil {
+			if err := past(spentMessage(c.level, c.key, "", spend, c.limit, c.period)); err != nil {
 				return err
 			}
 		case overWorstCase:
@@ -722,8 +718,7 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 			}
 			switch judgeHold(modelLimit, ms, modelHeld[cm], holdAmt, strict) {
 			case limitSpent:
-				msg := fmt.Sprintf("%s '%s' per-model budget exceeded: %s spent $%s of $%s %s limit", c.level, c.key, named, usdAmount(ms), usdAmount(modelLimit), c.period)
-				if err := past(msg); err != nil {
+				if err := past(spentMessage(c.level, c.key, named, ms, modelLimit, c.period)); err != nil {
 					return err
 				}
 			case overWorstCase:
@@ -1254,7 +1249,7 @@ func (p *Plugin) warnUnpriced(rc *models.RequestContext) {
 	if !p.unpricedWarned.first(model) {
 		return
 	}
-	slog.Warn("budget: no pricing for model; a budget counts its requests at the estimate made before each, or at $0 without one",
+	slog.Warn("budget: no pricing for model; a budget counts its requests at the estimate made before each, or at $0 without one or on Future AGI credits",
 		"alert", "budget_cost_source_unpriced",
 		"cost_source", string(models.CostSourceUnpriced),
 		"model", model,

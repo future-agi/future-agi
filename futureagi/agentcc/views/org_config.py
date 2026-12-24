@@ -56,6 +56,7 @@ from agentcc.serializers.org_config import (
     validate_guardrail_credentials,
     validate_inline_key_policies,
 )
+from agentcc.services.config_licence import require_licence_to_turn_on
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
     error_log_fields,
@@ -105,7 +106,7 @@ from agentcc.services.settings_errors import (
     failure_response,
     log_failure,
 )
-from tfc.ee_gating import FeatureUnavailable
+from tfc.ee_gating import EEFeature, FeatureUnavailable
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
@@ -296,20 +297,14 @@ class AgentccOrgConfigViewSet(
 
             data = write_serializer.validated_data
 
-            if _has_active_data_masking(data.get("privacy")):
-                from tfc.ee_gating import EEFeature, check_ee_feature
-
-                check_ee_feature(EEFeature.DATA_MASKING, org_id=str(org.id))
-
-            if _has_enabled_protect_guardrail(data.get("guardrails")):
-                from tfc.ee_gating import EEFeature, check_ee_feature
-
-                check_ee_feature(EEFeature.PROTECT, org_id=str(org.id))
-
-            if _has_active_audit_export(data.get("audit")):
-                from tfc.ee_gating import EEFeature, check_ee_feature
-
-                check_ee_feature(EEFeature.AUDIT_LOGS, org_id=str(org.id))
+            # All that a self-hosted install without a licence is refused.
+            sent_on = {
+                EEFeature.DATA_MASKING: _has_active_data_masking(data.get("privacy")),
+                EEFeature.PROTECT: _has_enabled_protect_guardrail(
+                    data.get("guardrails")
+                ),
+                EEFeature.AUDIT_LOGS: _has_active_audit_export(data.get("audit")),
+            }
 
             # Checked as sent, before stored credentials are put back in.
             for section in MASKED_SECTIONS:
@@ -616,6 +611,11 @@ class AgentccOrgConfigViewSet(
                 # Fail closed: a version the gateway contract rejects must not
                 # become active. Raising here rolls the whole save back.
                 validate_org_config(config)
+                require_licence_to_turn_on(
+                    active,
+                    config,
+                    self_hosted=[feature for feature, on in sent_on.items() if on],
+                )
 
             try:
                 synced, pushed = push_active_org_config(
@@ -738,6 +738,7 @@ class AgentccOrgConfigViewSet(
                     return self._gm.success_response(
                         AgentccOrgConfigSerializer(active).data
                     )
+                require_licence_to_turn_on(active, instance)
                 # Compare with what runs now. The version is pushed as stored,
                 # so a selection that only works once rewritten is refused.
                 previous = active.guardrails if active else {}

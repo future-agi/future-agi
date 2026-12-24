@@ -181,6 +181,8 @@ import type {
   AgentPromptOptimiserTrialEvaluationsResponseApi,
   AgentPromptOptimiserTrialPromptResponseApi,
   AgentPromptOptimiserTrialScenariosResponseApi,
+  AgentRunPageApi,
+  AgentRunSummaryResponseApi,
   AgentRunsResponseApi,
   AgentScanResponseApi,
   AgentScanStartedResponseApi,
@@ -208,6 +210,8 @@ import type {
   AgentccAPIKeyRotateSecretResponseApi,
   AgentccAccountPoolsAnalyticsListParams,
   AgentccAccountPoolsOauthCallbackListParams,
+  AgentccAgentRunsListParams,
+  AgentccAgentRunsSummaryParams,
   AgentccAnalyticsAttribution200,
   AgentccAnalyticsAttributionParams,
   AgentccAnalyticsCostBreakdown200,
@@ -2594,6 +2598,7 @@ import type {
   SkillsHubRestoreRequestApi,
   SkillsHubSetLabelRequestApi,
   SkillsHubSetVersionLabelsRequestApi,
+  SkillsHubSkillLibrarySearchRequestApi,
   SkillsHubTagsRequestApi,
   SkillsHubV11ApplyAssistRequestApi,
   SkillsHubV11AssistInputApi,
@@ -15770,6 +15775,148 @@ export const agentccAgentKeysGrantsDelete = async (
     {
       ...options,
       method: "DELETE",
+    },
+  );
+};
+
+export type agentccAgentRunsListResponse200 = {
+  data: AgentRunPageApi;
+  status: 200;
+};
+
+export type agentccAgentRunsListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccAgentRunsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type agentccAgentRunsListResponseSuccess =
+  agentccAgentRunsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAgentRunsListResponseError = (
+  | agentccAgentRunsListResponse400
+  | agentccAgentRunsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccAgentRunsListResponse =
+  | agentccAgentRunsListResponseSuccess
+  | agentccAgentRunsListResponseError;
+
+export const getAgentccAgentRunsListUrl = (
+  params?: AgentccAgentRunsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/agent-runs/?${stringifiedParams}`
+    : `/agentcc/agent-runs/`;
+};
+
+/**
+ * Runs with a request in the period, added up over that period.
+ */
+export const agentccAgentRunsList = async (
+  params?: AgentccAgentRunsListParams,
+  options?: RequestInit,
+): Promise<agentccAgentRunsListResponse> => {
+  return apiMutator<agentccAgentRunsListResponse>(
+    getAgentccAgentRunsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccAgentRunsSummaryResponse200 = {
+  data: AgentRunSummaryResponseApi;
+  status: 200;
+};
+
+export type agentccAgentRunsSummaryResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccAgentRunsSummaryResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccAgentRunsSummaryResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404>;
+};
+
+export type agentccAgentRunsSummaryResponseSuccess =
+  agentccAgentRunsSummaryResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAgentRunsSummaryResponseError = (
+  | agentccAgentRunsSummaryResponse400
+  | agentccAgentRunsSummaryResponse404
+  | agentccAgentRunsSummaryResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccAgentRunsSummaryResponse =
+  | agentccAgentRunsSummaryResponseSuccess
+  | agentccAgentRunsSummaryResponseError;
+
+export const getAgentccAgentRunsSummaryUrl = (
+  params: AgentccAgentRunsSummaryParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/agent-runs/summary/?${stringifiedParams}`
+    : `/agentcc/agent-runs/summary/`;
+};
+
+/**
+ * One run over all of its stored requests, by step and by model.
+ */
+export const agentccAgentRunsSummary = async (
+  params: AgentccAgentRunsSummaryParams,
+  options?: RequestInit,
+): Promise<agentccAgentRunsSummaryResponse> => {
+  return apiMutator<agentccAgentRunsSummaryResponse>(
+    getAgentccAgentRunsSummaryUrl(params),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
@@ -97500,6 +97647,115 @@ export const modelHubSkillsReviewInboxSeenCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(skillsContextRevisionApi),
+    },
+  );
+};
+
+export type modelHubSkillsSearchCreateResponse200 = {
+  data: SkillsSkillPageResponseApi;
+  status: 200;
+};
+
+export type modelHubSkillsSearchCreateResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsSearchCreateResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsSearchCreateResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsSearchCreateResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsSearchCreateResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsSearchCreateResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsSearchCreateResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsSearchCreateResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsSearchCreateResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsSearchCreateResponse503 = {
+  data: SkillsErrorApi;
+  status: 503;
+};
+
+export type modelHubSkillsSearchCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428 | 503
+  >;
+};
+
+export type modelHubSkillsSearchCreateResponseSuccess =
+  modelHubSkillsSearchCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsSearchCreateResponseError = (
+  | modelHubSkillsSearchCreateResponse400
+  | modelHubSkillsSearchCreateResponse401
+  | modelHubSkillsSearchCreateResponse403
+  | modelHubSkillsSearchCreateResponse404
+  | modelHubSkillsSearchCreateResponse409
+  | modelHubSkillsSearchCreateResponse410
+  | modelHubSkillsSearchCreateResponse413
+  | modelHubSkillsSearchCreateResponse422
+  | modelHubSkillsSearchCreateResponse428
+  | modelHubSkillsSearchCreateResponse503
+  | modelHubSkillsSearchCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsSearchCreateResponse =
+  | modelHubSkillsSearchCreateResponseSuccess
+  | modelHubSkillsSearchCreateResponseError;
+
+export const getModelHubSkillsSearchCreateUrl = () => {
+  return `/model-hub/skills/search/`;
+};
+
+/**
+ * Search the skills library. Takes the filters and paging of GET /model-hub/skills/ plus typed text (search, content_search) in the JSON body, so that text never enters a URL. Returns the same page.
+ */
+export const modelHubSkillsSearchCreate = async (
+  skillsHubSkillLibrarySearchRequestApi: SkillsHubSkillLibrarySearchRequestApi,
+  options?: RequestInit,
+): Promise<modelHubSkillsSearchCreateResponse> => {
+  return apiMutator<modelHubSkillsSearchCreateResponse>(
+    getModelHubSkillsSearchCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(skillsHubSkillLibrarySearchRequestApi),
     },
   );
 };

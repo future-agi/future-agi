@@ -561,3 +561,41 @@ class TestOrgConfigGuardrailChecks:
         assert active_checks["mcp-security"]["enabled"] is True
         assert active_checks["lakera-guard"]["enabled"] is True
         mock_push.assert_called_once()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "url", ["/agentcc/gateways/default/update-config/", "/agentcc/org-configs/"]
+)
+def test_stored_audit_and_a2a_settings_survive_a_save(auth_client, user, url):
+    """The console shows these read-only; a config that holds them still saves."""
+    stored = {
+        "audit": {
+            "enabled": True,
+            "min_severity": "warn",
+            "categories": ["auth", "config"],
+            "sinks": [{"type": "file", "path": "/var/log/audit.log"}],
+        },
+        "a2a": {"enabled": True, "agents": {"helper": {"url": "https://a.example"}}},
+    }
+    _make_config(user.organization, **stored)
+    body = {"routing": {"strategy": "round_robin"}}
+    if url.endswith("/org-configs/"):
+        # This route replaces the whole config, so its caller sends them back.
+        body.update(stored)
+    with (
+        patch("agentcc.views.gateway.push_org_config", return_value=True),
+        patch(
+            "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
+            return_value=True,
+        ),
+    ):
+        response = auth_client.post(url, body, format="json")
+    assert response.status_code == 200, response.json()
+    saved = AgentccOrgConfig.no_workspace_objects.get(
+        organization=user.organization, is_active=True, deleted=False
+    )
+    assert saved.version == 2
+    assert saved.audit == stored["audit"]
+    assert saved.a2a == stored["a2a"]

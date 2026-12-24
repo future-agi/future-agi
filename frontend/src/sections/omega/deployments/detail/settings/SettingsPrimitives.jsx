@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -11,6 +11,10 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { ClosableDialog } from "src/components/custom-dialog";
+import { copyText } from "src/sections/omega/code/clipboard";
+import { replayBlockProps } from "src/utils/replay-block";
+
+const COPY_FAILED = "Couldn't copy. Select the text and copy it by hand.";
 
 export const MONO_FONT =
   '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
@@ -154,20 +158,26 @@ FeedbackBanners.propTypes = {
   testIdPrefix: PropTypes.string,
 };
 
-export function CopyableValue({ label, value, testId }) {
-  const [copied, setCopied] = useState(false);
+/**
+ * A value to copy. `secret` is for one that is shown only once: it stays out of
+ * session recordings.
+ */
+export function CopyableValue({ label, value, testId, secret = false }) {
+  const box = useRef(null);
+  // null, "copied" or "failed": what really happened to the last copy.
+  const [copy, setCopy] = useState(null);
 
-  const handleCopy = () => {
+  const handleCopy = async () => {
     if (!value) return;
-    if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(value).catch(() => {});
-    }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
+    const copied = await copyText(value, box.current);
+    setCopy(copied ? "copied" : "failed");
+    if (copied) setTimeout(() => setCopy(null), 1600);
   };
 
   return (
     <Box
+      ref={box}
+      {...(secret ? replayBlockProps() : {})}
       data-testid={testId}
       sx={{
         display: "flex",
@@ -194,6 +204,9 @@ export function CopyableValue({ label, value, testId }) {
         >
           {value}
         </Typography>
+        <Typography typography="s3" color="status.danger.fg" role="status">
+          {copy === "failed" ? COPY_FAILED : ""}
+        </Typography>
       </Box>
       <Button
         size="small"
@@ -202,7 +215,7 @@ export function CopyableValue({ label, value, testId }) {
         onClick={handleCopy}
         sx={{ flexShrink: 0 }}
       >
-        {copied ? "Copied" : "Copy"}
+        {copy === "copied" ? "Copied" : "Copy"}
       </Button>
     </Box>
   );
@@ -212,6 +225,7 @@ CopyableValue.propTypes = {
   label: PropTypes.string,
   value: PropTypes.string.isRequired,
   testId: PropTypes.string,
+  secret: PropTypes.bool,
 };
 
 export function ConfirmDangerDialog({

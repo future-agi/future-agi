@@ -27,7 +27,7 @@ const SMALL = sandboxView({
   limits: { cpus: 0.5, memoryMb: 1024, pidsLimit: 256 },
 });
 /** Answers a resize like the server: the receipt, and the sandbox as it is now. */
-const resized = vi.fn(async (_id, { cpu, memoryMb }) => ({
+const resized = vi.fn(async (_id, { cpu = 0.5, memoryMb = 1024 }) => ({
   resize: { hourlyRateUsd: 0.5 },
   sandbox: {
     ...SMALL,
@@ -35,8 +35,8 @@ const resized = vi.fn(async (_id, { cpu, memoryMb }) => ({
     limits: { cpus: cpu, memoryMb, pidsLimit: 256 },
   },
 }));
-const show = (sandbox = SMALL, resize = resized) =>
-  renderSandboxes(<OverviewTab sandbox={sandbox} caps={CAPS_V2} />, {
+const show = (sandbox = SMALL, resize = resized, caps = CAPS_V2) =>
+  renderSandboxes(<OverviewTab sandbox={sandbox} caps={caps} />, {
     api: fakeApi({ resize }),
   });
 const box = () => within(screen.getByTestId("sandbox-live-resize"));
@@ -51,21 +51,24 @@ const pick = async (field, name) => {
   fireEvent.mouseDown(field);
   fireEvent.click(await screen.findByRole("option", { name }));
 };
-const apply = () => fireEvent.click(box().getByTestId("resize-apply-button"));
+const button = () => box().getByTestId("resize-apply-button");
+const apply = () => fireEvent.click(button());
 
 describe("the size of a running sandbox", () => {
-  it("starts from the size it has, so changing the memory leaves the processor alone", async () => {
+  it("starts from the size it has and sends only what was picked", async () => {
     resized.mockClear();
     show();
     expect(cpu()).toHaveTextContent("0.5 vCPU");
     expect(memory()).toHaveTextContent("1 GiB");
+    expect(button()).toBeDisabled();
     await pick(memory(), "2 GiB");
+    // Another window may have changed the processor since this page looked.
+    expect(box().getByText(/omega sandbox resize/)).toHaveTextContent(
+      /--memory 2048$/,
+    );
     apply();
     await waitFor(() =>
-      expect(resized).toHaveBeenCalledWith(SMALL.id, {
-        cpu: 0.5,
-        memoryMb: 2048,
-      }),
+      expect(resized).toHaveBeenCalledWith(SMALL.id, { memoryMb: 2048 }),
     );
     expect(await screen.findByTestId("resize-receipt")).toHaveTextContent(
       "0.5 vCPU / 2 GiB",
@@ -109,6 +112,61 @@ describe("the size of a running sandbox", () => {
       "One sandbox can have at most 1 vCPU here.",
     );
     expect(error).not.toHaveTextContent(/plan/i);
+  });
+
+  it("has nothing to apply when the size it has is picked again", async () => {
+    show();
+    await pick(cpu(), "1 vCPU");
+    expect(button()).toBeEnabled();
+    await pick(cpu(), "0.5 vCPU");
+    expect(button()).toBeDisabled();
+  });
+
+  it("takes no other choice while one is applied", async () => {
+    let answer;
+    show(SMALL, () => new Promise((resolve) => (answer = resolve)));
+    await pick(memory(), "2 GiB");
+    apply();
+    await waitFor(() => expect(button()).toHaveTextContent("Applying"));
+    for (const field of [cpu(), memory()])
+      expect(field).toHaveAttribute("aria-disabled", "true");
+    await act(async () => answer(await resized(SMALL.id, { memoryMb: 2048 })));
+    expect(cpu()).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("drops a choice that is not offered once the limits are known", async () => {
+    const api = fakeApi({ resize: resized });
+    const page = (caps) => <OverviewTab sandbox={SMALL} caps={caps} />;
+    let setCaps;
+    const Late = () => {
+      const [caps, set] = React.useState();
+      setCaps = set;
+      return page(caps);
+    };
+    renderSandboxes(<Late />, { api });
+    await pick(cpu(), "16 vCPU");
+    expect(cpu()).toHaveTextContent("16 vCPU");
+    act(() => setCaps(CAPS_V2));
+    expect(cpu()).toHaveTextContent("0.5 vCPU");
+    expect(button()).toBeDisabled();
+  });
+
+  it("can't be changed where only the named sizes are offered, and says so", () => {
+    show(SMALL, resized, { ...CAPS_V2, customLimits: false });
+    expect(button()).toBeDisabled();
+    expect(cpu()).toHaveAttribute("aria-disabled", "true");
+    expect(box().getByTestId("resize-fixed")).toHaveTextContent(
+      "Only the named sizes are offered here",
+    );
+  });
+
+  it("says before less memory is applied what that can do", async () => {
+    show(sandboxView({ limits: { cpus: 1, memoryMb: 4096, pidsLimit: 256 } }));
+    expect(box().queryByTestId("resize-less-memory")).toBeNull();
+    await pick(memory(), "1 GiB");
+    expect(box().getByTestId("resize-less-memory")).toHaveTextContent(
+      "Programs in this sandbox that use more than 1 GiB now can be ended by this.",
+    );
   });
 
   it("can't be changed while the sandbox sleeps, and says so", () => {
