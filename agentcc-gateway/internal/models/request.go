@@ -90,7 +90,8 @@ type ChatCompletionRequest struct {
 	// HasUnknownMessageFields is set during UnmarshalJSON when any decoded
 	// message object was null or contained a key outside the canonical wire set
 	// (role, content, name, tool_calls, function_call, tool_call_id,
-	// thinking_blocks, reasoning_content, annotations), avoiding a second full-body JSON parse.
+	// thinking_blocks, reasoning_content, annotations), avoiding a second
+	// full-body JSON parse.
 	HasUnknownMessageFields bool `json:"-"`
 }
 

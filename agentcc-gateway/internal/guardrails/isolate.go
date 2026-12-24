@@ -77,8 +77,9 @@ func snapshot(input *CheckInput) *CheckInput {
 	return &in
 }
 
-// copyMessages is msgs in a new slice, each message with its own calls. Contents are shared: a check replaces a message's content, it
-// never writes into it.
+// copyMessages is msgs in a new slice, each message with its own calls.
+// Contents are shared: a check replaces a message's content, it never writes
+// into it.
 func copyMessages(msgs []models.Message) []models.Message {
 	if msgs == nil {
 		return nil

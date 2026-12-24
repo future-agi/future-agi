@@ -794,11 +794,14 @@ Proof: `test_only_a_guardrail_block_is_a_guardrail_match_in_the_request_log`,
   A check that rewrites the request rewrites its arguments. The request log and
   the traces mask it by the same settings.
 - Tool Permissions, and MCP security with `blocked_tools`, also read the older
-  `functions` list. When a function in it has no name, they refuse the request.
+  `functions` list. When they cannot read a name in it, they refuse the request.
+  Tool Permissions in the audit mode does not refuse it.
+- The organization's model settings count `functions` as they count `tools`: the
+  switch `function_calling` turned off refuses it, and `max_input_tokens` counts it.
 - The estimate before a call counts `functions`, and the estimate for a stream
   that ends without usage counts `function_call`.
-- A `function_call` that is not an object with text in `name` and `arguments`
-  answers 400, as in `tool_calls`.
+- A `function_call` that is not an object, or whose `name` or `arguments` is not
+  text, answers 400, as in `tool_calls`.
 - This holds for providers with an OpenAI-compatible API. For a provider with
   another format, such as Anthropic or Gemini, use `tools`: the gateway does not
   translate the older fields.
