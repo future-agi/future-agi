@@ -90,14 +90,6 @@ const retry = (count, error) =>
   (isTransient(error) || isSandboxMachineDown(error)) &&
   count < (error.status === 401 ? 1 : 2);
 
-/**
- * Mutations that carry an Idempotency-Key may be re-sent once, with the same
- * key. Never when the sandbox machine was out: it may have done the work
- * before its answer was lost, and a second send could do it again.
- */
-export const retryIdempotent = (count, error) =>
-  count < 1 && isTransient(error);
-
 /** A fresh Idempotency-Key for one user action. */
 export function newIdempotencyKey() {
   const random =
@@ -239,6 +231,8 @@ export function useSnapshots(id, enabled = true) {
     queryKey: sandboxKeys.sub(scope, id, "snapshots"),
     queryFn: () => api.snapshots(id),
     enabled: Boolean(id) && enabled,
+    // One that took long, or that somebody else took, appears by itself.
+    refetchInterval: pollIntervalUnlessGatewayRefused(LIST_POLL_MS),
     retry,
   });
 }

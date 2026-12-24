@@ -15,7 +15,9 @@ from __future__ import annotations
 import functools
 
 import structlog
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -150,7 +152,20 @@ class _PublicMonitorMuteBase(_PublicQueryView):
         return transaction.non_atomic_requests(super().as_view(**initkwargs))
 
     def _set(self, request, monitor_id):
-        monitor = set_muted(request.public_project, monitor_id, self.muted)
+        try:
+            monitor = set_muted(request.public_project, monitor_id, self.muted)
+        except DjangoValidationError as exc:
+            logger.info(
+                "public_monitor_unmute_refused",
+                monitor_id=str(monitor_id),
+                project_id=str(request.public_project.id),
+                reason="invalid_slack_destination",
+            )
+            return self._gm.custom_error_response(
+                status.HTTP_400_BAD_REQUEST,
+                " ".join(exc.messages),
+                code="invalid_slack_destination",
+            )
         if monitor is None:
             return self._not_found("Monitor")
         api_key = getattr(request, "org_api_key", None)
