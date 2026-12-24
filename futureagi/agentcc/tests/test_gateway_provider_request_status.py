@@ -139,8 +139,22 @@ def test_guardrail_blocks_are_not_failures_of_the_provider(
         (429, {"error_category": "rate_limit", "error_source": "gateway"}),
         (429, {"error_category": "budget", "error_source": "gateway"}),
         (499, {"error_source": "client"}),
+        (400, {"error_category": "", "error_source": "gateway"}),
+        (403, {"error_category": None, "error_source": "gateway"}),
+        (503, {"error_code": "budget_state_unavailable", "error_source": "gateway"}),
+        (503, {"error_code": "guardrail_unavailable", "error_source": "gateway"}),
+        (503, {"error_code": "provider_busy", "error_source": "gateway"}),
     ],
-    ids=["rate_limit", "budget", "ended_by_the_caller"],
+    ids=[
+        "rate_limit",
+        "budget",
+        "ended_by_the_caller",
+        "bad_request",
+        "not_allowed",
+        "budget_not_known",
+        "guardrail_not_run",
+        "no_free_place",
+    ],
 )
 def test_requests_the_provider_did_not_fail_are_not_counted(
     gateway, auth_client, organization, status_code, fields
@@ -167,10 +181,21 @@ def test_a_rate_limit_of_the_provider_itself_counts(gateway, auth_client, organi
     assert _provider(auth_client)["status"] == "unhealthy"
 
 
+@pytest.mark.parametrize(
+    ("status_code", "source", "category"),
+    [(502, None, None), (403, "provider", "provider"), (404, "gateway", "provider")],
+)
 def test_a_failure_after_a_guardrail_warning_still_counts(
-    gateway, auth_client, organization
+    gateway, auth_client, organization, status_code, source, category
 ):
-    _requests(organization, 5, status_code=502, guardrail_triggered=True)
+    _requests(
+        organization,
+        5,
+        status_code=status_code,
+        guardrail_triggered=True,
+        error_source=source,
+        error_category=category,
+    )
 
     provider = _provider(auth_client)
 
@@ -191,7 +216,11 @@ def test_requests_on_credits_say_nothing_about_the_organizations_provider(
     assert provider["status"] == "healthy"
 
 
-def test_status_counts_requests_that_are_not_stored(gateway, auth_client, organization):
+def test_totals_without_logs_are_shown_and_give_no_status(
+    gateway, auth_client, organization
+):
+    # Log storage off. The five failures may be the organization's own limits or
+    # guardrail blocks: the totals do not say, so they blame no provider.
     AgentccRequestMetricBucket.no_workspace_objects.create(
         organization=organization,
         bucket_start=timezone.now() - timedelta(minutes=5),
@@ -205,7 +234,13 @@ def test_status_counts_requests_that_are_not_stored(gateway, auth_client, organi
     provider = _provider(auth_client)
 
     assert provider["request_count"] == 10
-    assert provider["status"] == "unhealthy"
+    assert provider["error_rate"] == 50
+    assert provider["status"] == "healthy"
+    assert provider["healthy"] is True
+
+    # The gateway's own health check still counts, and so do stored requests.
+    _requests(organization, 5, status_code=500)
+    assert _provider(auth_client)["status"] == "unhealthy"
 
 
 FAILED = {"provider": PROVIDER, "outcome": "error", "latency_ms": 20}

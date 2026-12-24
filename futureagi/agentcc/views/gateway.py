@@ -868,6 +868,14 @@ _GUARDRAIL_BLOCK_STATUS_CODES = (403, 446)
 _OWN_LIMIT_ERROR_CATEGORIES = ("budget", "rate_limit")
 # "Recent failures (5 min)" on the same page.
 _RECENT_CALLS_WINDOW = datetime.timedelta(minutes=5)
+# The error_code of a request that the gateway answered 503 before it called a
+# provider: it could not read a budget, could not run a guardrail check, or had
+# no free place among the calls to that provider.
+_REFUSED_BEFORE_THE_CALL_CODES = (
+    "budget_state_unavailable",
+    "guardrail_unavailable",
+    "provider_busy",
+)
 
 
 def _status_from_requests(stats: dict[str, Any]) -> str:
@@ -3359,11 +3367,15 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
 
             # Scoped provider stats from request logs (last 24h). These say
             # nothing about the organization's own provider: a guardrail block,
-            # a refusal by a limit or budget, a request that the caller ended,
-            # and a request on Future AGI credits.
+            # a refusal by a limit or budget or by the gateway for any other
+            # reason, a request that the caller ended, and a request on Future
+            # AGI credits.
+            # The totals kept with log storage off cannot tell those apart, so
+            # they are shown and give no status.
             # A log row names the provider that answered; one that failed before
             # it is in the request's attempts.
             stats_by_provider: dict[str, list[dict[str, Any]]] = {}
+            logged_by_provider: dict[str, list[dict[str, Any]]] = {}
             default_workspace_ids: set[Any] = set()
             if org:
                 if any(
@@ -3378,10 +3390,21 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 stats_qs = (
                     logs.exclude(billing_mode=MANAGED)
                     .exclude(
-                        guardrail_triggered=True,
-                        status_code__in=_GUARDRAIL_BLOCK_STATUS_CODES,
+                        Q(
+                            guardrail_triggered=True,
+                            status_code__in=_GUARDRAIL_BLOCK_STATUS_CODES,
+                        )
+                        & ~Q(error_source="provider")
                     )
                     .exclude(error_category__in=_OWN_LIMIT_ERROR_CATEGORIES)
+                    .exclude(
+                        Q(error_source="gateway", status_code__range=(400, 499))
+                        & ~Q(error_category="provider")
+                    )
+                    .exclude(
+                        error_source="gateway",
+                        error_code__in=_REFUSED_BEFORE_THE_CALL_CODES,
+                    )
                     .exclude(error_source="client")
                     .values("provider", "workspace_id")
                     .annotate(
@@ -3398,8 +3421,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 for row in (
                     *stats_qs,
                     *failures_saved_by_another_provider(logs, recent),
-                    *_provider_bucket_stats_rows(request, org, since, recent),
                 ):
+                    stats_by_provider.setdefault(row["provider"], []).append(row)
+                    logged_by_provider.setdefault(row["provider"], []).append(row)
+                for row in _provider_bucket_stats_rows(request, org, since, recent):
                     stats_by_provider.setdefault(row["provider"], []).append(row)
 
             merged = []
@@ -3410,7 +3435,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     creds["workspace_id"],
                     default_workspace_ids,
                 )
-                request_status = _status_from_requests(pstats)
+                request_status = _status_from_requests(
+                    _summarize_provider_stats(
+                        logged_by_provider.get(pid, []),
+                        creds["workspace_id"],
+                        default_workspace_ids,
+                    )
+                )
                 healthy = gw_data.get("healthy", True)
                 circuit_state = (gw_data.get("circuit_state") or "n/a").lower()
                 circuit_kind = _normalize_circuit_state(circuit_state)
