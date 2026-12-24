@@ -184,12 +184,17 @@ export function endLines(exit, { limit, caps }) {
     });
   } else if (exit.cancelled) {
     lines.push({ kind: "system", text: `[stopped${took}]` });
-  } else if (typeof exit.exitCode !== "number") {
-    // Killed, or never started: without this it would look like a good end.
-    const why = exit.error || exit.signal;
+  } else if (exit.error) {
+    // The sandbox lost sight of it, for example when its connection broke.
     lines.push({
       kind: "stderr",
-      text: `[ended without an exit code${why ? ` (${why})` : ""}${took}]${exit.signal === "SIGKILL" ? OUT_OF_MEMORY : ""}`,
+      text: `[the end of this command is not known: ${exit.error}${took}] It may have run in part.`,
+    });
+  } else if (typeof exit.exitCode !== "number") {
+    // Killed: without this it would look like a good end.
+    lines.push({
+      kind: "stderr",
+      text: `[ended without an exit code${exit.signal ? ` (${exit.signal})` : ""}${took}]${exit.signal === "SIGKILL" ? OUT_OF_MEMORY : ""}`,
     });
   } else if (exit.exitCode !== 0) {
     lines.push({
