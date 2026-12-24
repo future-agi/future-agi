@@ -82,6 +82,12 @@ _GATEWAY_PUBLIC_MESSAGES = {
 }
 
 
+# How long a test waits for the next piece of a model's answer. The gateway ends
+# a request after 5 minutes at the latest and says why. A test waits a little
+# longer, so that a person gets this answer and not one about the wait.
+TEST_ANSWER_TIMEOUT = httpx.Timeout(connect=10.0, read=310.0, write=10.0, pool=10.0)
+
+
 class GatewayClientError(Exception):
     def __init__(
         self, message, status_code=None, error_code=None, plain_error_code=None
@@ -100,6 +106,10 @@ class GatewayClientError(Exception):
         return _GATEWAY_PUBLIC_MESSAGES.get(
             self.error_code, "The gateway service is temporarily unavailable."
         )
+
+
+class GatewaySilentError(GatewayClientError):
+    """The gateway took a test request and then sent nothing for too long."""
 
 
 class GatewayClient:
@@ -125,8 +135,10 @@ class GatewayClient:
         extra_headers=None,
         timeout=DEFAULT_TIMEOUT,
         repeatable=True,
+        expected_status=None,
     ):
-        """``repeatable`` is False for a call that does something new each time
+        """``expected_status`` makes every other status an error, also one below
+        400. ``repeatable`` is False for a call that does something new each time
         it is sent. When the connection breaks during the answer, the call may
         have made, run or sent something, and a caller may read
         GatewayClientError as "nothing happened" and tell the user so. Such a
@@ -142,7 +154,10 @@ class GatewayClient:
                     params=params,
                     json=json_body,
                 )
-            if resp.status_code >= 400:
+            if resp.status_code >= 400 or expected_status not in (
+                None,
+                resp.status_code,
+            ):
                 error_code = None
                 plain_error_code = None
                 try:
@@ -390,13 +405,15 @@ class GatewayClient:
             stream=False,
         )
         try:
-            with httpx.Client(timeout=30.0) as client:
+            with httpx.Client(timeout=TEST_ANSWER_TIMEOUT) as client:
                 resp = client.post(url, json=body, headers=headers)
             resp_body = resp.json() if resp.content else {}
             resp_headers = dict(resp.headers)
             return resp.status_code, resp_body, resp_headers
         except httpx.ConnectError as e:
             raise GatewayClientError(f"Cannot connect to gateway at {url}: {e}") from e
+        except httpx.ReadTimeout as e:
+            raise GatewaySilentError("No answer came in time") from e
         except httpx.TimeoutException as e:
             raise GatewayClientError(f"Gateway request timed out: {e}") from e
 
@@ -429,13 +446,14 @@ class GatewayClient:
             top_p=top_p,
             stream=True,
         )
-        timeout = httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0)
         try:
-            with httpx.Client(timeout=timeout) as client:
+            with httpx.Client(timeout=TEST_ANSWER_TIMEOUT) as client:
                 with client.stream("POST", url, json=body, headers=headers) as resp:
                     yield resp
         except httpx.ConnectError as e:
             raise GatewayClientError(f"Cannot connect to gateway at {url}: {e}") from e
+        except httpx.ReadTimeout as e:
+            raise GatewaySilentError("No answer came in time") from e
         except httpx.TimeoutException as e:
             raise GatewayClientError(f"Gateway request timed out: {e}") from e
 

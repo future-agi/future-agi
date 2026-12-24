@@ -132,8 +132,10 @@ const CUSTOM_LIMIT_META = {
     format: (v) => Number(v).toLocaleString("en-US"),
   },
   hard_spend_cap_usd: {
-    label: "Hard spend cap",
+    label: "Contract spend cap",
     format: (v) => usd(v),
+    // Reaching this amount does not reliably stop anything; a saved limit does.
+    note: "The contract spend cap is the amount agreed in your contract. Don't rely on it to pause usage. To stop at an amount, save a Monthly Spend Limit on the Billing page.",
   },
 };
 
@@ -213,7 +215,7 @@ function formatLimitEntries(customLimits) {
     )
     .map(([key, value]) => {
       const meta = CUSTOM_LIMIT_META[key];
-      return { key, label: meta.label, value: meta.format(value) };
+      return { ...meta, key, value: meta.format(value) };
     });
 }
 
@@ -707,6 +709,17 @@ export default function CustomContractAndCreditsCard({
                   </Box>
                 ))}
               </Box>
+              {limitEntries
+                .filter((entry) => entry.note)
+                .map((entry) => (
+                  <Typography
+                    key={entry.key}
+                    typography="s3"
+                    color="text.secondary"
+                  >
+                    {entry.note}
+                  </Typography>
+                ))}
             </Stack>
           )}
         </Stack>

@@ -46,11 +46,6 @@ Chip.propTypes = {
   tone: PropTypes.string,
 };
 
-const capitalize = (text) =>
-  text
-    ? `${text.charAt(0).toUpperCase()}${text.slice(1).replace(/_/g, " ")}`
-    : text;
-
 /**
  * One run's call in the compare drawer, laid out as the design has it: its
  * chips, its figures, latency, cost and summary, then (voice) its recording
@@ -85,19 +80,12 @@ export default function CompareVoiceColumn({ callId, transcript = null }) {
   const phone = call.phone_number;
   // As the panel reads it: a recording alone needs no transcript's height.
   const spoken = call.transcript.some((turn) => turn.speaker_role !== "system");
-  // The call can complete while its trial errors: the outcome says which.
+  // The outcome is the call's state; the stored status is only its lifecycle.
   const outcome = call.outcome ? runOutcome(call.outcome) : null;
   return (
     <Stack spacing={2} sx={{ p: 2 }}>
       <Stack direction="row" flexWrap="wrap" gap={0.75}>
         {call.call_type && <Chip label="Type" value={call.call_type} />}
-        {call.status && (
-          <Chip
-            label="Status"
-            value={capitalize(call.status)}
-            tone={call.status === "completed" ? "status.success.fg" : undefined}
-          />
-        )}
         {outcome && (
           <Chip
             label="Outcome"

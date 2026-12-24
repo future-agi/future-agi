@@ -167,3 +167,16 @@ func TestRedisStore_RejectsOversizedPayloadBeforeRedisWrite(t *testing.T) {
 		t.Fatalf("in-limit payload made %d Redis calls, want 1", redisCalls)
 	}
 }
+
+func TestRedisStore_RemoveOrgDropsTheCopiesInMemory(t *testing.T) {
+	s := NewRedisStore(nil, "test:responses:remove:", time.Minute)
+	for _, orgID := range []string{"acme", "beta"} {
+		s.PutBound("resp_1", orgID, "account", nil) // no body: not sent to Redis
+	}
+	if removed, _, err := s.RemoveOrg("acme"); removed != 0 || err != nil {
+		t.Fatalf("removed %d, %v; want 0, for the responses stay in Redis", removed, err)
+	}
+	if s.CanContinue("resp_1", "acme", "account") || !s.CanContinue("resp_1", "beta", "account") {
+		t.Fatal("a copy of the organization is left, or another organization's is gone")
+	}
+}

@@ -86,20 +86,20 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	}
 
 	if pauseVal, _ := pauseCmd.Result(); pauseVal != "" {
-		return pipeline.ResultError(&models.APIError{
+		return pipeline.ResultError((&models.APIError{
 			Status:  http.StatusTooManyRequests,
 			Type:    models.ErrTypeRateLimit,
 			Code:    "usage_paused",
 			Message: "Gateway requests paused — budget limit reached. Adjust your budget or contact support.",
-		})
+		}).MarkLimitRefusal())
 	}
 	if totalPauseVal, _ := totalSpendPauseCmd.Result(); totalPauseVal != "" {
-		return pipeline.ResultError(&models.APIError{
+		return pipeline.ResultError((&models.APIError{
 			Status:  http.StatusTooManyRequests,
 			Type:    models.ErrTypeRateLimit,
 			Code:    "usage_paused",
 			Message: "Gateway requests paused — monthly total spend cap reached. Adjust your spend limit or contact support.",
-		})
+		}).MarkLimitRefusal())
 	}
 
 	limit := int64(defaultFreeGatewayLimit)
@@ -127,12 +127,12 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	}
 
 	if current >= limit {
-		return pipeline.ResultError(&models.APIError{
+		return pipeline.ResultError((&models.APIError{
 			Status:  http.StatusTooManyRequests,
 			Type:    models.ErrTypeRateLimit,
 			Code:    "quota_exceeded",
 			Message: fmt.Sprintf("Free tier gateway request limit reached (%d / %d). Upgrade to a paid plan or add credits to continue.", current, limit),
-		})
+		}).MarkLimitRefusal())
 	}
 
 	return pipeline.ResultContinue()

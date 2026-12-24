@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -106,7 +107,7 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve timeout.
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, req.Stream)
 	defer cancel()
 	rc.Metadata["timeout_ms"] = fmt.Sprintf("%d", timeout.Milliseconds())
 
@@ -146,7 +147,7 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Resolve provider.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
+	provider, upstreamModel, err := h.resolveProvider(ctx, rc, orgCfg, req.Model)
 	if err != nil {
 		// If global registry doesn't know this model, try org provider model lists.
 		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
@@ -209,7 +210,9 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 		// The cache key is built from ToChatRequest, which drops echo and
 		// best_of (logprobs and suffix get their own partitions), so a cached
 		// answer could not be served losslessly to a request that sets them.
-		rc.Flags.CacheBypass = req.Echo || req.BestOf != nil
+		// It also joins a list of prompts into one text, which is another
+		// prompt with another answer.
+		rc.Flags.CacheBypass = req.Echo || req.BestOf != nil || !bytes.HasPrefix(req.Prompt, []byte(`"`))
 		if messages, inspectable := textInputMessages(req.Prompt); inspectable {
 			selected := *rc.Request
 			selected.Messages = messages
@@ -290,6 +293,10 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 	if req.Suffix != "" {
 		rc.Metadata["cache_native_suffix"] = "1"
 	}
+	// Without max_tokens the endpoint's own default applies, not chat's.
+	if req.MaxTokens == nil {
+		rc.Metadata["cache_native_default_limit"] = "1"
+	}
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		var resp *models.CompletionResponse
@@ -325,11 +332,11 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 	// block, and nativeResp is never served.
 	prepareTextInspection(ctx, rc, "completions")
 	if err := pipelineErr(rc, h.engine.Process(ctx, rc, providerCall)); err != nil {
-		h.recordAccountPoolOutcome(rc, err)
+		h.recordAccountPoolOutcome(ctx, rc, err)
 		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return
 	}
-	h.recordAccountPoolOutcome(rc, nil)
+	h.recordAccountPoolOutcome(ctx, rc, nil)
 
 	if isConditionalCacheHit(rc) {
 		h.writeConditionalCacheHit(w, rc)
@@ -412,11 +419,11 @@ func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.Respons
 	// block, not answered 500 for the response it dropped.
 	prepareTextInspection(ctx, rc, "completions")
 	if err := pipelineErr(rc, h.engine.Process(ctx, rc, providerCall)); err != nil {
-		h.recordAccountPoolOutcome(rc, err)
+		h.recordAccountPoolOutcome(ctx, rc, err)
 		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return
 	}
-	h.recordAccountPoolOutcome(rc, nil)
+	h.recordAccountPoolOutcome(ctx, rc, nil)
 
 	if isConditionalCacheHit(rc) {
 		h.writeConditionalCacheHit(w, rc)
@@ -509,7 +516,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// way.
 	prepareTextInspection(ctx, rc, "completions")
 	if err := pipelineErr(rc, h.engine.Process(ctx, rc, providerCall)); err != nil {
-		h.recordAccountPoolOutcome(rc, err)
+		h.recordAccountPoolOutcome(ctx, rc, err)
 		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return
 	}
@@ -527,6 +534,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		models.WriteError(w, models.ErrInternal("no stream from provider"))
 		return
 	}
+	models.StreamStarted(ctx)
 
 	// A stream that a blocking check on the answer reads is held until the
 	// checks have passed the whole answer (heldStream), as on a chat stream.
@@ -564,7 +572,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		capture.applyTo(rc.Response)
 		held.beforeChecks(rc, capture.complete())
 		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
-		h.recordAccountPoolOutcome(rc, nil)
+		h.recordAccountPoolOutcome(ctx, rc, nil)
 		return billedUsage(rc, lastUsage)
 	}
 
@@ -652,6 +660,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	observeTTFT(*firstChunk, upstreamStart.Add(firstChunkLatency))
 	if err := consumeChunk(*firstChunk); err != nil {
 		slog.Warn("error writing first completion stream chunk", "request_id", rc.RequestID, "error", err)
+		markShutdownCut(ctx, rc, false)
 		finalizeStream(false)
 		return
 	}
@@ -780,6 +789,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 					"request_id", rc.RequestID,
 					"error", err,
 				)
+				markShutdownCut(ctx, rc, false)
 				finalizeStream(false)
 				return
 			}
@@ -805,6 +815,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 								"request_id", rc.RequestID,
 								"error", writeErr,
 							)
+							markShutdownCut(ctx, rc, false)
 							finalizeStream(false)
 							return
 						}
