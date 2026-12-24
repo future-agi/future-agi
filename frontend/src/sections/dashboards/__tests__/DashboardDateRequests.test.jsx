@@ -83,6 +83,7 @@ beforeAll(() => loadOpenApiContract());
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterAll(() => server.close());
 beforeEach(() => {
+  window.history.replaceState({}, "", "/");
   requests = [];
   navigateSpy.mockClear();
   client = new QueryClient({
@@ -141,6 +142,7 @@ afterEach(() => {
   client.clear();
   server.resetHandlers();
   vi.useRealTimers();
+  window.history.replaceState({}, "", "/");
 });
 
 async function openDashboard(dashboardWidget = widget, ...otherWidgets) {
@@ -425,6 +427,7 @@ describe("dashboard date request integration", () => {
     view.unmount();
     await advance(500);
     expect(requests).toHaveLength(1);
+    window.history.replaceState({}, "", "/");
     render(
       <QueryClientProvider client={client}>
         <DashboardDetailView />

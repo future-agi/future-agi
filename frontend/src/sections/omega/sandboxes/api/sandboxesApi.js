@@ -576,6 +576,12 @@ function isPrototypeBuild() {
   }
 }
 
+/** The header that lets a write replace only the file that was read. */
+function onlyOver(file) {
+  if (file === null) return { "If-None-Match": "*" };
+  return file?.version ? { "If-Match": `"${file.version}"` } : undefined;
+}
+
 /**
  * @param {{ omegaJson?: Function, omegaFetch?: Function, openOmegaStream?: Function, prototypeBuild?: boolean }} [deps]
  */
@@ -1177,13 +1183,20 @@ function attachAuthProxyMeta(body) {
         },
       });
     },
-    /** -> { path, encoding, content, bytes, truncated, modifiedAt } */
+    /** -> { path, encoding, content, bytes, truncated, modifiedAt, version? } */
     readFile: (id, relPath) =>
       omegaJson(sandboxRoutes.file(id, relPath)).then((body) => body.file || body),
-    writeFile: (id, relPath, content) =>
+    /**
+     * `over` is the file as it was read right before, or null when there was
+     * none: the write then replaces only that one, and is refused with
+     * `file_changed` when somebody else was faster. A file without a `version`
+     * (an older server, or only a part of the file) is replaced as it is.
+     */
+    writeFile: (id, relPath, content, over) =>
       omegaJson(sandboxRoutes.file(id, relPath), {
         method: "PUT",
         json: { content, encoding: "utf8" },
+        headers: onlyOver(over),
       }).then((body) => body.file || body),
     /**
      * -> Blob: one file's bytes, streamed from inside the sandbox (EE types

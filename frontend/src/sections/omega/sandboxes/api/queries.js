@@ -24,6 +24,7 @@ import {
   validateForm,
 } from "../lib/createForm";
 import { SANDBOXES_UNAVAILABLE, isSandboxMachineDown } from "../lib/offerCopy";
+import { runningLimitOf } from "../lib/runningLimit";
 import {
   buildSettingsPayload,
   offeredIds,
@@ -1453,8 +1454,13 @@ const listRow = (row) =>
 const knownListRows = (rows) =>
   Array.isArray(rows) && Array.from(rows).every(listRow);
 
+// Stands for a number that the server sends without saying who sets it: it may
+// not hold (lib/runningLimit.js), so no count reaches it and nothing is off.
+const NOT_REACHED = Number.MAX_SAFE_INTEGER;
+
 export function recoveryCapFor(listData) {
   const rows = listData?.sandboxes;
+  const sent = knownCount(listData?.caps?.maxActiveSandboxes);
   // A valid list can still lack a usable count. Running rows may omit pausedAt;
   // other malformed fields must not silently include or exclude a row.
   const countable =
@@ -1475,7 +1481,8 @@ export function recoveryCapFor(listData) {
             !row.pausedAt,
         ).length
       : null,
-    maxActiveSandboxes: knownCount(listData?.caps?.maxActiveSandboxes),
+    maxActiveSandboxes:
+      sent === null || runningLimitOf(listData.caps) ? sent : NOT_REACHED,
   };
 }
 

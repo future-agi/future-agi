@@ -29,6 +29,8 @@ import VoiceRightPanel from "./VoiceRightPanel";
 import { shareResourceFor } from "./shareResource";
 import VoiceDrawerSkeleton from "./VoiceDrawerSkeleton";
 import useVoiceAudioStore from "./voiceAudioStore";
+import { VOICE_WRITE_ACTION_IDS } from "./VoiceActionsDropdown";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 
 const VOICE_IMAGINE_PROMPTS = [
   { label: "Summarize this call", icon: "solar:notes-linear" },
@@ -268,9 +270,12 @@ const VoiceDetailDrawerV2 = ({
     }
   }, [data]);
 
+  const { canEdit } = useObserveProjectPermissions();
+
   // Unified action handler — routes action dropdown items
   const handleVoiceAction = useCallback(
     (actionId) => {
+      if (!canEdit && VOICE_WRITE_ACTION_IDS.has(actionId)) return;
       switch (actionId) {
         case "annotate":
           onAnnotate?.();
@@ -302,7 +307,7 @@ const VoiceDetailDrawerV2 = ({
           break;
       }
     },
-    [onAnnotate, handleDownload],
+    [canEdit, onAnnotate, handleDownload],
   );
 
   // ── Imagine tab config ────────────────────────────────────────────────────
