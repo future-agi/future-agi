@@ -150,6 +150,7 @@ type sharedRecord struct {
 	MaxConc     int        `json:"max_concurrency"`
 	CreatedAt   time.Time  `json:"created_at"`
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 	Counts      Counts     `json:"counts"`
 	Owner       string     `json:"owner"`
 }
@@ -181,15 +182,19 @@ func (rec *sharedRecord) observed(leaseHeld bool) (status, code string) {
 // write is b's record for the shared store, as Status and as Lost.
 func (b *Batch) write(owner string, ttl time.Duration) (Write, error) {
 	b.mu.Lock()
-	rec := sharedRecord{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, Owner: owner}
+	rec := sharedRecord{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, ExpiresAt: b.ExpiresAt, Owner: owner}
 	b.mu.Unlock()
+	ends := time.Now().Add(ttl).UTC()
+	if rec.Status != "processing" && rec.ExpiresAt == nil {
+		rec.ExpiresAt = &ends // ended, and its last items still stop
+	}
 	rec.Counts = Counts{Completed: int(b.completed.Load()), Failed: int(b.failed.Load()), Cancelled: int(b.cancelled.Load())}
 	w := Write{ID: b.ID, OrgID: b.OrgID, Owner: owner, Status: rec.Status, TTL: ttl}
 	var err error
 	if w.Record, err = json.Marshal(rec); err != nil {
 		return Write{}, err
 	}
-	rec.Status, rec.ErrorCode = "failed", OwnerLost
+	rec.Status, rec.ErrorCode, rec.ExpiresAt = "failed", OwnerLost, &ends
 	if w.Lost, err = json.Marshal(rec); err != nil {
 		return Write{}, err
 	}
@@ -229,7 +234,7 @@ func (b *Batch) settledView() (view *Batch, ok bool) {
 	if !b.settled() {
 		return nil, false
 	}
-	view = &Batch{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, Results: append([]*Result(nil), b.Results...), MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, cancel: func() {}}
+	view = &Batch{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, Results: append([]*Result(nil), b.Results...), MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, ExpiresAt: b.ExpiresAt, cancel: func() {}}
 	view.completed.Store(b.completed.Load())
 	view.failed.Store(b.failed.Load())
 	view.cancelled.Store(b.cancelled.Load())
@@ -270,7 +275,7 @@ func sharedView(stored StoredBatch, orgID string) (*Batch, error) {
 	if rec.OrgID != orgID {
 		return nil, ErrNotFound
 	}
-	b := &Batch{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, MaxConc: rec.MaxConc, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt, Results: make([]*Result, rec.Total), cancel: func() {}}
+	b := &Batch{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, MaxConc: rec.MaxConc, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt, ExpiresAt: rec.ExpiresAt, Results: make([]*Result, rec.Total), cancel: func() {}}
 	b.Status, b.ErrorCode = rec.observed(stored.LeaseHeld)
 	for i := range b.Results {
 		b.Results[i] = &Result{Index: i, Status: "pending"}
@@ -298,7 +303,7 @@ func listRowOf(stored StoredBatch, keep func(orgID string) bool) (ListRow, bool,
 	if err != nil || !keep(rec.OrgID) {
 		return ListRow{}, false, err
 	}
-	row := ListRow{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, Counts: rec.Counts, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt}
+	row := ListRow{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, Counts: rec.Counts, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt, ExpiresAt: rec.ExpiresAt}
 	row.Status, row.ErrorCode = rec.observed(stored.LeaseHeld)
 	return row, true, nil
 }

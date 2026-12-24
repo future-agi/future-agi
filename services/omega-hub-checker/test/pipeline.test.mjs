@@ -63,3 +63,21 @@ test("an update is diffed against the previous version, new flags first", async 
   assert.ok(diff.highlights.some((line) => line.startsWith("new scan flags: child-process")));
   assert.ok(diff.text["helper.mjs"].includes("+1: import { execFileSync }"));
 });
+
+test("a picture in an update is named in the diff and never read as text", async () => {
+  const png = (...rest) => Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, ...rest]);
+  const before = fixture("good");
+  before.set("chart.png", png(1));
+  const files = fixture("good");
+  const next = JSON.parse(files.get("omega.hub.json").toString("utf8"));
+  files.set("omega.hub.json", Buffer.from(JSON.stringify({ ...next, version: "1.1.0" }, null, 2)));
+  files.set("chart.png", png(2));
+  files.set("PHOTO.PNG", png(3));
+  const { report } = await run(files, { previous: packCanonical(before).bundle });
+  assert.equal(report.outcome, "in_review");
+  const diff = report.steps.find((step) => step.id === "diff").diff;
+  assert.deepEqual(diff.files.added, ["PHOTO.PNG"]);
+  assert.ok(diff.files.changed.includes("chart.png"));
+  assert.deepEqual(Object.keys(diff.text), ["omega.hub.json"]);
+  assert.ok(!JSON.stringify(report).includes("\\u0000"));
+});
