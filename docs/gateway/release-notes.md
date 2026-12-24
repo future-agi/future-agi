@@ -2158,6 +2158,98 @@ own-key routes remain available under the same policy and pricing. Image/music
 activation and CAT-2's five-piece ON requirement are unchanged; router exclusion
 is an additional integration requirement, not a replacement for any piece.
 
+### Managed models from OpenRouter stay available with its current price list
+
+OpenRouter's price list now has more price lines, and prices that depend on the
+size of the prompt or the time of day. The gateway knew neither. After a refresh
+of the list it offered no managed Claude or Grok model, and about half of the
+OpenAI models.
+
+- **The new lines are read:** one-hour cache writes, audio input and output,
+  cached audio, image input tokens and image output.
+- **A price for a long prompt or a time of day is used.** The credit hold takes
+  the dearest input and output price that the prompt can reach. Cache writes are
+  still held at the normal input price. A short text prompt is held as before,
+  unless the price depends on the time of day.
+- **The final charge on credits** has three cases:
+  1. The provider reports the cost: the same as before.
+  2. The call was sent and no usage came back, or the gateway stopped before the
+     answer: the same as before. The normal text prices apply, not the higher
+     hold.
+  3. The answer has token counts but no cost: the provider's price for the
+     counted prompt and the time of day. For a long prompt this is higher than
+     before, and it is the provider's real price. An endpoint with its own price
+     is charged at that price, as before.
+- **On an own key**, a budget estimate and a recorded cost use the price for a
+  long prompt or a time of day too, where OpenRouter lists one. More models have
+  a price now, so budgets and cost caps work with them. A short prompt costs what
+  it did, except where the price depends on the time of day:
+  `deepseek/deepseek-v4-pro-0813` was recorded at the peak price at any time, and
+  outside the peak it now costs half.
+- **On an own OpenRouter key, a call can meet a limit earlier than before** in two
+  cases:
+
+  - The gateway counts the prompt above the provider's limit for long prompts.
+    The estimate is then the higher price that OpenRouter charges for it.
+    Example: `openai/gpt-6.2-cyber`, a prompt that the gateway counts at 300,000
+    tokens and 1,000 output tokens: $24.30, before $12.20. At 195,000 tokens it
+    stays $8.00.
+  - The gateway had no price for the model before. Its estimate was zero and is
+    now the real price, also for a short prompt. On OpenRouter's list
+    of 23 December 2026 this is for 44 models, 30 of them Claude models. Example:
+    `anthropic/claude-opus-5.6`, a prompt of 100 tokens and 1,000 output tokens,
+    with $0.01 left in a budget of the gateway's config file. The call was
+    served, and is now refused at $0.0204.
+
+  What can refuse such a call:
+
+  - With default settings, a blocking organization budget still serves such a
+    call when it is alone. A further call beside it can get a 429
+    `budget_throttled` earlier than before, with a request to retry.
+  - A budget in the gateway's own config file compares the estimate of one call
+    with the limit, so it can refuse a call that it served before. For a model
+    that had no price before, with default settings, only such a budget can refuse
+    a call that is alone.
+  - For long prompts, a run budget, a cost cap of a call and
+    `budgets.admission_estimate` do the same. For a model without a price they
+    refused every call before, unless `routing.agents.unpriced_under_cap` was
+    `allow` for the first two. Now they compare its real price with the limit.
+  - When a budget in the config file refuses such a call, the gateway's log
+    states the estimate and the prompt tokens (`budget: call refused`).
+
+- **An organization with its own OpenRouter key sees higher and correct image
+  costs in its budgets after the update.** This is for the image endpoint and
+  three Gemini image models, while the gateway uses its bundled price list. It
+  took OpenRouter's price per token as the price of a whole image: 10 images of
+  `google/gemini-3-pro-image` counted as $0.00002, and now count as $1.34. A
+  prepaid key is charged this price too, and a budget can refuse such a call
+  earlier.
+- **A prepaid key on the organization's own OpenRouter provider** reserves the
+  normal price of a call to a Gemini model with such a price per token. With the
+  bundled price list it reserved almost nothing.
+- **With credits on, audio input is reserved at the text price.** The final
+  charge is the real cost, so a nearly empty balance can go below zero.
+- **A price line that the gateway does not know no longer removes a model.** The
+  gateway writes one warning for each refresh, with the names of the lines. A
+  model whose only charge is such a line is not offered, and is never free.
+- **A missing or unreadable price still means no price**, so the model is not
+  offered.
+- **Gemini** still needs `managed.catalogue_families: [cat2]`. With it, the
+  models with a long-prompt price or an image output price are available too.
+- A model from another managed source with a price for long prompts is now
+  offered too.
+- The public price feed still leaves out models with more than one price, and
+  models with a line that the gateway does not know.
+
+**Who notices:** whoever runs a gateway with managed models from OpenRouter.
+**What to do:** nothing, except for one case. You have a limit under `budgets:`
+in the gateway's config file, and your callers send prompts that the gateway
+counts above the provider's limit for long prompts, or use a model that had no
+price before. Then compare your limit with the provider's price for such a
+call. The first start after the
+upgrade does not use the saved price list of the earlier version. It uses the
+bundled list until the first refresh.
+
 ### Managed accounting and availability
 
 These guarantees apply when managed models are explicitly enabled; this change
