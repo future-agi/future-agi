@@ -490,6 +490,11 @@ describe("Reports rail in the hub", () => {
     );
     const foot = screen.getByText("100 of 100 sessions");
     expect(foot).toHaveAttribute("title", "100 of 100 sessions analysed");
+    // When it ran tells it from another report of the same name.
+    expect(screen.getByText("Nov 20")).toHaveAttribute(
+      "title",
+      "Last run Nov 20",
+    );
   });
 
   // A Failures report's card said it had analysed its failing sessions only.

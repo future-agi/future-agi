@@ -555,15 +555,26 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
       {run?.status === "completed" &&
         (inHub ? (
           // Numbers only in the hub ("24 of 24 sessions"); the full line is
-          // its tooltip.
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            title={`${formatCount(readOf(run))} of ${formatCount(run.sample_size)} ${unitWord(config.unit, run.sample_size)} analysed`}
-            sx={{ fontVariantNumeric: "tabular-nums" }}
-          >
-            {`${formatCount(readOf(run))} of ${formatCount(run.sample_size)} ${unitWord(config.unit, run.sample_size)}`}
-          </Typography>
+          // its tooltip. Beside them when it ran: two reports made from one
+          // template have the same name.
+          <Stack direction="row" justifyContent="space-between" gap={1}>
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              title={`${formatCount(readOf(run))} of ${formatCount(run.sample_size)} ${unitWord(config.unit, run.sample_size)} analysed`}
+              sx={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {`${formatCount(readOf(run))} of ${formatCount(run.sample_size)} ${unitWord(config.unit, run.sample_size)}`}
+            </Typography>
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              title={when}
+              noWrap
+            >
+              {relativeTime(run.finished_at || run.created_at)}
+            </Typography>
+          </Stack>
         ) : (
           <Typography
             variant="caption"
