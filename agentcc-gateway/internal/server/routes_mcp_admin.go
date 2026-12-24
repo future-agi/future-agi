@@ -110,6 +110,8 @@ func (s *Server) registerMCPAdminRoutes(router *Router) {
 			VS        string          `json:"vs"`
 			Name      string          `json:"name"`
 			Arguments json.RawMessage `json:"arguments"`
+			// TestRun: a person tries the tool; its virtual server's limits do not count it.
+			TestRun bool `json:"test_run"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, mcpAdminMaxBody)).Decode(&req); err != nil {
 			models.WriteError(w, models.ErrBadRequest("invalid_json", "invalid request body"))
@@ -125,6 +127,9 @@ func (s *Server) registerMCPAdminRoutes(router *Router) {
 		case len(req.Arguments) > 0 && string(req.Arguments) != "null" && !strings.HasPrefix(strings.TrimSpace(string(req.Arguments)), "{"):
 			models.WriteError(w, models.ErrBadRequest("invalid_arguments", "arguments must be an object"))
 			return
+		}
+		if req.TestRun {
+			r = mcp.WithTestRun(r)
 		}
 		res, err := m.AdminTestTool(r, req.OrgID, req.VS, req.Name, req.Arguments)
 		writeMCPAdmin(w, res, err)

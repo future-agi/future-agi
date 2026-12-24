@@ -120,14 +120,17 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 
 	// The answer the stream sends, assembled for the request log and for an
 	// output check that reads it at the stream's end, whether or not the log
-	// keeps bodies. The streaming checker reads the stream itself for the
-	// config file's rules, so with it on only an organization's check needs
-	// the assembly.
+	// keeps bodies. The streaming checker reads the stream's text itself for
+	// the config file's rules. So with it on, an organization's check needs
+	// the assembly, and in stop mode the rules need it when the answer holds
+	// more than text (captureForRules; finalizeStream drops the assembly of a
+	// text answer).
 	readers := rc.Flags.AnswerReaders
 	if streamChecker != nil {
 		readers &^= models.AnswerReadByRules
 	}
-	capture := newStreamCapture(h.captureStreamContent || readers != 0)
+	captureForRules := streamChecker.Stops() && rc.Flags.AnswerReaders != 0 && !h.captureStreamContent && readers == 0
+	capture := newStreamCapture(h.captureStreamContent || readers != 0 || captureForRules)
 	if held != nil {
 		capture.holdAll()
 	}
@@ -199,6 +202,10 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			Model:            rc.ResolvedModel,
 			Usage:            metered,
 			UpstreamProvider: streamed.provider,
+		}
+		// The checker has read a text answer: the rules do not read it again.
+		if captureForRules && !capture.hasMoreThanText() {
+			capture = nil
 		}
 		capture.applyTo(rc.Response)
 		heldErr = refuseUnreadHeldChat(rc, held, capture)
@@ -277,7 +284,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			return nil
 		}
 		if res := streamChecker.Finish(checkerCtx); res.Blocked {
-			return markStreamBlocked(rc, res.Message)
+			return markStreamBlocked(rc, res)
 		}
 		return nil
 	}
@@ -392,7 +399,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 
 			if streamChecker != nil {
 				if res := streamChecker.ProcessChunk(checkerCtx, chunk); res.Blocked {
-					stopStream(markStreamBlocked(rc, res.Message))
+					stopStream(markStreamBlocked(rc, res))
 					return
 				} else if res.Disclaimer != "" && pendingDisclaimer == "" {
 					pendingDisclaimer = res.Disclaimer
@@ -468,7 +475,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				var blockErr *models.APIError
 				if streamChecker != nil {
 					if res := streamChecker.Finish(checkerCtx); res.Blocked {
-						blockErr = markStreamBlocked(rc, res.Message)
+						blockErr = markStreamBlocked(rc, res)
 						if held == nil && !hold.pending() {
 							sseWriter.WriteError(rc.RedactAPIErrorForCaller(blockErr))
 							blockErr = nil
@@ -563,7 +570,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			// Run streaming guardrail check.
 			if streamChecker != nil {
 				if res := streamChecker.ProcessChunk(checkerCtx, chunk); res.Blocked {
-					stopStream(markStreamBlocked(rc, res.Message))
+					stopStream(markStreamBlocked(rc, res))
 					return
 				} else if res.Disclaimer != "" && pendingDisclaimer == "" {
 					pendingDisclaimer = res.Disclaimer
@@ -684,13 +691,14 @@ func chatStreamHolds(rc *models.RequestContext, checker *guardrails.StreamGuardr
 
 // refuseUnreadHeldChat is called right before the post-plugins of a held
 // chat stream. When the checks cannot read its whole answer (it went over
-// maxHeldStreamBytes, or the assembly dropped a choice), the guardrail
-// plugin refuses it if one of its checks would block (heldStream.
-// beforeChecks), and nil is returned; when only the streaming checker held
+// maxHeldStreamBytes, the assembly dropped a choice, or a tool call is cut off
+// or cannot be told from another), the guardrail plugin refuses it if one of
+// its checks would block (heldStream.beforeChecks), and nil is returned; when only the streaming checker held
 // it, it is refused here, as the checker's own block is, and the refusal is
-// returned. nil when the checks can read it, or the stream is not held.
+// returned. nil when the checks can read it, the checker has refused it, or
+// the stream is not held.
 func refuseUnreadHeldChat(rc *models.RequestContext, held *heldStream, capture *streamCapture) *models.APIError {
-	if held == nil || (!held.over && capture.complete()) {
+	if held == nil || rc.Flags.StreamGuardrailBlocked || (!held.over && capture.complete()) {
 		return nil
 	}
 	if rc.Flags.AnswerBlockers != 0 {
@@ -715,11 +723,10 @@ func refuseUnreadHeldChat(rc *models.RequestContext, held *heldStream, capture *
 // stream, so its log entry carries that status (403) and the guardrail
 // action, and returns the error event the client gets (stream_blocked).
 // Called before finalizeStream runs the post-plugins.
-func markStreamBlocked(rc *models.RequestContext, message string) *models.APIError {
-	apiErr := models.ErrGuardrailBlocked("stream_blocked", message)
-	rc.Flags.GuardrailTriggered = true
+func markStreamBlocked(rc *models.RequestContext, res *guardrails.StreamCheckResult) *models.APIError {
+	apiErr := models.ErrGuardrailBlocked("stream_blocked", res.Message)
+	res.StoreBlock(rc)
 	rc.Flags.AnswerRefused = true
-	rc.SetMetadata("guardrail_action", "blocked")
 	rc.AddError(apiErr)
 	return apiErr
 }
@@ -763,11 +770,7 @@ func (o *streamedOutput) observe(chunk models.StreamChunk) {
 		if c.Delta.ReasoningContent != nil {
 			o.chars += len(*c.Delta.ReasoningContent)
 		}
-		for _, tc := range c.Delta.ToolCalls {
-			if tc.Function != nil {
-				o.chars += len(tc.Function.Name) + len(tc.Function.Arguments)
-			}
-		}
+		o.chars += c.Delta.CallBytes()
 	}
 }
 

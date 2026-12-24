@@ -148,7 +148,7 @@ func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, k
 				}
 			}()
 
-			ctx := context.WithValue(r.Context(), licenseAuthContextKey{}, true)
+			ctx := context.WithValue(WithBodyAlreadyRead(r.Context()), licenseAuthContextKey{}, true)
 			ctx = context.WithValue(ctx, licenseClaimsContextKey{}, claims)
 
 			meter := &usageMeterResponseWriter{ResponseWriter: w}

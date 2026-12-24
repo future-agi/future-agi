@@ -1058,6 +1058,94 @@ class TestAddToExistingDatasetAPI:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
+    @pytest.mark.parametrize(
+        "selection_payload",
+        [
+            {"trace_ids": ["00000000-0000-4000-8000-000000000001"]},
+            {"span_ids": ["00000000-0000-4000-8000-000000000002"]},
+            {"select_all": True, "project": None},
+        ],
+    )
+    def test_empty_resolved_selection_adds_no_columns(
+        self,
+        auth_client,
+        dataset,
+        dataset_columns,
+        observe_project,
+        selection_payload,
+    ):
+        before_count = Column.no_workspace_objects.filter(
+            dataset=dataset, deleted=False
+        ).count()
+        before_order = list(dataset.column_order or [])
+
+        payload = {
+            "dataset_id": str(dataset.id),
+            "project": str(observe_project.id),
+            "mapping_config": [{"col_name": "input", "span_field": "input"}],
+            "new_mapping_config": [
+                {"col_name": "zz_new", "span_field": "input", "data_type": "text"}
+            ],
+            **selection_payload,
+        }
+        if payload.get("project") is None:
+            payload.pop("project", None)
+
+        response = auth_client.post(
+            "/tracer/dataset/add_to_existing_dataset/",
+            payload,
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "No rows match the selection." in str(response.json())
+        assert (
+            Column.no_workspace_objects.filter(dataset=dataset, deleted=False).count()
+            == before_count
+        )
+        assert not Column.no_workspace_objects.filter(
+            dataset=dataset, name="zz_new", deleted=False
+        ).exists()
+        dataset.refresh_from_db()
+        assert list(dataset.column_order or []) == before_order
+
+    def test_add_to_new_dataset_empty_selection_creates_no_dataset(
+        self,
+        auth_client,
+        organization,
+        observe_project,
+    ):
+        before_count = Dataset.no_workspace_objects.filter(
+            organization=organization, deleted=False
+        ).count()
+
+        response = auth_client.post(
+            "/tracer/dataset/add_to_new_dataset/",
+            {
+                "new_dataset_name": "Empty Selection Orphan Check",
+                "project": str(observe_project.id),
+                "trace_ids": ["00000000-0000-4000-8000-000000000003"],
+                "mapping_config": [
+                    {"col_name": "input", "span_field": "input", "data_type": "text"}
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "No rows match the selection." in str(response.json())
+        assert (
+            Dataset.no_workspace_objects.filter(
+                organization=organization, deleted=False
+            ).count()
+            == before_count
+        )
+        assert not Dataset.no_workspace_objects.filter(
+            organization=organization,
+            name="Empty Selection Orphan Check",
+            deleted=False,
+        ).exists()
+
     def test_column_not_found(self, auth_client, dataset, observe_spans):
         """Request with non-existent column name should return 400."""
         response = auth_client.post(
@@ -1475,6 +1563,97 @@ class TestProcessSpansChunkTask:
         }
         assert "Input 0" in values[str(dataset_columns[0].id)]
         assert "Output 0" in values[str(dataset_columns[1].id)]
+
+    def test_unkeyed_chunk_emits_dataset_storage_usage(
+        self,
+        organization,
+        workspace,
+        user,
+        dataset,
+        dataset_columns,
+        observe_spans,
+        ch_seed,
+    ):
+        from model_hub.models.develop_dataset import Cell, Row
+        from tracer.services.dataset_export_scope import export_scope
+        from tracer.tasks.dataset import process_spans_chunk_task
+
+        span = observe_spans[0]
+        ch_seed([span])
+        column_span_mapping_data = [
+            {
+                "column_id": str(dataset_columns[0].id),
+                "column_name": "input",
+                "span_field": "input",
+            },
+            {
+                "column_id": str(dataset_columns[1].id),
+                "column_name": "output",
+                "span_field": "output",
+            },
+        ]
+
+        with patch("ee.usage.services.emitter.emit") as mock_emit:
+            result = process_spans_chunk_task.run_sync(
+                [span.id],
+                str(dataset.id),
+                column_span_mapping_data,
+                str(span.project_id),
+                str(span.project.organization_id),
+                scope=export_scope(organization, workspace, user),
+            )
+
+        assert result == {"rows_created": 1, "cells_created": 2}
+        row = Row.objects.get(dataset=dataset)
+        cells = list(Cell.objects.filter(dataset=dataset, row=row))
+        expected_bytes = sum(len(str(c.value or "").encode()) for c in cells)
+
+        mock_emit.assert_called_once()
+        event = mock_emit.call_args.args[0]
+        assert event.event_type == "dataset_row_from_spans"
+        assert event.org_id == str(organization.id)
+        assert event.amount == expected_bytes
+        assert event.properties["source_id"] == str(dataset.id)
+        assert event.properties["rows_created"] == 1
+
+    def test_keyed_chunk_does_not_emit_inline(
+        self,
+        organization,
+        workspace,
+        user,
+        dataset,
+        dataset_columns,
+        observe_spans,
+        ch_seed,
+    ):
+        from tracer.services.dataset_export_scope import export_scope
+        from tracer.tasks.dataset import process_spans_chunk_task
+
+        span = observe_spans[0]
+        ch_seed([span])
+        column_span_mapping_data = [
+            {
+                "column_id": str(dataset_columns[0].id),
+                "column_name": "input",
+                "span_field": "input",
+            },
+        ]
+
+        with (
+            patch("ee.usage.services.emitter.emit") as mock_emit,
+            patch("tracer.tasks.dataset._publish_import_chunk_receipt"),
+        ):
+            process_spans_chunk_task.run_sync(
+                [span.id],
+                str(dataset.id),
+                column_span_mapping_data,
+                str(span.project_id),
+                str(span.project.organization_id),
+                scope=export_scope(organization, workspace, user),
+                import_chunk=(str(uuid.uuid4()), 0),
+            )
+
+        mock_emit.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

@@ -178,6 +178,14 @@ func (g *PIIGuardrail) Masked() guardrails.Guardrail {
 // is: in the message's content, and in the arguments (guardrails.RewriteArguments),
 // which stay JSON when they are.
 func (g *PIIGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
+	if err := ctx.Err(); err != nil {
+		return &guardrails.CheckResult{
+			Pass:    false,
+			Score:   1.0,
+			Message: fmt.Sprintf("pii check interrupted: %v", err),
+			Err:     err,
+		}
+	}
 	if input == nil {
 		return &guardrails.CheckResult{Pass: true}
 	}
@@ -192,22 +200,40 @@ func (g *PIIGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) 
 	var allDetections []Detection
 	if input.Request != nil {
 		for i := range input.Request.Messages {
-			if ctx.Err() != nil {
-				return g.buildResult(allDetections, rem)
+			if err := ctx.Err(); err != nil {
+				return &guardrails.CheckResult{
+					Pass:    false,
+					Score:   1.0,
+					Message: fmt.Sprintf("pii check interrupted: %v", err),
+					Err:     err,
+				}
 			}
 			msg := &input.Request.Messages[i]
 			allDetections = g.checkContent(msg, allDetections, reqRem)
-			for k := range msg.ToolCalls {
-				allDetections = g.checkArguments(ctx, &msg.ToolCalls[k].Function, allDetections, reqRem)
+			for _, call := range msg.FunctionCalls() {
+				allDetections = g.checkArguments(ctx, call, allDetections, reqRem)
 			}
 		}
 	}
 	if input.Response != nil {
 		for i := range input.Response.Choices {
-			if ctx.Err() != nil {
-				return g.buildResult(allDetections, rem)
+			if err := ctx.Err(); err != nil {
+				return &guardrails.CheckResult{
+					Pass:    false,
+					Score:   1.0,
+					Message: fmt.Sprintf("pii check interrupted: %v", err),
+					Err:     err,
+				}
 			}
 			allDetections = g.checkContent(&input.Response.Choices[i].Message, allDetections, g.remediation)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return &guardrails.CheckResult{
+			Pass:    false,
+			Score:   1.0,
+			Message: fmt.Sprintf("pii check interrupted: %v", err),
+			Err:     err,
 		}
 	}
 	return g.buildResult(allDetections, rem)

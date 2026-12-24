@@ -13,7 +13,7 @@ import { catalogDigest, packCanonical } from "./pack.mjs";
 import { registryRules, vendoredRules } from "./registry-rules.mjs";
 import { scanEntry } from "./scan.mjs";
 import { secretFindings } from "./secrets.mjs";
-import { similarityFindings } from "./similarity.mjs";
+import { codeFileHashes, similarityFindings } from "./similarity.mjs";
 import { unpack } from "./unpack.mjs";
 
 export const STEPS = ["unpack", "manifest", "licence", "secrets", "dependencies", "static-scan", "sandbox-run", "capabilities", "diff", "similarity"];
@@ -58,11 +58,11 @@ export async function checkSubmission({ job, raw, registry, sandbox, checker }) 
   steps.push({ id: "unpack", status: statusOf(unpacked.findings), ms: 0, findings: unpacked.findings, notes: unpacked.notes });
   if (unpacked.findings.length) return done("checks_failed");
   const manifest = JSON.parse(unpacked.manifestRaw.toString("utf8"));
-  const context = await registry.context({ name: unpacked.id, version: manifest.version ?? null, remixOf: manifest.remix_of ?? null });
+  const all = prefixed(unpacked);
+  const context = await registry.context({ name: unpacked.id, version: manifest.version ?? null, remixOf: manifest.remix_of ?? null, fileHashes: [...codeFileHashes(all).keys()] });
   const vendored = vendoredRules(unpacked, manifest);
   steps.push(timed("manifest", () => [...vendored.manifest, ...registryRules(manifest, { tier: job.publisherTier, hints: job.hints, context })]));
   steps.push(timed("licence", () => [...vendored.licence, ...licenceFindings(manifest, unpacked.entry)]));
-  const all = prefixed(unpacked);
   steps.push(timed("secrets", () => secretFindings(all)));
   steps.push(timed("dependencies", () => dependencyFindings(all)));
   let scan;

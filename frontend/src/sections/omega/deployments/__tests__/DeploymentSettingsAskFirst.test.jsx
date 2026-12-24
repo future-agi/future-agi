@@ -1,10 +1,17 @@
 import React from "react";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DeploymentEnvSecretsPane } from "../detail/DeploymentLiveWorkspace";
-import { ID, detailView, fakeApi, renderDeployments } from "./helpers";
+import {
+  ID,
+  detailView,
+  fakeApi,
+  questionIsRead,
+  renderDeployments,
+  revisionView,
+} from "./helpers";
 import { workspace } from "./session-mock";
 
 vi.mock("src/auth/hooks/use-auth-context", () => ({
@@ -14,20 +21,37 @@ vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => workspace,
 }));
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 const deployment = detailView({
   name: "greeter",
   liveRevision: 2,
-  previousTokenExpiresAt: "2027-01-01T00:00:00Z",
+  url: "https://greeter.example.com",
+  urlReach: "network",
+  previousTokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
   privateRegistry: {
     scope: "@acme",
     host: "npm.example.com",
     credentialName: "NPM",
   },
+  preDeploy: { command: ["npm", "run", "migrate"], timeoutSeconds: 600 },
+  revisions: [
+    revisionView(2, { status: "live", envGroupIds: ["grp-1"] }),
+    revisionView(1),
+  ],
   vulnerabilityWaivers: [
     {
       id: "vw-1",
       advisory: "GHSA-1",
       package: "left-pad",
+      expiresAt: "2027-01-01T00:00:00Z",
+    },
+    {
+      id: "vw-2",
+      advisory: "GHSA-1",
+      package: "right-pad",
       expiresAt: "2027-01-01T00:00:00Z",
     },
   ],
@@ -49,10 +73,48 @@ const reads = {
   listRunNotices: async () => ({ notices: [], nextCursor: null }),
   listNotifications: async () => ({
     rules: [
-      { id: "notif-1", kind: "slack", events: ["failed"] },
-      { id: "notif-2", events: ["live", "rolled_back"] },
+      {
+        id: "notif-1",
+        kind: "slack",
+        events: ["failed"],
+        slackChannelId: "C1",
+      },
+      {
+        id: "notif-2",
+        events: ["failed"],
+        notificationSubscriptionId: "sub-7",
+      },
+      {
+        id: "notif-3",
+        kind: "slack",
+        events: ["failed"],
+        slackChannelId: "C2",
+      },
+      {
+        id: "notif-4",
+        kind: "email",
+        events: ["failed", "rolled_back"],
+        memberAccountIds: ["acc-1", "acc-2"],
+      },
     ],
-    targetKinds: {},
+    targetKinds: [
+      { kind: "webhook", state: "ready" },
+      { kind: "slack", state: "ready", channels: [{ id: "C1", name: "ops" }] },
+      {
+        kind: "email",
+        state: "ready",
+        recipients: [{ accountId: "acc-1", email: "ada@example.com" }],
+      },
+    ],
+  }),
+  listEnvGroups: async () => [
+    { id: "grp-1", name: "shared", revision: 1, names: ["REGION", "TIER"] },
+    { id: "grp-2", name: "spare", revision: 1, names: ["COLOR"] },
+  ],
+  getModelSpendLimit: async () => ({
+    monthlyLimitMicros: 250_000_000,
+    spentThisMonthMicros: 0,
+    state: "ok",
   }),
   listDomains: async () => [
     { hostname: "bot.example.com", state: "attached", certificate: "active" },
@@ -96,9 +158,9 @@ const BUTTONS = [
   ],
   [
     "access",
-    "legacy-token-stop-previous-btn",
+    "earlier-token-stop",
     "stopPreviousToken",
-    "Programs that still use it can no longer call greeter. The new token goes on working.",
+    "Programs that still use it can no longer call greeter. The current token goes on working.",
   ],
   [
     "access",
@@ -143,10 +205,46 @@ const BUTTONS = [
     "The next deploy can be stopped by this advisory again.",
   ],
   [
+    "access",
+    "access-key-rotate-key-1",
+    "rotateAccessKey",
+    "Programs that use the current secret can call greeter for 24 more hours.",
+  ],
+  [
+    "automation",
+    "deploy-hook-rotate-hook-1",
+    "rotateDeployHook",
+    "The current token stops at once.",
+  ],
+  [
+    "general",
+    "github-webhook-secret-rotate",
+    "rotateGithubWebhookSecret",
+    "A push deploys nothing until you enter the new one",
+  ],
+  [
+    "environment",
+    "env-group-toggle-grp-1",
+    "unlinkEnvGroup",
+    "deployed without what it has from this group: REGION, TIER.",
+  ],
+  [
+    "resources",
+    "model-spend-limit-clear",
+    "setModelSpendLimit",
+    "What greeter spends on models is no longer stopped at $250.00 a month.",
+  ],
+  [
+    "resources",
+    "pre-deploy-clear",
+    "updatePreDeploy",
+    "The next deploys go live without running it first.",
+  ],
+  [
     "health",
     "alert-delete-al-1",
     "deleteAlert",
-    "Nobody is told any more when this happens.",
+    "This alert tells nobody any more when it happens.",
   ],
   [
     "resources",
@@ -178,9 +276,9 @@ describe("what the settings take away", () => {
       expect(send).not.toHaveBeenCalled();
 
       await userEvent.click(screen.getByTestId(button));
-      await userEvent.click(
-        await screen.findByTestId(`${button}-dialog-submit`),
-      );
+      const last = await screen.findByTestId(`${button}-dialog-submit`);
+      questionIsRead();
+      await userEvent.click(last);
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       expect(send.mock.calls[0][0]).toBe(ID);
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -201,15 +299,23 @@ describe("what the settings take away", () => {
       "deploy-hook-revoke-hook-1",
       "Revoke the deploy hook release?",
     ],
-    ["automation", "notification-delete-notif-1", "slack: failed."],
+    ["automation", "notification-delete-notif-1", "Slack #ops: failed."],
+    ["automation", "notification-delete-notif-2", "Webhook sub-7: failed."],
+    // A channel the server no longer lists, and somebody who has left.
+    ["automation", "notification-delete-notif-3", "Slack C2: failed."],
     [
       "automation",
-      "notification-delete-notif-2",
-      "webhook: live, rolled_back.",
+      "notification-delete-notif-4",
+      "Email to ada@example.com, a member who cannot get email: failed, rolled back.",
     ],
+    ["access", "access-key-rotate-key-1", "a new secret for backend?"],
+    ["automation", "deploy-hook-rotate-hook-1", "the deploy hook release?"],
+    ["general", "github-webhook-secret-rotate", "for acme/agent?"],
+    ["environment", "env-group-toggle-grp-1", "Unlink shared?"],
     ["domains", "domain-remove-bot.example.com", "Remove bot.example.com?"],
     ["general", "github-disconnect-btn", "Disconnect acme/agent?"],
-    ["health", "waiver-delete-vw-1", "Remove the waiver for GHSA-1?"],
+    ["health", "waiver-delete-vw-1", "the waiver for GHSA-1 in left-pad?"],
+    ["health", "waiver-delete-vw-2", "the waiver for GHSA-1 in right-pad?"],
     ["health", "alert-delete-al-1", "error_rate > 0.05 (5m)."],
     ["health", "alert-delete-al-2", "Lifecycle: failed."],
   ])("in %s, %s says which one goes", async (section, button, which) => {
@@ -237,9 +343,9 @@ describe("what the settings take away", () => {
       const send = vi.fn(slowly);
       openSection(section, { [request]: send });
       await userEvent.click(await screen.findByTestId(button));
-      await userEvent.dblClick(
-        await screen.findByTestId(`${button}-dialog-submit`),
-      );
+      const last = await screen.findByTestId(`${button}-dialog-submit`);
+      questionIsRead();
+      await userEvent.dblClick(last);
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       expect(send).toHaveBeenCalledTimes(1);
     },
@@ -251,11 +357,93 @@ describe("what the settings take away", () => {
     await userEvent.click(await screen.findByTestId("access-key-revoke-key-1"));
     const question = within(await screen.findByRole("dialog"));
     const last = question.getByRole("button", { name: "Revoke" });
+    questionIsRead();
     await userEvent.click(question.getByRole("button", { name: "Cancel" }));
     expect(last).toBeInTheDocument();
     await userEvent.click(last);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(send).not.toHaveBeenCalled();
+  });
+
+  // On a phone the last button of the question lies over the button in the row,
+  // on a wide screen the dark page beside the question does.
+  it("takes the second half of a double click neither for a yes nor for a no", async () => {
+    const send = vi.fn(async () => ({}));
+    openSection("health", { deleteVulnerabilityWaiver: send });
+    await userEvent.click(await screen.findByTestId("waiver-delete-vw-1"));
+    const last = await screen.findByTestId("waiver-delete-vw-1-dialog-submit");
+    const beside = document.querySelector(".MuiDialog-container");
+    vi.setSystemTime(Date.now());
+    await userEvent.click(last);
+    await userEvent.click(beside);
+    // Long enough for a question that was closed to fade out.
+    await act(() => new Promise((done) => setTimeout(done, 400)));
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    questionIsRead();
+    await userEvent.click(beside);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("says that a new secret also ends the one before, while that still works", async () => {
+    openSection("access", {
+      listAccessKeys: async () => ({
+        keys: [
+          {
+            id: "key-1",
+            name: "backend",
+            previousSecretExpiresAt: "2999-01-01T00:00:00Z",
+          },
+          {
+            id: "key-2",
+            name: "worker",
+            previousSecretExpiresAt: "2020-01-01T00:00:00Z",
+          },
+        ],
+      }),
+    });
+    const ENDS =
+      "The secret from before, which still works now, stops at once.";
+    await userEvent.click(await screen.findByTestId("access-key-rotate-key-1"));
+    const question = await screen.findByRole("dialog");
+    expect(question).toHaveTextContent(ENDS);
+    await userEvent.click(
+      within(question).getByRole("button", { name: "Cancel" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await userEvent.click(screen.getByTestId("access-key-rotate-key-2"));
+    expect(await screen.findByRole("dialog")).not.toHaveTextContent(ENDS);
+  });
+
+  it("links a group and clears the build cache at once: neither takes anything away", async () => {
+    const linkEnvGroup = vi.fn(async () => ({}));
+    const view = openSection("environment", { linkEnvGroup });
+    await userEvent.click(await screen.findByTestId("env-group-toggle-grp-2"));
+    await waitFor(() => expect(linkEnvGroup).toHaveBeenCalledTimes(1));
+    view.unmount();
+
+    const clearBuildCache = vi.fn(async () => ({}));
+    openSection("resources", { clearBuildCache });
+    await userEvent.click(await screen.findByTestId("build-cache-clear-btn"));
+    await waitFor(() => expect(clearBuildCache).toHaveBeenCalledTimes(1));
+  });
+
+  // It has no such secret, and the server answers "not found".
+  it("offers no new webhook secret for a repository connected through the GitHub App", async () => {
+    openSection("general", {
+      getGithubSource: async () => ({
+        connected: true,
+        mode: "app",
+        repo: "acme/agent",
+        branch: "main",
+      }),
+    });
+    expect(
+      await screen.findByTestId("github-disconnect-btn"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Rotate webhook secret")).toBeNull();
   });
 
   // The server leaves these previews up, so the question does not promise it.

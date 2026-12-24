@@ -30,6 +30,12 @@ export const LAST_RESORT =
 // (packages/server/src/workspace/project-deployments/views.ts at 2128123a).
 export const ID = "dep-0123456789abcdef";
 
+/**
+ * The moment after which a press in a question is an answer, no longer the
+ * second half of the double click that opened it. Undo: `vi.useRealTimers()`.
+ */
+export const questionIsRead = () => vi.setSystemTime(Date.now() + 1000);
+
 /** Who made an access token: the person and organization it is held for. */
 export const TOKEN_OWNER = Object.freeze({
   userId: "user-1",
@@ -197,11 +203,15 @@ export function fakeApi(overrides = {}) {
  * Omega client (fetch, then the answer's body, then OmegaError) as it does in
  * the browser, so a page shows what a customer reads for that answer.
  * `answer(route, init)` returns `[status, body]`; the body is sent as JSON.
+ * `mintAssertion` is the sign-in step before each request; it can fail.
  */
-export function realApi(answer) {
+export function realApi(
+  answer,
+  { mintAssertion = async () => ({ token: "t" }) } = {},
+) {
   const fetchImpl = vi.fn(async (url, init) => {
     const route = String(url).slice(DEFAULT_OMEGA_API_BASE.length);
-    const [status, body] = answer(route, init);
+    const [status, body] = await answer(route, init);
     return new Response(JSON.stringify(body), {
       status,
       headers: { "content-type": "application/json" },
@@ -210,7 +220,7 @@ export function realApi(answer) {
   const { omegaJson } = createOmegaClient({
     basePath: DEFAULT_OMEGA_API_BASE,
     fetchImpl,
-    mintAssertion: async () => ({ token: "t" }),
+    mintAssertion,
   });
   return { api: createDeploymentsApi({ omegaJson }), fetchImpl };
 }
