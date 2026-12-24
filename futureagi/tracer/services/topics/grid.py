@@ -567,17 +567,20 @@ def _measure_body(c: _Crossing, measure_id: str, hib: bool, rate: bool):
     # which are unpacked under ``rows`` further down.
     by_unit = _fact_rows(c, measure_id) if c.ids else {}
 
-    def value_of(unit_ids):
+    def reading_of(unit_ids) -> tuple[float | None, int]:
+        """The measure over the units, and how many have a reading of it."""
         if not by_unit or not unit_ids:
-            return None
+            return None, 0
         members = [
             row
             for uid in unit_ids
             for row in by_unit.get(store.canonical_unit_id(uid), ())
         ]
-        if not members:
-            return None
-        return _r4(measures.reduce_python(measure_id, members))
+        value, measured = measures.reading_python(measure_id, members)
+        return _r4(value), measured
+
+    def value_of(unit_ids):
+        return reading_of(unit_ids)[0]
 
     topic_value = None
     if by_unit:
@@ -589,8 +592,11 @@ def _measure_body(c: _Crossing, measure_id: str, hib: bool, rate: bool):
         for by in yb:
             members = groups.get((bx["v"], by["v"]), [])
             n = len(members)
-            few = n < TOO_FEW
-            value = None if few else value_of(members)
+            value, measured = reading_of(members)
+            # Too few with a reading of the measure, however many there are.
+            few = measured < TOO_FEW
+            if few:
+                value = None
             if value is None or topic_value is None:
                 gap = None
             else:
@@ -600,6 +606,7 @@ def _measure_body(c: _Crossing, measure_id: str, hib: bool, rate: bool):
                     "x": bx["label"],
                     "y": by["label"],
                     "sessions": n,
+                    "measured": measured,
                     "value": value,
                     "worse": (not few) and _is_worse(gap, topic_value, rate),
                     "too_few": few,

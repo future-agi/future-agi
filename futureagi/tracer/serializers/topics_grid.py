@@ -82,6 +82,9 @@ class TopicGridCellSerializer(serializers.Serializer):
     x = serializers.CharField()
     y = serializers.CharField()
     sessions = serializers.IntegerField()
+    # Measure mode only: how many of the units have a reading of the measure,
+    # which is what ``value`` is over and ``too_few`` counts.
+    measured = serializers.IntegerField(required=False)
     value = serializers.FloatField(allow_null=True)
     worse = serializers.BooleanField()
     too_few = serializers.BooleanField()
