@@ -901,6 +901,12 @@ guardrails:
 #       members:
 #         alice@example.com: {}
 
+# How long a finished batch and its results can be read. Its expires_at says
+# until when. In memory (no Redis), a longer time takes more of the gateway's
+# memory. A change needs a restart of the gateway.
+# batches:
+#   result_retention: 72h    # 1m to 720h (env: AGENTCC_BATCH_RESULT_RETENTION); default 24h in Redis, 1h in memory
+
 # Spend caps per org / team / user / key / tag. Requires cost_tracking enabled.
 # These are the node's own budgets; an org's budgets apply without this switch
 # (see "Org config sections" above).
@@ -909,12 +915,6 @@ guardrails:
 # Request Logs, whose cost column keeps 6 decimals, so such sub-micro costs are
 # seeded as 0: after a restart the seeded spend can be lower than what was
 # counted, by up to one micro-dollar per such request.
-# How long a finished batch and its results can be read. Its expires_at says
-# until when. In memory (no Redis), a longer time takes more of the gateway's
-# memory.
-# batches:
-#   result_retention: 72h    # 1m to 720h (env: AGENTCC_BATCH_RESULT_RETENTION); default 24h in Redis, 1h in memory
-
 # budgets:
 #   enabled: true
 #   default_period: "monthly"       # daily | weekly | monthly | total
