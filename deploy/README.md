@@ -1207,10 +1207,16 @@ private key. After you change a file, run the Compose `up -d` command again,
 then the Compose `restart` command for `omega-gateway`, `omega-ee` and `app`
 (Standalone) or `backend worker worker-tasks-s` (Distributed).
 
-When a file or a setting is wrong, Compose says that `omega-keys-init` did not
-complete, and only Omega stays off: Future AGI starts as usual. The log of
-`omega-keys-init` names the setting to put right. Until then the Omega services
-have no keys and restart.
+Give each path in full, or starting with `./` for one in the checkout. Compose
+reads `keys/issuer.pem` as the name of a volume and stops, and it stops at a path
+that leads through a file: then Future AGI does not start either.
+
+When a setting, or what one of the files holds, is wrong, Compose says that
+`omega-keys-init` did not complete, and only Omega stays off: Future AGI runs.
+On Distributed the installer and the updater wait for every service, so they
+report a failure then although Future AGI runs. The log of `omega-keys-init`
+names the setting to put right; a fault that only the gateway finds is in the
+log of `omega-gateway`. Until then the Omega services restart.
 
 If you ran an Omega gateway before `OMEGA_ISSUER_PRIVATE_KEY_PATH` existed:
 
@@ -1221,6 +1227,18 @@ If you ran an Omega gateway before `OMEGA_ISSUER_PRIVATE_KEY_PATH` existed:
   file and `OMEGA_SQUAD_DELEGATION_KEY_ID` to its name there. Signing settings
   you already give Future AGI, in `.env` or in `docker-compose.override.yml`,
   stay in force: they win over the defaults in `deploy/omega-app-defaults.env`.
+  If they are in a file that `docker-compose.override.yml` names as `env_file`,
+  remove every line for the same settings from `.env`, an empty one too: it
+  would win.
+- If you had made the `omega-ee` service of the overlay start with changes of
+  your own, its data is in a volume without a name. The service now uses
+  `omega_ee_data`, which was empty until then. Before you update, stop the
+  service and copy the data; `docker inspect` on its container shows the old
+  volume, mounted at `/data`:
+
+  ```bash
+  docker run --rm -v <old volume>:/from:ro -v <project>_omega_ee_data:/to alpine:3.21 cp -a /from/. /to/
+  ```
 
 Compose refuses to start the overlay until the first three are set:
 

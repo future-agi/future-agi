@@ -16,8 +16,8 @@ services:
       OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-http://omega-gateway:8089}
 
   backend:
-    # Signing keys and event settings: an env_file, so your own values win (.env
-    # and docker-compose.override.yml).
+    # Signing keys and event settings: an env_file, so that your own values win
+    # (in .env or docker-compose.override.yml; the file says which of the two).
     env_file: &omega-app-defaults
       - deploy/omega-app-defaults.env
     environment: &omega-app-env
@@ -169,9 +169,12 @@ services:
     environment:
       ISSUER: ${OMEGA_ASSERTION_ISSUER:-https://localhost/omega}
       KEY_ID: ${OMEGA_HOST_EVENTS_KEY_ID:-${OMEGA_GATEWAY_HOST_EVENTS_KEY_ID:-selfhost-1}}
+      APP_KEY_ID: ${OMEGA_HOST_EVENTS_KEY_ID:-}
       SIGNING_KEY_ID: ${OMEGA_SQUAD_DELEGATION_KEY_ID:-selfhost-1}
       SIGNING_KEY_ELSEWHERE: ${OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE:-}
       APP_USER: "1000"
+      # It sends nothing; bin/install looks here before it says that telemetry is off.
+      DO_NOT_TRACK: "1"
     volumes:
       - ./services/omega-gateway/scripts/copy-keys.mjs:/copy-keys.mjs:ro
       - ${OMEGA_HOST_EVENTS_SECRETS_FILE:?run ./services/omega-gateway/scripts/init-keys.sh and put the lines it prints in .env (deploy/README.md, Omega gateway)}:/in/host-events-secrets.json:ro

@@ -918,9 +918,11 @@ if (( WITH_OMEGA == 1 )); then
 fi
 if omega_is_selected; then omega_prepare_keys; fi
 
+compose_path_separator=$(compose_env_value COMPOSE_PATH_SEPARATOR ":")
+
 # Whether a COMPOSE_FILE setting lists the override file, however it writes it.
 lists_override_file() { # SETTING
-  local entry IFS=':'
+  local entry IFS="$compose_path_separator"
   for entry in $1; do
     if [[ "$entry" -ef docker-compose.override.yml ]]; then return 0; fi
   done
@@ -930,16 +932,17 @@ lists_override_file() { # SETTING
 # With COMPOSE_FILE set, Compose no longer loads docker-compose.override.yml by
 # itself. The first setting this installer writes takes an override file along,
 # last, as Compose loaded it until then. Where .env already had a setting
-# without that file, it stays out, and the run says that it is not used.
+# without that file, it stays out, and the run says that it is not used, unless
+# the shell's COMPOSE_FILE, which Compose takes over .env's, lists it.
 final_compose_setting="${new_compose_setting:-$compose_file_setting}"
 if [[ -n "$final_compose_setting" && -f docker-compose.override.yml ]] \
-   && ! lists_override_file "$final_compose_setting" && ! lists_override_file "${COMPOSE_FILE:-}"; then
+   && ! lists_override_file "$final_compose_setting"; then
   if [[ -z "$compose_file_setting" ]] && compose_setting_is_ours "$new_compose_setting"; then
     new_compose_setting+=":docker-compose.override.yml"
     if (( DISTRIBUTED == 1 )); then distributed_setting="$new_compose_setting"; fi
     ok "docker-compose.override.yml goes into COMPOSE_FILE too"
-  else
-    warn "docker-compose.override.yml is NOT used: COMPOSE_FILE in .env does not list it. To use it, set COMPOSE_FILE=${final_compose_setting}:docker-compose.override.yml in .env, then run $DC up -d."
+  elif ! lists_override_file "${COMPOSE_FILE:-}"; then
+    warn "docker-compose.override.yml is NOT used: COMPOSE_FILE in .env does not list it. To use it, set COMPOSE_FILE=${final_compose_setting}${compose_path_separator}docker-compose.override.yml in .env, then run $DC up -d."
   fi
 fi
 
