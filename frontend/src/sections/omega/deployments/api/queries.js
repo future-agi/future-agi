@@ -4,6 +4,7 @@ import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { OMEGA_STATE, OmegaError } from "src/sections/omega/shared";
 
 import { accessTokenSession, keepAccessToken } from "../lib/accessTokens";
+import { useTokenOwner } from "../lib/useAccessToken";
 import { isBusy } from "../lib/format";
 import { isRateLimited, rateLimitDelay } from "../lib/rateLimit";
 import { useDeploymentsApi } from "./DeploymentsApiContext";
@@ -84,6 +85,13 @@ export const deploymentKeys = {
     id,
     "health",
   ],
+  metrics: (scope, id) => [
+    "omega-deployments",
+    scope,
+    "deployment",
+    id,
+    "metrics",
+  ],
   credentials: (scope) => ["omega-deployments", scope, "credentials"],
 };
 
@@ -132,9 +140,10 @@ export function useDeploymentList(options = {}) {
   });
 }
 
-export function useDeployment(id) {
+export function useDeployment(id, options = {}) {
   const api = useDeploymentsApi();
   const scope = useScope();
+  const owner = useTokenOwner();
   const valid = DEPLOYMENT_ID.test(id || "");
   return useQuery({
     queryKey: deploymentKeys.one(scope, id),
@@ -145,21 +154,39 @@ export function useDeployment(id) {
       const session = accessTokenSession();
       return api
         .get(id)
-        .then((detail) => keepAccessToken(detail, undefined, session));
+        .then((detail) => keepAccessToken(detail, owner, session));
     },
     enabled: Boolean(id),
     refetchInterval: detailPollInterval,
     retry: retryRead,
+    ...options,
   });
 }
 
-export function useDeploymentHealth(id, enabled = true) {
+/**
+ * `phase` names the change the answer belongs to. A new one asks again at once:
+ * an answer from the middle of a restart says nothing about its end.
+ */
+export function useDeploymentHealth(id, enabled = true, phase = null) {
   const api = useDeploymentsApi();
   const scope = useScope();
   return useQuery({
-    queryKey: deploymentKeys.health(scope, id),
+    queryKey: [...deploymentKeys.health(scope, id), phase],
     queryFn: () => api.health(id),
     enabled: Boolean(id) && enabled,
+    refetchInterval: healthPollInterval,
+    retry: retryRead,
+  });
+}
+
+/** The last hour of calls. An older server has no such route: no data then. */
+export function useDeploymentMetrics(id, enabled = true) {
+  const api = useDeploymentsApi();
+  const scope = useScope();
+  return useQuery({
+    queryKey: deploymentKeys.metrics(scope, id),
+    queryFn: () => api.metrics(id),
+    enabled: Boolean(id) && enabled && typeof api?.metrics === "function",
     refetchInterval: healthPollInterval,
     retry: retryRead,
   });
@@ -186,14 +213,15 @@ export function useCredentials(enabled = true) {
 export function useDeploymentMutation(run, options = {}) {
   const api = useDeploymentsApi();
   const scope = useScope();
+  const owner = useTokenOwner();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (variables) => {
-      // A reply that lands after sign-out keeps no token (accessTokens.js).
+      // The token is kept for who asked, and not after sign-out (accessTokens.js).
       const session = accessTokenSession();
       const result = await run(api, variables);
       return result && typeof result === "object" && "schemaVersion" in result
-        ? keepAccessToken(result, undefined, session)
+        ? keepAccessToken(result, owner, session)
         : result;
     },
     retry: false,

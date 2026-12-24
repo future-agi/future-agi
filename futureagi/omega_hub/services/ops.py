@@ -7,7 +7,14 @@ from django.utils import timezone
 
 from omega_hub import conf
 from omega_hub.models import Report
-from omega_hub.services import checks, metrics, notify, storage_provision, support_hours
+from omega_hub.services import (
+    checks,
+    metrics,
+    notify,
+    storage_provision,
+    support_hours,
+    waiting,
+)
 
 CHECKER_STALL_SECONDS = 10 * 60
 SECURITY_REPORT_SLA_HOURS = 8
@@ -65,6 +72,8 @@ def alerts(*, now=None) -> list[dict]:
         .first()
     )
     if oldest is not None:
+        # Asking the publisher starts the clock again; it does not stop it.
+        oldest = waiting.oldest_step(Report.Reason.SECURITY) or oldest
         calendar = support_hours.current()
         open_hours = support_hours.business_hours(oldest, now, calendar)
         if open_hours >= SECURITY_REPORT_SLA_HOURS:

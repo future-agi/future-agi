@@ -31,6 +31,7 @@ import {
   resumeErrorText,
   sandboxErrorText,
 } from "../lib/offerCopy";
+import { mayResume, sandboxState } from "../lib/format";
 
 /**
  * Pause, Hibernate / Resume and Delete for a sandbox the caller owns. Pause
@@ -122,8 +123,11 @@ export default function DetailActions({ sandbox, onLeaving }) {
     fork.isPending ||
     quickSnapshot.isPending ||
     destroy.isPending;
-  const paused = sandbox.state === "active" && Boolean(sandbox.pausedAt);
-  const canFork = typeof api.fork === "function";
+  const paused = sandboxState(sandbox) === "paused";
+  // The server forks only a running or a hibernated sandbox.
+  const canFork =
+    ["active", "hibernated"].includes(sandboxState(sandbox)) &&
+    typeof api.fork === "function";
   const canSnapshot =
     sandbox.state === "active" && !paused && typeof api.snapshot === "function";
 
@@ -217,7 +221,7 @@ export default function DetailActions({ sandbox, onLeaving }) {
       )}
       {/* The page's one Resume, in Hibernate's style: the Run and Files tabs
           point here instead of offering their own. */}
-      {(sandbox.state === "hibernated" || paused) && (
+      {mayResume(sandbox) && (
         <LoadingButton
           size="small"
           variant="outlined"
