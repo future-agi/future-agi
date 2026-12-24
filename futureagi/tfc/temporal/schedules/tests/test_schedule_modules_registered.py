@@ -42,10 +42,8 @@ def unregistered(module) -> set[str]:
     return defined_schedule_ids(module) - registered
 
 
-@pytest.mark.parametrize("name", MODULES)
+@pytest.mark.parametrize("name", [m for m in MODULES if m not in NOT_REGISTERED])
 def test_each_schedule_is_registered_or_has_a_reason(name):
-    if name in NOT_REGISTERED:
-        pytest.skip(NOT_REGISTERED[name])
     module = importlib.import_module(f"{schedules_package.__name__}.{name}")
     missing = unregistered(module)
     assert not missing, (
