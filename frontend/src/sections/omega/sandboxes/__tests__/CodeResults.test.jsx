@@ -191,10 +191,11 @@ describe("the results of a Python cell", () => {
     expect(screen.getByTestId("code-cell-download")).toHaveFocus();
   });
 
-  it("asks before it draws a picture with very many pixels or of unknown size", async () => {
+  it("asks before it draws a large picture, and offers one that is too much only as a file", async () => {
     await runCell(
       { text: "print", png: pngOf(6000, 4000) },
-      { text: "large", png: pngOf(30_000, 30_000) },
+      { text: "large", png: pngOf(9000, 9000) },
+      { text: "too large", png: pngOf(30_000, 30_000) },
       { text: "other", jpeg: btoa("GIF89a, not a JPEG") },
       { text: "cut", png: "AAAAA" },
     );
@@ -207,9 +208,10 @@ describe("the results of a Python cell", () => {
       screen
         .getAllByTestId("code-cell-result")
         .map((result) => result.textContent),
-    ).toEqual(["large", "other", "cut"]);
-    expect(screen.getAllByTestId("code-cell-draw")).toHaveLength(3);
-    expect(screen.getAllByTestId("code-cell-download")).toHaveLength(4);
+    ).toEqual(["large", "too large", "other", "cut"]);
+    expect(screen.getAllByTestId("code-cell-draw")).toHaveLength(1);
+    expect(screen.getAllByText(/can't be shown here/)).toHaveLength(3);
+    expect(screen.getAllByTestId("code-cell-download")).toHaveLength(5);
   });
 
   it("keeps the download of a picture that the browser can't show", async () => {

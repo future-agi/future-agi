@@ -64,6 +64,8 @@ const PICTURE = PropTypes.shape({
   extension: PropTypes.string.isRequired,
   // True when it is drawn only after a press on "Draw this picture".
   ask: PropTypes.bool,
+  // True when it is too much for the page, so there is no such button.
+  fileOnly: PropTypes.bool,
 });
 
 function DownloadPicture({ image, name, takesFocus = false }) {
@@ -233,19 +235,22 @@ function PictureOffer({ image, text, name, onDraw }) {
     <>
       {text && <TextResult text={text} />}
       <Typography typography="s2" color="text.secondary">
-        This picture is drawn when you ask for it. A very large or complicated
-        one can stop this browser tab: save your work first, or download it.
+        {image.fileOnly
+          ? "This picture can't be shown here: it is too large, too complicated or not complete. Download it to look at it."
+          : "This picture is drawn when you ask for it. A large one can hold up the page for a while."}
       </Typography>
       <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
-        <Button
-          size="small"
-          variant="outlined"
-          color="inherit"
-          onClick={onDraw}
-          data-testid="code-cell-draw"
-        >
-          Draw this picture
-        </Button>
+        {!image.fileOnly && (
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            onClick={onDraw}
+            data-testid="code-cell-draw"
+          >
+            Draw this picture
+          </Button>
+        )}
         <DownloadPicture image={image} name={name} />
       </Box>
     </>
