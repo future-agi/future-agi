@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import PropTypes from "prop-types";
 import { Alert, DialogContent, Stack, Typography } from "@mui/material";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -8,20 +9,29 @@ import CustomDialog from "src/sections/develop-detail/Common/CustomDialog/Custom
 import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionConstants";
 import ExactChargeSummary from "./ExactChargeSummary";
 import { isRefusal, refusalReason, useExactCharge } from "./exactCharge";
+import { firstYearlyPayment } from "./yearlyChange";
+
+const CHARGE_ID = "yearly-change-exact-charge";
+
+const NO_DATE =
+  "The day of the first yearly payment cannot be shown right now, so this cannot be confirmed. Please try again in a few minutes.";
 
 const UNSURE =
   "We could not find out whether the change went through. Close this window and check your plan before you try again.";
 
 /** Changes the current plan from monthly to yearly payment, after the person
- * has seen the exact amount. */
+ * has seen what is charged now and on which day the whole yearly price is. */
 export default function YearlyChangeDialog({ planKey, planName, onClose }) {
   const queryClient = useQueryClient();
   const request = { plan: planKey, billing_interval: "annual" };
-  const { charge, isLoading, problem, askAgain } = useExactCharge({
+  const { charge, isLoading, problem, ...amount } = useExactCharge({
     url: getBillingV2Endpoint("planPreview"),
     request,
     enabled: true,
   });
+  const firstPayment = firstYearlyPayment(charge);
+  // A second click comes before the button is drawn as switched off.
+  const isSent = useRef(false);
 
   const reloadPlan = () => {
     queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
@@ -39,7 +49,7 @@ export default function YearlyChangeDialog({ planKey, planName, onClose }) {
     },
     // The window itself says what went wrong.
     meta: { errorHandled: true },
-    onSuccess: (result) => {
+    onSuccess: (result, day) => {
       // The bank wants a confirmation, or there is no card: Stripe's page.
       if (result?.checkout_url) {
         window.location.href = result.checkout_url;
@@ -51,15 +61,24 @@ export default function YearlyChangeDialog({ planKey, planName, onClose }) {
           { variant: "warning" },
         );
       } else {
-        enqueueSnackbar(`You now pay for ${planName} by the year.`, {
-          variant: "success",
-        });
+        enqueueSnackbar(
+          `You now pay for ${planName} by the year. The first yearly payment is on ${day}.`,
+          { variant: "success" },
+        );
       }
       reloadPlan();
       onClose();
     },
     onError: reloadPlan,
+    onSettled: () => {
+      isSent.current = false;
+    },
   });
+  const confirm = () => {
+    if (isSent.current) return;
+    isSent.current = true;
+    change.mutate(firstPayment);
+  };
 
   const isUnsure = change.isError && !isRefusal(change.error);
 
@@ -69,8 +88,9 @@ export default function YearlyChangeDialog({ planKey, planName, onClose }) {
       onClose={onClose}
       title={`Pay for ${planName} by the year`}
       actionButton="Change to yearly payment"
-      onClickAction={() => change.mutate()}
-      isData={Boolean(charge) && !isUnsure}
+      actionDescribedBy={CHARGE_ID}
+      onClickAction={confirm}
+      isData={Boolean(firstPayment) && !isUnsure}
       loading={change.isPending || isLoading}
       preTitleIcon="solar:calendar-linear"
     >
@@ -80,11 +100,15 @@ export default function YearlyChangeDialog({ planKey, planName, onClose }) {
             {`Your plan stays ${planName}. You pay its fixed price once a year instead of every month.`}
           </Typography>
           <ExactChargeSummary
-            charge={charge}
+            id={CHARGE_ID}
+            charge={firstPayment ? charge : null}
+            isChanged={amount.isChanged}
             isLoading={isLoading}
-            problem={problem}
-            onAskAgain={askAgain}
+            problem={charge && !firstPayment ? NO_DATE : problem}
+            onAskAgain={amount.askAgain}
+            onShowChanged={amount.showChanged}
             every="year"
+            nextOn={firstPayment}
           />
           {change.isError && (
             <Alert severity="error">

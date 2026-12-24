@@ -22,3 +22,23 @@ export function yearlyChangeOffer({ data, hasYearlyPrice, isAnnual }) {
   }
   return { canChange: true, note: "You pay for this plan by the month now." };
 }
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * The day the whole yearly price is charged for the first time. The payment
+ * provider keeps the monthly period that is running, so this is not the day of
+ * the change.
+ * @returns {string | null} null when the server names no day after today; an
+ *   older server names today.
+ */
+export function firstYearlyPayment(preview) {
+  const { next_charge_date: day, service_period_start: today } = preview ?? {};
+  if (!DAY.test(day) || !DAY.test(today) || day <= today) return null;
+  const date = new Date(day);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleDateString("en-US", {
+    timeZone: "UTC",
+    dateStyle: "long",
+  });
+}

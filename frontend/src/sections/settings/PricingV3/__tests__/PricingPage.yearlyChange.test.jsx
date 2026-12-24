@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -9,6 +10,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import PricingPage from "../PricingPage";
+import { ASK_AGAIN_AFTER_MS } from "../exactCharge";
 
 // A customer who pays by the month changes to yearly payment. All amounts here
 // are made up.
@@ -88,6 +90,8 @@ const preview = (changes = {}) => ({
       estimated_charge_today_usd: 98.76,
       recurring_usd: 110,
       billing_interval: "annual",
+      service_period_start: "2026-12-24",
+      next_charge_date: "2027-01-01",
       ...changes,
     },
   },
@@ -153,18 +157,96 @@ describe("PricingPage, from monthly to yearly payment", () => {
 
     const charge = await within(dialog).findByTestId("exact-charge");
     expect(charge).toHaveTextContent("Charged now$98.76");
-    expect(charge).toHaveTextContent("After that, every year$110");
+    expect(charge).toHaveTextContent(
+      "On January 1, 2027, then every year (list price, before discounts, credit and tax)$110",
+    );
     expect(callsTo(PREVIEW)).toEqual([[PREVIEW, REQUEST]]);
     expect(callsTo(CHANGE)).toEqual([]);
 
     fireEvent.click(confirmButton(dialog));
     await waitFor(() =>
       expect(enqueueSnackbar).toHaveBeenCalledWith(
-        "You now pay for Team by the year.",
+        "You now pay for Team by the year. The first yearly payment is on January 1, 2027.",
         { variant: "success" },
       ),
     );
     expect(callsTo(CHANGE)).toEqual([[CHANGE, REQUEST]]);
+  });
+
+  it("names the day of the yearly payment when nothing is charged now", async () => {
+    previewAnswer = () =>
+      Promise.resolve(preview({ estimated_charge_today_usd: 0 }));
+    const dialog = await openWindow();
+
+    const charge = await within(dialog).findByTestId("exact-charge");
+    expect(charge).toHaveTextContent("Charged now$0");
+    expect(charge).toHaveTextContent("On January 1, 2027, then every year");
+    expect(charge).toHaveTextContent("Nothing is charged when you confirm.");
+    expect(confirmButton(dialog)).toBeEnabled();
+    expect(confirmButton(dialog)).toHaveAccessibleDescription(
+      /On January 1, 2027/,
+    );
+  });
+
+  it.each([
+    ["names today, as an older server does", "2026-12-24"],
+    ["names no day", null],
+  ])(
+    "does not let a person confirm when the server %s",
+    async (_case, next_charge_date) => {
+      previewAnswer = () => Promise.resolve(preview({ next_charge_date }));
+      const dialog = await openWindow();
+
+      expect(
+        await within(dialog).findByText(/day of the first yearly payment/),
+      ).toBeInTheDocument();
+      expect(within(dialog).queryByTestId("exact-charge")).toBeNull();
+      expect(confirmButton(dialog)).toBeDisabled();
+
+      previewAnswer = () => Promise.resolve(preview());
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Try again" }),
+      );
+      await within(dialog).findByTestId("exact-charge");
+      expect(confirmButton(dialog)).toBeEnabled();
+    },
+  );
+
+  it("wants a new look when the amount changed while the window was open", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const dialog = await openWindow();
+      await within(dialog).findByTestId("exact-charge");
+
+      previewAnswer = () =>
+        Promise.resolve(preview({ estimated_charge_today_usd: 87.65 }));
+      await act(() => vi.advanceTimersByTimeAsync(ASK_AGAIN_AFTER_MS + 1000));
+      const show = await within(dialog).findByRole("button", {
+        name: "Show the new amount",
+      });
+      expect(confirmButton(dialog)).toBeDisabled();
+
+      fireEvent.click(show);
+      expect(
+        await within(dialog).findByTestId("exact-charge"),
+      ).toHaveTextContent("Charged now$87.65");
+      expect(confirmButton(dialog)).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sends one change for a double click", async () => {
+    const dialog = await openWindow();
+    await within(dialog).findByTestId("exact-charge");
+
+    const yes = confirmButton(dialog);
+    act(() => {
+      yes.click();
+      yes.click();
+    });
+    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalled());
+    expect(callsTo(CHANGE)).toHaveLength(1);
   });
 
   it.each(["estimate_fallback", "local_estimate"])(
@@ -234,6 +316,10 @@ describe("PricingPage, from monthly to yearly payment", () => {
     ).toBeInTheDocument();
     expect(enqueueSnackbar).not.toHaveBeenCalled();
     expect(confirmButton(dialog)).toBeEnabled();
+
+    // The same window can be confirmed again.
+    fireEvent.click(confirmButton(dialog));
+    await waitFor(() => expect(callsTo(CHANGE)).toHaveLength(2));
   });
 
   it("does not say the payment changed while the bank waits for a confirmation", async () => {
