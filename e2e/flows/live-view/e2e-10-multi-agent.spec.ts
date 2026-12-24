@@ -86,6 +86,12 @@ test(
         connectorOverride: 'vapi',
         sourceKindOverride: 'provider',
         providerOverride: 'vapi',
+        // Hold Trial 1 open with heartbeats before its first turn. Without this it finishes about
+        // 30 s after it starts, a CI runner can take that long to show the page, and a finished
+        // call draws no worker lanes. The Shipping Worker turn now arrives about 45 s in, which
+        // is still inside the 60 s lane wait for a page that shows at once.
+        trialActiveDelaySeconds: 30,
+        trialActiveDelayRef: 0,
       });
       environmentId = seeded.environmentId;
       const created = await submitEnvironmentRun(actor.api, seeded);
