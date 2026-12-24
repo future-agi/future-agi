@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/batch/batchtest"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
+	"github.com/futureagi/agentcc-gateway/internal/statedir"
 )
 
 func TestRedisStore_ErrorSanitizationAndCircuitOpen(t *testing.T) {
@@ -480,5 +482,57 @@ func TestRedisStore_OrgScopeIsStrict(t *testing.T) {
 		if err != nil || !deleted {
 			t.Fatalf("owner DeleteErr(%s, %q) = (%v, %v), want (true, nil)", ids[org], org, deleted, err)
 		}
+	}
+}
+
+// While one replica removes an organization's files, the others go on taking
+// uploads. None of them may stay.
+func TestRedisStore_NoReplicaTakesFilesOfARemovedOrganization(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	a, b := NewRedisStore(client, prefix+"files:v1:"), NewRedisStore(client, prefix+"files:v1:")
+
+	stop := make(chan struct{})
+	var writers sync.WaitGroup
+	for range 4 {
+		writers.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					_, _ = b.UploadErr("acme", "f.txt", "batch", []byte("words"))
+				}
+			}
+		})
+	}
+	waitForFiles := time.Now().Add(10 * time.Second)
+	for len(a.List("acme", "")) < 20 && time.Now().Before(waitForFiles) {
+		time.Sleep(time.Millisecond)
+	}
+	if err := a.RefuseOrg("acme", true); err != nil {
+		t.Fatal(err)
+	}
+	removed, _, err := a.RemoveOrg("acme")
+	if err != nil || removed == 0 {
+		t.Fatalf("removed %d, %v", removed, err)
+	}
+	time.Sleep(50 * time.Millisecond) // the writers go on
+	close(stop)
+	writers.Wait()
+	if left := a.List("acme", ""); len(left) != 0 {
+		t.Fatalf("%d files are left", len(left))
+	}
+	if _, err := b.UploadErr("acme", "f.txt", "batch", nil); !errors.Is(err, statedir.ErrOwnerRemoved) {
+		t.Fatalf("an upload on the other replica: %v, want ErrOwnerRemoved", err)
+	}
+	if err := a.RefuseOrg("acme", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.UploadErr("acme", "f.txt", "batch", []byte("words")); err != nil {
+		t.Fatalf("after the refusal has ended: %v", err)
 	}
 }

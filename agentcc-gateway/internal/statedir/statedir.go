@@ -29,9 +29,9 @@ const (
 	BlockBytes = 4 << 10
 	// maxHeaderBytes bounds the header line that Load reads into memory.
 	maxHeaderBytes = 1 << 20
-	// refuseRemovedFor is how long RefuseOwner lasts: longer than the gateway
+	// RefuseFor is how long a refusal lasts: longer than the gateway
 	// goes on accepting a key that was deleted.
-	refuseRemovedFor = time.Hour
+	RefuseFor = time.Hour
 	// loadReaders is how many records Load reads at a time. Most of that time is
 	// waiting for the disk.
 	loadReaders = 8
@@ -53,12 +53,12 @@ var (
 	// limits say.
 	ErrDiskFull = errors.New("the disk of the state folder is full")
 
+	// ErrDamaged is returned for a record that lost its end or its first line.
+	ErrDamaged = errors.New("the record is cut off or damaged")
+
 	// ErrOwnerRemoved is returned for a record of an owner that RefuseOwner
 	// names.
 	ErrOwnerRemoved = errors.New("the owner was removed from the state folder")
-
-	// errDamaged is why Load sets a record aside.
-	errDamaged = errors.New("the record is cut off or damaged")
 )
 
 // Root is the folder one running gateway keeps its state in.
@@ -118,7 +118,7 @@ func (r *Root) Dir(name string, percent int64) (*Dir, error) {
 		maxBytes: r.maxBytes * percent / 100,
 		records:  make(map[string]record),
 		owners:   make(map[string]usage),
-		removed:  make(map[string]time.Time),
+		removed:  make(Refused),
 	}
 	if err := os.MkdirAll(d.path, 0o700); err != nil {
 		return nil, fmt.Errorf("create the state folder %s: %w", name, err)
@@ -164,7 +164,7 @@ type Dir struct {
 	owners          map[string]usage
 	maxOwnerBytes   int64
 	maxOwnerRecords int
-	removed         map[string]time.Time // owners that RefuseOwner names, and since when
+	removed         Refused // owners that RefuseOwner names
 }
 
 // record is what a Dir knows of one of its files.
@@ -240,7 +240,7 @@ func (d *Dir) PutFor(owner, name string, header, body []byte) error {
 	temp, err := d.writeTemp(line, body)
 
 	d.mu.Lock()
-	if err == nil && d.isRemoved(owner) {
+	if err == nil && d.removed.Has(owner) {
 		err = ErrOwnerRemoved
 	}
 	if err == nil {
@@ -277,7 +277,7 @@ func (d *Dir) reserve(name string, added record) error {
 		owner.records--
 	}
 	switch {
-	case d.isRemoved(added.owner):
+	case d.removed.Has(added.owner):
 		return ErrOwnerRemoved
 	case d.maxOwnerRecords > 0 && owner.records >= d.maxOwnerRecords:
 		return ErrOwnerRecords
@@ -361,7 +361,7 @@ func (d *Dir) Open(name string) (header []byte, body *Body, err error) {
 	}()
 	line, err := bufio.NewReader(io.LimitReader(f, maxHeaderBytes)).ReadBytes('\n')
 	if errors.Is(err, io.EOF) {
-		return nil, nil, errDamaged
+		return nil, nil, damaged(name)
 	}
 	if err != nil {
 		return nil, nil, err
@@ -369,19 +369,24 @@ func (d *Dir) Open(name string) (header []byte, body *Body, err error) {
 	length, header, _ := bytes.Cut(line[:len(line)-1], []byte{' '})
 	size, err := strconv.ParseInt(string(length), 10, 64)
 	if err != nil || size < 0 {
-		return nil, nil, errDamaged
+		return nil, nil, damaged(name)
 	}
 	info, err := f.Stat()
 	if err != nil {
 		return nil, nil, err
 	}
 	if info.Size() != int64(len(line))+size {
-		return nil, nil, errDamaged
+		return nil, nil, damaged(name)
 	}
 	if _, err := f.Seek(int64(len(line)), io.SeekStart); err != nil {
 		return nil, nil, err
 	}
 	return header, &Body{Reader: io.LimitReader(f, size), Size: size, file: f}, nil
+}
+
+// damaged names the record's file, so that an operator can find it.
+func damaged(name string) error {
+	return fmt.Errorf("%w: %s", ErrDamaged, name+recordSuffix)
 }
 
 // Get reads a whole record into memory; see Open.
@@ -433,11 +438,7 @@ func (d *Dir) forget(name string) {
 func (d *Dir) RefuseOwner(owner string, refuse bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if refuse {
-		d.removed[owner] = time.Now()
-	} else {
-		delete(d.removed, owner)
-	}
+	d.removed.Set(owner, refuse)
 }
 
 // RemoveOwner removes every record of owner, also those that Load set aside.
@@ -482,11 +483,24 @@ func (d *Dir) RemoveOwner(owner string) (removed, others int, err error) {
 	return removed + aside, others + asideOthers, errors.Join(err, asideErr, d.Sync())
 }
 
-// isRemoved reports whether RefuseOwner names owner. The caller holds mu.
-func (d *Dir) isRemoved(owner string) bool {
-	at, ok := d.removed[owner]
-	if ok && time.Since(at) > refuseRemovedFor {
-		delete(d.removed, owner)
+// Refused names owners that a store takes no new records of, each for
+// RefuseFor. The store's lock guards it.
+type Refused map[string]time.Time
+
+// Set starts or ends the refusal of owner.
+func (r Refused) Set(owner string, refuse bool) {
+	if refuse {
+		r[owner] = time.Now()
+	} else {
+		delete(r, owner)
+	}
+}
+
+// Has reports whether owner is refused now.
+func (r Refused) Has(owner string) bool {
+	at, ok := r[owner]
+	if ok && time.Since(at) > RefuseFor {
+		delete(r, owner)
 		return false
 	}
 	return ok
@@ -621,7 +635,7 @@ func (d *Dir) Load(read func(name string, header []byte) (owner string, err erro
 		owner, err := "", r.err
 		if err == nil {
 			owner, err = read(r.name, r.header)
-		} else if !errors.Is(err, errDamaged) {
+		} else if !errors.Is(err, ErrDamaged) {
 			failed, failedErr = failed+1, err
 			continue
 		}
@@ -703,6 +717,40 @@ func (d *Dir) setAside(name string) error {
 	}
 	d.forget(name)
 	return nil
+}
+
+// RemoveSetAside removes the records that Load has set aside and that were
+// written before t. It leaves whatever else is in that subfolder, and one that
+// cannot be removed holds back no other.
+func (d *Dir) RemoveSetAside(t time.Time) error {
+	folder := filepath.Join(d.path, unreadableDir)
+	entries, err := os.ReadDir(folder)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	removed := 0
+	var failed error
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), recordSuffix) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || !info.ModTime().Before(t) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(folder, e.Name())); err == nil {
+			removed++
+		} else if !errors.Is(err, os.ErrNotExist) {
+			failed = err
+		}
+	}
+	if removed > 0 {
+		slog.Info("damaged records were removed from the state folder", "records", removed, "folder", folder)
+	}
+	return failed
 }
 
 func (d *Dir) file(name string) string {

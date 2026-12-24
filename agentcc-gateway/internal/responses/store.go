@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
+	"github.com/futureagi/agentcc-gateway/internal/statedir"
 )
 
 // DefaultResponseTTL is how long stored responses are kept.
@@ -42,6 +43,9 @@ type StoredResponse struct {
 	deleted bool
 	// bodyOnDisk is set when Body is empty here and in the store's folder.
 	bodyOnDisk bool
+	// recorded is set when the store's folder has the id and the binding of a
+	// streamed response, whose body follows once it is checked.
+	recorded bool
 	// ContinuationBinding is an opaque upstream namespace, never sent to callers.
 	// An empty binding permits retrieval only, not native continuation.
 	ContinuationBinding string
@@ -72,6 +76,8 @@ type Store struct {
 	ttl       time.Duration
 	redis     *redisBackend
 	dir       *dirBackend
+	// refused holds what RefuseOrg says when only memory keeps the responses.
+	refused statedir.Refused
 }
 
 // storeKey is a response's id within the org that stored it ("" is the
@@ -88,6 +94,7 @@ func NewStore(ttl time.Duration) *Store {
 	return &Store{
 		responses: make(map[storeKey]*StoredResponse),
 		ttl:       ttl,
+		refused:   make(statedir.Refused),
 	}
 }
 
@@ -166,9 +173,13 @@ func (s *Store) PutWithRefreshErr(id, orgID, binding, providerID string, body []
 
 	key := storeKey{orgID: orgID, id: id}
 	s.mu.Lock()
-	if current := s.responses[key]; current != nil && current.deleted && !time.Now().After(current.ExpiresAt) {
+	current := s.responses[key]
+	if current != nil && current.deleted && !time.Now().After(current.ExpiresAt) || s.refused.Has(orgID) {
 		s.mu.Unlock()
 		return false, nil
+	}
+	if current := s.responses[key]; current != nil && current.recorded && current.ContinuationBinding == binding && !time.Now().After(current.ExpiresAt) {
+		rec.recorded = len(body) == 0 && refresh == nil
 	}
 	s.responses[key] = rec
 	s.mu.Unlock()
@@ -340,11 +351,17 @@ func (s *Store) DeleteErr(id, orgID string) (bool, error) {
 	return true, nil
 }
 
-// RefuseOrg makes a folder take no new response of orgID for an hour, or take
-// them again. The other stores know no such refusal.
+// RefuseOrg makes the store take no new response of orgID for an hour, or take
+// them again. Redis goes on taking them, and drops them when they expire.
 func (s *Store) RefuseOrg(orgID string, refuse bool) {
-	if s.dir != nil {
+	switch {
+	case s.redis != nil:
+	case s.dir != nil:
 		s.dir.dir.RefuseOwner(orgID, refuse)
+	default:
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.refused.Set(orgID, refuse)
 	}
 }
 
@@ -434,6 +451,11 @@ func (s *Store) cleanExpired(ctx context.Context) int {
 		removed++
 		if s.dir != nil {
 			s.removeExpired(k)
+		}
+	}
+	if s.dir != nil {
+		if err := s.dir.dir.RemoveSetAside(now.Add(-s.ttl)); err != nil {
+			slog.Warn("damaged responses cannot be removed from the disk", "error", err)
 		}
 	}
 	if s.dir != nil && removed > 0 {

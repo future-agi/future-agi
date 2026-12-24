@@ -4450,6 +4450,10 @@ def _serialize_message(
     audience: str = "customer",
     scrub_ctx: Any = None,
 ) -> dict[str, Any]:
+    from simulate.services.agent_fix_variations import (
+        FIX_VARIATIONS_COMMAND_KIND,
+        is_fix_command,
+    )
     from simulate.services.harness_failure_attribution import (
         attribution_enabled,
         sanitize_payload_strings,
@@ -4460,12 +4464,14 @@ def _serialize_message(
         scrub_value_for_read,
     )
 
-    content = (
-        ""
-        if (message.payload or {}).get("command_kind") == "nudge"
-        else message.content
-    )
+    is_fix = is_fix_command(message)
     payload = message.payload
+    payload_dict = payload if isinstance(payload, dict) else {}
+    content = (
+        "" if payload_dict.get("command_kind") == "nudge" or is_fix else message.content
+    )
+    if is_fix and payload_dict.get("command_kind") != FIX_VARIATIONS_COMMAND_KIND:
+        payload = {**payload_dict, "command_kind": FIX_VARIATIONS_COMMAND_KIND}
     if (
         attribution_enabled()
         and audience != "staff"
@@ -4482,7 +4488,7 @@ def _serialize_message(
         "kind": message.kind,
         "state": _shown_state(message, acked_through),
         "stage": message.stage,
-        # A rebuild's briefing is for its sandbox; the workspace shows its labels.
+        # A rebuild or epoch variations briefing is for its sandbox; the workspace shows its labels.
         "content": content,
         "payload": payload,
         "invocation_id": message.invocation_id,
