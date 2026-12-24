@@ -185,8 +185,11 @@ def join_or_create_training_run(
         )
 
 
-def training_run_of(request, name: str, *, env_name, workspace) -> RlTrainingRun:
-    """The caller's training run of this name, on ``env_name`` when given; 404 if none."""
+def training_run_of(
+    request, name: str, *, env_name=None, workspace=None, target_key: str | None = None
+) -> RlTrainingRun:
+    """The caller's training run of this name, on ``target_key`` or ``env_name`` when given;
+    404 if none."""
     from simulate.services import rl_sessions
 
     qs = rl_sessions.rl_scope(
@@ -196,13 +199,14 @@ def training_run_of(request, name: str, *, env_name, workspace) -> RlTrainingRun
         ).filter(name=name, deleted=False),
         "environment_id",
     )
-    if env_name:
+    if target_key is None and env_name:
         playable = rl_sessions.resolve_playable(request, env_name)
         target_key = (
             f"env:{playable.lock.environment_id}"
             if playable.lock is not None
             else f"release:{playable.suite_release.id}"
         )
+    if target_key is not None:
         qs = qs.filter(target_key=target_key)
     elif workspace is not None:
         qs = qs.filter(Q(workspace=workspace) | Q(workspace__isnull=True))

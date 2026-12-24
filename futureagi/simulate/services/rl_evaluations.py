@@ -94,6 +94,13 @@ class _Target:
     # Test keys a built sandbox said it cannot serve: ungraded without a session.
     unserved: frozenset[str] = field(default_factory=frozenset)
 
+    @property
+    def run_target_key(self) -> str:
+        """The key its training runs are saved under."""
+        if self.lock is not None:
+            return f"env:{self.lock.environment_id}"
+        return f"release:{self.suite_release.id}"
+
 
 def _hosted_target(
     request, env_name: str | None, *, harness: Mapping[str, Any] | None = None
@@ -382,6 +389,14 @@ def start_evaluation(
         target = _hosted_target(target_request, resolved_env_name, harness=harness)
     else:
         target = _policy_target(target_request, resolved_env_name)
+    run_name = body.get("training_run")
+    if training_run is None and run_name:
+        from simulate.services.rl_training_runs import training_run_of
+
+        # Looked up on the resolved target, so both modes find the run on its environment.
+        training_run = training_run_of(
+            target_request, run_name, target_key=target.run_target_key
+        )
     if not target.test_keys:
         raise _refuse(
             "evaluation_no_test_tasks",

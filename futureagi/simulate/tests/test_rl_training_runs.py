@@ -459,6 +459,39 @@ def test_finish_after_an_unlinked_evaluation_gives_the_run_its_own(trainer, two_
     assert evaluation.training_run_id == two_runs["returns-run-a"].id
 
 
+_HOSTED = {
+    "mode": "hosted_agent",
+    "policy": {"base_url": "https://checkpoint.example.com/v1", "api_key": KEY},
+}
+
+
+@pytest.mark.parametrize(
+    ("agent", "env"), [("chat_agent", ENV), ("released_chat_agent", RELEASED)]
+)
+def test_a_hosted_evaluation_is_saved_on_the_agent_run_it_names(
+    request, trainer, started, settings, agent, env
+):
+    """Both an environment locked with no sealed release and one started from a prebuilt
+    environment under the user's own name."""
+    settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+    request.getfixturevalue(agent)
+    run = _start(trainer, {"env_name": env, "training_run": "agent-run"})
+    assert run.status_code == 201, run.content
+
+    linked = _evaluate(trainer, env_name=env, training_run="agent-run", **_HOSTED)
+
+    assert linked.status_code == 202, linked.content
+    evaluation = RlEvaluation.no_workspace_objects.get(
+        id=linked.json()["evaluation_id"]
+    )
+    assert evaluation.training_run.name == "agent-run"
+    unknown = _evaluate(trainer, env_name=env, training_run="no-such-run", **_HOSTED)
+    assert (unknown.status_code, unknown.json()["error"]) == (
+        404,
+        "training_run_not_found",
+    )
+
+
 def test_test_evaluation_sessions_are_isolated_from_trainer_reads(
     user, trainer, lock, provider, settings, monkeypatch
 ):
