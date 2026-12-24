@@ -60,6 +60,23 @@ func TestRecordsWithoutACopyAreHeldForAFlushIntervalAtMost(t *testing.T) {
 	}
 }
 
+// The flushes come at their own times: the next one can be almost an interval after
+// the hold was old enough.
+func TestAFlushComesWhenAHoldIsAsOldAsTheInterval(t *testing.T) {
+	f := NewLogFlusher(newSpoolWebhook(t, http.StatusOK).URL, spoolTestSecret, 50*time.Millisecond, 100)
+	defer f.HoldNew(func() {})()
+	f.Enqueue(spoolRecord("req-1"))
+	select {
+	case <-f.kick:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no flush was asked for")
+	}
+	f.Flush()
+	if f.later != nil || len(f.buffer) > 0 {
+		t.Error("the record is still held")
+	}
+}
+
 // Whose records are lost, in each way that one can be.
 func TestLostRecordsAreCountedByOrganization(t *testing.T) {
 	of := func(id, org string) TraceRecord {
