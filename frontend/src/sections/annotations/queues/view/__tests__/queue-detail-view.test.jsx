@@ -297,6 +297,32 @@ describe("QueueDetailView of a pairwise queue", () => {
   });
 });
 
+describe("QueueDetailView tabs while the viewer's role is still loading", () => {
+  const selected = () => screen.getByRole("tab", { selected: true });
+
+  it("keeps the chosen tab when the manager's tabs come in", async () => {
+    vi.clearAllMocks();
+    mocks.annotators = [];
+    mocks.viewerRoles = [];
+    const user = userEvent.setup();
+    const { rerender } = render(<QueueDetailView />);
+    expect(screen.queryByRole("tab", { name: "Settings" })).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "Analytics" }));
+
+    mocks.viewerRoles = ["manager"];
+    rerender(<QueueDetailView />);
+    expect(screen.getByRole("tab", { name: "Settings" })).toBeInTheDocument();
+    expect(selected()).toHaveTextContent("Analytics");
+
+    // Without the role, a manager's tab falls back to the items.
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    expect(selected()).toHaveTextContent("Settings");
+    mocks.viewerRoles = ["annotator"];
+    rerender(<QueueDetailView />);
+    expect(selected()).toHaveTextContent("Items");
+  });
+});
+
 describe("QueueDetailView bulk assignment", () => {
   beforeEach(() => {
     vi.clearAllMocks();

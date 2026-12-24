@@ -49,7 +49,9 @@ const publicLinksLabel = (
       Public links
     </Typography>
     <Typography variant="s1" color="text.secondary" component="span">
-      {" · Allow read-only dataset links"}
+      {
+        " · Allow read-only dataset links. Links to traces and dashboards don't follow this switch."
+      }
     </Typography>
   </Box>
 );

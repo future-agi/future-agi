@@ -1852,7 +1852,7 @@ const TraceDetailDrawerV2 = ({
             <ImagineTab
               traceId={traceId}
               projectId={projectId}
-              traceData={{ spans: rawSpans, summary, graph }}
+              traceData={{ trace: data?.trace, spans: rawSpans, summary, graph }}
               readOnly={activeDrawerTab !== "__new_imagine__"}
               savedViewId={
                 activeDrawerTab !== "__new_imagine__" ? activeDrawerTab : null

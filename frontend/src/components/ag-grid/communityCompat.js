@@ -538,7 +538,13 @@ export function installServerSideApi(api, state) {
     }
   };
 
+  const displayedRowAt = api.getDisplayedRowAtIndex?.bind(api);
+
   Object.assign(api, {
+    // No row, like the server-side model. The infinite model has no lower
+    // limit: for index -1 it makes a row and loads the page before the first.
+    getDisplayedRowAtIndex: (index) =>
+      index < 0 ? undefined : displayedRowAt?.(index),
     setServerSideDatasource(datasource) {
       api.setGridOption("serverSideDatasource", datasource);
     },

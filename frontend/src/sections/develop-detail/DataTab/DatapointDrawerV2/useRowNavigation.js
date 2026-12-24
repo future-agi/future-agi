@@ -282,7 +282,11 @@ export default function useRowNavigation({ datasetId, rowId, openRow }) {
     (step) => {
       const node = rowId ? api?.getRowNode?.(rowId) : null;
       if (!node || node.rowIndex == null) return null;
-      const next = api.getDisplayedRowAtIndex?.(node.rowIndex + step);
+      const index = node.rowIndex + step;
+      const count = api.getDisplayedRowCount?.();
+      // For a row before the first one the grid would load a page -1.
+      if (index < 0 || (Number.isFinite(count) && index >= count)) return null;
+      const next = api.getDisplayedRowAtIndex?.(index);
       if (gridOnly) return !next?.stub ? next?.data?.row_id ?? null : null;
       return next?.data?.row_id ?? next?.id ?? null;
     },

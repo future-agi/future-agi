@@ -93,7 +93,8 @@ export default function QueueDetailView() {
     assigned_to: "",
     review_status: "",
   });
-  const [activeTab, setActiveTab] = useState(0);
+  // By name: the manager's tabs come in once the role is known.
+  const [activeTab, setActiveTab] = useState("items");
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [exportMenuAnchor, setExportMenuAnchor] = useState(null);
@@ -203,24 +204,14 @@ export default function QueueDetailView() {
     [items, selectedIds],
   );
 
-  // Ordered tab labels based on role — items is always 0
-  const tabLabels = useMemo(
-    () =>
-      [
-        "items",
-        isManager && "settings",
-        "analytics",
-        "agreement",
-        isManager && "rules",
-      ].filter(Boolean),
-    [isManager],
-  );
-
-  const currentTab = tabLabels[activeTab] || "items";
+  const currentTab =
+    !isManager && (activeTab === "settings" || activeTab === "rules")
+      ? "items"
+      : activeTab;
 
   const handleBack = useCallback(() => {
     if (currentTab === "settings") {
-      setActiveTab(0);
+      setActiveTab("items");
       return;
     }
     navigate(paths.dashboard.annotations.queues);
@@ -560,7 +551,7 @@ export default function QueueDetailView() {
       {/* Design system tab rail: full-width hairline under the tabs, 12px to the toolbar. */}
       <Box sx={{ mb: 1.5, px: 3 }}>
         <Tabs
-          value={activeTab}
+          value={currentTab}
           onChange={(_, v) => setActiveTab(v)}
           sx={{
             boxShadow: "none",
@@ -568,11 +559,11 @@ export default function QueueDetailView() {
             borderColor: "divider",
           }}
         >
-          <Tab label="Items" />
-          {isManager && <Tab label="Settings" />}
-          <Tab label="Analytics" />
-          <Tab label="Agreement" />
-          {isManager && <Tab label="Rules" />}
+          <Tab label="Items" value="items" />
+          {isManager && <Tab label="Settings" value="settings" />}
+          <Tab label="Analytics" value="analytics" />
+          <Tab label="Agreement" value="agreement" />
+          {isManager && <Tab label="Rules" value="rules" />}
         </Tabs>
       </Box>
 

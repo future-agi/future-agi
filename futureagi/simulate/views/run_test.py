@@ -1075,6 +1075,7 @@ class CreateRunTestView(APIView):
                                 ),
                                 model=eval_config_data.get("model", None),
                                 eval_group=eval_group,
+                                kb_id_id=eval_config_data.get("kb_id") or None,
                             )
 
                 # Add existing evaluation configs if provided
@@ -5907,6 +5908,7 @@ class AddEvalConfigView(APIView):
                         filters=eval_config_data.get("filters", []),
                         error_localizer=eval_config_data.get("error_localizer", False),
                         model=eval_config_data.get("model", None),
+                        kb_id_id=eval_config_data.get("kb_id") or None,
                     )
 
                     # Add the new name to existing_names to prevent duplicates within the same request

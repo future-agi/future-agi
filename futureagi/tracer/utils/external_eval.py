@@ -529,6 +529,7 @@ def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
     from langfuse import Langfuse  # lazy
 
     creds = config.get_decrypted_credentials() or {}
+    processed_value = _process_results_langfuse(value)
     host = creds.get("langfuse_host")
     allow_private = validate_langfuse_host(host, allow_unresolvable=True)
     mounts: dict[str, httpx.HTTPTransport] | None = None
@@ -558,7 +559,7 @@ def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
         trace_id=str(creds.get("trace_id")),
         observation_id=str(creds.get("span_id")),
         name=config.name,
-        value=_process_results_langfuse(value),
+        value=processed_value,
         comment=reason,
     )
 
@@ -569,14 +570,35 @@ def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
 
 
 def _process_results_langfuse(value):
+    if isinstance(value, bool):
+        return 1.0 if value else 0.0
+    if isinstance(value, dict):
+        score = value.get("score")
+        if isinstance(score, int | float) and not isinstance(score, bool):
+            return float(score)
+        choice = value.get("choice")
+        if isinstance(choice, str) and choice.strip():
+            return choice.strip()
+        choices = value.get("choices")
+        if isinstance(choices, list):
+            joined = ", ".join(str(v).strip() for v in choices if v is not None).strip()
+            if joined:
+                return joined
+        raise ValueError("Cannot convert eval result dict to a Langfuse score.")
     if isinstance(value, list):
-        return ", ".join(value)
-    elif isinstance(value, str):
-        if value == "Passed":
+        joined = ", ".join(str(v).strip() for v in value if v is not None).strip()
+        if not joined:
+            raise ValueError("Cannot send an empty list as a Langfuse score.")
+        return joined
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if cleaned == "Passed":
             return 1
-        elif value == "Failed":
+        if cleaned == "Failed":
             return 0
-    elif isinstance(value, int | float):
+        if not cleaned or cleaned.upper() == "N/A":
+            raise ValueError(f"Unscorable eval result for Langfuse: {value!r}")
+        return cleaned
+    if isinstance(value, int | float):
         return float(value)
-    else:
-        raise ValueError(f"Invalid value type: {type(value)}")
+    raise ValueError(f"Invalid value type: {type(value)}")

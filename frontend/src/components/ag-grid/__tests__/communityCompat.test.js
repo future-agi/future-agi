@@ -338,6 +338,17 @@ describe("installServerSideApi", () => {
     expect(api.refreshInfiniteCache).toHaveBeenCalledTimes(2);
   });
 
+  it("has no row before the first one and never asks the grid for it", () => {
+    const api = fakeApi([{ id: 1 }]);
+    const displayed = vi.fn((index) => api.nodes[index]);
+    api.getDisplayedRowAtIndex = displayed;
+    install(api);
+    expect(api.getDisplayedRowAtIndex(-1)).toBeUndefined();
+    expect(displayed).not.toHaveBeenCalled();
+    expect(api.getDisplayedRowAtIndex(0)).toBe(api.nodes[0]);
+    expect(api.getDisplayedRowAtIndex(1)).toBeUndefined();
+  });
+
   it("applies update transactions to the loaded rows by row id", () => {
     const api = fakeApi([{ id: 1, status: "running" }, { id: 2 }]);
     install(api);

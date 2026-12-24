@@ -505,6 +505,7 @@ function InlineTraceView({ traceId, spanId, projectId: pinnedProjectId }) {
             projectId={projectId}
             entityType="trace"
             traceData={{
+              trace: data?.trace,
               spans: rawSpans,
               summary: data?.summary,
               graph: data?.graph,

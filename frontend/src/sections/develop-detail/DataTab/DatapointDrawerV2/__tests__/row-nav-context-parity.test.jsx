@@ -173,6 +173,34 @@ describe("Row view navigation context, retry and timer cleanup", () => {
     expect(h.gridApi.ensureIndexVisible).toHaveBeenCalledWith(1, "middle");
   });
 
+  it.each([
+    ["before the first row", 0, 5, "prevDisabled"],
+    ["after the last row", 4, 5, "nextDisabled"],
+  ])("never asks the grid for a row %s", async (_name, rowIndex, count, off) => {
+    // The grid's infinite row model loads page -1 for index -1.
+    const displayed = vi.fn((index) => ({ data: { row_id: `r-${index}` } }));
+    Object.assign(h.gridApi, {
+      getRowNode: () => ({ rowIndex, data: { row_id: "r1" } }),
+      getDisplayedRowAtIndex: displayed,
+      getDisplayedRowCount: () => count,
+    });
+    // A server that sends no neighbours leaves both sides to the grid.
+    h.post.mockResolvedValue({
+      data: { result: { current: { row_id: "r1" } } },
+    });
+    const { result } = renderHook(
+      () =>
+        useRowNavigation({ datasetId: "ds-1", rowId: "r1", openRow: vi.fn() }),
+      { wrapper: makeWrapper(makeClient()) },
+    );
+    expect(result.current[off]).toBe(true);
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    expect(result.current[off]).toBe(true);
+    const asked = displayed.mock.calls.map(([index]) => index);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.filter((index) => index < 0 || index >= count)).toEqual([]);
+  });
+
   it("does not auto-retry failed row reads and retries once per user click", async () => {
     h.post
       .mockRejectedValueOnce(new Error("network down"))
