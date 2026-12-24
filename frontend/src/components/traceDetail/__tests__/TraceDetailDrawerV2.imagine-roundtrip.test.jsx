@@ -22,6 +22,7 @@ vi.mock("src/api/project/saved-views", async (importOriginal) => ({
   useGetSavedViews: () => mocks.savedViews,
   useCreateSavedView: () => ({ mutate: vi.fn() }),
   useUpdateSavedView: () => ({ mutate: vi.fn() }),
+  useDeleteSavedView: () => ({ mutate: vi.fn() }),
 }));
 
 vi.mock("../TraceDisplayPanel", async (importOriginal) => ({
