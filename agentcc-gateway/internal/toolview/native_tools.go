@@ -98,14 +98,6 @@ func readNative(ctx context.Context, d *json.Decoder, body []byte, depth int) (*
 	return n, nil
 }
 func (r *NativeRequest) describe(s *Snapshot) error {
-	tools := s.root.field("tools")
-	if tools == nil || tools.kind == 'n' {
-		return nil
-	}
-	items, ok := nativeList(tools, r.protocol == models.NativeGenAI)
-	if !ok {
-		return errNative
-	}
 	seen := map[string]bool{}
 	add := func(node *nativeNode, name string, kind Kind) error {
 		key := string(rune(kind)) + name
@@ -117,64 +109,91 @@ func (r *NativeRequest) describe(s *Snapshot) error {
 		s.declarations = append(s.declarations, node)
 		return nil
 	}
-	for _, tool := range items {
-		if tool.kind != '{' {
+	if tools := s.root.field("tools"); tools != nil && tools.kind != 'n' {
+		items, ok := nativeList(tools, r.protocol == models.NativeGenAI)
+		if !ok {
 			return errNative
 		}
-		if r.protocol == models.NativeGenAI {
-			if len(tool.keys) == 0 {
+		for _, tool := range items {
+			if tool.kind != '{' {
 				return errNative
 			}
-			aliases := map[string]bool{}
-			for i, key := range tool.keys {
-				node := tool.children[i]
-				if key == "functionDeclarations" || key == "function_declarations" {
-					functions, ok := nativeList(node, true)
-					if aliases["functions"] || !ok {
-						return errNative
-					}
-					aliases["functions"] = true
-					for _, fn := range functions {
-						if fn.kind != '{' || add(fn, fn.field("name").str(), Function) != nil {
+			if r.protocol == models.NativeGenAI {
+				if len(tool.keys) == 0 {
+					return errNative
+				}
+				aliases := map[string]bool{}
+				for i, key := range tool.keys {
+					node := tool.children[i]
+					if key == "functionDeclarations" || key == "function_declarations" {
+						functions, ok := nativeList(node, true)
+						if aliases["functions"] || !ok {
 							return errNative
 						}
+						aliases["functions"] = true
+						for _, fn := range functions {
+							if fn.kind != '{' || add(fn, fn.field("name").str(), Function) != nil {
+								return errNative
+							}
+						}
+					} else {
+						canonical := models.CanonicalCapability(key)
+						if !models.IsBuiltinCapability(key) || node.kind != '{' || aliases[canonical] {
+							return errNative
+						}
+						aliases[canonical] = true
+						if err := add(node, canonical, Builtin); err != nil {
+							return err
+						}
 					}
-				} else {
-					canonical := models.CanonicalCapability(key)
-					if !models.IsBuiltinCapability(key) || node.kind != '{' || aliases[canonical] {
+				}
+				continue
+			}
+			typ := tool.field("type").str()
+			name := tool.field("name").str()
+			switch r.protocol {
+			case models.NativeMessages:
+				if (typ == "" && tool.field("type") == nil) || typ == "custom" {
+					if schema := tool.field("input_schema"); schema == nil || schema.kind != '{' || add(tool, name, Function) != nil {
 						return errNative
 					}
-					aliases[canonical] = true
-					if err := add(node, canonical, Builtin); err != nil {
-						return err
+					continue
+				}
+			case models.NativeResponses:
+				if typ == "function" {
+					if tool.field("function") != nil || add(tool, name, Function) != nil {
+						return errNative
 					}
+					continue
 				}
+			default:
+				return errNative
 			}
-			continue
+			identity, ok := nativeBuiltinIdentity(r.protocol, tool)
+			if !ok || add(tool, identity, Builtin) != nil {
+				return errNative
+			}
 		}
-		typ := tool.field("type").str()
-		name := tool.field("name").str()
-		switch r.protocol {
-		case models.NativeMessages:
-			if (typ == "" && tool.field("type") == nil) || typ == "custom" {
-				if schema := tool.field("input_schema"); schema == nil || schema.kind != '{' || add(tool, name, Function) != nil {
+	}
+	if r.protocol == models.NativeMessages {
+		if mcpServers := s.root.field("mcp_servers"); mcpServers != nil && mcpServers.kind != 'n' {
+			servers, ok := nativeList(mcpServers, false)
+			if !ok {
+				return errNative
+			}
+			seenServers := map[string]bool{}
+			for _, srv := range servers {
+				if srv.kind != '{' {
 					return errNative
 				}
-				continue
-			}
-		case models.NativeResponses:
-			if typ == "function" {
-				if tool.field("function") != nil || add(tool, name, Function) != nil {
+				name := srv.field("name").str()
+				if name == "" || seenServers[name] {
 					return errNative
 				}
-				continue
+				seenServers[name] = true
+				s.tools = append(s.tools, Descriptor{id: ToolID(len(s.tools) + 1), policyName: "mcp:" + name, kind: Builtin})
+				s.declarations = append(s.declarations, srv)
 			}
-		default:
-			return errNative
-		}
-		identity, ok := nativeBuiltinIdentity(r.protocol, tool)
-		if !ok || add(tool, identity, Builtin) != nil {
-			return errNative
 		}
 	}
 	return nil

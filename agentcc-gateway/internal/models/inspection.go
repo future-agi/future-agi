@@ -3,7 +3,9 @@ package models
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
+	"hash"
 	"sync"
 )
 
@@ -109,22 +111,44 @@ func (s *InspectionState) support(stage InspectionStage) InspectionSupport {
 	}
 }
 
+type fingerprintWriter struct {
+	h      hash.Hash
+	n      int
+	prefix [5]byte
+}
+
+func (w *fingerprintWriter) Write(p []byte) (int, error) {
+	if w.n < len(w.prefix) {
+		copy(w.prefix[w.n:], p)
+	}
+	w.n += len(p)
+	return w.h.Write(p)
+}
+
 func (s *InspectionState) fingerprint(stage InspectionStage, payload any) ([sha256.Size]byte, bool) {
-	// JSON null includes typed nil pointers. Neither a nil projection nor an
+	// Stream operation, stage, and the JSON encoding of payload directly into
+	// SHA-256 without allocating an intermediate JSON buffer or re-encoding it
+	// inside a wrapper struct.
+	h := sha256.New()
+	var hdr [8]byte
+	binary.BigEndian.PutUint64(hdr[:], uint64(len(s.contract.Operation)))
+	h.Write(hdr[:])
+	h.Write([]byte(s.contract.Operation))
+	h.Write([]byte{byte(stage)})
+
+	w := fingerprintWriter{h: h}
+	if err := json.NewEncoder(&w).Encode(payload); err != nil {
+		return [sha256.Size]byte{}, false
+	}
+	// json.Encoder.Encode appends '\n', so JSON null (including typed nil
+	// pointers) is always exactly "null\n". Neither a nil projection nor an
 	// unencodable payload is evidence of complete content.
-	body, err := json.Marshal(payload)
-	if err != nil || string(body) == "null" {
+	if w.n == len(w.prefix) && string(w.prefix[:]) == "null\n" {
 		return [sha256.Size]byte{}, false
 	}
-	b, err := json.Marshal(struct {
-		Operation string
-		Stage     InspectionStage
-		Payload   json.RawMessage
-	}{s.contract.Operation, stage, body})
-	if err != nil {
-		return [sha256.Size]byte{}, false
-	}
-	return sha256.Sum256(b), true
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	return sum, true
 }
 
 // Complete attests only shape completeness. Any new projection invalidates the
