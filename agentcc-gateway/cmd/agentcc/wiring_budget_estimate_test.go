@@ -256,6 +256,8 @@ func TestOrgAdmissionEstimatorUsesTheRatesOfALongPrompt(t *testing.T) {
 		want, ok := db.CalculateProviderCostAt(model, "gemini", "", tokens, 1000, modeldb.CostOptions{}, modeldb.Now())
 		if got := realEstimator(nil)(call(tokens)); !ok || math.Abs(got.USD-want) > want*0.01 {
 			t.Errorf("%d prompt tokens: estimate = %+v, want the $%.4f it is charged", tokens, got, want)
+		} else if got.LongPrompt != (tokens > 200_000) {
+			t.Errorf("%d prompt tokens: LongPrompt = %t", tokens, got.LongPrompt)
 		}
 	}
 	several := 3
@@ -412,9 +414,10 @@ func TestAStatedCostIsBookedAndNotHeld(t *testing.T) {
 	}
 }
 
-// The price list has a price for an image this model makes, so a call for text
-// has a token price before it is sent and none after it. A budget counts it at
-// the estimate, and closes.
+// The answer holds no content that the gateway can read, so the model's price
+// per output image stays open and the call, which had a token price before it
+// was sent, is recorded with no cost. A budget counts it at the estimate, and
+// closes.
 func TestAListedModelRecordedWithNoCostClosesTheBudget(t *testing.T) {
 	db := modeldb.New(modeldb.BundledModels, nil)
 	getDB := func() *modeldb.ModelDB { return db }
@@ -440,5 +443,87 @@ func TestAListedModelRecordedWithNoCostClosesTheBudget(t *testing.T) {
 	}
 	if served != 2 {
 		t.Errorf("served %d of 10 calls one after another, want 2", served)
+	}
+}
+
+// A strict budget counts a credit call with no output limit at 4,096 tokens.
+// Neither the larger limit that the credits plugin sends nor the org's
+// default_max_tokens_estimate changes that count.
+func TestStrictBudgetCountsACreditCallWithoutALimitAt4096(t *testing.T) {
+	const model = "gpt-4o"
+	smallest, small, large := 4096, 2000, 100_000
+	strict := budgetplugin.Attempt{Provider: "openai", Model: model, FullOutput: true}
+	stated := estimateRC(model, "openai", models.BillingModeManaged, "chat")
+	stated.Request.MaxTokens = &smallest
+	want := realEstimatorReserving(nil, smallest)(context.Background(), stated, strict)
+	for name, org := range map[string]*tenant.OrgConfig{
+		"no estimate of its own": nil,
+		"a smaller estimate":     {ManagedModels: &tenant.ManagedModelsConfig{Enabled: true, DefaultMaxTokensEstimate: &small}},
+		"a larger estimate":      {ManagedModels: &tenant.ManagedModelsConfig{Enabled: true, DefaultMaxTokensEstimate: &large}},
+	} {
+		rc := estimateRC(model, "openai", models.BillingModeManaged, "chat")
+		rc.Request.MaxTokens = nil
+		rc.Billing.OutputLimit = 65_536
+		if got := realEstimatorReserving(org, smallest)(context.Background(), rc, strict); got != want || got.USD <= 0 {
+			t.Errorf("%s: %+v, want %+v as for max_tokens 4096", name, got, want)
+		}
+	}
+}
+
+// Future AGI credits charge nothing for a call recorded with no cost, so a
+// budget counts nothing for it and stays open.
+func TestACallOnCreditsRecordedWithNoCostAddsNothingToTheBudget(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	getDB := func() *modeldb.ModelDB { return db }
+	prices := server.ModelDBPriceLookup(getDB)
+	cost := costplugin.New(true, getDB, tenant.NewStore(), nil)
+	cost.SetPricer(costplugin.NewPricer(getDB, func() models.PriceLookup { return prices }))
+	p := burstPlugin(0.02, false) // less than two calls of 1,000 output tokens at $15 a million
+	held := false
+	estimate := orgAdmissionEstimator(prices, cost.AdmissionPrice, nil, 0, 4096)
+	p.SetAdmissionEstimator(func(ctx context.Context, rc *models.RequestContext, a budgetplugin.Attempt) budgetplugin.CallEstimate {
+		e := estimate(ctx, rc, a)
+		held = held || e.State == budgetplugin.Estimated && e.USD > 0.01
+		return e
+	})
+	for i := range 10 {
+		rc := estimateRC("xai/grok-vision-beta", "xai", models.BillingModeManaged, "chat")
+		if burst(t, p, 1, func() *models.RequestContext { return rc }) == 0 {
+			t.Fatalf("call %d was refused, want none", i+1)
+		}
+		rc.Response = &models.ChatCompletionResponse{Usage: &models.Usage{PromptTokens: 100, CompletionTokens: 50}}
+		cost.ProcessResponse(context.Background(), rc)
+		p.ProcessResponse(context.Background(), rc)
+		if rc.Metadata["cost"] != "" || rc.Metadata["cost_source"] != string(models.CostSourceUnpriced) {
+			t.Fatalf("recorded with cost %q, source %q; this test needs a call recorded with none", rc.Metadata["cost"], rc.Metadata["cost_source"])
+		}
+	}
+	if !held {
+		t.Error("no call had an estimate; this test needs one that a budget could count")
+	}
+}
+
+// A listed price is one for a long prompt only when it goes up with the size of
+// the prompt.
+func TestLongTierIsOnlyAPriceThatRisesWithThePrompt(t *testing.T) {
+	rate := func(above int) func(in, out int) (float64, bool) {
+		return func(in, out int) (float64, bool) {
+			usd := float64(in)*2e-6 + float64(out)*1e-5
+			if in > above {
+				usd *= 2
+			}
+			return usd, true
+		}
+	}
+	const in, out = 300_000, 1000
+	for _, tc := range []struct {
+		above int
+		want  bool
+	}{{200_000, true}, {in, false}} {
+		tiered := rate(tc.above)
+		usd, _ := tiered(in, out)
+		if got := longTier(tiered, in, out, usd); got != tc.want {
+			t.Errorf("dearer above %d tokens: long = %t, want %t", tc.above, got, tc.want)
+		}
 	}
 }

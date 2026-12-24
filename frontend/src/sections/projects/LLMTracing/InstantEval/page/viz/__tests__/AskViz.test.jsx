@@ -16,6 +16,7 @@ import { normalizeQuestion, runTally, summarizeRecords } from "../askSummary";
 import {
   buildTimeline,
   columnBudget,
+  columnsForTimeRange,
   rangeText,
   squareLayout,
   stackCap,
@@ -202,6 +203,83 @@ describe("AskTimeline", () => {
       rangeText(timeline.columns[from].start, timeline.columns[from + 1].end),
     );
     expect(label).toMatch(/PM – \d+ PM$/);
+  });
+
+  it("keeps the highlighted band in sync with parent selection and clears on Escape and empty click", () => {
+    const { timeline, colW, baseY } = geometryOf(run.records, run.window);
+    const from = timeline.columns.findIndex((c) => c.items.length);
+    const emptyCol = timeline.columns.findIndex((c) => !c.items.length);
+    const filter = {
+      time_from: new Date(timeline.columns[from].start).toISOString(),
+      time_to: new Date(timeline.columns[from].end).toISOString(),
+    };
+    const selection = { filter, label: "selected range" };
+    const onSelect = vi.fn();
+    const renderControlled = (sel) => (
+      <ThemeProvider theme={theme}>
+        <AskTimeline
+          records={run.records}
+          questions={QUESTIONS}
+          focus={{ configId: RESOLVED, answer: null }}
+          window={run.window}
+          running={false}
+          selection={sel}
+          onFocus={vi.fn()}
+          onSelect={onSelect}
+          onOpen={vi.fn()}
+        />
+      </ThemeProvider>
+    );
+
+    const { container, rerender } = render(renderControlled(selection));
+    expect(
+      container.querySelector("rect[data-timeline-band='true']"),
+    ).not.toBeNull();
+
+    // Parent Clear sets selection to null and removes the band.
+    rerender(renderControlled(null));
+    expect(
+      container.querySelector("rect[data-timeline-band='true']"),
+    ).toBeNull();
+
+    // Another chart's non-time selection does not draw a timeline band.
+    rerender(renderControlled({ filter: { answer: "yes" }, label: "Yes" }));
+    expect(
+      container.querySelector("rect[data-timeline-band='true']"),
+    ).toBeNull();
+
+    // Pressing Escape on an active timeline selection notifies onSelect(null).
+    rerender(renderControlled(selection));
+    const svg = container.querySelector("svg[role='img']");
+    fireEvent.keyDown(svg, { key: "Escape" });
+    expect(onSelect).toHaveBeenCalledWith(null);
+
+    // Clicking empty space on an active timeline selection notifies onSelect(null).
+    onSelect.mockClear();
+    if (emptyCol >= 0) {
+      const point = {
+        button: 0,
+        clientX: emptyCol * colW + colW / 2,
+        clientY: baseY - 2,
+      };
+      fireEvent.mouseDown(svg, point);
+      fireEvent.mouseUp(svg, point);
+      expect(onSelect).toHaveBeenCalledWith(null);
+    }
+
+    // columnsForTimeRange maps an ISO range across merged/re-binned columns.
+    const merged = [
+      { start: 0, end: 2000 },
+      { start: 2000, end: 4000 },
+      { start: 4000, end: 6000 },
+    ];
+    expect(
+      columnsForTimeRange(merged, {
+        time_from: new Date(2000).toISOString(),
+        time_to: new Date(5000).toISOString(),
+      }),
+    ).toEqual({ from: 1, to: 2 });
+    expect(columnsForTimeRange(merged, { answer: "yes" })).toBeNull();
   });
 
   it("opens the row of a clicked square and selects a column from the keyboard", () => {

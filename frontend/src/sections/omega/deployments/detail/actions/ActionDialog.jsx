@@ -1,6 +1,5 @@
-import React, { useState } from "react";
+import React, { useId } from "react";
 import PropTypes from "prop-types";
-import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
@@ -9,56 +8,62 @@ import Typography from "@mui/material/Typography";
 import { useSnackbar } from "notistack";
 
 import { ClosableDialog } from "src/components/custom-dialog";
-import { OMEGA_PART } from "src/sections/omega/shell/rollout";
-import { switchoverSentence } from "src/sections/omega/shell/switches";
-import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
+
+import { deleteFailureOf } from "../../lib/holdState";
+import { isHostOnly } from "../../lib/reach";
 
 import ActionError from "./ActionError";
-import ReasonField from "./ReasonField";
 import { useDeploymentAction } from "./useDeploymentAction";
 
 function describe(kind, deployment) {
   const name = deployment.name;
   const n = deployment.liveRevision;
+  // After a delete that failed nobody knows that.
+  const kept = deleteFailureOf(deployment)
+    ? ""
+    : " Its settings, revisions, address and stored runs are kept.";
   switch (kind) {
-    case "stop":
+    case "pause":
       return {
-        title: `Stop ${name}?`,
-        body: `Revision ${n} of ${name} stops serving. Requests to its URL are refused until it is resumed.`,
-        reason: true,
-        label: "Stop deployment",
-        pending: "Stopping…",
-        done: `Stopped ${name}`,
+        title: `Pause ${name}?`,
+        body: `${name} shuts down and answers no calls until you ${deployment.stopped ? "resume it and start it again" : "start it again"}. Work that is running now may be cut off.${kept}`,
+        label: "Pause",
+        pending: "Pausing…",
+        done: `${name} is being paused`,
         color: "error",
       };
-    case "resume":
+    case "start":
       return {
-        title: `Resume ${name}?`,
-        body: `${name} starts serving again.`,
-        reason: true,
-        label: "Resume deployment",
-        pending: "Resuming…",
-        done: `Resuming ${name}`,
+        title: `Start ${name} again?`,
+        body: `Revision ${n} starts with the settings it had. It answers calls again when it is ready, usually in under a minute.`,
+        label: "Start again",
+        pending: "Starting…",
+        done: `${name} is starting again`,
         color: "primary",
       };
+    case "resume": {
+      const lifted = isHostOnly(deployment)
+        ? `The stop is lifted: the schedules of ${name} run again and it can be changed.`
+        : `The stop is lifted and ${name} answers calls again.`;
+      return {
+        title: `Resume ${name}?`,
+        body: deployment.suspended
+          ? `The stop is lifted. ${name} stays paused until you start it again.`
+          : lifted,
+        label: "Resume",
+        pending: "Resuming…",
+        done: `${name} is resumed`,
+        color: "primary",
+      };
+    }
     case "restart":
+    default:
       return {
         title: `Restart revision ${n}?`,
-        body: `Revision ${n} restarts with the same bundle and settings.`,
-        reason: false,
+        body: `Revision ${n} restarts with the same files and settings. ${name} may not answer for a short time, and work that is running now may be cut off.`,
         label: `Restart revision ${n}`,
         pending: "Restarting…",
         done: `Restarting revision ${n}`,
-        color: "primary",
-      };
-    default:
-      return {
-        title: `Redeploy revision ${n}?`,
-        body: `Revision ${n} is built and deployed again from the same bundle and settings.`,
-        reason: false,
-        label: `Redeploy revision ${n}`,
-        pending: "Redeploying…",
-        done: `Redeploying revision ${n}`,
         color: "primary",
       };
   }
@@ -66,10 +71,9 @@ function describe(kind, deployment) {
 
 export default function ActionDialog({ kind, deployment, onClose }) {
   const { enqueueSnackbar } = useSnackbar();
-  const [reason, setReason] = useState("");
-  const noDowntime = useOmegaPart(OMEGA_PART.DEPLOY_NO_DOWNTIME);
   const copy = describe(kind, deployment);
   const expectedRevision = deployment.liveRevision;
+  const bodyId = useId();
 
   const action = useDeploymentAction(deployment, kind, {
     onSuccess: () => {
@@ -79,14 +83,7 @@ export default function ActionDialog({ kind, deployment, onClose }) {
   });
 
   const submit = () => {
-    if (kind === "stop" || kind === "resume") {
-      const text = reason.trim();
-      action.start(text ? { reason: text } : {});
-    } else if (kind === "restart") {
-      action.start({ expectedRevision });
-    } else {
-      action.start({ revisionId: expectedRevision, expectedRevision });
-    }
+    action.start(kind === "resume" ? {} : { expectedRevision });
   };
 
   return (
@@ -95,6 +92,7 @@ export default function ActionDialog({ kind, deployment, onClose }) {
       onClose={action.isPending ? undefined : onClose}
       maxWidth="xs"
       fullWidth
+      aria-describedby={bodyId}
     >
       <DialogTitle sx={{ typography: "m1", fontWeight: 600 }}>
         {copy.title}
@@ -102,31 +100,9 @@ export default function ActionDialog({ kind, deployment, onClose }) {
       <DialogContent
         sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
       >
-        <Typography typography="s1" color="text.secondary">
+        <Typography id={bodyId} typography="s1" color="text.secondary">
           {copy.body}
-          {kind === "redeploy" && (
-            <>
-              {" "}
-              <span data-testid="switchover-note">
-                {switchoverSentence(noDowntime, deployment.liveRevision)}
-              </span>
-            </>
-          )}
         </Typography>
-        {copy.reason && (
-          <Box sx={{ pt: 0.5 }}>
-            <ReasonField
-              value={reason}
-              onChange={(next) => {
-                // An edited reason is a new decision: the failed send's
-                // error (and its Try again with the old key) goes away.
-                if (action.error) action.reset();
-                setReason(next);
-              }}
-              disabled={action.isPending}
-            />
-          </Box>
-        )}
         {action.error && (
           <ActionError
             error={action.error}
@@ -165,7 +141,7 @@ export default function ActionDialog({ kind, deployment, onClose }) {
 }
 
 ActionDialog.propTypes = {
-  kind: PropTypes.oneOf(["stop", "resume", "restart", "redeploy"]).isRequired,
+  kind: PropTypes.oneOf(["pause", "start", "resume", "restart"]).isRequired,
   deployment: PropTypes.object.isRequired,
   onClose: PropTypes.func.isRequired,
 };

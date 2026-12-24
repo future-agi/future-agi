@@ -60,8 +60,7 @@ import SecurityConfigTab from "./SecurityConfigTab";
 import AlertingConfigTab from "./AlertingConfigTab";
 import ModelDatabaseConfigTab from "./ModelDatabaseConfigTab";
 import ModelMapConfigTab from "./ModelMapConfigTab";
-import A2AConfigTab from "./A2AConfigTab";
-import AuditConfigTab from "./AuditConfigTab";
+import ReadOnlyOrgConfigTab from "./ReadOnlyOrgConfigTab";
 import {
   gatewayCacheEnabled as gatewayCacheOn,
   notEnforcedReason,
@@ -200,9 +199,11 @@ const ScopedOrgConfigEditor = ({
   initialConfigUpdatedAt,
   defaultTab = 0,
   focusAdmission = false,
+  focusLogStorage = false,
   onSaved,
   savedReceipt = null,
   gatewayId,
+  onFindGateway,
   managedOffered,
   currentOrganizationId,
   gatewayCacheEnabled,
@@ -241,6 +242,7 @@ const ScopedOrgConfigEditor = ({
   const wasOpenRef = useRef(false);
   const admissionPanelRef = useRef(null);
   const admissionHeadingRef = useRef(null);
+  const logStorageRef = useRef(null);
   // What the draft was opened from: the save sends only what differs from it.
   const [saved, setSaved] = useState(() => readSections(null));
   const [draft, setDraft] = useState(() => readSections(null));
@@ -609,6 +611,9 @@ const ScopedOrgConfigEditor = ({
       TransitionProps={{
         // Wait for the dialog's initial focus trap before placing focus.
         onEntered: () => {
+          if (focusLogStorage) {
+            logStorageRef.current?.scrollIntoView?.({ block: "center" });
+          }
           if (!focusAdmission) return;
           admissionPanelRef.current?.scrollIntoView?.({ block: "start" });
           admissionHeadingRef.current?.focus({ preventScroll: true });
@@ -618,7 +623,7 @@ const ScopedOrgConfigEditor = ({
       fullWidth
       fullScreen={phone}
       PaperProps={{
-        sx: phone ? undefined : { maxWidth: 960, minHeight: "70vh" },
+        sx: phone ? undefined : { maxWidth: 960, height: "85vh" },
       }}
     >
       {/* The dialog title is the largest text in the editor (16/600); the
@@ -740,17 +745,8 @@ const ScopedOrgConfigEditor = ({
               sx={{ mb: 2 }}
             />
           )}
-          {shownTab === "a2a" && (
-            <A2AConfigTab
-              a2a={draft.a2a}
-              onChange={(a2a) => setDraft((d) => ({ ...d, a2a }))}
-            />
-          )}
-          {shownTab === "audit" && (
-            <AuditConfigTab
-              audit={draft.audit}
-              onChange={(audit) => setDraft((d) => ({ ...d, audit }))}
-            />
+          {(shownTab === "a2a" || shownTab === "audit") && (
+            <ReadOnlyOrgConfigTab section={shownTab} config={saved[shownTab]} />
           )}
           {shownTab === "providers" && <ProviderConfigTab />}
           {shownTab === "guardrails" &&
@@ -860,6 +856,9 @@ const ScopedOrgConfigEditor = ({
                 setDraft((d) => ({ ...d, tool_policy }))
               }
               ipAclOff={ipAclOff || null}
+              gatewayConfigQuery={gatewayConfigQuery}
+              onFindGateway={onFindGateway}
+              logStorageRef={logStorageRef}
             />
           )}
           {shownTab === "alerting" && (
@@ -978,7 +977,12 @@ const ScopedOrgConfigEditor = ({
 // Remount the draft, receipt and in-flight callbacks together on a scope
 // change, while retaining them across explicit close/reopen in the same scope.
 export default function OrgConfigEditor(props) {
-  const { gatewayId, managedOffered } = useGatewayContext();
+  const {
+    gatewayId,
+    isLoading: gatewaysLoading,
+    managedOffered,
+    refreshGateways,
+  } = useGatewayContext();
   const { currentOrganizationId } = useOrganization();
   const receipt = props.savedReceipt;
   const savedReceipt =
@@ -992,6 +996,7 @@ export default function OrgConfigEditor(props) {
       {...props}
       savedReceipt={savedReceipt}
       gatewayId={gatewayId}
+      onFindGateway={gatewayId || gatewaysLoading ? undefined : refreshGateways}
       managedOffered={managedOffered}
       currentOrganizationId={currentOrganizationId}
     />

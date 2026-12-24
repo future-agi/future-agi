@@ -151,13 +151,51 @@ describe("SQL query results", () => {
 it.each([
   undefined,
   { columns: [{ name: "name", type: "String" }], rows: [], elapsed_ms: 1 },
-  {
-    columns: [{ name: "name", type: "String" }],
-    rows: [["text only"]],
-    elapsed_ms: 1,
-  },
-])("emits a valid table config without empty axes", (data) => {
+])("does not overwrite chart config while no rows are present", (data) => {
   const onChartChange = vi.fn();
-  renderResult({ result: data, onChartChange });
+  renderResult({
+    result: data,
+    chart: { type: "bar", x: "locale", y: "score" },
+    onChartChange,
+  });
+  expect(onChartChange).not.toHaveBeenCalled();
+});
+
+it("emits a valid table config when rows have no numeric column", () => {
+  const onChartChange = vi.fn();
+  renderResult({
+    result: {
+      columns: [{ name: "name", type: "String" }],
+      rows: [["text only"]],
+      elapsed_ms: 1,
+    },
+    onChartChange,
+  });
   expect(onChartChange).toHaveBeenLastCalledWith({ type: "table" });
+});
+
+it("preserves bar chart config across an empty mount before results arrive", () => {
+  const onChartChange = vi.fn();
+  const barChart = { type: "bar", x: "locale", y: "score" };
+  const { rerender } = renderResult({
+    result: undefined,
+    chart: barChart,
+    onChartChange,
+  });
+  expect(onChartChange).not.toHaveBeenCalled();
+
+  rerender(
+    <ThemeProvider theme={createTheme({ palette: palette("light"), typography })}>
+      <QueryResults
+        result={result}
+        chart={barChart}
+        onChartChange={onChartChange}
+      />
+    </ThemeProvider>,
+  );
+  expect(onChartChange).not.toHaveBeenCalledWith({ type: "table" });
+  expect(onChartChange).toHaveBeenLastCalledWith(barChart);
+  expect(
+    screen.getByRole("tab", { name: "Chart", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
 });

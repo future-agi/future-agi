@@ -17,6 +17,9 @@ from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
 # The auth values of an MCP server that are credentials.
 MCP_CREDENTIAL_KEYS = ("token", "key")
 
+# Spellings of the managed-tools block accepted by the gateway contract.
+_MANAGED_TOOLS_KEYS = ("managed_tools", "managedTools")
+
 # What a read shows in place of each saved MCP server credential: the
 # org-config placeholder, which carries no part of the value.
 MCP_CREDENTIAL_PLACEHOLDER = ENCRYPTED_SENTINEL
@@ -62,33 +65,173 @@ def _holds_value(value: object) -> bool:
     return not (value is None or (isinstance(value, str) and not value.strip()))
 
 
+def _mask_secret_object(secret: dict[str, Any]) -> None:
+    if _holds_value(secret.get("value")):
+        secret["value"] = MCP_CREDENTIAL_PLACEHOLDER
+    parts = secret.get("parts")
+    if isinstance(parts, list):
+        for part in parts:
+            if isinstance(part, dict) and _holds_value(part.get("value")):
+                part["value"] = MCP_CREDENTIAL_PLACEHOLDER
+
+
+def _mark_secret_diff(old_secret: Any, new_secret: Any, masked_new_secret: Any) -> Any:
+    if isinstance(old_secret, Mapping) and isinstance(new_secret, Mapping):
+        if isinstance(masked_new_secret, dict):
+            if (
+                _holds_value(old_secret.get("value"))
+                and _holds_value(new_secret.get("value"))
+                and old_secret.get("value") != new_secret.get("value")
+            ):
+                masked_new_secret["value"] = MCP_CREDENTIAL_CHANGED
+            old_parts = old_secret.get("parts")
+            new_parts = new_secret.get("parts")
+            masked_parts = masked_new_secret.get("parts")
+            if (
+                isinstance(old_parts, list)
+                and isinstance(new_parts, list)
+                and isinstance(masked_parts, list)
+            ):
+                old_by_key = {
+                    (p.get("in"), p.get("name")): p.get("value")
+                    for p in old_parts
+                    if isinstance(p, Mapping)
+                }
+                for part, masked_part in zip(new_parts, masked_parts, strict=False):
+                    if not isinstance(part, Mapping) or not isinstance(
+                        masked_part, dict
+                    ):
+                        continue
+                    old_val = old_by_key.get((part.get("in"), part.get("name")))
+                    new_val = part.get("value")
+                    if (
+                        _holds_value(old_val)
+                        and _holds_value(new_val)
+                        and old_val != new_val
+                    ):
+                        masked_part["value"] = MCP_CREDENTIAL_CHANGED
+        return masked_new_secret
+    if (
+        _holds_value(old_secret)
+        and _holds_value(new_secret)
+        and old_secret != new_secret
+    ):
+        return MCP_CREDENTIAL_CHANGED
+    return masked_new_secret
+
+
+def _saved_managed_entry(saved: Any, mt_key: str, managed_id: str) -> Any:
+    if not isinstance(saved, Mapping):
+        return None
+    ordered_keys = (mt_key, *(k for k in _MANAGED_TOOLS_KEYS if k != mt_key))
+    for key in ordered_keys:
+        managed = saved.get(key)
+        creds = managed.get("credentials") if isinstance(managed, Mapping) else None
+        if isinstance(creds, Mapping) and managed_id in creds:
+            return creds[managed_id]
+    return None
+
+
+def _managed_credential_with_saved_secret(
+    mt_key: str, managed_id: str, sent: Any, saved: Any
+) -> Any:
+    if not isinstance(sent, Mapping) or "secret" not in sent:
+        return sent
+    secret = sent.get("secret")
+    saved_secret = saved.get("secret") if isinstance(saved, Mapping) else None
+    path_prefix = f"mcp.{mt_key}.credentials.{managed_id}.secret"
+    if secret == MCP_CREDENTIAL_PLACEHOLDER:
+        if not _holds_value(saved_secret):
+            raise MCPCredentialNotKept(
+                f"Enter {path_prefix} again. A saved value is kept only for the "
+                "same managed credential."
+            )
+        return {**sent, "secret": saved_secret}
+    if not isinstance(secret, Mapping):
+        return sent
+    restored_secret = dict(secret)
+    changed = False
+    if secret.get("value") == MCP_CREDENTIAL_PLACEHOLDER:
+        prior = saved_secret.get("value") if isinstance(saved_secret, Mapping) else None
+        if not _holds_value(prior):
+            raise MCPCredentialNotKept(
+                f"Enter {path_prefix}.value again. A saved value is kept only for "
+                "the same managed credential."
+            )
+        restored_secret["value"] = prior
+        changed = True
+    parts = secret.get("parts")
+    if isinstance(parts, list):
+        saved_parts_raw = (
+            saved_secret.get("parts") if isinstance(saved_secret, Mapping) else None
+        )
+        saved_parts = saved_parts_raw if isinstance(saved_parts_raw, list) else []
+        saved_by_key = {
+            (p.get("in"), p.get("name")): p.get("value")
+            for p in saved_parts
+            if isinstance(p, Mapping)
+        }
+        new_parts = []
+        parts_changed = False
+        for idx, part in enumerate(parts):
+            if (
+                isinstance(part, Mapping)
+                and part.get("value") == MCP_CREDENTIAL_PLACEHOLDER
+            ):
+                prior = saved_by_key.get((part.get("in"), part.get("name")))
+                if not _holds_value(prior):
+                    raise MCPCredentialNotKept(
+                        f"Enter {path_prefix}.parts[{idx}].value again. A saved "
+                        "value is kept only for the same managed credential."
+                    )
+                new_parts.append({**part, "value": prior})
+                parts_changed = True
+            else:
+                new_parts.append(part)
+        if parts_changed:
+            restored_secret["parts"] = new_parts
+            changed = True
+    if changed:
+        return {**sent, "secret": restored_secret}
+    return sent
+
+
 def masked_mcp_settings(mcp: Any) -> Any:
-    """A copy of ``mcp`` with each saved server credential as the placeholder.
+    """A copy of ``mcp`` with each saved server or managed credential as the
+    placeholder.
 
     ``mcp`` itself is left unchanged. Everything else reads back as stored.
     """
     masked = copy.deepcopy(mcp)
-    servers = masked.get("servers") if isinstance(masked, dict) else None
-    if not isinstance(servers, dict):
+    if not isinstance(masked, dict):
         return masked
-    for server in servers.values():
-        if not isinstance(server, dict):
+    servers = masked.get("servers")
+    if isinstance(servers, dict):
+        for server in servers.values():
+            if not isinstance(server, dict):
+                continue
+            auth = server.get("auth")
+            if isinstance(auth, dict):
+                for key in MCP_CREDENTIAL_KEYS:
+                    if _holds_value(auth.get(key)):
+                        auth[key] = MCP_CREDENTIAL_PLACEHOLDER
+            cred = server.get("credential")
+            secret = cred.get("secret") if isinstance(cred, dict) else None
+            if isinstance(secret, dict):
+                _mask_secret_object(secret)
+    for mt_key in _MANAGED_TOOLS_KEYS:
+        managed = masked.get(mt_key)
+        credentials = managed.get("credentials") if isinstance(managed, dict) else None
+        if not isinstance(credentials, dict):
             continue
-        auth = server.get("auth")
-        if isinstance(auth, dict):
-            for key in MCP_CREDENTIAL_KEYS:
-                if _holds_value(auth.get(key)):
-                    auth[key] = MCP_CREDENTIAL_PLACEHOLDER
-        cred = server.get("credential")
-        secret = cred.get("secret") if isinstance(cred, dict) else None
-        if isinstance(secret, dict):
-            if _holds_value(secret.get("value")):
-                secret["value"] = MCP_CREDENTIAL_PLACEHOLDER
-            parts = secret.get("parts")
-            if isinstance(parts, list):
-                for part in parts:
-                    if isinstance(part, dict) and _holds_value(part.get("value")):
-                        part["value"] = MCP_CREDENTIAL_PLACEHOLDER
+        for entry in credentials.values():
+            if not isinstance(entry, dict) or "secret" not in entry:
+                continue
+            secret = entry.get("secret")
+            if isinstance(secret, dict):
+                _mask_secret_object(secret)
+            elif _holds_value(secret):
+                entry["secret"] = MCP_CREDENTIAL_PLACEHOLDER
     return masked
 
 
@@ -103,21 +246,40 @@ def masked_mcp_pair(old: Any, new: Any) -> tuple[Any, Any]:
     new_masked = masked_mcp_settings(new)
     old_servers = old.get("servers") if isinstance(old, dict) else None
     new_servers = new.get("servers") if isinstance(new, dict) else None
-    if not isinstance(old_servers, dict) or not isinstance(new_servers, dict):
-        return old_masked, new_masked
-    for server_id, new_server in new_servers.items():
-        old_server = old_servers.get(server_id)
-        old_auth = old_server.get("auth") if isinstance(old_server, dict) else None
-        new_auth = new_server.get("auth") if isinstance(new_server, dict) else None
-        if not isinstance(old_auth, dict) or not isinstance(new_auth, dict):
-            continue
-        for key in MCP_CREDENTIAL_KEYS:
-            if (
-                _holds_value(old_auth.get(key))
-                and _holds_value(new_auth.get(key))
-                and old_auth[key] != new_auth[key]
-            ):
-                new_masked["servers"][server_id]["auth"][key] = MCP_CREDENTIAL_CHANGED
+    if isinstance(old_servers, dict) and isinstance(new_servers, dict):
+        for server_id, new_server in new_servers.items():
+            old_server = old_servers.get(server_id)
+            old_auth = old_server.get("auth") if isinstance(old_server, dict) else None
+            new_auth = new_server.get("auth") if isinstance(new_server, dict) else None
+            if not isinstance(old_auth, dict) or not isinstance(new_auth, dict):
+                continue
+            for key in MCP_CREDENTIAL_KEYS:
+                if (
+                    _holds_value(old_auth.get(key))
+                    and _holds_value(new_auth.get(key))
+                    and old_auth[key] != new_auth[key]
+                ):
+                    new_masked["servers"][server_id]["auth"][key] = (
+                        MCP_CREDENTIAL_CHANGED
+                    )
+    if isinstance(old, dict) and isinstance(new, dict):
+        for mt_key in _MANAGED_TOOLS_KEYS:
+            new_mt = new.get(mt_key)
+            new_creds = new_mt.get("credentials") if isinstance(new_mt, dict) else None
+            if not isinstance(new_creds, dict):
+                continue
+            for managed_id, new_entry in new_creds.items():
+                if not isinstance(new_entry, dict) or "secret" not in new_entry:
+                    continue
+                old_entry = _saved_managed_entry(old, mt_key, managed_id)
+                if not isinstance(old_entry, Mapping) or "secret" not in old_entry:
+                    continue
+                masked_entry = new_masked[mt_key]["credentials"][managed_id]
+                masked_entry["secret"] = _mark_secret_diff(
+                    old_entry.get("secret"),
+                    new_entry.get("secret"),
+                    masked_entry.get("secret"),
+                )
     return old_masked, new_masked
 
 
@@ -210,25 +372,48 @@ def mcp_server_with_saved_credentials(server_id: str, sent: Any, saved: Any) -> 
 
 
 def mcp_with_saved_credentials(sent: Any, saved: Any) -> Any:
-    """``sent`` MCP settings with each server placeholder put back as saved.
+    """``sent`` MCP settings with each placeholder put back as saved.
 
     ``saved`` is the MCP section of the active version, or None. See
     ``mcp_server_with_saved_credentials`` for the rule. The whole section is
     checked for NUL or non-UTF-8 text before anything is put back.
     """
     _refuse_unsavable_text(sent, "mcp")
-    servers = sent.get("servers") if isinstance(sent, Mapping) else None
-    if not isinstance(servers, Mapping):
+    if not isinstance(sent, Mapping):
         return sent
-    saved_servers = saved.get("servers") if isinstance(saved, Mapping) else None
-    if not isinstance(saved_servers, Mapping):
-        saved_servers = {}
-    return {
-        **sent,
-        "servers": {
-            server_id: mcp_server_with_saved_credentials(
-                server_id, server, saved_servers.get(server_id)
+    result: dict[str, Any] | None = None
+    servers = sent.get("servers")
+    if isinstance(servers, Mapping):
+        saved_servers = saved.get("servers") if isinstance(saved, Mapping) else None
+        if not isinstance(saved_servers, Mapping):
+            saved_servers = {}
+        result = {
+            **sent,
+            "servers": {
+                server_id: mcp_server_with_saved_credentials(
+                    server_id, server, saved_servers.get(server_id)
+                )
+                for server_id, server in servers.items()
+            },
+        }
+    for mt_key in _MANAGED_TOOLS_KEYS:
+        source = result if result is not None else sent
+        managed = source.get(mt_key)
+        if not isinstance(managed, Mapping):
+            continue
+        credentials = managed.get("credentials")
+        if not isinstance(credentials, Mapping):
+            continue
+        restored_creds = {
+            managed_id: _managed_credential_with_saved_secret(
+                mt_key,
+                managed_id,
+                entry,
+                _saved_managed_entry(saved, mt_key, managed_id),
             )
-            for server_id, server in servers.items()
-        },
-    }
+            for managed_id, entry in credentials.items()
+        }
+        if result is None:
+            result = dict(sent)
+        result[mt_key] = {**managed, "credentials": restored_creds}
+    return sent if result is None else result

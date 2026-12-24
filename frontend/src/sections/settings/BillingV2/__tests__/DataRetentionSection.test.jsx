@@ -394,6 +394,27 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     });
   });
 
+  it("has the gateway pages read the log storage mode again after a change of it", async () => {
+    mockPost.mockResolvedValue({ data: { result: { ok: true } } });
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    try {
+      renderWithQuery(<DataRetentionSection plan="business" />);
+      fireEvent.click(
+        await screen.findByTestId("retention-change-gateway_logs"),
+      );
+      const dialog = await screen.findByTestId("retention-change-dialog");
+      fireEvent.click(within(dialog).getByTestId("gateway-log-option-raw_050"));
+      fireEvent.click(screen.getByTestId("retention-save-btn"));
+      await waitFor(() =>
+        expect(invalidate).toHaveBeenCalledWith({
+          queryKey: ["agentcc-gateway-config"],
+        }),
+      );
+    } finally {
+      invalidate.mockRestore();
+    }
+  });
+
   it("sends canonical simulation_recordings data_type when extending simulation recordings retention", async () => {
     mockPost.mockImplementation((url) => {
       if (url.includes("/retention/preview/")) {
