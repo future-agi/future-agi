@@ -1085,8 +1085,10 @@ NoChanges.propTypes = {
 };
 
 // The server lists only the newest LIST_CAP, with no further pages, so a
-// full list says older ones may be left out.
-function CapNote() {
+// full list says older ones may be left out. One of those could name a change
+// no card shows, so none is said to have moved nothing: `more` says where the
+// line's other changes are.
+function CapNote({ more }) {
   return (
     <Typography
       variant="s3"
@@ -1095,9 +1097,12 @@ function CapNote() {
       sx={{ m: 0, mb: 2, color: "text.tertiary" }}
     >
       Showing the newest {LIST_CAP}
+      {more && ". The other changes are under All changes."}
     </Typography>
   );
 }
+
+CapNote.propTypes = { more: PropTypes.bool.isRequired };
 
 export default function WhyListPage() {
   const { observeId } = useParams();
@@ -1424,7 +1429,9 @@ export default function WhyListPage() {
   return frame(
     <>
       {stale}
-      {capped && <CapNote />}
+      {capped && (
+        <CapNote more={(changes ?? []).some((change) => !change.lead)} />
+      )}
       {shown.map((group) => (
         <Group key={group} group={group} count={sizeOf(group)}>
           {listOf(group)}

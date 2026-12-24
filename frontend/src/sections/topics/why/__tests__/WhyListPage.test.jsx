@@ -1681,6 +1681,10 @@ describe("A full list", () => {
     await flush();
     expect(screen.queryByRole("region", { name: UNEXPLAINED })).toBeNull();
     expect(screen.queryByText(UNEXPLAINED)).toBeNull();
+    // The line counts a change no card shows: the page says where it is.
+    expect(screen.getByTestId("why-list-cap")).toHaveTextContent(
+      /^Showing the newest 50\. The other changes are under All changes\.$/,
+    );
     await openMore();
     fireEvent.click(await screen.findByTestId("why-all-changes"));
     const dialog = await screen.findByRole("dialog");
