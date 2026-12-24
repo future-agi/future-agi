@@ -5299,18 +5299,20 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                           .then((res) => ({
                             id,
                             type: "trace",
-                            currentTags: res?.data?.result?.tags || [],
-                          }))
-                          .catch(() => ({
-                            id,
-                            type: "trace",
-                            currentTags: [],
+                            currentTags: res?.data?.result?.trace?.tags || [],
                           })),
                       ),
                     )
                       .then((items) => {
                         setTagsBulkItems(items);
                         setTagsAnchorEl(anchor);
+                      })
+                      // The PATCH replaces a call's tags, so an unread call
+                      // must not be seeded empty.
+                      .catch(() => {
+                        enqueueSnackbar("Could not load current tags", {
+                          variant: "error",
+                        });
                       })
                       .finally(() => setTagsFetching(false));
                   }
