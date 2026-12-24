@@ -495,10 +495,21 @@ class TestAssignFact:
         assert not TopicAssignment.objects.filter(fact=fact).exists()
 
     def test_a_lens_without_centroids_is_skipped(self, project, topics):
+        topic = Topic.objects.create(project=project, lens="short", name="Wrong dates")
         fact = _fact(project, "s1", E1)
-        assert (
-            assign.assign_fact(project, fact, summarise.resolve_lenses(["short"])) == {}
-        )
+        short = summarise.resolve_lenses(["short"])
+        assert assign.assign_fact(project, fact, short) == {}
+        # Without any topic it is known to be in none.
+        Topic.objects.filter(pk=topic.pk).update(status=TopicStatus.HIDDEN)
+        assert assign.assign_fact(project, fact, short) == {"short": None}
+        assert _row(fact, "short").topic_id is None
+
+    def test_what_is_read_for_the_map_alone_is_never_sorted(self, project, topics):
+        """It has no topics and never will: no row for each session."""
+        did = summarise.resolve_lenses(["did"])
+        fact = _fact(project, "s1", E1)
+        assert assign.assign_fact(project, fact, did) == {}
+        assert not TopicAssignment.objects.filter(fact=fact).exists()
 
     def test_a_hidden_topic_takes_nothing(self, project, topics):
         refund, _ = topics

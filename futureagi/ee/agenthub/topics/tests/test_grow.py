@@ -11,7 +11,7 @@ import pytest
 from django.utils import timezone
 
 from ee.agenthub.insights.llm import InsightModelError
-from ee.agenthub.topics import choose, design, emerging, grow
+from ee.agenthub.topics import assign, choose, design, emerging, grow, summarise
 from ee.agenthub.topics.tests.test_sort_by_model import Picker
 from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
@@ -146,6 +146,40 @@ def test_a_large_unsorted_part_gets_topics_of_its_own(project, refunds, monkeypa
     assert written.centroid_count == 4
     billing = Topic.objects.get(project=project, name="Billing")
     assert billing.created_version == 2 and billing.origin == "discovered"
+
+
+def test_a_lens_that_began_without_topics_gets_its_first(project, monkeypatch):
+    """None of the sessions there were when Topics was turned on fell short;
+    many did later."""
+    TopicTaxonomyVersion.objects.create(project=project, lens="short", version=1)
+    lenses = summarise.resolve_lenses(["short"])
+    for n in range(60):
+        fact = store.upsert_fact(
+            project,
+            "sessions",
+            f"s{n}",
+            started_at=timezone.now() - timedelta(days=1),
+            lens_readings={
+                "short": {"answer": f"Wrong {'date' if n % 2 else 'price'}"}
+            },
+            failure_present=True,
+            embeddings={"short": E1},
+            embed_model="hash-v1",
+        )
+        assign.assign_fact(project, fact, lenses)
+    dates = {"name": "Wrong dates"}
+    prompts = models(
+        monkeypatch,
+        {"date": "Wrong dates", "price": "Prices"},
+        [dates, {"name": "Prices"}],
+    )
+
+    assert grow.grow(project.pk, "short") == 2
+
+    assert "exist already" not in prompts[0]
+    found = where(project, "short")
+    assert found["s0"] == ("Prices", None) and found["s1"] == ("Wrong dates", None)
+    assert store.active_centroids(project, "short")[0] == 2
 
 
 def _offered(picker, *names):

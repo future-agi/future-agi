@@ -352,9 +352,11 @@ def assign_fact(
     """Sorts the fact into each lens's topic and writes the assignments;
     returns ``{lens id: topic id or None}`` for the lenses it wrote.
     ``chosen`` holds the topics a model chose (``ask``); one closed since is
-    no choice. Anything else goes by its vector, and a lens with no centroid
-    of the fact's embedding model is then skipped. ``frozen_centroids`` keeps
-    what was read of each lens for the next fact of the batch."""
+    no choice. Anything else goes by its vector, and a lens whose topics have
+    no centroid of the fact's embedding model is then skipped. In a lens
+    without topics the fact is in none, where the nightly run (``grow``) finds
+    it. ``frozen_centroids`` keeps what was read of each lens for the next
+    fact of the batch."""
     from tracer.services.topics import same, store
 
     placed: dict[str, str | None] = {}
@@ -362,6 +364,9 @@ def assign_fact(
     embeddings = fact.embeddings or {}
     for lens in lenses or []:
         lens_id = lens["id"] if isinstance(lens, dict) else str(lens)
+        if lens_id in summarise.MAP_ONLY:
+            # Read for the map alone: it never has topics.
+            continue
         mode = lens.get("mode") if isinstance(lens, dict) else "auto"
         reading = readings.get(lens_id) or {}
         if mode == "list":
@@ -392,7 +397,11 @@ def assign_fact(
                 choice = None
             elif choice[1] not in open_topics:
                 choice = (choice[0], None)
-        if choice is None and not comparable:
+        if (
+            choice is None
+            and not comparable
+            and _open_ids(project, lens_id, frozen_centroids)
+        ):
             continue
         vector = embeddings.get(lens_id) or []
         answer = str(reading.get("answer") or "")
