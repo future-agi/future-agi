@@ -197,6 +197,26 @@ def test_a_long_conversation_is_sent_whole_as_far_as_the_drawer_takes(monkeypatc
     assert turns[2]["text"] == "c"
 
 
+def test_each_line_of_a_call_shows_its_own_words():
+    """All of a recorded call is one exchange; the loaders hold the caller's
+    first words as what the user wrote."""
+    lines = [
+        ("user", "No one called me back"),
+        ("agent", "I am sorry to hear that."),
+        ("user", "No"),
+    ]
+    names = {"user": "User", "agent": "Assistant"}
+    text = "\n\n".join(
+        [transcript.CALL_NOTE, *(f"{names[role]}: {said}" for role, said in lines)]
+    )
+
+    turns = transcript.whole_messages(
+        transcript.parse_turns(text), [("No one called me back", "")]
+    )
+
+    assert [(m["role"], m["text"]) for m in turns] == lines
+
+
 def _long_session():
     """Twelve turns of about 1,500 characters each, a tool call in every one:
     ``(what the loaders give the model, what was written)``."""
@@ -586,6 +606,12 @@ def test_e12_a_call_broke_at_the_reply_its_reading_quotes(
     result = response.json()["result"]
     assert [t["status"] for t in result["timeline"]] == ["ok", "broke", "ok", "ok"]
     assert [t["text"] for t in result["turns"] if t["broke"]] == ["You get 90 back."]
+
+    # No quote holds the agent's words: no reply is said to be where it broke.
+    fact.quotes = [{"quote": "No, I paid 40.", "turn": 1}]
+    fact.save(update_fields=["quotes"])
+    result = read(auth_client, observe_project, SID).json()["result"]
+    assert [t["status"] for t in result["timeline"]] == ["ok"] * 4
 
 
 @pytest.mark.django_db
