@@ -242,7 +242,8 @@ describe("Failure and recovery", () => {
     expect(panel).toHaveTextContent("Regression56.1%Dec 17–23 · n=6,900");
     expect(panel).not.toHaveTextContent("81.9");
     // The page chose the day between the two stretches: nothing was detected.
-    expect(panel).toHaveTextContent("Dec 16 · Later period starts");
+    // They meet inside Dec 16, and the later one is named from Dec 17 on.
+    expect(panel).toHaveTextContent("Dec 17 · Later period starts");
     expect(panel).not.toHaveTextContent("Change detected");
   });
   it("writes a small cost's levels apart, as the title does", () => {

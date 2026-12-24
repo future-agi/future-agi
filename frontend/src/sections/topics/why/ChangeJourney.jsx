@@ -16,6 +16,7 @@ import TopicExamples from "./TopicExamples";
 import {
   changeDayWindows,
   comparesStretches,
+  dailyOnset,
   formatPair,
   formatValue,
   unitOf,
@@ -458,6 +459,12 @@ export default function ChangeJourney({
   // them, and whether the levels were read over all of them at once.
   const days = changeDayWindows(explanation);
   const whole = comparesStretches(explanation.result);
+  // Two stretches that meet inside a day: the later one is drawn, and its
+  // level named, from the first whole day in it, so its start is that day too.
+  const firstDay =
+    whole && !hour && selected === 0 ? dailyOnset(explanation.result) : null;
+  const startsAt =
+    firstDay === null ? step.at : new Date(firstDay).toISOString();
   const was = titled(explanation.result, steps[0].before, 0, hour);
   const movedTo = titled(explanation.result, steps[0].after, 1, hour);
   // Any unit but a rate keeps the digits that tell the two apart, as the
@@ -631,7 +638,7 @@ export default function ChangeJourney({
           </ButtonBase>
         ))}
         <Box sx={{ ...small, ml: "auto" }}>
-          {date(step.at, hour)} ·{" "}
+          {date(startsAt, hour)} ·{" "}
           {selected
             ? "Return detected"
             : whole
