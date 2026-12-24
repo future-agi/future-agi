@@ -854,10 +854,17 @@ class APIKeyAuthentication(BaseAuthentication):
             if getattr(request, "auth_scope", None) is not None:
                 workspace = self._get_scoped_default_workspace(user, organization)
             else:
+                caller_key = getattr(request, "org_api_key", None)
+                prefer_writable = (
+                    caller_key is not None
+                    and caller_key.type == "user"
+                    and caller_key.workspace_id is None
+                )
                 workspace = self._get_user_default_workspace(
                     user,
                     organization,
                     require_active_membership=require_active_membership,
+                    prefer_writable=prefer_writable,
                 )
 
         # Reads without a current workspace stay in the caller's workspaces.
@@ -1174,8 +1181,22 @@ class APIKeyAuthentication(BaseAuthentication):
         """Check if user has write access to the workspace"""
         return user.can_write_to_workspace(workspace)
 
+    def _workspace_is_writable_for_key(self, user, organization, workspace) -> bool:
+        try:
+            _, can_write = self._key_workspace_permissions(
+                user, organization, workspace
+            )
+        except PermissionDenied:
+            return False
+        return bool(can_write)
+
     def _get_user_default_workspace(
-        self, user, organization, *, require_active_membership=False
+        self,
+        user,
+        organization,
+        *,
+        require_active_membership=False,
+        prefer_writable: bool = False,
     ):
         """Get user's preferred workspace within the given organization."""
         if not organization:
@@ -1198,6 +1219,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 "defaultWorkspaceId"
             )
 
+        viewer_fallback = None
         if workspace_id:
             try:
                 workspace = Workspace.objects.get(
@@ -1206,7 +1228,11 @@ class APIKeyAuthentication(BaseAuthentication):
                     is_active=True,
                 )
                 if user.can_access_workspace(workspace):
-                    return workspace
+                    if not prefer_writable or self._workspace_is_writable_for_key(
+                        user, organization, workspace
+                    ):
+                        return workspace
+                    viewer_fallback = workspace
             except (Workspace.DoesNotExist, ValueError):
                 pass
 
@@ -1218,9 +1244,23 @@ class APIKeyAuthentication(BaseAuthentication):
             workspace__deleted=False,
             is_active=True,
         ).select_related("workspace")
+        if prefer_writable:
+            workspace_grants = workspace_grants.order_by(
+                "-workspace__is_default", "workspace__created_at", "workspace_id"
+            )
         for existing_ws_membership in workspace_grants.all():
-            if user.can_access_workspace(existing_ws_membership.workspace):
-                return existing_ws_membership.workspace
+            candidate = existing_ws_membership.workspace
+            if not user.can_access_workspace(candidate):
+                continue
+            if not prefer_writable or self._workspace_is_writable_for_key(
+                user, organization, candidate
+            ):
+                return candidate
+            if viewer_fallback is None:
+                viewer_fallback = candidate
+
+        if viewer_fallback is not None:
+            return viewer_fallback
 
         # Only org Admins and Owners can bootstrap a missing seat.
         if require_active_membership:
@@ -1234,8 +1274,17 @@ class APIKeyAuthentication(BaseAuthentication):
                     raise PermissionDenied(ORGANIZATION_MEMBERSHIP_DENIED)
                 # Honor any workspace assigned while this request waited for the locks.
                 for existing_ws_membership in workspace_grants.all():
-                    if user.can_access_workspace(existing_ws_membership.workspace):
-                        return existing_ws_membership.workspace
+                    candidate = existing_ws_membership.workspace
+                    if not user.can_access_workspace(candidate):
+                        continue
+                    if not prefer_writable or self._workspace_is_writable_for_key(
+                        user, organization, candidate
+                    ):
+                        return candidate
+                    if viewer_fallback is None:
+                        viewer_fallback = candidate
+                if viewer_fallback is not None:
+                    return viewer_fallback
                 return self._get_or_create_default_workspace(
                     user, organization, locked_membership=membership
                 )
