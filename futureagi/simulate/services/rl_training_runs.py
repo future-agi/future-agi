@@ -207,7 +207,7 @@ def training_run_of(request, name: str, *, env_name, workspace) -> RlTrainingRun
     elif workspace is not None:
         qs = qs.filter(Q(workspace=workspace) | Q(workspace__isnull=True))
 
-    run = qs.order_by("-created_at").first()
+    run: RlTrainingRun | None = qs.order_by("-created_at").first()
     if run is None:
         raise HostedHarnessError(
             "training_run_not_found",
