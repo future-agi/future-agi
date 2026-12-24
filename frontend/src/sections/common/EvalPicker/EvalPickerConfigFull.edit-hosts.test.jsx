@@ -45,7 +45,9 @@ const render = (ui, options) =>
 // version (the create-version update returns at once for a system template),
 // so a system eval always sends its stored pin, even when its model changes.
 
-const { captured } = vi.hoisted(() => ({ captured: { llmPrompt: null } }));
+const { captured } = vi.hoisted(() => ({
+  captured: { llmPrompt: null, tracing: null },
+}));
 
 vi.mock("src/sections/evals/components/DatasetTestMode", () => {
   const M = React.forwardRef((props, _ref) => {
@@ -60,7 +62,10 @@ vi.mock("src/sections/evals/components/DatasetTestMode", () => {
 });
 
 vi.mock("src/sections/evals/components/TracingTestMode", () => {
-  const M = React.forwardRef(() => <div />);
+  const M = React.forwardRef((props, _ref) => {
+    captured.tracing = props;
+    return <div />;
+  });
   M.displayName = "TracingTestModeMock";
   return { default: M };
 });
@@ -442,3 +447,51 @@ describe.each(["run-optimization", "experiment", "dataset"])(
     });
   },
 );
+
+describe("EvalPickerConfigFull: auto-mapping in the task drawer", () => {
+  beforeEach(() => {
+    captured.tracing = null;
+  });
+
+  const taskEval = (data_injection) =>
+    binding({ mapping: {}, run_config: { model: "gpt-4o", data_injection } });
+
+  it.each([
+    [
+      "off for a saved eval that reads span context",
+      { span_context: true },
+      false,
+    ],
+    [
+      "on for a saved eval that reads only variables",
+      { variables_only: true },
+      true,
+    ],
+  ])("is %s", async (_label, dataInjection, expected) => {
+    renderBinding("task", taskEval(dataInjection), vi.fn());
+    await waitFor(() => expect(captured.tracing).not.toBeNull());
+    expect(captured.tracing.autoMapVariables).toBe(expected);
+  });
+
+  it("is on for an eval being added, whatever context it reads", async () => {
+    const evalData = taskEval({ span_context: true });
+    render(
+      <EvalPickerProvider
+        source="task"
+        sourceId="project-1"
+        existingEvals={[]}
+        onEvalAdded={() => {}}
+        onClose={() => {}}
+      >
+        <EvalPickerConfigFull
+          evalData={evalData}
+          onBack={() => {}}
+          onSave={vi.fn()}
+          isSaving={false}
+        />
+      </EvalPickerProvider>,
+    );
+    await waitFor(() => expect(captured.tracing).not.toBeNull());
+    expect(captured.tracing.autoMapVariables).toBe(true);
+  });
+});

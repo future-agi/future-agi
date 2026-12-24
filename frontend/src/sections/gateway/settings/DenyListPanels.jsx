@@ -17,7 +17,7 @@ import { atFieldSx } from "../components/frame/fieldRow";
 import { gatewayAdminWhere } from "../constants/gatewayAdmin";
 import { useGatewayContext } from "../context/useGatewayContext";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
-import { useConfigPatch } from "../hooks/useConfigPatch";
+import { isConfigConflict, useConfigPatch } from "../hooks/useConfigPatch";
 import { useOrgConfig } from "../providers/hooks/useOrgConfig";
 import { NamedInRefusalChip, REFUSAL_HIGHLIGHT_SX } from "./RefusalHighlight";
 import { SettingsPanel } from "./ui";
@@ -83,15 +83,25 @@ function ToolPolicyState({ toolPolicy }) {
 
 ToolPolicyState.propTypes = { toolPolicy: PropTypes.object };
 
-function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
+function DenyListPanel({
+  listKey,
+  config,
+  focused,
+  focusItem,
+  canEdit,
+  save,
+  editing,
+  setEditing,
+  locked,
+}) {
   const { gatewayId } = useGatewayContext();
   const meta = DENY_LISTS[listKey];
-  const entries = denyListEntries(config, listKey);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState(null);
-  const [editing, setEditing] = useState(null);
   const [editError, setEditError] = useState(null);
   const [removing, setRemoving] = useState(null);
+  const entries = denyListEntries(editing?.config ?? config, listKey);
+  const busy = save.isPending || locked;
   const ref = useRef(null);
 
   useEffect(() => {
@@ -100,28 +110,28 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
     }
   }, [focused]);
 
-  const commit = (next, onDone) =>
+  const commit = (from, next, callbacks) =>
     save.mutate(
-      {
-        gatewayId,
-        patch: denyListPatch(config, listKey, next),
-        saved: config,
-      },
-      { onSuccess: onDone },
+      { gatewayId, patch: denyListPatch(from, listKey, next), saved: from },
+      callbacks,
     );
 
   const add = () => {
+    if (busy) return;
     const { value, error: problem } = validateDenyEntry(
       draft,
-      entries,
+      denyListEntries(config, listKey),
       listKey,
     );
     setError(problem);
     if (problem) return;
-    commit([...entries, value], () => setDraft(""));
+    commit(config, [...denyListEntries(config, listKey), value], {
+      onSuccess: () => setDraft(""),
+    });
   };
 
   const saveEdit = () => {
+    if (save.isPending) return;
     const { value, error: problem } = validateDenyEntry(
       editing.text,
       entries,
@@ -131,17 +141,21 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
     setEditError(problem);
     if (problem) return;
     commit(
+      editing.config,
       entries.map((entry, i) => (i === editing.index ? value : entry)),
-      () => setEditing(null),
+      {
+        onSuccess: () => setEditing(null),
+        onError: (err) => isConfigConflict(err) && setEditing(null),
+      },
     );
   };
 
   const remove = () => {
-    const entry = removing;
+    const { entry, config: from } = removing;
     setRemoving(null);
     commit(
-      entries.filter((e) => e !== entry),
-      () => {},
+      from,
+      denyListEntries(from, listKey).filter((e) => e !== entry),
     );
   };
 
@@ -181,7 +195,7 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
                     value={editing.text}
                     onChange={(event) => {
                       setEditError(null);
-                      setEditing({ index, text: event.target.value });
+                      setEditing({ ...editing, text: event.target.value });
                     }}
                     onKeyDown={(event) => {
                       if (event.key === "Enter") {
@@ -237,10 +251,10 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
                       <IconButton
                         size="small"
                         aria-label={`Edit ${entry}`}
-                        disabled={save.isPending}
+                        disabled={busy}
                         onClick={() => {
                           setEditError(null);
-                          setEditing({ index, text: entry });
+                          setEditing({ index, text: entry, config });
                         }}
                       >
                         <Icon icon="solar:pen-linear" width={14} />
@@ -248,8 +262,8 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
                       <IconButton
                         size="small"
                         aria-label={`Remove ${entry}`}
-                        disabled={save.isPending}
-                        onClick={() => setRemoving(entry)}
+                        disabled={busy}
+                        onClick={() => setRemoving({ entry, config })}
                       >
                         <Icon icon="solar:trash-bin-trash-linear" width={14} />
                       </IconButton>
@@ -277,15 +291,13 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
                 }
               }}
               error={Boolean(error)}
-              helperText={error || " "}
+              helperText={
+                error || (locked ? "Save or cancel the open edit first." : " ")
+              }
               sx={{ width: 280 }}
             />
             <Box sx={atFieldSx}>
-              <Button
-                variant="outlined"
-                onClick={add}
-                disabled={save.isPending}
-              >
+              <Button variant="outlined" onClick={add} disabled={busy}>
                 Add
               </Button>
             </Box>
@@ -297,7 +309,7 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
         )}
         <ConfirmDialog
           open={removing !== null}
-          title={`Remove ${removing ?? "entry"}?`}
+          title={`Remove ${removing?.entry ?? "entry"}?`}
           message="The list is saved right away."
           confirmLabel="Remove"
           confirmColor="error"
@@ -316,6 +328,9 @@ DenyListPanel.propTypes = {
   focusItem: PropTypes.string,
   canEdit: PropTypes.bool,
   save: PropTypes.object.isRequired,
+  editing: PropTypes.object,
+  setEditing: PropTypes.func.isRequired,
+  locked: PropTypes.bool.isRequired,
 };
 
 // The tool, model and vendor deny lists of the org config, each saved on its
@@ -330,6 +345,11 @@ export default function DenyListPanels({ focusList, focusItem }) {
     action: "Saving the deny list",
     successMessage: "Deny list saved",
   });
+  // The open edit of each config section. It keeps the config it was opened
+  // from: a newer read can hold another entry at the same place in the list.
+  // Until it is saved or cancelled, nothing else in its section can be changed,
+  // because that would make the edit's own save a conflict.
+  const [edits, setEdits] = useState({});
 
   if (isLoading) {
     return (
@@ -362,17 +382,29 @@ export default function DenyListPanels({ focusList, focusItem }) {
 
   return (
     <Stack gap={3} data-testid="deny-list-panels">
-      {DENY_LIST_KEYS.map((listKey) => (
-        <DenyListPanel
-          key={listKey}
-          listKey={listKey}
-          config={config}
-          focused={focusList === listKey}
-          focusItem={focusItem}
-          canEdit={canEdit}
-          save={save}
-        />
-      ))}
+      {DENY_LIST_KEYS.map((listKey) => {
+        const { section } = DENY_LISTS[listKey];
+        const open = edits[section] ?? null;
+        return (
+          <DenyListPanel
+            key={listKey}
+            listKey={listKey}
+            config={config}
+            focused={focusList === listKey}
+            focusItem={focusItem}
+            canEdit={canEdit}
+            save={save}
+            editing={open?.listKey === listKey ? open : null}
+            setEditing={(next) =>
+              setEdits((current) => ({
+                ...current,
+                [section]: next && { ...next, listKey },
+              }))
+            }
+            locked={open !== null}
+          />
+        );
+      })}
     </Stack>
   );
 }

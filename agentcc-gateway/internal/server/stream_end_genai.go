@@ -30,6 +30,9 @@ import (
 // (streamCutError). It is nil when the client left: nobody is reading, and
 // the request is the client's cancellation, not a failure.
 func genaiStreamEndError(ctx, callCtx context.Context, rc *models.RequestContext, err error) *models.APIError {
+	if isServerShutdown(ctx) || isServerShutdown(callCtx) {
+		return errServerShutdownAPI()
+	}
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return nil
 	}

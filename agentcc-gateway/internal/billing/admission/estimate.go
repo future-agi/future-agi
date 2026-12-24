@@ -13,12 +13,18 @@ import (
 // Estimate carries the estimate and the bookkeeping only credits may apply.
 // Card is the selected reserve card, not a write to rc.Billing.ReservePrice.
 // Unpriced distinguishes a missing model price from a refused admission shape.
+// UnansweredMicros is billing.UnansweredMicros, or the same for an inclusive
+// card; nil when Micros is the charge.
+// LongPrompt reports that a price for long prompts raises Micros, for the text
+// of a refusal.
 type Estimate struct {
-	Micros    int64
-	Priced    bool
-	Card      *models.PriceCard
-	Inclusive bool
-	Unpriced  bool
+	Micros           int64
+	UnansweredMicros *int64
+	Priced           bool
+	Card             *models.PriceCard
+	Inclusive        bool
+	Unpriced         bool
+	LongPrompt       bool
 }
 
 // WorstCase estimates the exact hop using its pinned inclusive card, its
@@ -26,8 +32,14 @@ type Estimate struct {
 // Token-only endpoint selection, arithmetic and rounding remain billing's
 // existing HighestCard/EstimateWorstCaseMicros path.
 func WorstCase(rc *models.RequestContext, providerID, model string, prices models.PriceLookup, markupBps, defaultMaxOut int) Estimate {
+	return WorstCaseOf(rc, rc.Request, providerID, model, prices, markupBps, defaultMaxOut)
+}
+
+// WorstCaseOf is WorstCase for req in place of rc.Request: the chat shape of a
+// request that reaches its provider in another format, whose rc.Request is nil.
+func WorstCaseOf(rc *models.RequestContext, req *models.ChatCompletionRequest, providerID, model string, prices models.PriceLookup, markupBps, defaultMaxOut int) Estimate {
 	if card := rc.Billing.ReservePrice; card != nil && card.Inclusive != nil {
-		return inclusiveEstimate(rc, model, card)
+		return inclusiveEstimate(rc, req, model, card)
 	}
 	if set := rc.Billing.EndpointSet; len(set) > 0 {
 		hasInclusive := false
@@ -35,30 +47,43 @@ func WorstCase(rc *models.RequestContext, providerID, model string, prices model
 			hasInclusive = hasInclusive || ref.Price.Inclusive != nil
 		}
 		if !hasInclusive {
-			card, micros, ok := billing.HighestCard(set, rc.Request, markupBps, defaultMaxOut)
+			card, micros, ok := billing.HighestCard(set, req, markupBps, defaultMaxOut)
 			if !ok {
 				return Estimate{}
 			}
-			return Estimate{Micros: micros, Priced: true, Card: &card}
+			e := Estimate{Micros: micros, Priced: true, Card: &card,
+				UnansweredMicros: billing.UnansweredMicros(set, req, micros, markupBps, defaultMaxOut)}
+			e.LongPrompt = e.raised() && billing.LongPrompt(req, card, micros, markupBps, defaultMaxOut)
+			return e
 		}
 		var best Estimate
+		var owed int64
 		for i, ref := range set {
-			e := cardEstimate(rc, model, &ref.Price, markupBps, defaultMaxOut)
+			e := cardEstimate(rc, req, model, &ref.Price, markupBps, defaultMaxOut)
 			if !e.Priced {
 				return Estimate{}
+			}
+			if e.UnansweredMicros == nil {
+				owed = max(owed, e.Micros)
+			} else {
+				owed = max(owed, *e.UnansweredMicros)
 			}
 			if i == 0 || e.Micros > best.Micros {
 				best = e
 			}
 		}
+		if best.UnansweredMicros = nil; owed < best.Micros {
+			best.UnansweredMicros = &owed
+		}
+		best.LongPrompt = best.LongPrompt && best.raised()
 		return best
 	}
 	if card := rc.Billing.ReservePrice; card != nil {
-		return cardEstimate(rc, model, card, markupBps, defaultMaxOut)
+		return cardEstimate(rc, req, model, card, markupBps, defaultMaxOut)
 	}
 	if prices != nil {
 		if card, ok := prices(providerID, model, rc.Billing.EndpointID); ok && card.Billable() {
-			e := cardEstimate(rc, model, &card, markupBps, defaultMaxOut)
+			e := cardEstimate(rc, req, model, &card, markupBps, defaultMaxOut)
 			if card.Inclusive == nil {
 				// The old model-lookup token path did not pin a reserve card.
 				e.Card = nil
@@ -69,22 +94,30 @@ func WorstCase(rc *models.RequestContext, providerID, model string, prices model
 	return Estimate{Unpriced: true}
 }
 
-func cardEstimate(rc *models.RequestContext, model string, card *models.PriceCard, markupBps, defaultMaxOut int) Estimate {
+func cardEstimate(rc *models.RequestContext, req *models.ChatCompletionRequest, model string, card *models.PriceCard, markupBps, defaultMaxOut int) Estimate {
 	if card.Inclusive != nil {
-		return inclusiveEstimate(rc, model, card)
+		return inclusiveEstimate(rc, req, model, card)
 	}
-	return Estimate{Micros: billing.EstimateWorstCaseMicros(rc.Request, *card, markupBps, defaultMaxOut), Priced: card.Billable(), Card: card}
+	micros := billing.EstimateWorstCaseMicros(req, *card, markupBps, defaultMaxOut)
+	e := Estimate{Micros: micros, Priced: card.Billable(), Card: card,
+		UnansweredMicros: billing.UnansweredMicros([]models.EndpointRef{{Price: *card}}, req, micros, markupBps, defaultMaxOut)}
+	e.LongPrompt = e.raised() && billing.LongPrompt(req, *card, micros, markupBps, defaultMaxOut)
+	return e
 }
 
-func inclusiveEstimate(rc *models.RequestContext, model string, card *models.PriceCard) Estimate {
+// raised reports whether more than the base text prices is in Micros. It spares
+// most calls the second count of their prompt in billing.LongPrompt.
+func (e Estimate) raised() bool { return e.UnansweredMicros != nil && *e.UnansweredMicros < e.Micros }
+
+func inclusiveEstimate(rc *models.RequestContext, req *models.ChatCompletionRequest, model string, card *models.PriceCard) Estimate {
 	e := Estimate{Card: card, Inclusive: true}
-	if rc.Request == nil {
+	if req == nil {
 		return e
 	}
-	hop := *rc.Request
+	hop := *req
 	hop.Model = model
 	hop.Extra = map[string]json.RawMessage{}
-	for k, v := range rc.Request.Extra {
+	for k, v := range req.Extra {
 		hop.Extra[k] = append(json.RawMessage(nil), v...)
 	}
 	if injected := rc.Metadata["upstream_provider_object"]; injected != "" && rc.Billing.UpstreamUser != "" {
@@ -100,12 +133,25 @@ func inclusiveEstimate(rc *models.RequestContext, model string, card *models.Pri
 	// even when a token hop stripped or overwrote those caller extensions.
 	original := rc.Billing.AdmissionExtra
 	if !rc.Billing.AdmissionCaptured {
-		original = rc.Request.Extra
+		original = req.Extra
 	}
 	for k, v := range original {
 		hop.Extra[k] = append(json.RawMessage(nil), v...)
 	}
 	micros, err := inclusive.Bound(&hop, card.Inclusive)
 	e.Micros, e.Priced = micros, err == nil
+	// As billing.UnansweredMicros: the quote without its steps and image output.
+	if base := *card.Inclusive; e.Priced && (base.StepInput != "" || base.ImageOutRate != "") {
+		base.StepInput, base.ImageOutRate = "", ""
+		if owed, err := inclusive.Bound(&hop, &base); err == nil && owed < micros {
+			e.UnansweredMicros = &owed
+		}
+	}
+	if e.raised() && card.Inclusive.StepInput != "" {
+		short := *card.Inclusive
+		short.StepInput = ""
+		least, err := inclusive.Bound(&hop, &short)
+		e.LongPrompt = err == nil && least < micros
+	}
 	return e
 }
