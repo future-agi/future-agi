@@ -930,14 +930,11 @@ def test_insights_source_guard_matches_both_sides_of_session_remap(
     assert retention.retained_spans(observe_project.id, [gone, safe]) == [safe]
 
 
-def test_remap_outage_fails_closed_and_cleanup_is_project_scoped(
-    observe_project, monkeypatch, cutoff
-):
+def test_remap_outage_refuses_new_copies(observe_project, monkeypatch):
     from tracer.models.trace_session import TraceSessionOverlay
 
-    session_id = uuid.uuid4()
     TraceSessionOverlay._base_manager.create(
-        project_id=observe_project.id, trace_session_id=session_id, deleted=True
+        project_id=observe_project.id, trace_session_id=uuid.uuid4(), deleted=True
     )
     monkeypatch.setattr(
         retention,
@@ -946,20 +943,116 @@ def test_remap_outage_fails_closed_and_cleanup_is_project_scoped(
     )
     with pytest.raises(retention.AnalysisSourceExpired):
         retention.deleted_source_ids(observe_project.id, session_ids=[uuid.uuid4()])
-    _, local, _ = report(observe_project, cutoff)
-    project = Project.objects.create(
+
+
+def _delete_from_postgres(kind, project, session_id, monkeypatch):
+    """Delete the session, or its one Postgres trace, as its view does."""
+    from tracer.models.trace import Trace
+    from tracer.models.trace_session import TraceSession
+    from tracer.views import trace_session as view
+    from tracer.views.trace import _soft_delete_trace_tree
+
+    if kind == "clickhouse-session":
+        monkeypatch.setattr(
+            view,
+            "_resolve_ch_session_fields",
+            lambda *args: {"project_id": str(project.id)},
+        )
+        monkeypatch.setattr(
+            "tracer.services.clickhouse.v2.curated_writer._get_client", mock.Mock()
+        )
+        target = view.TraceSessionView()
+        target.kwargs = {"pk": session_id}
+        assert target._destroy_ch_only_session(SimpleNamespace()).status_code == 204
+        return
+    session = TraceSession.objects.create(id=uuid.UUID(session_id), project=project)
+    trace = Trace.objects.create(project=project, session=session)
+    if kind == "trace":
+        _soft_delete_trace_tree([trace])
+    else:
+        view._soft_delete_trace_session_tree([session])
+
+
+@pytest.mark.parametrize("kind", ["trace", "session", "clickhouse-session"])
+def test_a_delete_in_a_remap_outage_retires_only_what_is_proven_and_retries_the_rest(
+    observe_project, monkeypatch, cutoff, django_capture_on_commit_callbacks, kind
+):
+    """ClickHouse can't say which ids the session was merged with: what is
+    stored under its own id goes with the delete, what is stored under another
+    waits for the queued retry, and nothing else in the project is touched. An
+    Ask run made since the delete read none of it, and is kept."""
+    from tracer.tasks.trace_delete_cascade import retire_merged_session_copies_task
+
+    task = retire_merged_session_copies_task
+    session_id, merged, unrelated = (str(uuid.uuid4()) for _ in range(3))
+
+    def copies(of, project=observe_project):
+        _, run, unit = report(project, cutoff + timedelta(days=1))
+        InsightUnit.objects.filter(pk=unit.pk).update(unit_id=of)
+        asked, _, row = instant(project, timezone.now(), unit="sessions", row_id=of)
+        EvalTask.objects.filter(pk=asked.pk).update(status=EvalTaskStatus.COMPLETED)
+        InstantEvalRow.objects.filter(pk=row.pk).update(source_session_ids=[of])
+        return [run, asked]
+
+    def left(rows):
+        return [not type(r)._base_manager.get(pk=r.pk).deleted for r in rows]
+
+    own, other_id, apart = copies(session_id), copies(merged), copies(unrelated)
+    elsewhere = Project.objects.create(
         name="Unaffected project",
         trace_type="observe",
         organization=observe_project.organization,
         workspace=observe_project.workspace,
         model_type=observe_project.model_type,
     )
-    _, other, _ = report(project, cutoff)
-    retention.retire_analysis_sources(
-        project_id=observe_project.id, session_ids=[session_id]
+    apart += copies(session_id, elsewhere) + copies(merged, elsewhere)
+    queued = []
+    monkeypatch.setattr(task, "delay", lambda *args: queued.append(args))
+    monkeypatch.setattr(
+        retention,
+        "_session_aliases",
+        mock.Mock(side_effect=RuntimeError("synthetic remap outage")),
     )
-    expired(local)
-    assert InsightRun._base_manager.filter(pk=other.pk, deleted=False).exists()
+    with django_capture_on_commit_callbacks(execute=True):
+        _delete_from_postgres(kind, observe_project, session_id, monkeypatch)
+    assert left(own) == [False, False]
+    assert all(left(other_id + apart))
+    ((project_id, asked_for, since_when, whole),) = queued
+    assert (project_id, asked_for) == (str(observe_project.id), [session_id])
+    # What was read trace by trace goes later too only with the whole session.
+    assert whole is (kind != "trace")
+
+    since = copies(merged)
+    monkeypatch.setattr(
+        retention, "_session_aliases", lambda ids: {session_id: merged, merged: merged}
+    )
+    task._original_func(project_id, asked_for, since_when, whole)
+    assert left(other_id) == [False, False]
+    assert all(left(apart + since))
+
+
+def test_a_retry_of_a_deleted_session_takes_what_was_read_of_its_traces(
+    observe_project, monkeypatch, cutoff
+):
+    """Of a session deleted whole, the copies read trace by trace go too; of
+    one that lost a trace, they stay with the traces it still has."""
+    from tracer.tasks.trace_delete_cascade import retire_merged_session_copies_task
+
+    session_id = str(uuid.uuid4())
+    asked, _, row = instant(observe_project, cutoff, unit="traces")
+    EvalTask.objects.filter(pk=asked.pk).update(status=EvalTaskStatus.COMPLETED)
+    InstantEvalRow.objects.filter(pk=row.pk).update(source_session_ids=[session_id])
+    _, run, unit = report(observe_project, cutoff, unit="traces")
+    InsightUnit.objects.filter(pk=unit.pk).update(
+        metrics={"source_session_ids": [session_id]}
+    )
+    now = timezone.now().isoformat()
+    for whole in (False, True):
+        retire_merged_session_copies_task._original_func(
+            str(observe_project.id), [session_id], now, whole
+        )
+        assert EvalTask._base_manager.get(pk=asked.pk).deleted is whole
+        assert InsightRun._base_manager.get(pk=run.pk).deleted is whole
 
 
 def test_cached_get_cannot_remember_raw_content_after_retirement(
@@ -1204,29 +1297,32 @@ def test_session_tree_delete_retires_every_explanation_holding_an_example_pair(
     assert list(live.values_list("pk", flat=True)) == [unpaired.pk]
 
 
-def test_sessions_that_cannot_be_checked_retire_every_explanation_holding_a_pair(
+def test_a_deleted_trace_whose_session_cannot_be_checked_retires_only_its_explanations(
     observe_project, monkeypatch
 ):
-    """Without the session identities nothing shows a pair lies outside the
-    sessions deleted, so the explanations showing one go, as for a deleted
-    session; one with no pair stays."""
+    """A pair names its traces, so what the session was merged with decides
+    nothing: with that unknown, only the pair quoting the deleted trace goes."""
+    from tracer.models.trace import Trace
+    from tracer.models.trace_session import TraceSession
     from tracer.models.why import WhyExplanation
+    from tracer.views.trace import _soft_delete_trace_tree
 
     monkeypatch.setattr(
         retention,
         "_session_aliases",
         mock.Mock(side_effect=RuntimeError("synthetic remap outage")),
     )
-    paired = explanation(observe_project, (str(uuid.uuid4()), str(uuid.uuid4())))
-    unpaired = explanation(observe_project)
-    # The session carries no deletion marker: only the failed check decides.
-    result = retention.retire_analysis_sources(
-        project_id=observe_project.id, session_ids=[uuid.uuid4()]
-    )
-    assert result["why_explanations"] == 1
-    assert WhyExplanation._base_manager.get(pk=paired.pk).deleted
+    session = TraceSession.objects.create(project=observe_project)
+    trace = Trace.objects.create(project=observe_project, session=session)
+    quoting = explanation(observe_project, (str(uuid.uuid4()), str(trace.id)))
+    kept = [
+        explanation(observe_project, (str(uuid.uuid4()), str(uuid.uuid4()))),
+        explanation(observe_project),
+    ]
+    _soft_delete_trace_tree([trace])
+    assert WhyExplanation._base_manager.get(pk=quoting.pk).deleted
     live = WhyExplanation.no_workspace_objects.filter(project=observe_project)
-    assert list(live.values_list("pk", flat=True)) == [unpaired.pk]
+    assert set(live.values_list("pk", flat=True)) == {row.pk for row in kept}
 
 
 def test_retirement_empties_the_quoted_turns_and_keeps_the_pairs_ids(

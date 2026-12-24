@@ -438,8 +438,17 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
         unit_id = transcript.canonical_unit_id(unit, data["unit_id"])
         lens = data["lens"]
         fact = store.facts(project, unit=unit, unit_ids={unit_id}).first()
+        # The fact is found by any spelling of its id; its spans have only one.
+        stored_id = fact.unit_id if fact else unit_id
         try:
-            loaded = transcript.load_turns(project.id, unit, [unit_id])
+            text = transcript.load_turns(project.id, unit, [stored_id]).get(stored_id)
+            if (
+                not text
+                and fact
+                and transcript.was_deleted(project.id, unit, stored_id)
+            ):
+                # Its reading is on its way out too: nothing of it is shown.
+                fact = None
         except Exception:  # noqa: BLE001 - any read failure is a retryable 503
             logger.warning("topic_transcript_unread", project_id=str(project.id))
             return self._gm.custom_error_response(
@@ -447,7 +456,6 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
                 f"This {label['one']} couldn't be read right now. Try again.",
                 code="transcript_unavailable",
             )
-        text = loaded.get(unit_id)
         if not text and fact is None:
             return self._gm.not_found(f"This {label['one']} is no longer available")
         entries = store.topics_for_units(project, [unit_id], [lens]).get(unit_id) or []
@@ -521,6 +529,7 @@ def failing_summaries(project, topic, now) -> list[dict]:
         out.append(
             {
                 "unit_id": fact.unit_id,
+                "fact_id": str(fact.pk),
                 "outcome": transcript.bucket(fact.outcome),
                 "summary": fact.summary or "",
                 "failure_mode": fact.failure_mode or "",
