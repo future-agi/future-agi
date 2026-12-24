@@ -1,3 +1,5 @@
+from contextlib import nullcontext
+
 import structlog
 from django.db import transaction
 from django.http import Http404
@@ -30,12 +32,19 @@ from agentcc.serializers.api_key import (
     AgentccAPIKeyUpdateSerializer,
     AgentccAPIKeyWithWarningSerializer,
 )
-from agentcc.services import auth_bridge, ee_agent_key_policy
+from agentcc.services import (
+    auth_bridge,
+    deployment_grants,
+    ee_agent_key_policy,
+    key_replacement,
+    org_config_writer,
+)
 from agentcc.services.api_key_scope import scope_api_keys_for_request
 from agentcc.services.auth_bridge import SecretRotationRefused
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.key_metadata import key_allowed_ips
 from model_hub.utils.workspace_scope import request_workspace_filter
+from tfc.middleware.workspace_context import restored_workspace_context
 from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import EmptyRequestSerializer
@@ -184,8 +193,7 @@ class AgentccAPIKeyViewSet(
             source_key = None
             rotates_key_id = data.get("rotates_key_id")
             revoke_rotated_key = bool(data.get("revoke_rotated_key"))
-            effective_metadata_enforcement = data["metadata_enforcement"]
-            effective_expires_at = data.get("expires_at")
+            given = request.data if isinstance(request.data, dict) else {}
             expiry_copied = False
 
             if rotates_key_id is not None:
@@ -200,46 +208,25 @@ class AgentccAPIKeyViewSet(
                 ):
                     return self._gm.bad_request("Cannot rotate an expired API key.")
 
-                raw_input = request.data if isinstance(request.data, dict) else {}
-                if "metadata_enforcement" not in raw_input:
-                    effective_metadata_enforcement = (
-                        source_key.metadata_enforcement or "off"
-                    )
+                if reason := key_replacement.refusal(source_key):
+                    return self._not_replaced(reason)
 
-                if not is_gateway_admin(request):
-                    changed_admin_fields = set()
-                    if list(data.get("allowed_models") or []) != list(
-                        source_key.allowed_models or []
-                    ):
-                        changed_admin_fields.add("allowed_models")
-                    if list(data.get("allowed_providers") or []) != list(
-                        source_key.allowed_providers or []
-                    ):
-                        changed_admin_fields.add("allowed_providers")
-                    if list(data.get("allowed_ips") or []) != list(
-                        key_allowed_ips(source_key.metadata)
-                    ):
-                        changed_admin_fields.add("allowed_ips")
-                    if effective_metadata_enforcement != (
-                        source_key.metadata_enforcement or "off"
-                    ):
-                        changed_admin_fields.add("metadata_enforcement")
-                    if source_key.expires_at is not None and (
-                        ("expires_at" in raw_input and effective_expires_at is None)
-                        or (
-                            effective_expires_at is not None
-                            and effective_expires_at > source_key.expires_at
-                        )
-                    ):
-                        changed_admin_fields.add("expires_at")
-                    if refusal := self._refuse_key_change(
-                        request, source_key, changed_admin_fields
-                    ):
-                        return refusal
-
-                if effective_expires_at is None and source_key.expires_at is not None:
-                    effective_expires_at = source_key.expires_at
-                    expiry_copied = True
+                # What the request does not give comes from the old key.
+                kept = key_replacement.settings_of(source_key)
+                data = {
+                    **data,
+                    **{name: kept[name] for name in kept if name not in given},
+                }
+                if refusal := self._refuse_key_change(
+                    request,
+                    source_key,
+                    key_replacement.changed_limits(source_key, data),
+                ):
+                    return refusal
+                if data["expires_at"] is None:
+                    data["expires_at"] = source_key.expires_at
+                # True for a key without an expiry too: the new one has none.
+                expiry_copied = data["expires_at"] == source_key.expires_at
 
             project = None
             if data.get("project_id"):
@@ -250,31 +237,51 @@ class AgentccAPIKeyViewSet(
                 ).get(
                     id=data["project_id"],
                 )
+            elif source_key is not None and "project_id" not in given:
+                project = source_key.project
+
+            # A replacement stays with the person of the key that it ends. A key
+            # made beside one that stays belongs to whoever makes it.
+            person = (
+                source_key.user
+                if source_key is not None and revoke_rotated_key
+                else request.user
+            )
 
             provision_kwargs = {
                 "name": data["name"],
                 "owner": data.get("owner", ""),
-                "user": request.user,
+                "user": person,
                 "project": project,
                 "models": data.get("allowed_models"),
                 "providers": data.get("allowed_providers"),
                 "allowed_ips": data.get("allowed_ips"),
                 "metadata": self._fold_create_settings_into_metadata(data),
-                "metadata_enforcement": effective_metadata_enforcement,
+                "metadata_enforcement": data["metadata_enforcement"],
                 "organization": org,
             }
-            if effective_expires_at is not None:
-                provision_kwargs["expires_at"] = effective_expires_at
+            if data.get("expires_at") is not None:
+                provision_kwargs["expires_at"] = data["expires_at"]
 
-            api_key, raw_key = auth_bridge.provision_key(**provision_kwargs)
+            # A new key belongs to the workspace it is made in, a replacement to
+            # the one of the old key.
+            with (
+                nullcontext()
+                if source_key is None
+                else restored_workspace_context(workspace=source_key.workspace)
+            ):
+                api_key, raw_key = auth_bridge.provision_key(**provision_kwargs)
 
             gateway_failed = False
             gateway_revocation_confirmed = False
             revoke_warning = None
 
             if source_key is not None and revoke_rotated_key:
-                already_revoked = False
+                refusal = None
                 with transaction.atomic():
+                    # The lock of every settings change, before the key's own.
+                    org_config_writer.lock_org(org.pk)
+                    deployment_grants.lock_grant_of(source_key)
                     locked_source = (
                         AgentccAPIKey.no_workspace_objects.select_for_update().get(
                             pk=source_key.pk
@@ -284,21 +291,45 @@ class AgentccAPIKeyViewSet(
                         locked_source.deleted
                         or locked_source.status != AgentccAPIKey.ACTIVE
                     ):
-                        already_revoked = True
+                        refusal = self._gm.bad_request(
+                            "Cannot rotate a revoked API key."
+                        )
+                    elif reason := key_replacement.refusal(locked_source):
+                        refusal = self._not_replaced(reason)
+                    elif key_replacement.settings_of(
+                        locked_source
+                    ) != key_replacement.settings_of(source_key):
+                        refusal = self._not_replaced(
+                            "This key was changed while it was being replaced, so "
+                            "it was not replaced. Try again.",
+                            key_replacement.CHANGED_CODE,
+                        )
                     else:
                         locked_source.status = AgentccAPIKey.REVOKED
                         locked_source.save(update_fields=["status", "updated_at"])
+                        deployment_grants.key_revoked(locked_source)
                         source_key = locked_source
-                if already_revoked:
+                if refusal is not None:
                     try:
                         auth_bridge.revoke_key(api_key)
                     except Exception as cleanup_exc:
                         logger.exception(
                             "api_key_rotate_cleanup_error", error=str(cleanup_exc)
                         )
-                    return self._gm.bad_request("Cannot rotate a revoked API key.")
+                    return refusal
 
-                source_key, gateway_failed = auth_bridge.revoke_key(source_key)
+                # The old key is revoked and the new secret is only in this
+                # response: any failure here is the gateway missing the revoke,
+                # never an error that loses the secret.
+                try:
+                    source_key, gateway_failed = auth_bridge.revoke_key(source_key)
+                except Exception as exc:  # noqa: BLE001 - after the commit: logged, reported as gateway_failed
+                    logger.exception(
+                        "gateway_unreachable_on_key_rotation",
+                        key_id=source_key.gateway_key_id,
+                        error_class=type(exc).__name__,
+                    )
+                    gateway_failed = True
                 gateway_revocation_confirmed = not gateway_failed
                 if gateway_failed:
                     revoke_warning = (
@@ -362,11 +393,30 @@ class AgentccAPIKeyViewSet(
         except AgentccProject.DoesNotExist:
             return self._gm.not_found("Project not found")
         except GatewayClientError as e:
-            logger.exception("api_key_create_gateway_error", error=str(e))
-            return self._gm.bad_request(f"Gateway error: {e}")
+            return self._gateway_failed("api_key_create_gateway_error", e)
         except Exception as e:
             logger.exception("api_key_create_error", error=str(e))
             return self._gm.bad_request(str(e))
+
+    def _not_replaced(self, reason, code=key_replacement.REFUSED_CODE):
+        return self._gm.custom_error_response(
+            status.HTTP_409_CONFLICT, reason, code=code
+        )
+
+    def _gateway_failed(self, event, error):
+        """The answer when the gateway did not make a change.
+
+        A gateway that is down or not ready yet is a 503: the same request works
+        later. Any other refusal is a 400 with the reason of the gateway.
+        """
+        logger.exception(event, error=str(error))
+        if error.status_code in (None, status.HTTP_503_SERVICE_UNAVAILABLE):
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "The gateway is not available right now. Try again in a moment.",
+                code="gateway_unavailable",
+            )
+        return self._gm.bad_request(f"Gateway error: {error}")
 
     def _refuse_key_change(self, request, api_key, updated_fields=()):
         """Return a 403 response when the caller may not change ``api_key``.
@@ -458,8 +508,7 @@ class AgentccAPIKeyViewSet(
         except Http404:
             return self._gm.not_found("API key not found")
         except GatewayClientError as e:
-            logger.exception("api_key_update_gateway_error", error=str(e))
-            return self._gm.bad_request(f"Gateway error: {e}")
+            return self._gateway_failed("api_key_update_gateway_error", e)
         except Exception as e:
             logger.exception("api_key_update_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -474,8 +523,7 @@ class AgentccAPIKeyViewSet(
         except Http404:
             return self._gm.not_found("API key not found")
         except GatewayClientError as e:
-            logger.exception("api_key_destroy_gateway_error", error=str(e))
-            return self._gm.bad_request(f"Gateway error: {e}")
+            return self._gateway_failed("api_key_destroy_gateway_error", e)
 
         from accounts.models.audit_log import AuditAction, AuditScope
         from tfc.utils.audit import log_audit
@@ -691,8 +739,7 @@ class AgentccAPIKeyViewSet(
             count = auth_bridge.sync_keys(org=org)
             return self._gm.success_response({"synced": count})
         except GatewayClientError as e:
-            logger.exception("api_key_sync_error", error=str(e))
-            return self._gm.bad_request(f"Gateway error: {e}")
+            return self._gateway_failed("api_key_sync_error", e)
         except Exception as e:
             logger.exception("api_key_sync_error", error=str(e))
             return self._gm.bad_request(str(e))

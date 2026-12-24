@@ -42,6 +42,8 @@ import {
   useUpdateGuardrailPolicy,
 } from "./hooks/useGuardrailPolicies";
 
+const CONTROL_EDGE_OFFSET = "-7px";
+
 const initial = {
   name: "",
   description: "",
@@ -294,7 +296,13 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
       >
         <Box
           data-testid="guardrail-policy-dialog"
-          sx={{ overflowY: "auto", pr: 1 }}
+          sx={{
+            overflowY: "auto",
+            pr: 1,
+            pl: 2,
+            ml: -2,
+            "& .MuiFormControlLabel-root": { ml: CONTROL_EDGE_OFFSET },
+          }}
         >
           <Stack spacing={2}>
             {errors.form && (
@@ -302,6 +310,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
             )}
             <TextField
               label="Name"
+              required
               size="small"
               fullWidth
               value={form.name}
@@ -321,6 +330,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
             <Box>
               <Autocomplete
                 multiple
+                disableCloseOnSelect
                 options={keys}
                 value={keys.filter((key) => appliedKeys.includes(key.id))}
                 getOptionLabel={keyOptionLabel}
@@ -338,6 +348,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                   <TextField
                     {...params}
                     label="API keys"
+                    required
                     size="small"
                     error={Boolean(errors.applied_keys || errors.scope)}
                     helperText={errorText(errors.applied_keys || errors.scope)}

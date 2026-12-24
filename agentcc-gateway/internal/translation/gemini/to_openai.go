@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -47,14 +48,17 @@ func NativeInspectionRequest(body []byte) (*models.ChatCompletionRequest, error)
 		return nil, err
 	}
 	for _, fn := range decls {
-		params, _, err := fn.rawParameters()
+		params, isJSONSchema, err := fn.rawParameters()
 		if err != nil {
 			return nil, fmt.Errorf("gemini inbound: parameters for %q: %w", fn.Name, err)
 		}
 		if params != nil {
-			var schema map[string]json.RawMessage
-			if json.Unmarshal(params, &schema) != nil || schema == nil {
-				return nil, fmt.Errorf("gemini inbound: parameters for %q must be a schema object", fn.Name)
+			var boolSchema bool
+			if !isJSONSchema || json.Unmarshal(params, &boolSchema) != nil {
+				var schema map[string]json.RawMessage
+				if json.Unmarshal(params, &schema) != nil || schema == nil {
+					return nil, fmt.Errorf("gemini inbound: parameters for %q must be a schema object", fn.Name)
+				}
 			}
 		}
 		view.Tools = append(view.Tools, models.Tool{
@@ -123,12 +127,14 @@ func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatComple
 	// calls and responses in order via per-name cursors: the Nth functionCall
 	// for a given name pairs with the Nth functionResponse for that name.
 	callIDsByName := make(map[string][]string)
+	callSeq := 0
 	var collectCallIDs func(parts []geminiPart)
 	collectCallIDs = func(parts []geminiPart) {
 		for _, part := range parts {
 			if part.FunctionCall != nil {
 				name := part.FunctionCall.Name
-				callIDsByName[name] = append(callIDsByName[name], models.NewToolCallID())
+				callIDsByName[name] = append(callIDsByName[name], deterministicToolCallID(name, callSeq))
+				callSeq++
 			}
 			if part.FunctionResponse != nil && len(part.FunctionResponse.Parts) > 0 {
 				collectCallIDs(part.FunctionResponse.Parts)
@@ -836,16 +842,25 @@ func translateContent(
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
+// deterministicToolCallID derives a stable, OpenAI-compatible tool_call_id
+// from the function name and its position in the request so identical Gemini
+// requests translate to identical canonical messages (allowing response-cache
+// hits while keeping repeated calls to the same function distinct).
+func deterministicToolCallID(name string, seq int) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%d:%s", seq, name)))
+	return fmt.Sprintf("call_%x", sum[:12])
+}
+
 // nextCallID returns the next unclaimed call ID for the given function name,
-// advancing the cursor. Falls back to a fresh ID if the pre-computed list is
-// exhausted (defensive: a functionResponse without a matching functionCall).
+// advancing the cursor. Falls back to a deterministic ID if the pre-computed
+// list is exhausted (defensive: a functionResponse without a matching call).
 func nextCallID(callIDsByName map[string][]string, cursor map[string]int, name string) string {
 	idx := cursor[name]
+	cursor[name] = idx + 1
 	if ids, ok := callIDsByName[name]; ok && idx < len(ids) {
-		cursor[name] = idx + 1
 		return ids[idx]
 	}
-	return models.NewToolCallID()
+	return deterministicToolCallID("orphan_"+name, idx)
 }
 
 // flattenPartsText concatenates the Text fields of all parts.

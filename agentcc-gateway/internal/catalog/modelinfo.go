@@ -67,8 +67,7 @@ func (m *Model) ModelInfo(id, providerID string) *modeldb.ModelInfo {
 // when the model lists that endpoint, else the model's own card. A model the
 // provider does not list, or whose price is dynamic, unknown or stale, has
 // no card. The card names the catalog version it was read from, and its
-// source: price_card for a price-card source, else catalog. A card for a
-// long prompt may be in PriceTiers; this is the base card.
+// source: price_card for a price-card source, else catalog.
 func (s *Store) PriceCard(providerID, model, endpointID string) (models.PriceCard, bool) {
 	return s.Load().PriceCard(providerID, model, endpointID)
 }
@@ -83,16 +82,21 @@ func (cat *Catalog) PriceCard(providerID, model, endpointID string) (models.Pric
 	if cat.byProvider[providerID].CatalogSource == SourcePriceCard {
 		source = models.PriceSourcePriceCard
 	}
-	p := m.Prices
+	p, tiers := m.Prices, m.PriceTiers
 	if endpointID != "" {
 		if e, ok := m.Endpoint(endpointID); ok {
 			if e.DynamicPrice || e.Unpriced {
 				return models.PriceCard{}, false
 			}
-			p = e.Prices
+			p, tiers = e.Prices, e.PriceTiers
 		}
 	}
-	card := p.Card()
+	card := p.Card(tiers)
+	switch cat.byProvider[providerID].CatalogSource {
+	case SourceVercel, SourcePriceCard: // these list the price of one image
+	default:
+		card.ImagePerToken = card.Image > 0
+	}
 	card.Source, card.SnapshotID = source, cat.ID()
 	card.ExplicitFree = m.ExplicitlyFree(cat.byProvider[providerID].CatalogSource) && p == (Prices{})
 	card.Inclusive = m.InclusivePrice(cat.byProvider[providerID].CatalogSource)

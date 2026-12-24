@@ -305,6 +305,7 @@ def test_mcp_status_preserves_features_contract_and_hosted_client_oauth_default(
         "AGENTCC_MCP_CATALOG_ENABLED",
         "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED",
         "AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED",
+        "AGENTCC_SIEM_EXPORT_ENABLED",
     ):
         monkeypatch.delenv(var, raising=False)
 
@@ -332,16 +333,17 @@ def test_mcp_status_preserves_features_contract_and_hosted_client_oauth_default(
         assert resp.status_code == 200
         return resp.data["result"]["features"]
 
-    # Self-hosted default matches the existing 5-key mcp_status features contract.
+    # Self-hosted default matches the 6-key mcp_status features contract.
     assert _call_features() == {
         "approvals": True,
         "virtual_servers": True,
         "catalog": True,
         "credential_vault": True,
         "client_oauth": True,
+        "siem_export": False,
     }
 
-    # Hosted profile defaults client_oauth to False while keeping the same 5 keys.
+    # Hosted profile defaults client_oauth to False while keeping the same 6 keys.
     monkeypatch.setenv("AGENTCC_DEPLOYMENT_PROFILE", "hosted")
     assert _call_features() == {
         "approvals": True,
@@ -349,6 +351,7 @@ def test_mcp_status_preserves_features_contract_and_hosted_client_oauth_default(
         "catalog": True,
         "credential_vault": True,
         "client_oauth": False,
+        "siem_export": False,
     }
 
     # Explicit override re-enables client_oauth on hosted.

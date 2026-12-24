@@ -106,6 +106,10 @@ type CallContext struct {
 	parked     *Parked
 }
 
+// reachedTool reports whether the call was sent to a tool server, so that it may
+// have run there.
+func (cc *CallContext) reachedTool() bool { return cc.Dispatched || cc.Executed }
+
 // Principal is who is calling, resolved by hook 1.
 type Principal struct {
 	Kind  PrincipalKind
@@ -213,7 +217,9 @@ type CallBudget struct {
 	USDRemaining   *float64
 }
 
-// GuardrailState lists the checks that ran on the call.
+// GuardrailState lists the checks that ran on the call, by name
+// (guard_verdict.go). No check masks or runs in shadow yet, so Masked and
+// Shadow stay empty.
 type GuardrailState struct {
 	Checked []string
 	Blocked []string

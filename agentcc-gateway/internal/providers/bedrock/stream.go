@@ -29,6 +29,7 @@ type bedrockStreamState struct {
 	created                   int64
 	toolCallIndex             int
 	blockIndexToToolCallIndex map[int]int
+	begun                     bool // the model has begun, if only to think, which gives no chunk
 	// cacheReadTokens and cacheWriteTokens are message_start's cache reads
 	// and writes, which inputTokens does not count.
 	cacheReadTokens  int
@@ -198,13 +199,24 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 		return nil, false, nil
 	}
 
+	isChunkEvent := msg.Headers[":event-type"] == "chunk"
 	data := msg.Payload
-	if msg.Headers[":event-type"] == "chunk" {
+	if isChunkEvent {
 		var env struct {
-			Bytes []byte `json:"bytes"`
+			Bytes json.RawMessage `json:"bytes"`
 		}
-		if err := json.Unmarshal(data, &env); err == nil && len(env.Bytes) > 0 {
-			data = env.Bytes
+		if err := json.Unmarshal(data, &env); err != nil {
+			return nil, false, fmt.Errorf("bedrock: malformed chunk envelope")
+		}
+		if len(env.Bytes) > 0 {
+			var decoded []byte
+			if err := json.Unmarshal(env.Bytes, &decoded); err != nil {
+				return nil, false, fmt.Errorf("bedrock: malformed chunk envelope")
+			}
+			if len(decoded) == 0 {
+				return nil, false, fmt.Errorf("bedrock: empty chunk payload")
+			}
+			data = decoded
 		}
 	}
 
@@ -219,6 +231,9 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 	}
 
 	if err := json.Unmarshal(data, &event); err != nil {
+		if isChunkEvent {
+			return nil, false, fmt.Errorf("bedrock: malformed chunk event JSON")
+		}
 		return nil, false, nil
 	}
 
@@ -260,6 +275,7 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 		}, false, nil
 
 	case "content_block_delta":
+		s.begun = true
 		if event.Delta == nil {
 			return nil, false, nil
 		}
@@ -307,6 +323,7 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 		return nil, false, nil
 
 	case "content_block_start":
+		s.begun = true
 		if event.Message != nil {
 			return nil, false, nil
 		}

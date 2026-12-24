@@ -17,7 +17,7 @@ var KnownProviders = map[string]ProviderPreset{
 	"mistral":     {BaseURL: "https://api.mistral.ai", APIFormat: "openai", PathPrefix: "/v1"},
 	"together":    {BaseURL: "https://api.together.xyz", APIFormat: "openai", PathPrefix: "/v1"},
 	"fireworks":   {BaseURL: "https://api.fireworks.ai/inference", APIFormat: "openai", PathPrefix: "/v1"},
-	"deepinfra":   {BaseURL: "https://api.deepinfra.com", APIFormat: "openai", PathPrefix: "/v1"},
+	"deepinfra":   {BaseURL: "https://api.deepinfra.com", APIFormat: "openai", PathPrefix: "/v1/openai"},
 	"perplexity":  {BaseURL: "https://api.perplexity.ai", APIFormat: "openai", PathPrefix: "/v1"},
 	"cerebras":    {BaseURL: "https://api.cerebras.ai", APIFormat: "openai", PathPrefix: "/v1"},
 	"xai":         {BaseURL: "https://api.x.ai", APIFormat: "openai", PathPrefix: "/v1"},
@@ -25,6 +25,7 @@ var KnownProviders = map[string]ProviderPreset{
 	"anyscale":    {BaseURL: "https://api.endpoints.anyscale.com", APIFormat: "openai", PathPrefix: "/v1"},
 	"replicate":   {BaseURL: "https://api.replicate.com", APIFormat: "openai", PathPrefix: "/v1"},
 	"openrouter":  {BaseURL: "https://openrouter.ai/api", APIFormat: "openai", PathPrefix: "/v1"},
+	"minimax":     {BaseURL: "https://api.minimax.io", APIFormat: "openai", PathPrefix: "/v1"},
 	"vercel":      {BaseURL: "https://ai-gateway.vercel.sh", APIFormat: "openai", PathPrefix: "/v1"},
 	"orcarouter":  {BaseURL: "https://api.orcarouter.ai", APIFormat: "openai", PathPrefix: "/v1"},
 	"telnyx":      {BaseURL: "https://api.telnyx.com/v2/ai", APIFormat: "openai", PathPrefix: "/openai"},
@@ -51,6 +52,9 @@ func ApplyProviderPreset(cfg *ProviderConfig) {
 	}
 	if cfg.APIFormat == "" && preset.APIFormat != "" {
 		cfg.APIFormat = preset.APIFormat
+	}
+	if cfg.Type == "minimax" && len(cfg.Models) == 0 {
+		cfg.Models = []string{"MiniMax-M3.1-Flash", "MiniMax-M3"}
 	}
 	if cfg.APIPathPrefix == nil && preset.APIFormat == "openai" {
 		prefix := preset.PathPrefix

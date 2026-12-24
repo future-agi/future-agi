@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -402,9 +403,25 @@ func catalogueOfSize(size int) string {
 	return body + strings.Repeat(" ", size-len(body))
 }
 
-// The body limit is 64 MiB: a body of exactly that size is accepted, one byte
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type failOnReadCloser struct{ readCalled atomic.Bool }
+
+func (f *failOnReadCloser) Read([]byte) (int, error) {
+	f.readCalled.Store(true)
+	return 0, errors.New("unexpected body read")
+}
+
+func (*failOnReadCloser) Close() error { return nil }
+
+// The body limit is 16 MiB: a body of exactly that size is accepted, one byte
 // more is rejected and leaves the catalogue as it was.
 func TestSync_BodyLimit(t *testing.T) {
+	if maxCatalogueBytes != 16<<20 {
+		t.Fatalf("maxCatalogueBytes = %d, want %d (16 MiB)", maxCatalogueBytes, 16<<20)
+	}
 	t.Run("at the limit", func(t *testing.T) {
 		f := newFakeCatalogue(t, catalogueOfSize(maxCatalogueBytes))
 		s, _, c := newTestSyncer(f.URL, 100)
@@ -427,6 +444,28 @@ func TestSync_BodyLimit(t *testing.T) {
 		}
 		if _, ok := ptr.Load().Get("fetched-0"); ok {
 			t.Error("the oversize catalogue was loaded")
+		}
+	})
+	t.Run("oversize content-length rejected before read", func(t *testing.T) {
+		s, _, c := newTestSyncer("https://catalogue.example.test/litellm.json", 100)
+		body := &failOnReadCloser{}
+		s.client = &http.Client{
+			Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode:    http.StatusOK,
+					ContentLength: maxCatalogueBytes + 1,
+					Body:          body,
+				}, nil
+			}),
+		}
+
+		s.syncOnce(context.Background(), 30*time.Second)
+
+		if body.readCalled.Load() {
+			t.Error("body was read despite oversize Content-Length")
+		}
+		if info := c.Info(); info.Source != SourceBundled || !strings.Contains(info.LastError, "larger than") {
+			t.Errorf("oversize Content-Length was not rejected: %+v", info)
 		}
 	})
 }

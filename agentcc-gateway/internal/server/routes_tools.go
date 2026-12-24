@@ -70,7 +70,7 @@ func (s *Server) handleSearchTools(w http.ResponseWriter, r *http.Request) {
 	}
 	var req toolrouter.SearchRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		models.WriteError(w, models.ErrBadRequest("invalid_json", "request body must be valid JSON"))
+		models.WriteError(w, bodyReadRefusal(err, "invalid_json", "request body must be valid JSON"))
 		return
 	}
 	if strings.TrimSpace(req.Query) == "" {
@@ -91,7 +91,7 @@ func (s *Server) handleExecuteTool(w http.ResponseWriter, r *http.Request) {
 	}
 	var req toolrouter.ExecuteRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		models.WriteError(w, models.ErrBadRequest("invalid_json", "request body must be valid JSON"))
+		models.WriteError(w, bodyReadRefusal(err, "invalid_json", "request body must be valid JSON"))
 		return
 	}
 	if strings.TrimSpace(req.Tool) == "" {

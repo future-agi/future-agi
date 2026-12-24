@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, userEvent } from "src/utils/test-utils";
+import { fireEvent, render, screen, userEvent } from "src/utils/test-utils";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import ErrorStatusChip from "../ErrorStatusChip";
 import ErrorFeedFilters from "../ErrorFeedFilters";
 import ReopenedBanner from "../ReopenedBanner";
@@ -194,5 +195,41 @@ describe("Reopened status across Error Feed UI", () => {
     await userEvent.click(screen.getByText(/^Status$/));
     await userEvent.click(screen.getByText(/Select a value/i));
     expect(screen.getByText(/^Reopened$/)).toBeInTheDocument();
+  });
+
+  it("locks Fix again for a Viewer and omits the CTA sentence", () => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canEdit: false,
+      canRun: false,
+    });
+    const onFixAgain = vi.fn();
+    try {
+      render(
+        <ReopenedBanner
+          issue={{
+            cluster_id: "S-REOPEN-VIEWER",
+            project_id: "proj-1",
+            status: "reopened",
+            status_origin: "system",
+            status_changed_at: new Date(Date.now() - 10 * 60_000).toISOString(),
+            last_seen: new Date(Date.now() - 5 * 60_000).toISOString(),
+          }}
+          onFixAgain={onFixAgain}
+        />,
+      );
+
+      const button = screen.getByTestId("reopened-fix-again");
+      expect(button).toBeDisabled();
+      expect(
+        screen.queryByText(/Fix again starts a new Epoch/i),
+      ).not.toBeInTheDocument();
+      fireEvent.click(button);
+      expect(onFixAgain).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(useSimulationAccess).mockReturnValue({
+        canEdit: true,
+        canRun: true,
+      });
+    }
   });
 });

@@ -225,32 +225,53 @@ class TestDeepAnalysisState:
     def test_double_click_guard_and_lifecycle(self):
         from tracer.queries import deep_analysis_state as das
 
+        pid = str(uuid.uuid4())
         tid = str(uuid.uuid4())
         # Nothing set → idle; no completed analysis.
-        assert das.status(tid, has_analysis=False) == "idle"
+        assert das.status(tid, project_id=pid, has_analysis=False) == "idle"
         # First claim wins, a rapid second claim loses (single dispatch).
-        assert das.set_running(tid) is True
-        assert das.set_running(tid) is False
-        assert das.status(tid, has_analysis=False) == "running"
+        assert das.set_running(tid, project_id=pid) is True
+        assert das.set_running(tid, project_id=pid) is False
+        assert das.status(tid, project_id=pid, has_analysis=False) == "running"
         # A completed analysis row always wins over the marker.
-        assert das.status(tid, has_analysis=True) == "done"
+        assert das.status(tid, project_id=pid, has_analysis=True) == "done"
         # Failure is surfaced until it TTLs out.
-        das.set_failed(tid)
-        assert das.status(tid, has_analysis=False) == "failed"
+        das.set_failed(tid, project_id=pid)
+        assert das.status(tid, project_id=pid, has_analysis=False) == "failed"
         # Clearing (worker success) drops back to idle when no analysis exists.
-        das.clear(tid)
-        assert das.status(tid, has_analysis=False) == "idle"
+        das.clear(tid, project_id=pid)
+        assert das.status(tid, project_id=pid, has_analysis=False) == "idle"
 
     def test_failed_run_does_not_block_retry(self):
         from tracer.queries import deep_analysis_state as das
 
+        pid = str(uuid.uuid4())
         tid = str(uuid.uuid4())
-        assert das.set_running(tid) is True
-        das.set_failed(tid)
-        assert das.status(tid, has_analysis=False) == "failed"
+        assert das.set_running(tid, project_id=pid) is True
+        das.set_failed(tid, project_id=pid)
+        assert das.status(tid, project_id=pid, has_analysis=False) == "failed"
         # A retry must claim cleanly — the failed marker can't wedge the guard.
-        assert das.set_running(tid) is True
-        assert das.status(tid, has_analysis=False) == "running"
+        assert das.set_running(tid, project_id=pid) is True
+        assert das.status(tid, project_id=pid, has_analysis=False) == "running"
+
+    def test_state_is_per_project(self):
+        from tracer.queries import deep_analysis_state as das
+
+        pid_a, pid_b = str(uuid.uuid4()), str(uuid.uuid4())
+        tid = str(uuid.uuid4())
+
+        assert das.set_running(tid, project_id=pid_a) is True
+        assert das.status(tid, project_id=pid_b, has_analysis=False) == "idle"
+        assert das.is_running(tid, project_id=pid_b) is False
+        assert das.set_running(tid, project_id=pid_b) is True
+
+        das.set_failed(tid, project_id=pid_a)
+        assert das.status(tid, project_id=pid_a, has_analysis=False) == "failed"
+        assert das.status(tid, project_id=pid_b, has_analysis=False) == "running"
+
+        das.clear(tid, project_id=pid_a)
+        assert das.status(tid, project_id=pid_b, has_analysis=False) == "running"
+        das.clear(tid, project_id=pid_b)
 
 
 @pytest.mark.integration

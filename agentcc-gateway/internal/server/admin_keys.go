@@ -18,6 +18,7 @@ import (
 	gatewayadmin "github.com/futureagi/agentcc-gateway/internal/contracts/generated"
 	"github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
 
 // KeyRevocationPublisher can broadcast key revocations to other replicas.
@@ -43,12 +44,27 @@ type keyRevocationUnheldPublisher interface {
 	TombstoneUnheldKeyID(ctx context.Context, keyID string) error
 }
 
+// SharedCreatedKeyStore replicates newly created key metadata across replicas
+// so a key minted on one replica can immediately authenticate on another.
+type SharedCreatedKeyStore interface {
+	Save(ctx context.Context, key *auth.APIKey) error
+	Delete(ctx context.Context, keyHash string) error
+}
+
+// SharedKeyCreditStore persists prepaid managed-key top-ups in Redis so
+// top-ups survive subsequent balance checks and are visible across replicas.
+type SharedKeyCreditStore interface {
+	TopUpMicros(ctx context.Context, keyID string, amount int64, idempotencyKey string) (int64, error)
+}
+
 // KeyHandlers provides admin CRUD for API keys.
 type KeyHandlers struct {
 	keyStore            *auth.KeyStore
 	adminToken          string
 	adminAuth           adminBearerCheck
 	revocationPublisher KeyRevocationPublisher // nil = single-instance mode
+	sharedCreatedKeys   SharedCreatedKeyStore  // nil = single-instance mode
+	creditStore         SharedKeyCreditStore   // nil = single-instance mode
 	spend               *keyscope.Spend        // the keyscope plugin's; nil = budgets not wired
 	authoringMeterReady bool
 }
@@ -99,6 +115,18 @@ func (h *KeyHandlers) SetAdminAuth(check adminBearerCheck) {
 // SetRevocationPublisher attaches a pub/sub broadcaster for multi-replica revocation.
 func (h *KeyHandlers) SetRevocationPublisher(pub KeyRevocationPublisher) {
 	h.revocationPublisher = pub
+}
+
+// SetSharedCreatedKeyStore attaches a shared store for newly minted keys so
+// every replica can authenticate them immediately.
+func (h *KeyHandlers) SetSharedCreatedKeyStore(store SharedCreatedKeyStore) {
+	h.sharedCreatedKeys = store
+}
+
+// SetCreditStore attaches a shared Redis credit store so prepaid managed-key
+// top-ups update Redis atomically and are visible across all replicas.
+func (h *KeyHandlers) SetCreditStore(store SharedKeyCreditStore) {
+	h.creditStore = store
 }
 
 func (h *KeyHandlers) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
@@ -227,9 +255,15 @@ func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	key = h.keyStore.Snapshot(key)
+	if h.sharedCreatedKeys != nil {
+		if err := h.sharedCreatedKeys.Save(r.Context(), key); err != nil {
+			slog.Warn("shared created key save failed", "key_id", key.ID, "error", err)
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	key = h.keyStore.Snapshot(key)
 	resp := map[string]interface{}{
 		"id":                   key.ID,
 		"key":                  rawKey, // Full key shown only on creation.
@@ -384,6 +418,14 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	revoked, keyHash, prevHash := h.keyStore.RevokeWithIdentities(keyID)
+	if h.sharedCreatedKeys != nil {
+		if keyHash != "" {
+			_ = h.sharedCreatedKeys.Delete(r.Context(), keyHash)
+		}
+		if prevHash != "" {
+			_ = h.sharedCreatedKeys.Delete(r.Context(), prevHash)
+		}
+	}
 
 	// A replica that does not hold the key has no credential identity to persist.
 	// It writes the key ID to the durable ID tombstone set every replica reads at
@@ -525,6 +567,12 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key = h.keyStore.Snapshot(key)
+	if h.sharedCreatedKeys != nil && key.KeyHash != "" {
+		if err := h.sharedCreatedKeys.Save(r.Context(), key); err != nil {
+			_ = h.sharedCreatedKeys.Delete(r.Context(), key.KeyHash)
+			slog.Warn("shared created key refresh failed", "key_id", key.ID, "error", err)
+		}
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -574,7 +622,8 @@ func (h *KeyHandlers) AddCredits(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Amount float64 `json:"amount"` // USD
+		Amount         float64 `json:"amount"`          // USD
+		IdempotencyKey string  `json:"idempotency_key"` // optional retry guard
 	}
 	if tooLarge, err := decodeBoundedJSON(w, r, maxAdminSmallBodyBytes, &req, false); err != nil {
 		if tooLarge {
@@ -588,16 +637,46 @@ func (h *KeyHandlers) AddCredits(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, models.ErrBadRequest("invalid_amount", "amount must be positive"))
 		return
 	}
-
-	newBalance, ok := h.keyStore.AddCredits(keyID, req.Amount)
-	if !ok {
-		key := h.keyStore.Get(keyID)
-		if key == nil {
-			models.WriteError(w, models.ErrNotFound("key_not_found", "Key not found: "+keyID))
-		} else {
-			models.WriteError(w, models.ErrBadRequest("not_managed", "Key is not a managed key"))
-		}
+	amountMicros := auth.USDToMicros(req.Amount)
+	if amountMicros <= 0 {
+		models.WriteError(w, models.ErrBadRequest("invalid_amount", "amount must be positive"))
 		return
+	}
+
+	key := h.keyStore.Get(keyID)
+	if key == nil {
+		models.WriteError(w, models.ErrNotFound("key_not_found", "Key not found: "+keyID))
+		return
+	}
+	if key.KeyType != "managed" {
+		models.WriteError(w, models.ErrBadRequest("not_managed", "Key is not a managed key"))
+		return
+	}
+
+	var newBalance float64
+	if h.creditStore != nil {
+		idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+		if idemKey == "" {
+			idemKey = strings.TrimSpace(req.IdempotencyKey)
+		}
+		newMicros, err := h.creditStore.TopUpMicros(r.Context(), keyID, amountMicros, idemKey)
+		if err != nil {
+			if errors.Is(err, redisstate.ErrBalanceAbsent) {
+				models.WriteError(w, models.ErrServiceUnavailable("Key credit balance is absent in Redis; top-up refused"))
+				return
+			}
+			models.WriteError(w, models.ErrServiceUnavailable("Redis credit store is unavailable; top-up was not applied"))
+			return
+		}
+		key.SetBalanceMicros(newMicros)
+		newBalance = auth.MicrosToUSD(newMicros)
+	} else {
+		var ok bool
+		newBalance, ok = h.keyStore.AddCredits(keyID, req.Amount)
+		if !ok {
+			models.WriteError(w, models.ErrBadRequest("not_managed", "Key is not a managed key"))
+			return
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")

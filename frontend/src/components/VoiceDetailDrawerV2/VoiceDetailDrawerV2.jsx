@@ -29,6 +29,8 @@ import VoiceRightPanel from "./VoiceRightPanel";
 import { shareResourceFor } from "./shareResource";
 import VoiceDrawerSkeleton from "./VoiceDrawerSkeleton";
 import useVoiceAudioStore from "./voiceAudioStore";
+import { VOICE_WRITE_ACTION_IDS } from "./VoiceActionsDropdown";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 
 const VOICE_IMAGINE_PROMPTS = [
   { label: "Summarize this call", icon: "solar:notes-linear" },
@@ -86,6 +88,7 @@ const VoiceDetailDrawerV2 = ({
   // the call body so it fits the host's layout.
   embedded = false,
   hiddenActionIds = [],
+  hideStatusChip = false,
   hidePathTabs = false,
   leftPanelTabs,
   leftPanelTab,
@@ -267,9 +270,12 @@ const VoiceDetailDrawerV2 = ({
     }
   }, [data]);
 
+  const { canEdit } = useObserveProjectPermissions();
+
   // Unified action handler — routes action dropdown items
   const handleVoiceAction = useCallback(
     (actionId) => {
+      if (!canEdit && VOICE_WRITE_ACTION_IDS.has(actionId)) return;
       switch (actionId) {
         case "annotate":
           onAnnotate?.();
@@ -301,7 +307,7 @@ const VoiceDetailDrawerV2 = ({
           break;
       }
     },
-    [onAnnotate, handleDownload],
+    [canEdit, onAnnotate, handleDownload],
   );
 
   // ── Imagine tab config ────────────────────────────────────────────────────
@@ -554,6 +560,7 @@ const VoiceDetailDrawerV2 = ({
                 onCompareBaseline={onCompareBaseline}
                 onAction={handleVoiceAction}
                 hiddenActionIds={hiddenActionIds}
+                hideStatusChip={hideStatusChip}
                 hideAnnotationTab={hideAnnotationTab}
                 showFixWithFalcon={showFixWithFalcon}
                 initialEvalFocus={evalFocus === true}
@@ -571,6 +578,9 @@ const VoiceDetailDrawerV2 = ({
           onClose={() => setShareDialogOpen(false)}
           resourceType={shareResource.resourceType}
           resourceId={shareResource.resourceId}
+          projectId={
+            shareResource.resourceType === "trace" ? projectId : undefined
+          }
         />
       )}
 
@@ -678,6 +688,7 @@ VoiceDetailDrawerV2.propTypes = {
   initialFullscreen: PropTypes.bool,
   embedded: PropTypes.bool,
   hiddenActionIds: PropTypes.arrayOf(PropTypes.string),
+  hideStatusChip: PropTypes.bool,
   hidePathTabs: PropTypes.bool,
   leftPanelTabs: PropTypes.arrayOf(LEFT_PANEL_TAB_SHAPE),
   leftPanelTab: PropTypes.string,

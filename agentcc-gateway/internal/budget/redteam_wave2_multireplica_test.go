@@ -43,7 +43,7 @@ func (s *sharedHoldLedger) RecordSpend(org, level, key, period, _ string, cost f
 	return s.spent[k], true
 }
 
-func (s *sharedHoldLedger) ReserveHold(org, level, key, period, _, holdID string, amount, limit, _ float64, _ time.Duration) (float64, bool, bool) {
+func (s *sharedHoldLedger) ReserveHold(org, level, key, period, _, holdID string, amount, limit, _ float64, _ time.Duration, _ bool) (float64, bool, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	k := s.key(org, level, key, period)

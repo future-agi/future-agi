@@ -572,6 +572,7 @@ type BudgetsConfig struct {
 	Tags                 map[string]*BudgetLevelConfig  `json:"tags,omitempty"`
 	FailMode             *string                        `json:"fail_mode,omitempty"`
 	NoMaxTokens          *string                        `json:"no_max_tokens,omitempty"`
+	AdmissionEstimate    *bool                          `json:"admission_estimate,omitempty"`
 }
 
 type CustomPricing struct {

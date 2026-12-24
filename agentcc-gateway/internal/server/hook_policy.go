@@ -228,9 +228,10 @@ func (h *Handlers) orgPolicyInput(rc *models.RequestContext, orgCfg *tenant.OrgC
 // providerID with model. The refusal is the one an explicit chat route gets.
 // It changes nothing on rc: what the engine's verdict sets there
 // (applyVerdict) is how a chat attempt is held and paid. An org with neither
-// rule ends here at once.
+// rule ends here at once, and so does a call that only removes an object or
+// stops a run (onlyRemoves).
 func (h *Handlers) orgPolicyRefusal(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model string, p providers.Provider) *models.APIError {
-	if !orgCfg.RestrictsProviders() {
+	if !orgCfg.RestrictsProviders() || onlyRemoves(rc) {
 		return nil
 	}
 	in := h.orgPolicyInput(rc, orgCfg, h.catalog.Load(), providerID, model, h.managedCandidate(rc, orgCfg, providerID, false))
@@ -239,6 +240,20 @@ func (h *Handlers) orgPolicyRefusal(rc *models.RequestContext, orgCfg *tenant.Or
 		return (&Verdict{Code: code, Message: reason}).apiError()
 	}
 	return nil
+}
+
+// ownKeyPolicyRefusal is orgPolicyRefusal for a call that goes out on a
+// provider key whatever the request was billed as so far: a mirror copy, or a
+// pick among the org's own providers.
+func (h *Handlers) ownKeyPolicyRefusal(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model string, p providers.Provider) *models.APIError {
+	if !orgCfg.RestrictsProviders() {
+		return nil
+	}
+	if mode := rc.Metadata["billing_mode"]; mode == billingManaged {
+		rc.Metadata["billing_mode"] = billingBYOK
+		defer func() { rc.Metadata["billing_mode"] = mode }()
+	}
+	return h.orgPolicyRefusal(rc, orgCfg, providerID, model, p)
 }
 
 // deprecationHost is providerID's host in the model shutdown calendar
@@ -397,6 +412,7 @@ func (h *Handlers) applyVerdict(rc *models.RequestContext, v *eligibility.Verdic
 		rc.SetResponseHeader(headerModelDeprecated, v.Deprecated)
 	}
 	set := v.EndpointSet(eligibility.MaxEndpointSet)
+	rc.Billing.EndpointMaxOutput, rc.Billing.EndpointContext = eligibility.LowestLimits(set)
 	if len(set) == 0 {
 		rc.Billing.EndpointSet, rc.Billing.EndpointID, rc.Billing.UpstreamProvider = nil, "", ""
 		return

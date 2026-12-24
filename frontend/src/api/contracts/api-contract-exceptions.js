@@ -64,4 +64,11 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
     MODEL_HUB_EXPERIMENTS,
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/":
     MODEL_HUB_EXPERIMENTS,
+  "/simulate/api/rl-access/ready/{suite_release_id}/": Object.freeze({
+    group: "simulate",
+    status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
+    reason:
+      "Ready environment RL access reader (ReadyRlAccessView); the backend view opts out of Swagger (swagger_schema = None).",
+    next: "Add a Swagger schema to ReadyRlAccessView, regenerate swagger.json and the API surface, switch to apiPath(), and remove this entry.",
+  }),
 });
