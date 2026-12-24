@@ -2346,7 +2346,9 @@ describe("The verdict's action", () => {
     // No version is named, so none is offered as the one to restore.
     expect(screen.queryByText(/restore/i)).toBeNull();
     fireEvent.mouseOver(link);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+    // One look for a role over the whole page can take a second.
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 3000 });
+    expect(tip).toHaveTextContent(
       "Opens the prompt in Prompts · without this change: 91%",
     );
     fireEvent.click(link);
