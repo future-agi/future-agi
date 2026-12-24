@@ -389,9 +389,12 @@ export default function PlatformConnectFlow({
     onSuccess: (data) => setConnectionCheck(data?.connection_check || null),
     onError: () => setConnectionCheck(null),
   });
-  // Everything the endpoint itself needs; the name and prompt don't matter here.
+  // The check sends the create request with check_connection, so it needs what that
+  // request requires (the agent name) plus everything the endpoint itself needs. The
+  // prompt is optional there.
   const checkBlocked =
     !canConnect ||
+    !form.name.trim() ||
     !form.endpointUrl.trim() ||
     Boolean(endpointUrlError) ||
     Boolean(chatTransport.error);

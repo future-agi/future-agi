@@ -3,14 +3,17 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import re
 import socket
 import threading
+import time
 import uuid
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -258,6 +261,43 @@ def test_job_accepts_a_websocket_agent_and_refuses_a_process_one():
     process = _job({"transport": "process", "command": ["python", "agent.py"]})
     assert not process.is_valid()
     assert PROCESS_NEEDS_CODE in str(process.errors)
+
+
+def test_job_forwards_the_checked_config_so_aliases_resolve():
+    """`http_chat_profile` reads `transport` without the alias map, so the job hands on the
+    normalized copy: "ws" becomes "websocket", and SSE rules given as `frames` become `sse`."""
+    websocket = _job(
+        {"url": "wss://agent.example.com/chat", "transport": "ws", "model": "m-1"}
+    )
+    assert websocket.is_valid(), websocket.errors
+    assert websocket.validated_data["agent"]["config"] == {
+        "url": "wss://agent.example.com/chat",
+        "model": "m-1",
+        "transport": "websocket",
+    }
+    sse = _job(
+        {
+            "url": "https://agent.example.com/stream",
+            "transport": "SSE",
+            "request_template": {"text": "{{new_message_content}}"},
+            "frames": FRAMES,
+        }
+    )
+    assert sse.is_valid(), sse.errors
+    config = sse.validated_data["agent"]["config"]
+    assert config["transport"] == "sse"
+    assert (
+        config["sse"]
+        == chat_transport_config(
+            {"transport": "sse", "request_template": "{}", "sse": FRAMES}
+        )["sse"]
+    )
+    assert "frames" not in config
+    plain = _job({"url": "https://agent.example.com/v1", "transport": "https"})
+    assert plain.is_valid(), plain.errors
+    assert plain.validated_data["agent"]["config"] == {
+        "url": "https://agent.example.com/v1"
+    }
 
 
 # --- the two-turn connection check, one tiny echo agent per transport -----------------------
@@ -513,4 +553,366 @@ def test_check_connection_runs_the_check_and_saves_nothing(auth_client, organiza
     assert response.json()["connection_check"] == result
     config = check.call_args.args[0]
     assert config == {"url": "wss://agent.example.com/chat", "transport": "websocket"}
+    # The prompt the hosted run sends as the target's system prompt.
+    assert check.call_args.kwargs["system_prompt"] == "Banking assistant"
     assert AgentDefinition.no_workspace_objects.count() == before
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("setting", "who"),
+    [
+        ("CHAT_ENDPOINT_CHECK_USER_THROTTLE_RATE", "You have"),
+        ("CHAT_ENDPOINT_CHECK_ORG_THROTTLE_RATE", "Your organization has"),
+    ],
+)
+def test_check_connection_is_throttled(
+    auth_client, organization, settings, setting, who
+):
+    from django.core.cache import cache
+
+    cache.clear()
+    setattr(settings, setting, "1/min")
+    result = {"passed": True, "method": "recalled_fact", "capabilities": {}}
+    with patch(
+        "simulate.services.chat_endpoint_check.check_chat_endpoint", return_value=result
+    ) as check:
+        first = auth_client.post(
+            CREATE, _connect_body(check_connection=True), format="json"
+        )
+        second = auth_client.post(
+            CREATE, _connect_body(check_connection=True), format="json"
+        )
+    assert first.status_code == 200, first.content
+    assert second.status_code == 429, second.content
+    assert f"{who} checked many agent connections" in second.content.decode()
+    assert second["Retry-After"]
+    assert check.call_count == 1
+    # Saving the agent draws on no check budget.
+    saved = auth_client.post(CREATE, _connect_body(), format="json")
+    assert saved.status_code == 201, saved.content
+
+
+# --- the check's limits: a total deadline and a size cap on every transport ----------------
+
+
+@pytest.fixture
+def short_turns(monkeypatch):
+    """Turns of one second, so a reply that never ends is cut off quickly."""
+    from simulate.services import chat_endpoint_check
+
+    monkeypatch.setattr(chat_endpoint_check, "TURN_TIMEOUT_SECONDS", 1.0)
+
+
+def _drip_agent(content_type: str):
+    """Answers at once, then sends one byte every 0.2 s for up to 10 s and never a newline,
+    so neither a body length nor an SSE line is ever complete."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", "1000")
+            self.end_headers()
+            for _ in range(50):
+                try:
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+                except OSError:
+                    return
+                time.sleep(0.2)
+
+        def log_message(self, *_args):
+            pass
+
+    return Handler
+
+
+def _big_agent(body: bytes, encoding: str = ""):
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            if encoding:
+                self.send_header("Content-Encoding", encoding)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except OSError:
+                pass
+
+        def log_message(self, *_args):
+            pass
+
+    return Handler
+
+
+def _silent_agent():
+    """Takes the request and never answers it."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            time.sleep(3)
+
+        def log_message(self, *_args):
+            pass
+
+    return Handler
+
+
+_SSE = {
+    "transport": "sse",
+    "request_template": {"text": "{{new_message_content}}"},
+    "sse": FRAMES,
+}
+
+
+@pytest.mark.parametrize(
+    ("extra", "content_type"),
+    [({}, "application/json"), (_SSE, "text/event-stream")],
+    ids=["http", "sse"],
+)
+def test_a_dripping_reply_is_cut_off_at_the_turn_deadline(
+    loopback, short_turns, extra, content_type
+):
+    from simulate.services.chat_endpoint_check import TIMED_OUT
+
+    with _http_server(_drip_agent(content_type)) as base:
+        started = time.monotonic()
+        result = check_chat_endpoint({"url": f"{base}/chat", **extra})
+        elapsed = time.monotonic() - started
+    # One turn of 1 s, plus at most one gap between the agent's bytes.
+    assert elapsed < 2.0, elapsed
+    turn = result["turns"][0]
+    assert turn["error"] == TIMED_OUT
+    assert turn["timeout"] is True
+    # The agent answered, so the conversation started.
+    assert turn["connection_error"] is False
+    assert result["capabilities"]["start"] == "ok"
+    assert result["capabilities"]["one_turn"] == "failed"
+
+
+@pytest.mark.parametrize(
+    ("body", "encoding"),
+    [
+        (b'{"content": "' + b"a" * (2 * 1024 * 1024) + b'"}', ""),
+        # 64 MiB of zeros in about 64 KiB: the cap counts what it inflates to.
+        (gzip.compress(b"0" * (64 * 1024 * 1024)), "gzip"),
+    ],
+    ids=["plain", "gzip"],
+)
+def test_an_oversized_reply_is_cut_off_at_the_cap(loopback, body, encoding):
+    from simulate.services.chat_endpoint_check import TOO_LARGE
+
+    with _http_server(_big_agent(body, encoding)) as base:
+        result = check_chat_endpoint({"url": f"{base}/chat"})
+    assert result["turns"][0]["error"] == TOO_LARGE
+    assert result["capabilities"]["one_turn"] == "failed"
+
+
+def test_an_sse_reply_with_no_newline_is_cut_off_at_the_cap(loopback):
+    from simulate.services.chat_endpoint_check import TOO_LARGE
+
+    body = b"data: " + b"a" * (2 * 1024 * 1024)
+    with _http_server(_big_agent(body)) as base:
+        result = check_chat_endpoint({"url": f"{base}/stream", **_SSE})
+    assert result["turns"][0]["error"] == TOO_LARGE
+
+
+@contextmanager
+def _silent_websocket_agent(connections: list | None = None):
+    """Takes every message and answers none of them."""
+    from websockets.sync.server import serve
+
+    def handler(connection):
+        for raw in connection:
+            if connections is not None:
+                connections.append(raw)
+
+    server = serve(
+        handler, sock=socket.create_server(("127.0.0.1", 0)), compression=None
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with server:
+            yield f"ws://127.0.0.1:{server.socket.getsockname()[1]}/chat"
+    finally:
+        thread.join(timeout=5)
+
+
+@pytest.mark.parametrize("transport", ["http", "sse", "websocket"])
+def test_an_agent_that_never_answers_was_still_reached(
+    loopback, short_turns, transport
+):
+    """A read timeout means the agent took the connection: `start` is ok on every
+    transport, and only the turn fails."""
+    from simulate.services.chat_endpoint_check import TIMED_OUT
+
+    if transport == "websocket":
+        with _silent_websocket_agent() as url:
+            result = check_chat_endpoint({"url": url, "transport": "websocket"})
+    else:
+        extra = _SSE if transport == "sse" else {}
+        with _http_server(_silent_agent()) as base:
+            result = check_chat_endpoint({"url": f"{base}/chat", **extra})
+    turn = result["turns"][0]
+    assert turn["error"] == TIMED_OUT
+    assert turn["timeout"] is True
+    assert turn["connection_error"] is False
+    assert result["capabilities"]["start"] == "ok"
+
+
+@pytest.mark.parametrize("transport", ["http", "sse", "websocket"])
+def test_an_agent_that_refuses_the_connection_never_started(loopback, transport):
+    listener = socket.create_server(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
+    listener.close()
+    scheme = "ws" if transport == "websocket" else "http"
+    extra = _SSE if transport == "sse" else {"transport": transport}
+    result = check_chat_endpoint({"url": f"{scheme}://127.0.0.1:{port}/chat", **extra})
+    turn = result["turns"][0]
+    assert turn["connection_error"] is True
+    assert turn["timeout"] is False
+    assert result["capabilities"]["start"] == "failed"
+
+
+def test_the_websocket_check_says_when_this_build_cannot_run_it(loopback, monkeypatch):
+    """The slim image installs no extras, so httpx-ws may be missing."""
+    import sys
+
+    from simulate.services.chat_endpoint_check import WEBSOCKET_UNAVAILABLE
+
+    monkeypatch.setitem(sys.modules, "httpx_ws", None)
+    result = check_chat_endpoint(
+        {"url": "wss://agent.example.com/chat", "transport": "websocket"}
+    )
+    assert result["passed"] is False
+    assert result["turns"] == [
+        {
+            "success": False,
+            "latency_ms": result["turns"][0]["latency_ms"],
+            "error": WEBSOCKET_UNAVAILABLE,
+            "timeout": False,
+            "connection_error": False,
+            "unavailable": True,
+        }
+    ]
+    assert set(result["capabilities"].values()) == {"not_checked"}
+
+
+# agent-learning-kit's `WebSocketAgentWrapper._request_payload`
+# (src/fi/simulate/agent/wrappers/websocket.py), the frame a hosted run sends a WebSocket agent
+# with no request template: these keys, in this order. ALK isn't installed beside the backend,
+# so the list is pinned here; change both together.
+ALK_WEBSOCKET_FRAME_KEYS = [
+    "thread_id",
+    "execution_id",
+    "turn_index",
+    "scenario_name",
+    "persona",
+    "situation",
+    "expected_outcome",
+    "messages",
+    "new_message",
+    "tools",
+    "metadata",
+]
+
+
+@contextmanager
+def _platform_websocket_agent():
+    """A WebSocket agent in the platform's format: records each frame and answers from the
+    history it was sent, on whichever socket the turn opened."""
+    from websockets.sync.server import serve
+
+    state: dict[str, Any] = {"connections": 0, "frames": []}
+
+    def handler(connection):
+        state["connections"] += 1
+        for raw in connection:
+            frame = json.loads(raw)
+            state["frames"].append(frame)
+            memory: list[str] = []
+            for message in frame["messages"][:-1]:
+                found = _CODE.search(str(message.get("content")))
+                if found and message["role"] == "user":
+                    memory.append(found.group(0))
+            reply = _reply(memory, frame["new_message"]["content"])
+            connection.send(json.dumps({"content": reply}))
+
+    server = serve(
+        handler, sock=socket.create_server(("127.0.0.1", 0)), compression=None
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with server:
+            yield f"ws://127.0.0.1:{server.socket.getsockname()[1]}/chat", state
+    finally:
+        thread.join(timeout=5)
+
+
+def test_the_default_websocket_frame_is_the_one_alk_sends(loopback):
+    with _platform_websocket_agent() as (url, state):
+        result = check_chat_endpoint(
+            {"url": url, "transport": "websocket"},
+            system_prompt="You answer billing questions.",
+        )
+    assert result["passed"] is True
+    assert result["method"] == "recalled_fact"
+    # Like ALK's platform format, each turn opens its own socket.
+    assert state["connections"] == 2
+    first, second = state["frames"]
+    assert list(first) == ALK_WEBSOCKET_FRAME_KEYS
+    assert first["turn_index"] == 0 and second["turn_index"] == 1
+    assert first["thread_id"] == second["thread_id"] == first["execution_id"]
+    assert first["messages"][0] == {
+        "role": "system",
+        "content": "You answer billing questions.",
+    }
+    assert first["messages"][1:] == [first["new_message"]]
+    assert [message["role"] for message in second["messages"]] == [
+        "system",
+        "user",
+        "assistant",
+        "user",
+    ]
+    assert first["tools"] == [] and first["metadata"] == {}
+    assert first["scenario_name"] is None and first["persona"] is None
+
+
+def test_a_websocket_frame_over_the_cap_fails_the_turn(loopback):
+    """httpx-ws is told the check's cap, not its own 64 KiB default: a 100 KiB frame is
+    read, and one over 1 MiB is refused."""
+    from websockets.sync.server import serve
+
+    from simulate.services.chat_endpoint_check import TOO_LARGE
+
+    sizes = iter([100 * 1024, 2 * 1024 * 1024])
+
+    def handler(connection):
+        for _raw in connection:
+            connection.send(json.dumps({"content": "a" * next(sizes)}))
+
+    server = serve(
+        handler,
+        sock=socket.create_server(("127.0.0.1", 0)),
+        compression=None,
+        max_size=None,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    with server:
+        url = f"ws://127.0.0.1:{server.socket.getsockname()[1]}/chat"
+        result = check_chat_endpoint({"url": url, "transport": "websocket"})
+    thread.join(timeout=5)
+    first, second = result["turns"]
+    assert first["success"] is True
+    assert second["success"] is False
+    assert second["connection_error"] is False
+    assert second["error"] == TOO_LARGE

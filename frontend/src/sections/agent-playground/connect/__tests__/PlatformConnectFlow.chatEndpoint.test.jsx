@@ -263,12 +263,20 @@ describe("PlatformConnectFlow chat_endpoint (OME-1981)", () => {
     renderFlow();
     fireEvent.click(screen.getByRole("tab", { name: "WebSocket" }));
     type("Endpoint URL", "wss://agent.example.com/chat");
+    const checkButton = screen.getByRole("button", {
+      name: /check connection/i,
+    });
+    // The check posts the create request, which needs the agent's name.
+    expect(checkButton).toBeDisabled();
+    type("Agent name", "Socket agent");
+    expect(checkButton).not.toBeDisabled();
 
-    fireEvent.click(screen.getByRole("button", { name: /check connection/i }));
+    fireEvent.click(checkButton);
 
     await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
     const [, body] = postMock.mock.calls[0];
     expect(body.check_connection).toBe(true);
+    expect(body.agent_name).toBe("Socket agent");
     expect(body.chat_transport).toEqual({ transport: "websocket" });
     expect(await screen.findByText("Same conversation")).toBeInTheDocument();
     expect(screen.getByText(/remembered what turn 1 said/)).toBeInTheDocument();
@@ -302,6 +310,7 @@ describe("PlatformConnectFlow chat_endpoint (OME-1981)", () => {
       },
     });
     renderFlow();
+    type("Agent name", "HTTP agent");
     type("Endpoint URL", "https://agent.example.com/v1/chat/completions");
     fireEvent.click(screen.getByRole("button", { name: /check connection/i }));
     expect(await screen.findByText("Not kept")).toBeInTheDocument();

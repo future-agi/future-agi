@@ -94,15 +94,19 @@ const CONNECTION_COLUMNS = (agent: string) => `
   ${agent}->'config'->>'session_path' AS session_path,
   ${agent}->'config'->>'response_path' AS response_path`;
 
+// What this flow covers is storage: the endpoint URL is made up, so it never opens a socket,
+// never runs Check connection and never streams SSE. The transports themselves (the two-turn
+// check over HTTP, SSE and WebSocket against live echo agents, its deadline and size cap) are
+// covered by futureagi/simulate/tests/test_chat_endpoint_transports.py.
 test(
-  'SIM-E2E-128: connecting a WebSocket chat agent with its own frames saves the transport and mapping, and a build of it carries them',
+  'SIM-E2E-128: a WebSocket chat agent connected with its own frames has its transport and mapping stored, and a build of it carries that stored config (no socket is opened)',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
       id: 'SIM-E2E-128',
       area: 'simulate',
       userGoal:
-        'A developer connects a chat agent that talks over a WebSocket in its own message format, and the agent is saved with that transport and frame mapping, which the environment built from it then uses',
+        'A developer connects a chat agent that talks over a WebSocket in its own message format, and the agent is saved with that transport and frame mapping, which the environment built from it then carries in its stored config; the flow checks the stored config only and never reaches the agent',
       steps: [
         'sign in through /auth/jwt/login',
         'open Agents from the sidebar and click New agent › Connect agents',

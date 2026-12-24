@@ -83,8 +83,13 @@ from simulate.types import UnprovedNext
 from tfc.utils.api_serializers import StrictInputSerializer
 from tfc.utils.serializer_fields import JsonValueField
 
-# A chat endpoint's mapping: JSON structure, never a secret (`chat_transport_config`).
-_CHAT_MAPPING_FIELDS = frozenset({"request_template", "sse", "frames", "command"})
+# A chat endpoint's mapping: JSON structure, never a secret (`chat_transport_config`). A
+# process agent's command is never one: `validate_config` refuses the process transport.
+_CHAT_MAPPING_FIELDS = frozenset({"request_template", "sse", "frames"})
+# Every key `chat_transport_config` reads; the job forwards its checked copy of them.
+_CHAT_TRANSPORT_KEYS = frozenset(
+    {"transport", "request_template", "response_path", "sse", "frames", "session_path"}
+)
 
 HARNESS_OPERATION_KEY = openapi.Parameter(
     "Idempotency-Key",
@@ -654,6 +659,9 @@ class HarnessAgentSerializer(serializers.Serializer):
                 f"{CHAT_CALL_TIMEOUT_KEY} must be a number of seconds above 0 and at most "
                 f"{MAX_CHAT_CALL_TIMEOUT_SECONDS}"
             )
+        if chat_transport_of(value) == "process":
+            # Before the scalar check, so a process agent's command list gets this answer.
+            raise serializers.ValidationError(PROCESS_NEEDS_CODE)
         secret_names = ("token", "secret", "password", "api_key", "private_key")
         invalid = []
         for key, item in value.items():
@@ -844,11 +852,21 @@ class HarnessAgentSerializer(serializers.Serializer):
                     }
                 )
             try:
-                chat_transport_config(config)
+                normalized = chat_transport_config(config)
             except ChatTransportError as exc:
                 raise serializers.ValidationError(
                     {"config": f"{exc.field}: {exc}"}
                 ) from exc
+            # Forward what was checked, so an alias ("ws", "https") or SSE rules given as
+            # `frames` reach the harness in the form `http_chat_profile` reads.
+            attrs["config"] = {
+                **{
+                    key: value
+                    for key, value in config.items()
+                    if key not in _CHAT_TRANSPORT_KEYS
+                },
+                **normalized,
+            }
             return attrs
         if mode and provider_connector not in {"vapi", "retell", "phone"}:
             raise serializers.ValidationError(

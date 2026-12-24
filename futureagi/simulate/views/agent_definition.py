@@ -116,6 +116,7 @@ from simulate.services.provider_profile import (
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
 from simulate.services.voice_binding_writer import edit_binding, lock_request_agent
+from simulate.throttles import ChatEndpointCheckThrottle
 from simulate.utils.safe_errors import AgentOperation, unexpected_error_response
 from tfc.ee_stub import _ee_stub
 
@@ -633,10 +634,11 @@ class CreateAgentDefinitionView(APIView):
         assistant, or a LiveKit agent name and URL, already connected in the
         workspace answers its agent instead.
         """
+        if request.validated_data.get("check_connection"):
+            # Outside the create path's error handling, so a throttle refusal stays a 429.
+            return self._check_connection(request, request.validated_data)
         try:
             validated = request.validated_data
-            if validated.get("check_connection"):
-                return self._check_connection(validated)
             organization = request_organization(request)
             if not organization:
                 return self._gm.not_found("Organization not found for the user.")
@@ -820,8 +822,10 @@ class CreateAgentDefinitionView(APIView):
                 "Failed to create agent definition"
             )
 
-    def _check_connection(self, validated):
-        """Two turns against a chat endpoint before it is saved; nothing is stored."""
+    def _check_connection(self, request, validated):
+        """Two turns against a chat endpoint before it is saved; nothing is stored. Each
+        check calls an outside URL from this worker, so it draws on a per-user and
+        per-organization budget, and every turn has a total deadline and a size cap."""
         from simulate.services.chat_endpoint_check import check_chat_endpoint
 
         chat_transport = validated.get("chat_transport") or {}
@@ -829,6 +833,13 @@ class CreateAgentDefinitionView(APIView):
             return self._gm.bad_request(
                 {"websocket_url": "Only a chat endpoint's connection can be checked"}
             )
+        throttle = ChatEndpointCheckThrottle()
+        if not throttle.allow_request(request, self):
+            wait = throttle.wait() or 1
+            refusal = throttle.refusal(wait)
+            if refusal is not None:
+                raise refusal
+            self.throttled(request, wait)
         config = {
             "url": _text(validated.get("websocket_url")),
             **(
@@ -838,7 +849,12 @@ class CreateAgentDefinitionView(APIView):
             ),
             **chat_transport,
         }
-        result = check_chat_endpoint(config, api_key=_text(validated.get("api_key")))
+        result = check_chat_endpoint(
+            config,
+            api_key=_text(validated.get("api_key")),
+            # What the hosted run sends as the target's system prompt.
+            system_prompt=_text(validated.get("description")),
+        )
         return Response(
             {"message": "Connection checked", "connection_check": result},
             status=status.HTTP_200_OK,
