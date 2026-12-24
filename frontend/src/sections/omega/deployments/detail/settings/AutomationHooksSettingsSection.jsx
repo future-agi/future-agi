@@ -25,6 +25,11 @@ import {
   isFeatureUnavailable,
 } from "./SettingsPrimitives";
 
+/** What a row is called, there and in the question before it goes. */
+const cronName = (job) => `${job.schedule} · ${job.method} ${job.path}`;
+const notificationName = (rule) =>
+  `${rule.kind || "webhook"}: ${(rule.events || []).join(", ")}`;
+
 function CronJobsCard({ deployment, canManage }) {
   const api = useDeploymentsApi();
   const [jobs, setJobs] = useState([]);
@@ -190,7 +195,7 @@ function CronJobsCard({ deployment, canManage }) {
                   >
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
                       <Typography typography="s2" sx={{ fontFamily: MONO_FONT, fontWeight: 600 }}>
-                        {job.schedule} · {job.method} {job.path}
+                        {cronName(job)}
                       </Typography>
                       <Chip
                         size="small"
@@ -237,7 +242,7 @@ function CronJobsCard({ deployment, canManage }) {
                           </Button>
                           <DangerButton
                             title="Delete this cron job?"
-                            description="It runs no more, and the list of its past runs is deleted with it."
+                            description={`${cronName(job)} runs no more, and the list of its past runs is deleted with it.`}
                             disabled={pending}
                             onConfirm={() => handleDelete(job.id)}
                             testId={`cron-delete-${job.id}`}
@@ -822,12 +827,12 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
                   }}
                 >
                   <Typography typography="s2">
-                    {(r.kind || "webhook")}: {(r.events || []).join(", ")}
+                    {notificationName(r)}
                   </Typography>
                   {canManage ? (
                     <DangerButton
                       title="Remove this notification?"
-                      description="Nobody is told about these events through it any more."
+                      description={`${notificationName(r)}. Nobody is told about these events through it any more.`}
                       disabled={pending}
                       onConfirm={() => handleDelete(r.id)}
                       testId={`notification-delete-${r.id}`}

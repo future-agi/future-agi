@@ -42,16 +42,21 @@ const reads = {
   }),
   listCronJobs: async () => [
     { id: "cron-1", schedule: "0 * * * *", method: "POST", path: "/tick" },
+    { id: "cron-2", schedule: "0 3 * * *", method: "POST", path: "/night" },
   ],
   listCronRuns: async () => [],
   listDeployHooks: async () => [{ id: "hook-1", name: "release" }],
   listRunNotices: async () => ({ notices: [], nextCursor: null }),
   listNotifications: async () => ({
-    rules: [{ id: "notif-1", kind: "slack", events: ["failed"] }],
+    rules: [
+      { id: "notif-1", kind: "slack", events: ["failed"] },
+      { id: "notif-2", events: ["live", "rolled_back"] },
+    ],
     targetKinds: {},
   }),
   listDomains: async () => [
     { hostname: "bot.example.com", state: "attached", certificate: "active" },
+    { hostname: "new.example.com", state: "pending", certificate: "none" },
   ],
   getGithubSource: async () => ({
     connected: true,
@@ -63,6 +68,7 @@ const reads = {
   listPreviews: async () => [],
   listAlerts: async () => [
     { id: "al-1", metric: "error_rate", threshold: 0.05, windowMinutes: 5 },
+    { id: "al-2", kind: "event", events: ["failed"] },
   ],
   listAlertNotificationTargets: async () => [],
 };
@@ -161,6 +167,10 @@ describe("what the settings take away", () => {
       await userEvent.click(await screen.findByTestId(button));
       const question = await screen.findByRole("dialog");
       expect(question).toHaveTextContent(lost);
+      // A screen reader reads it out with the title.
+      expect(question).toHaveAccessibleDescription(
+        expect.stringContaining(lost),
+      );
       await userEvent.click(
         within(question).getByRole("button", { name: "Cancel" }),
       );
@@ -176,6 +186,49 @@ describe("what the settings take away", () => {
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     },
   );
+
+  // The page behind is dark, and two rows ask the same question otherwise.
+  it.each([
+    ["access", "access-key-revoke-key-1", "Revoke the access key backend?"],
+    ["automation", "cron-delete-cron-1", "0 * * * * · POST /tick runs no more"],
+    [
+      "automation",
+      "cron-delete-cron-2",
+      "0 3 * * * · POST /night runs no more",
+    ],
+    [
+      "automation",
+      "deploy-hook-revoke-hook-1",
+      "Revoke the deploy hook release?",
+    ],
+    ["automation", "notification-delete-notif-1", "slack: failed."],
+    [
+      "automation",
+      "notification-delete-notif-2",
+      "webhook: live, rolled_back.",
+    ],
+    ["domains", "domain-remove-bot.example.com", "Remove bot.example.com?"],
+    ["general", "github-disconnect-btn", "Disconnect acme/agent?"],
+    ["health", "waiver-delete-vw-1", "Remove the waiver for GHSA-1?"],
+    ["health", "alert-delete-al-1", "error_rate > 0.05 (5m)."],
+    ["health", "alert-delete-al-2", "Lifecycle: failed."],
+  ])("in %s, %s says which one goes", async (section, button, which) => {
+    openSection(section, {});
+    await userEvent.click(await screen.findByTestId(button));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(which);
+  });
+
+  it("does not say that calls stop for an address that is not verified yet", async () => {
+    openSection("domains", {});
+    await userEvent.click(
+      await screen.findByTestId("domain-remove-new.example.com"),
+    );
+    const question = await screen.findByRole("dialog");
+    expect(question).toHaveTextContent(
+      "This address is not verified yet, so no calls reach greeter through it.",
+    );
+    expect(question).not.toHaveTextContent("no longer reach");
+  });
 
   // The answer to a second request is "not found": an error next to the success.
   it.each(BUTTONS)(

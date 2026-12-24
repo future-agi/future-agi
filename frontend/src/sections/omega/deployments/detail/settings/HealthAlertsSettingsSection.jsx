@@ -29,6 +29,12 @@ import {
   metadataVersionOf,
 } from "./SettingsPrimitives";
 
+/** What an alert is called, in its row and in the question before it goes. */
+const alertName = (rule) =>
+  rule.kind === "event"
+    ? `Lifecycle: ${(rule.events || []).join(", ")}`
+    : `${rule.metric} > ${rule.threshold} (${rule.windowMinutes}m)`;
+
 function HealthCheckCard({ deployment, canManage, onUpdated }) {
   const api = useDeploymentsApi();
   const existing = deployment.healthCheck || null;
@@ -800,9 +806,7 @@ function DeploymentAlertsCard({ deployment, canManage }) {
                 >
                   <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
                     <Typography typography="s2" fontWeight={600}>
-                      {rule.kind === "event"
-                        ? `Lifecycle: ${(rule.events || []).join(", ")}`
-                        : `${rule.metric} > ${rule.threshold} (${rule.windowMinutes}m)`}
+                      {alertName(rule)}
                     </Typography>
                     {rule.state ? (
                       <Chip
@@ -816,7 +820,7 @@ function DeploymentAlertsCard({ deployment, canManage }) {
                   {canManage ? (
                     <DangerButton
                       title="Delete this alert?"
-                      description="Nobody is told any more when this happens."
+                      description={`${alertName(rule)}. Nobody is told any more when this happens.`}
                       disabled={pending}
                       onConfirm={() => handleDelete(rule.id)}
                       testId={`alert-delete-${rule.id}`}

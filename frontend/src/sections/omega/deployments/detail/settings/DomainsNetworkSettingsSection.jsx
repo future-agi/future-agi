@@ -197,7 +197,11 @@ function CustomDomainsCard({ deployment, canManage }) {
                         ) : null}
                         <DangerButton
                           title={`Remove ${dom.hostname}?`}
-                          description={`Calls to this address no longer reach ${deployment.name}. To use it again, add and verify it once more.`}
+                          description={
+                            dom.state === "attached"
+                              ? `Calls to this address no longer reach ${deployment.name}. To use it again, add and verify it once more.`
+                              : `This address is not verified yet, so no calls reach ${deployment.name} through it. To use it later, add it again and verify it.`
+                          }
                           disabled={pending}
                           onConfirm={() => handleRemove(dom.hostname)}
                           testId={`domain-remove-${dom.hostname}`}

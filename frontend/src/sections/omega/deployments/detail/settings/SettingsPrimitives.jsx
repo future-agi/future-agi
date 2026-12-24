@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import React, { useRef, useState } from "react";
+import React, { useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -227,6 +227,7 @@ export function ConfirmDangerDialog({
   testId,
 }) {
   const [typed, setTyped] = useState("");
+  const lossId = useId();
   const canSubmit = !pending && (!requireText || typed === requireText);
 
   const handleClose = () => {
@@ -241,11 +242,13 @@ export function ConfirmDangerDialog({
       onClose={handleClose}
       maxWidth="xs"
       fullWidth
+      // Read out with the title: it says what is lost.
+      aria-describedby={lossId}
       data-testid={testId}
     >
       <DialogTitle sx={{ typography: "m1", fontWeight: 600 }}>{title}</DialogTitle>
       <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-        <Typography typography="s2" color="text.secondary">
+        <Typography id={lossId} typography="s2" color="text.secondary">
           {description}
         </Typography>
         {requireText ? (

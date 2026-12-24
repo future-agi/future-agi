@@ -661,7 +661,7 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
                   Rotate webhook secret
                 </Button>
                 <DangerButton
-                  title="Disconnect this repository?"
+                  title={`Disconnect ${source.repo || "this repository"}?`}
                   description={
                     // The server takes the previews down only for this kind.
                     source.mode === "public-webhook"
