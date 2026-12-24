@@ -557,8 +557,8 @@ describe("QueueDetailView bulk assignment", () => {
       screen.getByRole("button", { name: /remove selected \(1\)/i }),
     ).toBeInTheDocument();
 
-    await user.click(screen.getByText("All Item Statuses"));
-    await user.click(screen.getByRole("option", { name: /completed/i }));
+    await user.click(screen.getByPlaceholderText("All Item Statuses"));
+    await user.click(screen.getByRole("menuitem", { name: /completed/i }));
 
     expect(
       screen.queryByRole("button", { name: /remove selected/i }),
