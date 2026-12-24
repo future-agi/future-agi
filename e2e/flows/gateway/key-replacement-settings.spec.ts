@@ -79,6 +79,7 @@ test('GW-E2E-081: A replaced gateway key works like the old one, and a key that 
     await page.goto(KEYS_ROUTE);
     const refused = await rotate(guarded.name);
     expect(refused.status()).toBe(409);
+    // Once, in the dialog, and not in a message that goes away as well.
     await expect(page.getByText(/^This key cannot be replaced: .*a guardrail policy.* Use Rotate secret instead/))
       .toBeVisible();
     await expect(page.getByRole('button', { name: 'Rotate secret', exact: true })).toBeVisible();

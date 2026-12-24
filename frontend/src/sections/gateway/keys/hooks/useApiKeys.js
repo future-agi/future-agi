@@ -167,6 +167,8 @@ export function useRotateApiKey() {
   const mutation = useMutation({
     // Unmounting must not retain the show-once reply for the default cache TTL.
     gcTime: 0,
+    // The page says itself why a key was not replaced: no app-wide toast too.
+    meta: { errorHandled: true },
     mutationFn: async (key) => {
       if (typeof key?.id !== "string" || !key.id) {
         throw new Error("Key rotation is not permitted");
