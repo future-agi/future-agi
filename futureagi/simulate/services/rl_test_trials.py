@@ -1319,6 +1319,37 @@ def _speech_of(listing: dict[str, Any], tools: list[dict[str, Any]]) -> str | No
     )
 
 
+def system_prompt_for(
+    agent_prompt: str | None,
+    listing: dict[str, Any],
+    *,
+    speech: str | None,
+    terminal: str,
+    terminal_arg: str | None,
+) -> str:
+    """The system prompt a checkpoint is evaluated under.
+
+    The caller's own ``agent_prompt`` wins. Otherwise it is the environment's agent brief when the
+    tool listing serves one (``agent_brief``: the agent's role, the world's clock, its policy),
+    then how to speak and end: the same prompt agent-learning-kit's trainer adapter builds
+    (``fi/alk/trainer_adapters/trl.py`` ``_default_system_prompt``), so a checkpoint is never
+    evaluated under a different prompt than it trained on.
+    """
+    if agent_prompt:
+        return agent_prompt
+    if terminal_arg is not None and speech is None:
+        how = CORPUS_SYSTEM_PROMPT
+    else:
+        how = DEFAULT_PROMPT.format(
+            speech_line=(
+                f"Speak to the customer only by calling {speech}. " if speech else ""
+            ),
+            terminal=terminal,
+        )
+    brief = str(listing.get("agent_brief") or "").strip()
+    return f"{brief}\n\n{how}" if brief else how
+
+
 def _play(
     trial: Trial, evaluation: RlEvaluation, last_start: float
 ) -> tuple[float | None, str | None]:
@@ -1399,19 +1430,17 @@ def _play(
     customer_spoke = speech is not None
     if customer_spoke:
         rl_sessions.mark_customer_turn(session)
-    if evaluation.agent_prompt:
-        system_prompt = evaluation.agent_prompt
-    elif terminal_arg is not None and speech is None:
-        system_prompt = CORPUS_SYSTEM_PROMPT
-    else:
-        system_prompt = DEFAULT_PROMPT.format(
-            speech_line=(
-                f"Speak to the customer only by calling {speech}. " if speech else ""
-            ),
-            terminal=terminal,
-        )
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": system_prompt},
+        {
+            "role": "system",
+            "content": system_prompt_for(
+                evaluation.agent_prompt,
+                listing,
+                speech=speech,
+                terminal=terminal,
+                terminal_arg=terminal_arg,
+            ),
+        },
         {"role": "user", "content": prompt_content},
     ]
     episode = _Episode(trial, session, name)
