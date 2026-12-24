@@ -216,9 +216,13 @@ class TestPushedGrant:
             mcp["servers"] = servers
             config.mcp = mcp
 
-        write_config_version_with(
-            org, _readd_with_token, description="Re-add github with token", user=user
-        )
+        with vault.vault_write():
+            write_config_version_with(
+                org,
+                _readd_with_token,
+                description="Re-add github with token",
+                user=user,
+            )
 
         row.refresh_from_db()
         assert row.kind == AgentccMCPCredential.Kind.BEARER
