@@ -2397,6 +2397,43 @@ Regression sources:
 `pricing_dimensions_test.go`, `pricing_restore_test.go` and
 `pricecard_dimensions_test.go` under `agentcc-gateway/internal/`.
 
+### A charge on a prepaid key counts once
+
+A prepaid key is a managed key with its own balance in Redis. When Redis booked
+a charge but its answer was lost, or when the connection broke and the Redis
+client sent the command again, the key could pay twice.
+
+- Every charge on such a key now has an id, and Redis books an id once. The
+  charge without a hold, which had no id, uses the same script as the others.
+- A hold that is sent twice is taken once. Before, the second amount was never
+  given back, or the call was refused with a wrong 402.
+- A hold whose answer was lost ends with its call. Before, it blocked its amount
+  for 5 minutes.
+- A hold that a stopped gateway left behind comes back at the key's next call
+  after its 5 minutes. Before, the amount was lost when the key had no call
+  between 5 and 10 minutes after its last hold.
+- A charge that Redis refused or did not answer counts against the balance at
+  the key's next call. Before, a key could spend more than it had.
+- The gateway sends such a charge again every minute, and logs a warning with the
+  number of charges and releases that still wait. Before, it waited for the key's
+  next call or for the shutdown. Redis remembers a charge for an hour, so the
+  charge of a quiet key could count twice.
+- When Redis lost only a key's balance, an old hold no longer makes a balance out
+  of its own amount, and adds nothing to a balance that is seeded again.
+
+Two gaps stay. If a gateway cannot reach Redis for more than an hour after a lost
+answer, that charge can still count twice. Charges that wait in memory are lost
+when the process is killed.
+
+**Who notices:** nobody in normal operation. **What to do:** nothing.
+
+Proof: `lost_answer_test.go` under `agentcc-gateway/internal/plugins/credits/`,
+and `TestCreditStore_Redis_HoldOfAQuietKeyComesBack` and
+`TestCreditStore_Redis_HoldSentTwiceBelowZeroIsNoRefusal` in
+`agentcc-gateway/internal/redisstate/credits_test.go`, with the
+`TestCreditStore_Redis_DeadHold` and `TestCreditStore_Redis_SeedDuringACall` tests
+there.
+
 ### W4: your own MCP accounts
 
 The Integrations page's **Your accounts** panel lists only the signed-in
