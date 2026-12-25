@@ -33,6 +33,7 @@ import {
 } from "../fallbacks/fallbackSwitches";
 import { useAvailableModels } from "../hooks/useAvailableModels";
 import { storedRoutingOnly } from "./routingNotApplied";
+import { isModelTimeout, lowerTimeoutLimits } from "./modelTimeoutLimits";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { PROVIDER_LOCK_FAILOVER_NOTE } from "../constants/routing";
 import { atFieldSx, fieldRowSx } from "../components/frame/fieldRow";
@@ -111,8 +112,14 @@ const ConfigSection = ({
 
 // ---------- Main component ----------
 // `managedOffered` false: the deployment offers no managed models, so no
-// fallback can go to one.
-const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
+// fallback can go to one. `gatewayConfig` is the gateway's config read, for
+// the limits that stand above a model timeout.
+const RoutingConfigTab = ({
+  routing,
+  onChange,
+  managedOffered = true,
+  gatewayConfig,
+}) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const availableModels = useAvailableModels();
   const config = routing || {};
@@ -312,9 +319,11 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
   const modelTimeouts = config.model_timeouts || config.modelTimeouts || {};
   const [newTimeoutModel, setNewTimeoutModel] = useState("");
   const [newTimeoutValue, setNewTimeoutValue] = useState("");
+  const timeoutUnreadable =
+    newTimeoutValue.trim() !== "" && !isModelTimeout(newTimeoutValue);
 
   const handleAddModelTimeout = () => {
-    if (!newTimeoutModel.trim() || !newTimeoutValue.trim()) return;
+    if (!newTimeoutModel.trim() || !isModelTimeout(newTimeoutValue)) return;
     const updated = {
       ...modelTimeouts,
       [newTimeoutModel.trim()]: newTimeoutValue.trim(),
@@ -1196,7 +1205,9 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
         <Stack spacing={2}>
           <Typography typography="s1" color="text.secondary">
             Override the request timeout for models that need longer, such as
-            vision or code generation.
+            vision or code generation. The shortest limit wins: a
+            provider&apos;s own timeout and this gateway&apos;s maximum still
+            apply.
           </Typography>
 
           {Object.keys(modelTimeouts).length === 0 && (
@@ -1206,27 +1217,29 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
           )}
 
           {Object.entries(modelTimeouts).map(([model, timeout]) => (
-            <Stack
-              key={model}
-              direction="row"
-              spacing={1.5}
-              alignItems="center"
-            >
-              <Chip label={model} size="small" variant="outlined" />
-              <Typography variant="body2" color="text.secondary">
-                {timeout}
-              </Typography>
-              <IconButton
-                size="small"
-                aria-label={`Remove model timeout ${model}`}
-                onClick={() => handleRemoveModelTimeout(model)}
-              >
-                <Iconify
-                  icon="solar:trash-bin-trash-linear"
-                  width={16}
-                  color="text.secondary"
-                />
-              </IconButton>
+            <Stack key={model} spacing={0.5}>
+              <Stack direction="row" spacing={1.5} alignItems="center">
+                <Chip label={model} size="small" variant="outlined" />
+                <Typography variant="body2" color="text.secondary">
+                  {timeout}
+                </Typography>
+                <IconButton
+                  size="small"
+                  aria-label={`Remove model timeout ${model}`}
+                  onClick={() => handleRemoveModelTimeout(model)}
+                >
+                  <Iconify
+                    icon="solar:trash-bin-trash-linear"
+                    width={16}
+                    color="text.secondary"
+                  />
+                </IconButton>
+              </Stack>
+              {lowerTimeoutLimits(model, timeout, gatewayConfig).map((text) => (
+                <Typography key={text} typography="s2" color="warning.dark">
+                  {text}
+                </Typography>
+              ))}
             </Stack>
           ))}
 
@@ -1248,7 +1261,8 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
             <TextField
               size="small"
               label="Timeout"
-              helperText="e.g. 60s, 2m"
+              error={timeoutUnreadable}
+              helperText={timeoutUnreadable ? "Use 60s or 2m" : "e.g. 60s, 2m"}
               value={newTimeoutValue}
               onChange={(e) => setNewTimeoutValue(e.target.value)}
               onKeyDown={(e) => {

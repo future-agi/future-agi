@@ -194,7 +194,7 @@ const PAUSE_NOT_OFFERED = "Pause is not offered for this kind of usage.";
 // Where the pause does refuse something, that data is gone.
 const PAUSE_REFUSES = {
   observe_ingest_gb: "new traces and recordings",
-  object_storage_gb_month: "new recordings and files",
+  object_storage_gb_month: "new call recordings",
 };
 const pauseNotReliable = (scope) =>
   PAUSE_REFUSES[scope]
@@ -207,6 +207,14 @@ const pauseNotReliable = (scope) =>
 // Its second half is the refusal's own words (BUDGET_PAUSED).
 const TOTAL_SPEND_PAUSED =
   "Usage is paused for your organization because total spend reached this budget. Raise or remove the budget to continue.";
+// Said under Action when Pause is chosen. Usage is counted after the work, some
+// kinds minutes later. The step in flight finishes; the next one is refused.
+const PAUSE_IS_NOT_EXACT =
+  "A pause can take several minutes to start after the threshold is reached, so usage can end above it. Running work can stop partway.";
+// The Console asks before each of these, also in a sandbox that is running (a
+// snapshot is restored as a new sandbox). Simulations do not ask.
+const SANDBOX_PAUSE =
+  "A pause refuses new sandboxes in Omega Console, and new commands, snapshots, copies, size changes and wake-ups in the ones you have. It can take several minutes to start. Simulations can still use sandbox time, so usage can end above the threshold.";
 // What a total-spend budget counts, said under Threshold in the budget dialog
 // whatever the probe answers, and read out as the Threshold input's
 // description. AI Gateway → Budgets is the gateway's own Budgets page, as the
@@ -262,7 +270,7 @@ export default function BudgetManager() {
   const describedBy = canEdit ? undefined : reasonId;
   const thresholdErrorId = useId();
   const totalSpendCountsId = useId();
-  const pauseNotOfferedId = useId();
+  const actionNoteId = useId();
   const scopeLockedId = useId();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -271,6 +279,8 @@ export default function BudgetManager() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [draft, setNewBudget] = useState(EMPTY_BUDGET);
+  // The budget as it was when its form was opened.
+  const [openedBudget, setOpenedBudget] = useState(EMPTY_BUDGET);
 
   const queryClient = useQueryClient();
 
@@ -354,10 +364,18 @@ export default function BudgetManager() {
       setDialogOpen(false);
       enqueueSnackbar("Budget updated", { variant: "success" });
     },
-    onError: (error) =>
+    onError: (error, { data }) => {
+      // It may be stored although no answer came, so these fields count as
+      // changed from now on, also with the value the form was opened with.
+      setOpenedBudget((opened) => ({
+        ...opened,
+        ...Object.fromEntries(Object.keys(data).map((field) => [field, null])),
+      }));
+      readAgain();
       enqueueSnackbar(refusalText(error, "Failed to update budget"), {
         variant: "error",
-      }),
+      });
+    },
     meta: { errorHandled: true },
   });
 
@@ -382,13 +400,15 @@ export default function BudgetManager() {
   const handleOpenEdit = useCallback(
     (budget) => {
       if (!canEdit) return;
-      setEditingId(budget.id);
-      setNewBudget({
+      const shown = {
         name: budget.name,
         scope: budget.scope,
         threshold_value: String(budget.threshold_value),
         action: budget.action,
-      });
+      };
+      setEditingId(budget.id);
+      setNewBudget(shown);
+      setOpenedBudget(shown);
       setDialogOpen(true);
     },
     [canEdit],
@@ -442,7 +462,14 @@ export default function BudgetManager() {
       threshold_value: thresholdNormalized,
     };
     if (editingId) {
-      updateMutation.mutate({ id: editingId, data: payload });
+      // Only what was changed here: somebody else may have changed the rest
+      // while this form was open.
+      const data = Object.fromEntries(
+        Object.entries(payload).filter(
+          ([field, value]) => value !== openedBudget[field],
+        ),
+      );
+      updateMutation.mutate({ id: editingId, data });
     } else {
       createMutation.mutate(payload);
     }
@@ -451,6 +478,7 @@ export default function BudgetManager() {
     canSubmit,
     editingId,
     newBudget,
+    openedBudget,
     trimmedName,
     thresholdNormalized,
     updateMutation,
@@ -460,6 +488,18 @@ export default function BudgetManager() {
   // a total-spend budget, by the line that says what total spend counts.
   // Any other valid or empty Threshold has no description.
   const isTotalSpend = newBudget.scope === "total_spend";
+  // Nothing is said about when a pause starts that may never come: on a kind
+  // the plan does not count, or where the billing package has not said so.
+  const pauseWillCome =
+    newBudget.action === "pause" &&
+    (isTotalSpend
+      ? totalSpendEnforced
+      : reply?.scopes?.some((s) => s.value === scope.value));
+  let actionNote;
+  if (!canPause(scope)) actionNote = PAUSE_NOT_OFFERED;
+  else if (pauseWillCome)
+    actionNote =
+      scope.value === "sandbox_vcpu_hours" ? SANDBOX_PAUSE : PAUSE_IS_NOT_EXACT;
   const thresholdDescribedBy =
     [thresholdIsInvalid && thresholdErrorId, isTotalSpend && totalSpendCountsId]
       .filter(Boolean)
@@ -849,9 +889,7 @@ export default function BudgetManager() {
                 value={newBudget.action}
                 label="Action"
                 SelectDisplayProps={{
-                  "aria-describedby": canPause(scope)
-                    ? undefined
-                    : pauseNotOfferedId,
+                  "aria-describedby": actionNote ? actionNoteId : undefined,
                 }}
                 onChange={(e) =>
                   setNewBudget({ ...newBudget, action: e.target.value })
@@ -865,10 +903,8 @@ export default function BudgetManager() {
                   <MenuItem value="pause">Pause — block further usage</MenuItem>
                 )}
               </Select>
-              {!canPause(scope) && (
-                <FormHelperText id={pauseNotOfferedId}>
-                  {PAUSE_NOT_OFFERED}
-                </FormHelperText>
+              {actionNote && (
+                <FormHelperText id={actionNoteId}>{actionNote}</FormHelperText>
               )}
             </FormControl>
           </Stack>

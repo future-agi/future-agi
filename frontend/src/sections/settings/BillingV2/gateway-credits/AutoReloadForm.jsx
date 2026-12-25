@@ -143,10 +143,13 @@ export default function AutoReloadForm({ summary, canBuy }) {
     if (reloadUnread || cardsUnread(reload)) cardProblem = CARD_UNREADABLE_TEXT;
     else cardProblem = reload ? CARD_MISSING_TEXT : CARD_READING_TEXT;
   }
-  // Cloud billing also asks for the card itself, so its answer comes first.
+  // Cloud billing also asks for the card itself, so its answer comes first. It
+  // can be on without this account: then an earlier reload runs, not this one.
   const reason = reload
     ? {
-        code: reload.enabled ? reload.idle_reason : reload.last_failure_reason,
+        code: reload.enabled
+          ? savedOn && reload.idle_reason
+          : reload.last_failure_reason,
         enabled: !!reload.enabled,
       }
     : { code: summary.auto_reload?.disabled_reason, enabled: savedOn };

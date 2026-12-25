@@ -265,15 +265,29 @@ def appealed(target_type: str, target_id: str) -> dict:
     return {"state": state, "nextStep": step}
 
 
-def _upload_again(submission: Submission) -> str:
-    """What the publisher of a rejected upload can do without being refused again."""
-    again = "upload the version again"
-    if submission.name and refs.version_taken(
-        {"entry__publisher": submission.publisher, "entry__name": submission.name},
-        submission.version,
-    ):
-        again = "upload it with a new version number, because this one is taken"
-    if submission.publisher.suspended_at is not None:
+def _upload_again(submission: Submission) -> str | None:
+    """What the publisher of a rejected upload can do without being refused again, and what has to
+    happen on the Hub before that."""
+    publisher, name = submission.publisher, submission.name
+    if publisher.erased_at is not None:
+        return None
+    moved = refs.moved_to_for(publisher.handle, name) if name else None
+    handle, _, name = moved.partition("/") if moved else (publisher.handle, "", name)
+    if handle != publisher.handle:
+        again = (
+            f"upload it under another name, because the entry belongs to @{handle} now"
+        )
+        entry = None
+    else:
+        rows = Entry.objects.select_related("publisher").filter(publisher=publisher)
+        entry = rows.filter(name=name).first() if name else None
+        target = f" as {moved}" if moved else ""
+        again = f"upload the version again{target}"
+        if entry and refs.version_taken({"entry": entry}, submission.version):
+            again = f"upload it{target} with a new version number, because this one is taken"
+    if entry and entry.status == Entry.Status.REMOVED:
+        return f"{_restore_step(entry)} Then the publisher can {again}."
+    if publisher.suspended_at is not None:
         return f"{UNSUSPEND}, then the publisher can {again}."
     return f"The publisher can {again}."
 
@@ -295,14 +309,19 @@ def _restore_step(entry: Entry) -> str:
 def _version_step(version: Version) -> str:
     """A version is removed with its entry; one that was yanked before is yanked again then."""
     entry = version.entry
-    if entry.status == Entry.Status.REMOVED:
-        restore = _restore_step(entry)
-        return f"{restore} {UNDO_YANK}." if version.yanked_at else restore
-    # The yank cannot be undone while its files are blocked.
-    blocked = blocklist.is_blocked(version.digest, version.bundle_sha256)
+    removed = entry.status == Entry.Status.REMOVED
+    restore = f"{_restore_step(entry)} " if removed else ""
+    if restore and not version.yanked_at:
+        return restore.strip()
+    # The yank cannot be undone while its files are blocked. A restore lifts the block of the
+    # removal, not one that somebody set for another reason.
+    blocked = blocklist.is_blocked(
+        version.digest, version.bundle_sha256, besides=entry if removed else None
+    )
     lift = "Lift its block on the Blocklist page. " if blocked else ""
-    later = " when it is public again" if entry.status == Entry.Status.UNLISTED else ""
-    return f"{lift}{UNDO_YANK}{later}."
+    off = entry.status == Entry.Status.UNLISTED or moderation.unlisted_before(entry)
+    later = " when it is public again" if off else ""
+    return f"{restore}{lift}{UNDO_YANK}{later}."
 
 
 def _entries_to_restore(publisher: Publisher) -> str | None:

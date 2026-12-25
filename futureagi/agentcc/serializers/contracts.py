@@ -283,8 +283,19 @@ class GatewayProviderStatusSerializer(serializers.Serializer):
     )
     models = serializers.ListField(child=serializers.JSONField(), required=False)
     request_count = serializers.IntegerField(required=False)
-    avg_latency = serializers.FloatField(required=False)
+    avg_latency = serializers.FloatField(
+        required=False,
+        allow_null=True,
+        help_text="In milliseconds; null when none of the requests reached the provider.",
+    )
     error_rate = serializers.FloatField(required=False)
+    recent_calls = serializers.IntegerField(
+        required=False,
+        help_text="Your organization's own requests to the provider in the last 5 minutes.",
+    )
+    recent_failures = serializers.IntegerField(
+        required=False, help_text="How many of recent_calls failed at the provider."
+    )
     pushed = serializers.BooleanField(
         required=False,
         help_text=(

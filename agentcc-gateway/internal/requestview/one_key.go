@@ -3,7 +3,8 @@ package requestview
 import "github.com/futureagi/agentcc-gateway/internal/models"
 
 // The fields that a view reads as text, or by which it finds the text, in a
-// body that is sent as the client wrote it.
+// body that is sent as the client wrote it. responsesShape also has the fields
+// that decide how the call runs and what it is counted under.
 var (
 	partShape = &models.KeyShape{
 		Fields: []string{
@@ -18,7 +19,7 @@ var (
 
 	responsesShape = &models.KeyShape{
 		OnlyFields: true,
-		Fields:     []string{"instructions", "input", "prompt", "tools"},
+		Fields:     []string{"instructions", "input", "prompt", "tools", "stream", "background", "metadata", "session_id"},
 		In: map[string]*models.KeyShape{
 			"tools": toolShape,
 			"prompt": {
@@ -62,7 +63,7 @@ var (
 )
 
 // ResponsesOneKey is body, a Responses API body that is valid JSON, with each
-// field that a view reads written once, and no key repeated in its value
+// field of responsesShape written once, and no key repeated in its value
 // (models.OneKeyPerField). The body's other fields stay as they came.
 func ResponsesOneKey(body []byte) []byte { return models.OneKeyPerField(body, responsesShape) }
 

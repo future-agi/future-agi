@@ -14,13 +14,17 @@ import (
 // messagesRoutingChain reports whether native pass-through would skip a chain
 // that chat runs. These requests use canonical attempts and Messages rendering;
 // a single native call keeps its lossless pass-through (including beta fields).
+// So does one whose only chain is that of the model without its provider: the
+// canonical path changes what the provider and the caller get, and a chain saved
+// under another name is no reason to do that to a call the provider answers.
 func (h *Handlers) messagesRoutingChain(rc *models.RequestContext, orgCfg *tenant.OrgConfig) bool {
-	if rc.Metadata["auto_model"] != "" || len(h.effectiveFallbackPlan(rc, rc.FallbackRoute())) > 0 ||
+	if rc.Metadata["auto_model"] != "" ||
 		h.effectiveFailover(orgCfg).IsEnabled() ||
 		(orgCfg != nil && orgCfg.Routing != nil && customerRoutingOn(orgCfg.Routing)) {
 		return true
 	}
-	return false
+	return len(h.effectiveFallbackPlan(rc, rc.FallbackRoute())) > 0 &&
+		!h.onlyPlainFallbackPlan(rc, rc.FallbackRoute())
 }
 
 func messagesRoutingTranslationUnsupported() *models.APIError {
