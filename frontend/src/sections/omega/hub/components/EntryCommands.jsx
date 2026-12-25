@@ -303,7 +303,7 @@ export function TryOneNow({ entry, why, loading = false }) {
         <Box data-testid="hub-try-one-foot" sx={TRY_FOOT_SX}>
           {entry.noKeyNeeded && (
             <Typography typography="s2" color="text.secondary">
-              Runs without a key
+              Never needs a key
             </Typography>
           )}
           {commands && (

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
@@ -19,15 +19,23 @@ import EmailVerifyNotice from "./EmailVerifyNotice";
 // The private report form (SPEC §6.6): one way, to Future AGI maintainers.
 // The reporter sees "Received", then one outcome email. Nothing is public.
 export default function ReportDialog({ open, onClose, entryRef, version }) {
-  const [reason, setReason] = useState("security");
+  const [reason, setReason] = useState("");
   const [details, setDetails] = useState("");
   const report = useReport();
   const { data: rules } = useHubRules();
   const length = details.trim().length;
-  const valid = length >= REASON_MIN && length <= REASON_MAX;
-  const close = () => {
+  const valid = reason && length >= REASON_MIN && length <= REASON_MAX;
+  const received = useRef(0);
+  // The words stay while the page is open, unless they were sent. The second
+  // press of a double click can fall beside the box, which is smaller once
+  // the report is received: it does not close it before anybody reads that.
+  const close = (_, why) => {
+    if (why === "backdropClick" && Date.now() - received.current < 1000) return;
+    if (report.isSuccess) {
+      setDetails("");
+      setReason("");
+    }
     report.reset();
-    setDetails("");
     onClose();
   };
   return (
@@ -63,6 +71,8 @@ export default function ReportDialog({ open, onClose, entryRef, version }) {
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               size="small"
+              inputProps={{ "data-testid": "hub-report-reason" }}
+              helperText={reason ? undefined : "Choose a reason."}
             >
               {REPORT_REASONS.map((item) => (
                 <MenuItem key={item.value} value={item.value}>
@@ -107,12 +117,19 @@ export default function ReportDialog({ open, onClose, entryRef, version }) {
             variant="contained"
             disabled={!valid || report.isPending}
             onClick={() =>
-              report.mutate({
-                entry: entryRef,
-                version: version || undefined,
-                reason,
-                details: details.trim(),
-              })
+              report.mutate(
+                {
+                  entry: entryRef,
+                  version: version || undefined,
+                  reason,
+                  details: details.trim(),
+                },
+                {
+                  onSuccess: () => {
+                    received.current = Date.now();
+                  },
+                },
+              )
             }
             data-testid="hub-report-send"
           >
