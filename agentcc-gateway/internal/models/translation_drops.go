@@ -7,7 +7,8 @@ import (
 
 // ResponsesOmittedParams names the chat parameters set on req that the
 // Responses route omits: stop, seed, logprobs, top_logprobs, the penalties,
-// logit_bias, n > 1, prediction and web_search_options. A value that changes nothing (a zero penalty, logprobs
+// logit_bias, n > 1, prediction, web_search_options, and Azure's data_sources and
+// user_security_context. A value that changes nothing (a zero penalty, logprobs
 // false, an empty stop, a logit_bias of zeros, n of 1) is not counted. It is
 // the one support table for the provider's dispatch warning and for notes a
 // response-cache hit reports about the request it answers.
@@ -43,7 +44,7 @@ func ResponsesOmittedParams(req *ChatCompletionRequest) []string {
 	if req.N != nil && *req.N > 1 {
 		params = append(params, "n")
 	}
-	for _, name := range []string{"prediction", "web_search_options"} {
+	for _, name := range []string{"prediction", "web_search_options", "data_sources", "user_security_context"} {
 		if raw := req.Extra[name]; len(raw) > 0 && string(raw) != "null" {
 			params = append(params, name)
 		}

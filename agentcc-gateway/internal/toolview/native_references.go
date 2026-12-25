@@ -5,12 +5,15 @@ import "github.com/futureagi/agentcc-gateway/internal/models"
 // Reference checks follow protocol locations, never arbitrary strings or opaque
 // extension objects. Unknown selectors/items and ID-only history stay closed:
 // removing a declaration cannot silently invalidate an unresolvable reference.
+// The result of a call that stands before it in the body is no such reference:
+// the call names its tool.
 func nativeReferences(protocol models.NativeProtocol, root *nativeNode, functions map[string]bool) bool {
 	if nativeReferenceFields(root) {
 		return true
 	}
 	switch protocol {
 	case models.NativeMessages, models.NativeResponses:
+		calls := map[string]bool{} // the ids of the calls so far, each to a tool that stays
 		if root.field("toolChoice") != nil || root.field("toolConfig") != nil || root.field("tool_config") != nil {
 			return true
 		}
@@ -18,11 +21,11 @@ func nativeReferences(protocol models.NativeProtocol, root *nativeNode, function
 			return true
 		}
 		if protocol == models.NativeMessages {
-			if nativeContent(root.field("system"), protocol, functions) {
+			if nativeContent(root.field("system"), protocol, functions, calls) {
 				return true
 			}
 			return nativeSequence(root.field("messages"), false, func(message *nativeNode) bool {
-				return nativeReferenceFields(message) || nativeContent(message.field("content"), protocol, functions)
+				return nativeReferenceFields(message) || nativeContent(message.field("content"), protocol, functions, calls)
 			})
 		}
 		if root.field("previous_response_id") != nil || root.field("conversation") != nil {
@@ -44,9 +47,12 @@ func nativeReferences(protocol models.NativeProtocol, root *nativeNode, function
 				if item.field("role").str() == "" {
 					return true
 				}
-				return nativeContent(item.field("content"), protocol, functions)
+				return nativeContent(item.field("content"), protocol, functions, calls)
 			case "function_call":
+				calls[item.field("call_id").str()] = true
 				return nativeUnresolvedFunction(item.field("name"), functions)
+			case "function_call_output":
+				return !nativeResultOf(item.field("call_id"), item.field("output"), protocol, calls)
 			case "reasoning":
 				return !nativeReasoningItem(item)
 			default:
@@ -128,24 +134,43 @@ func nativeSequence(n *nativeNode, singleton bool, check func(*nativeNode) bool)
 
 // References in these fields are not native declarations or free-form text.
 // Call this only on protocol containers, never on extension/payload objects.
-func nativeReferenceFields(n *nativeNode) bool {
+func nativeReferenceFields(n *nativeNode) bool { return nativeReferenceFieldsBut(n, "") }
+
+// nativeReferenceFieldsBut is nativeReferenceFields for a block whose own field
+// known is.
+func nativeReferenceFieldsBut(n *nativeNode, known string) bool {
 	for _, key := range []string{"functionCall", "function_call", "functionResponse", "function_response", "tool_calls", "tool_call_id", "tool_use_id"} {
-		if n.field(key) != nil {
+		if key != known && n.field(key) != nil {
 			return true
 		}
 	}
 	return false
 }
 
-func nativeContent(n *nativeNode, protocol models.NativeProtocol, functions map[string]bool) bool {
+// nativeResultOf reports whether id names one of calls and result, what the tool
+// answered, holds nothing that can refer to a tool.
+func nativeResultOf(id, result *nativeNode, protocol models.NativeProtocol, calls map[string]bool) bool {
+	if id.str() == "" || !calls[id.str()] {
+		return false
+	}
+	return !nativeContent(result, protocol, nil, nil)
+}
+
+func nativeContent(n *nativeNode, protocol models.NativeProtocol, functions, calls map[string]bool) bool {
 	if n != nil && n.kind == '"' {
 		return false
 	}
 	return nativeSequence(n, false, func(part *nativeNode) bool {
+		if protocol == models.NativeMessages && part.field("type").str() == "tool_result" && !nativeReferenceFieldsBut(part, "tool_use_id") {
+			return !nativeResultOf(part.field("tool_use_id"), part.field("content"), protocol, calls)
+		}
 		if nativeReferenceFields(part) {
 			return true
 		}
 		if protocol == models.NativeMessages && part.field("type").str() == "tool_use" {
+			if calls != nil {
+				calls[part.field("id").str()] = true
+			}
 			return nativeUnresolvedFunction(part.field("name"), functions)
 		}
 		return !nativeNonToolPart(part, protocol)

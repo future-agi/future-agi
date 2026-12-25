@@ -9967,6 +9967,10 @@ export type SpendSummaryResultApiOrgs = { [key: string]: SpendSummaryOrgApi };
 export interface SpendSummaryResultApi {
   period: SpendSummaryResultApiPeriod;
   period_start: string;
+  /** As in the query, when it was sent. */
+  since?: string;
+  /** As in the query, when it was sent. */
+  until?: string;
   orgs: SpendSummaryResultApiOrgs;
   /** Sent when page_size is set. Empty on the last page. */
   next_cursor?: string;
@@ -63464,6 +63468,8 @@ export interface RlUiRunRowApi {
   credits: string | null;
   credits_partial: boolean;
   held_out: RlUiHeldOutSummaryApi | null;
+  /** The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one. */
+  reward_versions: string[];
   started_at: string;
   ended_at: string | null;
 }
@@ -98427,6 +98433,14 @@ export type AgentccSpendSummaryListParams = {
    * Answer for this organization only. orgs is empty when it has no spend.
    */
   org_id?: string;
+  /**
+   * Count only the requests of the period that started at this time or later.
+   */
+  since?: string;
+  /**
+   * Count only the requests of the period that started before this time.
+   */
+  until?: string;
   /**
    * The most organizations in one answer. Without it, one answer has all of them.
    * @minimum 1

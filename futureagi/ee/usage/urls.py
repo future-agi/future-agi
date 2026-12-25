@@ -11,10 +11,9 @@ a billing price catalog is present). Mounted at ``usage/`` (``tfc/urls.py``).
 """
 
 from django.apps import apps
-from django.conf import settings
 from django.urls import path
 
-from ee.usage.services.rating import CATALOG_FILE, catalog_dir
+from ee.usage.services.rating import CATALOG_FILE, catalog_dir, is_cloud
 from ee.usage.views.custom_billing import CustomBillingSummaryView
 from ee.usage.views.ledger_ingest import UsageEventIngestView
 from ee.usage.views.ledger_read import (
@@ -35,14 +34,14 @@ from ee.usage.views.sandbox_entitlement import SandboxEntitlementView
 
 def _has_ledger_catalog() -> bool:
     """Expose ``ledger/v1/*`` routes only when Cloud or a price catalog is configured."""
-    if apps.is_installed("ee.cloud.control_plane"):
+    if is_cloud():
         return True
-    configured = getattr(settings, "BILLING_PRICE_CATALOG_DIR", None)
-    if configured:
-        cdir = catalog_dir()
-        return cdir.is_dir() and any(CATALOG_FILE.match(p.name) for p in cdir.iterdir())
     cdir = catalog_dir()
-    return cdir.is_dir() and any(CATALOG_FILE.match(p.name) for p in cdir.iterdir())
+    return (
+        cdir is not None
+        and cdir.is_dir()
+        and any(CATALOG_FILE.match(p.name) for p in cdir.iterdir())
+    )
 
 
 urlpatterns: list[path] = [

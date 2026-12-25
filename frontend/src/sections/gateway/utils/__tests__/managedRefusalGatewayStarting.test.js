@@ -45,6 +45,15 @@ describe("gateway starting refusal row", () => {
     ).toEqual(mapped);
   });
 
+  it("asks to wait, not for an administrator, while a budget's spend is still read", () => {
+    const mapped = classify(503, "budget_state_unavailable", {
+      reason: "spend_not_read",
+      remedy_hint: "retry",
+    });
+    expect(mapped.title).toBe("Budget state is unavailable");
+    expect(mapped.action).toEqual({ label: "Try again once after waiting" });
+  });
+
   it("omits Retry-After when header is absent or malformed", () => {
     for (const retryAfter of [undefined, null, "", "not-a-number", "-1"]) {
       const mapped = classify(503, "gateway_starting", {
