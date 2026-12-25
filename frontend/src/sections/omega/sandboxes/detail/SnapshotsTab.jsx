@@ -85,12 +85,33 @@ function RestoreDialog({ sandbox, caps, snapshot, onClose }) {
       },
     },
   );
+  const content = useRef(null);
+  const refusal = useRef(null);
   const network = useRestoreNetwork({
     sandbox,
     caps,
     error: restore.error,
     sending: restore.isPending,
   });
+  // A button that is off while it sends, or a choice that goes away, takes the
+  // keyboard's place with it: go on at the refusal, else at the first choice.
+  const said = restore.error;
+  const offered = network.choice?.choices.join() ?? "";
+  const before = useRef({ said, offered });
+  useEffect(() => {
+    const { current } = before;
+    before.current = { said, offered };
+    const place = document.activeElement;
+    const isLost =
+      !place ||
+      place === document.body ||
+      place.disabled ||
+      place.contains(content.current);
+    if (!isLost) return;
+    if (said && said !== current.said) refusal.current?.focus();
+    else if (current.offered && offered && offered !== current.offered)
+      content.current?.querySelector("[aria-pressed]")?.focus();
+  }, [said, offered]);
   const submit = () =>
     restore.press({
       ...(name.trim() ? { name: name.trim() } : {}),
@@ -106,7 +127,10 @@ function RestoreDialog({ sandbox, caps, snapshot, onClose }) {
       <DialogTitle sx={{ typography: "m3" }}>
         Restore as a new sandbox
       </DialogTitle>
-      <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+      <DialogContent
+        ref={content}
+        sx={{ display: "flex", flexDirection: "column", gap: 2 }}
+      >
         <Typography typography="s1" color="text.secondary">
           {snapshot.subpath
             ? `A restore of this snapshot gives back only ${onlyPath(snapshot)}. A new sandbox starts with that and no other files,`
@@ -126,6 +150,9 @@ function RestoreDialog({ sandbox, caps, snapshot, onClose }) {
           <Typography
             typography="s2"
             color={isMade(restore.error) ? "text.secondary" : "error.main"}
+            ref={refusal}
+            tabIndex={-1}
+            sx={{ outline: "none" }}
             data-testid="restore-error"
           >
             {networkRefusalText(restore.error) ??
