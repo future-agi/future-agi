@@ -305,68 +305,40 @@ func convertUserMessage(blocks []ContentBlock) ([]models.Message, error) {
 }
 
 // buildToolMessage creates a single role:"tool" Message for all tool_result
-// blocks that share a tool_use_id. Multiple results are collapsed into one
-// message with an array content body.
+// blocks that share a tool_use_id. Several results become one text, or one list
+// of parts when one of them has a picture in it.
 func buildToolMessage(toolUseID string, results []ContentBlock) (models.Message, error) {
-	if len(results) == 1 {
-		// Simple case: single tool result.
-		content, err := toolResultContent(results[0])
-		if err != nil {
-			return models.Message{}, err
-		}
-		return models.Message{
-			Role:       "tool",
-			ToolCallID: toolUseID,
-			Content:    content,
-		}, nil
+	msg := models.Message{Role: "tool", ToolCallID: toolUseID}
+	var texts []string
+	var blocks []ContentBlock
+	var pictures bool
+	for _, r := range results {
+		msg.IsError = msg.IsError || r.IsError
+		text, nested := toolResultBlocks(r)
+		texts = append(texts, text)
+		blocks = append(blocks, nested...)
+		pictures = pictures || slices.ContainsFunc(nested, func(b ContentBlock) bool { return b.Type == "image" })
 	}
-
-	// Multiple results collapsed into one content string (concatenation).
-	var sb strings.Builder
-	for i, r := range results {
-		if i > 0 {
-			sb.WriteString("\n")
-		}
-		if r.Content != nil {
-			var s string
-			if err := json.Unmarshal(r.Content, &s); err == nil {
-				sb.WriteString(s)
-				continue
-			}
-		}
-		if r.Text != "" {
-			sb.WriteString(r.Text)
-		}
+	var err error
+	if pictures {
+		msg.Content, err = convertContentParts(blocks)
+	} else {
+		msg.Content, err = json.Marshal(strings.Join(texts, "\n"))
 	}
-	content, _ := json.Marshal(sb.String())
-	return models.Message{
-		Role:       "tool",
-		ToolCallID: toolUseID,
-		Content:    content,
-	}, nil
+	return msg, err
 }
 
-// toolResultContent extracts the OpenAI content from a single tool_result block.
-func toolResultContent(b ContentBlock) (json.RawMessage, error) {
+// toolResultBlocks is the content of one tool_result block, as text and as
+// blocks.
+func toolResultBlocks(b ContentBlock) (string, []ContentBlock) {
+	text := b.Text
 	if b.Content != nil {
-		// content can be a string or an array of blocks.
-		var s string
-		if err := json.Unmarshal(b.Content, &s); err == nil {
-			return json.Marshal(s)
-		}
-		// Array of nested blocks — extract text.
 		var nested []ContentBlock
-		if err := json.Unmarshal(b.Content, &nested); err == nil {
-			return json.Marshal(extractText(nested))
+		if json.Unmarshal(b.Content, &text) != nil && json.Unmarshal(b.Content, &nested) == nil {
+			return extractText(nested), nested
 		}
-		// Fall through: return raw.
-		return b.Content, nil
 	}
-	if b.Text != "" {
-		return json.Marshal(b.Text)
-	}
-	empty, _ := json.Marshal("")
-	return empty, nil
+	return text, []ContentBlock{{Type: "text", Text: text}}
 }
 
 // convertAssistantMessage handles role:"assistant" turns. It:

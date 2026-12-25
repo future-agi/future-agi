@@ -32,8 +32,8 @@ func messagesRoutingTranslationUnsupported() *models.APIError {
 		"This Messages request contains native-only fields that cannot be preserved by the configured routing chain. Use a canonical-compatible Messages request or a route without automatic routing, retries or fallbacks.")
 }
 
-// messagesToolResultTranslationError applies the translator's text-only nested
-// tool-result boundary to ALL canonical routes, not only native providers with
+// messagesToolResultTranslationError applies the translator's nested tool-result
+// boundary (text and pictures) to ALL canonical routes, not only native providers with
 // routing enabled. Keep this separate from the native-field allowlist below:
 // canonical routes also support gateway metadata such as session_id.
 // It also refuses what the translator would otherwise lose without a word: an
@@ -62,7 +62,7 @@ func messagesToolResultTranslationError(body []byte) *models.APIError {
 			if block.Type == "tool_result" && block.Content != nil && !messagesRoutableContent(block.Content, true) {
 				if messagesToolResultHasMedia(block.Content) {
 					return models.ErrBadRequest(anthropicfmt.CodeToolResultMediaUnsupported,
-						"Images or other media inside tool_result blocks can't be sent to this model's provider through /v1/messages in this release. Use an Anthropic model with native pass-through (without automatic routing, retries or fallbacks), or put the image in a user content block outside tool_result.")
+						"Documents, audio or video inside tool_result blocks can't be sent to this model's provider through /v1/messages in this release. Use an Anthropic model with native pass-through (without automatic routing, retries or fallbacks), or put the document in a user content block outside tool_result.")
 				}
 				return messagesRoutingTranslationUnsupported()
 			}
@@ -120,7 +120,7 @@ func messagesToolResultHasMedia(raw json.RawMessage) bool {
 			continue
 		}
 		switch kind {
-		case "image", "document", "audio", "video":
+		case "document", "audio", "video":
 			return true
 		}
 	}
@@ -196,8 +196,8 @@ func messagesString(raw json.RawMessage) bool {
 	return len(raw) > 0 && raw[0] == '"' && json.Unmarshal(raw, &text) == nil
 }
 
-// toolResult restricts nested blocks to the text that toolResultContent in
-// the canonical translator preserves. Top-level images remain routable.
+// toolResult restricts nested blocks to the text and the pictures that
+// toolResultBlocks in the canonical translator preserves.
 func messagesRoutableContent(raw json.RawMessage, toolResult bool) bool {
 	if messagesString(raw) {
 		return true
@@ -209,7 +209,7 @@ func messagesRoutableContent(raw json.RawMessage, toolResult bool) bool {
 	for _, block := range blocks {
 		var kind string
 		_ = json.Unmarshal(block["type"], &kind)
-		if toolResult && kind != "text" {
+		if toolResult && kind != "text" && kind != "image" {
 			return false
 		}
 		switch kind {
@@ -228,7 +228,7 @@ func messagesRoutableContent(raw json.RawMessage, toolResult bool) bool {
 				return false
 			}
 		case "tool_result":
-			if !messagesOnlyFields(block, "type tool_use_id content") || !messagesRoutableContent(block["content"], true) {
+			if !messagesOnlyFields(block, "type tool_use_id content is_error") || !messagesRoutableContent(block["content"], true) {
 				return false
 			}
 		default:

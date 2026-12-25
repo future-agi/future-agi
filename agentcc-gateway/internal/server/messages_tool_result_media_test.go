@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-const wantMessagesToolResultMediaMessage = "Images or other media inside tool_result blocks can't be sent to this model's provider through /v1/messages in this release. Use an Anthropic model with native pass-through (without automatic routing, retries or fallbacks), or put the image in a user content block outside tool_result."
+const wantMessagesToolResultMediaMessage = "Documents, audio or video inside tool_result blocks can't be sent to this model's provider through /v1/messages in this release. Use an Anthropic model with native pass-through (without automatic routing, retries or fallbacks), or put the document in a user content block outside tool_result."
 
 const wantMessagesRoutingTranslationMessage = "This Messages request contains native-only fields that cannot be preserved by the configured routing chain. Use a canonical-compatible Messages request or a route without automatic routing, retries or fallbacks."
 
@@ -40,11 +40,11 @@ func TestMessagesToolResultRefusalClassification(t *testing.T) {
 	}{
 		{"string", `"result"`, ""},
 		{"text", `[{"type":"text","text":"result"}]`, ""},
-		{"image", `[{"type":"image","source":{"type":"url","url":"https://example.invalid/image.png"}}]`, "messages_tool_result_media_unsupported"},
+		{"image", `[{"type":"image","source":{"type":"url","url":"https://example.invalid/image.png"}}]`, ""},
 		{"document", `[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"cGRm"}}]`, "messages_tool_result_media_unsupported"},
 		{"audio", `[{"type":"audio","source":{"type":"base64","media_type":"audio/wav","data":"YXVkaW8="}}]`, "messages_tool_result_media_unsupported"},
 		{"video", `[{"type":"video","source":{"type":"url","url":"https://example.invalid/video.mp4"}}]`, "messages_tool_result_media_unsupported"},
-		{"annotated_text_and_image", `[{"type":"text","text":"result","cache_control":{"type":"ephemeral"}},{"type":"image","source":{"type":"url","url":"https://example.invalid/image.png"}}]`, "messages_tool_result_media_unsupported"},
+		{"annotated_text_and_image", `[{"type":"text","text":"result","cache_control":{"type":"ephemeral"}},{"type":"image","source":{"type":"url","url":"https://example.invalid/image.png"}}]`, "messages_routing_translation_unsupported"},
 		{"tool_use", `[{"type":"tool_use","id":"nested","name":"capture","input":{}}]`, "messages_routing_translation_unsupported"},
 		{"tool_result", `[{"type":"tool_result","tool_use_id":"nested","content":"result"}]`, "messages_routing_translation_unsupported"},
 		{"invalid_type", `[{"type":42,"text":"result"}]`, "messages_routing_translation_unsupported"},

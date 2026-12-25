@@ -96,6 +96,7 @@ type ContentBlock struct {
 	// tool_result (user side)
 	ToolUseID string          `json:"tool_use_id,omitempty"`
 	Content   json.RawMessage `json:"content,omitempty"` // string or []ContentBlock
+	IsError   bool            `json:"is_error,omitempty"`
 
 	// thinking
 	Thinking  string `json:"thinking,omitempty"`
