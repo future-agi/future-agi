@@ -7,6 +7,89 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### An event from a connected app waits while its receiver is away
+
+- The gateway keeps an accepted trigger event and sends it again until the
+  receiver takes it: after 1, 5 and 30 seconds, after 2, 5, 15 and 30 minutes,
+  then every hour up to 24 hours. Before, it gave the event up after 30 seconds.
+  A test event is still given up after two minutes.
+- Every attempt has the same delivery id. When only the answer was late, the
+  receiver answers for the run it has already started, as long as it still knows
+  the first attempt. A receiver that is stopped in the middle of an attempt may
+  not know it, and then a second run can start.
+- An event that is not delivered after its first four attempts, or two minutes
+  after it came, needs a place to wait. The triggers of one organization share
+  the places for 1,000 events and 32 MiB of sealed events, and one trigger holds
+  at most a quarter of them. A trigger with nothing waiting always finds a place,
+  and events of a trigger that is switched off take none of the others. An event
+  that finds no place is given up then, as before.
+- A new event is taken and sent at once, however many events wait for their
+  receivers, of its own trigger or of others. It is answered 503
+  `trigger_queue_full`, so that the sending app knows that it has to send it
+  again, when 1,000 events of the organization are new, when 2,000 events or
+  64 MiB are kept in all, or when the stored state of the organization, 16 MiB
+  with the bodies of its new events, has no room for it. A trigger with nothing
+  in the queue is not held to the first two.
+- Events of switched-off triggers count for none of this. Their bodies leave the
+  stored state when the trigger is switched off. They have a limit of their own,
+  another 2,000 events and 64 MiB for all such triggers of an organization
+  together; with more, the oldest are given up. When their day is over they end
+  together, and new events do not wait for that.
+- When the receiver takes an event, the others of the same trigger that wait are
+  sent right after it, the oldest first, not at their next hour.
+- An event that the receiver refuses until somebody changes something, such as a
+  plan limit or an environment that cannot run, is given up after 30 seconds.
+- When the stored state of an organization is nearly full, its oldest delivery
+  records go first, but none younger than a day. Before, new events were refused
+  then.
+- After a restart, events that wait are sent once the settings of the
+  organizations are loaded. An event that comes in before that is answered 503
+  `trigger_unavailable`, not 404.
+- The list of a trigger's deliveries also names the events that wait
+  (`waiting`, `waitingCount`), with the reason of the last attempt and the time
+  of the next one, and says since when events were turned away (`turnedAway`). A
+  delivery that the first attempt did not settle says when the event came
+  (`receivedAt`) and how often it was sent (`attempts`).
+- The sealed body of an event that waits is kept in Redis, beside the stored
+  state, until it is delivered or given up, for a day at most. Records from before this version stay
+  readable.
+- `DELETE /-/orgs/{org_id}/stored-content`, which the app calls when it erases an
+  organization, also removes the organization's triggers with their events and
+  delivery records. The answer names the number of undelivered events
+  (`trigger_events`).
+- Events that wait are not lost when their trigger is changed. While it is
+  switched off they are not sent; they go on when it is switched on again within
+  their day, as far as there are places. Another filter counts for new events
+  only. They are given up when the trigger is deleted, or when its connection,
+  key, owner or destination is another one than when they came.
+
+Proof: `TestTriggerEventOutlivesAnOutage`, `TestTriggerWaitsGrowForADay`,
+`TestTriggerQueueHasLimits`, `TestTriggerWaitingHasPlaces`,
+`TestTriggerWaitingEventsKeepNoNewOnesOut`,
+`TestTriggerSwitchedOffLeavesTheSnapshot`,
+`TestTriggerSlowReceiverKeepsNoNewOnesOut`,
+`TestTriggerSwitchedOffDoesNotCount`,
+`TestTriggerQuickAttemptsTakeTwoMinutes`,
+`TestTriggerSuccessBringsTheOthersForwardOnce`,
+`TestTriggerRefusedEventDoesNotWait`, `TestTriggerRedisRemoveOrg`,
+`TestTriggerGivesUpALateEventWithoutAPlace`,
+`TestRemoveStoredContentTakesTheTriggers`,
+`TestTriggerFullQueueCanBeWorkedOff`, `TestTriggerOldReceiptsMakeRoom`,
+`TestControlPlaneWaitsForTheSettings`, `TestTriggerPageSaysWhatWaits`,
+`TestTriggerWaitingBodyLeavesTheSnapshot`,
+`TestTriggerWaitingEventsGoOnAfterAChange`,
+`test_only_a_refusal_that_passes_is_an_outage`,
+`test_a_late_answer_is_asked_for_again_with_the_same_key`,
+`test_an_unanswered_dispatch_is_not_repeated_after_a_day`.
+
+**Who notices:** organizations whose apps send events while the receiver is
+restarting or away. **What to do:** nothing. Update every gateway instance of
+one Redis: an older one gives up the events that wait, as it did before, and
+lists them as `payload_unavailable`. Before going back to an older version, look
+at the numbers of waiting events (`waitingCount`): with more than 1,000 kept for
+one organization, the older version can neither send, give up nor take events for
+it. Delete triggers until fewer are left; that drops their events.
+
 ### A wrong provider key is noticed in more cases
 
 - Hugging Face lists its models for any key. The gateway's backend now asks
