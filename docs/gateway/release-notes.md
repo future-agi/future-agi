@@ -775,7 +775,9 @@ Proof: `TestChecksReadTheTextOfEveryPart`, `TestEveryTextOfAPartIsRead`,
 
 **Who notices:** organizations with guardrail checks on chat messages. The text
 of refusals and of other part types is checked in answers too, so a check can
-block or rewrite such an answer.
+block or rewrite such an answer. On the Responses and Assistants routes, a call
+is refused when a masking match runs from one part into the text of an image,
+file or audio part, because the rewrite cannot be written there.
 **What to do:** nothing.
 
 ### The guardrails of a voice session last as long as the session
