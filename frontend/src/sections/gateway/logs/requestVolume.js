@@ -2,7 +2,7 @@
 // It reads GET /agentcc/request-logs/volume/ (agentcc/views/request_log.py
 // volume), which applies the list's own filters, search included.
 
-import { formatEventTime } from "../utils/eventTime";
+import { formatEventRange, formatEventTime } from "../utils/eventTime";
 import { parseFilterTime } from "./logDates";
 
 const HOUR = 60 * 60 * 1000;
@@ -57,15 +57,13 @@ export function volumeTitleParts(
 
 /**
  * "Requests per hour, last 24 hours", "..., since <first request>" (no time
- * filter: the table's whole window) or "..., <from> to <to>". Times read as
- * the From / To chips do: "Nov 23, 09:07 AM".
+ * filter: the table's whole window) or "..., <from> to <to>", which names the
+ * day at both ends. Times read as the From / To chips do: "Nov 23, 09:07 AM".
  */
 export function volumeTitle(window, data) {
   const { text, from, to } = volumeTitleParts(window, data);
   if (!from) return text;
-  return to
-    ? `${text}${formatEventTime(from)} to ${formatEventTime(to)}`
-    : `${text}${formatEventTime(from)}`;
+  return `${text}${to ? formatEventRange(from, to) : formatEventTime(from)}`;
 }
 
 /**
@@ -99,4 +97,33 @@ export function volumeSeries(points = []) {
     refused.push({ x, y: refusedCount });
   });
   return { ok, errors, refused, requests, failed, refusedTotal };
+}
+
+/**
+ * What the bars draw for `volume`: every part that is not zero is at least
+ * `smallest` of the tallest bar, so a few errors among many requests can be
+ * seen. The height comes off the bar's OK part, so the bar itself keeps its
+ * height where that part has room. `count` is the number to show for a part.
+ */
+export function drawnVolume({ ok, errors, refused }, smallest) {
+  const tallest = ok.reduce(
+    (max, { y }, i) => Math.max(max, y + errors[i].y + refused[i].y),
+    0,
+  );
+  const least = tallest * smallest;
+  const draw = ({ x, y }, taken = 0) => ({
+    x,
+    y: y > 0 ? Math.max(y - taken, least) : 0,
+    count: y,
+  });
+  const drawnErrors = errors.map((part) => draw(part));
+  const drawnRefused = refused.map((part) => draw(part));
+  const added = (part) => part.y - part.count;
+  return {
+    ok: ok.map((part, i) =>
+      draw(part, added(drawnErrors[i]) + added(drawnRefused[i])),
+    ),
+    errors: drawnErrors,
+    refused: drawnRefused,
+  };
 }

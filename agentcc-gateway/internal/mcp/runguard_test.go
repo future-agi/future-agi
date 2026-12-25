@@ -377,7 +377,7 @@ func TestRunPausedRefusalIsAnMCPDenialWithOrWithoutApproveURL(t *testing.T) {
 // metadata has no approve_url, at a cap of 0 and above it.
 func TestRunGuardPausedRefusalHasNoApprovalLink(t *testing.T) {
 	for _, max := range []int64{0, 1} {
-		d := envelopeBreach("run-1", max, "pause")
+		d := envelopeBreach("run-1", max, "pause", true)
 		if d == nil || d.Code != CodeRunPaused {
 			t.Fatalf("max_calls %d: denial = %+v, want %s", max, d, CodeRunPaused)
 		}
@@ -413,7 +413,7 @@ func TestRunPausedGoldenHasNoApprovalLinkAndValidates(t *testing.T) {
 			t.Fatalf("the golden agent_run_paused breaks mcp-denial-v1: %v", errs)
 		}
 		// The golden is what the gateway sends at max_calls 1.
-		sent := envelopeBreach("run-1", 1, "pause")
+		sent := envelopeBreach("run-1", 1, "pause", true)
 		if obj["message"] != sent.Message || !reflect.DeepEqual(md, rgMeta(t, sent)) {
 			t.Fatalf("the golden agent_run_paused is not the gateway's refusal:\n golden %v %v\n sent   %v %v", obj["message"], md, sent.Message, rgMeta(t, sent))
 		}

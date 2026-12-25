@@ -213,7 +213,8 @@ type ManagedConfig struct {
 	ReserveDefaultOutputTokens int `yaml:"reserve_default_output_tokens" json:"reserve_default_output_tokens"`
 	// UnpricedReserveUSD is held for a managed model with no price.
 	UnpricedReserveUSD float64 `yaml:"unpriced_reserve_usd" json:"unpriced_reserve_usd"`
-	// MaxOverdraftUSD is how far below zero settlement may take a balance.
+	// MaxOverdraftUSD is how far below zero a new hold may take a balance. A
+	// call that has run is charged its full cost, also below that.
 	MaxOverdraftUSD float64 `yaml:"max_overdraft_usd" json:"max_overdraft_usd"`
 	// SpendGuard is the gateway-wide spend guard; an org's own
 	// managed_models.spend_guard can only tighten it (the stricter non-zero
@@ -363,7 +364,7 @@ type RunsConfig struct {
 }
 
 // RunEnvelopesConfig is the run-shape guard: tree depth, tool-call loops and
-// fan-out.
+// fan-out. Nothing applies it yet (see unapplied.go).
 type RunEnvelopesConfig struct {
 	MaxTreeDepth  int `yaml:"max_tree_depth" json:"max_tree_depth"`
 	LoopWindow    int `yaml:"loop_window" json:"loop_window"`
@@ -371,7 +372,8 @@ type RunEnvelopesConfig struct {
 	FanoutWindowS int `yaml:"fanout_window_s" json:"fanout_window_s"`
 }
 
-// IdentityConfig bounds delegated identity chains.
+// IdentityConfig bounds delegated identity chains. Nothing applies it yet (see
+// unapplied.go).
 type IdentityConfig struct {
 	ChainMaxHops  int           `yaml:"chain_max_hops" json:"chain_max_hops"`
 	GrantCacheTTL time.Duration `yaml:"grant_cache_ttl" json:"grant_cache_ttl"`
@@ -383,8 +385,9 @@ type SecurityConfig struct {
 	// disables service credentials; it is operator-only and requires restart.
 	InternalListenAddr string `yaml:"internal_listen_addr" json:"internal_listen_addr"`
 
-	// AdminListenAddr moves the admin routes to their own host:port; empty
-	// keeps them on the main listener.
+	// Nothing reads the four below (see unapplied.go): there is no host check,
+	// no header scrubbing and no request shield, and admin.listen_addr is what
+	// moves the admin routes.
 	AdminListenAddr      string     `yaml:"admin_listen_addr" json:"admin_listen_addr"`
 	TrustedHosts         []string   `yaml:"trusted_hosts" json:"trusted_hosts"`
 	ScrubResponseHeaders bool       `yaml:"scrub_response_headers" json:"scrub_response_headers"`
@@ -428,12 +431,14 @@ type HollowConfig struct {
 
 // TelemetryConfig governs telemetry the gateway returns to callers.
 type TelemetryConfig struct {
-	// OverheadHeader returns the gateway's own overhead on each response.
+	// OverheadHeader is to return the gateway's own overhead on each response.
+	// Nothing sends it yet (see unapplied.go).
 	OverheadHeader bool `yaml:"overhead_header" json:"overhead_header"`
 }
 
-// RuntimeTokensConfig lets the gateway accept signed short-lived tokens from
-// the Future AGI managed runtime in place of a virtual key.
+// RuntimeTokensConfig is to let the gateway accept signed short-lived tokens
+// from the Future AGI managed runtime in place of a virtual key. Nothing
+// accepts them yet, so enabling it is refused (see unapplied.go).
 type RuntimeTokensConfig struct {
 	Enabled    bool              `yaml:"enabled" json:"enabled"`
 	Issuer     string            `yaml:"issuer" json:"issuer"`
@@ -571,7 +576,8 @@ type MCPConfig struct {
 	InstanceID string `yaml:"instance_id" json:"instance_id"`
 	// PublicURL is the gateway's address as upstream model providers reach it.
 	PublicURL string `yaml:"public_url" json:"public_url"`
-	// CallbackMaxCalls caps the tool calls one callback token allows.
+	// CallbackMaxCalls is to cap the tool calls one callback token allows. No
+	// callback token is issued yet (see unapplied.go).
 	CallbackMaxCalls     int                           `yaml:"callback_max_calls" json:"callback_max_calls"`
 	ResponsesPassthrough MCPResponsesPassthroughConfig `yaml:"responses_passthrough" json:"responses_passthrough"`
 	Shaping              MCPShapingConfig              `yaml:"shaping" json:"shaping"`
@@ -657,11 +663,17 @@ type MCPEgressConfig struct {
 	ConnectorsRuntime string `yaml:"connectors_runtime" json:"connectors_runtime"`
 }
 
-// MCPFairUseConfig caps a free gateway so it is not an open proxy. Orgs may
-// lower these limits in their own rules but never raise them.
+// MCPFairUseConfig limits the tool calls of every organization, so that one
+// key or organization cannot flood the tool servers. 0, the default, is no
+// limit. An organization may lower these limits in its own rules but never
+// raise them. The counters are shared by the replicas over Redis; without
+// Redis each replica counts for itself.
 type MCPFairUseConfig struct {
-	OrgRPM        int `yaml:"org_rpm" json:"org_rpm"`
-	KeyRPM        int `yaml:"key_rpm" json:"key_rpm"`
+	// OrgRPM is an organization's calls a minute, every key together.
+	OrgRPM int `yaml:"org_rpm" json:"org_rpm"`
+	// KeyRPM is one key's calls a minute.
+	KeyRPM int `yaml:"key_rpm" json:"key_rpm"`
+	// MaxConcurrent is an organization's calls running at once.
 	MaxConcurrent int `yaml:"max_concurrent" json:"max_concurrent"`
 }
 
@@ -743,19 +755,27 @@ type MCPStaticConfig struct {
 
 // MCPRateLimitConfig governs tool rate limits without Redis.
 type MCPRateLimitConfig struct {
-	// Replicas divides each limit when it is kept per process.
+	// Replicas is how many gateways run. Without Redis each counts for itself,
+	// so each applies its share of the fair use limits.
 	Replicas int `yaml:"replicas" json:"replicas"`
+	// Local says that this is the only gateway of the install. Without Redis
+	// it then counts the tool calls of runs and virtual servers in its own
+	// memory. Without Redis and without Local such a limit refuses every call:
+	// several gateways that each count for themselves would let through more
+	// than the limit. With Redis it changes nothing.
+	Local bool `yaml:"local" json:"local"`
 }
 
 // MCPResponsesPassthroughConfig says whether a /v1/responses request may
 // name an MCP server the gateway does not govern: "allow" or "deny", per
-// billing mode.
+// billing mode. Nothing applies it yet (see unapplied.go).
 type MCPResponsesPassthroughConfig struct {
 	Managed string `yaml:"managed" json:"managed"`
 	BYOK    string `yaml:"byok" json:"byok"`
 }
 
-// MCPShapingConfig shapes tool results below MCPConfig.MaxResultBytes.
+// MCPShapingConfig is to shape tool results below MCPConfig.MaxResultBytes.
+// Nothing applies it yet (see unapplied.go).
 type MCPShapingConfig struct {
 	DefaultBudgetBytes int64         `yaml:"default_budget_bytes" json:"default_budget_bytes"`
 	PreviewBytes       int64         `yaml:"preview_bytes" json:"preview_bytes"`
@@ -2307,7 +2327,6 @@ func loadDefaults() *Config {
 				MaxMessageBytes:    16 << 20,
 				StderrMaxLineBytes: 1024,
 			},
-			FairUse:              MCPFairUseConfig{OrgRPM: 600, KeyRPM: 300, MaxConcurrent: 32},
 			OAuthAdapters:        MCPOAuthAdaptersConfig{RefreshSkew: 120 * time.Second, RetryOnceOn401: true},
 			Approvals:            MCPApprovalsConfig{DefaultTTL: 15 * time.Minute},
 			RateLimit:            MCPRateLimitConfig{Replicas: 1},
@@ -2732,6 +2751,7 @@ func loadFromEnv(cfg *Config) {
 		"AGENTCC_MCP_K2_APPS_ENABLED":         &cfg.MCP.K2AppsEnabled,
 		"AGENTCC_MCP_CATALOG_ENABLED":         &cfg.MCP.CatalogEnabled,
 		"AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED": &cfg.MCP.VirtualServersEnabled,
+		"AGENTCC_MCP_LOCAL_LIMITS":            &cfg.MCP.RateLimit.Local,
 	} {
 		if value, present := os.LookupEnv(name); present {
 			value = strings.ToLower(strings.TrimSpace(value))
@@ -3127,6 +3147,9 @@ func (c *Config) Validate() error {
 	if err := c.validateShippedShellRefusals(); err != nil {
 		return err
 	}
+	if err := c.validateUnapplied(); err != nil {
+		return err
+	}
 
 	for _, digest := range []string{c.Admin.TriggerAdminTokenSHA256, c.Admin.TriggerAdminTokenSHA256Next} {
 		if digest != "" && (len(digest) != 64 || strings.Trim(digest, "0123456789abcdef") != "") {
@@ -3399,6 +3422,9 @@ func (c *Config) validateMCPKeys() error {
 	}
 	if m.RateLimit.Replicas < 1 {
 		return fmt.Errorf("mcp.ratelimit.replicas must be at least 1; got %d", m.RateLimit.Replicas)
+	}
+	if m.RateLimit.Local && m.RateLimit.Replicas > 1 && !c.redisConfigured() {
+		return fmt.Errorf("mcp.ratelimit.local (AGENTCC_MCP_LOCAL_LIMITS) is for the only gateway of an install, but mcp.ratelimit.replicas is %d; set redis.address to share limits between gateways", m.RateLimit.Replicas)
 	}
 	for _, p := range [][2]string{{"managed", m.ResponsesPassthrough.Managed}, {"byok", m.ResponsesPassthrough.BYOK}} {
 		if p[1] != "" && p[1] != "allow" && p[1] != "deny" {

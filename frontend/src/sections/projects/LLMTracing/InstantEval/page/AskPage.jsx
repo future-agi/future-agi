@@ -242,7 +242,7 @@ function Welcome({ onNew }) {
 
 Welcome.propTypes = { onNew: PropTypes.func.isRequired };
 
-export default function AskPage() {
+function ProjectAskPage() {
   const { observeId } = useParams();
   // The hub's word for the project's unit ("session", "run", "call"), not
   // the unitWord helper, which words a count of a unit.
@@ -954,4 +954,9 @@ export default function AskPage() {
       </Box>
     </InsightsReplayScope>
   );
+}
+
+export default function AskPage() {
+  const { observeId } = useParams();
+  return <ProjectAskPage key={observeId} />;
 }

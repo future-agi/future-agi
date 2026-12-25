@@ -41,7 +41,11 @@ from agentcc.guardrail_settings import (
     normalize_saved_guardrail_settings,
     without_client_policy_refs,
 )
-from agentcc.mcp_features import client_oauth_enabled
+from agentcc.mcp_features import (
+    client_oauth_enabled,
+    tool_call_download_enabled,
+    tool_call_explorer_enabled,
+)
 from agentcc.mcp_release_gates import route_unavailable
 from agentcc.mcp_settings import (
     MCP_CREDENTIAL_PLACEHOLDER,
@@ -3504,6 +3508,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED", True
                 ),
                 "client_oauth": client_oauth_enabled(),
+                # The switch the tool-call API checks, so the console opens the
+                # Call log exactly when the API answers it.
+                "tool_call_explorer": tool_call_explorer_enabled(),
+                "tool_call_download": tool_call_download_enabled(),
                 "siem_export": export_enabled(),
             },
         }

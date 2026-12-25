@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -13,7 +13,7 @@ import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
 import { newIdempotencyKey } from "../../api/idempotency";
 import { HOLD_LABELS, servingRevision } from "../../lib/deploymentStatus";
 import { liveRevisionOf } from "../../lib/format";
-import { holdOf } from "../../lib/holdState";
+import { deleteFailureOf, holdOf } from "../../lib/holdState";
 import { manageAction } from "../manage/manageActions";
 import {
   CopyableValue,
@@ -268,9 +268,19 @@ function ServingCard({ deployment, canManage, onUpdated }) {
 
   // While it is held the server keeps the number and refuses a new revision.
   const hold = holdOf(deployment)?.kind;
-  const kept = hold && hold !== "deleting" ? deployment.liveRevision : null;
+  // A stop holds the calls and keeps the agent running.
+  const runs =
+    hold === "stopped" && !deployment.suspended
+      ? deployment.liveRevision
+      : servingRevision(deployment);
+  // After a delete that failed nobody knows whether it is still there.
+  const isKept =
+    hold && hold !== "deleting" && !deleteFailureOf(deployment) && !runs;
+  const kept = isKept ? deployment.liveRevision : null;
   // A new revision needs what a restart needs, so the reason is the same.
   const studioOff = manageAction(deployment, "restart").reason;
+  const showsReason = Boolean(live && canManage && studioOff);
+  const reasonId = useId();
 
   const handleSaveStudio = async (nextStudio) => {
     if (!live || typeof api?.updateRevisionEnv !== "function") return;
@@ -309,7 +319,7 @@ function ServingCard({ deployment, canManage, onUpdated }) {
         <Typography typography="s2" color="text.secondary">
           Live revision:{" "}
           <Box component="span" sx={{ fontFamily: MONO_FONT, color: "text.primary" }}>
-            {servingRevision(deployment) ?? "None"}
+            {runs ?? "None"}
           </Box>
           {hold ? ` (${HOLD_LABELS[hold]}${kept ? `, revision ${kept} is kept` : ""})` : ""}
         </Typography>
@@ -338,14 +348,17 @@ function ServingCard({ deployment, canManage, onUpdated }) {
               checked={studio}
               disabled={!canManage || Boolean(studioOff) || savingStudio}
               onChange={(e) => handleSaveStudio(e.target.checked)}
-              inputProps={{ "data-testid": "general-studio-toggle" }}
+              inputProps={{
+                "data-testid": "general-studio-toggle",
+                "aria-describedby": showsReason ? reasonId : undefined,
+              }}
             />
           }
           label="Expose Studio UI on this deployment (deploys a new revision)"
         />
       ) : null}
-      {live && canManage && studioOff ? (
-        <Typography typography="s2" color="text.secondary">
+      {showsReason ? (
+        <Typography id={reasonId} typography="s2" color="text.secondary">
           {studioOff}
         </Typography>
       ) : null}
