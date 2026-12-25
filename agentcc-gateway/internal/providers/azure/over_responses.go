@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/providers/openai"
 )
@@ -26,9 +27,14 @@ import (
 // refused has run nothing, so it is sent once more over the Responses API, and the
 // deployment is remembered.
 
-// learnedFor is how long a deployment is remembered. Its owner can put another model
-// behind the same name.
-const learnedFor = time.Hour
+const (
+	// learnedFor is how long a deployment is remembered. Its owner can put another
+	// model behind the same name.
+	learnedFor = time.Hour
+	// missingFor is how long a deployment counts as one without the Responses API. It
+	// is short: a deployment that was just made is not known everywhere at once.
+	missingFor = 5 * time.Minute
+)
 
 // learnedRoutes is what the deployments of one provider entry have shown. It lives
 // with the entry's instance, so it is no other organization's, and a changed entry
@@ -63,8 +69,12 @@ func (l *learnedRoutes) add(deployment string, route openai.ToolRoute, noRespons
 	if l.byDeployment == nil {
 		l.byDeployment = map[string]learnedRoute{}
 	}
+	life := learnedFor
+	if noResponses {
+		life = missingFor
+	}
 	l.byDeployment[deployment] = learnedRoute{
-		route: max(seen.route, route), noResponses: noResponses, until: time.Now().Add(learnedFor),
+		route: max(seen.route, route), noResponses: noResponses, until: time.Now().Add(life),
 	}
 }
 
@@ -82,11 +92,13 @@ func (p *Provider) goesOverResponses(req *models.ChatCompletionRequest) bool {
 // ChatCompletion sends a non-streaming chat completion request.
 func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	var resp *models.ChatCompletionResponse
-	err := p.onEitherEndpoint(req, func(responses bool) (err error) {
+	place := &place{slots: p.slots}
+	defer place.giveBack()
+	err := p.onEitherEndpoint(ctx, req, func(ctx context.Context, responses bool) (err error) {
 		if responses {
-			resp, err = p.overResponses().Chat(ctx, req)
+			resp, err = p.overResponses(place).Chat(ctx, req)
 		} else {
-			resp, err = p.chatOnChat(ctx, req)
+			resp, err = p.chatOnChat(ctx, place, req)
 		}
 		return err
 	})
@@ -107,11 +119,13 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 	go func() {
 		defer close(chunks)
 		defer close(errs)
-		err := p.onEitherEndpoint(req, func(responses bool) error {
+		place := &place{slots: p.slots}
+		defer place.giveBack()
+		err := p.onEitherEndpoint(ctx, req, func(ctx context.Context, responses bool) error {
 			if responses {
-				return p.overResponses().Stream(ctx, req, chunks)
+				return p.overResponses(place).Stream(ctx, req, chunks)
 			}
-			return p.streamOnChat(ctx, req, chunks)
+			return p.streamOnChat(ctx, place, req, chunks)
 		})
 		if err != nil {
 			errs <- err
@@ -120,80 +134,142 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 	return chunks, errs
 }
 
+// place is a call's place among the provider's upstream calls. The call keeps it when it
+// is sent a second time: it has waited already.
+type place struct {
+	slots *admission.Limiter
+	taken bool
+}
+
+func (s *place) take(ctx context.Context) error {
+	if s.taken {
+		return nil
+	}
+	if err := s.slots.Acquire(ctx); err != nil {
+		return err
+	}
+	s.taken = true
+	return nil
+}
+
+func (s *place) giveBack() {
+	if s.taken {
+		s.taken = false
+		s.slots.Release()
+	}
+}
+
 // onEitherEndpoint sends req with send, over the Responses API or on chat
 // completions. It sends it a second time, on the other one, only after an answer
 // that says that the first did not run it.
-func (p *Provider) onEitherEndpoint(req *models.ChatCompletionRequest, send func(responses bool) error) error {
+func (p *Provider) onEitherEndpoint(ctx context.Context, req *models.ChatCompletionRequest, send func(ctx context.Context, responses bool) error) error {
 	deployment := resolveDeployment(req.Model)
 	if p.goesOverResponses(req) {
-		err := send(true)
-		if !notFound(err) {
+		err := send(ctx, true)
+		if !lacksResponses(err) && !noDeployment(err) {
 			return err
 		}
 		// A resource without the Responses API can have an older model behind this
 		// name, or there is no such deployment on either endpoint.
-		onChat := send(false)
-		if !notFound(onChat) {
+		onChat := send(models.NextRequest(ctx), false)
+		if lacksResponses(err) && (onChat == nil || refusesTools(onChat)) {
 			p.tools.add(deployment, openai.ToolsOnChat, true)
 		}
 		return onChat
 	}
-	refusal := send(false)
+	refusal := send(ctx, false)
 	if !refusesTools(refusal) || !openai.HasFunctionTool(req) || p.tools.get(deployment).noResponses {
 		return refusal
 	}
-	err := send(true)
-	missing := notFound(err)
-	p.tools.add(deployment, openai.ToolRouteRefusing(req), missing)
-	if missing {
+	err := send(models.NextRequest(ctx), true)
+	switch {
+	case err == nil:
+		p.tools.add(deployment, openai.ToolRouteRefusing(req), false)
+	case lacksResponses(err):
+		p.tools.add(deployment, openai.ToolRouteRefusing(req), true)
 		return refusal // it says what Azure has against the request
+	case noDeployment(err):
+		return refusal
 	}
 	return err
+}
+
+// answered returns Azure's own answer in err, or nil when err is none.
+func answered(err error) *models.APIError {
+	var apiErr *models.APIError
+	if errors.As(err, &apiErr) && apiErr.ProviderStatus != 0 {
+		return apiErr
+	}
+	return nil
 }
 
 // refusesTools reports whether err is Azure's refusal of function tools on chat
 // completions, by the parts of it that every wording has.
 func refusesTools(err error) bool {
-	var apiErr *models.APIError
-	if !errors.As(err, &apiErr) || apiErr.ProviderStatus != http.StatusBadRequest {
+	e := answered(err)
+	if e == nil || e.ProviderStatus != http.StatusBadRequest {
 		return false
 	}
-	msg := strings.ToLower(apiErr.Message)
-	return strings.Contains(msg, "function tools") && strings.Contains(msg, "/v1/responses")
+	msg := strings.ToLower(e.Message)
+	return strings.Contains(msg, "function tools") && strings.Contains(msg, "not supported") && strings.Contains(msg, "/v1/responses")
 }
 
-// notFound reports whether err is a 404 of Azure: no such path, or no such
-// deployment.
-func notFound(err error) bool {
-	var apiErr *models.APIError
-	return errors.As(err, &apiErr) && apiErr.ProviderStatus == http.StatusNotFound
+// noDeployment reports whether err says that there is no such deployment. For some
+// minutes Azure says it of one that was just made, too.
+func noDeployment(err error) bool {
+	e := answered(err)
+	return e != nil && e.ProviderStatus == http.StatusNotFound &&
+		(strings.EqualFold(e.Code, "DeploymentNotFound") || strings.Contains(strings.ToLower(e.Message), "deployment for this resource does not exist"))
+}
+
+// lacksResponses reports whether err, an answer of the Responses API, says that the
+// resource does not have it, or that the deployment's model does not work with it. The
+// second is a 400: "Model not supported", or the code OperationNotSupported.
+func lacksResponses(err error) bool {
+	e := answered(err)
+	if e == nil {
+		return false
+	}
+	switch e.ProviderStatus {
+	case http.StatusNotFound:
+		return !noDeployment(err)
+	case http.StatusBadRequest:
+		msg := strings.ToLower(e.Message)
+		return strings.EqualFold(e.Code, "OperationNotSupported") || strings.Contains(msg, "model not supported") ||
+			strings.Contains(msg, "does not work with the specified model")
+	}
+	return false
 }
 
 // ChatRouteDrops names the settings that a request leaves behind when it goes over
-// the Responses API at once. For the first request that Azure refuses they are in the
-// gateway's log only.
+// the Responses API at once.
 func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.ChatRoute, []string) {
 	if !p.goesOverResponses(req) {
 		return "", nil
 	}
-	return models.RouteResponses, p.overResponses().Drops(req)
+	return models.RouteResponses, p.overResponses(nil).Drops(req)
 }
 
-func (p *Provider) overResponses() openai.OverResponses {
+// overResponses sends with a call's place; a caller that sends nothing has none.
+func (p *Provider) overResponses(place *place) openai.OverResponses {
 	return openai.OverResponses{
 		ProviderID: p.id, Policy: "azure", Model: resolveDeployment, Route: p.tools.route,
-		Create: p.createResponse, CreateStream: p.streamResponse,
+		Create: func(ctx context.Context, body []byte) ([]byte, int, error) {
+			return p.createResponse(ctx, place, body)
+		},
+		CreateStream: func(ctx context.Context, body []byte) (io.ReadCloser, int, error) {
+			return p.streamResponse(ctx, place, body)
+		},
 		Secrets: func(context.Context) []string { return []string{p.apiKey} },
 	}
 }
 
 // createResponse and streamResponse are not CreateResponse and StreamResponse: those
 // would open the gateway's own /v1/responses for Azure entries.
-func (p *Provider) createResponse(ctx context.Context, body []byte) ([]byte, int, error) {
-	if err := p.acquireSemaphore(ctx); err != nil {
+func (p *Provider) createResponse(ctx context.Context, place *place, body []byte) ([]byte, int, error) {
+	if err := place.take(ctx); err != nil {
 		return nil, 0, err
 	}
-	defer p.releaseSemaphore()
 	resp, err := p.postResponse(ctx, body, func(r *http.Request) (*http.Response, error) {
 		return p.httpClient.Do(r)
 	})
@@ -211,8 +287,8 @@ func (p *Provider) createResponse(ctx context.Context, body []byte) ([]byte, int
 	return answer, resp.StatusCode, nil
 }
 
-func (p *Provider) streamResponse(ctx context.Context, body []byte) (io.ReadCloser, int, error) {
-	if err := p.acquireSemaphore(ctx); err != nil {
+func (p *Provider) streamResponse(ctx context.Context, place *place, body []byte) (io.ReadCloser, int, error) {
+	if err := place.take(ctx); err != nil {
 		return nil, 0, err
 	}
 	resp, err := p.postResponse(ctx, body, func(r *http.Request) (*http.Response, error) {
@@ -220,11 +296,9 @@ func (p *Provider) streamResponse(ctx context.Context, body []byte) (io.ReadClos
 		return common.DoStream(p.httpClient, r)
 	})
 	if err != nil {
-		p.releaseSemaphore()
 		return nil, 0, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		defer p.releaseSemaphore()
 		defer resp.Body.Close()
 		answer, err := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
 		if err != nil {
@@ -232,8 +306,7 @@ func (p *Provider) streamResponse(ctx context.Context, body []byte) (io.ReadClos
 		}
 		return nil, resp.StatusCode, parseProviderError(resp.StatusCode, answer, p.apiKey)
 	}
-	// The slot is free when the caller closes the stream.
-	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, nil
+	return resp.Body, resp.StatusCode, nil
 }
 
 func (p *Provider) postResponse(ctx context.Context, body []byte, do func(*http.Request) (*http.Response, error)) (*http.Response, error) {

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -29,6 +30,11 @@ type azureResource struct {
 	refuseStatus int  // 400 when it is 0
 	noResponses  bool // the resource has no Responses API
 	missing      bool // there is no such deployment
+	// responsesStatus and responsesError are another answer of the Responses API.
+	responsesStatus int
+	responsesError  string
+	cut             bool // the stream of the Responses API ends in the middle
+	hang            bool // the Responses API does not answer
 
 	mu        sync.Mutex
 	calls     []string // "chat" or "responses", in their order
@@ -54,6 +60,15 @@ func (a *azureResource) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		a.responses = map[string]any{}
 		_ = json.Unmarshal(raw, &a.responses)
+		if a.hang {
+			<-r.Context().Done()
+			return
+		}
+		if a.responsesStatus != 0 {
+			w.WriteHeader(a.responsesStatus)
+			_, _ = io.WriteString(w, a.responsesError)
+			return
+		}
 		if a.noResponses || a.missing {
 			fail(http.StatusNotFound, "Resource not found")
 			return
@@ -70,6 +85,9 @@ func (a *azureResource) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			`{"type":"response.completed","response":` + responseAnswer + `}`,
 		} {
 			fmt.Fprintf(w, "data: %s\n\n", event)
+			if a.cut {
+				return
+			}
 		}
 		return
 	}
@@ -141,6 +159,11 @@ func toolRequest(deployment, effort string) *models.ChatCompletionRequest {
 // error's message.
 func ask(t *testing.T, p *Provider, req *models.ChatCompletionRequest, stream bool) string {
 	t.Helper()
+	defer func() {
+		if n := p.slots.InFlight(); n != 0 {
+			t.Errorf("%d places are taken after the call", n)
+		}
+	}()
 	if !stream {
 		resp, err := p.ChatCompletion(context.Background(), req)
 		if err != nil {
@@ -294,6 +317,7 @@ func TestWhatIsARefusalOfTools(t *testing.T) {
 		{400, toolsRefusal, true},
 		{400, "FUNCTION TOOLS are not supported for gpt-6.2-sol on this endpoint. Use /V1/RESPONSES.", true},
 		{400, "Invalid schema for function 'get_weather'", false},
+		{400, "With function tools, n must be 1 on this endpoint and on /v1/responses.", false},
 		{400, "Unsupported value: 'reasoning_effort' does not support 'none' with this model.", false},
 		{429, toolsRefusal, false},
 		{403, toolsRefusal, false},
@@ -349,14 +373,131 @@ func TestAResourceWithoutTheResponsesAPI(t *testing.T) {
 	})
 }
 
+// Azure documents a 400 for a model that does not work with the Responses API. It ran
+// nothing, so it is like a resource without that API.
+func TestAModelWithoutTheResponsesAPI(t *testing.T) {
+	for _, body := range []string{
+		`{"error":{"code":"400","message":"Model not supported"}}`,
+		`{"error":{"code":"OperationNotSupported","message":"The responses operation does not work with the specified model, gpt-4o. Please choose different model and try again."}}`,
+	} {
+		eachWay(t, func(t *testing.T, stream bool) {
+			a := &azureResource{refuse: always, responsesStatus: 400, responsesError: body}
+			p := newResource(t, a)
+			for i, want := range []string{"responses chat", "chat"} {
+				if got := ask(t, p, toolRequest("gpt-6.2-sol", ""), stream); !strings.Contains(got, "on chat") {
+					t.Errorf("request %d: %s", i+1, got)
+				}
+				if calls := a.took(t); calls != want {
+					t.Errorf("request %d: calls %q, want %q", i+1, calls, want)
+				}
+			}
+			a.refuse = never
+			if got := ask(t, p, toolRequest("team-chat", ""), stream); !strings.Contains(got, "Function tools with reasoning_effort") {
+				t.Errorf("a free name: %s, want Azure's refusal", got)
+			}
+		})
+	}
+	a := &azureResource{refuse: always, responsesStatus: 400, responsesError: `{"error":{"code":"unsupported_parameter","message":"Unsupported parameter: 'top_p' is not supported with this model."}}`}
+	if got := ask(t, newResource(t, a), toolRequest("gpt-6.2-sol", ""), false); !strings.Contains(got, "top_p") || a.took(t) != "responses" {
+		t.Errorf("another 400 of the Responses API: %s", got)
+	}
+}
+
+// What is missing now can be there in a few minutes.
+func TestAMissingResponsesAPIIsSoonAskedAgain(t *testing.T) {
+	eachWay(t, func(t *testing.T, stream bool) {
+		a := &azureResource{refuse: never, noResponses: true}
+		p := newResource(t, a)
+		ask(t, p, toolRequest("team-chat", ""), stream)
+		if left := time.Until(p.tools.get("team-chat").until); left <= 0 || left > missingFor {
+			t.Errorf("remembered for %v, want at most %v", left, missingFor)
+		}
+		// A deployment that was just made is not known there yet.
+		a = &azureResource{refuse: never, responsesStatus: 404, responsesError: `{"error":{"code":"DeploymentNotFound","message":"The API deployment for this resource does not exist."}}`}
+		p = newResource(t, a)
+		for _, deployment := range []string{"team-chat", "gpt-6.2-sol"} {
+			if got := ask(t, p, toolRequest(deployment, ""), stream); !strings.Contains(got, "Function tools with reasoning_effort") {
+				t.Errorf("%s: %s", deployment, got)
+			}
+		}
+		// Chat completions that did not answer say nothing.
+		b := &azureResource{refuse: func(string) string { return "busy" }, refuseStatus: 429, noResponses: true}
+		q := newResource(t, b)
+		ask(t, q, toolRequest("gpt-6.2-sol", ""), stream)
+		a.responsesStatus, b.noResponses = 0, false
+		for name, p := range map[string]*Provider{"team-chat": p, "gpt-6.2-sol": q} {
+			if got := ask(t, p, toolRequest(name, ""), stream); got != calledTool {
+				t.Errorf("%s after a moment: %s", name, got)
+			}
+		}
+	})
+}
+
+// A deployment is remembered when its second request was answered.
+func TestAFailedSecondRequestTeachesNothing(t *testing.T) {
+	a := &azureResource{refuse: never, responsesStatus: 500, responsesError: `{"error":{"message":"x"}}`}
+	p := newResource(t, a)
+	for range 2 {
+		ask(t, p, toolRequest("team-chat", ""), false)
+		if calls := a.took(t); calls != "chat responses" {
+			t.Fatalf("calls %q, want chat responses", calls)
+		}
+	}
+}
+
+// Every end of a call gives its one place back, once: ask looks after each.
+func TestEveryEndGivesThePlaceBack(t *testing.T) {
+	for name, set := range map[string]func(*azureResource){
+		"answered":         func(*azureResource) {},
+		"no Responses API": func(a *azureResource) { a.noResponses = true },
+		"no deployment":    func(a *azureResource) { a.missing = true },
+		"an error":         func(a *azureResource) { a.responsesStatus, a.responsesError = 500, "{}" },
+		"a cut stream":     func(a *azureResource) { a.cut = true },
+		"no answer":        func(a *azureResource) { a.hang = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachWay(t, func(t *testing.T, stream bool) {
+				resource := &azureResource{refuse: never}
+				set(resource)
+				ts := httptest.NewServer(resource)
+				t.Cleanup(ts.Close)
+				p, err := New("azure-test", config.ProviderConfig{BaseURL: ts.URL, APIKey: "test-api-key", APIFormat: "azure", MaxConcurrent: 1, DefaultTimeout: 300 * time.Millisecond})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, deployment := range []string{"team-chat", "gpt-6.2-sol", "team-chat"} {
+					ask(t, p, toolRequest(deployment, ""), stream)
+				}
+			})
+		})
+	}
+}
+
+// The server hears of a second request before it is sent, on both ways.
+func TestTheServerHearsOfASecondRequest(t *testing.T) {
+	for deployment, a := range map[string]*azureResource{"team-chat": {refuse: never}, "gpt-6.2-sol": {refuse: always, noResponses: true}} {
+		p, told := newResource(t, a), 0
+		ctx := models.WithNextRequest(context.Background(), func(ctx context.Context) context.Context {
+			if told++; len(a.calls) != 1 {
+				t.Errorf("%s: told after %v", deployment, a.calls)
+			}
+			return ctx
+		})
+		if _, err := p.ChatCompletion(ctx, toolRequest(deployment, "")); err != nil || told != 1 {
+			t.Errorf("%s: err = %v, told %d times", deployment, err, told)
+		}
+	}
+}
+
 // The caller hears which settings stay behind once the way is known.
 func TestDropsOfARequestOverResponses(t *testing.T) {
 	p := newResource(t, &azureResource{refuse: never})
 	seed := 7
 	req := toolRequest("gpt-6.2-sol", "")
 	req.Seed = &seed
-	if route, drops := p.ChatRouteDrops(req); route != models.RouteResponses || strings.Join(drops, " ") != "seed" {
-		t.Errorf("route %q, drops %v; want the Responses API and seed", route, drops)
+	req.Extra = map[string]json.RawMessage{"data_sources": json.RawMessage(`[{"type":"azure_search"}]`), "user_security_context": json.RawMessage(`{}`)}
+	if route, drops := p.ChatRouteDrops(req); route != models.RouteResponses || strings.Join(drops, " ") != "seed data_sources user_security_context" {
+		t.Errorf("route %q, drops %v; want the Responses API, seed and Azure's own fields", route, drops)
 	}
 	req.Tools = nil
 	if route, drops := p.ChatRouteDrops(req); route != "" || drops != nil {

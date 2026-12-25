@@ -174,17 +174,16 @@ func supportsMaxCompletionTokens(apiVersion string) bool {
 }
 
 // chatOnChat sends a non-streaming request to chat completions.
-func (p *Provider) chatOnChat(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+func (p *Provider) chatOnChat(ctx context.Context, place *place, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	prepared, policyErr := common.PrepareDirectToolPolicy(req, common.ToolPolicySupport{Provider: "azure", ParallelCalls: true, RequiredChoice: true, NamedChoice: true, NoneChoice: true})
 	if policyErr != nil {
 		return nil, policyErr
 	}
 	req = prepared
 
-	if err := p.acquireSemaphore(ctx); err != nil {
+	if err := place.take(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
 
 	deployment := resolveDeployment(req.Model)
 
@@ -235,17 +234,16 @@ func (p *Provider) chatOnChat(ctx context.Context, req *models.ChatCompletionReq
 
 // streamOnChat streams a request on chat completions to chunks. An error before the
 // first chunk is Azure's answer to the request itself.
-func (p *Provider) streamOnChat(ctx context.Context, req *models.ChatCompletionRequest, chunks chan<- models.StreamChunk) error {
+func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.ChatCompletionRequest, chunks chan<- models.StreamChunk) error {
 	prepared, policyErr := common.PrepareDirectToolPolicy(req, common.ToolPolicySupport{Provider: "azure", ParallelCalls: true, RequiredChoice: true, NamedChoice: true, NoneChoice: true})
 	if policyErr != nil {
 		return policyErr
 	}
 	req = prepared
 
-	if err := p.acquireSemaphore(ctx); err != nil {
+	if err := place.take(ctx); err != nil {
 		return err
 	}
-	defer p.releaseSemaphore()
 
 	deployment := resolveDeployment(req.Model)
 	reqCopy := common.ChatRequestForUpstream(req, false)

@@ -460,9 +460,9 @@ const unsupportedCode = "unsupported_over_responses"
 
 // overResponsesRemedy is the advice for a request the Responses route cannot
 // carry, for the route the caller used. With reasoning_effort "none" most models
-// keep the request on chat completions as sent.
+// keep the request on chat completions as sent, unless it was refused with that.
 func overResponsesRemedy(req *models.ChatCompletionRequest, route ToolRoute) string {
-	if req.TranslatedFrom != "" || route == ToolsOnResponses {
+	if req.TranslatedFrom != "" || route == ToolsOnResponses || reasoningEffort(req) == effortNone {
 		return " Remove it from the request, or send it without function tools."
 	}
 	return ` Remove it, or set reasoning_effort to "none" to keep the request on chat completions.`
@@ -855,6 +855,7 @@ type responsesIncomplete struct {
 }
 
 type responsesError struct {
+	Type    string `json:"type"`
 	Code    string `json:"code"`
 	Message string `json:"message"`
 }
@@ -996,6 +997,7 @@ type responsesStreamEvent struct {
 	Response *responsesResponse   `json:"response"`
 	Code     string               `json:"code"`
 	Message  string               `json:"message"`
+	Error    *responsesError      `json:"error"` // where Azure has an error event's code and message
 }
 
 // responsesStreamConverter translates Responses stream events into chat
@@ -1127,7 +1129,20 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 
 	case "error":
 		c.done = true
-		return nil, models.ErrUpstreamProvider(http.StatusBadGateway, common.RedactProviderText(ev.Message, c.secrets...))
+		if ev.Error == nil {
+			return nil, models.ErrUpstreamProvider(http.StatusBadGateway, common.RedactProviderText(ev.Message, c.secrets...))
+		}
+		status := http.StatusBadGateway
+		if ev.Error.Type == "too_many_requests" {
+			status = http.StatusTooManyRequests
+		}
+		apiErr := models.ErrUpstreamProvider(status, common.RedactProviderText(ev.Error.Message, c.secrets...))
+		apiErr.Status = status
+		if ev.Error.Code != "" {
+			apiErr.Code = common.RedactProviderText(ev.Error.Code, c.secrets...)
+			models.ReserveGatewayCode(apiErr)
+		}
+		return nil, apiErr
 	}
 	return nil, nil
 }

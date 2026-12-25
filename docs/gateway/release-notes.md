@@ -2474,8 +2474,9 @@ give the cache.
   deployment can have any name. One with a model's name goes by the model. For any
   other name the gateway waits for Azure's refusal, sends that request again over
   the Responses API of the resource (`/openai/v1/responses`), and does so at once
-  for this deployment during the next hour. A resource without the Responses API
-  works as before.
+  for this deployment during the next hour. A resource without the Responses API,
+  or with a model that does not work with it, works as before. A call that is sent
+  twice keeps its place in the queue, and on credits only what ran is charged.
 
 Proof: `TestToolRouteOfEachModel`, `TestGPT6ToolsOnEveryWayIn`,
 `TestToolsWithAReasoningEffortReachAnEndpointThatTakesThem`,

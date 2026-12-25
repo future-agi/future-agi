@@ -300,21 +300,37 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 // whether that connection was reused, and whether the upstream began to
 // answer. Adapters build their requests on the call's context, so the trace
 // sees every HTTP request they make for it.
-type dispatchTrace struct {
-	written, reused, answered atomic.Bool
-}
+//
+// An adapter can send a second request after one that ran nothing
+// (models.NextRequest). The marks are the last one's: those of a refused request
+// can still come when the next one is under way.
+type dispatchTrace struct{ last atomic.Pointer[dispatchMarks] }
+
+type dispatchMarks struct{ written, reused, answered atomic.Bool }
 
 // trace returns ctx observed by d.
 func (d *dispatchTrace) trace(ctx context.Context) context.Context {
+	return d.next(models.WithNextRequest(ctx, d.next))
+}
+
+func (d *dispatchTrace) next(ctx context.Context) context.Context {
+	m := &dispatchMarks{}
+	d.last.Store(m)
 	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		GotConn: func(info httptrace.GotConnInfo) { d.reused.Store(info.Reused) },
+		GotConn: func(info httptrace.GotConnInfo) { m.reused.Store(info.Reused) },
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			if info.Err == nil {
-				d.written.Store(true)
+				m.written.Store(true)
 			}
 		},
-		GotFirstResponseByte: func() { d.answered.Store(true) },
+		GotFirstResponseByte: func() { m.answered.Store(true) },
 	})
+}
+
+// sent reports whether the last request was written.
+func (d *dispatchTrace) sent() bool {
+	m := d.last.Load()
+	return m != nil && m.written.Load()
 }
 
 // unanswered reports whether a call that ended with err on ctx (its attempt's
@@ -327,7 +343,7 @@ func (d *dispatchTrace) trace(ctx context.Context) context.Context {
 // a call never written (a wait for an upstream slot, a refused dial) was never
 // dispatched.
 func (d *dispatchTrace) unanswered(ctx context.Context, err error) bool {
-	if err == nil || !d.written.Load() {
+	if err == nil || !d.sent() {
 		return false
 	}
 	outcome, class, origin := routing.AttemptResult(ctx, err)
@@ -337,7 +353,8 @@ func (d *dispatchTrace) unanswered(ctx context.Context, err error) bool {
 	case outcome == models.OutcomeTimeout:
 		return origin == models.OriginGateway
 	case class == models.ErrClassNetwork, class == models.ErrClassUnknown:
-		return d.answered.Load() || !d.reused.Load()
+		m := d.last.Load()
+		return m.answered.Load() || !m.reused.Load()
 	}
 	return false
 }
