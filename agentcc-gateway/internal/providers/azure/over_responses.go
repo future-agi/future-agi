@@ -264,8 +264,6 @@ func (p *Provider) overResponses(place *place) openai.OverResponses {
 	}
 }
 
-// createResponse and streamResponse are not CreateResponse and StreamResponse: those
-// would open the gateway's own /v1/responses for Azure entries.
 func (p *Provider) createResponse(ctx context.Context, place *place, body []byte) ([]byte, int, error) {
 	if err := place.take(ctx); err != nil {
 		return nil, 0, err
@@ -277,14 +275,7 @@ func (p *Provider) createResponse(ctx context.Context, place *place, body []byte
 		return nil, 0, err
 	}
 	defer resp.Body.Close()
-	answer, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
-	if err != nil {
-		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading responses body")
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, resp.StatusCode, parseProviderError(resp.StatusCode, answer, p.apiKey)
-	}
-	return answer, resp.StatusCode, nil
+	return p.readResponse(resp)
 }
 
 func (p *Provider) streamResponse(ctx context.Context, place *place, body []byte) (io.ReadCloser, int, error) {
@@ -304,14 +295,13 @@ func (p *Provider) streamResponse(ctx context.Context, place *place, body []byte
 		if err != nil {
 			return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading responses error")
 		}
-		return nil, resp.StatusCode, parseProviderError(resp.StatusCode, answer, p.apiKey)
+		return nil, resp.StatusCode, p.refusedResponse(resp, answer)
 	}
 	return resp.Body, resp.StatusCode, nil
 }
 
 func (p *Provider) postResponse(ctx context.Context, body []byte, do func(*http.Request) (*http.Response, error)) (*http.Response, error) {
-	// The v1 path takes no api-version; the body names the deployment as the model.
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/openai/v1/responses", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.responsesURL(), bytes.NewReader(body))
 	if err != nil {
 		return nil, models.ErrInternal(fmt.Sprintf("creating responses request: %v", err))
 	}
