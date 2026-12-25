@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -16,62 +17,56 @@ func CohereAnswerSchema(req *ChatCompletionRequest) json.RawMessage {
 	if req == nil || req.ResponseFormat == nil || req.ResponseFormat.Type != "json_schema" || len(req.Tools) > 0 {
 		return nil
 	}
-	schema := AnswerSchema(req.ResponseFormat)
-	var root map[string]any
-	if json.Unmarshal(schema, &root) != nil || root["type"] != "object" || !cohereTakesSchema(root) {
+	raw := AnswerSchema(req.ResponseFormat)
+	schema := ReadSchema(raw)
+	if schema == nil || !isObjectSchema(schema) || !cohereTakesSchema(schema) {
 		return nil
 	}
-	return schema
+	return raw
 }
 
-func cohereTakesSchema(value any) bool {
-	node, ok := value.(map[string]any)
-	if !ok {
+func isObjectSchema(schema *Value) bool {
+	kind := schema.Field("type")
+	return kind != nil && string(kind.Raw) == `"object"`
+}
+
+func cohereTakesSchema(node *Value) bool {
+	if !node.IsObject() {
 		return false
 	}
-	for key, v := range node {
-		switch key {
+	refused := func(schema *Value) bool { return !cohereTakesSchema(schema) }
+	for _, field := range node.Fields {
+		value := field.Value
+		switch field.Name {
 		case "title", "description", "default", "examples", "enum", "const", "required", "$ref", "$schema", "$id":
 		case "type":
-			if _, single := v.(string); !single {
+			if _, single := value.Text(); !single {
 				return false
 			}
 		case "properties", "$defs", "definitions":
-			children, ok := v.(map[string]any)
-			if !ok {
+			if !value.IsObject() || slices.ContainsFunc(value.Fields, func(child Member) bool { return refused(child.Value) }) {
 				return false
 			}
-			for _, child := range children {
-				if !cohereTakesSchema(child) {
-					return false
-				}
-			}
 		case "items":
-			if !cohereTakesSchema(v) {
+			if refused(value) {
 				return false
 			}
 		case "additionalProperties":
-			if _, boolean := v.(bool); !boolean && !cohereTakesSchema(v) {
+			if raw := string(value.Raw); raw != "true" && raw != "false" && refused(value) {
 				return false
 			}
 		case "anyOf":
-			branches, ok := v.([]any)
-			if !ok {
+			if !value.IsList() || slices.ContainsFunc(value.List, refused) {
 				return false
 			}
-			for _, branch := range branches {
-				if !cohereTakesSchema(branch) {
-					return false
-				}
-			}
 		case "format":
-			switch v {
+			switch format, _ := value.Text(); format {
 			case "date-time", "uuid", "date", "time":
 			default:
 				return false
 			}
 		case "pattern":
-			pattern, ok := v.(string)
+			pattern, ok := value.Text()
 			if !ok || strings.ContainsAny(pattern, "^$") || strings.Contains(pattern, "?=") || strings.Contains(pattern, "?!") {
 				return false
 			}
@@ -79,9 +74,6 @@ func cohereTakesSchema(value any) bool {
 			return false
 		}
 	}
-	if node["type"] == "object" {
-		required, _ := node["required"].([]any)
-		return len(required) > 0
-	}
-	return true
+	required := node.Field("required")
+	return !isObjectSchema(node) || required != nil && len(required.List) > 0
 }

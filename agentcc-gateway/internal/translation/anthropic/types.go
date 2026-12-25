@@ -62,6 +62,16 @@ type AnswerFormat struct {
 	Schema json.RawMessage `json:"schema"`
 }
 
+// UnmarshalJSON reads something else than a format as an empty one. Such a
+// request was answered before the field was read, and its answer names the field.
+func (f *AnswerFormat) UnmarshalJSON(raw []byte) error {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) == nil && json.Unmarshal(fields["type"], &f.Type) == nil {
+		f.Schema = fields["schema"]
+	}
+	return nil
+}
+
 // RequestMetadata holds optional user-id / request metadata.
 type RequestMetadata struct {
 	UserID string `json:"user_id,omitempty"`

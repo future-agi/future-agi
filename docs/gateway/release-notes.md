@@ -1120,7 +1120,16 @@ Proof: `TestAFieldIsReadAndSentByItsExactName`,
   of your own that takes schemas, switch Response Schema on in the Model Database.
 - Claude wants every object closed. The gateway adds `additionalProperties: false`
   to the schema of a Gemini client where it is missing.
-- The schema counts as input tokens, also in the hold for a managed price.
+- Neither API has a mark for OpenAI's strict rules, so the schema goes to OpenAI
+  and the providers with its API with `strict: false`. A schema whose objects are
+  open is taken as it is.
+- A schema of more than 1 MB or 64 levels is not read. From a Messages or Gemini
+  client it is left out and named; a chat client's goes on as it was sent.
+- The checks on a request look at a Gemini client's schema as it was sent.
+- Cohere: an answer in plain JSON mode that the response cache holds from before
+  the update is served until it expires.
+- The schema counts as input tokens, also in the hold for a managed price. One
+  that is left out does not count.
 - The answer to a Messages client whose request is translated for another provider
   now also names the request fields that have no place there, for example
   `service_tier_unsupported`, `container_unsupported` or `mcp_servers_unsupported`.

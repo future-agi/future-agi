@@ -59,6 +59,9 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 	}
 
 	out.ResponseFormat = req.responseFormat()
+	if out.ResponseFormat == nil && req.answerFormat() != nil {
+		drops = append(drops, "output_format_unsupported")
+	}
 
 	// ── Tools + tool name truncation ───────────────────────────────────────────
 	toolNameMapping := map[string]string{} // short → original
@@ -837,20 +840,27 @@ func removeDrop(drops []string, target string) []string {
 	return out
 }
 
+func (r *MessagesRequest) answerFormat() *AnswerFormat {
+	if r.OutputConfig != nil && r.OutputConfig.Format != nil {
+		return r.OutputConfig.Format
+	}
+	return r.OutputFormat
+}
+
 // responseFormat is the caller's schema of the answer as a json_schema response
 // format. OpenAI requires a name; the Messages API has none to give.
 func (r *MessagesRequest) responseFormat() *models.ResponseFormat {
-	format := r.OutputFormat
-	if r.OutputConfig != nil && r.OutputConfig.Format != nil {
-		format = r.OutputConfig.Format
-	}
+	format := r.answerFormat()
 	if format == nil || format.Type != "json_schema" || len(format.Schema) == 0 {
 		return nil
 	}
+	// Strict is off: the Messages API has no mark for OpenAI's strict rules, which
+	// refuse a schema whose objects are open.
 	schema, err := json.Marshal(struct {
 		Name   string          `json:"name"`
 		Schema json.RawMessage `json:"schema"`
-	}{"response", format.Schema})
+		Strict bool            `json:"strict"`
+	}{"response", format.Schema, false})
 	if err != nil {
 		return nil
 	}
