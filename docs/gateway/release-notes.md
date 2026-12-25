@@ -755,6 +755,17 @@ Proof: `TestAccountPoolTestNamesTheProvidersReason`,
 **Who notices:** people who test a connected account, and a client that matches
 the text of `error.message`. **What to do:** match `upstream_status` instead.
 
+### Checks on an answer run to their end
+
+- A check on an answer runs to its end, within its own time limit, also when the
+  client closes the connection. The log, stored responses and the cache get the
+  answer as the check left it.
+
+Proof: `TestAnswerChecksRunToTheirEndWhenTheClientLeaves`,
+`TestAnswerChecksEndWithTheRequestsDeadline`.
+
+**Who notices:** nobody who waits for the answer. **What to do:** nothing.
+
 ### All guardrail checks read a message part in one way
 
 - The checks of a chat message, and the rewrite of its text, now use the same

@@ -569,8 +569,22 @@ func (p *GuardrailPlugin) eachOrgCheck(rc *models.RequestContext, stage Stage, f
 	}
 }
 
+// answerContext is ctx without its cancellation, but with its values and its
+// deadline. A client that leaves while a check reads the answer ends ctx. The
+// check must still run to its end, as on a held stream: what it blocks or masks
+// also decides what is logged, stored and cached.
+func answerContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	own := context.WithoutCancel(ctx)
+	if deadline, ok := ctx.Deadline(); ok {
+		return context.WithDeadline(own, deadline)
+	}
+	return context.WithCancel(own)
+}
+
 // ProcessResponse runs post-stage guardrails.
 func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.RequestContext) (out pipeline.PluginResult) {
+	ctx, cancel := answerContext(ctx)
+	defer cancel()
 	postStart := len(rc.GuardrailResults)
 	preWarnings, hadPreWarnings := rc.Metadata["guardrail_warnings"]
 	diagnostics := &postDiagnostics{}
