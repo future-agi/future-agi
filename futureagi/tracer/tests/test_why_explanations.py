@@ -392,6 +392,88 @@ def test_a_run_goes_through_every_stage_and_saves_its_snapshot(
     assert services["behaviour"][0][:2] == (T0, END)
 
 
+def _one_a_bucket(observe_project, monkeypatch, values, bucket):
+    """What a run saves of an error rate read from one trace of two spans each
+    ``bucket``, with no change on any lane."""
+    step = explain.STEP[bucket]
+    end = T0 + len(values) * step
+    points = [
+        {"t": T0 + i * step, "value": float(value), "n": 2}
+        for i, value in enumerate(values)
+    ]
+    monkeypatch.setattr(
+        series, "build", lambda *args, **how: {"points": points, "unit": "%"}
+    )
+    monkeypatch.setattr(
+        events,
+        "collect",
+        lambda *args, **how: {"sources": lanes.source_states({}), "events": []},
+    )
+    explanation = _explanation(observe_project)
+    explanation.request = explanations.request_for(
+        {"type": "system_metric", "id": "error_rate"}, "error rate", T0, end, bucket
+    )
+    explanation.save(update_fields=["request"])
+    for run in RUNS[:-1]:
+        run(str(explanation.id))
+    explanations.save(str(explanation.id), now=end + step)
+    explanation.refresh_from_db()
+    assert explanation.status == COMPLETED
+    return explanation
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("bucket", ["hour", "day"])
+def test_one_trace_an_hour_that_starts_to_fail_is_a_change(
+    observe_project, services, monkeypatch, bucket
+):
+    """Six traces without an error, then six with one: the error rate rose
+    from 0% to 100%, and nothing tracked says why."""
+    failing = [0] * 6 + [100] * 6
+    saved = _one_a_bucket(observe_project, monkeypatch, failing, bucket)
+    change, verdict = saved.result["change"], saved.result["verdict"]
+    assert change["is_noise"] is False
+    assert (change["segments"][0]["mean"], change["onset"]["delta"]) == (0, 100)
+    assert (verdict["kind"], verdict["headline"]) == ("unknown", "Not sure yet")
+    assert saved.result["family"] is None
+    assert saved.truth_status == STILL_TRUE
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("bucket", ["hour", "day"])
+@pytest.mark.parametrize(
+    "values",
+    [
+        # Two of six fail, then four of six.
+        [0, 100, 0, 0, 100, 0, 100, 0, 100, 100, 0, 100],
+        # One trace fails and the next ones do not.
+        [0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0],
+    ],
+)
+def test_one_trace_an_hour_that_fails_now_and_then_is_no_change(
+    observe_project, services, monkeypatch, bucket, values
+):
+    saved = _one_a_bucket(observe_project, monkeypatch, values, bucket)
+    assert saved.result["change"]["onset"] is None
+    verdict = saved.result["verdict"]
+    assert (verdict["kind"], verdict["headline"]) == ("noise", "Not a real change")
+    assert saved.result["family"] == "noise"
+    assert saved.truth_status == UNKNOWN
+
+
+@pytest.mark.django_db
+def test_a_few_good_hours_of_one_trace_do_not_end_a_change(
+    observe_project, services, monkeypatch
+):
+    """Ten traces without an error, ten with one, then three without: the rate
+    rose, and three traces are no evidence that it went back."""
+    values = [0] * 10 + [100] * 10 + [0] * 3
+    saved = _one_a_bucket(observe_project, monkeypatch, values, "hour")
+    onset = saved.result["change"]["onset"]
+    assert onset["t"] == (T0 + timedelta(hours=10)).isoformat()
+    assert (saved.truth_status, saved.recovered_at) == (STILL_TRUE, None)
+
+
 @pytest.mark.django_db
 def test_a_saved_answer_keeps_what_its_events_read_left_unchecked(
     observe_project, services, monkeypatch

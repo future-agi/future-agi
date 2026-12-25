@@ -37,7 +37,8 @@ NO_BAND = {"lo": None, "hi": None, "method": "none"}
 # 100%. Such a point is no ordinary day, so it is left out of a rate's normal
 # range, and is not the last point set against that range. A change, a level
 # or a recovery is read without them too, or by the rows they hold together
-# (``_by_rows``), never from a few of them each counted as a day.
+# (``_by_rows``), never from a few of them each counted as a day. A project's
+# own rate can also change by the order they came in (``_by_order``).
 FEW_ROWS = 5
 
 
@@ -429,7 +430,14 @@ def parted_at(points) -> datetime | None:
 
 
 def detect(
-    points, min_effect=0.0, max_breaks=3, same_weekday=True, *, largest=False, fewest=0
+    points,
+    min_effect=0.0,
+    max_breaks=3,
+    same_weekday=True,
+    *,
+    largest=False,
+    fewest=0,
+    by_order=False,
 ) -> dict:
     """``{onset, segments, normal_band, is_noise}``. The onset is the earliest
     break, compared with the segment before it and the one after it, which is
@@ -444,22 +452,25 @@ def detect(
     ``fewest`` is the rows a point is read from at least to count as one
     (FEW_ROWS for a rate, whose values are then in percent). Points of fewer
     make no break by themselves: one they show stands only by the rows on its
-    two sides (``_by_rows``), else the result has ``thin``."""
+    two sides (``_by_rows``), else the result has ``thin``. With ``by_order``
+    it can also stand by the order the points came in (``_by_order``)."""
 
     def found(read) -> dict:
         return _detected(read, min_effect, max_breaks, same_weekday, largest, fewest)
 
-    return _by_rows(points, found, same_weekday, fewest)
+    return _by_rows(points, found, same_weekday, fewest, by_order)
 
 
-def _by_rows(points, find, same_weekday, fewest) -> dict:
+def _by_rows(points, find, same_weekday, fewest, by_order=False, searched=True) -> dict:
     """``find``'s result over the points of ``fewest`` rows or more. When they
     show no change and every point together does, it is one only if the two
     sides' shares, each over all its rows, are SHARE_MIN_SE standard errors
     apart with SHARE_MIN_SIDE rows a side (``share_split``): three days of one
-    session each are three sessions, not three days at 100%. Such a change has
-    ``pooled``, as no point of it can be read by itself. One that does not
-    stand so is none, and ``thin`` says it could not be told."""
+    session each are three sessions, not three days at 100%. With ``by_order``
+    it can stand by the order the points came in instead (``_by_order``), when
+    a side has too few points of ``fewest`` rows for those to show it. A change
+    either way has ``pooled``, as no point of it can be read by itself. One
+    that does not stand so is none, and ``thin`` says it could not be told."""
     read = settled(points, fewest)
     found: dict = find(read)
     if len(read) == len(points) or not found["is_noise"]:
@@ -470,6 +481,9 @@ def _by_rows(points, find, same_weekday, fewest) -> dict:
         split = share_split(
             points, at, same_weekday, fewest=fewest, min_gap=0, whole=False
         )
+        told = _shorter_side(read, at) >= MIN_SEGMENT
+        if by_order and split["is_noise"] and not told:
+            split = _by_order(points, split, at, searched)
         if not split["is_noise"]:
             return {**split, "pooled": True}
         found["thin"] = True
@@ -523,7 +537,9 @@ def _detected(points, min_effect, max_breaks, same_weekday, largest, fewest) -> 
     return found
 
 
-def split_at(points, at, min_effect=0.0, same_weekday=True, fewest=0) -> dict:
+def split_at(
+    points, at, min_effect=0.0, same_weekday=True, fewest=0, by_order=False
+) -> dict:
     """``detect``'s result for a break the caller names: the points before
     ``at`` against the points from ``at`` on, with no search for a stronger
     break elsewhere. The onset is ``at`` itself, kept only when each side has
@@ -536,7 +552,7 @@ def split_at(points, at, min_effect=0.0, same_weekday=True, fewest=0) -> dict:
     def split(read) -> dict:
         return _split(read, at, min_effect, same_weekday, fewest)
 
-    found = _by_rows(points, split, same_weekday, fewest)
+    found = _by_rows(points, split, same_weekday, fewest, by_order, searched=False)
     if found["is_noise"]:
         read = settled(points, fewest)
         if _shorter_side(read, at) < MIN_SEGMENT <= _shorter_side(points, at):
@@ -701,3 +717,83 @@ def share_split(
         "normal_band": _band(points, at, same_weekday, fewest),
         "is_noise": onset is None,
     }
+
+
+# How often chance may part a few small points as cleanly as a change in them
+# does: as often as it sets two shares SHARE_MIN_SE standard errors apart,
+# 0.27%. Of so few rows a standard error says nothing, so the chance is counted.
+ORDER_CHANCE = math.erfc(SHARE_MIN_SE / math.sqrt(2))
+
+
+def _by_order(points, split: dict, at, searched) -> dict:
+    """``split`` (``share_split``'s result at ``at``) as a change, when chance
+    alone seldom gives the order the points came in; ``split`` as it is when it
+    does, or when both sides hold the SHARE_MIN_SIDE rows ``share_split`` tells
+    by.
+
+    Each point says one thing, which of the two sides' levels it reads nearer
+    to, however many rows it holds: an hour's rows are often the spans of one
+    trace, which fail together. Had nothing changed, the points could have come
+    in any order. The chance is the share of those orders that part as far as
+    this one does, at any place a break is looked for (``searched``) or only at
+    ``at``, which the caller named. Six hours that all pass, then six that all
+    fail, are 2 of 924 orders: a change. Five and five are 2 of 252: not one.
+
+    Only points of a kind could have come in any order. Where one side's hold
+    FEW_ROWS times the rows of the other's, a few quiet days stand beside busy
+    ones, with other work in them, and ``split`` is kept."""
+    k = sum(1 for p in points if p["t"] < at)
+    rows = _rows(points[:k]), _rows(points[k:])
+    quiet, busy = sorted((rows[0] / k, rows[1] / (len(points) - k)))
+    if min(rows) >= SHARE_MIN_SIDE or busy >= FEW_ROWS * quiet:
+        return split
+    before, after = (segment["mean"] for segment in split["segments"])
+    delta, halfway = after - before, (before + after) / 2
+    turned = [(float(p["value"]) - halfway) * delta > 0 for p in points]
+    places = range(MIN_SEGMENT, len(points) - MIN_SEGMENT + 1) if searched else (k,)
+    chance = _order_chance(turned, k, places)
+    if chance > ORDER_CHANCE:
+        return split
+    onset = {
+        "t": at,
+        "direction": "up" if delta > 0 else "down",
+        "delta": delta,
+        "p": chance,
+    }
+    return {**split, "onset": onset, "is_noise": False}
+
+
+def _rows(points) -> int:
+    return sum(int(p.get("n") or 0) for p in points)
+
+
+def _order_chance(turned: list[bool], k: int, places) -> float:
+    """Of every order the points could have come in, the share in which a split
+    at one of ``places`` parts those that ``turned`` from the others as far as
+    the split at ``k`` parts these, or further, in standard deviations of what
+    chance puts before it. Counted, not drawn: all orders are walked a point at
+    a time, by how many of the points so far turned, and an order counts from
+    the first place that parts it so far. 1 when no more of the points from
+    ``k`` on turned than of those before."""
+    n, total = len(turned), sum(turned)
+    first = sum(turned[:k])
+    if n * first >= k * total:
+        return 1.0
+
+    def apart(place, count):
+        return np.abs(n * count - place * total) / math.sqrt(place * (n - place))
+
+    seen = apart(k, first) - 1e-9
+    count = np.arange(total + 1)
+    orders, chance = np.zeros(total + 1), 0.0
+    orders[0] = 1.0
+    for place in range(1, n):
+        # The next point is one of those left, each as likely as the other.
+        turns = orders * (total - count) / (n - place + 1)
+        orders = orders - turns
+        orders[1:] += turns[:-1]
+        if place in places:
+            parted = apart(place, count) >= seen
+            chance += float(orders[parted].sum())
+            orders[parted] = 0.0
+    return chance
