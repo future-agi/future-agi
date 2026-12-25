@@ -83,9 +83,9 @@ export const useErrorFeedStore = create((set, get) => ({
   setSortBy: (col) => {
     const { sortBy, sortDir } = get();
     if (sortBy === col) {
-      set({ sortDir: sortDir === "asc" ? "desc" : "asc" });
+      set({ sortDir: sortDir === "asc" ? "desc" : "asc", page: 0 });
     } else {
-      set({ sortBy: col, sortDir: "desc" });
+      set({ sortBy: col, sortDir: "desc", page: 0 });
     }
   },
   setPage: (p) => set({ page: p }),
