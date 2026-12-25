@@ -10,7 +10,8 @@ import { useSandboxesApi } from "../api/SandboxesApiContext";
 import { useSandboxMetrics } from "../api/queries";
 import SandboxIcon from "../components/SandboxIcon";
 import Section from "../components/Section";
-import { formatBytes } from "../lib/format";
+import { formatBytes, formatExactTime } from "../lib/format";
+import { sandboxErrorText } from "../lib/offerCopy";
 import {
   gatewayRefusalCopy,
   isRouteRefusedByGateway,
@@ -246,8 +247,22 @@ export default function IsolationBillingPanel({ sandbox, provider, caps = null }
               Container is not running. Resume this sandbox to stream live CPU
               and memory usage.
             </Typography>
+          ) : metricsRefused ? (
+            <Typography typography="s2" color="text.secondary" data-testid="metrics-unavailable-note">
+              {gatewayRefusalCopy("Live container metrics")}
+            </Typography>
+          ) : metrics.error?.status === 409 ? (
+            <Typography typography="s2" color="text.secondary" data-testid="metrics-unavailable-note">
+              {sandboxErrorText(metrics.error)}
+            </Typography>
           ) : metrics.data ? (
             <>
+              {metrics.error && (
+                <Typography typography="s2" color="text.secondary" data-testid="metrics-old-note">
+                  The use could not be read just now. These are the numbers of{" "}
+                  {formatExactTime(new Date(metrics.dataUpdatedAt).toISOString())}.
+                </Typography>
+              )}
               <MeterBar
                 label="CPU usage"
                 percent={cpuPct}
@@ -280,10 +295,6 @@ export default function IsolationBillingPanel({ sandbox, provider, caps = null }
                 )
               )}
             </>
-          ) : metricsRefused ? (
-            <Typography typography="s2" color="text.secondary" data-testid="metrics-unavailable-note">
-              {gatewayRefusalCopy("Live container metrics")}
-            </Typography>
           ) : metrics.isLoading ? (
             <Typography typography="s2" color="text.secondary">
               Sampling live container CPU and memory...
