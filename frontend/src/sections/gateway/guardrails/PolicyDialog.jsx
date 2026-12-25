@@ -55,9 +55,9 @@ const initial = {
 };
 // The gateway writes PII remediation into the request the model gets only
 // under an Enforce policy: Monitor checks a private copy. On a pass-through
-// route (/v1/responses, native /v1/messages and Gemini, embeddings) the
-// rewrite goes into the body forwarded, or the request is refused when it
-// cannot. Native /v1/completions forwards the client's prompt as sent.
+// route (/v1/responses, /v1/completions, native /v1/messages and Gemini,
+// embeddings) the rewrite goes into the body forwarded, or the request is
+// refused when it cannot.
 const REMEDIATION_MONITOR_NOTE =
   "Monitor mode only logs, so content is not redacted.";
 const REMEDIATION_ENFORCE_NOTE =
@@ -110,7 +110,7 @@ const keyOptionLabel = (key) => {
   return `${key.name} (${keyPrefixLabel(key)}…) · ${status}${createdPart}`;
 };
 
-const UNENFORCEABLE_ROUTES_NOTE =
+const BLOCK_REFUSED_ROUTES_NOTE =
   "Not enforceable on plain pass-through content routes (/v1/images/*, /v1/audio/*, /v1/files, /v1/batches, /v1/rerank), which do not run input guardrail checks.";
 
 // The check editor reads `confidence_threshold`; policy checks may store
@@ -398,7 +398,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                 data-testid="policy-route-enforceability-note"
                 sx={{ display: "block", mt: 0.5 }}
               >
-                {UNENFORCEABLE_ROUTES_NOTE}
+                {BLOCK_REFUSED_ROUTES_NOTE}
               </Typography>
               {errors.mode && (
                 <Typography variant="s3" color="error">
