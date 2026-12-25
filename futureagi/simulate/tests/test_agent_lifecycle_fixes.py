@@ -246,7 +246,7 @@ def test_a_check_that_never_started_fails_retryably_and_retry_starts_it(
     started.assert_called_once_with(str(version.id))
     retried = _runtime(version)
     assert retried.preflight_status == Status.PENDING
-    assert retried.preflighted_at is None
+    assert retried.preflighted_at == runtime.preflighted_at
     assert "error" not in (retried.preflight_report or {})
 
 
