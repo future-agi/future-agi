@@ -8,7 +8,7 @@ import LinearProgress from "@mui/material/LinearProgress";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 
 import {
   MAX_UPLOAD_BYTES,
@@ -53,9 +53,17 @@ export function submitBlocker({ file, problem, publisher }) {
 // "Upload a folder" (SPEC §7.5): a .tar.gz or .zip of at most 2 MiB, a
 // publisher and optional version notes. The checker reads the manifest, so
 // nothing is parsed here.
+// The address can name the upload that this one answers (hubPaths.answer): its
+// publisher is chosen then, and the card says which entry it is about.
 export default function UploadCard({ publishers }) {
+  const [search] = useSearchParams();
+  const answered = search.get("publisher");
+  const known = publishers.some((p) => p.handle === answered);
+  const entry = known ? search.get("entry") : null;
   const [file, setFile] = useState(null);
-  const [publisher, setPublisher] = useState(publishers[0]?.handle || "");
+  const [publisher, setPublisher] = useState(
+    known ? answered : publishers[0]?.handle || "",
+  );
   const [notes, setNotes] = useState("");
   const [dragging, setDragging] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -169,7 +177,11 @@ export default function UploadCard({ publishers }) {
         label="Publish as"
         value={publisher}
         onChange={(e) => setPublisher(e.target.value)}
-        helperText="Entries are published as publisher/name."
+        helperText={
+          entry && publisher === answered
+            ? `A new version of ${answered}/${entry}.`
+            : "Entries are published as publisher/name."
+        }
         inputProps={{ "data-testid": "hub-upload-publisher" }}
       >
         {publishers.map((p) => (
@@ -214,7 +226,9 @@ export default function UploadCard({ publishers }) {
       >
         <Button
           variant="contained"
-          disabled={Boolean(blocker) || upload.isPending}
+          // Off after a success too, until the upload's own page is there: a
+          // second press would send the same files again.
+          disabled={Boolean(blocker) || upload.isPending || upload.isSuccess}
           onClick={submit}
           aria-describedby={blocker ? reasonId : undefined}
           data-testid="hub-upload-submit"
