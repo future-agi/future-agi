@@ -32,6 +32,8 @@ from ee.agenthub.insights.llm import (
     FAST,
     THINKING,
     THINKING_TOKENS,
+    InsightModelError,
+    InsightModelSetupError,
     Spend,
     chat_json,
 )
@@ -375,13 +377,20 @@ def _sorted_again(
     Clusters hold what is worded alike, so one named after most of its items
     also holds some that belong in another. An item that fits none stays where
     it was. A cluster the namer found no theme in (MIXED) is no category: what
-    fits none of the others goes to the nearest. A cluster left empty goes."""
+    fits none of the others goes to the nearest. A cluster left empty goes.
+    Where the model gives no usable answer, the clusters stay as named."""
     named = [sub for sub in subs if sub.name.lower() != MIXED.lower()]
     if len(named) < 2:
         return subs
-    chosen = classify(
-        items, [sub.as_dict() for sub in named], context=context, spend=spend
-    )
+    try:
+        chosen = classify(
+            items, [sub.as_dict() for sub in named], context=context, spend=spend
+        )
+    except InsightModelSetupError:
+        raise
+    except InsightModelError:
+        logger.warning("insight_clusters_not_sorted_again", items=len(items))
+        return subs
     by_id = {sub.id: sub for sub in named}
     was_in = {key: sub for sub in subs for key in sub.members}
     row = {item.key: index for index, item in enumerate(items)}

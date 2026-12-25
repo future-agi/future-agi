@@ -561,6 +561,23 @@ def test_new_topic_names_what_appeared_and_moves_its_cursor(
     assert watch.logs[-1]["cursor"] == later.isoformat()
 
 
+def test_the_topics_of_a_first_sort_are_not_new(observe_project, monkeypatch, senders):
+    """A project that was erased and sorted again since the last look."""
+    ended = NOW - timedelta(hours=5)
+    live(observe_project, enabled_at=ended)
+    looked = {"cursor": (NOW - timedelta(days=2)).isoformat()}
+    watch = monitor_for(observe_project, None, "new_topic", 0, logs=[looked])
+    for name, at in (("Refunds", -1), ("Coupon codes", 1)):
+        made = topic(observe_project, name)
+        created_at = ended + timedelta(hours=at)
+        type(made).objects.filter(id=made.id).update(created_at=created_at)
+
+    run(watch)
+
+    (message,) = senders.messages
+    assert message.startswith("New in What users want: Coupon codes.")
+
+
 @pytest.mark.parametrize(
     ("change", "reason"),
     [("hidden", "topic_hidden"), ("merged", "topic_merged"), ("deleted", "topic_gone")],

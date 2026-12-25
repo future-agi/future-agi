@@ -312,6 +312,41 @@ def test_an_unanswerable_cap_check_is_raised(cloud, organization, project, monke
         billing.cap_reached(organization, project)
 
 
+@pytest.mark.parametrize(
+    ("first_sample", "sessions"),
+    [
+        # Before it finds the topics, a start needs those of its whole sample.
+        (500, 500),
+        # Then those of a batch before each one, after the three held as well.
+        (2, 53),
+    ],
+)
+def test_a_project_is_erased_only_with_the_credits_to_read_it_again(
+    cloud, organization, project, monkeypatch, first_sample, sessions
+):
+    from tracer.models.topics import TopicSessionFact
+    from tracer.services.topics import erasure
+
+    monkeypatch.setattr(erasure, "FIRST_SAMPLE", first_sample, raising=False)
+    credits = sessions * billing.price_per_1k("fast") / 1000
+    config = _config(
+        project, enabled=False, status=TopicConfigStatus.OFF, credit_cap=credits - 1
+    )
+    for n in range(3):
+        _fact(project, f"s-{n}")
+    held = TopicSessionFact._base_manager.filter(project=project)
+
+    # Turning Topics on is let through: there are credits for a batch.
+    assert billing.cap_reached(organization, project) is False
+    with pytest.raises(erasure.NotReadAgain, match=f"credits for {sessions} sessions"):
+        erasure.erase_project(project.id)
+    assert held.count() == 3
+
+    TopicConfig.objects.filter(pk=config.pk).update(credit_cap=credits + 1)
+    assert erasure.erase_project(project.id) == 3
+    assert not held.exists()
+
+
 def test_the_summary_reads_the_month_and_the_cap(cloud, organization, project, emitted):
     _config(project, credit_cap=500.0, reading_model="balanced")
     _fact(project, "s-1")
@@ -346,6 +381,27 @@ def test_a_paused_project_resumes_once_the_cap_is_raised(cloud, organization, pr
     assert billing.resume_if_allowed(config) is True
     config.refresh_from_db()
     assert (config.status, config.paused_reason) == (TopicConfigStatus.LIVE, "")
+
+
+def test_a_paused_first_sort_ends_when_the_project_resumes(
+    cloud, organization, project
+):
+    """Topics tells what the first sort found from what came later by when it
+    ended. A project that was live before keeps its date."""
+    config = _config(project)
+    billing.pause_for_credits(config)
+    config.refresh_from_db()
+    assert config.enabled_at is None
+    assert billing.resume_if_allowed(config) is True
+    config.refresh_from_db()
+    ended = config.enabled_at
+    assert ended is not None
+
+    billing.pause_for_credits(config)
+    config.refresh_from_db()
+    assert billing.resume_if_allowed(config) is True
+    config.refresh_from_db()
+    assert config.enabled_at == ended
 
 
 def test_a_new_month_lets_a_paused_project_go_on(cloud, organization, project):

@@ -276,6 +276,46 @@ def test_only_the_units_read_count_as_done(observe_project, config, store, monke
 
 
 @needs_buildout
+def test_the_first_sample_is_charged_once_for_each_start(
+    observe_project, config, store, monkeypatch
+):
+    """Erased and turned on again, a project may be sampled alike. A retry
+    within one start keeps its id."""
+    from ee.agenthub.topics import drain
+    from tracer.services.topics import erasure
+
+    charged = []
+    module = type(sys)("ee.agenthub.topics.billing")
+    module.cap_reached = lambda organization, project, n_units: False
+    module.owe_units = lambda *args: lambda: charged.append(args[-1])
+    monkeypatch.setitem(sys.modules, "ee.agenthub.topics.billing", module)
+    monkeypatch.setattr(drain, "_gate_denied", lambda organization_id: False)
+    read = {
+        unit_id: {**reading, "reading_mode": "model"}
+        for unit_id, reading in FOUND["readings"].items()
+    }
+    found = FakeDiscover()
+    found.discover = lambda _project_id, **_kwargs: {**FOUND, "readings": read}
+    monkeypatch.setattr(enable, "_discover", lambda: found)
+    saved = TopicConfig.objects.filter(pk=config.pk)
+
+    began = ["2026-12-20T09:00:00+00:00", "2026-12-20T15:00:00+00:00"]
+    for started_at in (*began, began[1]):
+        saved.update(enabled=False, status=TopicConfigStatus.OFF)
+        erasure.erase_project(observe_project.id, accept_loss=True)
+        saved.update(
+            enabled=True,
+            status=TopicConfigStatus.BACKFILLING,
+            backfill_progress={"started_at": started_at},
+        )
+        enable.run_enable_discover({"project_id": str(observe_project.id)})
+
+    first, again, retried = charged
+    assert first != again
+    assert again == retried
+
+
+@needs_buildout
 def test_a_sweeps_first_units_that_were_not_read_are_noted(
     observe_project, config, store, monkeypatch
 ):

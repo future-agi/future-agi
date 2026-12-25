@@ -26,7 +26,7 @@ from tracer.models.topics import (
     TopicReviewItem,
     TopicTaxonomyVersion,
 )
-from tracer.services.topics import analytics, same, store
+from tracer.services.topics import analytics, erasure, same, store
 
 pytestmark = pytest.mark.django_db
 
@@ -522,6 +522,26 @@ def test_what_no_topic_fits_is_not_asked_about_every_night(
     # A quarter more may be enough for a topic.
     add(project, 10, "odd three", E2)
     assert grow.grow(project.pk, "want") == 0 and len(prompts) == 2
+
+
+def test_a_project_read_from_the_start_is_looked_at_from_the_start(
+    project, refunds, monkeypatch
+):
+    """The nights before looked at answers and topics that are erased now."""
+    prompts = models(monkeypatch, {"odd": None}, [])
+    add(project, 60, "odd one", E2)
+    for _ in range(2):
+        assert grow.grow(project.pk, "want") == 0 and len(prompts) == 1
+
+    config = TopicConfig.objects.filter(project=project)
+    config.update(enabled=False, status=TopicConfigStatus.OFF)
+    erasure.erase_project(project.pk)
+    config.update(enabled=True, status=TopicConfigStatus.LIVE)
+    TopicTaxonomyVersion.objects.create(project=project, lens="want", version=1)
+    add(project, 60, "odd one", E2)
+
+    for _ in range(2):
+        assert grow.grow(project.pk, "want") == 0 and len(prompts) == 2
 
 
 @pytest.mark.parametrize(("steps", "nights"), [(1, 3), (2, 2), (4, 1)])

@@ -19,6 +19,7 @@ from datetime import UTC, timedelta
 from django.core.cache import cache
 from django.db.models import Count
 from django.db.models.functions import TruncDay
+from django.utils.dateparse import parse_datetime
 
 from tracer.services.topics import first_seen
 from tracer.services.why import lanes
@@ -185,9 +186,17 @@ def _config(project):
         return None
     return (
         TopicConfig.no_workspace_objects.filter(project_id=project.pk)
-        .only("id", "enabled", "status", "enabled_at", "created_at")
+        .only(
+            "id", "enabled", "status", "enabled_at", "backfill_progress", "created_at"
+        )
         .first()
     )
+
+
+def _first_sort(config):
+    """When the project's first sort ended or, until it has, when it began."""
+    began = (config.backfill_progress or {}).get("started_at")
+    return config.enabled_at or parse_datetime(str(began or "")) or config.created_at
 
 
 def _on(config) -> bool:
@@ -209,7 +218,7 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
     if not _on(config):
         return "", []
     since = start
-    first_sort = config.enabled_at or config.created_at
+    first_sort = _first_sort(config)
     if first_sort is not None:
         since = max(start, lanes.utc(first_sort) + FIRST_SORT)
     if since >= end:

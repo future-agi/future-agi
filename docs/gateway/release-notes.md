@@ -766,6 +766,39 @@ Proof: `TestStoreSetKeepsTheLastSavedOrActivatedConfig`,
 **Who notices:** an admin who activates an older config version. **What to
 do:** nothing.
 
+### The only gateway of an install without Redis counts a run's tool calls
+
+- A gateway without Redis has no place where several gateways count together, so
+  a limit on the tool calls of a run (the Run guard) or of a virtual server
+  could not be counted. The first tool call of every run was refused as soon as
+  one of these limits was set. The Standalone image runs one gateway without
+  Redis, so each of these limits stopped all agents there.
+- `mcp.ratelimit.local: true`, or `AGENTCC_MCP_LOCAL_LIMITS=true`, says that this
+  is the only gateway of the install. It then counts these calls in its own
+  memory, and says so in its log at start. The Standalone image sets it unless
+  you set `AGENTCC_MCP_LOCAL_LIMITS=false`.
+- A run's count starts again when the gateway restarts and, as with Redis, when
+  the run was idle for 24 hours (`routing.agents.budget_scope_ttl_seconds`). The
+  gateway keeps 100,000 runs at most. Past that, the longest idle run of the
+  organization with the most runs starts again, with a warning in the log.
+- It is off by default. Without Redis it is refused at start together with
+  `mcp.ratelimit.replicas` above 1: gateways that each count for themselves
+  would let through more than the limit. With Redis it changes nothing.
+- A refusal for this reason now says that these limits need Redis, or this
+  setting. Resume and stop of a run still need Redis, so without it the refusal
+  of a paused run no longer offers a resume.
+
+Proof: `TestToolCallCountsAgree`, `TestToolCallCountsWired`,
+`TestMemoryToolCallCountsKeepEachOrganizationsShare`,
+`TestMemoryToolCallCountsAdmitTheLimitAtOnce`,
+`TestMCPRunGuardCountsLocallyOnTheOnlyGateway`,
+`TestVirtualServerLimitsWithoutRedis`, `TestMCPLocalLimits`,
+`TestRunPausedMessageWithoutARunStoreOffersNoResume`
+
+**Who notices:** a self-hosted install without Redis that limits the tool calls
+of a run or of a virtual server. **What to do:** nothing on the Standalone image.
+Elsewhere, set it when you run one gateway, or give the gateways Redis.
+
 ### A gateway loads the org configs in pages, and is ready after the first load
 
 - The gateway asks the control plane for 100 organizations at a time. Before,
@@ -2244,13 +2277,27 @@ status. **What to do:** try again on a 503.
   first words, and after that each silence of the provider. Before, a stream
   ended with a 504 `gateway_timeout` event when it reached the shorter of them,
   also while words still arrived.
-- What the provider sends to keep a connection open, such as a `ping` event,
-  counts as a sign of life once the first words are there, and not before.
+- What the provider sends to keep a connection open, such as a `ping` event or
+  a comment, counts as a sign of life once the first words are there, and not
+  before. When the provider's `default_timeout` ends such a wait, a fallback
+  model gets its turn on chat and Messages. On Responses, completions and Gemini
+  the stream ends with a timeout error.
+- For the provider's `default_timeout` the first words are the first event that
+  it sends for the answer, of any kind. For the request's timeout they are that
+  too on the routes that pass the provider's own stream on (Messages, Responses,
+  Gemini, Assistants runs), also an event that only names the answer. On chat,
+  on completions, and on Messages and Gemini for a model of another provider,
+  they are the first sign that the model works: text, a tool call, a refusal, or
+  its thinking, also when the caller gets nothing of it.
+- `routing.model_timeouts` still bounds the whole wait for the first output on
+  chat, and on Messages for a model of another provider: a model that has an
+  entry there and thinks for longer is cut.
 - Three limits still bound the whole answer: `server.max_request_timeout`
   (300 s by default), the caller's `x-agentcc-timeout` and, on chat, the
   caller's `x-agentcc-deadline-ms`.
-- A provider that was still sending when one of these three ended the stream,
-  if only to keep the connection open, is no longer counted as failing.
+- A provider that was still sending after its first words when one of these
+  three ended the stream, if only to keep the connection open, is no longer
+  counted as failing.
 - `x-agentcc-timeout-ms` on a stream is the time for the first words and for
   each silence.
 - This holds for every route that streams: chat, Messages, Responses,
@@ -2259,16 +2306,23 @@ status. **What to do:** try again on a 503.
 Proof: `TestAStreamThatStillArrivesOutlivesTheTimeout`,
 `TestASilentStreamStillEndsAtTheTimeout`,
 `TestAStreamStillEndsAtTheLimitsOnTheWholeAnswer`,
-`TestAStreamHasTheTimeoutForItsFirstWords`, `TestStreamLimit`,
+`TestAStreamHasTheTimeoutForItsFirstWords`,
+`TestAFallbackAnswersForAProviderThatOnlyKeepsAlive`,
+`TestAFallbackHasTheTimeoutsForItsOwnFirstWords`,
+`TestAModelMayThinkLongerThanTheTimeout`, `TestStreamLimit`,
+`TestDoStreamWaitsForTheFirstEvent`,
 `TestDoStreamKeepsAnAnswerThatStillArrives`.
 
 **Who notices:** callers whose long answers ended after a minute. Operators: a
 long stream now holds its place among the provider's `max_concurrent` calls and
 the gateway's own calls in flight (all, and those of one organization), the size
 of its request, and its hold on a budget, for as long as it runs.
-**What to do:** nothing. For
-answers of more than 5 minutes, raise `server.max_request_timeout`. To end
-streams earlier, lower it, or send `x-agentcc-timeout`.
+**What to do:** when a provider sends only keep-alives for longer than its
+`default_timeout` before the first word, as one with a queue or a local model
+that has to load, raise that timeout: such a wait is now cut, also when the
+caller allows more time. For answers of more than 5 minutes, raise
+`server.max_request_timeout`. To end streams earlier, lower it, or send
+`x-agentcc-timeout`.
 
 ### A caller's time limit no longer takes a connected account out of use
 
@@ -2518,6 +2572,70 @@ per request against dev's 304, within the release's pinned budget of at
 most 7 more.
 The figures, the machine and the command that reproduces them are in
 [`agentcc-gateway/README.md`](../../agentcc-gateway/README.md#-benchmarks).
+
+### Fair use limits on tool calls apply
+
+- `mcp.fair_use` (`org_rpm`, `key_rpm`, `max_concurrent`) was read and checked
+  at start, and no tool call was ever limited by it. The limits you set now
+  apply to tool calls over MCP (not to `/v1/connectors/{serverId}/proxy`). A call
+  over one is refused with `tool_rate_limited`, whose `metadata` names the limit
+  and when to try again. Only a call that is sent to a tool server counts: one
+  that is refused, by these limits or by a later check such as the Run guard, a
+  budget or a guardrail, gives its count back while that minute runs.
+- The calls a minute of a virtual server count the same way now. Before, a call
+  that a later check refused stayed counted there.
+- The values the gateway filled in by itself (600, 300 and 32) are gone: a limit
+  you do not set is off, so a gateway without `mcp.fair_use` limits nothing, as
+  before.
+
+**Who notices:** a gateway whose config sets `mcp.fair_use`, and an organization
+whose virtual servers limit both the calls a minute and the calls of a run. **What to do:**
+check that the values are the ones you want, before you upgrade.
+
+Proof: `TestFairUseCallsAMinute`, `TestFairUseCallsAtOnce`,
+`TestFairUseRefusedCallLeavesTheOthersTheirLimit`,
+`TestFairUseCallALaterCheckRefusesIsNotCounted`,
+`TestToolCallGiveBackIsForTheMinuteOfTheCall`,
+`TestFairUseRefusalGivesTheMinuteBack`, `TestFairUseLimitsFollowAReload`,
+`TestFairUseKeepsTheOrganizationsOwnLimits`, `TestFairUseOnAToolsCall`,
+`TestFairUseLimitsWired`, `TestFairUseLimitsSharedByReplicas`,
+`TestFairUseDefaults`
+
+### The gateway does not start with a protection it cannot apply
+
+- Some settings were read, checked and then used by nothing. The ones that
+  limit, protect or admit something now stop the gateway at start. The message
+  names every one of them that your config sets, and the setting that works
+  where there is one:
+  - `security.admin_listen_addr`: `admin.listen_addr` moves the admin routes.
+  - `security.trusted_hosts`: check the host in the proxy in front.
+  - `runs.envelopes.*`, stricter than the default: an organization's
+    `routing.agents.envelopes.defaults.max_calls` limits the calls of its runs.
+  - `identity.chain_max_hops`, below the default of 8: `mcp.max_agent_depth`
+    limits nested agent calls over MCP.
+  - `logging.request_logging.exclude_paths`, while the request log is on:
+    `logging.request_logging.enabled` turns the log off, and
+    `privacy.default_content_mode` says what it keeps.
+  - `mcp.responses_passthrough.byok: deny`. Nothing applies
+    `mcp.responses_passthrough`, whatever its values.
+  - `runtime_tokens.enabled: true`.
+  - `cache.azure_blob.sas_token` with no connection string, for an enabled
+    Azure cache. That gateway did not start before either.
+- The other settings that nothing uses still start the gateway, and one startup
+  warning (`configured options not used by this build`) names those that are set to
+  something else than their default.
+- `mcp.ratelimit.replicas` was one of them and now applies: without Redis each
+  of several gateways applies its share of the fair use limits.
+
+**Who notices:** a gateway whose config sets one of the listed settings, and the
+credit reconciler, which reads the same config. **What to do:** run the new
+gateway once with `-check-config`, which names them. Remove them before you
+upgrade, and set the one that works where there is one.
+
+Proof: `TestUnappliedProtectionRefused`,
+`TestUnappliedProtectionsNamedTogether`, `TestUnappliedDefaultsStart`,
+`TestUnappliedLooserValuesStart`, `TestManagedKeyModeIsNotCalledUnused`,
+`TestUnappliedSettingsNamed`, `TestR7UnbuiltOptionsWarning`
 
 ### MCP: tool pins and shared credential removals run every minute
 

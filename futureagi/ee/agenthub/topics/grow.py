@@ -88,7 +88,14 @@ def _lens(config, lens_id: str) -> dict | None:
 
 
 def _tried_key(project, lens_id: str) -> str:
-    return f"topics_grow_tried:{project.pk}:{lens_id}"
+    """Where it is remembered what was looked at beside the topics the lens
+    began with. A project read from the start (``topics_erase``) begins with
+    others, and all its answers are looked at again."""
+    from tracer.models.topics import TopicTaxonomyVersion
+
+    versions = TopicTaxonomyVersion._base_manager.filter(project=project, lens=lens_id)
+    began = versions.order_by("version").values_list("pk", flat=True).first()
+    return f"topics_grow_tried:{project.pk}:{lens_id}:{began}"
 
 
 @dataclass(frozen=True, slots=True)

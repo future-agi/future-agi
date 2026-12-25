@@ -1010,7 +1010,11 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         )
 
     # new_topic: topics and suggestions that appeared since the last look.
+    # What the first sort found was asked before: it is not named, also where
+    # the project was erased and sorted again since the last look.
     cursor = _cursor(monitor)
+    if config.enabled_at and (cursor is None or cursor < config.enabled_at):
+        cursor = config.enabled_at
     topics = Topic.objects.filter(
         project_id=monitor.project_id,
         lens=lens,

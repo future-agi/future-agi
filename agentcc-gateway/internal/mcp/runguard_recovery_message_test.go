@@ -101,6 +101,25 @@ func TestRunPausedMessageNamesOnlyRealRecoveryPaths(t *testing.T) {
 	}
 }
 
+// A gateway without a run store (no Redis) cannot resume a run, so its refusal
+// does not offer that; the other ways past the limit stay.
+func TestRunPausedMessageWithoutARunStoreOffersNoResume(t *testing.T) {
+	g := rgGuard(nil, newRGCounter())
+	org := rgOrg(t, `{"defaults":{"max_calls":1},"on_breach":"pause"}`, "")
+	if d := g.Check(rgCall(org, "run-1", "tc_1")); d != nil {
+		t.Fatal(d)
+	}
+	d := g.Check(rgCall(org, "run-1", "tc_2"))
+	if d == nil || d.Code != CodeRunPaused {
+		t.Fatalf("second call = %+v, want %s", d, CodeRunPaused)
+	}
+	rgContract(t, d)
+	if strings.Contains(strings.ToLower(d.Message), "resume") {
+		t.Errorf("message = %q, offers a resume that this gateway cannot do", d.Message)
+	}
+	requireFragments(t, d.Code, d.Message, "This run is paused", newRunFragment, raiseFragment)
+}
+
 func TestEnvelopeExceededMessageNamesOnlyRealRecoveryPaths(t *testing.T) {
 	for _, action := range []string{"", "stop", "downgrade"} {
 		t.Run("on_breach="+action, func(t *testing.T) {

@@ -473,7 +473,7 @@ def _unit_data(project_id, unit: str, unit_ids: list[str], window) -> tuple:
     return tuple(read)
 
 
-def _charge(organization, project, readings: dict, spend, lenses):
+def _charge(organization, project, readings: dict, spend, lenses, progress):
     """Records what the units read with the model owe (never those read in
     basic mode, CONTRACT Q2) on Topics' own credit line. Returns what sends
     it to the usage meter, to call once the transaction is over, or None."""
@@ -486,7 +486,7 @@ def _charge(organization, project, readings: dict, spend, lenses):
         return None
     from ee.agenthub.topics.drain import batch_source_id
 
-    source = batch_source_id(project.pk, "setup", [*readings, *lenses])
+    source = batch_source_id(project.pk, "setup", [*readings, *lenses], progress)
     return billing.owe_units(organization, project, read, spend, source)
 
 
@@ -743,7 +743,14 @@ def run_enable_discover(input: dict) -> dict:
                 chosen=found.get("chosen"),
             )
             if not local:
-                send_charge = _charge(organization, project, readings, spend, lens_ids)
+                send_charge = _charge(
+                    organization,
+                    project,
+                    readings,
+                    spend,
+                    lens_ids,
+                    config.backfill_progress,
+                )
             # How the project reads is its own: a grouping split by an
             # attribute was read locally only because it needs no model.
             if readings and not by_attribute:

@@ -306,6 +306,37 @@ class TestClustering:
         assert sorted([*held["Orders"], *held["Accounts"]]) == sorted(texts)
         assert {top.name: set(top.members) for top in tops} == held
 
+    def test_the_named_groups_stand_where_the_model_does_not_sort(self, monkeypatch):
+        """One reply that can't be used does not cost the report what was read
+        and named. A setup that no call can work with still ends it."""
+        from agentic_eval.core.embeddings import serving_client
+
+        monkeypatch.setattr(serving_client, "serving_available", lambda: False)
+        orders = [f"agent asked for the order number again {i}" for i in range(12)]
+        accounts = [
+            f"agent changed the account email without checks {i}" for i in range(12)
+        ]
+        monkeypatch.setattr(clustering, "base_cluster_count", lambda n: 2)
+        failure = llm.InsightModelError("No usable answer", unavailable=True)
+
+        def fake_chat(system, prompt, *, tier, **_):
+            if system == clustering._CLASSIFY_SYSTEM:
+                raise failure
+            inside = prompt.split("Nearby statements")[0]
+            name = "Accounts" if "email" in inside else "Orders"
+            return {"name": name, "description": "about"}
+
+        monkeypatch.setattr(clustering, "_designed", lambda *_: None)
+        monkeypatch.setattr(clustering, "chat_json", fake_chat)
+        items = [clustering.Item(key=text, text=text) for text in [*orders, *accounts]]
+        tops, _, _ = clustering.discover(items, context="c", spend=llm.Spend())
+        held = {top.name: sorted(top.members) for top in tops}
+        assert held == {"Orders": sorted(orders), "Accounts": sorted(accounts)}
+
+        failure = llm.InsightModelSetupError("No model", llm.MODEL_SETUP)
+        with pytest.raises(llm.InsightModelSetupError):
+            clustering.discover(items, context="c", spend=llm.Spend())
+
     @pytest.fixture
     def designed(self, monkeypatch):
         """The model's designed categories, and where it sorts a statement:

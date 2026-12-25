@@ -13,7 +13,7 @@ topics anew and reads its last 30 days from the start, at most 20,000 sessions
 of them. That is how sessions read by an earlier release get the present
 release's reading, and it uses AI credits as the first time did. Where a start
 would not read back what Topics holds of those days (it holds more, or the
-month's credits are used up), nothing is erased without ``--accept-loss``.
+credits left do not cover it), nothing is erased without ``--accept-loss``.
 """
 
 import json
@@ -74,7 +74,7 @@ class Command(BaseCommand):
             help=(
                 "With --scope project: erase also where turning Topics on would "
                 "not read back what it holds of the last 30 days (more than "
-                "20,000 readings, or the month's AI credits are used up)."
+                "20,000 readings, or too few AI credits left to read them again)."
             ),
         )
 

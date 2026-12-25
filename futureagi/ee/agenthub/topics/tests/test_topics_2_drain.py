@@ -349,6 +349,23 @@ def test_without_billing_nothing_is_charged(project, config, world):
 
 
 @pytest.mark.django_db
+def test_a_batch_read_from_the_start_again_is_charged_again(project, config, world):
+    """Erased and turned on again, a project has the same sessions in its
+    batches. A retry within one start keeps its id."""
+    world.billing = Billing()
+    began = ["2026-12-20T09:00:00+00:00", "2026-12-20T15:00:00+00:00"]
+    for started_at in (*began, began[1]):
+        store.erase_units(str(project.id), ["s1", "s2"])
+        progress = {"started_at": started_at}
+        TopicConfig.objects.filter(pk=config.pk).update(backfill_progress=progress)
+        drain.drain_units(str(project.id), ["s1", "s2"], reason="backfill")
+
+    first, again, retried = (source_id for _, source_id in world.billing.charged)
+    assert first != again
+    assert again == retried
+
+
+@pytest.mark.django_db
 def test_a_model_the_organization_may_not_use_reads_basic_and_bills_nothing(
     project, config, refund, world
 ):
