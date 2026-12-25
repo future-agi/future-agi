@@ -601,6 +601,14 @@ def test_exact_worker_caps_breakdown_series_and_declares_the_total(count, groupe
     assert read_settings["max_result_bytes"] > 0
 
 
+def _without_period_aggregate(sql):
+    sql = sql.replace(", GROUPING(time_bucket) AS is_period_aggregate", "")
+    sql = re.sub(
+        r"GROUP BY GROUPING SETS \(\(([^()]*)\), \([^()]*\)\)", r"GROUP BY \1", sql
+    )
+    return re.sub(r"optimize_aggregation_in_order = \d", "", sql)
+
+
 @pytest.mark.parametrize("worker", [False, True])
 def test_exact_mixed_source_matches_the_trace_only_series(worker):
     from tracer.services.clickhouse.query_builders.dataset_dashboard import (
@@ -642,7 +650,15 @@ def test_exact_mixed_source_matches_the_trace_only_series(worker):
         row["breakdown_value"] for row in rows
     }
     assert original_fetch.call_count == mixed_fetch.call_count == 1
-    assert original_fetch.call_args.kwargs["sql"] == mixed_fetch.call_args.kwargs["sql"]
+    # Only the trace-only formatter publishes the whole-window row.
+    trace_only_sql = original_fetch.call_args.kwargs["sql"]
+    mixed_sql = mixed_fetch.call_args.kwargs["sql"]
+    assert "GROUPING(time_bucket) AS is_period_aggregate" in trace_only_sql
+    assert "is_period_aggregate" not in mixed_sql
+    # Apart from the window grouping set, both read the same population.
+    assert _without_period_aggregate(trace_only_sql) == _without_period_aggregate(
+        mixed_sql
+    )
     assert (
         original_fetch.call_args.kwargs["params"]
         == mixed_fetch.call_args.kwargs["params"]
@@ -959,6 +975,8 @@ def _partial_group_config():
 
 def _prepare_partial_groups(config):
     builder = _builder(config)
+    # Mirrors the view's trace-only builder, which adds the window grouping set.
+    builder.include_period_aggregate = True
     return builder, view.DashboardViewSet._prepare_metric_queries(builder)
 
 
@@ -1192,6 +1210,7 @@ def test_native_disjoint_groups_against_unfiltered_whole_final(
         for key in ("custom_start", "custom_end")
     ]
     expected_rows = []
+    expected_periods = []
     for metric in config["metrics"]:
         grain_values = defaultdict(list)
         for row in winners:
@@ -1212,10 +1231,10 @@ def test_native_disjoint_groups_against_unfiltered_whole_final(
             grain_values[(time.date().isoformat(), strings["session.id"])].append(
                 numbers[metric["attribute_key"]]
             )
-        expected = []
-        for (day, breakdown), values in sorted(grain_values.items()):
-            op = metric["aggregation"]
-            value = (
+        op = metric["aggregation"]
+
+        def aggregate(values, op=op):
+            return (
                 sum(values) / len(values)
                 if op == "avg"
                 else min(values)
@@ -1224,10 +1243,26 @@ def test_native_disjoint_groups_against_unfiltered_whole_final(
                 if op == "max"
                 else sorted(values)[int(len(values) * {"p25": 0.25, "p50": 0.5}[op])]
             )
+
+        expected = []
+        window_values = defaultdict(list)
+        for (day, breakdown), values in sorted(grain_values.items()):
             expected.append(
-                {"time_bucket": day, "breakdown_value": breakdown, "value": value}
+                {
+                    "time_bucket": day,
+                    "breakdown_value": breakdown,
+                    "value": aggregate(values),
+                }
             )
+            window_values[breakdown].extend(values)
         expected_rows.append(expected)
+        # The window row aggregates raw values, never the bucket values.
+        expected_periods.append(
+            {
+                breakdown: aggregate(values)
+                for breakdown, values in window_values.items()
+            }
+        )
     builder, queries = _prepare_partial_groups(config)
     groups = builder.group_prepared_metric_queries(queries)
     assert [indices for indices, _ in groups] == [(0, 3), (1, 4), (2,)]
@@ -1252,9 +1287,19 @@ def test_native_disjoint_groups_against_unfiltered_whole_final(
                     .date()
                     .isoformat(),
                 }
-                for row in actual
+                for row in (
+                    {k: v for k, v in row.items() if k != "is_period_aggregate"}
+                    for row in actual
+                    if not int(row.get("is_period_aggregate") or 0)
+                )
             ]
             assert normalized == expected_rows[index]
+            periods = {
+                row["breakdown_value"]: row["value"]
+                for row in actual
+                if int(row.get("is_period_aggregate") or 0)
+            }
+            assert periods == pytest.approx(expected_periods[index])
         return rows
 
     # Session transport owns one local RMT; do not concurrently call its client.

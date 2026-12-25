@@ -161348,6 +161348,7 @@ export const TracerDashboardQueryResponse = zod.object({
                 ci_reason: zod.string().optional(),
               }),
             ),
+            aggregate_value: zod.number().optional(),
           }),
         ),
         derived_context: zod
@@ -162548,6 +162549,7 @@ export const TracerDashboardWidgetsPreviewQueryResponse = zod.object({
                 ci_reason: zod.string().optional(),
               }),
             ),
+            aggregate_value: zod.number().optional(),
           }),
         ),
         derived_context: zod
@@ -163405,6 +163407,7 @@ export const TracerDashboardWidgetsExecuteQueryResponse = zod.object({
                 ci_reason: zod.string().optional(),
               }),
             ),
+            aggregate_value: zod.number().optional(),
           }),
         ),
         derived_context: zod

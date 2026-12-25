@@ -2393,6 +2393,65 @@ describe("buildHorizontalBarRows", () => {
     expect(maxVal).toBe(100);
   });
 
+  it("sizes a bar by the series' whole-window aggregate value when present", () => {
+    const traceCount = {
+      key: "traces",
+      name: "Traces",
+      metricName: "Traces",
+      aggregation: "count_distinct",
+      data: [
+        { x: 1, y: 2 },
+        { x: 2, y: 2 },
+        { x: 3, y: 2 },
+      ],
+    };
+    expect(buildHorizontalBarRows([traceCount]).maxVal).toBe(2);
+    expect(
+      buildHorizontalBarRows([{ ...traceCount, aggregateValue: 6 }]).maxVal,
+    ).toBe(6);
+  });
+
+  it("shows one whole-window value on the card, pie slice and bar from one response", () => {
+    const buckets = (value) =>
+      ["2026-07-09", "2026-07-10", "2026-07-11"].map((day) => ({
+        timestamp: `${day}T00:00:00Z`,
+        value,
+      }));
+    const { series } = getDashboardMetricSeriesState([
+      {
+        name: "Traces",
+        aggregation: "count_distinct",
+        query_complete: true,
+        query_status: "complete",
+        query_sampled: false,
+        series: [
+          { name: "gpt", data: buckets(2), aggregate_value: 6 },
+          { name: "claude", data: buckets(1), aggregate_value: 3 },
+        ],
+      },
+    ]);
+    const bucketMeans = series.map((s) =>
+      getSeriesScalar(s.data, s.aggregation),
+    );
+    expect(bucketMeans).toEqual([2, 1]);
+
+    // Metric card, editor preview card, Agg column, CSV and table sort.
+    expect(
+      series.map((s) =>
+        getSeriesScalar(s.data, s.aggregation, s.aggregateValue),
+      ),
+    ).toEqual([6, 3]);
+    // Pie slices.
+    expect(groupPieSeries(series)[0].slices).toEqual([
+      { name: "gpt", value: 6 },
+      { name: "claude", value: 3 },
+    ]);
+    // Horizontal bars.
+    expect(buildHorizontalBarRows(series).rows.map((r) => r.total)).toEqual([
+      6, 3,
+    ]);
+  });
+
   it("stacks multiple ungrouped metrics into a single part-to-whole Total row", () => {
     const ungrouped = [
       {

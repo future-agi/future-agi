@@ -858,7 +858,11 @@ export default function WidgetChart({
               configMetric.derived_run_id
                 ? configMetric
                 : null;
-            const value = getSeriesScalar(s.data, s.aggregation);
+            const value = getSeriesScalar(
+              s.data,
+              s.aggregation,
+              s.aggregateValue,
+            );
             const cellConfig = s.unit
               ? { ...leftAxisFormatConfig, ...getUnitRendering(s.unit) }
               : leftAxisFormatConfig;

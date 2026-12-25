@@ -4,6 +4,10 @@ from copy import deepcopy
 
 from django.conf import settings
 
+from tracer.services.clickhouse.query_builders.expressions import (
+    period_aggregate_group_by,
+    period_aggregate_select,
+)
 from tracer.services.clickhouse.v2.property_catalog.reader import (
     ObservedRead,
     observed_table,
@@ -89,15 +93,9 @@ def grouped_span_sql(
     if type(limit) is not int or not 1 <= limit <= 10:
         raise ValueError("Group-by limit must be between 1 and 10.")
     params = {**params, "group_by_limit": limit, "group_by_max_rows": max_rows}
-    period_select = (
-        ", GROUPING(time_bucket) AS is_period_aggregate"
-        if include_period_aggregate
-        else ""
-    )
-    grouping = (
-        "GROUP BY GROUPING SETS ((time_bucket, breakdown_value), (breakdown_value))"
-        if include_period_aggregate
-        else "GROUP BY time_bucket, breakdown_value"
+    period_select = period_aggregate_select(include_period_aggregate)
+    grouping = period_aggregate_group_by(
+        ["time_bucket", "breakdown_value"], include_period_aggregate
     )
     sampling_projection = (
         f", {sampling_ratio} AS group_sampling_ratio" if sampling_ratio else ""

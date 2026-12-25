@@ -50,6 +50,8 @@ from tracer.services.clickhouse.query_builders.base import (
 from tracer.services.clickhouse.query_builders.expressions import (
     annotation_numeric_value_expr,
     nullable_score_project_expr,
+    period_aggregate_group_by,
+    period_aggregate_select,
 )
 from tracer.services.clickhouse.query_builders.filters import (
     BooleanMetaFilterShapeError,
@@ -870,6 +872,11 @@ class DashboardQueryBuilder:
     # physical-window provenance explicitly.
     _latest_state_spans_required: bool = False
 
+    # Adds one whole-window row per series (``is_period_aggregate = 1``) to the
+    # bucketed metric statements; ``format_results`` publishes it as the
+    # series' ``aggregate_value``.
+    include_period_aggregate: bool = False
+
     _DIRECT_USER_METRIC_EXPRESSIONS = {
         # Preserve the dictionary path's missing-label fallback: a live span
         # with an unresolved curated row still counts by its stable user UUID.
@@ -1027,6 +1034,14 @@ class DashboardQueryBuilder:
     # ------------------------------------------------------------------
     # Single-metric query
     # ------------------------------------------------------------------
+
+    def _time_bucket_select(self, bucket_fn: str, column: str) -> str:
+        return f"{bucket_fn}({column}) AS time_bucket" + period_aggregate_select(
+            self.include_period_aggregate
+        )
+
+    def _group_by(self, columns: list[str]) -> str:
+        return period_aggregate_group_by(columns, self.include_period_aggregate)
 
     def build_metric_query(self, metric: dict) -> tuple[str, dict]:
         """Build ClickHouse SQL for a single metric.
@@ -1991,10 +2006,7 @@ class DashboardQueryBuilder:
         buckets = (
             math.ceil((end - start).total_seconds() / seconds[self.granularity]) + 2
         )
-        include_period_aggregate = bool(
-            getattr(self, "include_period_aggregate", False)
-        )
-        row_bound = (buckets + int(include_period_aggregate)) * (
+        row_bound = (buckets + int(self.include_period_aggregate)) * (
             int(group_by["limit"]) + 1
         )
         max_result_rows = int(
@@ -2036,9 +2048,7 @@ class DashboardQueryBuilder:
             params=params,
             limit=int(group_by["limit"]),
             max_rows=self._group_by_row_bound(),
-            include_period_aggregate=bool(
-                getattr(self, "include_period_aggregate", False)
-            ),
+            include_period_aggregate=self.include_period_aggregate,
         )
         return str(sql), dict(bound_params)
 
@@ -2085,7 +2095,7 @@ class DashboardQueryBuilder:
         if metric_name in _RATE_INDICATOR_METRICS:
             agg_expr = rescale_rate_to_percent(agg_expr, aggregation)
 
-        select_parts = [f"{bucket_fn}(start_time) AS time_bucket"]
+        select_parts = [self._time_bucket_select(bucket_fn, "start_time")]
         group_parts = ["time_bucket"]
         order_parts = ["time_bucket"]
 
@@ -2202,19 +2212,19 @@ class DashboardQueryBuilder:
                 )
                 join_str = "\n".join(join_clauses)
                 query = (
-                    f"SELECT {bucket_fn}(s.start_time) AS time_bucket,\n"
+                    f"SELECT {self._time_bucket_select(bucket_fn, 's.start_time')},\n"
                     f"       {bd_select},\n"
                     f"       {agg_with_alias} AS value\n"
                     f"FROM {spans_joined}\n"
                     f"{join_str}\n"
                     f"WHERE {where_str}\n"
-                    f"GROUP BY time_bucket, breakdown_value\n"
+                    f"{self._group_by(['time_bucket', 'breakdown_value'])}\n"
                     f"ORDER BY time_bucket, breakdown_value"
                 )
             else:
                 flat_where = [*all_where, *flat_presence_predicates]
                 select_parts_with_bd = [
-                    f"{bucket_fn}(start_time) AS time_bucket",
+                    self._time_bucket_select(bucket_fn, "start_time"),
                     bd_select,
                     f"{agg_expr} AS value",
                 ]
@@ -2222,7 +2232,7 @@ class DashboardQueryBuilder:
                     f"SELECT {', '.join(select_parts_with_bd)}\n"
                     f"FROM {spans_flat}\n"
                     f"WHERE {' AND '.join(flat_where)}\n"
-                    f"GROUP BY time_bucket, breakdown_value\n"
+                    f"{self._group_by(['time_bucket', 'breakdown_value'])}\n"
                     f"ORDER BY time_bucket, breakdown_value"
                 )
         else:
@@ -2231,7 +2241,7 @@ class DashboardQueryBuilder:
                 f"SELECT {', '.join(select_parts)}\n"
                 f"FROM {spans_flat}\n"
                 f"WHERE {' AND '.join(flat_where)}\n"
-                f"GROUP BY {', '.join(group_parts)}\n"
+                f"{self._group_by(group_parts)}\n"
                 f"ORDER BY {', '.join(order_parts)}"
             )
         return query, params
@@ -2510,7 +2520,7 @@ class DashboardQueryBuilder:
                 )
             agg_expr = AGGREGATIONS.get(aggregation, "avg({col})").format(col=col_expr)
 
-        select_parts = [f"{bucket_fn}(e.created_at) AS time_bucket"]
+        select_parts = [self._time_bucket_select(bucket_fn, "e.created_at")]
         group_parts = ["time_bucket"]
         order_parts = ["time_bucket"]
         select_parts.append(f"{agg_expr} AS value")
@@ -2993,7 +3003,7 @@ class DashboardQueryBuilder:
         query = (
             f"{with_clause}SELECT {', '.join(select_parts)}\n"
             f"{body}"
-            f"GROUP BY {', '.join(group_parts)}\n"
+            f"{self._group_by(group_parts)}\n"
             f"ORDER BY {', '.join(order_parts)}"
         )
         return query, params
@@ -3079,7 +3089,7 @@ class DashboardQueryBuilder:
             col_expr = annotation_numeric_value_expr(alias="a", nullable=True)
             agg_expr = AGGREGATIONS.get(aggregation, "avg({col})").format(col=col_expr)
 
-        select_parts = [f"{bucket_fn}(a.created_at) AS time_bucket"]
+        select_parts = [self._time_bucket_select(bucket_fn, "a.created_at")]
         group_parts = ["time_bucket"]
         order_parts = ["time_bucket"]
         select_parts.append(f"{agg_expr} AS value")
@@ -3463,7 +3473,7 @@ class DashboardQueryBuilder:
             f"FROM model_hub_score AS a FINAL\n"
             f"{' '.join(join for join in joins if join)}\n"
             f"WHERE {' AND '.join(where_parts)}\n"
-            f"GROUP BY {', '.join(group_parts)}\n"
+            f"{self._group_by(group_parts)}\n"
             f"ORDER BY {', '.join(order_parts)}"
         )
         return query, params
@@ -3513,7 +3523,7 @@ class DashboardQueryBuilder:
 
         agg_expr = AGGREGATIONS.get(aggregation, "avg({col})").format(col=col_expr)
 
-        select_parts = [f"{bucket_fn}(start_time) AS time_bucket"]
+        select_parts = [self._time_bucket_select(bucket_fn, "start_time")]
         group_parts = ["time_bucket"]
         order_parts = ["time_bucket"]
 
@@ -3602,7 +3612,7 @@ class DashboardQueryBuilder:
             f"SELECT {', '.join(select_parts)}\n"
             f"FROM {spans_flat}\n"
             f"WHERE {' AND '.join(all_where)}\n"
-            f"GROUP BY {', '.join(group_parts)}\n"
+            f"{self._group_by(group_parts)}\n"
             f"ORDER BY {', '.join(order_parts)}"
         )
         return query, params
@@ -3966,6 +3976,10 @@ class DashboardQueryBuilder:
             # Group rows by breakdown value if present
             # Use a dict of {iso_timestamp: value} for easy merging
             series_data: dict[str, dict[str, Any]] = {}
+            # Whole-window values, only from rows the statement marked as such.
+            has_period_aggregate = any(row.get("is_period_aggregate") for row in rows)
+            period_values: dict[str, Any] = {}
+            period_sources: dict[str, set[str]] = {}
             for row in rows:
                 raw_breakdown = row.get("breakdown_value", "total")
                 if user_breakdown_indices and _is_missing_user_breakdown(
@@ -3998,6 +4012,12 @@ class DashboardQueryBuilder:
                         breakdown_key = project_name_map.get(
                             breakdown_key, breakdown_key
                         )
+                if row.get("is_period_aggregate"):
+                    period_values[breakdown_key] = _finite_rounded(row.get("value"))
+                    period_sources.setdefault(breakdown_key, set()).add(
+                        str(raw_breakdown)
+                    )
+                    continue
                 if breakdown_key not in series_data:
                     series_data[breakdown_key] = {}
                 ts = row.get("time_bucket", "")
@@ -4016,6 +4036,11 @@ class DashboardQueryBuilder:
 
             if not series_data:
                 series_data["total"] = {}
+            # Exact window values are not additive: a label shared by several
+            # raw breakdown values keeps the bucket fallback instead.
+            for name, sources in period_sources.items():
+                if len(sources) > 1:
+                    period_values.pop(name, None)
 
             if self.group_by:
                 from tracer.services.dashboard_group_by import group_by_series_label
@@ -4026,9 +4051,16 @@ class DashboardQueryBuilder:
                     group_by_series_label(name): data
                     for name, data in series_data.items()
                 }
+                period_values = {
+                    group_by_series_label(name): value
+                    for name, value in period_values.items()
+                }
                 series_total = len(series_data)
             else:
-                series_data, series_total = rank_and_cap_series(series_data)
+                series_data, series_total = rank_and_cap_series(
+                    series_data,
+                    period_values=period_values if has_period_aggregate else None,
+                )
 
             # Preserve the ranked order from ``series_data``.
             series = []
@@ -4043,7 +4075,10 @@ class DashboardQueryBuilder:
                             else None,
                         }
                     )
-                series.append({"name": name, "data": filled})
+                formatted_series: dict[str, Any] = {"name": name, "data": filled}
+                if has_period_aggregate and name in period_values:
+                    formatted_series["aggregate_value"] = period_values[name]
+                series.append(formatted_series)
 
             formatted_metric = {
                 "id": metric_info.get("id", ""),
@@ -5282,15 +5317,37 @@ def _generate_time_buckets(
     return buckets
 
 
+def _finite_rounded(value: Any) -> Any:
+    """Round a float like the bucket values; NaN/inf (empty avg/quantile) -> None."""
+    if isinstance(value, float):
+        return round(value, 6) if math.isfinite(value) else None
+    return value
+
+
+def _finite_rank_value(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 def rank_and_cap_series(
     series_data: dict[str, dict[str, Any]],
+    period_values: dict[str, Any] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], int]:
-    """Order breakdown series by summed value, largest first, and cap the count.
+    """Order breakdown series largest first, and cap the count.
 
     A breakdown groups by an attribute whose distinct-value count the request
     does not bound, and every returned series carries every time bucket, so the
     response grows as ``series x buckets`` with nothing to stop it. Bound the
     published series count here.
+
+    A series ranks by its whole-window value when the read returned a finite
+    one (summed bucket averages, percentiles or distinct counts rank a series
+    by how many buckets it spans), otherwise by its summed buckets.
 
     Returns the ordered mapping together with the number of distinct series
     before the cap, so the response can say that it was truncated.
@@ -5303,11 +5360,16 @@ def rank_and_cap_series(
     # of that name) is a sentinel collision, and must still be capped.
     if set(series_data) == {"total"}:
         return series_data, total
-    ranked = sorted(
-        series_data.items(),
-        key=lambda kv: sum(v for v in kv[1].values() if v is not None),
-        reverse=True,
-    )
+
+    def rank(item: tuple[str, dict[str, Any]]) -> float:
+        name, values = item
+        if period_values is not None:
+            period_value = _finite_rank_value(period_values.get(name))
+            if period_value is not None:
+                return period_value
+        return float(sum(v for v in values.values() if v is not None))
+
+    ranked = sorted(series_data.items(), key=rank, reverse=True)
     return dict(ranked[: settings.DASHBOARD_BREAKDOWN_MAX_SERIES]), total
 
 
