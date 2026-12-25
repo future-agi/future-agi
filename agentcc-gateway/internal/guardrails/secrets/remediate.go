@@ -65,16 +65,15 @@ func (g *SecretsGuardrail) effectiveRemediation(input *guardrails.CheckInput) Re
 	return RemediationBlock
 }
 
-func (g *SecretsGuardrail) detectSpans(ctx context.Context, text string, rem Remediation) []secretMatch {
+// detectSpans finds the secrets in text. After stop it starts no more patterns.
+func (g *SecretsGuardrail) detectSpans(stop <-chan struct{}, text string, rem Remediation) []secretMatch {
 	var detections []secretMatch
 	for _, d := range g.detectors {
 		if !d.canMatch(text) {
 			continue
 		}
-		select {
-		case <-ctx.Done():
+		if stopped(stop) {
 			return detections
-		default:
 		}
 		matches := d.pattern.FindAllStringIndex(text, -1)
 		for _, m := range matches {
@@ -97,6 +96,32 @@ func (g *SecretsGuardrail) detectSpans(ctx context.Context, text string, rem Rem
 	return detections
 }
 
+// detectKinds is the kinds of secret that detectSpans finds in text. It looks for
+// one match of each pattern, since no pattern matches an empty text.
+func (g *SecretsGuardrail) detectKinds(stop <-chan struct{}, text string) (kinds []string) {
+	for _, d := range g.detectors {
+		if !d.canMatch(text) {
+			continue
+		}
+		if stopped(stop) {
+			return kinds
+		}
+		if d.pattern.MatchString(text) {
+			kinds = append(kinds, d.secretType)
+		}
+	}
+	return kinds
+}
+
+func stopped(stop <-chan struct{}) bool {
+	select {
+	case <-stop:
+		return true
+	default:
+		return false
+	}
+}
+
 func (g *SecretsGuardrail) remediateRequestMessages(ctx context.Context, messages []models.Message, rem Remediation) []secretMatch {
 	var all []secretMatch
 	for i := range messages {
@@ -113,7 +138,7 @@ func (g *SecretsGuardrail) remediateRequestMessages(ctx context.Context, message
 			messages[i].Content = updated
 		}
 		guardrails.RewriteCallArguments(ctx, &messages[i], func(text string, again bool) string {
-			found := g.detectSpans(ctx, text, rem)
+			found := g.detectSpans(ctx.Done(), text, rem)
 			if !again {
 				all = append(all, found...)
 			}
@@ -126,7 +151,7 @@ func (g *SecretsGuardrail) remediateRequestMessages(ctx context.Context, message
 func (g *SecretsGuardrail) remediateMessageContent(ctx context.Context, raw json.RawMessage, rem Remediation) (json.RawMessage, []secretMatch, bool) {
 	var all []secretMatch
 	updated, mutated := models.RewriteContent(raw, func(text string) string {
-		found := g.detectSpans(ctx, text, rem)
+		found := g.detectSpans(ctx.Done(), text, rem)
 		all = append(all, found...)
 		return applySpanReplacements(text, found)
 	})

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"regexp"
 	"slices"
 	"sort"
@@ -129,9 +128,19 @@ func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 
 	rem := g.effectiveRemediation(input)
 	var detections []secretMatch
+	var places []placeMatch
+	unread := false
 	// Post-stage checks inspect both sides without changing an already sent request.
 	if rem != RemediationBlock && input.Request != nil && input.Response == nil {
 		detections = g.remediateRequestMessages(ctx, input.Request.Messages, rem)
+		if !input.MessagesOnly && ctx.Err() == nil {
+			if input.Settled != nil {
+				settled := g.result(detections)
+				settled.Unread = true
+				input.Settled(settled)
+			}
+			places, unread = g.rewriteDefinitions(ctx, input, rem)
+		}
 		if err := ctx.Err(); err != nil {
 			return &guardrails.CheckResult{
 				Pass:    false,
@@ -153,7 +162,7 @@ func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 		if text == "" {
 			return &guardrails.CheckResult{Pass: true}
 		}
-		rawDetections := g.detectSpans(ctx, text, rem)
+		rawDetections := g.detectSpans(ctx.Done(), text, rem)
 		if err := ctx.Err(); err != nil {
 			return &guardrails.CheckResult{
 				Pass:    false,
@@ -173,34 +182,12 @@ func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 		}
 	}
 
-	if len(detections) == 0 {
-		return &guardrails.CheckResult{Pass: true, Score: 0}
+	cr := g.result(detections)
+	if len(places) > 0 {
+		cr.Places = g.placesResult(places)
 	}
-
-	score := math.Min(1.0, float64(len(detections))/float64(g.maxSecrets))
-
-	types := uniqueTypes(detections)
-	msg := fmt.Sprintf("Secrets detected: %s (%d found)", strings.Join(types, ", "), len(detections))
-
-	detailList := make([]interface{}, len(detections))
-	for i, d := range detections {
-		detailList[i] = map[string]interface{}{
-			"type":     d.SecretType,
-			"redacted": d.Redacted,
-			"start":    d.Start,
-			"end":      d.End,
-		}
-	}
-
-	return &guardrails.CheckResult{
-		Pass:    false,
-		Score:   score,
-		Message: msg,
-		Details: map[string]interface{}{
-			"secrets_found": len(detections),
-			"detections":    detailList,
-		},
-	}
+	cr.Unread = unread
+	return cr
 }
 
 func redact(s string) string {
@@ -347,6 +334,11 @@ func appendMessageText(parts *[]string, m models.Message) {
 
 func appendContentText(parts *[]string, raw json.RawMessage) {
 	models.EachText(raw, func(text string) { appendTextOrJSONStrings(parts, text) })
+	eachImageLink(raw, func(link string) { *parts = append(*parts, link) })
+}
+
+// eachImageLink gives f the link of each image in a message's content.
+func eachImageLink(raw json.RawMessage, f func(link string)) {
 	type imagePart struct {
 		Type     string          `json:"type"`
 		ImageURL json.RawMessage `json:"image_url"`
@@ -372,7 +364,7 @@ func appendContentText(parts *[]string, raw json.RawMessage) {
 			url = image.URL
 		}
 		if url != "" {
-			*parts = append(*parts, url)
+			f(url)
 		}
 	}
 }

@@ -201,12 +201,15 @@ func TestSecretsCheck_TheSearchForANeedChangesNoResult(t *testing.T) {
 		}
 		found := map[string]bool{}
 		for i, text := range texts {
-			spans := always.detectSpans(context.Background(), text, RemediationMask)
+			spans := always.detectSpans(nil, text, RemediationMask)
 			for _, m := range spans {
 				found[m.SecretType] = true
 			}
-			if got := searched.detectSpans(context.Background(), text, RemediationMask); !reflect.DeepEqual(got, spans) {
+			if got := searched.detectSpans(nil, text, RemediationMask); !reflect.DeepEqual(got, spans) {
 				t.Fatalf("text %d: found %v, want %v", i, got, spans)
+			}
+			if got, want := searched.detectKinds(nil, text), uniqueTypes(spans); !slices.Equal(got, want) {
+				t.Fatalf("text %d: found the kinds %v, want %v", i, got, want)
 			}
 			for _, action := range []guardrails.Action{guardrails.ActionBlock, guardrails.ActionRedact} {
 				if action == guardrails.ActionBlock && i > 100 {
