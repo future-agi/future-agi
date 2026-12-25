@@ -164,12 +164,13 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	// Resolve provider.
 	var provider providers.Provider
 	var orgModelResolved bool
+	sentModel := req.Model
 
 	if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 		// A provider the org lists the model under (host != ""): this route does
 		// not apply the org's model_map (resolveOrgProvider's rule), as before
 		// the map was read.
-		if orgProvider, providerID, host, _ := h.orgProviderFor(orgID, orgCfg, req.Model); orgProvider != nil && host != "" {
+		if orgProvider, providerID, host, _ := h.orgProviderFor(rc, orgID, orgCfg, req.Model); orgProvider != nil && host != "" {
 			provider = orgProvider
 			rc.Provider = providerID
 			rc.Metadata["org_provider_model_match"] = req.Model
@@ -180,7 +181,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 
 	if !orgModelResolved {
 		var upstreamModel string
-		provider, upstreamModel, err = h.resolveProvider(ctx, rc, req.Model)
+		provider, upstreamModel, err = h.resolveProvider(ctx, rc, orgCfg, req.Model)
 		if err != nil {
 			if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 				if orgP, providerID, _ := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
@@ -195,6 +196,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		} else if upstreamModel != req.Model {
+			sentModel = upstreamModel
 			if body, err = rewriteRequestModel(body, upstreamModel); err != nil {
 				models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+models.DescribeJSONError(err)))
 				return
@@ -204,6 +206,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	// The body is passed through as written: one the org's own provider took
 	// under the id it registered names that id.
 	if sent := passThroughModel(rc, req.Model); sent != req.Model {
+		sentModel = sent
 		if body, err = rewriteRequestModel(body, sent); err != nil {
 			models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+models.DescribeJSONError(err)))
 			return
@@ -217,11 +220,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	// Resolve ownership from the final instance, including early org-model
 	// matches and org overrides; these paths need not set billing_mode.
 	rc.CredentialSource = credentialSourceOf(provider, orgID)
-	if apiErr := h.routedModelACL(rc); apiErr != nil {
-		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
-		return
-	}
-	if apiErr := h.keyProviderACL(rc); apiErr != nil {
+	if apiErr := h.admitRoute(rc, orgCfg, sentModel, provider); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}

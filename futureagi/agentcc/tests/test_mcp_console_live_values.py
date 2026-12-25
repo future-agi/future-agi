@@ -2,6 +2,7 @@
 servers (mcp-status), the approval a call waited for, and the client's name."""
 
 import hashlib
+import time
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -13,6 +14,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from agentcc.contracts.gateway_admin import MCPAdminStatus
 from agentcc.models import AgentccAPIKey, AgentccMCPApproval, AgentccOrgConfig
 from agentcc.models.mcp_oauth import AgentccMCPOAuthClient
+from agentcc.services.gateway_admin.mcp import _live_row
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.mcp_approval_summary import NAME_LIMIT, summarize
 from agentcc.services.mcp_tool_call_ingestion import _approval_reference
@@ -143,6 +145,54 @@ def test_mcp_status_reports_the_gateways_health_and_counts(auth_client, user):
     assert servers["off"] == {"id": "off", "status": "configured", "tool_count": 0}
     assert (result["tools"], result["resources"], result["prompts"]) == (5, 2, 1)
     assert "reason" not in result
+
+
+def test_mcp_status_names_only_the_scheme_and_host_of_an_address(auth_client, user):
+    key = "SYNTHkey0123456789abcdef"
+    host = "mcp.example.test:8443"
+    errors = {
+        "path": (
+            f'initialize: http request: Post "https://{host}/s/{key}/mcp": dial tcp'
+            " 192.0.2.7:8443: connect: connection refused",
+            f'initialize: http request: Post "https://{host}": dial tcp'
+            " 192.0.2.7:8443: connect: connection refused",
+        ),
+        "query": (
+            f"no route for https://{host}?key={key}.",
+            f"no route for https://{host}.",
+        ),
+        "user": (
+            f"(HTTP://person:{key}@{host}/mcp) and sse://{host}/{key}",
+            f"(HTTP://{host}) and sse://{host}",
+        ),
+        "escaped": (
+            f'{{"url":"https:\\/\\/{host}\\/s\\/{key}"}}',
+            f'{{"url":"https://{host}"}}',
+        ),
+        # Where the user part ends is not certain.
+        "uncertain": (
+            f"https://person:a/{key}@{host}/mcp: http 401",
+            "https://…: http 401",
+        ),
+        "plain": ("initialize: http 404", "initialize: http 404"),
+    }
+    _save_servers(user, {name: {"url": f"https://{host}/mcp"} for name in errors})
+    result, _ = _read(
+        auth_client,
+        _status(*(_server(n, False, 0, last_error=e[0]) for n, e in errors.items())),
+    )
+
+    shown = {name: row["last_error"] for name, row in result["servers"].items()}
+    assert shown == {name: error[1] for name, error in errors.items()}
+    assert all(row["healthy"] is False for row in result["servers"].values())
+
+
+def test_a_long_error_without_an_address_is_shown_as_it_is_at_once():
+    error = "a" * 100_000
+    began = time.thread_time()
+    row = _live_row("docs", {}, {"healthy": False, "last_error": error})
+    assert row["last_error"] == error
+    assert time.thread_time() - began < 1
 
 
 @pytest.mark.parametrize(

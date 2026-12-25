@@ -7,6 +7,192 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The guardrails of a voice session last as long as the session
+
+- A voice session, such as one on `/deepgram/v1/listen` or
+  `/cartesia/tts/websocket`, can run for up to two hours. Its guardrails stopped
+  working after `server.max_request_timeout` (five minutes unless set), or after
+  the time that the client's `x-agentcc-timeout` header asked for. A guardrail that
+  blocks then closed the session with `guardrail_unavailable` at the next text,
+  and one that only logs noted a hit for each text, whatever it said. The checks
+  now go on until the session ends.
+- A voice session that is open when the gateway stops is closed with
+  `server_shutdown`, after the time that other requests have to finish, and its
+  use is recorded.
+
+Proof: `internal/server` `TestSpeechRelayOrgBYOKRealtimeGuardrails`,
+`TestShutdownEndsAVoiceSessionAndRecordsItsUse`.
+
+**Who notices:** callers with voice sessions longer than that, in an
+organization with guardrails, and callers with a session open while the gateway
+restarts. **What to do:** connect again after `server_shutdown`.
+
+### Provider lock and data policy: a call goes to a provider they allow
+
+- When several providers list a model and the organization's rules refuse one
+  of them, the call goes to one that they allow. Before, chat and Messages
+  answered 403 when the refused provider came first. This holds on chat and on
+  each endpoint that chooses the provider from the model, and for a fallback to
+  a model of the organization's own providers. It does not hold on the
+  gateway's own providers for a scheduled replay, a conditional route, an
+  `auto` candidate or a model fallback: there the call keeps its 403, or `auto`
+  or the fallback leaves the candidate out. A routing target that sends another
+  model than the requested one also keeps its 403 when the data policy refuses
+  that model.
+- When the rules refuse every provider of the model, the answer stays the 403
+  `model_not_permitted` with the rule in `metadata.reason`. On the gateway's
+  own providers this is also the answer when only refused providers list the
+  model and each allowed routing target sends it under its other name (`<model>`
+  or `<provider>/<model>`). When an allowed target sends it under the requested
+  name but is down for now, the answer is a 503 `all_providers_unavailable`.
+- A provider that the caller names, in a header or as `<provider>/<model>`, is
+  still refused and never replaced.
+- Refused providers leave before the routing strategy runs. Round robin gives
+  the allowed targets equal turns, and weights share the traffic among them.
+- A call never moves from the organization's own key to Future AGI credits
+  because of this.
+- A key with a model list can use a failover target that sends the requested
+  model under its other name (`<model>` or `<provider>/<model>`), on chat and
+  Responses. Before, the target was refused. Roles and budgets still judge it.
+
+Proof: `internal/server` `TestACallGoesToTheProviderTheOrgRulesAllow`,
+`TestAMappedModelGoesToTheListingProviderTheOrgRulesAllow`,
+`TestAnAllowedTargetThatCannotTakeTheCall`,
+`TestAProviderTheCallerNamesIsNotReplaced`,
+`TestARuleGivesAnInternalKeyNoOtherProvider`,
+`TestAFallbackFromCreditsGoesToTheOwnProviderTheRulesAllow`,
+`TestARefusalOutlivesAProviderThatCannotBeBuilt`,
+`TestAStickySessionStaysOnlyOnAProviderTheRulesAllow`,
+`TestAModelFallbackGoesToTheProviderTheOrgRulesAllow`,
+`TestTheRoutingStrategyRunsAmongTheAllowedProviders`,
+`TestARefusedOwnProviderIsNotReplacedByCredits`,
+`TestFailoverServesTheRequestedModelUnderItsOtherName`,
+`TestFailoverHoldsTheOtherNameToRolesAndBudgets`.
+
+**Who notices:** an organization with a provider lock or a data policy that
+has a model on more than one provider. Calls that got a 403 are now served,
+and paid, at the allowed provider. **What to do:** nothing. To keep a model
+off a provider that the rules allow, remove it from that provider's list.
+
+### Provider lock and data policy: they hold on every endpoint that calls a provider
+
+An organization's `routing.provider_lock` and `routing.data_policy` applied
+to chat completions and Messages only. They now also apply to:
+
+- Responses, completions, embeddings (MCP tool search included), image
+  generation, speech, transcription, translation, rerank, OCR, search, and
+  the Gemini routes under `/v1beta`.
+- Every provider that a failover tries, on chat and on Responses, and the
+  provider of a model fallback on completions and the Gemini routes.
+- The failover of a scheduled chat job. Such a job can now fail when the
+  rules allow none of the providers left to try.
+- Assistants, threads and vector stores, a list and a read too, because
+  OpenAI keeps these objects. A delete, and the cancel of a run, still pass.
+- A chat call with a provider key in the header. The platform makes these for
+  an organization, for example in an evaluation.
+- `/v1/decisions` and `/v1/systemone`. A call with an internal key is held to
+  the rules of the organization of that key.
+- The speech WebSocket routes of Deepgram and Cartesia. The refusal comes
+  before the WebSocket opens, as JSON. When the organization has more than
+  one provider for the vendor, the next allowed one serves the session.
+- Video jobs, when they are submitted.
+- The copy of a chat request that a mirror sends. A refused copy is skipped
+  and logged at debug level with reason `org_policy`. The request itself does not change.
+- An asynchronous chat job in the shared store, again when it runs. When the
+  rules changed after the submit, the job fails with the 403.
+
+A call that the rules refuse gets chat's answer: 403 `model_not_permitted`,
+with the rule in `metadata.reason`. The Gemini routes give it in Google's
+format, with the rule in `error.details[0].metadata.reason`. The refused
+provider is not called, and no credits are held or charged.
+
+In a failover, a refused provider no longer uses one of `max_attempts`:
+
+- When a later provider is allowed, it serves the call. Chat could answer
+  503 `all_providers_unavailable` before.
+- A provider that the key's own provider list leaves out uses no attempt
+  either, in chat over the organization's own providers.
+- This also fixes chat over the organization's own providers. A lock that
+  refused some of them made calls fail although an allowed one was healthy.
+  In a test with round robin over three providers, two of them denied, 4 of
+  6 calls got a 503 with `max_attempts` 1, and 1 of 6 with `max_attempts` 2.
+  Now all 6 succeed in both cases. Such a request can make one more real
+  provider call than before.
+- When the rules refuse every provider of the model, the answer is the 403.
+  Chat answered 503 before. If an allowed provider is only down for now, the
+  answer stays a 503.
+
+An error of the Gemini routes from a key, model or rule check now gives its
+reason in `error.details[0].metadata.reason`, for every organization. An
+organization with neither rule sees two other changes, both for a key with
+its own lists. In chat over the organization's own providers, a provider
+outside the key's provider list uses no attempt. In a failover where the key
+may use no target, the answer is the key's 403 in any order of the targets.
+
+**Limits**
+
+- The entry above says which calls move to another provider that the rules
+  allow, and which keep the 403.
+- A video job keeps the provider it was accepted for. A rule that is set
+  later does not stop it. Its status, cancel and delete keep working. A
+  repeat of the submit is refused.
+- An organization whose rules refuse `openai` can no longer list or read the
+  assistants, threads and vector stores it has there through the gateway. It
+  can still delete them by id and cancel a run. The limits of the key hold on
+  these calls as before.
+- `zdr`, `data_collection` and `allowed_regions` read the settings of the
+  organization's own provider with that name. An organization that has one of
+  these rules and no settings for the provider now gets the 403 where another
+  credential pays: a video submit, a speech session on the platform's
+  credential, and a chat call or a decision with a provider key in the header.
+  An entry counts only when it is enabled and has its own key.
+- A call with a provider key in the header is judged on the gateway's own name
+  of the provider: `gemini` for Google AI Studio, `together` for Together AI and
+  `fireworks` for Fireworks AI. Use these names in the lock. Two names of one
+  vendor, such as `kimi` and `moonshot`, are two providers for the lock.
+- `GET /v1/responses/{id}` still asks the provider for the state of a
+  background response that it accepted before a rule was set.
+- A speech session that is open when a rule is set continues until it ends.
+- `block_preview_in_envs` holds on chat, embeddings and rerank only, and on the
+  copies that a mirror sends.
+
+Proof: `internal/server` `TestOrgRulesHoldOnEveryEndpoint`,
+`TestOrgRulesHoldOnToolSearchEmbeddings`,
+`TestKeyRefusalComesBeforeTheOrgRules`,
+`TestCallerCannotNameARemovingOperation`,
+`TestSpeechSessionUsesAProviderTheOrgRulesAllow`,
+`TestPlatformSpeechSessionIsHeldToTheOrgRules`,
+`TestInternalDecisionIsHeldToTheRulesOfItsKeysOrg`,
+`TestVideoJobKeepsTheProviderItWasAcceptedFor`,
+`TestMirrorCopyIsHeldToTheOrgRules`,
+`TestMirrorCopyToAPreviewModelIsHeldToItsEnvironment`,
+`TestQueuedChatJobIsHeldToTheOrgRulesWhenItRuns`,
+`TestBatchLinesAreHeldToTheOrgRules`,
+`TestFailoverTargetsAreHeldToTheOrgRules`,
+`TestResolutionFallbackIsHeldToTheOrgRules`,
+`TestScheduledFailoverIsHeldToTheOrgRules`,
+`TestOrgFailoverPassesOverTargetsTheOrgRulesRefuse`,
+`TestOrgFailoverPassesOverProvidersTheKeyMayNotUse`,
+`TestFailoverAnswersMixedRefusalsInAnyOrder`,
+`TestOrgFailoverKeepsUnavailableWhileTheAllowedTargetIsDown`,
+`TestOrgWithoutARuleCostsNoLookup`,
+`TestOrgRulesNeverMoveACallToCredits`.
+
+**Who notices:** an organization with a provider lock or a data policy that
+calls these endpoints, or runs scheduled jobs with failover. Its evaluations
+and other runs of the platform are held to the rules too. A key with its
+own provider list, in chat over the organization's own providers with a
+strategy or failover, gets fewer 503 answers. **What to do:** before the
+upgrade, check that the lock allows each provider these calls use.
+Before a rule refuses `openai`, note the ids of the
+assistants, threads and vector stores you have there: you need them to delete
+these later.
+For `zdr` and `data_collection: deny` on your own keys, mark the provider as
+`zdr_attested`. For `allowed_regions`, set its `data_region`. Evaluations need
+this too: save the provider, enabled and with its key, in the gateway under
+the gateway's name for it, also when its key is already in Settings > AI
+Providers.
+
 ### Request metadata: names up to 64 characters, values up to 8 KiB
 
 - A metadata name longer than 64 characters, or a value larger than 8 KiB,

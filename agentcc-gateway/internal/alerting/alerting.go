@@ -250,9 +250,14 @@ var averagedMetrics = map[string]bool{"latency_avg": true}
 
 // value returns what the rule compares with its threshold. ok is false when
 // an averaged metric has no sample in the window: there is no mean to compare.
+// Rules are checked when a request ends, so a rule that a window without a
+// request meets reads that window once, with the request that ends a pause.
 func (r *Rule) value() (value float64, ok bool) {
 	if averagedMetrics[r.Metric] {
 		return r.counter.Mean()
+	}
+	if r.counter.endedPause() && conditionMet(0, r.Condition, r.Threshold) {
+		return 0, true
 	}
 	return r.counter.Sum(), true
 }
@@ -320,6 +325,11 @@ func conditionMet(value float64, condition string, threshold float64) bool {
 
 // --- Window Counter ---
 
+// pauseWindows is how many windows without a check make a pause to report. One
+// of several gateways gets only its share of the requests, so a gap of one
+// window is nothing special there.
+const pauseWindows = 2
+
 // WindowCounter is a sliding window counter using a circular buffer.
 type WindowCounter struct {
 	mu       sync.Mutex
@@ -329,6 +339,9 @@ type WindowCounter struct {
 	nBuckets int
 	cursor   int
 	lastTick time.Time
+	now      func() time.Time
+	// paused is set by the value that ends a pause, until endedPause reads it.
+	paused bool
 }
 
 // NewWindowCounter creates a sliding window counter. Its buckets last at
@@ -344,6 +357,7 @@ func NewWindowCounter(window time.Duration, nBuckets int) *WindowCounter {
 		interval: max(window/time.Duration(nBuckets), 1),
 		nBuckets: nBuckets,
 		lastTick: time.Now(),
+		now:      time.Now,
 	}
 }
 
@@ -351,9 +365,22 @@ func NewWindowCounter(window time.Duration, nBuckets int) *WindowCounter {
 func (w *WindowCounter) Record(value float64) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.now().Sub(w.lastTick)/w.interval >= time.Duration(pauseWindows*w.nBuckets) {
+		w.paused = true
+	}
 	w.advance()
 	w.buckets[w.cursor] += value
 	w.samples[w.cursor]++
+}
+
+// endedPause reports, once for each pause, that a value ended a pause of at
+// least pauseWindows windows.
+func (w *WindowCounter) endedPause() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	ended := w.paused
+	w.paused = false
+	return ended
 }
 
 // Sum returns the total across all buckets.
@@ -389,22 +416,18 @@ func (w *WindowCounter) Mean() (mean float64, ok bool) {
 // advance moves the cursor forward, zeroing stale buckets.
 // Snaps lastTick to tick boundary to prevent drift accumulation.
 func (w *WindowCounter) advance() {
-	now := time.Now()
-	elapsed := now.Sub(w.lastTick)
-	ticks := int(elapsed / w.interval)
+	ticks := w.now().Sub(w.lastTick) / w.interval
 	if ticks <= 0 {
 		return
 	}
-	if ticks > w.nBuckets {
-		ticks = w.nBuckets
-	}
-	for i := 0; i < ticks; i++ {
+	// After a pause longer than the window every bucket is stale, once.
+	for range min(ticks, time.Duration(w.nBuckets)) {
 		w.cursor = (w.cursor + 1) % w.nBuckets
 		w.buckets[w.cursor] = 0
 		w.samples[w.cursor] = 0
 	}
 	// Snap to tick boundary instead of using wall clock to prevent drift.
-	w.lastTick = w.lastTick.Add(time.Duration(ticks) * w.interval)
+	w.lastTick = w.lastTick.Add(ticks * w.interval)
 }
 
 // --- Channels ---

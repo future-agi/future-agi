@@ -1,5 +1,6 @@
 """Gateway admin calls for MCP, with org-scoped response validation."""
 
+import re
 from typing import cast
 
 import httpx
@@ -68,6 +69,8 @@ def _live_row(
     server_id: str, saved: object, live: dict[str, object] | None
 ) -> dict[str, object]:
     row = {"id": server_id, "status": "configured", **(live or {"tool_count": 0})}
+    if isinstance(error := row.get("last_error"), str):
+        row["last_error"] = _ADDRESS.sub(_scheme_and_host, error)
     credential = saved.get("credential") if isinstance(saved, dict) else None
     mode = credential.get("mode") if isinstance(credential, dict) else None
     if row.get("healthy") is False and not row.get("last_error"):
@@ -82,6 +85,26 @@ def _live_row(
         # status (tenancy/personal_catalog.go): 0 means not known, not none.
         row.pop("tool_count", None)
     return row
+
+
+# An address in an error, also with its slashes escaped as in JSON. It is looked
+# for only from the start of a word, so a text of any length is read once.
+_ADDRESS = re.compile(
+    r"(?<![a-z0-9+.-])([a-z0-9+.-]+):(?:\\*(?:/|u002f)){2}([^\s\"'<>]+)",
+    re.IGNORECASE,
+)
+
+
+def _scheme_and_host(found: re.Match[str]) -> str:
+    """An address of an error, for every member to read: its scheme and host.
+
+    The path, the query and the user part can hold a server's key.
+    """
+    address = found[2].rstrip(":.,;)]")
+    host, *rest = re.split(r"[/\\?#]", address, maxsplit=1)
+    # With an "@" behind the first slash, where the user part ends is not certain.
+    shown = "…" if "@" in "".join(rest) else host.rpartition("@")[2]
+    return f"{found[1]}://{shown}{found[2][len(address) :]}"
 
 
 def list_tools(org_id: str) -> list[dict[str, object]]:

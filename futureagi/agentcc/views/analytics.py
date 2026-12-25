@@ -120,7 +120,12 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
             group_by = request.query_params.get("group_by", "model")
             top_n = _parse_int(request.query_params.get("top_n"), 10)
             result = get_cost_breakdown(
-                self.get_queryset(), period_start, period_end, group_by, top_n
+                self.get_queryset(),
+                period_start,
+                period_end,
+                group_by,
+                top_n,
+                metric_buckets=self.get_metric_buckets(),
             )
             return self._gm.success_response(result)
         except Exception as e:
@@ -136,7 +141,12 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
             )
             group_by = request.query_params.get("group_by")
             result = get_latency_stats(
-                self.get_queryset(), period_start, period_end, granularity, group_by
+                self.get_queryset(),
+                period_start,
+                period_end,
+                granularity,
+                group_by,
+                metric_buckets=self.get_metric_buckets(),
             )
             return self._gm.success_response(result)
         except Exception as e:
@@ -159,6 +169,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 granularity,
                 group_by,
                 top_n,
+                metric_buckets=self.get_metric_buckets(),
             )
             return self._gm.success_response(result)
         except Exception as e:
@@ -176,7 +187,11 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 models_list = [m.strip() for m in models_param.split(",") if m.strip()]
 
             result = get_model_comparison(
-                self.get_queryset(), period_start, period_end, models_list
+                self.get_queryset(),
+                period_start,
+                period_end,
+                models_list,
+                metric_buckets=self.get_metric_buckets(),
             )
             return self._gm.success_response(result)
         except Exception as e:

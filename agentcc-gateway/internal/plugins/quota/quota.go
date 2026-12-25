@@ -34,6 +34,45 @@ func New(rdb RedisClient, enabled bool) *Plugin {
 
 func (p *Plugin) Name() string { return "quota" }
 
+// Check reads the Redis as a request does: nil when it answers.
+func (p *Plugin) Check(ctx context.Context) error {
+	if err := p.rdb.Get(ctx, "quota:check").Err(); err != nil && err != redis.Nil {
+		return err
+	}
+	return nil
+}
+
+// SpendPaused reports whether the platform has paused what the org spends: its
+// model credits (managed_spend) or everything (total_spend).
+func (p *Plugin) SpendPaused(ctx context.Context, orgID string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, redisCmdTimeout)
+	defer cancel()
+
+	pipe := p.rdb.Pipeline()
+	credits := pipe.Get(ctx, fmt.Sprintf("pause:%s:managed_spend", orgID))
+	total := pipe.Get(ctx, fmt.Sprintf("pause:%s:total_spend", orgID))
+	if err := readPauses(ctx, pipe, credits, total); err != nil {
+		return false, err
+	}
+	return credits.Val() != "" || total.Val() != "", nil
+}
+
+// readPauses runs pipe and fails when one of the pauses in it was not read.
+// Exec returns the first error only, which is redis.Nil for a missing key, and
+// hides a connection that broke after it.
+func readPauses(ctx context.Context, pipe redis.Pipeliner, pauses ...*redis.StringCmd) error {
+	_, err := pipe.Exec(ctx)
+	for _, pause := range pauses {
+		if err == nil || err == redis.Nil {
+			err = pause.Err()
+		}
+	}
+	if err == redis.Nil {
+		return nil
+	}
+	return err
+}
+
 // Priority 33: after auth (20), whose org it reads, and RBAC (30); before the
 // guardrails (34), the response cache (35) and the budget (40). An org the
 // quota refuses (its free-tier request limit reached, or paused when its
@@ -67,8 +106,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	usageCmd := pipe.Get(ctx, usageKey)
 	pauseCmd := pipe.Get(ctx, pauseKey)
 	totalSpendPauseCmd := pipe.Get(ctx, totalSpendPauseKey)
-	_, err := pipe.Exec(ctx)
-	if err != nil && err != redis.Nil {
+	if err := readPauses(ctx, pipe, pauseCmd, totalSpendPauseCmd); err != nil {
 		slog.Warn("quota redis pipeline error, failing closed", "error", err, "org_id", orgID)
 		return pipeline.ResultError(&models.APIError{
 			Status:     http.StatusServiceUnavailable,

@@ -43,7 +43,7 @@ const ON_BREACH_OPTIONS = [
     label: "Pause the run",
     hint: "The next tool call is refused until an Owner or Admin resumes the run.",
     effect:
-      "At the limit the run is paused: its next tool call is refused with agent_run_paused until an Owner or Admin resumes it in Gateway > MCP > Tool calls.",
+      "At the limit the run is paused: its next tool call is refused with agent_run_paused until an Owner or Admin resumes it in Connectors & MCP > Analytics & tool calls > Call log.",
   },
   {
     value: "warn",

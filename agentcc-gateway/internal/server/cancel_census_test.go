@@ -64,7 +64,7 @@ var cancelCensus = map[string]int{
 	"server/handlers_rerank.go Handlers.Rerank time limit":                          1,
 	"server/handlers_responses.go Handlers.CreateResponse time limit":               1,
 	"server/handlers_search.go Handlers.Search time limit":                          1,
-	"server/handlers_speech.go Handlers.relaySpeech time limit":                     1,
+	"server/handlers_speech.go Handlers.relaySpeech time limit":                     2, // vendor dial + session checks
 	"server/handlers_vector_stores.go Handlers.proxyVectorStoresChecked time limit": 1,
 	// The Connected Account test run (POST /v1/account-pools/test): one time
 	// limit per run, cancelled when the handler returns. It calls the pooled
@@ -132,12 +132,18 @@ var cancelCensus = map[string]int{
 	"server/scheduled_auth.go Server.executeScheduled time limit":              1,
 	"server/server.go Server.readyHandler time limit":                          1,
 	"server/openrouter_routing.go Handlers.withModelAttemptTimeout time limit": 1,
+	// The readiness check's one read of the usage pauses: only /readyz runs
+	// it, and no request to a provider runs under it.
+	"server/usage_state_ready.go Server.usageStateReady time limit": 1,
 	// Responses streaming: cancels the upstream stream only on client write error
 	// or function exit after open, never before failover/breaker recording.
 	"server/handlers_responses.go Handlers.handleResponseStream cancel": 1,
 	// Video start-up: the kill switch and the Redis policy read, bounded once
 	// before the gateway serves; no request runs under it.
 	"server/video_setup.go Server.configureVideo time limit": 1,
+	// The signal that ends the voice sessions when the gateway stops: no
+	// provider call runs under it.
+	"server/server.go NewWithStartupContext cancel": 1,
 }
 
 var cancelCtors = map[string]string{

@@ -1176,6 +1176,7 @@ guardrails:
 #   prefix: "agentcc:"
 #   file_ttl: 168h                   # shared Files API retention TTL (default 7d; env: AGENTCC_REDIS_FILE_TTL)
 #   require_durable: false
+#   quota_url: ""                    # the backend's Redis as redis:// or rediss:// URL, when usage pauses and free limits are in another server or database than this one (env: AGENTCC_QUOTA_REDIS_URL)
 
 # Edge / region-aware routing.
 # After upgrading the gateway, regenerate the edge worker script from

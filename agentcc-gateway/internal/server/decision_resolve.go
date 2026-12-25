@@ -27,6 +27,7 @@ import (
 // decisionTarget is where one decision call goes.
 type decisionTarget struct {
 	providerID    string
+	provider      providers.Provider
 	upstreamModel string
 	send          func(ctx context.Context, req *models.DecisionRequest) (*models.DecisionResponse, error)
 }
@@ -126,7 +127,9 @@ func (h *Handlers) orgDecisionProviderEnabled(id string, cfg *tenant.ProviderCon
 
 // orgDecisionTarget serves a byok or managed key from its org's own providers:
 // those enabled with credentials (or keyless Generic endpoints) that list the
-// model, in provider ID order.
+// model, in provider ID order. One that the org's provider lock or data policy
+// refuses is passed over while another one can serve the call, unless the
+// request names it.
 // When none does but one holds the model's vendor key, the refusal says to add
 // the model to it, not to add a key the org already has.
 func (h *Handlers) orgDecisionTarget(rc *models.RequestContext, header http.Header, req *models.DecisionRequest, orgID string, orgCfg *tenant.OrgConfig) (*decisionTarget, error) {
@@ -146,7 +149,7 @@ func (h *Handlers) orgDecisionTarget(rc *models.RequestContext, header http.Head
 		return nil, err
 	}
 
-	var candidates []decisionCandidate
+	var candidates, allowed []decisionCandidate
 	var failedID, unlistedID string
 	var buildErr error
 	vendor := decisionVendor(req.Model)
@@ -178,6 +181,14 @@ func (h *Handlers) orgDecisionTarget(rc *models.RequestContext, header http.Head
 			id: id, provider: p, apiFormat: apiFormat,
 			format: decisionFormatOf(p, id, pcfg.BaseURL),
 		})
+		if h.ownKeyPolicyRefusal(rc, orgCfg, id, req.Model, p) == nil {
+			allowed = append(allowed, candidates[len(candidates)-1])
+		}
+	}
+	if len(allowed) > 0 {
+		if target, err := chooseDecisionCandidate(req, allowed); err == nil {
+			return target, nil
+		}
 	}
 	if len(candidates) == 0 {
 		if buildErr != nil {
@@ -277,7 +288,7 @@ func chooseDecisionCandidate(req *models.DecisionRequest, candidates []decisionC
 }
 
 func newDecisionTarget(id, upstreamModel string, p providers.Provider, format string) *decisionTarget {
-	t := &decisionTarget{providerID: id, upstreamModel: upstreamModel}
+	t := &decisionTarget{providerID: id, provider: p, upstreamModel: upstreamModel}
 	if format == models.DecisionFormatOpenAI {
 		t.send = p.(providers.DecisionsProvider).CreateDecision
 	} else {

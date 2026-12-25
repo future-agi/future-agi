@@ -100,6 +100,14 @@ type Server struct {
 	adminServer          *http.Server
 	ready                atomic.Bool
 	stateStoreDurability atomic.Pointer[redisstate.DurabilityReport]
+	// The voice sessions that are open, and voiceStop, which ends when a stop
+	// ends them (shutdownListeners).
+	voiceStop           context.Context
+	endVoiceSessions    context.CancelFunc
+	voiceMu             sync.Mutex
+	voiceOpen           int
+	voiceDone           chan struct{}
+	shutdownCancelGrace time.Duration
 	// waitForKeyList holds /readyz at 503 until the key store has loaded a
 	// key list from the control plane, when one syncs keys (readyHandler).
 	hosted                 bool
@@ -113,6 +121,8 @@ type Server struct {
 	redisClient            *redisstate.Client
 	stateRedisClient       *redisstate.Client
 	initialSyncDone        atomic.Bool
+	usageState             func(context.Context) error // usage_state_ready.go
+	usageStateRead         atomic.Bool
 	startupCtx             context.Context
 	pcaeGate               *pcae.Gate
 	pcaeClassifier         func(serverID, method, path string) pcae.EffectClass
@@ -667,6 +677,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			}
 			provider = p
 		}
+		// The submit checked the org's rules as they were then. They can have
+		// changed since, and the provider was resolved again.
+		if apiErr := handlers.orgPolicyRefusal(rc, orgCfg, rc.Provider, rc.Request.Model, provider); apiErr != nil {
+			return nil, nil, apiErr
+		}
 
 		providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
 			noteRouteDrops(nil, callRC, provider, callRC.Request)
@@ -885,8 +900,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	router.handleInspected("GET", "/v1/realtime", "", realtimeHandler.HandleRealtime, RouteInspection{Auth: inspectionAuthRealtime})
 
 	// Speech vendors' own streaming APIs (Deepgram, Cartesia), each under the vendor's name.
+	s.voiceStop, s.endVoiceSessions = context.WithCancel(context.Background())
 	for _, ep := range speech.Endpoints() {
-		router.handleInspected("GET", "/"+ep.Vendor+ep.Path, "", handlers.SpeechRelay(ep.Vendor, ep.Path), RouteInspection{Auth: inspectionAuthSpeech})
+		router.handleInspected("GET", "/"+ep.Vendor+ep.Path, "", s.trackVoiceSession(handlers.SpeechRelay(ep.Vendor, ep.Path)), RouteInspection{Auth: inspectionAuthSpeech})
 	}
 
 	// Video Generation API.
@@ -1611,6 +1627,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		redisDegraded = s.redisClient.Ping(ctx) != nil
 		cancel()
 	}
+	usageStateHold, usageStateDegraded := s.usageStateReady(r.Context())
 	switch {
 	case s.accountPoolInitErr != nil:
 		writeBody(http.StatusServiceUnavailable, map[string]any{
@@ -1648,6 +1665,11 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 			"status": "not_ready",
 			"reason": "waiting for the first key sync from the control plane",
 		})
+	case usageStateHold:
+		writeBody(http.StatusServiceUnavailable, map[string]any{
+			"status": "not_ready",
+			"reason": "waiting for the first answer of the Redis in AGENTCC_QUOTA_REDIS_URL",
+		})
 	case s.waitForKeyList && s.keyStore != nil && s.keyStore.ControlPlanePre733():
 		body := map[string]any{
 			"status":               "ready",
@@ -1657,6 +1679,9 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		s.addBudgetHold(body)
 		if redisDegraded {
 			body["redis"] = "degraded"
+		}
+		if usageStateDegraded {
+			body["usage_state"] = "degraded"
 		}
 		writeBody(http.StatusOK, body)
 	default:
@@ -1682,6 +1707,9 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		s.addBudgetHold(body)
 		if redisDegraded {
 			body["redis"] = "degraded"
+		}
+		if usageStateDegraded {
+			body["usage_state"] = "degraded"
 		}
 		writeBody(http.StatusOK, body)
 	}

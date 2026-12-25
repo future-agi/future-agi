@@ -15,6 +15,7 @@ import { providerLabel } from "../utils/providerLabel";
 import { useAnalyticsModels } from "./hooks/useAnalyticsModels";
 import { AnalyticsQueryState } from "./ChartPanel";
 import { buildLogsDrilldown } from "./logsDrilldown";
+import { unstoredModelsNote } from "./unstoredNote";
 import Link from "@mui/material/Link";
 
 // Models side by side over the range: one dense, sortable grid (the user
@@ -259,6 +260,7 @@ export default function ModelComparison({
   );
 
   const models = useMemo(() => data?.models ?? [], [data]);
+  const note = isPlaceholderData ? null : unstoredModelsNote(models);
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return models;
@@ -289,7 +291,7 @@ export default function ModelComparison({
       />
       <Typography typography="s2" color="text.secondary">
         Provider shows the most common provider for each row; metrics include
-        all providers.
+        all providers.{note && ` ${note}`}
       </Typography>
       {cacheOff && (
         <Typography typography="s2" color="text.secondary">

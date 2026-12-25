@@ -13,6 +13,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -452,7 +453,46 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing provider response: %v", err))
 	}
 
+	if len(result.Choices) == 0 {
+		if errStatus, ok := embeddedErrorStatus(result.Extra); ok {
+			return nil, p.chatProviderError(actualModel, errStatus, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+		}
+	}
+
 	return &result, nil
+}
+
+// embeddedErrorStatus reports whether an HTTP 200 chat response without choices
+// carries a top-level JSON "error" object, returning its HTTP error status code
+// (400-599) when present or 502 Bad Gateway otherwise.
+func embeddedErrorStatus(extra map[string]json.RawMessage) (int, bool) {
+	raw, ok := extra["error"]
+	if !ok {
+		return 0, false
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return 0, false
+	}
+	var env struct {
+		Code json.RawMessage `json:"code"`
+	}
+	if err := json.Unmarshal(trimmed, &env); err != nil {
+		return 0, false
+	}
+	if len(env.Code) > 0 {
+		var code int
+		if err := json.Unmarshal(env.Code, &code); err == nil && code >= 400 && code <= 599 {
+			return code, true
+		}
+		var codeStr string
+		if err := json.Unmarshal(env.Code, &codeStr); err == nil {
+			if n, err := strconv.Atoi(strings.TrimSpace(codeStr)); err == nil && n >= 400 && n <= 599 {
+				return n, true
+			}
+		}
+	}
+	return http.StatusBadGateway, true
 }
 
 // StreamChatCompletion sends a streaming chat completion request.
