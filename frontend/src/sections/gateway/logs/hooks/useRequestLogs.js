@@ -143,14 +143,16 @@ export function isVolumeRouteMissing(error) {
 
 export function useRequestVolume(filters = {}, window = {}, options = {}) {
   const { page: _page, sort: _sort, log: _log, ...matching } = filters;
-  const { start, end, granularity } = window;
+  const { start, end, granularity, openEnd } = window;
   return useQuery({
     queryKey: ["requestLogs", "volume", matching, start, end, granularity],
     queryFn: async () => {
       const params = {
         ...matchingParams(matching),
         start,
-        end,
+        // The list has no end then. The API ends the count at its own time: this
+        // computer's clock can be behind.
+        ...(openEnd ? {} : { end }),
         granularity,
         ...timeZoneParam(),
       };

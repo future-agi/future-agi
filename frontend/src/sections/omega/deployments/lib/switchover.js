@@ -1,4 +1,4 @@
-import { othersMayAnswer, startWaitOf } from "./holdState";
+import { startWaitOf } from "./holdState";
 import { isHostOnly } from "./reach";
 
 // What callers notice while a rollback or redeploy starts another revision.
@@ -27,8 +27,7 @@ export const SWITCHOVER = Object.freeze({
 });
 
 export function switchoverOf(deployment) {
-  if (startWaitOf(deployment) && !othersMayAnswer(deployment))
-    return SWITCHOVER.DOWN;
+  if (startWaitOf(deployment)) return SWITCHOVER.DOWN;
   if (!deployment || isHostOnly(deployment)) return SWITCHOVER.GAP;
   if (deployment.rollbackContinuity === "continuous")
     return SWITCHOVER.CONTINUOUS;

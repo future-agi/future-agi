@@ -105,21 +105,12 @@ export const restsAtZero = ({ replicas, scale }) =>
   replicas.every(isResting);
 
 /**
- * What callers notice while the agent waits to be started again. EE's sentence
- * is about the first copy only: another one can still answer.
+ * EE's sentence and what it means for callers; null while nothing waits. EE
+ * says it only while no copy runs, however many the agent has.
  */
-export const othersMayAnswer = ({ replicas, scale }) =>
-  scale?.min > 1 ||
-  (Array.isArray(replicas) &&
-    replicas.filter((replica) => !isResting(replica)).length > 1);
-
-/** EE's sentence and what it means for callers; null while nothing waits. */
 export function startWaitWords(deployment) {
   const waits = startWaitOf(deployment);
-  if (!waits) return null;
-  return othersMayAnswer(deployment)
-    ? `${waits} Until it runs, calls may fail.`
-    : `${waits} Until it runs, it answers no calls.`;
+  return waits && `${waits} Until it runs, it answers no calls.`;
 }
 
 /**
@@ -129,6 +120,17 @@ export function startWaitWords(deployment) {
 export const isDown = (deployment) =>
   deployment.liveRevision === null ||
   (deployment.health?.status === "unreachable" && !restsAtZero(deployment));
+
+/**
+ * Whether the containers of a stopped agent run on. Behind a public address a
+ * stop only holds the calls. Where the agent answers calls itself, EE also
+ * shuts it down (an older EE does not), and then nothing answers EE's check.
+ */
+export const runsWhileStopped = (deployment) =>
+  holdOf(deployment)?.kind === "stopped" &&
+  !deployment.suspended &&
+  Number.isSafeInteger(deployment.liveRevision) &&
+  deployment.health?.status !== "unreachable";
 
 /**
  * Why the last delete did not finish, or null. EE keeps that delete on the
@@ -151,11 +153,26 @@ export function deleteFailureOf(deployment) {
   return serverWords(deletion.error) || "Something could not be removed.";
 }
 
+/** Whether a copy of it ran after the delete that failed. */
+function hasRunSince({ deletion, revisions, replicas }) {
+  const failedAt = Date.parse(deletion.completedAt);
+  const isLater = (iso) => Date.parse(iso) > failedAt;
+  return (
+    revisions.some(({ liveAt }) => isLater(liveAt)) ||
+    // A copy that went to rest after it was running until then.
+    (replicas ?? []).some(({ since }) => isLater(since))
+  );
+}
+
 /**
  * After a delete that failed, an agent that nothing shows to be running: it
  * does not answer, or it sleeps, and what the next call would start may be
- * gone. EE goes on naming its live revision.
+ * gone. EE goes on naming its live revision. One that ran since then is only
+ * asleep. EE's list has no revisions, so there it is not known yet.
  */
 export const mayBeGone = (deployment) =>
   Boolean(deleteFailureOf(deployment)) &&
-  (isDown(deployment) || restsAtZero(deployment));
+  (isDown(deployment) ||
+    (restsAtZero(deployment) &&
+      Array.isArray(deployment.revisions) &&
+      !hasRunSince(deployment)));

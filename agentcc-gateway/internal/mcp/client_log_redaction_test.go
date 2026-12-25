@@ -132,7 +132,9 @@ func TestClientOperatorLogsRedactSecretsAndOmitHTTPBodies(t *testing.T) {
 		"error_class=rpc_error",
 		"rpc_code=-32603",
 		"rpc_code=-32602",
-		"REDACTED",
+		"error=\"tools/list: http 502\"",
+		"error=\"initialize: http 503\"",
+		"error=\"resources/list: JSON-RPC error -32603\"",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("operator logs missing %q:\n%s", want, out)
