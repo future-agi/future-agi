@@ -1364,7 +1364,8 @@ func mapGeminiFinishReason(reason string) string {
 }
 
 func mapGeminiFinishReasonWithToolCalls(reason string, hasToolCalls bool) string {
-	if hasToolCalls {
+	// An answer that the token limit cut can lack a further call.
+	if hasToolCalls && reason != geminiFinishReasonMaxTokens {
 		return finishReasonToolCalls
 	}
 	return mapGeminiFinishReason(reason)

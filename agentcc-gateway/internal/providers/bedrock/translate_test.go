@@ -1303,6 +1303,10 @@ func TestTranslateResponse_StopReasonMapping(t *testing.T) {
 		{"max_tokens", "max_tokens", "length"},
 		{"stop_sequence", "stop_sequence", "stop"},
 		{"tool_use", "tool_use", "tool_calls"},
+		{"context full", "model_context_window_exceeded", "length"},
+		{"refusal", "refusal", "content_filter"},
+		{"content filtered", "content_filtered", "content_filter"},
+		{"guardrail", "guardrail_intervened", "content_filter"},
 		{"unknown_reason", "unknown_reason", "stop"},
 		{"empty_reason", "", "stop"},
 	}

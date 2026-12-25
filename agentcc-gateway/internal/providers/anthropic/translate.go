@@ -859,6 +859,10 @@ func mapStopReason(reason string) string {
 		// be handed back. It is not finished, so do not report "stop" — the
 		// nearest honest OpenAI reason is a truncated generation.
 		return "length"
+	case "model_context_window_exceeded":
+		return "length"
+	case "refusal":
+		return "content_filter"
 	default:
 		return "stop"
 	}
