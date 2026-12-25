@@ -323,9 +323,12 @@ def _matches(explanation, query: dict, topic_ids: set[str]) -> bool:
     # explains a move the other way, or that set two groups of sessions
     # against each other says nothing of that move.
     moved = query.get("moved")
-    if moved and (
-        groups.is_groups(asked) or _direction_of(explanation.result or {}) != moved
-    ):
+    direction = _direction_of(explanation.result or {})
+    if moved and (groups.is_groups(asked) or direction != moved):
+        return False
+    # The caller's number held: a run that found it moving, over other days,
+    # would answer a grey change with "Why did it drop?".
+    if query.get("saved_only") and direction and not groups.is_groups(asked):
         return False
     start, end = _window_of(explanation)
     if start is None or end is None:

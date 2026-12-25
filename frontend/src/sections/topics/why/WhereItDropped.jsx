@@ -194,7 +194,10 @@ function Rows({ model, request = null }) {
       {model.rows.map((row) => {
         // The worst row's colour is its own change, read for the metric: the
         // row that moved most can have risen while the whole number dropped.
-        const hot = hotColor(changeIsWorse(request, row.change));
+        // A gap that is no real change has none, and its figures are grey.
+        const hot = model.grey
+          ? "text.secondary"
+          : hotColor(changeIsWorse(request, row.change));
         const color = row.worst ? hot : "text.secondary";
         return (
           <Tooltip
@@ -240,7 +243,7 @@ function Rows({ model, request = null }) {
                   textAlign: "right",
                   fontVariantNumeric: "tabular-nums",
                   fontWeight: row.worst ? 500 : 400,
-                  color: row.worst ? hot : "text.primary",
+                  color: row.worst || model.grey ? hot : "text.primary",
                 }}
               >
                 {row.changeText}
@@ -258,6 +261,7 @@ Rows.propTypes = {
     title: PropTypes.string.isRequired,
     rows: PropTypes.array.isRequired,
     unit: PropTypes.string,
+    grey: PropTypes.bool,
   }).isRequired,
   /** The explanation's request, whose metric says which way is worse. */
   request: PropTypes.object,

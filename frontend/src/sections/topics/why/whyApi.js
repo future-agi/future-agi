@@ -954,6 +954,20 @@ export function comparesStretches(result) {
   return isNumber(result?.change?.segments?.[0]?.n);
 }
 
+/**
+ * The levels of two stretches of a topic's days whose gap is no real change,
+ * `{ before, after, delta }` as changeOf writes one: the page still shows
+ * them, in grey. Null for a real change, two groups, or a level not read.
+ */
+export function chanceChangeOf(result) {
+  if (!comparesStretches(result) || !result.change.is_noise) return null;
+  const [was, now] = result.change.segments;
+  if (isText(was.group) || !isNumber(was.mean) || !isNumber(now?.mean)) {
+    return null;
+  }
+  return { before: was.mean, after: now.mean, delta: now.mean - was.mean };
+}
+
 const HOUR_MS = 60 * 60 * 1000;
 // How long after the onset the backend compares the two groups.
 export const COMPARE_AFTER_MS = 7 * 24 * HOUR_MS;
@@ -1707,6 +1721,11 @@ export function changeDayWindows(explanation) {
     const days = windowLabel(explanation?.request);
     return days ? { before: days, after: days, from: "" } : null;
   }
+  return daysOfSides(explanation);
+}
+
+function daysOfSides(explanation) {
+  const result = explanation.result;
   const segments = Array.isArray(result.change.segments)
     ? result.change.segments
     : [];
@@ -1762,11 +1781,12 @@ export function dailyOnset(result) {
 /**
  * The delta badge's hover text: the level before and after, then the two
  * stretches, e.g. "92% → 61% · Before Nov 18–24 · After Nov 25–Dec 1".
- * "" when nothing moved.
+ * "" when nothing moved and no two stretches were read.
  */
 export function deltaTip(explanation) {
   const result = explanation?.result;
-  const change = changeOf(result);
+  const chance = chanceChangeOf(result);
+  const change = changeOf(result) ?? chance;
   if (!change) return "";
   const unit = unitOf(result);
   const sides = groupSides(explanation);
@@ -1778,7 +1798,9 @@ export function deltaTip(explanation) {
     return `${pair} · ${sides.before} vs ${sides.after}`;
   }
   const levels = formatPair(change.before, change.after, unit).join(" → ");
-  const windows = changeDayWindows(explanation);
+  const windows = chance
+    ? daysOfSides(explanation)
+    : changeDayWindows(explanation);
   if (!windows) return levels;
   return `${levels} · Before ${windows.before} · After ${windows.after}`;
 }
@@ -3923,9 +3945,12 @@ export function whereModel(result, saved = result?.decompose) {
   if (key && ownSplitKeys(result).includes(key)) return null;
   const split = isRow(saved.split) ? saved.split : null;
   const unit = isText(split?.unit) ? split.unit : unitOf(result);
+  // A gap that is no real change did not drop or rise anywhere: its rows are
+  // shown without a colour.
+  const chance = chanceChangeOf(result);
   const delta = isNumber(split?.delta) ? split.delta : changeOf(result)?.delta;
   const title =
-    !isNumber(delta) || delta === 0
+    chance || !isNumber(delta) || delta === 0
       ? "Where it changed"
       : delta < 0
         ? "Where it dropped"
@@ -3994,7 +4019,7 @@ export function whereModel(result, saved = result?.decompose) {
   // rate that moved 10 points or more in whole points ("−31", beside "↓31"),
   // not the split's own reading of the same change (−31.41). A split that
   // reads another change (a picked one that rose) keeps its own.
-  const headline = changeOf(result);
+  const headline = changeOf(result) ?? chance;
   const sameChange =
     headline !== null &&
     isNumber(delta) &&
@@ -4033,6 +4058,7 @@ export function whereModel(result, saved = result?.decompose) {
     rows,
     even,
     unit,
+    grey: chance !== null,
     moreEven: flat.length,
     // What can be said of all of them: even, or only that no value stands
     // out from the others by more than chance.

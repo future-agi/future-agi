@@ -1615,6 +1615,18 @@ def _open_topics(project, lens: str):
     )
 
 
+def _open_sub_topics(project, lens: str, parent_id):
+    """A topic's open sub-topics."""
+    from tracer.models.topics import Topic
+
+    return Topic.objects.filter(
+        project=project,
+        lens=lens,
+        status__in=("active", "candidate"),
+        parent_id=parent_id,
+    )
+
+
 def _facts_of(qs, unit_ids, *, joined: bool = True):
     """What a grouped read of the assignments ``qs`` with their facts runs
     under (``joined`` False: it reads no fact). Under a hub filter each unit's
@@ -2090,30 +2102,53 @@ def why_refs(
     return {str(key): ref for key, ref in found.items() if isinstance(ref, dict)}
 
 
-def _listed_q(project, lens: str, measure_id, now, prior, stamp) -> dict[str, float]:
+def listed_q(
+    project, lens: str, measure_id, now, prior, *, parent=None, stamp=None
+) -> dict[str, float]:
     """{topic id: q} of the changes the Topics list tests, all of its topics'
-    at once. ``now`` and ``prior``: ``(window, unit ids)`` each. With the
+    at once; with a ``parent``, of its sub-topics', judged together the same
+    way. ``now`` and ``prior``: ``(window, unit ids)`` each. With the
     ``stamp``, from the list's own copies of the same reads."""
+    if parent is None:
+        topics = _open_topics(project, lens)
+    else:
+        topics = _open_sub_topics(project, lens, parent)
+    ids = [str(pk) for pk in topics.values_list("id", flat=True)]
 
-    def counted(span) -> dict:
+    def counted(span, sub: str | None = None) -> dict:
         return topic_aggregates(
             project,
             lens,
             window=span[0],
             unit_ids=span[1],
             measure_id=measure_id,
+            topic_ids=[sub] if sub else None,
             with_users=False,
+            # A sub-topic's units are its topic's too: each is read by itself,
+            # as on its own page.
+            under=sub,
             _stamp=stamp,
         )
 
+    subs: list[str | None] = [None] if parent is None else [*ids]
     if stamp is not None:
-        prefetch([lambda: counted(now), lambda: counted(prior)])
-    after, before = counted(now), counted(prior)
+        prefetch(
+            [
+                functools.partial(counted, span, sub)
+                for sub in subs
+                for span in (now, prior)
+            ]
+        )
+    after: dict = {}
+    before: dict = {}
+    for sub in subs:
+        after.update(counted(now, sub))
+        before.update(counted(prior, sub))
     p_values = {}
-    for pk in _open_topics(project, lens).values_list("id", flat=True):
-        p = _p_value(measure_id, after.get(str(pk)), before.get(str(pk)))
+    for pk in ids:
+        p = _p_value(measure_id, after.get(pk), before.get(pk))
         if p is not None:
-            p_values[str(pk)] = p
+            p_values[pk] = p
     return dict(zip(p_values, stats.bh(list(p_values.values())), strict=True))
 
 
@@ -2315,10 +2350,11 @@ def topic_rows(
     tested = [i for i, p in enumerate(p_values) if p is not None]
     known = [p for p in p_values if p is not None]
     q_values = dict(zip(tested, stats.bh(known), strict=True)) if tested else {}
-    if topic_ids and not under and prior is not None:
+    if topic_ids and prior is not None:
         # Read by itself (its page), a change is judged as the list judges it,
-        # among every topic's: alone it would be told from chance more easily.
-        # Only one that passes alone can pass there.
+        # among every topic's, and a sub-topic's among its topic's others:
+        # alone it would be told from chance more easily. Only one that passes
+        # alone can pass there.
         passes = [
             index
             for index in tested
@@ -2328,8 +2364,14 @@ def topic_rows(
         ]
         if passes:
             every = (_context or {}).get("list_unit_ids", unit_ids)
-            listed = _listed_q(
-                project, lens, agg_measure, (window, every), (prior, every), stamp
+            listed = listed_q(
+                project,
+                lens,
+                agg_measure,
+                (window, every),
+                (prior, every),
+                parent=topics[0].parent_id if under else None,
+                stamp=stamp,
             )
             for index in passes:
                 q_values[index] = listed.get(ids[index], q_values[index])

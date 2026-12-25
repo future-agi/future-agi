@@ -1849,6 +1849,105 @@ describe("A topic's filters and groups", () => {
   });
 });
 
+describe("A topic's change within what chance gives", () => {
+  const SENTENCE =
+    "Refund status was 27% (79 sessions) before and 16% (90) after. Set " +
+    "beside the changes of the 13 other topics tested with it, a gap this " +
+    "size is within what chance gives.";
+  // As the run saves one: both levels with their sessions, and no onset.
+  const withinChance = () => {
+    const base = topicExplanation({ higher_is_better: true });
+    const day = (d) => `2026-11-${d}T00:00:00+00:00`;
+    return {
+      ...base,
+      result: {
+        ...base.result,
+        family: "noise",
+        cause_event_id: null,
+        confidence: null,
+        odds: null,
+        waterfall: [],
+        verdict: {
+          kind: "noise",
+          headline: "Not a real change",
+          sentence: SENTENCE,
+        },
+        checks: [
+          {
+            id: "timing",
+            label: "More than chance",
+            state: "fail",
+            text: SENTENCE,
+          },
+        ],
+        change: {
+          onset: null,
+          is_noise: true,
+          p: 0.04,
+          among: { q: 0.75, topics: 14 },
+          normal_band: { lo: null, hi: null, method: "none" },
+          segments: [
+            { start: day(18), end: day(24), mean: 26.6, n: 79 },
+            { start: day(25), end: day(30), mean: 15.6, n: 90 },
+          ],
+        },
+        decompose: serviceSplit({
+          before: 26.6,
+          after: 15.6,
+          delta: -11,
+          delta_display: -11,
+        }),
+      },
+    };
+  };
+
+  it("keeps its numbers in grey, and says so on the page", async () => {
+    state.query = loaded(withinChance());
+    renderPage();
+    expect(
+      screen.getByRole("heading", {
+        level: 2,
+        name: "Did Refund status change?",
+      }),
+    ).toBeInTheDocument();
+    const badge = screen.getByTestId("why-delta");
+    expect(badge).toHaveTextContent(/^16%↓11$/);
+    const grey = { color: theme.palette.text.secondary };
+    expect(within(badge).getByText("16%")).toHaveStyle(grey);
+    expect(within(badge).getByText("↓11")).toHaveStyle(grey);
+    expect(screen.getByTestId("why-not-real")).toHaveTextContent(SENTENCE);
+    fireEvent.mouseOver(badge);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "27% → 16% · Before Nov 18–24 · After Nov 25–30",
+    );
+  });
+
+  it("still shows where it changed, with no row in red", () => {
+    state.query = loaded(withinChance());
+    renderPage();
+    const where = screen.getByRole("region", { name: "Where it changed" });
+    expect(within(where).getByTestId("why-where-answer")).toHaveTextContent(
+      "checkout −37 · overall −11",
+    );
+    const worst = within(where).getByText("−37");
+    expect(worst).toHaveStyle({ color: theme.palette.text.secondary });
+    // A real change of the same size keeps its colour.
+    cleanup();
+    const real = withinChance();
+    real.result.change = {
+      ...real.result.change,
+      is_noise: false,
+      onset: { t: "2026-11-25T00:00:00+00:00", delta: -11 },
+    };
+    state.query = loaded(real);
+    renderPage();
+    expect(screen.getByText("−37")).toHaveStyle({
+      color: theme.palette.status.danger.solid,
+    });
+    expect(screen.queryByTestId("why-not-real")).toBeNull();
+  });
+});
+
 const crumbs = () => {
   const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
   return within(nav)
