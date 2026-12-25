@@ -260,17 +260,32 @@ export default function HubEntryPage() {
   const navigate = useNavigate();
   const [search] = useSearchParams();
   const [reporting, setReporting] = useState(search.get("report") === "1");
+  // The restore of a removed entry: the private note, and why the last one was
+  // refused. Kept here, because the form is drawn anew after a refusal.
+  const ref = `${publisher}/${name}`;
+  const [restoring, setRestoring] = useState({ of: ref, note: "", refused: "" });
+  const { note, refused } =
+    restoring.of === ref ? restoring : { note: "", refused: "" };
+  const keepRestoring = (part) =>
+    setRestoring((old) => ({
+      ...(old.of === ref ? old : { of: ref, note: "", refused: "" }),
+      ...part,
+    }));
   const entry = useHubEntry(publisher, name);
   const me = useHubMe();
   const data = entry.data;
   const latest = data?.latest?.version;
-  const wanted = search.get("version") || latest;
+  const versions = useHubVersions(publisher, name, Boolean(data));
+  // With every version yanked there is no latest one: the page shows the
+  // newest yanked version, whose title the entry already carries, and says so.
+  const nothingLive = Boolean(data) && !latest;
+  const fallback = nothingLive ? versions.data?.[0]?.version : undefined;
+  const wanted = search.get("version") || latest || fallback;
   const pinned = useHubVersion(
     publisher,
     name,
     wanted && wanted !== latest ? wanted : null,
   );
-  const versions = useHubVersions(publisher, name, Boolean(data));
   const cliReleased = useOmegaPart(OMEGA_PART.HUB_CLI);
   const theme = useTheme();
   const narrow = useMediaQuery(theme.breakpoints.down("lg"), { noSsr: true });
@@ -314,7 +329,18 @@ export default function HubEntryPage() {
       >
         <Tombstone tombstone={entry.error.tombstone} />
         {me.data?.isMaintainer && (
-          <RestoreButton publisher={publisher} name={name} />
+          <RestoreButton
+            publisher={publisher}
+            name={name}
+            forPublisher={
+              entry.error.tombstone.category === "publisher's request"
+            }
+            removedAt={entry.error.tombstone.at || undefined}
+            note={note}
+            onNote={(text) => keepRestoring({ note: text })}
+            refused={refused}
+            onRefused={(text) => keepRestoring({ refused: text })}
+          />
         )}
       </HubFrame>
     );
@@ -435,6 +461,29 @@ export default function HubEntryPage() {
           </Button>
         )}
       </Box>
+    );
+  } else if (
+    nothingLive &&
+    !wanted &&
+    (versions.isError || versions.isSuccess)
+  ) {
+    // Nothing to show: the version list failed, or it is empty.
+    panel = versions.isError ? (
+      <HubError
+        compact
+        title="The version list did not load"
+        error={versions.error}
+        onRetry={() => versions.refetch()}
+      />
+    ) : (
+      <HubState
+        compact
+        icon="file"
+        titleComponent="h3"
+        testId="hub-entry-no-version"
+        title="No version to show"
+        description="This entry has no version on the Hub."
+      />
     );
   } else if (!version) {
     panel = <TabSkeleton />;
@@ -640,6 +689,7 @@ export default function HubEntryPage() {
       nav={<HubNav />}
     >
       <EntryHeader
+        key={data.ref}
         entry={data}
         version={version}
         signedIn={signedIn}
@@ -647,13 +697,20 @@ export default function HubEntryPage() {
           me.isError && signedIn === undefined ? () => me.refetch() : undefined
         }
         isMaintainer={Boolean(me.data?.isMaintainer)}
+        isOwner={(me.data?.publishers || []).some(
+          (own) => own.handle === data.publisher?.handle,
+        )}
         onReport={() => setReporting(true)}
         commands={commands}
         downloadHref={downloadHref}
       />
       {data.ranked === false && <UnrankedNotice reason={data.unrankedReason} />}
       {version?.status === "yanked" && (
-        <YankedNotice version={version.version} reason={version.yankedReason} />
+        <YankedNotice
+          version={version.version}
+          reason={version.yankedReason}
+          onlyVersion={nothingLive}
+        />
       )}
       {narrow ? (
         <Box

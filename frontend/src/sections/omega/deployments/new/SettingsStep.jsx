@@ -15,12 +15,11 @@ import { switchoverSentence } from "src/sections/omega/shell/switches";
 import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
 import DeployIcon from "../components/DeployIcon";
-import ObserveTracingSection from "../components/ObserveTracingSection";
 import ScalingControlsSection from "../components/ScalingControlsSection";
-import { DEFAULT_TRACING, defaultScalingForPlan } from "../lib/scalingTracing";
-import { useDeploymentPlan } from "../lib/useDeploymentPlan";
+import { DEFAULT_TRACING, tracesProjectOf } from "../lib/scalingTracing";
 import ExistingVariables from "./ExistingVariables";
 import SecretsField from "./SecretsField";
+import TracingField from "./TracingField";
 import ValueField from "./ValueField";
 
 const SECRETS_HINT =
@@ -191,14 +190,16 @@ export default function SettingsStep({
   value,
   checks,
   plan,
+  replicaLimit,
+  replicaFiles,
+  tracesSent,
+  hostOnly = false,
   grandfatheredMaxReplicas,
   nameLocked,
   existing,
   lookup = READY,
   onChange,
 }) {
-  const workspacePlan = useDeploymentPlan(plan);
-  const defaultScaling = defaultScalingForPlan(workspacePlan);
   const [studioNote, setStudioNote] = useState("");
   const set = (patch) => onChange({ ...value, ...patch });
   const noDowntime = useOmegaPart(OMEGA_PART.DEPLOY_NO_DOWNTIME);
@@ -206,7 +207,7 @@ export default function SettingsStep({
   const handleScalingChange = (scaling) => {
     if (value.studio && (scaling?.minReplicas ?? 0) < 1) {
       setStudioNote(
-        "Studio page was turned off because scale-to-zero (0 min replicas) stops replica 0. Re-enable Studio to keep 1 warm replica.",
+        "The Studio page was turned off: it needs a replica that stays on, and with scale to zero none does. Turn it on again to keep one.",
       );
       set({ scaling, studio: false });
       return;
@@ -218,17 +219,15 @@ export default function SettingsStep({
   };
 
   const handleStudioToggle = (checked) => {
-    const currentScaling = value.scaling || defaultScaling;
-    if (checked && (currentScaling.minReplicas ?? 0) < 1) {
+    if (checked && value.scaling?.minReplicas < 1) {
       setStudioNote(
-        "Minimum replicas was raised to 1 because Studio is served by replica 0 and cannot run with scale-to-zero (~$28/mo for 1 warm replica).",
+        "Min replicas was raised to 1: the Studio page needs a replica that stays on.",
       );
       set({
         studio: true,
         scaling: {
-          ...currentScaling,
+          ...value.scaling,
           minReplicas: 1,
-          maxReplicas: Math.max(1, currentScaling.maxReplicas ?? 1),
         },
       });
       return;
@@ -307,18 +306,22 @@ export default function SettingsStep({
         )}
       />
       <ScalingControlsSection
-        value={value.scaling || defaultScaling}
-        plan={workspacePlan}
+        value={value.scaling || undefined}
+        plan={plan}
+        limit={replicaLimit}
         grandfatheredMaxReplicas={grandfatheredMaxReplicas}
+        replicaFiles={replicaFiles}
+        hostOnly={hostOnly}
         problems={checks.scalingProblems}
-        editableReplicaPolicy={false}
         onChange={handleScalingChange}
       />
-      <ObserveTracingSection
+      <TracingField
         value={value.tracing || DEFAULT_TRACING}
-        deploymentName={value.name}
-        problems={checks.tracingProblems}
-        onChange={(tracing, how) => onChange({ ...value, tracing }, how)}
+        projectName={
+          value.base?.observe?.projectName || tracesProjectOf(value.name)
+        }
+        sent={tracesSent}
+        onChange={(tracing) => set({ tracing })}
       />
       {value.name && value.tracingLeftOut && (
         <Alert severity="info" data-testid="tracing-left-out">
@@ -342,8 +345,8 @@ export default function SettingsStep({
               </Typography>
               <Typography typography="s2" color="text.secondary">
                 A page at the deployment&apos;s address where you can run its
-                entries. It asks for the access token. Requires at least 1 warm
-                replica (enabling Studio raises min replicas from 0 to 1).
+                entries. It asks for the access token, and it needs a replica
+                that stays on.
               </Typography>
             </Box>
           }
@@ -384,7 +387,16 @@ SettingsStep.propTypes = {
     tracingLeftOut: PropTypes.bool,
   }).isRequired,
   checks: PropTypes.object.isRequired,
+  /** The workspace's plan, or null when there is none to read. */
   plan: PropTypes.string,
+  /** What the server allows (lib/useDeploymentLimits.js). */
+  replicaLimit: PropTypes.number,
+  /** What the server says about files (lib/replicaFiles.js). */
+  replicaFiles: PropTypes.object,
+  /** Whether traces can reach Observe (lib/observeState.js). */
+  tracesSent: PropTypes.bool,
+  /** The deployment that gets a new version has no public address. */
+  hostOnly: PropTypes.bool,
   grandfatheredMaxReplicas: PropTypes.number,
   nameLocked: PropTypes.bool,
   existing: PropTypes.object,

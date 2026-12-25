@@ -34,12 +34,24 @@ type periodPlane struct {
 	down   map[string]bool // answers 503
 	hangs  map[string]bool // does not answer
 	stale  map[string]bool // answers with the period before the current one
+	takes  time.Duration   // how long each read takes
 	asked  map[string]int
 	listed map[string]*tenant.OrgConfig // the org configs; nil answers 503
+	// past is spend of requests that started a while ago; that in spent started
+	// just now. A read that asks for a part of a period names it, as in
+	// "total [2025-01,2025-02)", and gets the status that part returns, if any.
+	past []pastCall
+	part func(read, part string) int
 	// during runs in the nth read, and what it returns once the spend of that
 	// read is added up.
 	during func(read string, n int) func()
 	closed chan struct{}
+}
+
+type pastCall struct {
+	org     string
+	started time.Time
+	spent   float64
 }
 
 func newPeriodPlane(t *testing.T, down ...string) *periodPlane {
@@ -65,10 +77,28 @@ func (p *periodPlane) answer(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": true, "result": p.listed})
 		return
 	}
-	period, only := r.URL.Query().Get("period"), r.URL.Query().Get("org_id")
+	q := r.URL.Query()
+	period, only := q.Get("period"), q.Get("org_id")
 	read := strings.TrimSpace(period + " " + only)
 	p.asked[read]++
+	if p.takes > 0 {
+		p.mu.Unlock()
+		time.Sleep(p.takes)
+		p.mu.Lock()
+	}
 	down := p.down[read]
+	since, _ := time.Parse(time.RFC3339, q.Get("since"))
+	until, _ := time.Parse(time.RFC3339, q.Get("until"))
+	if p.part != nil {
+		part := "[" + q.Get("since") + "," + q.Get("until") + ")"
+		if part == "[,)" {
+			part = ""
+		}
+		if status := p.part(read, part); status != 0 {
+			w.WriteHeader(status)
+			return
+		}
+	}
 	added := func() {}
 	if p.during != nil {
 		if f := p.during(read, p.asked[read]); f != nil {
@@ -93,14 +123,26 @@ func (p *periodPlane) answer(w http.ResponseWriter, r *http.Request) {
 		start = logspool.PeriodStart(period, start.Add(-time.Hour))
 	}
 	orgs := map[string]tenant.OrgSpendSummary{}
-	for org, spent := range p.spent {
-		if spent > 0 && (only == "" || only == org) {
+	count := func(org string, started time.Time, spent float64) {
+		if spent > 0 && (only == "" || only == org) && !started.Before(start) && !started.Before(since) && (until.IsZero() || started.Before(until)) {
+			spent += orgs[org].TotalSpend
 			orgs[org] = tenant.OrgSpendSummary{TotalSpend: spent, PerKey: map[string]float64{"daily-key": spent}}
 		}
 	}
+	for org, spent := range p.spent {
+		count(org, time.Now(), spent)
+	}
+	for _, c := range p.past {
+		count(c.org, c.started, c.spent)
+	}
 	added()
-	_ = json.NewEncoder(w).Encode(map[string]any{"status": true,
-		"result": tenant.SpendSummary{Period: period, PeriodStart: start.Format(time.RFC3339), Orgs: orgs}})
+	result := map[string]any{"period": period, "period_start": start.Format(time.RFC3339), "orgs": orgs}
+	for _, name := range []string{"since", "until"} {
+		if q.Has(name) {
+			result[name] = q.Get(name)
+		}
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": true, "result": result})
 }
 
 // set changes the control plane.
@@ -134,7 +176,7 @@ type restartedGateway struct {
 // gatewayRedis is what a gateway keeps in Redis; the zero value has none.
 type gatewayRedis struct {
 	counters *redisstate.BudgetStore
-	logs     *logspool.Store
+	logs     logspool.Spool
 }
 
 // bootGateway starts a gateway with the settings of orgs: all there are when

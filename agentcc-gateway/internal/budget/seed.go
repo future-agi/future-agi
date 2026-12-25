@@ -23,7 +23,7 @@ func (t *Tracker) SeedHeldLevel(unread func(period string) bool, team string, us
 			return true
 		}
 		for _, m := range models {
-			if m != "" && lb.perModel[m] > 0 {
+			if m != "" && lb.perModel[NodeModel(m)] > 0 {
 				return true
 			}
 		}
@@ -127,46 +127,39 @@ func (t *Tracker) SeedSpendAt(level, key, period string, at time.Time, totalSpen
 	if lb == nil || RefusalPeriod(lb.period) != RefusalPeriod(period) {
 		return
 	}
+	modelSpend = byNodeModel(modelSpend)
 
 	lb.counter.mu.Lock()
-	start := PeriodStart(period, at.UTC())
-	if lb.counter.periodStart.After(start) {
+	if !lb.counter.startSeed(period, at) {
 		lb.counter.mu.Unlock()
 		return
 	}
-
-	if lb.counter.periodStart.Before(start) {
-		lb.counter.periodStart = start
-		lb.counter.totalSpend = 0
-		lb.counter.modelSpend = make(map[string]float64)
-	}
-	if lb.counter.modelSpend == nil {
-		lb.counter.modelSpend = make(map[string]float64)
-	}
-
 	// The local counter is the fallback view used while the shared ledger is
 	// unreadable, so it is seeded exactly as it is without a ledger.
-	if totalSpend > lb.counter.totalSpend {
-		lb.counter.totalSpend = totalSpend
-	}
-	for m, s := range modelSpend {
-		if s > lb.counter.modelSpend[m] {
-			lb.counter.modelSpend[m] = s
-		}
-	}
+	lb.counter.doubts.Raise(&lb.counter.totalSpend, lb.counter.modelSpend, Spend{Total: totalSpend, Models: modelSpend}, 0)
 	seeded := lb.counter.totalSpend
 	lb.counter.mu.Unlock()
 
-	if backend, ok := t.durable.(interface {
-		SeedSpendFloorAt(string, string, string, string, time.Time, float64, map[string]float64) bool
-	}); ok {
-		if level == "org" {
-			key = ""
-		}
-		// Logs include video costs already in the shared ledger. Seed a floor, not
-		// a second additive balance, and never erase a live reservation/receipt.
-		backend.SeedSpendFloorAt("", "global_"+level, key, period, at, totalSpend, modelSpend)
-	}
+	t.floorShared(level, key, period, at, Spend{Total: totalSpend, Models: modelSpend})
 
 	slog.Info("budget seeded", "level", level, "key", key, "spend", seeded)
+}
+
+// startSeed makes the counter count in the period of a seed at that time. It
+// reports false when the counter is in a later one already. Caller must hold c.mu.
+func (c *counter) startSeed(period string, at time.Time) bool {
+	start := PeriodStart(period, at.UTC())
+	if c.periodStart.After(start) {
+		return false
+	}
+	if c.periodStart.Before(start) {
+		c.periodStart = start
+		c.totalSpend = 0
+		c.modelSpend = make(map[string]float64)
+		c.doubts = Doubts{}
+	}
+	if c.modelSpend == nil {
+		c.modelSpend = make(map[string]float64)
+	}
+	return true
 }

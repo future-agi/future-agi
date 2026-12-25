@@ -4,7 +4,13 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DeploymentEnvSecretsPane } from "../detail/DeploymentLiveWorkspace";
-import { ID, detailView, fakeApi, renderDeployments } from "./helpers";
+import {
+  ID,
+  detailView,
+  fakeApi,
+  questionIsRead,
+  renderDeployments,
+} from "./helpers";
 import { session, workspace } from "./session-mock";
 
 const auth = vi.hoisted(() => ({ role: "Owner" }));
@@ -104,7 +110,6 @@ function settingsFakeApi(overrides = {}) {
       secret: "omk_0123456789abcdefBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
     })),
     revokeAccessKey: vi.fn(async () => ({})),
-    rotateTokenWithOverlap: vi.fn(async () => detailView({ accessToken: "A".repeat(43) })),
     stopPreviousToken: vi.fn(async () => detail),
     getMetricsPush: vi.fn(async () => ({
       enabled: false,
@@ -134,6 +139,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.clearAllMocks();
+  vi.useRealTimers();
 });
 
 describe("Deployment settings core sections (General, Environment & Groups, Domains & Network, Access & API)", () => {
@@ -184,8 +190,8 @@ describe("Deployment settings core sections (General, Environment & Groups, Doma
       tags: { env: "dev", tier: "gold" },
     });
 
-    await userEvent.click(screen.getByTestId("general-suspend-toggle"));
-    await waitFor(() => expect(api.suspend).toHaveBeenCalledTimes(1));
+    // Pause and delete stand below, once for every section (ManageDeployment.test.jsx).
+    expect(screen.queryByRole("button", { name: /pause|delete/i })).toBeNull();
   });
 
   it("edits live environment variables, links shared env groups, and rejects malformed env lines", async () => {
@@ -264,10 +270,11 @@ describe("Deployment settings core sections (General, Environment & Groups, Doma
     await waitFor(() => expect(api.updateRateLimit).toHaveBeenCalledTimes(1));
   });
 
-  it("manages multiple named access keys, legacy token immediate revoke, and metrics push", async () => {
+  it("manages multiple named access keys, the token from before, and metrics push", async () => {
     const dep = detailView({
       url: "https://agent.example.com",
-      previousTokenExpiresAt: "2026-12-24T00:00:00Z",
+      urlReach: "network",
+      previousTokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
     });
     const api = settingsFakeApi();
 
@@ -284,6 +291,11 @@ describe("Deployment settings core sections (General, Environment & Groups, Doma
     );
 
     await userEvent.click(screen.getByTestId("access-key-revoke-0123456789abcdef"));
+    const revoke = await screen.findByTestId(
+      "access-key-revoke-0123456789abcdef-dialog-submit",
+    );
+    questionIsRead();
+    await userEvent.click(revoke);
     await waitFor(() =>
       expect(api.revokeAccessKey).toHaveBeenCalledWith(
         ID,
@@ -292,8 +304,15 @@ describe("Deployment settings core sections (General, Environment & Groups, Doma
       ),
     );
 
-    await userEvent.click(screen.getByTestId("legacy-token-stop-previous-btn"));
+    await userEvent.click(screen.getByTestId("earlier-token-stop"));
+    expect(api.stopPreviousToken).not.toHaveBeenCalled();
+    const stop = await screen.findByTestId(
+      "earlier-token-stop-dialog-submit",
+    );
+    questionIsRead();
+    await userEvent.click(stop);
     await waitFor(() => expect(api.stopPreviousToken).toHaveBeenCalledWith(ID));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     await userEvent.type(
       screen.getByTestId("metrics-push-url"),
@@ -302,6 +321,217 @@ describe("Deployment settings core sections (General, Environment & Groups, Doma
     await userEvent.type(screen.getByTestId("metrics-push-token"), "secret-tok");
     await userEvent.click(screen.getByTestId("metrics-push-save"));
     await waitFor(() => expect(api.updateMetricsPush).toHaveBeenCalledTimes(1));
+  });
+
+  describe("the access token from before", () => {
+    const openWith = (operation, over, api = settingsFakeApi()) =>
+      renderDeployments(
+        <DeploymentEnvSecretsPane
+          deployment={detailView({
+            url: "https://agent.example.com",
+            urlReach: "network",
+            liveRevision: 2,
+            previousTokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+            operation,
+            ...over,
+          })}
+        />,
+        {
+          api,
+          route: `/dashboard/deployments/${ID}/settings?section=access`,
+        },
+      );
+    const stopIt = async () => {
+      await userEvent.click(await screen.findByTestId("earlier-token-stop"));
+      const yes = await screen.findByTestId("earlier-token-stop-dialog-submit");
+      questionIsRead();
+      await userEvent.click(yes);
+    };
+
+    it.each([
+      ["only its own machine reaches the agent", { urlReach: "deployment-host" }],
+      [
+        "its time is over",
+        { previousTokenExpiresAt: new Date(Date.now() - 1000).toISOString() },
+      ],
+    ])("is not shown when %s", async (_, over) => {
+      openWith(undefined, over);
+      await screen.findByTestId("settings-access-keys");
+      expect(screen.queryByTestId("settings-earlier-token")).toBeNull();
+    });
+
+    it("says so when it is stopped", async () => {
+      openWith();
+      await stopIt();
+      expect(
+        await screen.findByText("The access token from before no longer works"),
+      ).toBeInTheDocument();
+    });
+
+    it("stays, with the server's reason, when it could not be stopped", async () => {
+      const api = settingsFakeApi({
+        stopPreviousToken: vi.fn(async () => {
+          throw Object.assign(new Error("Another change is running."), {
+            status: 409,
+          });
+        }),
+      });
+      openWith(undefined, undefined, api);
+      await stopIt();
+      expect(await screen.findByTestId("earlier-token-error")).toHaveTextContent(
+        "Another change is running.",
+      );
+      expect(screen.getByTestId("earlier-token-stop")).toBeEnabled();
+    });
+
+    it("cannot be stopped while the agent is being deleted, and says why", async () => {
+      openWith(undefined, {
+        deletion: { status: "deleting", acceptedAt: "2026-09-01T10:00:00Z" },
+      });
+      const button = await screen.findByTestId("earlier-token-stop");
+      expect(button).toBeDisabled();
+      expect(button).toHaveAccessibleDescription(
+        "This deployment is being deleted.",
+      );
+    });
+
+    it("does not say that it works while the agent answers no calls", async () => {
+      openWith(undefined, { suspended: { at: "2026-09-01T10:00:00Z" } });
+      const card = await screen.findByTestId("settings-earlier-token");
+      expect(card).toHaveTextContent("It is valid until");
+      expect(card).not.toHaveTextContent("still works");
+    });
+
+    it("cannot be stopped while the agent restarts with the new one", async () => {
+      openWith({ action: "token_rotation", status: "deploying", revision: 2 });
+      expect(await screen.findByTestId("earlier-token-stop")).toBeDisabled();
+      expect(screen.getByTestId("settings-earlier-token")).toHaveTextContent(
+        "The agent is restarting with the new token.",
+      );
+    });
+
+    it("can be stopped while another change runs", async () => {
+      openWith({ action: "deploy", status: "building", revision: 3 });
+      expect(await screen.findByTestId("earlier-token-stop")).toBeEnabled();
+    });
+  });
+
+  describe("what serves", () => {
+    const REVISIONS = [{ revision: 3, status: "live", studio: true }];
+    const openWith = (over) =>
+      renderDeployments(
+        <DeploymentEnvSecretsPane
+          deployment={detailView({
+            liveRevision: 3,
+            revisions: REVISIONS,
+            ...over,
+          })}
+        />,
+        {
+          api: settingsFakeApi(),
+          route: `/dashboard/deployments/${ID}/settings?section=general`,
+        },
+      );
+
+    it("names the live revision and lets Studio be switched", async () => {
+      openWith({});
+      expect(
+        await screen.findByTestId("settings-general-serving"),
+      ).toHaveTextContent("Live revision: 3");
+      expect(screen.getByTestId("general-studio-toggle")).toBeEnabled();
+    });
+
+    it("says that nothing is live while the agent is paused", async () => {
+      openWith({ suspended: { at: "2026-09-01T10:00:00Z" } });
+      const card = await screen.findByTestId("settings-general-serving");
+      expect(card).toHaveTextContent(
+        "Live revision: None (Paused, revision 3 is kept)",
+      );
+      expect(card).toHaveTextContent("Start it again first.");
+      expect(screen.getByTestId("general-studio-toggle")).toBeDisabled();
+    });
+
+    it("names no live revision once a stop has shut the agent down", async () => {
+      openWith({
+        stopped: { at: "2026-09-01T10:00:00Z" },
+        health: { status: "unreachable", httpStatus: null },
+      });
+      expect(
+        await screen.findByTestId("settings-general-serving"),
+      ).toHaveTextContent(
+        "Live revision: None (Stopped, revision 3 is kept)",
+      );
+    });
+
+    it("does not say that it keeps running while a stop shuts it down", async () => {
+      openWith({
+        stopped: { at: "2026-09-01T10:00:00Z", closing: true },
+        health: { status: "ok", httpStatus: 200 },
+      });
+      expect(
+        await screen.findByTestId("settings-general-serving"),
+      ).toHaveTextContent("Live revision: None (Stopping, revision 3 is kept)");
+    });
+
+    it("says how to go on while calls are held", async () => {
+      openWith({ stopped: { at: "2026-09-01T10:00:00Z" } });
+      const card = await screen.findByTestId("settings-general-serving");
+      expect(card).toHaveTextContent(
+        // A stop holds the calls; the agent itself runs on.
+        "Live revision: None (Stopped, revision 3 keeps running)",
+      );
+      expect(card).toHaveTextContent("Resume it first.");
+      expect(
+        screen.getByTestId("general-studio-toggle"),
+      ).toHaveAccessibleDescription("Resume it first.");
+    });
+
+    // The server removes the revisions before the part that can fail.
+    it.each([
+      [
+        "it does not run",
+        { health: { status: "unreachable", httpStatus: null } },
+        "Live revision: None (Not fully deleted)",
+      ],
+      [
+        "it is paused",
+        { suspended: { at: "2026-09-01T10:00:00Z" } },
+        "Live revision: None (Paused)",
+      ],
+    ])(
+      "does not say that a revision is kept after a delete that failed: %s",
+      async (_, over, words) => {
+        openWith({
+          deletion: {
+            status: "failed",
+            acceptedAt: "2026-09-01T10:00:00Z",
+            completedAt: "2026-09-01T10:01:00Z",
+          },
+          ...over,
+        });
+        const card = await screen.findByTestId("settings-general-serving");
+        expect(card).toHaveTextContent(words);
+        expect(card).not.toHaveTextContent("is kept");
+      },
+    );
+
+    it("does not offer a start while the agent is being deleted", async () => {
+      openWith({
+        deletion: { status: "deleting", acceptedAt: "2026-09-01T10:00:00Z" },
+      });
+      const card = await screen.findByTestId("settings-general-serving");
+      expect(card).toHaveTextContent("Live revision: None (Deleting)");
+      expect(card).toHaveTextContent("This deployment is being deleted.");
+      expect(card).not.toHaveTextContent("Start it again first.");
+      expect(screen.getByTestId("general-studio-toggle")).toBeDisabled();
+    });
+
+    it("waits for a change that runs", async () => {
+      openWith({ status: "building" });
+      const card = await screen.findByTestId("settings-general-serving");
+      expect(card).toHaveTextContent("Wait for the current change to finish.");
+      expect(screen.getByTestId("general-studio-toggle")).toBeDisabled();
+    });
   });
 
   it("renders read-only notice and disables writes for Member role", async () => {

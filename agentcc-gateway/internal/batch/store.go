@@ -34,12 +34,15 @@ type Meta struct {
 	ID string
 	// Owner is the explicit organization or the defaulted credential identity.
 	// Every shared batch has one; pre-ownership batches existed only in memory.
-	Owner           string
-	Status          string // processing, completed, cancelled
-	Total           int
-	MaxConc         int
-	CreatedAt       time.Time
-	CompletedAt     *time.Time
+	Owner       string
+	Status      string // processing, completed, cancelled
+	Total       int
+	MaxConc     int
+	CreatedAt   time.Time
+	CompletedAt *time.Time
+	// ExpiresAt is until when an ended batch is kept; nil when the store does
+	// not say.
+	ExpiresAt       *time.Time
 	CancelRequested bool
 	// Accepted is set once Confirm accepted the batch. Only an accepted batch
 	// can be claimed and run.
@@ -56,6 +59,7 @@ type Meta struct {
 	// batch.
 	KeyID      string
 	CallerKind string
+	KeyPrint   string // see submittedBy
 }
 
 // Lease proves that one replica is the batch's single executor. The fence

@@ -1,6 +1,6 @@
 import React, { useMemo } from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Stack, Typography } from "@mui/material";
+import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import { useNavigate } from "react-router-dom";
@@ -11,6 +11,10 @@ import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge";
 import axios, { endpoints } from "src/utils/axios";
 import { paths } from "src/routes/paths";
+import {
+  VIEWER_CANT_CREATE_ALERTS,
+  useCanCreateAlerts,
+} from "src/sections/projects/runPermission";
 
 export function buildEvalAlertCreateUrl(evalName) {
   const params = new URLSearchParams({
@@ -97,6 +101,8 @@ const EvalAlertsTab = ({ evalName = "" }) => {
     [monitors, evalName],
   );
 
+  const canCreateAlerts = useCanCreateAlerts();
+
   const handleCreateAlert = () => {
     navigate(buildEvalAlertCreateUrl(evalName));
   };
@@ -131,14 +137,19 @@ const EvalAlertsTab = ({ evalName = "" }) => {
           </Typography>
         </Box>
         {showHeaderAction && (
-          <Button
-            variant="contained"
-            size="small"
-            startIcon={<Iconify icon="solar:bell-bing-linear" width={16} />}
-            onClick={handleCreateAlert}
-          >
-            Create alert
-          </Button>
+          <Tooltip title={canCreateAlerts ? "" : VIEWER_CANT_CREATE_ALERTS}>
+            <span>
+              <Button
+                variant="contained"
+                size="small"
+                disabled={!canCreateAlerts}
+                startIcon={<Iconify icon="solar:bell-bing-linear" width={16} />}
+                onClick={handleCreateAlert}
+              >
+                Create alert
+              </Button>
+            </span>
+          </Tooltip>
         )}
       </Stack>
 
@@ -161,14 +172,21 @@ const EvalAlertsTab = ({ evalName = "" }) => {
             title="No alerts yet"
             description="Get notified on Slack, email, or webhook when this evaluation crosses a threshold."
             action={
-              <Button
-                variant="contained"
-                size="small"
-                startIcon={<Iconify icon="solar:bell-bing-linear" width={16} />}
-                onClick={handleCreateAlert}
-              >
-                Create alert
-              </Button>
+              <Tooltip title={canCreateAlerts ? "" : VIEWER_CANT_CREATE_ALERTS}>
+                <span>
+                  <Button
+                    variant="contained"
+                    size="small"
+                    disabled={!canCreateAlerts}
+                    startIcon={
+                      <Iconify icon="solar:bell-bing-linear" width={16} />
+                    }
+                    onClick={handleCreateAlert}
+                  >
+                    Create alert
+                  </Button>
+                </span>
+              </Tooltip>
             }
           />
         </Box>

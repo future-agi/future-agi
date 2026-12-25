@@ -6,12 +6,12 @@ import hashlib
 import json
 import re
 
-from django.core.cache import cache
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from omega_hub.errors import HubError
-from omega_hub.models import BlockedDigest, Entry
+from omega_hub.models import BlockedDigest, Entry, Version
 from omega_hub.services import audit, cache_keys
 
 SCHEMA = "omega-hub-blocklist/v1"
@@ -132,11 +132,40 @@ def lift(user, block_id) -> BlockedDigest:
     return row
 
 
-def is_blocked(digest: str | None = None, bundle_sha256: str | None = None) -> bool:
+def is_blocked(
+    digest: str | None = None,
+    bundle_sha256: str | None = None,
+    *,
+    besides: Entry | None = None,
+) -> bool:
+    """`besides`: leave out the blocks that a restore of this entry lifts."""
     active = BlockedDigest.objects.filter(lifted_at__isnull=True)
+    if besides is not None:
+        active = active.exclude(entry=besides)
     return bool(digest and active.filter(digest=digest).exists()) or bool(
         bundle_sha256 and active.filter(bundle_sha256=bundle_sha256).exists()
     )
+
+
+def blocked_besides(entries: list[Entry]) -> set:
+    """The keys of the entries with files on the blocklist for another reason than the removal of
+    one of `entries`: a restore of them all would leave these public with blocked files."""
+    files = list(
+        Version.objects.filter(entry__in=entries).values_list(
+            "entry_id", "digest", "bundle_sha256"
+        )
+    )
+    active = (
+        BlockedDigest.objects.filter(lifted_at__isnull=True)
+        .exclude(entry__in=entries)
+        .filter(
+            Q(digest__in={digest for _, digest, _ in files if digest})
+            | Q(bundle_sha256__in={bundle for _, _, bundle in files if bundle})
+        )
+        .values_list("digest", "bundle_sha256")
+    )
+    blocked = {value for row in active for value in row if value}
+    return {entry for entry, *values in files if blocked.intersection(values)}
 
 
 def build_document() -> dict:
@@ -186,12 +215,11 @@ def build_document() -> dict:
     }
 
 
+def _document_and_etag() -> tuple[bytes, str]:
+    # generatedAt is the newest row's time, so the ETag changes only when the list does.
+    body = json.dumps(build_document(), sort_keys=True, ensure_ascii=False).encode()
+    return body, '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
+
+
 def document_and_etag() -> tuple[bytes, str]:
-    cached = cache.get(cache_keys.BLOCKLIST)
-    if cached is None:
-        doc = build_document()
-        # generatedAt is the newest row's time, so the ETag changes only when the list does.
-        body = json.dumps(doc, sort_keys=True, ensure_ascii=False).encode("utf-8")
-        cached = (body, '"' + hashlib.sha256(body).hexdigest()[:32] + '"')
-        cache.set(cache_keys.BLOCKLIST, cached, 300)
-    return (cached[0], cached[1])
+    return cache_keys.kept(cache_keys.BLOCKLIST, _document_and_etag)

@@ -32,6 +32,10 @@ import {
   GatewayPageFrame,
   GatewayStatusChip,
 } from "../components/frame";
+import {
+  migrateColumnState,
+  withoutWidthsAndPins,
+} from "../components/frame/column-state";
 import { GatewayIcon } from "../shell/gateway-icons";
 import ConfirmDialog from "../components/ConfirmDialog";
 import StackedRowCards, { cardMenuAnchor } from "../components/StackedRowCards";
@@ -83,6 +87,9 @@ const SEVERITY_TONES = {
   warning: "warning",
   info: "neutral",
 };
+
+const RULES_LAYOUT_KEY = "gateway-alert-rules-v2";
+const OLD_RULES_LAYOUT_KEY = "gateway-alert-rules";
 
 const TABS = [
   { slug: "rules", label: "Rules" },
@@ -245,6 +252,13 @@ export default function AlertsSection({ tab = "rules" }) {
   } = useGatewayConfig(gatewayId, { meta: { errorHandled: true } });
   const updateConfig = useUpdateConfig();
   const testChannel = useTestAlertChannel();
+  useState(() =>
+    migrateColumnState(
+      OLD_RULES_LAYOUT_KEY,
+      RULES_LAYOUT_KEY,
+      withoutWidthsAndPins,
+    ),
+  );
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState(null);
   // The channel whose Edit is open, and the last channel test's outcome:
@@ -521,7 +535,7 @@ export default function AlertsSection({ tab = "rules" }) {
       {
         colId: "name",
         headerName: "Rule",
-        minWidth: 140,
+        minWidth: 110,
         flex: 1.2,
         valueGetter: ({ data }) => data.name,
         cellRenderer: ({ value }) => <Clipped value={value} />,
@@ -529,7 +543,7 @@ export default function AlertsSection({ tab = "rules" }) {
       {
         colId: "when",
         headerName: "Fires when",
-        minWidth: 180,
+        minWidth: 160,
         flex: 1.8,
         sortable: false,
         valueGetter: ({ data }) => describeRule(data, keyLabel),
@@ -538,7 +552,7 @@ export default function AlertsSection({ tab = "rules" }) {
       {
         colId: "cooldown",
         headerName: "Cooldown",
-        minWidth: 130,
+        minWidth: 106,
         flex: 0.6,
         valueGetter: ({ data }) =>
           data.cooldown || `${DEFAULT_ALERT_COOLDOWN} (default)`,
@@ -549,7 +563,7 @@ export default function AlertsSection({ tab = "rules" }) {
       {
         colId: "severity",
         headerName: "Severity",
-        minWidth: 120,
+        minWidth: 97,
         flex: 0.5,
         valueGetter: ({ data }) => effectiveAlertSeverity(data.severity),
         cellRenderer: ({ value }) => (
@@ -563,7 +577,7 @@ export default function AlertsSection({ tab = "rules" }) {
       {
         colId: "channels",
         headerName: "Notifies",
-        minWidth: 135,
+        minWidth: 100,
         flex: 1.2,
         sortable: false,
         valueGetter: ({ data }) =>
@@ -576,7 +590,7 @@ export default function AlertsSection({ tab = "rules" }) {
         colId: "status",
         headerName: "Status",
         // Holds its longest label, "Not enforced on this gateway".
-        minWidth: 240,
+        minWidth: 188,
         flex: 1,
         valueGetter: ({ data }) => ruleStatus(data).label,
         cellRenderer: ({ data }) => {
@@ -601,6 +615,7 @@ export default function AlertsSection({ tab = "rules" }) {
         minWidth: 56,
         maxWidth: 56,
         flex: 0,
+        pinned: "right",
         sortable: false,
         resizable: false,
         valueGetter: ({ data }) => data.name,
@@ -752,7 +767,7 @@ export default function AlertsSection({ tab = "rules" }) {
             : "Where a rule sends its notification."}
         </Typography>
         <Tooltip
-          title={`A rule runs only on a gateway that enforces org alerting. After a rule fires it waits its cooldown (${DEFAULT_ALERT_COOLDOWN} when none is set) before it can fire again; a 0s cooldown fires on every request past its threshold. Pause keeps the rule saved as Disabled; Resume does not switch org alerting on.`}
+          title={`A rule runs only on a gateway that enforces org alerting. After a rule fires it waits its cooldown (${DEFAULT_ALERT_COOLDOWN} when none is set) before it can fire again; a 0s cooldown fires on every request past its threshold. A rule for too little traffic also fires while there is none, at most once per window; on a gateway with Redis, only when traffic is back. Pause keeps the rule saved as Disabled; Resume does not switch org alerting on.`}
         >
           <IconButton size="small" aria-label="About alert rules">
             <Iconify icon="solar:info-circle-linear" width={16} />
@@ -871,7 +886,7 @@ export default function AlertsSection({ tab = "rules" }) {
           key={active}
           rowData={isRules ? rules : channels}
           columnDefs={isRules ? ruleColumns : channelColumns}
-          stateKey={isRules ? "gateway-alert-rules" : "gateway-alert-channels"}
+          stateKey={isRules ? RULES_LAYOUT_KEY : "gateway-alert-channels"}
           getRowId={(params) => String(params.data.name)}
           height={Math.min(
             520,

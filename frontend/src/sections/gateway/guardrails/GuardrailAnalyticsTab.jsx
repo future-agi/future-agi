@@ -344,6 +344,7 @@ const GuardrailAnalyticsTab = ({ gatewayId }) => {
               emptyState={{
                 icon: "guardrails",
                 title: "No rule matched in this window",
+                description: "Rules appear here when a request matches one.",
               }}
             />
           )}

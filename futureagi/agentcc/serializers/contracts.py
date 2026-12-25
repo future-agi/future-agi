@@ -242,6 +242,8 @@ class GatewayBatchSummarySerializer(serializers.Serializer):
 
 class GatewayBatchDetailResultSerializer(GatewayBatchSubmitResultSerializer):
     completed_at = serializers.DateTimeField(required=False)
+    expires_at = serializers.DateTimeField(required=False)
+    error_code = serializers.CharField(required=False)
     results = serializers.ListField(child=serializers.JSONField(), required=False)
     summary = GatewayBatchSummarySerializer(required=False)
 
@@ -281,8 +283,30 @@ class GatewayProviderStatusSerializer(serializers.Serializer):
     )
     models = serializers.ListField(child=serializers.JSONField(), required=False)
     request_count = serializers.IntegerField(required=False)
-    avg_latency = serializers.FloatField(required=False)
+    avg_latency = serializers.FloatField(
+        required=False,
+        allow_null=True,
+        help_text="In milliseconds; null when none of the requests reached the provider.",
+    )
     error_rate = serializers.FloatField(required=False)
+    recent_calls = serializers.IntegerField(
+        required=False,
+        help_text="Your organization's own requests to the provider in the last 5 minutes.",
+    )
+    recent_failures = serializers.IntegerField(
+        required=False, help_text="How many of recent_calls failed at the provider."
+    )
+    pushed = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Whether the config sent to the gateway includes this provider. "
+            "It does not confirm that the gateway has applied it."
+        ),
+    )
+    status_reason = serializers.CharField(
+        required=False,
+        help_text="Why the provider is left out; present only when pushed is false.",
+    )
 
 
 class GatewayProvidersResultSerializer(serializers.Serializer):
@@ -308,6 +332,17 @@ class GatewayMCPFeaturesSerializer(serializers.Serializer):
     catalog = serializers.BooleanField(required=False)
     credential_vault = serializers.BooleanField(required=False)
     client_oauth = serializers.BooleanField(required=False)
+    tool_call_explorer = serializers.BooleanField(
+        required=False,
+        help_text="Whether this deployment lists MCP tool calls in the Call log.",
+    )
+    tool_call_download = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Whether the Call log can be exported as a file. Off when the Call "
+            "log is off."
+        ),
+    )
     siem_export = serializers.BooleanField(required=False)
 
 
@@ -323,7 +358,8 @@ class GatewayMCPStatusResultSerializer(serializers.Serializer):
         child=serializers.JSONField(),
         help_text=(
             "Organization server configurations, each with an id and status. "
-            "A configured server has not been connected by saving it."
+            "A server the gateway has called also has healthy, tool_count, "
+            "last_error and last_refreshed_at; without healthy it is only saved."
         ),
     )
     reason = serializers.CharField(required=False)
@@ -359,6 +395,15 @@ class GatewayMCPToolTestResultSerializer(serializers.Serializer):
         choices=("pass", "blocked", "skipped"), required=False
     )
     error = serializers.CharField(required=False, allow_blank=True)
+    code = serializers.ChoiceField(
+        choices=("mcp_run_unconfirmed", "mcp_result_withheld"),
+        required=False,
+        help_text=(
+            "Set when the tool's result is not here: the tool may have run "
+            "(mcp_run_unconfirmed), or it ran and the gateway withheld the "
+            "result (mcp_result_withheld)."
+        ),
+    )
     server = serializers.CharField(required=False, allow_blank=True)
 
 
@@ -912,6 +957,14 @@ class SpendSummaryQuerySerializer(serializers.Serializer):
         required=False,
         help_text="Answer for this organization only. orgs is empty when it has no spend.",
     )
+    since = serializers.DateTimeField(
+        required=False,
+        help_text="Count only the requests of the period that started at this time or later.",
+    )
+    until = serializers.DateTimeField(
+        required=False,
+        help_text="Count only the requests of the period that started before this time.",
+    )
     page_size = serializers.IntegerField(
         required=False,
         min_value=1,
@@ -926,6 +979,8 @@ class SpendSummaryQuerySerializer(serializers.Serializer):
     def validate(self, attrs):
         if "cursor" in attrs and "page_size" not in attrs:
             raise serializers.ValidationError({"cursor": "Needs page_size."})
+        if "since" in attrs and "until" in attrs and attrs["since"] >= attrs["until"]:
+            raise serializers.ValidationError({"until": "Has to be after since."})
         return attrs
 
 
@@ -939,6 +994,12 @@ class SpendSummaryOrgSerializer(serializers.Serializer):
 class SpendSummaryResultSerializer(serializers.Serializer):
     period = serializers.ChoiceField(choices=("daily", "weekly", "monthly", "total"))
     period_start = serializers.DateTimeField()
+    since = serializers.DateTimeField(
+        required=False, help_text="As in the query, when it was sent."
+    )
+    until = serializers.DateTimeField(
+        required=False, help_text="As in the query, when it was sent."
+    )
     orgs = serializers.DictField(child=SpendSummaryOrgSerializer())
     next_cursor = serializers.CharField(
         required=False,

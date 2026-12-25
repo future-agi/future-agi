@@ -3,7 +3,7 @@ package server
 // Permanent regression from the INT-2 investigation. A credit-funded (managed)
 // request served by a native adapter must retain the same token evidence and
 // estimate provenance as the OpenAI wire. Addendum 9 additionally floors
-// incomplete native settlement at the admitted hold; complete counts, explicit
+// incomplete native settlement at the credit estimate; complete counts, explicit
 // zero and OpenAI/Azure controls remain exact. The managed source is built exactly as config.example.yaml
 // documents a direct-provider source (managed: true, catalog_source:
 // price_card) through providers.NewRegistry, so createProvider picks the
@@ -189,7 +189,18 @@ type upInt2Result struct {
 	native        bool
 	mode, body    string
 	spent, held   int64
+	estimate      int64 // the credit estimate, which an incomplete native answer costs at least
 	records       []map[string]string
+}
+
+// upInt2Estimate is the credit estimate of sendManaged's request on surface,
+// without a markup: 8 input tokens at $2 per million and the output limit,
+// 4,096 or 64 tokens, at $10.
+func upInt2Estimate(surface string) int64 {
+	if surface == "/v1/messages" {
+		return 656
+	}
+	return 40_976
 }
 
 // upInt2Run sends one managed request on surface to a gateway whose managed
@@ -216,7 +227,7 @@ func upInt2Run(t *testing.T, a upInt2Adapter, surface string, stream bool, usage
 	status, body, header := sendManaged(t, g, surface, a.model, stream, false, nil)
 	spent, held := settledAccount(t, g)
 	return upInt2Result{status: status, calls: int(calls.Load()), native: a.format != "openai" && a.format != "azure", mode: header.Get("x-agentcc-billing-mode"), body: body,
-		spent: spent, held: held, records: g.outbox("org-m")}
+		spent: spent, held: held, estimate: upInt2Estimate(surface), records: g.outbox("org-m")}
 }
 
 func containsPath(path, want string) bool {
@@ -249,14 +260,14 @@ func upInt2Compare(t *testing.T, got, want upInt2Result) {
 		got.spent, g["usage_estimated"], g["kind"], g["billed_micros"], g["hold_micros"], g["cost_source"],
 		want.spent, w["usage_estimated"], w["kind"], w["billed_micros"], w["cost_source"])
 	// Addendum 9 strengthens only native incomplete settlement: the same
-	// evidence/provenance now has a full-hold monetary floor. OpenAI/Azure
+	// evidence/provenance now has the estimate as a monetary floor. OpenAI/Azure
 	// and complete/explicit-zero controls keep their original exact oracle.
 	if got.native && w["usage_estimated"] == "1" {
 		hold, err := strconv.ParseInt(g["hold_micros"], 10, 64)
-		if err != nil || hold <= 0 {
+		if err != nil || hold <= got.estimate {
 			t.Fatalf("invalid native hold: %v", g)
 		}
-		want.spent = max(want.spent, hold)
+		want.spent = max(want.spent, got.estimate)
 	}
 	if got.spent != want.spent || g["usage_estimated"] != w["usage_estimated"] {
 		t.Errorf("AFFECTED: managed credits settled %d micros (usage_estimated=%s kind=%s) where the same evidence on the OpenAI wire settles %d (usage_estimated=%s kind=%s)",

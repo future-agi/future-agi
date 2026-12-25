@@ -3,8 +3,10 @@
 from unittest.mock import patch
 
 import pytest
+from django.utils import timezone
 
 from accounts.models.organization import Organization
+from agentcc.models import AgentccRequestLog
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services.config_push import clear_last_bulk_sync, remember_last_bulk_sync
 from agentcc.services.gateway_client import GatewayClientError
@@ -82,6 +84,8 @@ class TestGatewayMCPStatus:
                 "catalog": True,
                 "credential_vault": True,
                 "client_oauth": True,
+                "tool_call_explorer": True,
+                "tool_call_download": True,
                 "siem_export": False,
             },
             "reason": "gateway_unreachable",
@@ -320,7 +324,7 @@ class TestGatewayMCPUpdates:
             format="json",
         )
         assert test.status_code == 400
-        assert "does not connect" in test.json()["message"]
+        assert test.json()["code"] == "mcp_off_for_organization"
         # Neither a matching server name nor knowledge of a tool name permits
         # reading or dispatching into the operator's startup catalog.
         # mcp-status probes GET /-/config once for runtime capability flags;
@@ -406,6 +410,35 @@ class TestAnalyticsGuardrail:
         assert isinstance(result, dict)
         assert "total_requests" in result
 
+    @pytest.mark.parametrize(
+        ("latencies", "average"),
+        [([], None), ([None], None), ([0], 0.0), ([10, None, 20], 15.0)],
+        ids=["no-check", "not-timed", "timed-at-zero", "timed"],
+    )
+    def test_guardrail_latency_is_null_when_nothing_was_timed(
+        self, auth_client, user, latencies, average
+    ):
+        checks = [
+            {"name": "pii-detection", "action": "block"}
+            | ({} if latency is None else {"latency_ms": latency})
+            for latency in latencies
+        ]
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=user.organization,
+            request_id="guardrail-latency",
+            started_at=timezone.now(),
+            guardrail_triggered=bool(checks),
+            guardrail_results=checks,
+        )
+        response = auth_client.get("/agentcc/analytics/guardrail-overview/")
+        assert response.status_code == 200
+        assert response.json()["result"]["avg_guardrail_latency_ms"] == average
+
+        response = auth_client.get("/agentcc/analytics/guardrail-rules/")
+        assert response.status_code == 200
+        rules = response.json()["result"]["rules"]
+        assert [rule["avg_latency_ms"] for rule in rules] == [average] * bool(checks)
+
     def test_guardrail_rules_pins_top_level_shape(self, auth_client):
         response = auth_client.get("/agentcc/analytics/guardrail-rules/")
         assert response.status_code == 200
@@ -424,3 +457,78 @@ class TestAnalyticsGuardrail:
     def test_guardrail_overview_unauthenticated(self, api_client):
         response = api_client.get("/agentcc/analytics/guardrail-overview/")
         assert response.status_code in (401, 403)
+
+    def test_guardrail_overview_counts_non_denied_mcp_tool_calls_in_denominator(
+        self, auth_client, user
+    ):
+        from django.utils import timezone
+
+        from agentcc.models import AgentccRequestLog, AgentccToolCall
+
+        now = timezone.now()
+        org = user.organization
+        # 4 succeeded tool calls (only in AgentccToolCall) + 3 denied tool calls
+        # (projected into AgentccRequestLog, 2 of them guardrail blocks).
+        for idx in range(4):
+            AgentccToolCall.objects.create(
+                organization=org,
+                event_id=f"tc-ok-{idx}",
+                tool_call_id=f"tc-ok-{idx}",
+                started_at=now,
+                outcome=AgentccToolCall.Outcome.SUCCESS,
+                tool="search",
+            )
+        for idx, triggered in enumerate((False, True, True)):
+            AgentccToolCall.objects.create(
+                organization=org,
+                event_id=f"tc-denied-{idx}",
+                tool_call_id=f"tc-denied-{idx}",
+                started_at=now,
+                outcome=AgentccToolCall.Outcome.DENIED,
+                tool="search",
+            )
+            AgentccRequestLog.no_workspace_objects.create(
+                organization=org,
+                request_id=f"mcp_tc-denied-{idx}",
+                provider="mcp",
+                started_at=now,
+                is_error=True,
+                guardrail_triggered=triggered,
+                guardrail_results=(
+                    [{"name": "pii", "action": "block"}] if triggered else []
+                ),
+            )
+
+        response = auth_client.get("/agentcc/analytics/guardrail-overview/")
+        assert response.status_code == 200
+        result = response.json()["result"]
+        assert result["total_requests"] == 7
+        assert result["guardrail_triggered"] == 2
+        assert result["trigger_rate"] == pytest.approx(28.57, abs=0.01)
+
+    def test_guardrail_overview_model_only_org_unchanged(self, auth_client, user):
+        from django.utils import timezone
+
+        from agentcc.models import AgentccRequestLog
+
+        now = timezone.now()
+        org = user.organization
+        for idx in range(4):
+            AgentccRequestLog.no_workspace_objects.create(
+                organization=org,
+                request_id=f"llm-req-{idx}",
+                provider="openai",
+                model="gpt-4o",
+                started_at=now,
+                guardrail_triggered=(idx == 0),
+                guardrail_results=(
+                    [{"name": "pii", "action": "block"}] if idx == 0 else []
+                ),
+            )
+
+        response = auth_client.get("/agentcc/analytics/guardrail-overview/")
+        assert response.status_code == 200
+        result = response.json()["result"]
+        assert result["total_requests"] == 4
+        assert result["guardrail_triggered"] == 1
+        assert result["trigger_rate"] == 25.0

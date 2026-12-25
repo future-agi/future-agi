@@ -54,7 +54,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
 	rc.EndpointType = "anthropic_messages"
 	rc.RequestHeaders = cloneRequestHeaders(r)
-	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
+	body, err := takeBody(r, h.maxBodySize)
 	if err != nil {
 		slog.Warn("failed to read anthropic request body", "request_id", rc.RequestID,
 			"content_length", r.ContentLength, "error", err)
@@ -104,7 +104,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), timeout)
+	ctx, cancel := withRequestTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), r, timeout, isStream)
 	defer cancel()
 
 	// An accepted native-only restriction binds before selection. Unrestricted
@@ -281,7 +281,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	rc.Request = canonicalReq
 	// The route is chosen: fix the identity the request's fallback plan is
 	// judged for and dispatched on (fallback_plan.go).
-	fixFallbackRoute(rc)
+	h.fixFallbackRoute(rc)
 	if v := h.checkEligibility(rc, orgCfg, rc.Provider, upstreamModel); v != nil {
 		writeAnthropicErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
 		return
@@ -359,7 +359,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 	// Counting sends the prompt upstream too. Apply chat's eligibility rules,
 	// but render every refusal in this endpoint's Anthropic envelope, just as
 	// the unknown-model path above does.
-	fixFallbackRoute(rc)
+	h.fixFallbackRoute(rc)
 	if v := h.checkEligibility(rc, orgCfg, rc.Provider, upstreamModel); v != nil {
 		writeAnthropicErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
 		return
@@ -530,6 +530,7 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 
 	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
 		h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, failure)
+		shortWaitWhenNextServed(rc, failure)
 		h.setAgentccErrorHeaders(w, rc)
 		writeAnthropicErrorFromError(w, failure)
 		return
@@ -847,6 +848,9 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	var sawTerminal bool
 	for {
 		ev, readErr := events.Next()
+		if !keepsAlive(ev) {
+			models.StreamStarted(ctx)
+		}
 		usage.Write(ev.Raw)
 		output.Write(ev.Raw)
 		if readErr != nil && readErr != io.EOF {
@@ -987,7 +991,7 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 		rc.ResolvedModel = model
 	}
 	metered := usage.UsageEvidence()
-	if outputChars > 0 && !usage.Finished() {
+	if outputChars > 0 && (metered == nil || !usage.Finished()) {
 		var prompt *int
 		if metered.HasPromptTokens() {
 			prompt = &metered.PromptTokens
@@ -1171,6 +1175,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 
 	opened, err := h.openRoutedChatStream(streamCtx, rc, provider, orgCfg)
 	if err != nil {
+		h.recordAccountPoolOutcome(ctx, rc, err)
 		writeAnthropicErrorFromError(w, providerFailure(rc, h.attemptLimitError(w, rc, err)))
 		return
 	}
@@ -1280,10 +1285,9 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	// upstreamEnded is set at the stream's two clean ends, when the upstream
 	// closed it without an error while the request was still live. Any other
 	// end is a cut: a managed stream cut before its usage, for a reason that
-	// is not its caller's stop, is charged at its hold, as chat charges it
-	// (applyCanonicalStreamUsageOf). A stream its caller stopped (the client
-	// gone, or a failed write to it: callerStoppedStream) keeps the estimate
-	// of what was received.
+	// is neither its caller's stop nor our own shutdown, is charged at its hold,
+	// as chat charges it (applyCanonicalStreamUsageOf). A stream stopped by its
+	// caller or by our shutdown keeps the estimate of what was received.
 	var upstreamEnded, clientWriteFailed bool
 	// streamFailure is the provider's error the stream ended with, for why
 	// it ended (markStreamCallEnd). translatorEnded is set when the gateway's
@@ -1306,7 +1310,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 			return
 		}
 		settled = true
-		if !callerStoppedStream(ctx, clientWriteFailed) {
+		if !callerStoppedStream(ctx, clientWriteFailed) && !isServerShutdown(ctx) {
 			opened.lease.Complete(ctx, upstreamErr)
 			h.recordProviderOutcome(ctx, opened.provider, opened.firstChunkLatency, upstreamErr)
 		} else {
@@ -1320,7 +1324,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		settle() // before the post-plugins: the caller may leave while they run
 		drainUsage()
 		markStreamCallEnd(rc, upstreamEnded || translatorEnded || (stopRead && isServerShutdown(ctx)), ctx, opened.ctx, clientWriteFailed, streamFailure)
-		applyCanonicalStreamUsageOf(rc, usageCh, streamAttemptID, !upstreamEnded && !callerStoppedStream(ctx, clientWriteFailed))
+		applyCanonicalStreamUsageOf(rc, usageCh, streamAttemptID, streamCutShouldBillHold(ctx, upstreamEnded, clientWriteFailed))
 		applyStreamFailureEvidence(rc, streamAttemptID, terminalEvidence)
 		// After the usage: the tee has finished writing the capture.
 		giveChecksTheStreamedAnswer(rc, capture)

@@ -16,6 +16,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/contracts/schematest"
+	"github.com/futureagi/agentcc-gateway/internal/logspool"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -422,6 +423,60 @@ func TestDroppedRecordForgetsItsState(t *testing.T) {
 	f.flush()
 	if len(f.states) != 0 {
 		t.Errorf("a dropped record's state is still held: %v", f.states)
+	}
+}
+
+// A request and its late cost have one request ID and a state each. Neither is
+// held after both records left the flusher, whichever way they left.
+func TestLateCostStateIsForgotten(t *testing.T) {
+	enqueue := func(t *testing.T, f *LogFlusher) {
+		rec, rc := goldenRequest(t)
+		f.EnqueueRequest(rec, rc, DefaultLogEntryOptions())
+		rec.SettlesRequest = true
+		f.EnqueueRequest(rec, rc, DefaultLogEntryOptions())
+		if len(f.states) != 2 {
+			t.Fatalf("states = %d, want one for the request and one for its cost", len(f.states))
+		}
+	}
+	flushes := func(n int) func(*LogFlusher) {
+		return func(f *LogFlusher) {
+			for range n {
+				f.flush()
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		status  int
+		spool   bool
+		leave   func(*LogFlusher)
+		spooled int
+	}{
+		"delivered":          {http.StatusOK, false, flushes(1), 0},
+		"refused":            {http.StatusBadRequest, false, flushes(1), 0},
+		"dropped at retry":   {http.StatusServiceUnavailable, false, flushes(maxFlushRetries + 2), 0},
+		"spooled at retry":   {http.StatusServiceUnavailable, true, flushes(maxFlushRetries + 2), 2},
+		"dropped at close":   {http.StatusBadRequest, false, func(f *LogFlusher) { f.Close(context.Background()) }, 0},
+		"delivered at close": {http.StatusOK, false, func(f *LogFlusher) { f.Close(context.Background()) }, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wh := newSpoolWebhook(t, tc.status)
+			f := NewLogFlusher(wh.URL, spoolTestSecret, time.Hour, 100)
+			var store *logspool.Store
+			if tc.spool {
+				store = spoolForTest(t)
+				f = spooledFlusher(t, wh.URL, store, 100)
+			}
+			enqueue(t, f)
+			tc.leave(f)
+			if len(f.states) != 0 {
+				t.Errorf("%d states are still held", len(f.states))
+			}
+			if tc.spool {
+				if ids := spooledIDs(t, store); len(ids) != tc.spooled {
+					t.Errorf("spooled %v, want both records", ids)
+				}
+			}
+		})
 	}
 }
 

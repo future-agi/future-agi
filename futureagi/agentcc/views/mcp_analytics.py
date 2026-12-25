@@ -54,6 +54,7 @@ from rest_framework.views import APIView
 
 from accounts.utils import get_user_organization
 from agentcc.models import AgentccMCPCredential, AgentccOrgConfig, AgentccToolCall
+from agentcc.models.mcp_tool_call import GUARDRAIL_BLOCK_CODES
 from agentcc.permissions import may_change_gateway
 from agentcc.serializers.mcp_analytics import (
     MCPAnalyticsErrorResponseSerializer,
@@ -75,8 +76,6 @@ from tfc.utils.api_contracts import validated_request
 
 _RECENT_CALLS_LIMIT = 50
 _TOP_CLIENTS_LIMIT = 10
-_GUARDRAIL_DENIED_BY = ("guardrail", "policy", "dlp")
-_GUARDRAIL_ERROR_CODES = ("guardrail_blocked", "policy_denied", "tool_denied")
 _GUARDRAIL_BLOCK_ACTIONS = ("block", "deny", "blocked", "denied")
 _ERROR_OUTCOMES = ("error", "is_error", "timeout", "cancelled")
 _MANAGED_OR_OAUTH_TYPES = (
@@ -362,6 +361,53 @@ def _trim_text(expr) -> Trim:
     return Trim(Coalesce(src, _txt_val(""), output_field=TextField()))
 
 
+def _scope_case(personal_server_ids: set[str]):
+    scope_whens = [
+        When(_ev_scope_raw__in=_PERSONAL_SCOPE_HINTS, then=_txt_val("personal")),
+        When(_ev_scope_raw__in=_WORKSPACE_SCOPE_HINTS, then=_txt_val("workspace")),
+        When(_cred_src__in=_PERSONAL_SCOPE_HINTS, then=_txt_val("personal")),
+        When(_cred_src__in=_WORKSPACE_SCOPE_HINTS, then=_txt_val("workspace")),
+    ]
+    if personal_server_ids:
+        scope_whens.append(
+            When(
+                _server_trimmed__in=sorted(personal_server_ids),
+                then=_txt_val("personal"),
+            )
+        )
+    return Case(
+        *scope_whens,
+        default=_txt_val("workspace"),
+        output_field=TextField(),
+    )
+
+
+def filter_tool_calls_by_scope(queryset, org, scope: str):
+    """Filter an ``AgentccToolCall`` queryset using the MCP analytics scope rule."""
+    normalized = (scope or "").strip().lower()
+    if normalized not in {"all", "personal", "workspace"}:
+        raise ValueError("scope must be all, personal, or workspace")
+    if normalized == "all":
+        return queryset
+    _, personal_server_ids = (
+        _load_org_mcp_hints(org, "") if org is not None else (set(), set())
+    )
+    ev_scope_raw = Coalesce(
+        NullIf(Lower(_trim_text(KeyTextTransform("scope", "evidence"))), _txt_val("")),
+        Lower(_trim_text(KeyTextTransform("credential_scope", "evidence"))),
+        output_field=TextField(),
+    )
+    return (
+        queryset.annotate(
+            _ev_scope_raw=ev_scope_raw,
+            _cred_src=Lower(_trim_text("credential_source")),
+            _server_trimmed=_trim_text("server_id"),
+        )
+        .annotate(eff_scope=_scope_case(personal_server_ids))
+        .filter(eff_scope=normalized)
+    )
+
+
 def _annotate_analytics_fields(qs, personal_server_ids: set[str]):
     """Annotate SQL expressions matching MCP analytics classification rules."""
     ev_scope_raw = Coalesce(
@@ -424,8 +470,8 @@ def _annotate_analytics_fields(qs, personal_server_ids: set[str]):
         _ev_vs_slug=_trim_text(KeyTextTransform("virtual_server_slug", "evidence")),
         _row_vs=_trim_text("virtual_server_id"),
         _outcome=Lower(_trim_text("outcome")),
-        _denied_by=Lower(_trim_text("denied_by")),
         _error_code=Lower(_trim_text("error_code")),
+        _error_class=Lower(_trim_text("error_class")),
         _gr_action=Lower(_trim_text(KeyTextTransform("action", "guardrail"))),
         _gr_blocked_text=Lower(_trim_text(KeyTextTransform("blocked", "guardrail"))),
         _billing_mode=Lower(_trim_text("billing_mode")),
@@ -453,9 +499,9 @@ def _annotate_analytics_fields(qs, personal_server_ids: set[str]):
         ),
     )
 
-    # The gateway sends the guardrail lists with every call, and leaves them
-    # empty also when it blocked the call: denied_by names what refused it. So
-    # an object with an empty "blocked" says nothing.
+    # The gateway sends the guardrail lists with every call. An older gateway
+    # leaves them empty also when a guardrail blocked the call, so an object
+    # with an empty "blocked" says nothing: the error code decides.
     guardrail_flagged_q = (
         Q(_gr_action__in=_GUARDRAIL_BLOCK_ACTIONS)
         | (
@@ -469,16 +515,25 @@ def _annotate_analytics_fields(qs, personal_server_ids: set[str]):
             & ~Q(guardrail__has_key="blocked")
         )
     )
-    is_block_q = (
-        Q(_denied_by__in=_GUARDRAIL_DENIED_BY)
-        | Q(_error_code__in=_GUARDRAIL_ERROR_CODES)
-        | guardrail_flagged_q
-    )
+    is_block_q = Q(_error_code__in=GUARDRAIL_BLOCK_CODES) | guardrail_flagged_q
     is_success_q = Q(_outcome="success") & Q(is_error=False) & ~is_block_q
-    is_error_call_q = ~is_success_q & (
-        Q(_outcome__in=_ERROR_OUTCOMES)
-        | Q(is_error=True)
-        | (Q(_outcome="denied") & ~is_block_q)
+    # A denied call that waits for an approval, as the list of tool calls reads
+    # it: in the total only. An admin's Try a tool opens no approval, so it is an
+    # error.
+    is_held_q = (
+        Q(_outcome="denied")
+        & ~Q(principal_kind="admin")
+        & (
+            Q(_error_code="approval_required")
+            | Q(_error_code="", _error_class="approval_required")
+        )
+        & ~is_block_q
+    )
+    is_error_call_q = (
+        ~is_success_q
+        & ~is_block_q
+        & ~is_held_q
+        & (Q(_outcome__in=_ERROR_OUTCOMES) | Q(is_error=True) | Q(_outcome="denied"))
     )
     is_managed_oauth_q = (
         Q(_billing_mode="managed")
@@ -514,6 +569,11 @@ def _annotate_analytics_fields(qs, personal_server_ids: set[str]):
         ),
         is_success=Case(
             When(is_success_q, then=Value(True)),
+            default=Value(False),
+            output_field=BooleanField(),
+        ),
+        is_held=Case(
+            When(is_held_q, then=Value(True)),
             default=Value(False),
             output_field=BooleanField(),
         ),
@@ -931,6 +991,7 @@ class MCPAnalyticsView(APIView):
                     "_outcome",
                     "latency_ms",
                     "error_code",
+                    "is_held",
                 )[:_RECENT_CALLS_LIMIT]
             )
             recent_calls = []
@@ -941,6 +1002,10 @@ class MCPAnalyticsView(APIView):
                     status_str = "ok"
                 elif row["is_block"]:
                     status_str = "blocked"
+                elif row["is_held"]:
+                    status_str = "held_for_approval"
+                elif row["_outcome"] == "denied":
+                    status_str = "denied"
                 else:
                     status_str = "error"
                 decision_str = (

@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -122,7 +124,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve timeout and context.
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, rc.IsStream)
 	defer cancel()
 
 	// Resolve org config.
@@ -448,6 +450,7 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 
 	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
 		h.recordAccountPoolOutcome(ctx, rc, failure)
+		shortWaitWhenNextServed(rc, failure)
 		h.setAgentccErrorHeaders(w, rc)
 		writeGenAIErrorFromError(w, failure)
 		return
@@ -557,6 +560,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	defer closeStream()
 
 	var usage genaifmt.StreamUsageScanner
+	var outputChars int
 	// The text the stream sends, for an output check that reads the answer.
 	answer := newSSEAnswer(rc.Flags.AnswerReaders != 0, genaiStreamDelta)
 	// A stream that a blocking check on the answer reads is held until the
@@ -568,7 +572,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	}
 	finalize := func(detach bool) {
 		closeStream()
-		applyGenAIStreamUsage(rc, &usage)
+		applyGenAIStreamUsageWithEstimate(rc, &usage, outputChars)
 		answer.giveTo(rc)
 		held.beforeChecks(rc, answer.complete())
 		h.endNativeAttempt(nativeAttempt, nativeReason)
@@ -655,6 +659,9 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	var sawTerminal bool
 	for {
 		ev, readErr := events.Next()
+		if !keepsAlive(ev) {
+			models.StreamStarted(ctx)
+		}
 		// The usage is counted before any read error: tokens a cut-off event
 		// reported were still spent, and the request is priced for them.
 		usage.Write(ev.Raw)
@@ -687,6 +694,9 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			}
 			answer.Write(ev.Raw)
 			ttft.Write(ev.Raw)
+			if upstreamErr == nil {
+				outputChars += genaiEventOutputChars(ev.Data())
+			}
 			var out []byte
 			if upstreamErr != nil {
 				// The upstream's error chunk goes out as it was sent, its
@@ -756,13 +766,59 @@ func applyGenAIUsage(rc *models.RequestContext, respBody []byte) {
 	rc.Response.Usage.ServerToolUse = grounding
 }
 
+// genaiEventOutputChars counts output characters carried by a single GenAI SSE
+// data payload so a stream that never emits usageMetadata can still be priced
+// with the same visible-text estimator as chat.
+func genaiEventOutputChars(data []byte) int {
+	if len(data) == 0 {
+		return 0
+	}
+	var ev struct {
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Text         string          `json:"text"`
+					FunctionCall json.RawMessage `json:"functionCall"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
+	}
+	if json.Unmarshal(data, &ev) != nil {
+		return 0
+	}
+	total := 0
+	for _, c := range ev.Candidates {
+		for _, p := range c.Content.Parts {
+			total += len(p.Text) + len(p.FunctionCall)
+		}
+	}
+	return total
+}
+
 // applyGenAIStreamUsage moves collected counts onto rc. Left nil when the
 // stream reported none, so the cost plugin skips rather than bills zero.
 func applyGenAIStreamUsage(rc *models.RequestContext, usage *genaifmt.StreamUsageScanner) {
+	applyGenAIStreamUsageWithEstimate(rc, usage, 0)
+}
+
+// applyGenAIStreamUsageWithEstimate moves collected counts onto rc, falling
+// back to the same usage estimate as chat when the stream relayed output
+// characters without ever receiving usageMetadata.
+func applyGenAIStreamUsageWithEstimate(rc *models.RequestContext, usage *genaifmt.StreamUsageScanner, outputChars int) {
 	if model := usage.Model(); model != "" {
 		rc.ResolvedModel = model
 	}
 	metered := usage.UsageEvidence()
+	if metered == nil && outputChars > 0 {
+		if rc.Request != nil {
+			metered = billing.EstimateUsage(rc.Request, outputChars)
+		} else {
+			completion := (outputChars + 3) / 4
+			metered = models.NewUsage(nil, &completion)
+			metered.Estimated = true
+		}
+		rc.Metadata["usage_estimated"] = "true"
+	}
 	if metered == nil {
 		return
 	}
@@ -854,6 +910,7 @@ func (h *Handlers) handleGenAINativeOnlyWithOwnership(ctx context.Context, w htt
 	}
 	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
 		h.recordAccountPoolOutcome(ctx, rc, failure)
+		shortWaitWhenNextServed(rc, failure)
 		h.setAgentccErrorHeaders(w, rc)
 		writeGenAIErrorFromError(w, failure)
 		return
@@ -1087,6 +1144,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		return
 	}
 	defer func() { cancelAndDrainStream(cancel, rawChunkCh) }()
+	models.StreamStarted(ctx)
 
 	// Tee for usage from the final chunk. It assembles the text for an output
 	// check that reads the answer.

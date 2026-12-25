@@ -19,6 +19,7 @@ func TestV2KeyDefaults(t *testing.T) {
 		"managed.mixed_billing_chains":          {m.MixedBillingChains, false}, // off by default
 		"managed.hold_ttl":                      {m.HoldTTL, 15 * time.Minute},
 		"managed.reserve_default_output_tokens": {m.ReserveDefaultOutputTokens, 4096},
+		"managed.default_max_output_tokens":     {m.DefaultMaxOutputTokens, 65536},
 		"managed.unpriced_reserve_usd":          {m.UnpricedReserveUSD, 0.10},
 		"managed.max_overdraft_usd":             {m.MaxOverdraftUSD, 0.0},
 		// Safe by default (GW-WALLET): one stolen card cannot run up unbounded
@@ -99,7 +100,6 @@ managed:
 catalog:
   blocked_models: ["x/y"]
 runtime_tokens:
-  enabled: true
   issuer: https://runtime.example
   public_keys:
     - kid: k1
@@ -132,7 +132,7 @@ otel:
 	if !reflect.DeepEqual(c.Catalog.BlockedModels, []string{"x/y"}) || c.Catalog.HistorySize != 50 {
 		t.Errorf("catalog = %+v", c.Catalog)
 	}
-	if !c.RuntimeTokens.Enabled || c.RuntimeTokens.Audience != "futureagi-agentcc-gateway" || c.RuntimeTokens.MaxTTL != 15*time.Minute {
+	if c.RuntimeTokens.Issuer != "https://runtime.example" || len(c.RuntimeTokens.PublicKeys) != 1 || c.RuntimeTokens.Audience != "futureagi-agentcc-gateway" || c.RuntimeTokens.MaxTTL != 15*time.Minute {
 		t.Errorf("runtime_tokens = %+v", c.RuntimeTokens)
 	}
 	if c.Privacy.DefaultContentMode != "metadata" || !c.OTel.PropagateForAgents {
@@ -160,11 +160,12 @@ func TestV2KeysValidated(t *testing.T) {
 		"runtime key no kid": func(c *Config) {
 			c.RuntimeTokens.Enabled, c.RuntimeTokens.Issuer, c.RuntimeTokens.PublicKeys = true, "https://i", []RuntimeTokenKey{{"", "pem"}}
 		},
-		"negative idem bytes": func(c *Config) { c.Idempotency.MaxBodyBytes = -1 },
-		"negative minute cap": func(c *Config) { c.Managed.SpendGuard.MaxUSDPerMinute = -1 },
-		"negative hour cap":   func(c *Config) { c.Managed.SpendGuard.MaxUSDPerHour = -1 },
-		"negative alert":      func(c *Config) { c.Managed.SpendGuard.AlertUSDPerHour = -1 },
-		"negative new-org":    func(c *Config) { c.Managed.SpendGuard.NewOrgDailyCapUSD = -0.5 },
+		"negative idem bytes":   func(c *Config) { c.Idempotency.MaxBodyBytes = -1 },
+		"negative output limit": func(c *Config) { c.Managed.DefaultMaxOutputTokens = -1 },
+		"negative minute cap":   func(c *Config) { c.Managed.SpendGuard.MaxUSDPerMinute = -1 },
+		"negative hour cap":     func(c *Config) { c.Managed.SpendGuard.MaxUSDPerHour = -1 },
+		"negative alert":        func(c *Config) { c.Managed.SpendGuard.AlertUSDPerHour = -1 },
+		"negative new-org":      func(c *Config) { c.Managed.SpendGuard.NewOrgDailyCapUSD = -0.5 },
 	} {
 		c := DefaultConfig()
 		mutate(c)

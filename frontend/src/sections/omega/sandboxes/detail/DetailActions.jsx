@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -8,18 +8,25 @@ import DialogTitle from "@mui/material/DialogTitle";
 import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
 import { useSnackbar } from "notistack";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 
 import { ClosableDialog } from "src/components/custom-dialog";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import {
-  newIdempotencyKey,
-  retryIdempotent,
-  useDeleteSandbox,
-  useSandboxMutation,
-} from "../api/queries";
+  copyThere,
+  isCopyThere,
+  isMade,
+  isSnapshotThere,
+  isUnanswered,
+  makeErrorText,
+  snapshotTaken,
+  useMakeOnce,
+} from "../api/makeOnce";
+import { useDeleteSandbox, useSandboxMutation } from "../api/queries";
+import useLinkNotice from "../components/useLinkNotice";
 import SandboxIcon from "../components/SandboxIcon";
+import { useFileDrafts } from "../lib/fileDrafts";
 import { sandboxPath, sandboxesPath } from "../lib/links";
 import {
   PAUSE_HELPER,
@@ -31,7 +38,7 @@ import {
   resumeErrorText,
   sandboxErrorText,
 } from "../lib/offerCopy";
-import { sandboxState } from "../lib/format";
+import { mayResume, sandboxState } from "../lib/format";
 
 /**
  * Pause, Hibernate / Resume and Delete for a sandbox the caller owns. Pause
@@ -48,8 +55,18 @@ export default function DetailActions({ sandbox, onLeaving }) {
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
   const [confirming, setConfirming] = useState(false);
+  const notifyLink = useLinkNotice();
   const notifyError = (error) =>
     enqueueSnackbar(sandboxErrorText(error), { variant: "error" });
+  /** It may have worked all the same: say so, and lead to where it shows. */
+  const notifyNotMade = (error, { what, where, link, to }) =>
+    isUnanswered(error)
+      ? notifyLink(makeErrorText(error, { what, where }), {
+          link,
+          to,
+          variant: isMade(error) ? "info" : "warning",
+        })
+      : notifyError(error);
   const hibernate = useSandboxMutation((api) => api.hibernate(sandbox.id), {
     onError: notifyError,
   });
@@ -76,44 +93,110 @@ export default function DetailActions({ sandbox, onLeaving }) {
     onError: (error) =>
       enqueueSnackbar(resumeErrorText(error), { variant: "error" }),
   });
-  const fork = useSandboxMutation(
-    (client) =>
-      client.fork(
-        sandbox.id,
-        { name: `${sandbox.name}-fork`.slice(0, 120) },
-        { idempotencyKey: newIdempotencyKey() },
-      ),
+  const fork = useMakeOnce(
+    (client, input, sent) => client.fork(sandbox.id, input, sent),
     {
-      retry: retryIdempotent,
-      onSuccess: (created) => {
-        enqueueSnackbar(`Forked ${sandbox.name}`, { variant: "success" });
-        if (created?.id) navigate(sandboxPath(created.id));
+      subject: sandbox.id,
+      isThere: isCopyThere,
+      onMade: (created, { here, again }) => {
+        const done = `Forked ${sandbox.name}`;
+        if (created?.id && again)
+          notifyLink(copyThere(created), {
+            link: "Open the copy",
+            to: sandboxPath(created.id),
+            variant: "info",
+          });
+        else if (!created?.id || here) {
+          enqueueSnackbar(done, { variant: "success" });
+          if (created?.id) navigate(sandboxPath(created.id));
+        } else
+          notifyLink(done, {
+            link: "Open the copy",
+            to: sandboxPath(created.id),
+            variant: "success",
+          });
       },
-      onError: notifyError,
+      onFailed: (error) =>
+        notifyNotMade(error, {
+          what: "The copy",
+          where: "the list of sandboxes",
+          link: "Open the list",
+          to: sandboxesPath(),
+        }),
     },
   );
-  const quickSnapshot = useSandboxMutation(
-    (client) =>
-      client.snapshot(sandbox.id, { idempotencyKey: newIdempotencyKey() }),
+  const snapshotsPath = sandboxPath(sandbox.id, "snapshots");
+  const quickSnapshot = useMakeOnce(
+    (client, _, sent) => client.snapshot(sandbox.id, sent),
     {
-      retry: retryIdempotent,
-      onSuccess: () => {
-        enqueueSnackbar("Snapshot taken", { variant: "success" });
-      },
-      onError: notifyError,
+      subject: sandbox.id,
+      isThere: (client, snapshot) =>
+        isSnapshotThere(client, sandbox.id, snapshot),
+      onMade: (snapshot, { again }) =>
+        enqueueSnackbar(snapshotTaken(snapshot, again), {
+          variant: again ? "info" : "success",
+        }),
+      onFailed: (error) =>
+        notifyNotMade(error, {
+          what: "The snapshot",
+          where: "the Snapshots tab",
+          link: "Open the tab",
+          to: snapshotsPath,
+        }),
     },
   );
+  const { looked } = quickSnapshot;
+  const seesSnapshots = useLocation().pathname === snapshotsPath;
+  useEffect(() => {
+    if (seesSnapshots) looked();
+  }, [seesSnapshots, looked]);
+  const drafts = useFileDrafts(sandbox.id);
+  // The deletion on its way: what takes it back, and whether it has gone out.
+  const deletion = useRef(null);
   const destroy = useDeleteSandbox(sandbox.id, {
     onError: (error) => {
       onLeaving?.(false);
-      notifyError(error);
+      if (deletion.current?.signal.aborted)
+        enqueueSnackbar(`${sandbox.name} was not deleted.`, {
+          variant: "info",
+        });
+      else notifyError(error);
     },
     onDeleted: () => {
+      // Its files are gone, and so is anything typed over them.
+      drafts.clear();
       // Replace: Back must not land on the deleted sandbox's tab.
       navigate(sandboxesPath(), { replace: true });
       enqueueSnackbar(`Deleted ${sandbox.name}`, { variant: "success" });
     },
   });
+
+  const startDeleting = () => {
+    const taken = new AbortController();
+    const own = {
+      signal: taken.signal,
+      takeBack: () => taken.abort(),
+      isSent: false,
+    };
+    deletion.current = own;
+    onLeaving?.(true);
+    destroy.mutate({
+      signal: taken.signal,
+      onSend: () => {
+        own.isSent = true;
+      },
+    });
+  };
+  const cancelDeleting = () => {
+    setConfirming(false);
+    if (!destroy.isPending) return;
+    if (deletion.current.isSent)
+      enqueueSnackbar(
+        `The deletion of ${sandbox.name} is already on its way and can't be taken back.`,
+        { variant: "warning" },
+      );
+    else deletion.current.takeBack();
+  };
 
   if (sandbox.readOnly || sandbox.state === "destroyed") return null;
   const busy =
@@ -125,7 +208,9 @@ export default function DetailActions({ sandbox, onLeaving }) {
     destroy.isPending;
   const paused = sandboxState(sandbox) === "paused";
   // The server forks only a running or a hibernated sandbox.
-  const canFork = !paused && typeof api.fork === "function";
+  const canFork =
+    ["active", "hibernated"].includes(sandboxState(sandbox)) &&
+    typeof api.fork === "function";
   const canSnapshot =
     sandbox.state === "active" && !paused && typeof api.snapshot === "function";
 
@@ -138,7 +223,7 @@ export default function DetailActions({ sandbox, onLeaving }) {
           color="inherit"
           loading={quickSnapshot.isPending}
           disabled={busy}
-          onClick={() => quickSnapshot.mutate()}
+          onClick={() => quickSnapshot.press()}
           startIcon={<SandboxIcon name="camera" size={14} />}
           data-testid="sandbox-quick-snapshot"
         >
@@ -152,7 +237,9 @@ export default function DetailActions({ sandbox, onLeaving }) {
           color="inherit"
           loading={fork.isPending}
           disabled={busy}
-          onClick={() => fork.mutate()}
+          onClick={() =>
+            fork.press({ name: `${sandbox.name}-fork`.slice(0, 120) })
+          }
           startIcon={<SandboxIcon name="fork" size={14} />}
           data-testid="sandbox-fork"
         >
@@ -219,7 +306,7 @@ export default function DetailActions({ sandbox, onLeaving }) {
       )}
       {/* The page's one Resume, in Hibernate's style: the Run and Files tabs
           point here instead of offering their own. */}
-      {(sandbox.state === "hibernated" || paused) && (
+      {mayResume(sandbox) && (
         <LoadingButton
           size="small"
           variant="outlined"
@@ -246,7 +333,7 @@ export default function DetailActions({ sandbox, onLeaving }) {
       </Button>
       <ClosableDialog
         open={confirming}
-        onClose={() => setConfirming(false)}
+        onClose={cancelDeleting}
         maxWidth="xs"
         fullWidth
       >
@@ -260,17 +347,14 @@ export default function DetailActions({ sandbox, onLeaving }) {
           </Typography>
         </DialogContent>
         <DialogActions>
-          <Button color="inherit" onClick={() => setConfirming(false)}>
+          <Button color="inherit" onClick={cancelDeleting}>
             Cancel
           </Button>
           <LoadingButton
             color="error"
             variant="contained"
             loading={destroy.isPending}
-            onClick={() => {
-              onLeaving?.(true);
-              destroy.mutate();
-            }}
+            onClick={startDeleting}
             data-testid="sandbox-delete-confirm"
           >
             Delete

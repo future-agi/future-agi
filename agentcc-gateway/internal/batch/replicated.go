@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -162,9 +163,10 @@ func newSharedProcessor(handler BatchHandler, store ReplicatedStore, leaseTTL, h
 
 // Drain stops shared execution and waits for in-flight items to store their
 // results and for their leases to be handed back, up to the context deadline.
-// It does not affect a replica-local processor.
+// With a DiskStore it waits for the running batches to be stored as ended. It
+// does not affect a processor that has only memory.
 func (p *Processor) Drain(ctx context.Context) error {
-	if p.replicated == nil {
+	if p.drained == nil {
 		return nil
 	}
 	p.Stop()
@@ -279,7 +281,7 @@ func (a runAs) itemContext(ctx context.Context) context.Context {
 func (p *Processor) SubmitWithKeyAs(ctx context.Context, caller Caller, key, traceID string, requests []*models.ChatCompletionRequest, maxConc int) (*Batch, error) {
 	owner := caller.OrgID
 	if owner == "" {
-		owner = caller.KeyID
+		owner = p.KeyName(auth.Identity{KeyID: caller.KeyID, KeyPrint: caller.keyPrint})
 	}
 	return p.submitWithKey(ctx, owner, key, runAs{caller: caller, traceID: traceID}, requests, maxConc)
 }
@@ -313,7 +315,7 @@ func (p *Processor) ResumeAs(ctx context.Context, caller Caller, batchID, traceI
 	if err != nil {
 		return nil, err
 	}
-	if !m.Accepted || m.Owner != owner || m.KeyID != caller.KeyID || m.CallerKind == "" || m.CallerKind != kind {
+	if !m.Accepted || m.Owner != owner || m.KeyID != caller.KeyID || (m.KeyPrint != "" && m.KeyPrint != caller.keyPrint) || m.CallerKind == "" || m.CallerKind != kind {
 		return nil, ErrNotFound
 	}
 	if reason := p.callerRejection(withCaller(ctx, caller)); reason != "" {
@@ -377,13 +379,13 @@ func (p *Processor) submitWithKey(ctx context.Context, owner, key string, as run
 		maxConc = len(requests)
 	}
 	m := Meta{ID: id, Owner: owner, Status: "processing", Total: len(requests), MaxConc: maxConc, CreatedAt: time.Now(), RequestHash: hash,
-		KeyID: as.caller.KeyID, CallerKind: as.caller.storedKind()}
+		KeyID: as.caller.KeyID, CallerKind: as.caller.storedKind(), KeyPrint: as.caller.keyPrint}
 	if err := p.replicated.Create(ctx, m, requests, p.maxAge); err != nil {
 		if key != "" && (errors.Is(err, ErrBatchExists) || errors.Is(err, ErrBatchIDUsed)) {
 			// Submitted before under this key: never create or run a second one.
-			return p.existingKeyedBatch(ctx, owner, id, hash, err)
+			return p.existingKeyedBatch(ctx, owner, as.caller.keyPrint, id, hash, err)
 		}
-		return p.unconfirmedSubmitFailed(ctx, owner, key, hash, m.ID, err)
+		return p.unconfirmedSubmitFailed(ctx, owner, as.caller.keyPrint, key, hash, m.ID, err)
 	}
 	// Only this replica holds the caller, and it holds it before the batch can
 	// be claimed (confirm), so its own reaper never finds the batch without it.
@@ -393,7 +395,7 @@ func (p *Processor) submitWithKey(ctx context.Context, owner, key string, as run
 	}
 	if err := p.register(m.ID); err != nil {
 		p.callers.Delete(m.ID)
-		return p.unconfirmedSubmitFailed(ctx, owner, key, hash, m.ID, err)
+		return p.unconfirmedSubmitFailed(ctx, owner, as.caller.keyPrint, key, hash, m.ID, err)
 	}
 	// Until this succeeds no replica can claim the batch, so a failure anywhere
 	// above (even one whose write was applied and whose reply was lost, with the
@@ -424,7 +426,7 @@ func (p *Processor) submitWithKey(ctx context.Context, owner, key string, as run
 // run here. An accepted batch is returned as it is now; one that is not (yet)
 // accepted is an *UnknownOutcomeError with its id, as for the first submit,
 // so the caller reads it first.
-func (p *Processor) existingKeyedBatch(ctx context.Context, owner, id, hash string, createErr error) (*Batch, error) {
+func (p *Processor) existingKeyedBatch(ctx context.Context, owner, keyPrint, id, hash string, createErr error) (*Batch, error) {
 	m, err := p.replicated.Meta(ctx, id)
 	switch {
 	case errors.Is(err, ErrNotFound):
@@ -436,7 +438,7 @@ func (p *Processor) existingKeyedBatch(ctx context.Context, owner, id, hash stri
 	case err != nil:
 		return nil, &UnknownOutcomeError{ID: id}
 	}
-	if m.Owner != owner || m.RequestHash != hash {
+	if m.Owner != owner || m.RequestHash != hash || (m.KeyPrint != "" && m.KeyPrint != keyPrint) {
 		return nil, ErrIdempotencyKeyReused
 	}
 	if !m.Accepted {
@@ -462,11 +464,11 @@ func (p *Processor) existingKeyedBatch(ctx context.Context, owner, id, hash stri
 // accepted and never runs. Otherwise the key's batch is read and answered as a
 // resubmit would be: the accepted batch itself, ErrIdempotencyKeyReused, or an
 // *UnknownOutcomeError with the id when it cannot be read or is not accepted.
-func (p *Processor) unconfirmedSubmitFailed(ctx context.Context, owner, key, hash, id string, err error) (*Batch, error) {
+func (p *Processor) unconfirmedSubmitFailed(ctx context.Context, owner, keyPrint, key, hash, id string, err error) (*Batch, error) {
 	if p.discard(id) || key == "" {
 		return nil, err
 	}
-	return p.existingKeyedBatch(ctx, owner, id, hash, err)
+	return p.existingKeyedBatch(ctx, owner, keyPrint, id, hash, err)
 }
 
 // discard ends an unacknowledged batch that was never accepted, and removes it
@@ -650,7 +652,9 @@ func (p *Processor) snapshot(m *Meta, results map[int]*Result) *Batch {
 		MaxConc:     m.MaxConc,
 		CreatedAt:   m.CreatedAt,
 		CompletedAt: m.CompletedAt,
+		ExpiresAt:   m.ExpiresAt,
 		Results:     make([]*Result, m.Total),
+		keyPrint:    m.KeyPrint,
 	}
 	var completed, failed, cancelled int32
 	for i := range b.Results {
@@ -1180,10 +1184,14 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 	runCtx, cancel := context.WithCancel(context.Background())
 	ctx := as.itemContext(runCtx)
 
+	orgID := owner
+	if as.caller.KeyID != "" {
+		orgID = as.caller.OrgID
+	}
 	b := &Batch{
 		ID:          id,
 		Status:      "processing",
-		OrgID:       owner,
+		OrgID:       orgID,
 		KeyID:       as.caller.KeyID,
 		Total:       len(requests),
 		Results:     make([]*Result, len(requests)),
@@ -1192,6 +1200,7 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 		Owner:       owner,
 		requestHash: hash,
 		cancel:      cancel,
+		keyPrint:    as.caller.keyPrint,
 	}
 
 	// Pre-initialize results.
@@ -1199,14 +1208,23 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 		b.Results[i] = &Result{Index: i, Status: "pending"}
 	}
 
+	if p.disk != nil {
+		defer p.lockKeyed(id)()
+	}
 	if key != "" {
 		if _, expired := p.expiredKeys.Load(id); expired {
 			cancel()
 			return nil, ErrIdempotencyKeyExpired
 		}
 	}
+	if p.disk != nil {
+		if prev, err := p.storedOrAdmitted(b); prev != nil || err != nil {
+			cancel()
+			return prev, err
+		}
+	}
 
-	if prev, loaded := p.batches.LoadOrStore(b.ID, b); loaded {
+	if prev, loaded := p.batches.LoadOrStore(b.ID, b); loaded && prev != any(b) {
 		// Only an id derived from an idempotency key can be taken already.
 		cancel()
 		existing := prev.(*Batch)
@@ -1221,6 +1239,12 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 		return existing, nil
 	}
 
+	if p.disk == nil && p.refuses(b.OrgID) {
+		p.batches.CompareAndDelete(b.ID, b)
+		cancel()
+		return nil, errOrgRemoved
+	}
+
 	// Re-check expiredKeys after winning LoadOrStore to close the TOCTOU window
 	// where evictExpiredLocal stored the tombstone and deleted the old batch
 	// between our initial Load and LoadOrStore.
@@ -1232,8 +1256,7 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 		}
 	}
 
-	go p.processBatch(ctx, b, requests)
-
+	p.launch(ctx, b, requests, p.clock.Now())
 	return b, nil
 }
 

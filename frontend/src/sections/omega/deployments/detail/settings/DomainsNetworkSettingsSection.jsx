@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useReducer, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -14,10 +14,12 @@ import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
 import { newIdempotencyKey } from "../../api/idempotency";
 import {
   CopyableValue,
+  DangerButton,
   FeedbackBanners,
   MONO_FONT,
   RoleReadOnlyNotice,
   SettingsCard,
+  Unread,
   errorText,
   isFeatureUnavailable,
   metadataVersionOf,
@@ -25,9 +27,9 @@ import {
 
 function CustomDomainsCard({ deployment, canManage }) {
   const api = useDeploymentsApi();
-  const [domains, setDomains] = useState([]);
+  // Undefined while they are being read; null when they could not be read.
+  const [domains, setDomains] = useState(undefined);
   const [hostname, setHostname] = useState("");
-  const [loading, setLoading] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -35,19 +37,18 @@ function CustomDomainsCard({ deployment, canManage }) {
 
   const load = async () => {
     if (typeof api?.listDomains !== "function") return;
-    setLoading(true);
+    setError("");
     try {
       const rows = await api.listDomains(deployment.id);
       setDomains(Array.isArray(rows) ? rows : []);
       setUnavailable(false);
     } catch (err) {
-      if (isFeatureUnavailable(err)) {
+      if (!domains && isFeatureUnavailable(err)) {
         setUnavailable(true);
       } else {
         setError(errorText(err, "Failed to load custom domains."));
       }
-    } finally {
-      setLoading(false);
+      setDomains((before) => before ?? null);
     }
   };
 
@@ -129,10 +130,8 @@ function CustomDomainsCard({ deployment, canManage }) {
         <Typography typography="s2" color="text.secondary">
           Custom domains are not enabled for this workspace.
         </Typography>
-      ) : loading ? (
-        <Typography typography="s2" color="text.secondary">
-          Loading domains…
-        </Typography>
+      ) : !domains ? (
+        <Unread error={error} />
       ) : (
         <>
           {domains.length === 0 ? (
@@ -194,16 +193,19 @@ function CustomDomainsCard({ deployment, canManage }) {
                             Verify DNS
                           </Button>
                         ) : null}
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          color="error"
+                        <DangerButton
+                          title={`Remove ${dom.hostname}?`}
+                          description={
+                            dom.state === "attached"
+                              ? `Calls to this address no longer reach ${deployment.name}. To use it again, add and verify it once more.`
+                              : `This address is not verified yet, so no calls reach ${deployment.name} through it. To use it later, add it again and verify it.`
+                          }
                           disabled={pending}
-                          onClick={() => handleRemove(dom.hostname)}
-                          data-testid={`domain-remove-${dom.hostname}`}
+                          onConfirm={() => handleRemove(dom.hostname)}
+                          testId={`domain-remove-${dom.hostname}`}
                         >
                           Remove
-                        </Button>
+                        </DangerButton>
                       </Box>
                     ) : null}
                   </Box>
@@ -243,7 +245,12 @@ function CustomDomainsCard({ deployment, canManage }) {
           ) : null}
         </>
       )}
-      <FeedbackBanners error={error} notice={notice} testIdPrefix="domains" />
+      <FeedbackBanners
+        error={error}
+        notice={notice}
+        onRefresh={domains ? undefined : load}
+        testIdPrefix="domains"
+      />
     </SettingsCard>
   );
 }
@@ -256,6 +263,7 @@ CustomDomainsCard.propTypes = {
 function AllowedOriginsCard({ deployment, canManage }) {
   const api = useDeploymentsApi();
   const [view, setView] = useState(null);
+  const [tries, readAgain] = useReducer((n) => n + 1, 0);
   const [originsText, setOriginsText] = useState("");
   const [unavailable, setUnavailable] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -265,11 +273,12 @@ function AllowedOriginsCard({ deployment, canManage }) {
   useEffect(() => {
     let cancelled = false;
     if (typeof api?.getAllowedOrigins !== "function") return undefined;
+    setError("");
     api
       .getAllowedOrigins(deployment.id)
       .then((res) => {
         if (cancelled) return;
-        setView(res);
+        setView(res ?? {});
         setOriginsText((res?.origins || []).join("\n"));
       })
       .catch((err) => {
@@ -280,7 +289,7 @@ function AllowedOriginsCard({ deployment, canManage }) {
     return () => {
       cancelled = true;
     };
-  }, [api, deployment.id]);
+  }, [api, deployment.id, tries]);
 
   const handleSave = async () => {
     if (typeof api?.updateAllowedOrigins !== "function") return;
@@ -320,6 +329,8 @@ function AllowedOriginsCard({ deployment, canManage }) {
         <Typography typography="s2" color="text.secondary">
           Allowed origins configuration is not available on this server.
         </Typography>
+      ) : !view ? (
+        <Unread error={error} />
       ) : (
         <>
           <TextField
@@ -349,7 +360,12 @@ function AllowedOriginsCard({ deployment, canManage }) {
           </Box>
         </>
       )}
-      <FeedbackBanners error={error} notice={notice} testIdPrefix="allowed-origins" />
+      <FeedbackBanners
+        error={error}
+        notice={notice}
+        onRefresh={view ? undefined : readAgain}
+        testIdPrefix="allowed-origins"
+      />
     </SettingsCard>
   );
 }
@@ -361,8 +377,10 @@ AllowedOriginsCard.propTypes = {
 
 function PrivateNetworkAndRestrictionsCard({ deployment, canManage }) {
   const api = useDeploymentsApi();
+  // Null until read; false where the server has none of it.
   const [privateNet, setPrivateNet] = useState(null);
   const [restrictions, setRestrictions] = useState(null);
+  const [tries, readAgain] = useReducer((n) => n + 1, 0);
   const [outboundCidrs, setOutboundCidrs] = useState([]);
   const [inboundText, setInboundText] = useState("");
   const [outboundMode, setOutboundMode] = useState("unrestricted");
@@ -380,14 +398,17 @@ function PrivateNetworkAndRestrictionsCard({ deployment, canManage }) {
         .then((res) => {
           if (!cancelled) setPrivateNet(res);
         })
-        .catch(() => {});
+        .catch((err) => {
+          if (!cancelled && isFeatureUnavailable(err)) setPrivateNet(false);
+        });
     }
     if (typeof api?.getNetworkRestrictions === "function") {
+      setError("");
       api
         .getNetworkRestrictions(deployment.id)
         .then((res) => {
           if (cancelled) return;
-          const nr = res?.networkRestrictions || res;
+          const nr = res?.networkRestrictions || res || {};
           setRestrictions(nr);
           setInboundText((nr?.inboundAllowlist || []).join("\n"));
           setOutboundMode(nr?.outboundMode || "unrestricted");
@@ -397,12 +418,16 @@ function PrivateNetworkAndRestrictionsCard({ deployment, canManage }) {
             setOutboundCidrs(res.outboundAddresses.cidrs);
           }
         })
-        .catch(() => {});
+        .catch((err) => {
+          if (cancelled) return;
+          if (isFeatureUnavailable(err)) setRestrictions({});
+          else setError(errorText(err, "Failed to load the network settings."));
+        });
     }
     return () => {
       cancelled = true;
     };
-  }, [api, deployment.id]);
+  }, [api, deployment.id, tries]);
 
   const handleSave = async () => {
     if (typeof api?.updateNetworkRestrictions !== "function") return;
@@ -453,7 +478,7 @@ function PrivateNetworkAndRestrictionsCard({ deployment, canManage }) {
           value={privateNet.address}
           testId="private-network-address"
         />
-      ) : (
+      ) : privateNet === null ? null : (
         <Typography typography="s2" color="text.secondary">
           Workspace private address:{" "}
           {privateNet ? "Not attached to a live replica yet." : "Not configured."}
@@ -464,71 +489,82 @@ function PrivateNetworkAndRestrictionsCard({ deployment, canManage }) {
           Static egress CIDRs: {outboundCidrs.join(", ")}
         </Typography>
       ) : null}
-      <FormControlLabel
-        control={
-          <Switch
-            checked={privateEnabled}
-            disabled={!canManage || saving}
-            onChange={(e) => setPrivateEnabled(e.target.checked)}
-            inputProps={{ "data-testid": "network-private-toggle" }}
+      {!restrictions ? (
+        <Unread error={error} />
+      ) : (
+        <>
+          <FormControlLabel
+            control={
+              <Switch
+                checked={privateEnabled}
+                disabled={!canManage || saving}
+                onChange={(e) => setPrivateEnabled(e.target.checked)}
+                inputProps={{ "data-testid": "network-private-toggle" }}
+              />
+            }
+            label="Enable workspace private network address"
           />
-        }
-        label="Enable workspace private network address"
+          <TextField
+            size="small"
+            multiline
+            minRows={2}
+            label="Inbound CIDR allowlist (one CIDR per line, empty = open)"
+            placeholder="203.0.113.0/24"
+            value={inboundText}
+            onChange={(e) => setInboundText(e.target.value)}
+            disabled={!canManage || saving}
+            inputProps={{
+              "data-testid": "network-inbound-cidrs",
+              style: { fontFamily: MONO_FONT },
+            }}
+          />
+          <TextField
+            select
+            size="small"
+            label="Outbound egress mode"
+            value={outboundMode}
+            onChange={(e) => setOutboundMode(e.target.value)}
+            disabled={!canManage || saving}
+            inputProps={{ "data-testid": "network-outbound-mode" }}
+          >
+            <MenuItem value="unrestricted">Unrestricted</MenuItem>
+            <MenuItem value="allowlist">Allowlist specific hosts</MenuItem>
+          </TextField>
+          {outboundMode === "allowlist" ? (
+            <TextField
+              size="small"
+              multiline
+              minRows={2}
+              label="Allowed outbound hosts (one host per line)"
+              placeholder="api.openai.com"
+              value={outboundHostsText}
+              onChange={(e) => setOutboundHostsText(e.target.value)}
+              disabled={!canManage || saving}
+              inputProps={{
+                "data-testid": "network-outbound-hosts",
+                style: { fontFamily: MONO_FONT },
+              }}
+            />
+          ) : null}
+          <Box>
+            <Button
+              size="small"
+              variant="contained"
+              disabled={!canManage || saving}
+              onClick={handleSave}
+              data-testid="network-restrictions-save"
+            >
+              {saving ? "Saving…" : "Save network restrictions"}
+            </Button>
+          </Box>
+        </>
+      )}
+      <FeedbackBanners
+        error={error}
+        notice={notice}
+        onRefresh={restrictions ? undefined : readAgain}
+        testIdPrefix="network-restrictions"
       />
-      <TextField
-        size="small"
-        multiline
-        minRows={2}
-        label="Inbound CIDR allowlist (one CIDR per line, empty = open)"
-        placeholder="203.0.113.0/24"
-        value={inboundText}
-        onChange={(e) => setInboundText(e.target.value)}
-        disabled={!canManage || saving}
-        inputProps={{
-          "data-testid": "network-inbound-cidrs",
-          style: { fontFamily: MONO_FONT },
-        }}
-      />
-      <TextField
-        select
-        size="small"
-        label="Outbound egress mode"
-        value={outboundMode}
-        onChange={(e) => setOutboundMode(e.target.value)}
-        disabled={!canManage || saving}
-        inputProps={{ "data-testid": "network-outbound-mode" }}
-      >
-        <MenuItem value="unrestricted">Unrestricted</MenuItem>
-        <MenuItem value="allowlist">Allowlist specific hosts</MenuItem>
-      </TextField>
-      {outboundMode === "allowlist" ? (
-        <TextField
-          size="small"
-          multiline
-          minRows={2}
-          label="Allowed outbound hosts (one host per line)"
-          placeholder="api.openai.com"
-          value={outboundHostsText}
-          onChange={(e) => setOutboundHostsText(e.target.value)}
-          disabled={!canManage || saving}
-          inputProps={{
-            "data-testid": "network-outbound-hosts",
-            style: { fontFamily: MONO_FONT },
-          }}
-        />
-      ) : null}
-      <Box>
-        <Button
-          size="small"
-          variant="contained"
-          disabled={!canManage || saving}
-          onClick={handleSave}
-          data-testid="network-restrictions-save"
-        >
-          {saving ? "Saving…" : "Save network restrictions"}
-        </Button>
-      </Box>
-      <FeedbackBanners error={error} notice={notice} testIdPrefix="network-restrictions" />
     </SettingsCard>
   );
 }

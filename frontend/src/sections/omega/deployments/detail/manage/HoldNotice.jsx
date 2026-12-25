@@ -6,8 +6,17 @@ import Button from "@mui/material/Button";
 
 import { useCanManageDeployments } from "src/sections/omega/code/manageRole";
 
-import { relativeTime } from "../../lib/format";
-import { deleteFailureOf, holdFailureOf, holdOf } from "../../lib/holdState";
+import { isBusy, relativeTime } from "../../lib/format";
+import {
+  deleteFailureOf,
+  hasRunSince,
+  holdFailureOf,
+  holdOf,
+  restsAtZero,
+  runsWhileStopped,
+  startWaitOf,
+  startWaitWords,
+} from "../../lib/holdState";
 import { isHostOnly } from "../../lib/reach";
 import { manageAction } from "./manageActions";
 import ManageDialog from "./ManageDialog";
@@ -18,13 +27,53 @@ const ASK = {
   pause: "pause it",
 };
 
-const KEPT = "Its settings, revisions and stored runs are kept.";
-
 const sentences = (...parts) => parts.filter(Boolean).join(" ");
+
+const RESTART_SHOWS = "A restart shows whether it can still run.";
+
+/** What the agent does after a delete that failed, and what may be missing. */
+function leftOf(hold, deployment) {
+  if (hold?.kind === "undeleted")
+    return sentences(
+      "It answers no calls, and part of it may be gone already.",
+      Number.isSafeInteger(deployment.liveRevision) && RESTART_SHOWS,
+    );
+  if (hold?.kind === "paused" && !hasRunSince(deployment))
+    return "Part of it may be gone already, so it may not start again.";
+  const isResting =
+    !hold && restsAtZero(deployment) && !isBusy(deployment.status);
+  if ((isResting || hold?.kind === "paused") && hasRunSince(deployment))
+    return "It has run since then, but part of what belongs to it may be gone already.";
+  if (isResting)
+    return `It is asleep, and part of it may be gone already, so the next call may not start it. ${RESTART_SHOWS}`;
+  return !hold && deployment.health?.status === "ok"
+    ? "The agent still runs, but part of what belongs to it may be gone already."
+    : "Part of it may be gone already.";
+}
 
 function wordsOf(hold, deployment) {
   const { name } = deployment;
+  // After a delete that failed nobody knows that.
+  const kept = deleteFailureOf(deployment)
+    ? ""
+    : "Its settings, revisions and stored runs are kept.";
   const failed = holdFailureOf(deployment);
+  const waits = startWaitWords(deployment);
+  if (waits) {
+    // Whoever asked for a pause must know that the server will start it.
+    const unpaused = failed?.kind === "pause";
+    return {
+      title: `${name} is down`,
+      // The server's own words say what it does about it.
+      text: sentences(
+        waits,
+        unpaused && "The last pause failed.",
+        unpaused && failed.reason && `Reason at that time: ${failed.reason}`,
+      ),
+      action: unpaused ? "pause" : undefined,
+      severity: "warning",
+    };
+  }
   if (!hold) {
     if (failed?.kind !== "pause") return null;
     return {
@@ -42,7 +91,8 @@ function wordsOf(hold, deployment) {
           title: `${name} could not be started again`,
           text: sentences(
             failed.reason,
-            `It is still paused and answers no calls. ${KEPT}`,
+            `It is still paused and answers no calls.`,
+            kept,
           ),
           action: "start",
           severity: "error",
@@ -50,13 +100,13 @@ function wordsOf(hold, deployment) {
       }
       return {
         title: `${name} is paused`,
-        text: `It was shut down${since} and answers no calls. ${KEPT}`,
+        text: sentences(`It was shut down${since} and answers no calls.`, kept),
         action: "start",
       };
     case "pausing":
       return {
         title: `${name} is being paused`,
-        text: `It stops answering calls in a moment. ${KEPT}`,
+        text: sentences("It stops answering calls in a moment.", kept),
       };
     case "starting":
       return {
@@ -64,29 +114,45 @@ function wordsOf(hold, deployment) {
         text: "It answers calls as soon as it is ready, usually in under a minute.",
       };
     case "stopped":
+      if (deployment.stopped?.closing === true)
+        return {
+          title: `${name} is being stopped`,
+          text: sentences(
+            "It was stopped through the API and may still answer for a moment.",
+            kept,
+          ),
+          reason: hold.reason,
+          action: "resume",
+        };
       return {
         title: `${name} is stopped`,
-        // A stop holds calls at the public address. An agent without one keeps
-        // running, and its own address still answers.
+        // A stop holds calls at the public address. An agent without one that
+        // keeps running still answers at its own address.
         text:
-          isHostOnly(deployment) && !deployment.suspended
-            ? `It was stopped${since} through the API: its schedules do not run and it cannot be changed. Programs on the machine it runs on can still call it. To shut it down, resume it and then pause it.`
-            : `It was stopped${since} through the API: it answers no calls and its schedules do not run. ${KEPT}`,
+          isHostOnly(deployment) && runsWhileStopped(deployment)
+            ? `It was stopped${since} through the API: its schedules do not run and it cannot be changed. Programs on the machine it runs on can still call it. To shut it down, pause it.`
+            : sentences(
+                `It was stopped${since} through the API: it answers no calls and its schedules do not run.`,
+                kept,
+              ),
         reason: hold.reason,
         action: "resume",
       };
-    default:
+    case "deleting":
       return {
         title: `${name} is being deleted`,
         text: "It leaves the list once everything is removed.",
       };
+    default:
+      return null;
   }
 }
 
 /**
  * On every tab of a deployment that answers no calls although its last change
  * succeeded: what happened, what is kept, and the button that undoes it. Also
- * a delete that did not finish, which leaves the deployment in the list.
+ * one that is down and that the server starts again, and a delete that did not
+ * finish, which leaves the deployment in the list.
  */
 export default function HoldNotice({ deployment, onDeleted }) {
   const canManage = useCanManageDeployments();
@@ -122,6 +188,7 @@ export default function HoldNotice({ deployment, onDeleted }) {
           action={words.action ? button(words.action) : null}
           data-testid="hold-notice"
           data-hold={hold?.kind}
+          data-waiting={startWaitOf(deployment) ? "true" : undefined}
         >
           <AlertTitle>{words.title}</AlertTitle>
           {words.text}
@@ -140,7 +207,8 @@ export default function HoldNotice({ deployment, onDeleted }) {
           data-testid="delete-failed-notice"
         >
           <AlertTitle>{deployment.name} was not fully deleted</AlertTitle>
-          {failure}
+          {sentences(failure, leftOf(hold, deployment))}
+          {!canManage && ` Ask a workspace owner or admin to delete it again.`}
         </Alert>
       )}
       <ManageDialog

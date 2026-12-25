@@ -201,25 +201,72 @@ type Attempt struct {
 	// upstream that ended without an answer or usage (the caller left, a
 	// gateway timeout cut it, the connection was lost after the send). The
 	// provider was asked and may have charged for it, so the credits plugin
-	// charges it at its own hold (Pricing.HoldMicros), whatever later
-	// attempts did.
+	// charges it at its own hold, or less (Pricing.WithoutUsage), whatever
+	// later attempts did.
 	DispatchedWithoutUsage bool `json:"-"`
+	// NotSent marks the attempt recorded for a provider the gateway could not
+	// set up (UnbuiltProvider): it failed before any call could be made.
+	NotSent bool `json:"-"`
+}
+
+// NeverSent reports whether the gateway made no call for a: it passed the
+// provider over, an open circuit refused it, or the provider could not be set
+// up. Its cost is a known zero.
+func (a *Attempt) NeverSent() bool {
+	return a.NotSent || a.Outcome == OutcomeSkipped || a.Outcome == OutcomeCircuitOpen
+}
+
+// UnbuiltProvider is a provider a request was routed to and that the gateway
+// could not set up, so no call was sent to it.
+type UnbuiltProvider struct {
+	Provider string
+	Model    string
+	Err      error // the answer the request would have got without a fallback
+	Class    ErrorClass
+	Origin   ErrorOrigin
+	Reason   string // the attempt reason of the fallback that took its place
+	At       time.Time
 }
 
 // AttemptPricing is an immutable snapshot of the admitted cards. Keeping it
 // behind a pointer also keeps Attempt a comparable value for pool hygiene.
 type AttemptPricing struct {
 	HoldMicros          int64
+	UnansweredMicros    *int64 // BillingState.UnansweredMicros
 	ReservePrice        *PriceCard
 	EndpointSet         []EndpointRef
 	InclusiveHoldMicros int64
+}
+
+// WithoutUsage is what the attempt is charged when its usage is not known: its
+// hold, or UnansweredMicros when that is set. 0 when nothing was held.
+func (p *AttemptPricing) WithoutUsage() int64 {
+	if p == nil {
+		return 0
+	}
+	return p.withoutUsage(p.HoldMicros)
+}
+
+// InclusiveWithoutUsage is WithoutUsage for an attempt on an inclusive card.
+func (p *AttemptPricing) InclusiveWithoutUsage() int64 {
+	if p == nil {
+		return 0
+	}
+	return p.withoutUsage(p.InclusiveHoldMicros)
+}
+
+func (p *AttemptPricing) withoutUsage(hold int64) int64 {
+	if p.UnansweredMicros != nil {
+		return min(*p.UnansweredMicros, hold)
+	}
+	return hold
 }
 
 // NewAttemptPricing snapshots b's admitted cards for one attempt. It copies
 // them, so no later change to b, in place or by a new hop, reaches an attempt
 // already made.
 func NewAttemptPricing(b *BillingState) *AttemptPricing {
-	p := &AttemptPricing{InclusiveHoldMicros: b.InclusiveHoldMicros, HoldMicros: b.AttemptHoldMicros}
+	p := &AttemptPricing{InclusiveHoldMicros: b.InclusiveHoldMicros, HoldMicros: b.AttemptHoldMicros, UnansweredMicros: cloneInt64(b.UnansweredMicros)}
 	if b.ReservePrice != nil {
 		card := b.ReservePrice.Clone()
 		p.ReservePrice = &card
@@ -286,6 +333,27 @@ func (rc *RequestContext) CanRecordAttempt() bool {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
 	return len(rc.attempts) < MaxAttempts || rc.reclaimableLocked() >= 0
+}
+
+// BilledByUsage reports whether a is on Future AGI credits and reported usage or
+// a charge.
+func (a *Attempt) BilledByUsage() bool {
+	return a.CredentialType == CredentialManaged &&
+		(a.PromptTokens+a.CompletionTokens > 0 || (a.Usage != nil && a.Usage.Cost != nil && *a.Usage.Cost > 0))
+}
+
+// UsageAttemptCount is the number of attempts that are BilledByUsage. Such an
+// attempt keeps its slot, so the number never falls.
+func (rc *RequestContext) UsageAttemptCount() int {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	n := 0
+	for i := range rc.attempts {
+		if rc.attempts[i].BilledByUsage() {
+			n++
+		}
+	}
+	return n
 }
 
 // reclaimable reports whether a recorded attempt may give its slot to an

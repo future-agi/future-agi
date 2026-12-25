@@ -43,11 +43,11 @@ func TestRefusalsWithheldKeepContent(t *testing.T) {
 		t.Errorf("says checks read the refusals %q, want %q", says, want)
 	}
 
-	shape, n := v.withoutRefusals(true)
+	shape, n := v.withoutRefusals(true, models.TextPartsOnly)
 	if got, want := texts(shape), []string{"an ordinary answer", "content beside a refusal"}; !reflect.DeepEqual(got, want) || n != 2 {
 		t.Errorf("a shape check reads %q (%d withheld), want %q (2)", got, n, want)
 	}
-	unknown, n := v.withoutRefusals(false)
+	unknown, n := v.withoutRefusals(false, models.WithoutRefusals)
 	if got, want := texts(unknown), []string{"", "an ordinary answer", "content beside a refusal"}; !reflect.DeepEqual(got, want) || n != 2 {
 		t.Errorf("a check of unknown kind reads %q (%d withheld), want %q (2)", got, n, want)
 	}
@@ -57,7 +57,7 @@ func TestRefusalsWithheldKeepContent(t *testing.T) {
 
 	plain := &models.ChatCompletionResponse{Choices: resp.Choices[1:2]}
 	pv := newAnswerView(plain)
-	if got, n := pv.withoutRefusals(true); got != pv.resp || n != 0 {
+	if got, n := pv.withoutRefusals(true, models.TextPartsOnly); got != pv.resp || n != 0 {
 		t.Errorf("an answer with no refusal was copied (%d withheld)", n)
 	}
 }

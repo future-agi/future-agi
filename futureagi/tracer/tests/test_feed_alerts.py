@@ -304,8 +304,33 @@ def test_rule_serializer_exposes_typed_thresholds():
     )
     data = rules.serialize_rule(rule)
     assert data["occurrence_threshold"] == 7
+    assert data["project_name"] is None
     assert "severity_threshold" not in data
     assert "trigger_value" not in data
+
+
+def test_rule_serializer_exposes_project_name():
+    project_id = uuid.uuid4()
+    rule = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Project scoped alert",
+        enabled=True,
+        project_id=project_id,
+        project=SimpleNamespace(name="Checkout bot"),
+        trigger_type=FeedAlertTrigger.NEW_ISSUE,
+        trigger_value=None,
+        filters={},
+        slack_connection_id=uuid.uuid4(),
+        slack_channel_id="C0123456789",
+        slack_channel_name="production-alerts",
+        cooldown_seconds=300,
+        last_triggered_at=None,
+        created_at=timezone.now(),
+        updated_at=timezone.now(),
+    )
+    data = rules.serialize_rule(rule)
+    assert data["project_id"] == str(project_id)
+    assert data["project_name"] == "Checkout bot"
 
 
 def test_rule_serializer_maps_occurrence_threshold_to_stored_value(monkeypatch):
@@ -683,6 +708,173 @@ class TestAlertEventPipeline:
         assert rule.last_triggered_at is not None
         post.assert_called_once()
 
+    def test_record_skips_changes_no_rule_can_match(
+        self, organization, workspace, user, observe_project, slack_connection, issue
+    ):
+        _rule(
+            organization,
+            workspace,
+            user,
+            slack_connection,
+            observe_project,
+            trigger_type=FeedAlertTrigger.NEW_ISSUE,
+        )
+        before = {**events.issue_snapshot(issue), "occurrences": 5}
+        issue.error_count = 6
+        issue.save(update_fields=["error_count"])
+
+        events.record_issue_event(
+            cluster=issue, before=before, source_key="occ-no-match:5-6"
+        )
+        assert ErrorFeedIssueEvent.no_workspace_objects.count() == 0
+
+        _rule(
+            organization,
+            workspace,
+            user,
+            slack_connection,
+            observe_project,
+            name="Occ 6",
+            trigger_type=FeedAlertTrigger.OCCURRENCES_CROSSED,
+            trigger_value=6,
+        )
+        events.record_issue_event(
+            cluster=issue, before=before, source_key="occ-match:5-6"
+        )
+        assert ErrorFeedIssueEvent.no_workspace_objects.count() == 1
+
+        before_six = {**events.issue_snapshot(issue), "occurrences": 6}
+        issue.error_count = 7
+        issue.save(update_fields=["error_count"])
+        events.record_issue_event(
+            cluster=issue, before=before_six, source_key="occ-no-cross:6-7"
+        )
+        assert ErrorFeedIssueEvent.no_workspace_objects.count() == 1
+
+    def test_drain_processes_backlog_beyond_one_batch(
+        self,
+        monkeypatch,
+        organization,
+        workspace,
+        user,
+        observe_project,
+        slack_connection,
+        issue,
+    ):
+        rule = _rule(
+            organization,
+            workspace,
+            user,
+            slack_connection,
+            observe_project,
+            trigger_type=FeedAlertTrigger.NEW_ISSUE,
+        )
+        snapshot = events.issue_snapshot(issue)
+        ErrorFeedIssueEvent.no_workspace_objects.bulk_create(
+            [
+                ErrorFeedIssueEvent(
+                    organization=organization,
+                    workspace=workspace,
+                    project=observe_project,
+                    cluster=issue,
+                    event_kind="issue_changed",
+                    source_key=f"backlog:{idx}",
+                    before=snapshot,
+                    after=snapshot,
+                )
+                for idx in range(250)
+            ]
+        )
+        new_event = ErrorFeedIssueEvent.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            project=observe_project,
+            cluster=issue,
+            event_kind="new_issue",
+            source_key="backlog:new-issue",
+            before={},
+            after=snapshot,
+        )
+        monkeypatch.setattr(events, "_send_delivery", lambda delivery_id: None)
+
+        events.drain_feed_alerts._original_func()
+
+        assert (
+            ErrorFeedIssueEvent.no_workspace_objects.filter(
+                processed_at__isnull=True
+            ).count()
+            == 0
+        )
+        assert ErrorFeedAlertDelivery.no_workspace_objects.filter(
+            rule=rule, event=new_event
+        ).exists()
+
+    def test_drain_steps_past_failing_event(
+        self,
+        monkeypatch,
+        organization,
+        workspace,
+        user,
+        observe_project,
+        slack_connection,
+        issue,
+    ):
+        rule = _rule(
+            organization,
+            workspace,
+            user,
+            slack_connection,
+            observe_project,
+            trigger_type=FeedAlertTrigger.NEW_ISSUE,
+        )
+        snapshot = events.issue_snapshot(issue)
+        created = ErrorFeedIssueEvent.no_workspace_objects.bulk_create(
+            [
+                ErrorFeedIssueEvent(
+                    organization=organization,
+                    workspace=workspace,
+                    project=observe_project,
+                    cluster=issue,
+                    event_kind="issue_changed",
+                    source_key=f"fail-step:{idx}",
+                    before=snapshot,
+                    after=snapshot,
+                )
+                for idx in range(150)
+            ]
+        )
+        failing_id = created[10].id
+        due_delivery = ErrorFeedAlertDelivery.no_workspace_objects.create(
+            rule=rule,
+            event=created[0],
+            cluster=issue,
+            channel_id=rule.slack_channel_id,
+            status=FeedAlertDeliveryStatus.PENDING,
+            next_attempt_at=timezone.now(),
+        )
+        real_queue = events._queue_event
+
+        def _flaky_queue(event):
+            if event.id == failing_id:
+                raise RuntimeError("boom")
+            return real_queue(event)
+
+        sent = []
+        monkeypatch.setattr(events, "_queue_event", _flaky_queue)
+        monkeypatch.setattr(
+            events, "_send_delivery", lambda delivery_id: sent.append(delivery_id)
+        )
+
+        events.drain_feed_alerts._original_func()
+
+        unprocessed = list(
+            ErrorFeedIssueEvent.no_workspace_objects.filter(
+                processed_at__isnull=True
+            ).values_list("id", flat=True)
+        )
+        assert unprocessed == [failing_id]
+        assert due_delivery.id in sent
+
 
 @pytest.mark.api
 @pytest.mark.django_db
@@ -770,10 +962,13 @@ class TestCentralAlertAPI:
         assert created.status_code == status.HTTP_201_CREATED
         alert_id = created.json()["result"]["id"]
         assert created.json()["result"]["severity_threshold"] == "high"
+        assert created.json()["result"]["project_name"] == observe_project.name
 
         listed = auth_client.get("/tracer/alerts/?kind=error_feed")
         assert listed.status_code == status.HTTP_200_OK
-        assert [row["id"] for row in listed.json()["result"]["alerts"]] == [alert_id]
+        listed_alerts = listed.json()["result"]["alerts"]
+        assert [row["id"] for row in listed_alerts] == [alert_id]
+        assert listed_alerts[0]["project_name"] == observe_project.name
 
         threshold_update = auth_client.patch(
             f"/tracer/alerts/error_feed/{alert_id}/",

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
-import { fetchAllObserveProjects } from "src/api/project/observe-project-list";
+import { fetchObserveKnownTags } from "src/api/project/observe-project-list";
 import {
   fetchProjectDetail,
   projectDetailQueryKey,
@@ -41,12 +41,8 @@ const updateProjectTags = async (projectId, tags) => {
   return data?.result?.tags || tags;
 };
 
-const fetchAllKnownTags = async ({ signal } = {}) => {
-  const projects = await fetchAllObserveProjects({ signal });
-  const tagSet = new Set();
-  projects.forEach((p) => (p.tags || []).forEach((t) => tagSet.add(t)));
-  return Array.from(tagSet).sort();
-};
+const fetchAllKnownTags = async ({ signal } = {}) =>
+  fetchObserveKnownTags({ signal });
 
 // Put a project's saved tags into every cached Observe project page, so a grid
 // row that renders from the list shows them before the list is read again.

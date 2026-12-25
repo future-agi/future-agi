@@ -1,13 +1,31 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
+
+// keepsAlive reports whether an upstream sent ev only to keep the connection
+// open: such an event (common.KeepsAlive), or comments. A relayed stream has not
+// begun with it, and does not end with it.
+func keepsAlive(ev streaming.Event) bool {
+	for line := range bytes.Lines(ev.Raw) {
+		field, _, _ := bytes.Cut(bytes.TrimRight(line, "\r\n"), []byte{':'})
+		switch string(field) {
+		case "data", "", "event", "id", "retry": // "" is an empty line or a comment
+		default:
+			return common.KeepsAlive(ev.Name, line) // bytes that are no events
+		}
+	}
+	return common.KeepsAlive(ev.Name, ev.Data())
+}
 
 // errServerShutdown is the cancellation cause applied to active request
 // contexts when graceful shutdown reaches its deadline, so streaming handlers
@@ -18,7 +36,7 @@ var errServerShutdown = models.ErrServerShutdown
 // isServerShutdown reports whether ctx was canceled because the gateway
 // reached its shutdown deadline.
 func isServerShutdown(ctx context.Context) bool {
-	return ctx != nil && errors.Is(context.Cause(ctx), errServerShutdown)
+	return ctx != nil && errors.Is(models.EndCause(ctx), errServerShutdown)
 }
 
 // errServerShutdownAPI is the gateway-owned 503 error event sent when a stream

@@ -6,8 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -55,20 +53,16 @@ func (outputBlocker) Check(context.Context, *guardrails.CheckInput) *guardrails.
 	return &guardrails.CheckResult{Pass: false, Score: 0.99, Message: "output blocked by policy"}
 }
 
-// countingUpstream forwards to startMockOpenAI and counts the chat calls.
+// countingUpstream wraps mockOpenAIHandler directly and counts the chat calls.
 func countingUpstream(t *testing.T) (string, *atomic.Int64) {
 	t.Helper()
-	mock := startMockOpenAI(t)
-	t.Cleanup(mock.Close)
-	target, _ := url.Parse(mock.URL)
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	proxy.FlushInterval = -1
+	handler := mockOpenAIHandler()
 	var calls atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/chat/completions" {
 			calls.Add(1)
 		}
-		proxy.ServeHTTP(w, r)
+		handler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL, &calls

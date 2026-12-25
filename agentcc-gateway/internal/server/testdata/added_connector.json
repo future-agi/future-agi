@@ -1,0 +1,48 @@
+{
+  "mcp": {
+    "enabled": true,
+    "servers": {
+      "board": {
+        "catalog_ref": "board/board-key@1.0.0",
+        "credential": {
+          "credential_id": "synthetic-id",
+          "mode": "shared",
+          "revision": 1,
+          "secret": {
+            "header": "Authorization",
+            "type": "bearer",
+            "value": "synthetic-connector-value-0001"
+          },
+          "state": "active"
+        },
+        "era": "auto",
+        "transport": "http",
+        "url": "https://board.example.com/mcp"
+      }
+    },
+    "virtual_servers": {
+      "board": {
+        "access": {
+          "rules": [
+            {
+              "deny": ["board/drop_board"],
+              "match": {}
+            }
+          ]
+        },
+        "approval": {
+          "require": "listed",
+          "tools": ["board/create_item"],
+          "validity": "once"
+        },
+        "description": "",
+        "id": "vs_01M4ZEB9E0J3AADR85Z4T4429X",
+        "members": ["board"],
+        "title": "Board",
+        "tools": {
+          "include": ["board/create_item", "board/list_items"]
+        }
+      }
+    }
+  }
+}

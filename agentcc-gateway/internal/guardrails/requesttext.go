@@ -38,34 +38,9 @@ import (
 // read.
 const MaxArgumentsDepth = 64
 
-// ContentText is the text of a message's content as a check reads it: a
-// string itself, or the text of its text parts joined with a space. ok is
-// false when the content holds no text.
-func ContentText(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 {
-		return "", false
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s, true
-	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(raw, &parts); err == nil {
-		var texts []string
-		for _, p := range parts {
-			if p.Type == "text" && p.Text != "" {
-				texts = append(texts, p.Text)
-			}
-		}
-		if len(texts) > 0 {
-			return strings.Join(texts, " "), true
-		}
-	}
-	return "", false
-}
+// ContentText is the text of a message's content as every check reads it
+// (models.ContentText).
+func ContentText(raw json.RawMessage) (string, bool) { return models.ContentText(raw) }
 
 // MessageText is the text a check on the request reads in m: its content's
 // text (ContentText), then the arguments of each tool call it makes
@@ -73,15 +48,16 @@ func ContentText(raw json.RawMessage) (string, bool) {
 // text.
 func MessageText(ctx context.Context, m *models.Message) (string, bool) {
 	text, ok := ContentText(m.Content)
-	if len(m.ToolCalls) == 0 {
+	calls := m.FunctionCalls()
+	if len(calls) == 0 {
 		return text, ok
 	}
-	parts := make([]string, 0, 1+len(m.ToolCalls))
+	parts := make([]string, 0, 1+len(calls))
 	if ok && text != "" {
 		parts = append(parts, text)
 	}
-	for _, tc := range m.ToolCalls {
-		if args := ArgumentsText(ctx, tc.Function.Arguments); args != "" {
+	for _, call := range calls {
+		if args := ArgumentsText(ctx, call.Arguments); args != "" {
 			parts = append(parts, args)
 		}
 	}
@@ -202,6 +178,36 @@ func RewriteArguments(ctx context.Context, arguments string, f func(ArgumentText
 	return b.String(), true
 }
 
+// RewriteCallArguments rewrites each text of the arguments of msg's calls with
+// f, a check's rewrite of a text. f reads a member as "key: value", as
+// ArgumentText.Text gives it, and again (again is true) its key and its value
+// alone when what it rewrites is not only in the value.
+func RewriteCallArguments(ctx context.Context, msg *models.Message, f func(text string, again bool) string) {
+	for _, call := range msg.FunctionCalls() {
+		call.Arguments, _ = RewriteArguments(ctx, call.Arguments, func(t ArgumentText) ArgumentText {
+			text := t.Text()
+			out := f(text, false)
+			if out == text {
+				return t
+			}
+			if !t.HasValue {
+				t.Key = out
+				return t
+			}
+			if value, ok := strings.CutPrefix(out, strings.TrimSuffix(text, t.Value)); ok {
+				t.Value = value
+				return t
+			}
+			t.Key, t.Value = f(t.Key, true), f(t.Value, true)
+			// A match that runs from the key into the value takes the value.
+			if left := t.Text(); f(left, true) != left {
+				t.Value = out
+			}
+			return t
+		})
+	}
+}
+
 // UnreadableArguments says why the checks cannot read the arguments of a
 // tool call in req: they are nested deeper than MaxArgumentsDepth. It is ""
 // when every tool call's arguments can be read, and when ctx ends first.
@@ -211,8 +217,8 @@ func UnreadableArguments(ctx context.Context, req *models.ChatCompletionRequest)
 		return ""
 	}
 	for i := range req.Messages {
-		for _, tc := range req.Messages[i].ToolCalls {
-			if p := argumentsFor(ctx, tc.Function.Arguments); p != nil && p.kind == argumentsTooDeep {
+		for _, call := range req.Messages[i].FunctionCalls() {
+			if p := argumentsFor(ctx, call.Arguments); p != nil && p.kind == argumentsTooDeep {
 				// The depth is checked before the arguments are known to be
 				// JSON, so free text that begins with more brackets than that
 				// is refused the same way, and the message says so.
@@ -230,8 +236,8 @@ func makesToolCalls(req *models.ChatCompletionRequest) bool {
 		return false
 	}
 	for i := range req.Messages {
-		for _, tc := range req.Messages[i].ToolCalls {
-			if tc.Function.Arguments != "" {
+		for _, call := range req.Messages[i].FunctionCalls() {
+			if call.Arguments != "" {
 				return true
 			}
 		}

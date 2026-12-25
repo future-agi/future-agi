@@ -317,11 +317,12 @@ class TestSavesKeepTheSavedCredentials:
 
         assert response.status_code == 200, response.content
         saved = _active(user).mcp["servers"]["bearer-tools"]
-        assert saved["auth"] == {"type": "bearer", "token": TOKEN}
+        assert "auth" not in saved
+        assert saved["credential"]["mode"] == "shared"
         assert saved["tools_cache_ttl"] == "5m"
         assert MCP_CREDENTIAL_PLACEHOLDER not in str(_active(user).mcp)
-        pushed = _pushed_mcp(gateway_request)
-        assert pushed["servers"]["bearer-tools"]["auth"]["token"] == TOKEN
+        pushed = _pushed_mcp(gateway_request)["servers"]["bearer-tools"]
+        assert pushed["credential"]["secret"]["value"] == TOKEN
 
     @patch("agentcc.views.gateway.push_org_config", return_value=True)
     def test_mcp_server_edit_needs_the_value_for_a_new_url(
@@ -379,7 +380,8 @@ class TestSavesKeepTheSavedCredentials:
         assert response.status_code == 200, response.content
         saved = _active(user).mcp["servers"]["bearer-tools"]
         assert saved["url"] == MOVED_URL
-        assert saved["auth"] == {"type": "bearer", "token": NEW_TOKEN}
+        assert "auth" not in saved
+        assert saved["credential"]["state"] == "active"
 
     @patch("agentcc.views.gateway.push_org_config", return_value=True)
     def test_mcp_server_edit_with_a_new_server_id_needs_the_value(
@@ -685,3 +687,128 @@ class TestSaveFailuresRepeatNoSavedValue:
             )
 
         _assert_nothing_repeated(response, logs)
+
+
+class TestManagedToolsCredentialMasking:
+    @pytest.mark.parametrize("mt_key", ["managed_tools", "managedTools"])
+    def test_managed_tools_secret_is_masked_and_restored_round_trip(self, mt_key):
+        saved = {
+            "enabled": True,
+            mt_key: {
+                "enabled": True,
+                "credentials": {
+                    "fagi.web": {
+                        "mode": "shared",
+                        "kind": "api_key",
+                        "secret": {
+                            "type": "api_key",
+                            "header": "X-API-Key",
+                            "value": API_KEY,
+                            "parts": [
+                                {"in": "header", "name": "X-Part", "value": TOKEN}
+                            ],
+                        },
+                    },
+                    "fagi.legacy": {
+                        "mode": "shared",
+                        "secret": NEW_TOKEN,
+                    },
+                    "fagi.empty": {
+                        "mode": "shared",
+                        "secret": {"type": "api_key", "value": ""},
+                    },
+                },
+            },
+        }
+        snapshot = json.loads(json.dumps(saved))
+
+        masked = masked_mcp_settings(saved)
+        assert saved == snapshot
+
+        creds = masked[mt_key]["credentials"]
+        assert creds["fagi.web"]["secret"]["value"] == MCP_CREDENTIAL_PLACEHOLDER
+        assert (
+            creds["fagi.web"]["secret"]["parts"][0]["value"]
+            == MCP_CREDENTIAL_PLACEHOLDER
+        )
+        assert creds["fagi.legacy"]["secret"] == MCP_CREDENTIAL_PLACEHOLDER
+        assert creds["fagi.empty"]["secret"]["value"] == ""
+        assert API_KEY not in json.dumps(masked)
+        assert TOKEN not in json.dumps(masked)
+        assert NEW_TOKEN not in json.dumps(masked)
+
+        restored = mcp_with_saved_credentials(masked, saved)
+        assert restored == saved
+
+    @pytest.mark.parametrize("mt_key", ["managed_tools", "managedTools"])
+    def test_managed_tools_placeholder_without_saved_value_is_refused(self, mt_key):
+        sent = {
+            mt_key: {
+                "credentials": {
+                    "fagi.web": {
+                        "secret": {
+                            "type": "api_key",
+                            "value": MCP_CREDENTIAL_PLACEHOLDER,
+                        }
+                    }
+                }
+            }
+        }
+        with pytest.raises(MCPCredentialNotKept) as exc_info:
+            mcp_with_saved_credentials(sent, {})
+        assert f"mcp.{mt_key}.credentials.fagi.web.secret.value" in str(exc_info.value)
+
+    @pytest.mark.parametrize("mt_key", ["managed_tools", "managedTools"])
+    def test_managed_tools_pair_hides_values_and_marks_changes(self, mt_key):
+        old = {
+            mt_key: {
+                "credentials": {
+                    "fagi.web": {
+                        "secret": {
+                            "type": "api_key",
+                            "value": API_KEY,
+                            "parts": [
+                                {"in": "header", "name": "X-Part", "value": TOKEN}
+                            ],
+                        }
+                    },
+                    "fagi.legacy": {"secret": TOKEN},
+                }
+            }
+        }
+        new = {
+            mt_key: {
+                "credentials": {
+                    "fagi.web": {
+                        "secret": {
+                            "type": "api_key",
+                            "value": NEW_TOKEN,
+                            "parts": [
+                                {"in": "header", "name": "X-Part", "value": TOKEN}
+                            ],
+                        }
+                    },
+                    "fagi.legacy": {"secret": NEW_TOKEN},
+                }
+            }
+        }
+
+        old_masked, new_masked = masked_mcp_pair(old, new)
+        for text in (json.dumps(old_masked), json.dumps(new_masked)):
+            assert API_KEY not in text
+            assert TOKEN not in text
+            assert NEW_TOKEN not in text
+
+        old_web = old_masked[mt_key]["credentials"]["fagi.web"]["secret"]
+        new_web = new_masked[mt_key]["credentials"]["fagi.web"]["secret"]
+        assert old_web["value"] == MCP_CREDENTIAL_PLACEHOLDER
+        assert new_web["value"] == MCP_CREDENTIAL_CHANGED
+        assert new_web["parts"][0]["value"] == MCP_CREDENTIAL_PLACEHOLDER
+        assert (
+            old_masked[mt_key]["credentials"]["fagi.legacy"]["secret"]
+            == MCP_CREDENTIAL_PLACEHOLDER
+        )
+        assert (
+            new_masked[mt_key]["credentials"]["fagi.legacy"]["secret"]
+            == MCP_CREDENTIAL_CHANGED
+        )

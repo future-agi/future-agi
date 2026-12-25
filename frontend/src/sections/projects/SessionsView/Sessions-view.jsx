@@ -112,7 +112,8 @@ import {
   columnStateToOrder,
   isColumnOrderDirty,
 } from "../LLMTracing/savedViewColumns";
-import { filtersContentEqual } from "../saved-view-utils";
+import { dateFilterEqual, filtersContentEqual } from "../saved-view-utils";
+import { resolvePresetDateFilter } from "../timeWindowPresets";
 import {
   DEFAULT_OBSERVE_LIST_DATE_OPTION,
   getDefaultObserveListDateRangeForMode,
@@ -455,11 +456,23 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     ) {
       return true;
     }
-    if (
-      baselineDisplay.showCompare !== undefined &&
-      baselineDisplay.showCompare !== showCompare
-    ) {
+    if (Boolean(baselineDisplay.showCompare) !== Boolean(showCompare)) {
       return true;
+    }
+    if (showCompare) {
+      const baselineCompareDate =
+        activeViewConfig.compare_date_filter ?? defaultDateFilter;
+      if (!dateFilterEqual(compareDateFilter, baselineCompareDate)) {
+        return true;
+      }
+      const baselineCompareExtraFilters = hydrateStoredFilterList(
+        activeViewConfig.compare_extra_filters,
+      );
+      if (
+        !filtersContentEqual(compareExtraFilters, baselineCompareExtraFilters)
+      ) {
+        return true;
+      }
     }
     // Column visibility — prefer the saved baseline (`display.visibleColumns`),
     // fall back to the snapshot taken when the view was loaded so older views
@@ -504,6 +517,9 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     dateFilter,
     cellHeight,
     showCompare,
+    compareDateFilter,
+    compareExtraFilters,
+    defaultDateFilter,
     updateObj,
     sessionColumns,
   ]);
@@ -533,12 +549,20 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         ...(customColumns.length > 0 ? { customColumns } : {}),
       },
       extra_filters: extraFilters || [],
+      ...(showCompare
+        ? {
+            compare_date_filter: compareDateFilter,
+            compare_extra_filters: compareExtraFilters || [],
+          }
+        : {}),
     };
   }, [
     cellHeight,
     showCompare,
     dateFilter,
     extraFilters,
+    compareDateFilter,
+    compareExtraFilters,
     updateObj,
     sessionColumns,
   ]);
@@ -675,6 +699,8 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       // state reverts via useUrlState; the rest lives in useState / AG Grid
       // and needs explicit reset.
       setExtraFilters((prev) => (prev.length === 0 ? prev : []));
+      setCompareDateFilter(defaultDateFilter);
+      setCompareExtraFilters((prev) => (prev.length === 0 ? prev : []));
       viewLoadedUpdateObjRef.current = null;
       setUpdateObj(initialVisibility);
       const api = getLiveSessionGridApi(sessionGridApiRef);
@@ -737,12 +763,25 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     }
     const display = activeViewConfig.display || {};
     if (display.cellHeight) setCellHeight(display.cellHeight);
-    if (typeof display.showCompare === "boolean") {
-      setShowCompare(display.showCompare);
-    }
+    setShowCompare(Boolean(display.showCompare));
     if (display.dateFilter) {
       setDateFilter(display.dateFilter);
     }
+    if (activeViewConfig.compare_date_filter) {
+      setCompareDateFilter(
+        resolvePresetDateFilter(activeViewConfig.compare_date_filter),
+      );
+    } else {
+      setCompareDateFilter(defaultDateFilter);
+    }
+    const nextCompareExtraFilters = hydrateStoredFilterList(
+      activeViewConfig.compare_extra_filters,
+    );
+    setCompareExtraFilters((prev) =>
+      filtersContentEqual(prev, nextCompareExtraFilters)
+        ? prev
+        : nextCompareExtraFilters,
+    );
     // Push visibility into AG Grid directly when the api is available so
     // the display matches without waiting for re-render. Done before the
     // snapshot below so canSaveView's baseline matches the just-applied state.
@@ -832,7 +871,11 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   useEffect(() => {
     if (!filtersStorageKey || activeViewTabId) return;
     if (restoredFiltersKeyRef.current === filtersStorageKey) return;
+    const switchedProject = restoredFiltersKeyRef.current !== null;
     restoredFiltersKeyRef.current = filtersStorageKey;
+    if (switchedProject) {
+      setCompareExtraFilters([]);
+    }
     try {
       const raw = localStorage.getItem(filtersStorageKey);
       const restored = hydrateStoredFilterList(
@@ -841,9 +884,15 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       if (restored.length) {
         setExtraFiltersRaw(restored);
         setFilterChipsSaved(true);
+      } else if (switchedProject) {
+        setExtraFiltersRaw([]);
+        setFilterChipsSaved(false);
       }
     } catch {
-      /* ignore a corrupted entry */
+      if (switchedProject) {
+        setExtraFiltersRaw([]);
+        setFilterChipsSaved(false);
+      }
     }
   }, [filtersStorageKey, activeViewTabId]);
   const saveFilters = useCallback(() => {
@@ -1053,6 +1102,12 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     }
   }, [autoSizeOn]);
 
+  const resetSessionFilters = useCallback(() => {
+    setExtraFiltersRaw([]);
+    setFilterChipsSaved(false);
+    setCompareExtraFilters([]);
+  }, []);
+
   // --- Header config ---
   useEffect(() => {
     // In user mode the page lives outside the observe shell — the parent
@@ -1063,8 +1118,15 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       text: "Sessions",
       filterSession: finalFilters,
       refreshData: refreshSessions,
+      resetFilters: resetSessionFilters,
     }));
-  }, [isUserMode, finalFilters, refreshSessions, setHeaderConfig]);
+  }, [
+    isUserMode,
+    finalFilters,
+    refreshSessions,
+    resetSessionFilters,
+    setHeaderConfig,
+  ]);
 
   // --- Grid disable when replay drawer is open ---
   const shouldDisable = useMemo(() => {

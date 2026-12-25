@@ -523,7 +523,8 @@ var remediations = []struct{ mode, token string }{
 // file. For mask there is a third: an organization's pii-detection with the
 // action "mask" and no config, as the console saves it, which the
 // gateway runs as a mask of the request, so every rule for a check that
-// rewrites the request (write-back, refusals) holds for it too.
+// rewrites the request (write-back, refusals) holds for it too. For redact
+// there are the shapes of the action redact.
 func remediationShapes(mode string) []struct {
 	name  string
 	setup postBlockSetup
@@ -542,7 +543,30 @@ func remediationShapes(mode string) []struct {
 			setup postBlockSetup
 		}{"org check, action mask", postBlockSetup{orgRequestCheck: requestCheck, requestAction: "mask"}})
 	}
+	if mode == "redact" {
+		shapes = append(shapes, redactActionShapes(requestCheck)...)
+	}
 	return shapes
+}
+
+// redactActionShapes are check with the action redact and no remediation of
+// its own: as an organization's check, a rule in the config file, and a key
+// policy's check. It rewrites the request on every route as a remediation does.
+func redactActionShapes(check string) []struct {
+	name  string
+	setup postBlockSetup
+} {
+	return []struct {
+		name  string
+		setup postBlockSetup
+	}{
+		{"org check, action redact", postBlockSetup{orgRequestCheck: check, requestAction: "redact"}},
+		{"config rule, action redact", postBlockSetup{requestRule: check, requestAction: "redact"}},
+		{"key policy, action redact", postBlockSetup{keyPolicies: []*tenant.KeyGuardrailPolicy{{
+			ID: "p", Name: "P", Mode: "enforce", KeyIDs: []string{"cfg_1", "cfg_4"},
+			Checks: map[string]*tenant.GuardrailCheck{check: {Enabled: true, Action: "redact", ConfidenceThreshold: 0.5}},
+		}}}},
+	}
 }
 
 // assertRewriteSent: the request went on (200) and reached the provider

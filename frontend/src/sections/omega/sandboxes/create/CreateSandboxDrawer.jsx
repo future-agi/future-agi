@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -11,13 +11,9 @@ import { useNavigate } from "react-router-dom";
 
 import { useOmegaProducts } from "src/sections/omega/shell/useOmegaProducts";
 
-import {
-  newIdempotencyKey,
-  retryIdempotent,
-  useEnvironments,
-  useSandboxMutation,
-  useScope,
-} from "../api/queries";
+import { isMade, makeErrorText, useMakeOnce } from "../api/makeOnce";
+import { useEnvironments, useScope } from "../api/queries";
+import useLinkNotice from "../components/useLinkNotice";
 import ShowAsCode from "../../code/ShowAsCode";
 import { sandboxCreateRequest } from "../../code/sandboxRequests";
 import SandboxIcon from "../components/SandboxIcon";
@@ -31,8 +27,8 @@ import {
   sizeSummary,
   validateForm,
 } from "../lib/createForm";
-import { sandboxSettingsHref } from "../lib/links";
-import { CREATE_BLOCKED_LINE, sandboxErrorText } from "../lib/offerCopy";
+import { sandboxPath, sandboxSettingsHref } from "../lib/links";
+import { CREATE_BLOCKED_LINE } from "../lib/offerCopy";
 import CreateBlockedPanel from "./CreateBlockedPanel";
 import CreateSandboxForm from "./CreateSandboxForm";
 
@@ -126,11 +122,21 @@ export default function CreateSandboxDrawer({
   // Read when the drawer opens: the Environment source shows only when the
   // workspace has a container environment to start from.
   const environments = useEnvironments(open);
-  // One key per submitted form: a retried request replays EE's first answer.
-  const attempt = useRef(null);
-  const create = useSandboxMutation(
-    (api, payload) => api.create(payload, { idempotencyKey: attempt.current }),
-    { retry: retryIdempotent, onSuccess: (sandbox) => onCreated(sandbox) },
+  const notify = useLinkNotice();
+  const create = useMakeOnce(
+    (api, payload, sent) => api.create(payload, sent),
+    {
+      isForm: true,
+      onMade: (sandbox, { here }) => {
+        if (here) onCreated(sandbox);
+        else
+          notify(`${sandbox.name} is ready`, {
+            link: "Open it",
+            to: sandboxPath(sandbox.id),
+            variant: "success",
+          });
+      },
+    },
   );
 
   useEffect(() => {
@@ -174,8 +180,7 @@ export default function CreateSandboxDrawer({
     const found = validateForm(form, caps);
     setErrors(found);
     if (Object.keys(found).length > 0) return;
-    attempt.current = newIdempotencyKey();
-    create.mutate(buildCreatePayload(form, caps));
+    create.press(buildCreatePayload(form, caps));
   };
 
   return (
@@ -299,8 +304,15 @@ export default function CreateSandboxDrawer({
           }}
         >
           {create.error && (
-            <Alert severity="error" sx={{ mb: 1.5 }} data-testid="create-error">
-              {sandboxErrorText(create.error)}
+            <Alert
+              severity={isMade(create.error) ? "info" : "error"}
+              sx={{ mb: 1.5 }}
+              data-testid="create-error"
+            >
+              {makeErrorText(create.error, {
+                what: "The sandbox",
+                where: "the list of sandboxes",
+              })}
             </Alert>
           )}
           <Box

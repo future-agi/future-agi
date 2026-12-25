@@ -27,11 +27,13 @@ const orgReseedMaxBackoff = 5 * time.Minute
 // It runs in the background, one run per org. Unlike the start-up seed it
 // holds no call: until the spend is read, a budget is checked against what the
 // gateway itself has counted, and a failed read leaves those counters as they
-// are. While the start-up seed still holds the org, a read that succeeds ends
-// that hold (Plugin.ReseedOrg). It tries again, with growing waits, until every
-// budget period of the org is read, the org has no budget left or the gateway
-// shuts down. Only a control plane that cannot be asked for one org is not asked
-// again (tenant.ErrOrgSpendUnsupported).
+// are. So the first answer of the control plane counts at once, and the waiting
+// request logs as soon as their spend can be added. While the start-up seed
+// still holds the org, a read that succeeds ends that hold (Plugin.ReseedOrg).
+// It tries again, with growing waits, until every budget period of the org is
+// read, the org has no budget left or the gateway shuts down. Only a control
+// plane that cannot be asked for one org is not asked again
+// (tenant.ErrOrgSpendUnsupported).
 type orgReseeder struct {
 	ctx    context.Context
 	url    string
@@ -40,7 +42,9 @@ type orgReseeder struct {
 	// waiting are the request logs whose spend the control plane does not have
 	// yet; nil adds none.
 	waiting *waitingLogs
-	reads   chan struct{}
+	// seededInDoubt is spendSeeder.seededInDoubt. Nil when waiting is.
+	seededInDoubt func(*tenant.SpendSummary)
+	reads         chan struct{}
 
 	mu sync.Mutex
 	// running holds the orgs with a run, each with the mark that its config
@@ -74,7 +78,8 @@ func (r *orgReseeder) orgChanged(orgID string) {
 
 func (r *orgReseeder) run(orgID string, changed chan struct{}) {
 	logged := map[string]string{}
-	for r.seed(orgID, changed, logged) || !r.finish(orgID, changed) {
+	readers := map[string]*tenant.SpendReader{}
+	for r.seed(orgID, changed, logged, readers) || !r.finish(orgID, changed) {
 	}
 }
 
@@ -82,17 +87,22 @@ func (r *orgReseeder) run(orgID string, changed chan struct{}) {
 // that failed again until none is left. It reports true when the config
 // changed before that: the org then needs a new pass. logged is the last
 // failure logged for each period, so a failure is logged when it starts or
-// becomes another one, not on each try.
-func (r *orgReseeder) seed(orgID string, changed <-chan struct{}, logged map[string]string) bool {
+// becomes another one, not on each try. readers has a reader for each period that
+// is not read yet.
+func (r *orgReseeder) seed(orgID string, changed <-chan struct{}, logged map[string]string, readers map[string]*tenant.SpendReader) bool {
 	done := map[string]bool{}
 	backoff := seedFirstBackoff
 	for {
 		failed := false
+		var inDoubt []*tenant.SpendSummary
 		r.plugin.ReseedOrg(orgID, "", func(period string) *tenant.SpendSummary {
 			if done[period] {
 				return nil
 			}
-			summary, err := r.read(orgID, period)
+			if readers[period] == nil {
+				readers[period] = tenant.NewSpendReader(r.url, r.token, period, orgID, r.reads)
+			}
+			summary, err := r.read(readers[period], orgID, period)
 			if err != nil {
 				retry := !errors.Is(err, tenant.ErrOrgSpendUnsupported)
 				failed = failed || retry
@@ -108,8 +118,15 @@ func (r *orgReseeder) seed(orgID string, changed <-chan struct{}, logged map[str
 			}
 			done[period] = true
 			delete(logged, period)
+			delete(readers, period)
+			if summary != nil && summary.Sure != nil {
+				inDoubt = append(inDoubt, summary)
+			}
 			return summary
 		})
+		for _, summary := range inDoubt {
+			r.seededInDoubt(summary)
+		}
 		if !failed {
 			return false
 		}
@@ -130,19 +147,14 @@ func (r *orgReseeder) seed(orgID string, changed <-chan struct{}, logged map[str
 // read is the org's spend in the current period, that of the waiting request logs
 // included: it ends the start-up seed's hold of the org's budgets of that period,
 // so it must be all of it.
-func (r *orgReseeder) read(orgID, period string) (*tenant.SpendSummary, error) {
+func (r *orgReseeder) read(reader *tenant.SpendReader, orgID, period string) (*tenant.SpendSummary, error) {
 	ctx, cancel := context.WithTimeout(r.ctx, seedAttemptTimeout)
 	defer cancel()
-	summary, err := r.waiting.addTo(ctx, period, func() (*tenant.SpendSummary, error) {
-		select {
-		case r.reads <- struct{}{}:
-			defer func() { <-r.reads }()
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-		return tenant.SyncOrgSpendFromControlPlane(ctx, r.url, r.token, period, orgID)
-	})
-	if err == nil && summary != nil && !summary.CurrentAt(time.Now()) {
+	summary, err := r.waiting.addTo(ctx, spendQuery{org: orgID, period: period, holds: r.plugin.SpendSeeding, slots: r.reads,
+		read: func(ctx context.Context) (*tenant.SpendSummary, error) { return reader.Read(ctx, r.waiting.recorded) },
+		// It counts at once, whenever the waiting logs are delivered.
+		floor: func(summary *tenant.SpendSummary) { r.plugin.SeedOrgFromSummary(orgID, summary) }})
+	if err == nil && summary != nil && (summary.Period != period || !summary.CurrentAt(time.Now())) {
 		return nil, errSpendOfAnotherPeriod
 	}
 	return summary, err

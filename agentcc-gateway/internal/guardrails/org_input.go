@@ -29,6 +29,12 @@ func willMutateInput(g Guardrail, action Action) bool {
 	return m.MutatesInput() || action == ActionRedact
 }
 
+// rewritesUnder reports whether g rewrites the request when it runs with
+// action: by its own remediation, or because the action is redact.
+func rewritesUnder(g Guardrail, action Action) bool {
+	return rewritesRequest(g) || willMutateInput(g, action)
+}
+
 // A configured remediator always publishes a completed rewrite. The threshold
 // still controls the rule outcome and rewrites requested only by ActionRedact.
 func shouldPublishRewrite(g Guardrail, cr *CheckResult, applyThreshold bool, threshold float64) bool {
@@ -39,11 +45,20 @@ func shouldPublishRewrite(g Guardrail, cr *CheckResult, applyThreshold bool, thr
 	return ok && (m.MutatesInput() || !applyThreshold || shouldTrigger(cr, threshold))
 }
 
-// remediatorFailureBlocks reports whether a failed content-rewriting check must
-// block dispatch under fail-closed policy regardless of its configured match action.
-func remediatorFailureBlocks(g Guardrail, cr *CheckResult) bool {
-	return cr != nil && cr.Err != nil && !cr.FailureAdmitted && mutatesInput(g)
+// remediatorFailureBlocks reports whether a failed check that rewrites content,
+// by its own remediation or because its action is redact, must block under
+// fail-closed policy: what it had to rewrite is still there.
+func remediatorFailureBlocks(g Guardrail, action Action, cr *CheckResult) bool {
+	return cr != nil && cr.Err != nil && !cr.FailureAdmitted && willMutateInput(g, action) &&
+		(action != ActionRedact || g.Stage() == StagePre) // redact rewrites requests, not answers
 }
+
+// redactStandIn is part of a check that takes the place of one that cannot run:
+// with the action redact it counts as a check that rewrites, so its failure
+// follows fail_open.
+type redactStandIn struct{}
+
+func (redactStandIn) MutatesInput() bool { return false }
 
 // cloneCheckInput also copies RawMessage byte slices, tool arguments, provider
 // extras, response choices and metadata. A shallow struct copy is insufficient:
@@ -53,7 +68,9 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 	if input == nil {
 		return &CheckInput{}, nil
 	}
-	data, err := json.Marshal(input)
+	rest := *input
+	rest.Request, rest.InspectionRequest = nil, nil
+	data, err := json.Marshal(&rest)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
 	}
@@ -61,8 +78,15 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 	if err := json.Unmarshal(data, &owned); err != nil {
 		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
 	}
+	if owned.Request, err = input.Request.Clone(); err != nil {
+		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
+	}
+	if owned.InspectionRequest, err = input.InspectionRequest.Clone(); err != nil {
+		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
+	}
 	owned.Action = input.Action
 	owned.InspectionOnly = input.InspectionOnly
+	owned.postDiagnostics = input.postDiagnostics
 	return &owned, nil
 }
 

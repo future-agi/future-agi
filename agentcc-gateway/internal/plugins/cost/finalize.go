@@ -195,6 +195,9 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 		var card models.PriceCard
 		card, listSource = p.cardFor(rc, a, serving, c.managed, usage)
 		ok = p.priceTokens(rc, &priced, usage, card, listSource, reported, &c)
+		if !ok && listSource == models.CostSourceCatalog && card.BeyondText() {
+			listSource = models.CostSourceUnpriced // the gateway's own table lacks the model: the second list may have it
+		}
 	}
 	if c.priced = ok; !ok {
 		c.upstream, c.billed, c.landed, c.source = 0, 0, 0, models.CostSourceUnpriced
@@ -356,7 +359,7 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 
 	if (source == models.CostSourceModelDB || source == models.CostSourceUnpriced || source == "") && (card.Source == models.PriceSourceModelDB || card.Source == "") {
 		for _, model := range candidates {
-			if cost, ok := db.CalculateProviderCostAt(model, a.Provider, table, usage.PromptTokens, usage.CompletionTokens, opts, billingTime(rc)); ok {
+			if cost, ok := p.pricer().ownKeyDB(db, a.Provider, model, endpointID(rc, a)).CalculateProviderCostAt(model, a.Provider, table, usage.PromptTokens, usage.CompletionTokens, opts, billingTime(rc)); ok {
 				return cost * p.aliasFactor(rc), true, true
 			}
 		}
@@ -492,8 +495,9 @@ func implicitAttempt(rc *models.RequestContext) models.Attempt {
 
 // servingIndex is the attempt that served the request: the last that
 // succeeded, else the last one that was sent, or -1 when nothing was served
-// or no recorded attempt was sent. It never picks a skipped attempt: one
-// was never dispatched, so it cannot have served, and pricing the answer on
+// or no recorded attempt was sent. It never picks a skipped attempt or one of
+// a provider that could not be set up: neither was dispatched, so it cannot
+// have served, and pricing the answer on
 // it would charge its card (and its billing mode) for another attempt's
 // usage.
 func servingIndex(rc *models.RequestContext, attempts []models.Attempt) int {
@@ -506,7 +510,7 @@ func servingIndex(rc *models.RequestContext, attempts []models.Attempt) int {
 		}
 	}
 	for i := len(attempts) - 1; i >= 0; i-- {
-		if attempts[i].Outcome != models.OutcomeSkipped {
+		if attempts[i].Outcome != models.OutcomeSkipped && !attempts[i].NotSent {
 			return i
 		}
 	}

@@ -22,6 +22,7 @@ vi.mock("src/utils/axios", async () => {
       project: {
         projectExperimentDetail: (id) => path("/tracer/project/{id}/", { id }),
         projectObserveList: "/tracer/project/list_projects/",
+        listProjects: () => "/tracer/project/list_project_ids/",
       },
     },
   };

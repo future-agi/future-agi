@@ -68,6 +68,8 @@ func TestCallCostOfASkippedOnlyRecordIsTheRequestsBilling(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			rc := call(t, 0)
 			rc.Metadata["billing_mode"] = mode
+			rc.AddAttempt(models.Attempt{Kind: models.AttemptPrimary, Provider: "gone", Model: "m",
+				Outcome: models.OutcomeError, NotSent: true})
 			for range 3 {
 				rc.AddAttempt(models.Attempt{Kind: models.AttemptModelFallback, Provider: "p", Model: "skipped",
 					Outcome: models.OutcomeSkipped, Reason: models.ReasonPolicy})

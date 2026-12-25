@@ -69,8 +69,8 @@ func TestTriggerWorkerRetries(t *testing.T) {
 		}
 	}
 	page, err := s.Deliveries(context.Background(), scope, sub.ID, "", 0)
-	if err != nil || len(page.Items) != 1 || page.Items[0].Status != "failed" || page.Items[0].Error != "receiver_unavailable" {
-		t.Fatalf("receipt=%+v %v", page, err)
+	if err != nil || len(page.Items) != 0 || page.WaitingCount != 1 || page.Waiting[0].Error != "receiver_unavailable" || !page.Waiting[0].NextAttemptAt.Equal(start.Add(2*time.Minute)) {
+		t.Fatalf("waiting=%+v %v", page, err)
 	}
 }
 func TestTriggerWorkerRunID(t *testing.T) {
@@ -130,8 +130,16 @@ func TestTriggerWorkerRejectsChangedBindings(t *testing.T) {
 				}
 				return
 			}
-			workerStep(t, w, scope.Org, true)
+			// A trigger that is off is not asked for its events; one that is
+			// switched off during the attempt keeps the event, unsent.
+			workerStep(t, w, scope.Org, change != "disabled")
 			state, _ := s.Snapshot(context.Background(), scope.Org)
+			if change != "revoked" {
+				if len(*sent) != 0 || len(state.Jobs) != 1 || len(state.Receipts[sub.ID]) != 0 {
+					t.Fatalf("switched off: sent=%v state=%+v", *sent, state)
+				}
+				return
+			}
 			if len(*sent) != 0 || len(state.Jobs) != 0 || len(state.Receipts[sub.ID]) != 1 || state.Receipts[sub.ID][0].Status != "rejected" {
 				t.Fatalf("sent=%v state=%+v", *sent, state)
 			}
@@ -246,8 +254,7 @@ func TestTriggerWorkerRejectsBindingChangesDuringSigning(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rows := state.Receipts[sub.ID]
-			if !signed || !refreshed || len(*sent) != 0 || len(state.Jobs) != 0 || len(rows) != 1 || rows[0].ID != id || rows[0].Status != "rejected" || rows[0].RunID != "" {
+			if _, waits := state.Jobs[id]; !signed || !refreshed || len(*sent) != 0 || !waits || len(state.Receipts[sub.ID]) != 0 {
 				t.Fatalf("signed=%v refreshed=%v sent=%v state=%+v", signed, refreshed, *sent, state)
 			}
 		})
@@ -359,8 +366,8 @@ func TestTriggerWorkerConcurrentClaims(t *testing.T) {
 func TestTriggerWorkerDeadlineAndCancelledSend(t *testing.T) {
 	w, s, _, scope, sub, now, sent := workerFixture(t, 202)
 	enqueueWorker(t, s, scope)
-	*now = now.Add(120 * time.Second)
-	workerStep(t, w, scope.Org, true)
+	*now = now.Add(deliveryWindow + deliveryGrace)
+	workerStep(t, w, scope.Org, false) // It ends without an attempt.
 	page, _ := s.Deliveries(context.Background(), scope, sub.ID, "", 0)
 	if len(*sent) != 0 || len(page.Items) != 1 || page.Items[0].Error != "delivery_expired" {
 		t.Fatalf("deadline=%+v sent=%v", page, *sent)
@@ -431,7 +438,7 @@ func TestTriggerWorkerTerminalAndSafeFailures(t *testing.T) {
 		workerStep(t, w, scope.Org, true)
 	}
 	page, _ = s.Deliveries(context.Background(), scope, sub.ID, "", 0)
-	if len(*sent) != 0 || len(page.Items) != 1 || page.Items[0].Error != "signing_unavailable" {
+	if len(*sent) != 0 || page.WaitingCount != 1 || page.Waiting[0].Error != "signing_unavailable" {
 		t.Fatalf("unsafe signing failure=%+v", page)
 	}
 }

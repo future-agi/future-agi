@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useReducer, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -22,10 +22,12 @@ import {
 import { newIdempotencyKey } from "../../api/idempotency";
 import { isBusy } from "../../lib/format";
 import {
+  DangerButton,
   FeedbackBanners,
   MONO_FONT,
   RoleReadOnlyNotice,
   SettingsCard,
+  Unread,
   errorText,
   formatBytes,
   formatUsdMicros,
@@ -35,7 +37,8 @@ import {
 
 function ComputeSizeCard({ deployment, canManage, onUpdated }) {
   const api = useDeploymentsApi();
-  const [sizes, setSizes] = useState([]);
+  const [sizes, setSizes] = useState(null);
+  const [tries, readAgain] = useReducer((n) => n + 1, 0);
   const [selected, setSelected] = useState(deployment.size || "");
   const [unavailable, setUnavailable] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -49,18 +52,21 @@ function ComputeSizeCard({ deployment, canManage, onUpdated }) {
   useEffect(() => {
     let cancelled = false;
     if (typeof api?.listSizes !== "function") return undefined;
+    setError("");
     api
       .listSizes()
       .then((rows) => {
         if (!cancelled) setSizes(Array.isArray(rows) ? rows : []);
       })
       .catch((err) => {
-        if (!cancelled && isFeatureUnavailable(err)) setUnavailable(true);
+        if (cancelled) return;
+        if (isFeatureUnavailable(err)) setUnavailable(true);
+        else setError(errorText(err, "Failed to load the sizes."));
       });
     return () => {
       cancelled = true;
     };
-  }, [api]);
+  }, [api, tries]);
 
   const handleSave = async () => {
     if (!deployment.liveRevision || typeof api?.changeSize !== "function") return;
@@ -94,7 +100,7 @@ function ComputeSizeCard({ deployment, canManage, onUpdated }) {
         <Typography typography="s2" color="text.secondary">
           Custom compute sizes are not enabled for this workspace.
         </Typography>
-      ) : sizes.length === 0 ? (
+      ) : !sizes?.length ? (
         <Typography typography="s2" color="text.secondary">
           Current size: {deployment.size || "Default"}
         </Typography>
@@ -134,7 +140,12 @@ function ComputeSizeCard({ deployment, canManage, onUpdated }) {
           </Button>
         </Box>
       )}
-      <FeedbackBanners error={error} notice={notice} testIdPrefix="compute-size" />
+      <FeedbackBanners
+        error={error}
+        notice={notice}
+        onRefresh={sizes ? undefined : readAgain}
+        testIdPrefix="compute-size"
+      />
     </SettingsCard>
   );
 }
@@ -147,7 +158,8 @@ ComputeSizeCard.propTypes = {
 
 function PersistentVolumesCard({ deployment, canManage }) {
   const api = useDeploymentsApi();
-  const [volumes, setVolumes] = useState([]);
+  // Undefined while they are being read; null when they could not be read.
+  const [volumes, setVolumes] = useState(undefined);
   const [unavailable, setUnavailable] = useState(false);
   const [mountPath, setMountPath] = useState("/data");
   const [sizeGiB, setSizeGiB] = useState("10");
@@ -158,13 +170,15 @@ function PersistentVolumesCard({ deployment, canManage }) {
 
   const load = async () => {
     if (typeof api?.listVolumes !== "function") return;
+    setError("");
     try {
       const rows = await api.listVolumes(deployment.id);
       setVolumes(Array.isArray(rows) ? rows : []);
       setUnavailable(false);
     } catch (err) {
-      if (isFeatureUnavailable(err)) setUnavailable(true);
+      if (!volumes && isFeatureUnavailable(err)) setUnavailable(true);
       else setError(errorText(err, "Failed to load persistent volumes."));
+      setVolumes((before) => before ?? null);
     }
   };
 
@@ -234,6 +248,8 @@ function PersistentVolumesCard({ deployment, canManage }) {
         <Typography typography="s2" color="text.secondary">
           Persistent volumes are not configured for this workspace.
         </Typography>
+      ) : !volumes ? (
+        <Unread error={error} />
       ) : (
         <>
           {volumes.length === 0 ? (
@@ -332,7 +348,12 @@ function PersistentVolumesCard({ deployment, canManage }) {
           ) : null}
         </>
       )}
-      <FeedbackBanners error={error} notice={notice} testIdPrefix="volumes" />
+      <FeedbackBanners
+        error={error}
+        notice={notice}
+        onRefresh={volumes ? undefined : load}
+        testIdPrefix="volumes"
+      />
     </SettingsCard>
   );
 }
@@ -544,6 +565,7 @@ RunLimitsAndLogRetentionCard.propTypes = {
 function ModelSpendLimitCard({ deployment, canManage }) {
   const api = useDeploymentsApi();
   const [view, setView] = useState(null);
+  const [tries, readAgain] = useReducer((n) => n + 1, 0);
   const [usdInput, setUsdInput] = useState("");
   const [unavailable, setUnavailable] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -553,11 +575,12 @@ function ModelSpendLimitCard({ deployment, canManage }) {
   useEffect(() => {
     let cancelled = false;
     if (typeof api?.getModelSpendLimit !== "function") return undefined;
+    setError("");
     api
       .getModelSpendLimit(deployment.id)
       .then((res) => {
         if (cancelled) return;
-        setView(res);
+        setView(res ?? {});
         setUsdInput(
           res?.monthlyLimitMicros
             ? String(res.monthlyLimitMicros / 1_000_000)
@@ -572,7 +595,7 @@ function ModelSpendLimitCard({ deployment, canManage }) {
     return () => {
       cancelled = true;
     };
-  }, [api, deployment.id]);
+  }, [api, deployment.id, tries]);
 
   const handleSave = async (clear = false) => {
     if (typeof api?.setModelSpendLimit !== "function") return;
@@ -616,9 +639,11 @@ function ModelSpendLimitCard({ deployment, canManage }) {
         <Typography typography="s2" color="text.secondary">
           Model spend limits are not enabled on this server.
         </Typography>
+      ) : !view ? (
+        <Unread error={error} />
       ) : (
         <>
-          {view ? (
+          {view.state ? (
             <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center" }}>
               <Chip
                 size="small"
@@ -661,21 +686,26 @@ function ModelSpendLimitCard({ deployment, canManage }) {
               {saving ? "Saving…" : "Save limit"}
             </Button>
             {view?.monthlyLimitMicros ? (
-              <Button
-                size="small"
-                variant="outlined"
+              <DangerButton
+                title="Remove the monthly limit?"
+                description={`What ${deployment.name} spends on models is no longer stopped at ${formatUsdMicros(view.monthlyLimitMicros)} a month.`}
                 color="inherit"
                 disabled={!canManage || saving}
-                onClick={() => handleSave(true)}
-                data-testid="model-spend-limit-clear"
+                onConfirm={() => handleSave(true)}
+                testId="model-spend-limit-clear"
               >
                 Remove limit
-              </Button>
+              </DangerButton>
             ) : null}
           </Box>
         </>
       )}
-      <FeedbackBanners error={error} notice={notice} testIdPrefix="model-spend-limit" />
+      <FeedbackBanners
+        error={error}
+        notice={notice}
+        onRefresh={view ? undefined : readAgain}
+        testIdPrefix="model-spend-limit"
+      />
     </SettingsCard>
   );
 }
@@ -896,16 +926,16 @@ function BuildAndExecCard({ deployment, canManage, onUpdated }) {
             Save hook
           </Button>
           {existingPre ? (
-            <Button
-              size="small"
-              variant="outlined"
+            <DangerButton
+              title="Turn off the pre-deploy command?"
+              description="The next deploys go live without running it first. The command is not kept: to turn it on again, enter it again."
               color="inherit"
               disabled={!canManage || pending}
-              onClick={() => handleSavePreDeploy(true)}
-              data-testid="pre-deploy-clear"
+              onConfirm={() => handleSavePreDeploy(true)}
+              testId="pre-deploy-clear"
             >
               Turn off
-            </Button>
+            </DangerButton>
           ) : null}
         </Box>
 
@@ -926,7 +956,8 @@ function BuildAndExecCard({ deployment, canManage, onUpdated }) {
               Build cache
             </Typography>
             <Typography typography="s3" color="text.secondary">
-              Evict cached dependency layers so the next deploy performs a clean build.
+              Packages kept from earlier builds. Without them the next deploy
+              fetches everything again and takes longer. What runs now stays.
             </Typography>
           </Box>
           <Button
@@ -993,16 +1024,15 @@ function BuildAndExecCard({ deployment, canManage, onUpdated }) {
               Save registry
             </Button>
             {deployment.privateRegistry ? (
-              <Button
-                size="small"
-                variant="outlined"
-                color="error"
+              <DangerButton
+                title="Clear the private registry?"
+                description="The next build no longer looks there for packages, and can fail without them. The credential in the vault stays."
                 disabled={!canManage || pending}
-                onClick={() => handleSavePrivateRegistry(true)}
-                data-testid="private-registry-clear"
+                onConfirm={() => handleSavePrivateRegistry(true)}
+                testId="private-registry-clear"
               >
                 Clear
-              </Button>
+              </DangerButton>
             ) : null}
           </Box>
         </Box>
@@ -1090,24 +1120,29 @@ BuildAndExecCard.propTypes = {
 
 function ScalingEventsCard({ deployment }) {
   const api = useDeploymentsApi();
-  const [events, setEvents] = useState([]);
+  const [events, setEvents] = useState(null);
+  const [error, setError] = useState("");
+  const [tries, readAgain] = useReducer((n) => n + 1, 0);
   const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     if (typeof api?.listScalingEvents !== "function") return undefined;
+    setError("");
     api
       .listScalingEvents(deployment.id)
       .then((rows) => {
         if (!cancelled) setEvents(Array.isArray(rows) ? rows : []);
       })
       .catch((err) => {
-        if (!cancelled && isFeatureUnavailable(err)) setUnavailable(true);
+        if (cancelled) return;
+        if (isFeatureUnavailable(err)) setUnavailable(true);
+        else setError(errorText(err, "Failed to load autoscaling decisions."));
       });
     return () => {
       cancelled = true;
     };
-  }, [api, deployment.id]);
+  }, [api, deployment.id, tries]);
 
   return (
     <SettingsCard
@@ -1119,6 +1154,8 @@ function ScalingEventsCard({ deployment }) {
         <Typography typography="s2" color="text.secondary">
           Autoscaling history is unavailable while autoscaling is disabled.
         </Typography>
+      ) : !events ? (
+        <Unread error={error} />
       ) : events.length === 0 ? (
         <Typography typography="s2" color="text.secondary">
           No autoscaling events recorded yet.
@@ -1155,6 +1192,11 @@ function ScalingEventsCard({ deployment }) {
           </Table>
         </Box>
       )}
+      <FeedbackBanners
+        error={error}
+        onRefresh={readAgain}
+        testIdPrefix="scaling-events"
+      />
     </SettingsCard>
   );
 }

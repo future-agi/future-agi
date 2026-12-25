@@ -10,6 +10,8 @@ import Typography from "@mui/material/Typography";
 
 import { DEPLOYMENT_TIER_LIMITS } from "src/sections/settings/PricingV3/constants";
 
+import { TRACES_NOT_SENT } from "../lib/observeState";
+
 /**
  * What the engine builds: a project with omega.studio.json, omega.workflow.json
  * or omega.agent.json, and a langgraph.json whose graphs are JS or TS (EE
@@ -147,6 +149,8 @@ function answerTo(detected, offered, langgraphReleased) {
 export default function AnyAgentFrameworkPanel({
   tracingEnabled: controlledTracing,
   onToggleTracing,
+  tracesSent,
+  installsPackages,
   cliReleased = false,
   langgraphReleased = false,
 }) {
@@ -208,6 +212,16 @@ export default function AnyAgentFrameworkPanel({
               A project folder with its project file at the top level. Paste a
               project file to check it first.
             </Typography>
+            {installsPackages === false && (
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                data-testid="no-packages-note"
+              >
+                This server adds no packages to a project: one whose
+                package.json names some that it needs cannot be deployed here.
+              </Typography>
+            )}
           </Box>
           {cliReleased && (
             <Typography
@@ -334,6 +348,7 @@ export default function AnyAgentFrameworkPanel({
               <Checkbox
                 size="small"
                 checked={tracingEnabled}
+                disabled={tracesSent === false && !tracingEnabled}
                 onChange={(e) => handleTracingChange(e.target.checked)}
                 inputProps={{ "data-testid": "preflight-tracing-checkbox" }}
               />
@@ -350,6 +365,15 @@ export default function AnyAgentFrameworkPanel({
             {showLimits ? "Hide plan limits" : "View plan limits"}
           </Button>
         </Box>
+        {tracesSent === false && (
+          <Typography
+            typography="s2"
+            color="text.secondary"
+            data-testid="preflight-tracing-not-sent"
+          >
+            {TRACES_NOT_SENT}
+          </Typography>
+        )}
 
         {showLimits && (
           <Box
@@ -420,6 +444,10 @@ export default function AnyAgentFrameworkPanel({
 AnyAgentFrameworkPanel.propTypes = {
   tracingEnabled: PropTypes.bool,
   onToggleTracing: PropTypes.func,
+  /** Whether traces can reach Observe (lib/observeState.js). */
+  tracesSent: PropTypes.bool,
+  /** Whether the server installs packages; undefined when it does not say. */
+  installsPackages: PropTypes.bool,
   cliReleased: PropTypes.bool,
   /** LangGraph.js projects deploy here (OMEGA_PART.DEPLOY_LANGGRAPH_JS). */
   langgraphReleased: PropTypes.bool,

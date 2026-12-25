@@ -60,6 +60,8 @@ type Deps struct {
 	// Prices is an endpoint's price card (the gateway's injected prices); nil
 	// leaves every model unpriced.
 	Prices models.PriceLookup
+	// OwnKeyPrices is Prices for a call on an own key; nil reads Prices.
+	OwnKeyPrices models.PriceLookup
 	// MaxOutput is a model's max output tokens, 0 when unknown.
 	MaxOutput func(providerID, model string) int
 	// OrgConfig is an org's stored config, for calls that reach the plugin
@@ -95,6 +97,9 @@ func New(deps Deps) *Plugin {
 // without Redis.
 func (p *Plugin) Scopes() *Scopes { return p.scopes }
 
+// Compile-time check that Plugin implements AttemptHold for fallback/failover hops.
+var _ pipeline.AttemptHold = (*Plugin)(nil)
+
 func (p *Plugin) Name() string      { return "agentbudget" }
 func (p *Plugin) Priority() int     { return Priority }
 func (p *Plugin) PostPriority() int { return settlementPriority }
@@ -122,6 +127,8 @@ type runState struct {
 
 	skipStore bool // nothing to hold: no store and no budget sent, or fail-open
 	reserved  bool
+	provider  string // route last checked and admitted
+	model     string
 	estMicros int64 // the call's worst case, as held
 	estPriced bool
 	done      atomic.Bool // settled or voided
@@ -257,10 +264,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		// The request is pinned by now. A per-call cap may refuse it, not
 		// silently reprice or clamp a payload whose daily hold already exists.
 		if st.capMicros >= 0 && est.micros > st.capMicros {
-			if st.capFromBudget {
-				return pipeline.ResultError(st.budgetExhausted(est.micros, st.capMicros, st.capRunLimit))
-			}
-			return pipeline.ResultError(ErrCallCapExceeded(st.scope, est.micros, st.capMicros))
+			return pipeline.ResultError(est.overCap(rc, st))
 		}
 	} else if apiErr := p.fit(rc, st, &est); apiErr != nil {
 		return pipeline.ResultError(apiErr)
@@ -268,6 +272,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	if apiErr := p.hold(ctx, rc, st, est); apiErr != nil {
 		return pipeline.ResultError(apiErr)
 	}
+	st.provider, st.model = rc.Provider, modelOf(rc)
 	return pipeline.ResultContinue()
 }
 
@@ -311,7 +316,7 @@ func (p *Plugin) hold(ctx context.Context, rc *models.RequestContext, st *runSta
 		return p.unavailable(rc, st, err)
 	}
 	if refusal != nil {
-		return refusal
+		return est.explain(refusal, res.RemainingMicros())
 	}
 	st.reserved, st.estMicros, st.estPriced = true, est.micros, est.priced
 	if st.strict != nil {

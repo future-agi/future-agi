@@ -39,7 +39,12 @@ func initSpendGuard(d *wiringDeps) error {
 		return fmt.Errorf("spend guard alert egress dialer: %w", err)
 	}
 	m := d.cfg.Managed
-	guard := spendguard.NewGuard(redisstate.NewSpendGuardStore(d.redis, ""), m.SpendGuard)
+	store := redisstate.NewSpendGuardStore(d.redis, "")
+	if d.cfg.Redis.QuotaURL != "" {
+		// The platform's spend pauses are where its other usage pauses are.
+		store.ReadSpendPauseWith(d.quota.SpendPaused)
+	}
+	guard := spendguard.NewGuard(store, m.SpendGuard)
 	d.spendGuard = guard
 	// The same managed.* values the credits plugin holds with (initCredits).
 	est := &spendguard.Estimator{Settings: creditsplugin.Settings{
@@ -78,10 +83,15 @@ func initSpendGuard(d *wiringDeps) error {
 			}
 			return srv.TenantStore.Get(orgID)
 		})
+		sender := d.alertSender
+		if sender == nil {
+			sender = alertpkg.NewSender()
+			d.alertSender = sender
+		}
 		guard.SetAlerter(func(ev spendguard.AnomalyEvent) {
 			h.Deps().Events(spendguard.EventKindAnomaly, ev)
 			if channels, names := anomalyChannels(d.cfg.Alerting, srv.TenantStore, orgEgress, ev.OrgID); len(names) > 0 {
-				go sendAnomalyAlert(channels, names, ev)
+				sendAnomalyAlert(sender, channels, names, ev)
 			}
 		})
 		srv.SetSpendGuard(guard)
@@ -150,8 +160,9 @@ func anomalyChannels(global config.AlertingConfig, tenants *tenant.Store, orgEgr
 // sendAnomalyAlert delivers ev to the named channels through the alerting
 // package, as a rule named managed_spend.anomaly over the metric that tripped
 // (labelled with the org, so the operator's channels can tell orgs apart), at
-// the threshold it crossed.
-func sendAnomalyAlert(channels map[string]alertpkg.Channel, names []string, ev spendguard.AnomalyEvent) {
+// the threshold it crossed. When sender is non-nil it sends in the background
+// with panic recovery, concurrency bounds, and graceful shutdown draining.
+func sendAnomalyAlert(sender *alertpkg.Sender, channels map[string]alertpkg.Channel, names []string, ev spendguard.AnomalyEvent) {
 	metric, value, threshold := "managed_spend_usd_5m", ev.Spend5mUSD, max(1, 10*ev.TrailingAvg5mUSD)
 	if ev.Reason == spendguard.AnomalyHourlyThreshold {
 		metric, value, threshold = "managed_spend_usd_1h", ev.Spend1hUSD, ev.AlertUSDPerHour
@@ -160,5 +171,9 @@ func sendAnomalyAlert(channels map[string]alertpkg.Channel, names []string, ev s
 	rule := alertpkg.NewRule(spendguard.EventKindAnomaly, metric, ">", threshold, 5*time.Minute, 0, names)
 	mgr := alertpkg.NewManagerWithChannels([]*alertpkg.Rule{rule}, channels)
 	mgr.Record(metric, value)
+	if sender != nil {
+		sender.Evaluate(ev.OrgID, mgr)
+		return
+	}
 	mgr.Evaluate()
 }

@@ -113,7 +113,53 @@ describe("a bundle written by `omega deploy bundle --out`", () => {
   it("refuses a file that is not gzip", async () => {
     await expect(
       readBundleArchive(new File(["not gzip"], "p.tar.gz")),
-    ).rejects.toThrow(/not a gzip-compressed tar/);
+    ).rejects.toThrow(/not a \.tar\.gz archive/);
+  });
+
+  it("says what a file that can't be unpacked is, and what to do", async () => {
+    const whole = fromBase64(fixture.cli.archiveBase64);
+    const damaged = whole.slice();
+    damaged.fill(0xff, 20, 60);
+    const pack =
+      "Choose the project folder instead, or run this in the folder above it, with your folder's name after -C: tar --exclude=node_modules --exclude=.git -czf project.tar.gz -C project .";
+    const again =
+      "This .tar.gz is cut off or damaged. Download or pack it again, or choose the project folder instead.";
+    for (const [bytes, message] of [
+      ["PK\x03\x04 a zip file", `This file is not a .tar.gz archive. ${pack}`],
+      ["", `This file is empty. ${pack}`],
+      [whole.slice(0, whole.length / 2), again],
+      [damaged, again],
+    ])
+      await expect(
+        readBundleArchive(new File([bytes], "p.tar.gz")),
+      ).rejects.toThrow(new BundleError(message));
+  });
+});
+
+describe("the packages that a deploy would install", () => {
+  const studio = { "omega.studio.json": '{"name":"desk","entries":[{"id":"order"}]}' };
+  it.each([
+    [
+      "what the project needs to run, without what the server brings along",
+      JSON.stringify({
+        dependencies: { zod: "^3", "@omega/core": "*" },
+        optionalDependencies: { "date-fns": "4.1.0", zod: "^3" },
+        devDependencies: { typescript: "^5" },
+      }),
+      ["date-fns", "zod"],
+    ],
+    ["nothing", '{"type":"module"}', []],
+    ["nothing where the file cannot be read", "{", []],
+    ["nothing where the list is none", '{"dependencies":["zod"]}', []],
+  ])("are %s", async (_name, text, packages) => {
+    const bundle = await bundleFolder(
+      picked({ ...studio, "package.json": text }, "desk"),
+    );
+    expect(bundle.packages).toEqual(packages);
+    const again = await readBundleArchive(
+      new File([bundle.archive], "desk.tar.gz"),
+    );
+    expect(again.packages).toEqual(packages);
   });
 });
 
@@ -199,7 +245,7 @@ describe("a LangGraph.js project (root langgraph.json, no omega.studio.json)", (
       bundleFolder(picked({ "src/index.ts": "export {};\n" }, "app")),
     ).rejects.toThrow(
       new BundleError(
-        "This folder has no omega.studio.json, omega.workflow.json, omega.agent.json or langgraph.json at its top level, so it is not an Omega project. Pick the folder that holds one, or add an omega.studio.json that names your entry; the sample project shows one.",
+        "This folder has no omega.studio.json, omega.workflow.json, omega.agent.json or langgraph.json at its top level, so it is not an Omega project. Pick the folder that holds one, or add an omega.studio.json that names a JavaScript or TypeScript entry; the sample project shows one.",
       ),
     );
     await expect(
@@ -239,7 +285,7 @@ describe("a LangGraph.js project (root langgraph.json, no omega.studio.json)", (
       readBundleArchive(new File([none], "none.tar.gz")),
     ).rejects.toThrow(
       new BundleError(
-        "This archive has no omega.studio.json, omega.workflow.json, omega.agent.json or langgraph.json at its root, so it is not an Omega project bundle. Pack it from inside the project: tar -czf project.tar.gz -C project .",
+        "This archive has no omega.studio.json, omega.workflow.json, omega.agent.json or langgraph.json at its root, so it is not an Omega project bundle. Choose the project folder instead, or run this in the folder above it, with your folder's name after -C: tar --exclude=node_modules --exclude=.git -czf project.tar.gz -C project .",
       ),
     );
   });
@@ -548,6 +594,44 @@ describe("archives of other tools", () => {
     expect(await gunzip(bundle.archive)).toEqual(await clean());
   });
 
+  it.each([
+    ["sent as it came", ""],
+    ["packed again", "./"],
+  ])(
+    "goes by the newer copy of a file that was added at the end: %s",
+    async (_way, prefix) => {
+      // `tar -r` leaves the older copy where it was.
+      const newer = JSON.stringify({
+        name: "newer",
+        entries: [{ id: "reply", module: "./reply.ts" }],
+      });
+      const file = await pack(
+        ...project(prefix),
+        member(`${prefix}omega.studio.json`, "0", newer),
+      );
+      const bundle = await readBundleArchive(file);
+      expect(bundle.manifest).toMatchObject({
+        name: "newer",
+        entries: [{ id: "reply" }],
+      });
+      expect(bundle.files).toEqual([
+        { path: "omega.studio.json", size: newer.length },
+        { path: "run.sh", size: FILES["run.sh"].length },
+      ]);
+      if (prefix === "") expect(bundle.archive).toEqual(await readBytes(file));
+      else
+        expect(
+          readTarMembers(await gunzip(bundle.archive)).map(({ path, data }) => [
+            path,
+            new TextDecoder().decode(data),
+          ]),
+        ).toEqual([
+          ["omega.studio.json", newer],
+          ["run.sh", FILES["run.sh"]],
+        ]);
+    },
+  );
+
   it("still refuses a path that leaves the project, also from a long-name header", async () => {
     await expect(
       readBundleArchive(await pack(...project(), member("../x", "0", "x"))),
@@ -561,6 +645,53 @@ describe("archives of other tools", () => {
         ),
       ),
     ).rejects.toThrow(BundleError);
+  });
+
+  it("leaves .env and key files out of an archive that is fine otherwise", async () => {
+    const secret = [
+      member(".env", "0", "STORE_KEY=not-a-real-key"),
+      member("certs/server.key", "0", "not a real key"),
+      member("config/.env.production", "0", "x"),
+    ];
+    const bundle = await readBundleArchive(await pack(...secret, ...project()));
+    // The same bundle as without them, so nothing of them is sent.
+    expect(await gunzip(bundle.archive)).toEqual(await clean());
+    expect(bundle.files.map((file) => file.path)).toEqual([
+      "omega.studio.json",
+      "run.sh",
+    ]);
+    expect(bundle.excluded).toEqual([
+      { path: ".env", reason: "may hold secrets" },
+      { path: "certs/server.key", reason: "may hold secrets" },
+      { path: "config/.env.production", reason: "may hold secrets" },
+    ]);
+  });
+
+  it("leaves only those out: dependencies packed on purpose stay", async () => {
+    const packed = [
+      member("node_modules/tls/roots.pem", "0", "published"),
+      member("node_modules/tls/index.js", "0", "x"),
+      member(".env.example", "0", "STORE_KEY="),
+    ];
+    const file = await pack(...packed, ...project());
+    const untouched = await readBundleArchive(file);
+    expect(untouched.archive).toEqual(await readBytes(file));
+    expect(untouched.files).toHaveLength(5);
+    expect(untouched.excluded).toEqual([]);
+
+    const bundle = await readBundleArchive(
+      await pack(...packed, member(".env", "0", "x"), ...project()),
+    );
+    expect(bundle.files.map((item) => item.path)).toEqual([
+      ".env.example",
+      "node_modules/tls/index.js",
+      "node_modules/tls/roots.pem",
+      "omega.studio.json",
+      "run.sh",
+    ]);
+    expect(bundle.excluded).toEqual([
+      { path: ".env", reason: "may hold secrets" },
+    ]);
   });
 
   it("sends an archive that needs nothing changed as it came", async () => {

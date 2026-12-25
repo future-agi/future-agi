@@ -13,12 +13,18 @@ Per item, in order, the first failure wins:
 5. the org exists -> ``unknown_org``;
 6. the workspace is in the org -> ``workspace_not_in_org``;
 7. the catalog (price-catalog-v1 section 1) knows the dimension and event type,
-   maps one to the other, and agrees on product and unit; and
+   maps one to the other, and agrees on product and unit (``platform`` stands for
+   every product of the catalog that this contract has no name for). A dimension
+   that is called by one of its event types is stored under its own name, so that
+   the event has one id under both; and
    ``gateway_managed_spend`` maps only to a ``prepaid_only`` dimension (UMP d);
 8. ``occurred_at <= received_at + 5 min`` and ``received_at - occurred_at <= 35 days``;
 9. ``INSERT ... ON CONFLICT (event_id) DO NOTHING``: an equal ``payload_sha256`` is
    ``duplicate``, a different one ``idempotency_conflict``. The stored row is
    never overwritten.
+
+Without a catalog nothing can be checked, and a refusal is final for a producer
+outside: ``CatalogMissing`` (503) is raised for its whole request instead.
 
 Every refusal is a ``UsageEventRefusal`` row and a
 ``usage_ingest_refused_total{reason,system}`` alarm (structlog plus a tagged
@@ -46,6 +52,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 from django.db import IntegrityError, transaction
 from django.utils import timezone
+from rest_framework.exceptions import APIException
 
 from tfc.logging.sentry import capture_message
 
@@ -94,6 +101,14 @@ class _Refused(Exception):
         super().__init__(reason)
         self.reason = reason
         self.detail = detail
+
+
+class CatalogMissing(APIException):
+    """No price catalog can be read here. The producer keeps its events."""
+
+    status_code = 503
+    default_detail = "The price catalog is unavailable."
+    default_code = "unavailable"
 
 
 def derive_event_id(name: str) -> str:
@@ -152,6 +167,33 @@ def payload_sha256(event: dict[str, Any]) -> str:
 
 def token_sha256(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+@lru_cache(maxsize=1)
+def _contract_products() -> frozenset[str]:
+    schema = json.loads((CONTRACTS_DIR / "usage-event-v1.schema.json").read_text())
+    return frozenset(schema["$defs"]["Product"]["enum"])
+
+
+def _names_product(sent: str, product: str) -> bool:
+    """Whether a producer can only mean the catalog's ``product`` by ``sent``."""
+    return sent == product or (
+        sent == "platform" and product not in _contract_products()
+    )
+
+
+def _by_its_own_name(item: dict[str, Any], catalog: Any) -> dict[str, Any]:
+    """``item`` with the dimension's own name where the producer uses the name of
+    one of its event types. The id and the fingerprint are taken from this form: an
+    event that comes again under the other name is a duplicate."""
+    sent = item["dimension"]
+    own = catalog.event_types.get(sent)
+    if own is None or sent in catalog.dimensions:
+        return item
+    named = {**item, "dimension": own}
+    if item["event_type"] == sent and catalog.event_types.get(own) == own:
+        named["event_type"] = own
+    return named
 
 
 @lru_cache(maxsize=1)
@@ -347,6 +389,8 @@ def _check(item: Any, *, credential, system_in_process, received_at) -> dict[str
         raise _Refused("workspace_not_in_org", "the workspace is not in the org")
     occurred = _instant(item["occurred_at"])
     catalog = rating.catalog_for_validation(occurred)
+    if catalog is not None:
+        item = _by_its_own_name(item, catalog)
     dimension = catalog.dimensions.get(item["dimension"]) if catalog else None
     if catalog is None or dimension is None:
         raise _Refused(
@@ -368,7 +412,7 @@ def _check(item: Any, *, credential, system_in_process, received_at) -> dict[str
             "event_type_dimension_mismatch",
             "UMP guard d: managed spend is prepaid only",
         )
-    if dimension.product != product:
+    if not _names_product(product, dimension.product):
         raise _Refused(
             "product_mismatch", f"{dimension.id} is product {dimension.product}"
         )
@@ -393,6 +437,7 @@ def _check(item: Any, *, credential, system_in_process, received_at) -> dict[str
         client_event_id=event_id,
     )
     return {
+        "item": item,
         "event_id": event_id,
         "storage_event_id": storage_event_id,
         "org": org,
@@ -543,6 +588,36 @@ def _refuse(
     return IngestItemResult(index, event_id, "refused", reason, detail or None)
 
 
+def check_event(
+    item: Any, *, credential: Any, received_at: datetime | None = None
+) -> IngestItemResult:
+    """What ``ingest_events`` would answer for ``item`` now. Writes nothing."""
+    from ee.usage.models.billing_ledger import UsageEventRecord
+    from ee.usage.models.usage import UsageEventLog
+
+    event_id = str(item.get("event_id")) if isinstance(item, dict) else None
+    try:
+        ok = _check(
+            item,
+            credential=credential,
+            system_in_process=None,
+            received_at=received_at or timezone.now(),
+        )
+        stored = UsageEventLog.objects.filter(
+            event_id__in=[ok["storage_event_id"], ok["event_id"]],
+            organization=ok["org"],
+        ).first()
+        if stored is None:
+            return IngestItemResult(0, event_id, "accepted")
+        record = UsageEventRecord.objects.filter(event=stored).first()
+        status = _classify_existing_event(stored, record, ok["item"], ok)
+        return IngestItemResult(0, event_id, status)
+    except _Refused as refused:
+        return IngestItemResult(
+            0, event_id, "refused", refused.reason, refused.detail or None
+        )
+
+
 def ingest_events(
     items: list[Any],
     *,
@@ -561,6 +636,11 @@ def ingest_events(
         raise ValueError(f"{in_process_system!r} is not an in-process system")
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_ITEMS:
         raise ValueError(f"an ingest carries 1 to {MAX_ITEMS} events")
+    from ee.usage.services import rating
+
+    if credential is not None and not rating.catalogs():
+        logger.error("usage_ingest_without_catalog", events=len(items))
+        raise CatalogMissing()
     received_at = received_at or timezone.now()
     results = []
     for index, item in enumerate(items):
@@ -576,7 +656,7 @@ def ingest_events(
                 system_in_process=in_process_system,
                 received_at=received_at,
             )
-            status = _store(item, ok, received_at)
+            status = _store(ok.get("item", item), ok, received_at)
             results.append(IngestItemResult(index, str(ok["event_id"]), status))
         except _Refused as refused:
             results.append(

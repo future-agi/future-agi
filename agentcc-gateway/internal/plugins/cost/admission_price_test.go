@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -440,5 +441,94 @@ func TestAnImageModelOverChatHasNoEstimate(t *testing.T) {
 	price := p.AdmissionPrice(rc, models.AttemptPrimary, "vertex_ai", model)
 	if price.Basis != PerToken || price.Card.Image <= 0 || price.Card.Billable() {
 		t.Errorf("admission price = %+v, want a card with its image price", price)
+	}
+}
+
+// A listed chat model with a price per image and price steps, which the price
+// table does not have: a call for text is held and recorded without the price
+// per image, also at the step. The steps of the listed card stay as they are.
+func TestAnUnusedImagePriceIsLeftOutOfTheSteps(t *testing.T) {
+	listed := models.PriceCard{Prompt: 2e-6, Completion: 10e-6, Image: 0.01, Source: models.PriceSourceCatalog,
+		Steps: &models.PriceSteps{List: []models.PriceStep{{MinPromptTokens: 200001, Card: models.PriceCard{Prompt: 4e-6, Completion: 20e-6, Image: 0.01}}}}}
+	db := modeldb.New(map[string]*modeldb.ModelInfo{"vercel/acme/m": {Provider: "vercel", Mode: modeldb.ModeChat}, "acme/m": {Provider: "vercel", Mode: modeldb.ModeChat}}, nil)
+	getDB := func() *modeldb.ModelDB { return db }
+	p := New(true, getDB, nil, nil)
+	p.SetPricer(NewPricer(getDB, func() models.PriceLookup {
+		return func(string, string, string) (models.PriceCard, bool) { return listed, true }
+	}))
+	call := func() *models.RequestContext {
+		rc := newRC("acme/m", 300000, 1000)
+		rc.Provider, rc.EndpointType, rc.Metadata["billing_mode"] = "vercel", "chat", models.BillingModeBYOK
+		rc.Request = &models.ChatCompletionRequest{Model: "acme/m"}
+		return rc
+	}
+	price := p.AdmissionPrice(call(), models.AttemptPrimary, "vercel", "acme/m")
+	if price.Basis != PerToken || !price.Card.Billable() || price.Card.At(300000, time.Now()).Prompt != 4e-6 {
+		t.Errorf("held at %+v, want the text prices with the step", price)
+	}
+	rc := call()
+	rc.Response.Choices = []models.Choice{{Message: models.Message{Role: "assistant", Content: []byte(`"hi"`)}}}
+	rc.AddAttempt(models.Attempt{Kind: models.AttemptPrimary, Provider: "vercel", Model: "acme/m", CredentialType: models.CredentialBYOK, Outcome: models.OutcomeSuccess})
+	p.ProcessResponse(context.Background(), rc)
+	if rc.Metadata["cost"] != "1.220000" {
+		t.Errorf("recorded %q from %s, want 1.220000", rc.Metadata["cost"], rc.Metadata["cost_source"])
+	}
+	if listed.Steps.List[0].Card.Image != 0.01 {
+		t.Error("the shared steps were changed")
+	}
+}
+
+// An organization's custom price on an access-group model alias applies to both
+// the admission hold and the recorded cost when the real model has no custom
+// price of its own, while a price on the real model still takes precedence and
+// model-fallback hops do not inherit the primary alias's price.
+func TestAccessGroupAliasCustomPriceAppliesToHoldAndRecord(t *testing.T) {
+	store := tenant.NewStore()
+	store.Set("org-1", &tenant.OrgConfig{CostTracking: &tenant.CostTrackingConfig{
+		Enabled: true,
+		CustomPricing: map[string]*tenant.CustomPricing{
+			"support-fast": {InputPerMTok: 10, OutputPerMTok: 20},
+		},
+	}})
+
+	p := fallbackPlugin(store, nil)
+	rc := answeredRC(t, "acme", "unlisted-house-model", `{"prompt_tokens":1000,"completion_tokens":100}`)
+	rc.Metadata["model_alias"] = "support-fast"
+
+	price := p.AdmissionPrice(rc, models.AttemptPrimary, "acme", "unlisted-house-model")
+	if price.Basis != PerToken {
+		t.Fatalf("admission basis = %v, want PerToken", price.Basis)
+	}
+	p.ProcessResponse(context.Background(), rc)
+
+	held := fmt.Sprintf("%.6f", 1000*price.Card.Prompt+100*price.Card.Completion)
+	if rc.Metadata["cost"] != "0.012000" || held != rc.Metadata["cost"] {
+		t.Errorf("alias price: held $%s, recorded $%s, want $0.012000 for both", held, rc.Metadata["cost"])
+	}
+	if rc.Metadata["cost_source"] != string(models.CostSourceOrgCustom) {
+		t.Errorf("cost_source = %q, want %q", rc.Metadata["cost_source"], models.CostSourceOrgCustom)
+	}
+
+	// A fallback hop down a model chain must not take the primary alias's price.
+	fbPrice := p.AdmissionPrice(rc, models.AttemptModelFallback, "acme", "unlisted-fallback-model")
+	if fbPrice.Basis != NoPrice {
+		t.Errorf("model fallback hop basis = %v, want NoPrice", fbPrice.Basis)
+	}
+
+	// When both real model and alias have custom prices, the real model wins.
+	store.Set("org-1", &tenant.OrgConfig{CostTracking: &tenant.CostTrackingConfig{
+		Enabled: true,
+		CustomPricing: map[string]*tenant.CustomPricing{
+			"support-fast":         {InputPerMTok: 10, OutputPerMTok: 20},
+			"unlisted-house-model": {InputPerMTok: 1, OutputPerMTok: 2},
+		},
+	}})
+	rc2 := answeredRC(t, "acme", "unlisted-house-model", `{"prompt_tokens":1000,"completion_tokens":100}`)
+	rc2.Metadata["model_alias"] = "support-fast"
+	realPrice := p.AdmissionPrice(rc2, models.AttemptPrimary, "acme", "unlisted-house-model")
+	p.ProcessResponse(context.Background(), rc2)
+	realHeld := fmt.Sprintf("%.6f", 1000*realPrice.Card.Prompt+100*realPrice.Card.Completion)
+	if rc2.Metadata["cost"] != "0.001200" || realHeld != rc2.Metadata["cost"] {
+		t.Errorf("real model precedence: held $%s, recorded $%s, want $0.001200 for both", realHeld, rc2.Metadata["cost"])
 	}
 }

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -349,6 +350,9 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 	events := streaming.NewEventReader(stream)
 	for {
 		ev, readErr := events.Next()
+		if !keepsAlive(ev) {
+			models.StreamStarted(ctx)
+		}
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the
 			// error event, it would hide that event from the client's parser.
@@ -411,6 +415,10 @@ func (h *Handlers) readAssistantsBody(w http.ResponseWriter, r *http.Request) ([
 			Message: fmt.Sprintf("Request body exceeds maximum size of %d bytes", h.maxBodySize),
 		})
 		return nil, false
+	}
+	// A body that is not JSON is refused, or sent, as it came.
+	if json.Valid(body) {
+		body = requestview.AssistantsOneKey(body)
 	}
 	return body, true
 }
@@ -894,7 +902,7 @@ func (h *Handlers) CreateRun(w http.ResponseWriter, r *http.Request) {
 	rc.IsStream = fields.Stream
 
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, fields.Stream)
 	defer cancel()
 
 	ap, err := h.resolveAssistantsProvider(ctx, rc)
@@ -1150,7 +1158,7 @@ func (h *Handlers) CreateThreadAndRun(w http.ResponseWriter, r *http.Request) {
 	rc.IsStream = fields.Stream
 
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, fields.Stream)
 	defer cancel()
 
 	ap, err := h.resolveAssistantsProvider(ctx, rc)
@@ -1207,7 +1215,7 @@ func (h *Handlers) SubmitToolOutputs(w http.ResponseWriter, r *http.Request) {
 	rc.IsStream = fields.Stream
 
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, fields.Stream)
 	defer cancel()
 
 	ap, err := h.resolveAssistantsProvider(ctx, rc)

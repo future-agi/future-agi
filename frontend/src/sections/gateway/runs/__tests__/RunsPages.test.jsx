@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { palette } from "src/theme/palette";
@@ -12,6 +12,7 @@ import { typography } from "src/theme/typography";
 
 import RunsSection from "../RunsSection";
 import RunDetailSection from "../RunDetailSection";
+import { runsApi } from "../testing/runsApi";
 import { grid, mountedGrids } from "../../logs/__tests__/fakeAgGrid";
 import {
   CELL_PADDING_PX,
@@ -35,8 +36,15 @@ const { mockGet, drawer } = vi.hoisted(() => ({
 }));
 vi.mock("src/utils/axios", () => ({
   default: { get: (...args) => mockGet(...args) },
-  endpoints: { gateway: { requestLogs: "/agentcc/request-logs/" } },
+  endpoints: {
+    gateway: {
+      requestLogs: "/agentcc/request-logs/",
+      agentRuns: "/agentcc/agent-runs/",
+      agentRunSummary: "/agentcc/agent-runs/summary/",
+    },
+  },
 }));
+vi.mock("../RunsLoggingNotice", () => ({ default: () => null }));
 vi.mock("../../logs/RequestDetailDrawer", () => ({
   default: (props) => {
     drawer.props = props;
@@ -133,23 +141,25 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("Runs list", () => {
-  it("groups the newest requests by run id and says which window it read", async () => {
-    mockGet.mockResolvedValue({ data: { count: 1234, results: ROWS } });
+  it("asks the server for the last 7 days, newest run first", async () => {
+    mockGet.mockImplementation(runsApi(ROWS));
     renderAt("/dashboard/gateway/runs");
     expect(
       screen.getByRole("heading", { level: 1, name: "Runs" }),
     ).toBeInTheDocument();
     await screen.findAllByRole("link", { name: "Open run" });
+    expect(mockGet).toHaveBeenCalledTimes(1);
     const [url, { params }] = mockGet.mock.calls[0];
-    expect(url).toBe("/agentcc/request-logs/");
-    expect(params).toMatchObject({
-      limit: 500,
+    expect(url).toBe("/agentcc/agent-runs/");
+    expect(params).toEqual({
       page: 1,
-      ordering: "-started_at",
+      limit: 50,
+      ordering: "-last_request_at",
+      days: 7,
     });
-    expect(
-      screen.getByText(/Runs in the newest 5 of 1,234 requests/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/^2 runs in the last 7 days\./)).toHaveTextContent(
+      "Counts cover the requests in this period; open a run for all of its requests.",
+    );
     const rows = within(screen.getByTestId("ag-grid"))
       .getAllByRole("row")
       .slice(1);
@@ -162,9 +172,9 @@ describe("Runs list", () => {
     expect(grid.props.getRowId({ data: { runId: "run-2" } })).toBe("run-2");
   });
 
-  it("opens any run by its id, also one older than the window", async () => {
+  it("opens any run by its id, also one older than the period", async () => {
     const user = userEvent.setup();
-    mockGet.mockResolvedValue({ data: { count: 5, results: ROWS } });
+    mockGet.mockImplementation(runsApi(ROWS));
     renderAt("/dashboard/gateway/runs");
     await screen.findAllByRole("link", { name: "Open run" });
     await user.type(
@@ -177,10 +187,175 @@ describe("Runs list", () => {
   });
 
   it("explains how runs appear when there are none", async () => {
-    mockGet.mockResolvedValue({ data: { count: 1, results: [ROWS[2]] } });
+    mockGet.mockImplementation(runsApi([ROWS[2]]));
     renderAt("/dashboard/gateway/runs");
-    expect(await screen.findByText("No agent runs yet")).toBeInTheDocument();
+    expect(
+      await screen.findByText("No agent runs in the last 7 days"),
+    ).toBeInTheDocument();
     expect(screen.getByText(/x-agentcc-run-id/)).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show all stored runs" }),
+    );
+    expect(
+      await screen.findByText("No agent runs in all stored requests"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("where")).toHaveTextContent("?range=all");
+    expect(
+      screen.queryByRole("button", { name: "Show all stored runs" }),
+    ).toBeNull();
+  });
+
+  it("lists the runs of all stored requests, however old", async () => {
+    mockGet.mockImplementation(runsApi(ROWS));
+    renderAt("/dashboard/gateway/runs?range=all");
+    expect(
+      await screen.findByText("2 runs in all stored requests."),
+    ).toBeInTheDocument();
+    const { params } = mockGet.mock.calls[0][1];
+    expect(params).not.toHaveProperty("days");
+    expect(new Date(params.started_after).getUTCFullYear()).toBe(2000);
+  });
+
+  it("shows no count of the old period while a new one loads", async () => {
+    const user = userEvent.setup();
+    mockGet.mockImplementation(runsApi(ROWS));
+    renderAt("/dashboard/gateway/runs");
+    await screen.findByText(/^2 runs in the last 7 days/);
+    let answer;
+    mockGet.mockImplementation(
+      (...call) =>
+        new Promise((resolve) => {
+          answer = () => resolve(runsApi(ROWS.slice(3))(...call));
+        }),
+    );
+    await user.click(screen.getByRole("button", { name: "90 days" }));
+    await waitFor(() => expect(grid.props.loading).toBe(true));
+    expect(screen.queryByText(/runs? in the last/)).toBeNull();
+    answer();
+    expect(
+      await screen.findByText(/^1 run in the last 90 days/),
+    ).toBeInTheDocument();
+    expect(grid.props.loading).toBe(false);
+  });
+
+  const manyRuns = Array.from({ length: 120 }, (_, i) =>
+    row({
+      id: `m-${i}`,
+      agent_run_id: `run-${i}`,
+      agent_id: `agent-${i}`,
+      started_at: new Date(Date.UTC(2026, 9, 20, 9) - i * 60000).toISOString(),
+    }),
+  );
+  const lastParams = () => mockGet.mock.calls.at(-1)[1].params;
+  const agents = () =>
+    within(screen.getByTestId("ag-grid"))
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => r.textContent.match(/agent-\d+/)[0]);
+
+  it("pages through every run and keeps the page in the address", async () => {
+    const user = userEvent.setup();
+    mockGet.mockImplementation(runsApi(manyRuns));
+    renderAt("/dashboard/gateway/runs?page=2");
+    await screen.findByText(/^120 runs in/);
+    expect(agents()).toHaveLength(50);
+    expect(agents()[0]).toBe("agent-50");
+    await user.click(screen.getByRole("button", { name: /next page/i }));
+    await waitFor(() => expect(agents()[0]).toBe("agent-100"));
+    expect(agents()).toHaveLength(20);
+    expect(screen.getByTestId("where")).toHaveTextContent("?page=3");
+  });
+
+  it("shows a run on its page also when it makes a request in between", async () => {
+    const user = userEvent.setup();
+    const runs = [...manyRuns];
+    mockGet.mockImplementation((...call) => runsApi(runs)(...call));
+    renderAt("/dashboard/gateway/runs");
+    await screen.findByText(/^120 runs in the last 7 days\./);
+    const seen = agents();
+    // Two runs of later pages go on working while page 1 is read.
+    const worked = (agent) =>
+      row({
+        id: `again-${agent}`,
+        agent_run_id: `run-${agent}`,
+        agent_id: `agent-${agent}`,
+        started_at: new Date(Date.UTC(2026, 9, 20, 10)).toISOString(),
+        stored_at: new Date(Date.now() + 60000).toISOString(),
+      });
+    runs.push(worked(55), worked(110));
+    for (const first of ["agent-50", "agent-100"]) {
+      await user.click(screen.getByRole("button", { name: /next page/i }));
+      await waitFor(() => expect(agents()[0]).toBe(first));
+      seen.push(...agents());
+    }
+    expect(seen).toHaveLength(120);
+    expect(new Set(seen).size).toBe(120);
+    const [one, two, three] = mockGet.mock.calls.map(([, call]) => call.params);
+    expect(one).not.toHaveProperty("as_of");
+    expect(two.as_of).toEqual(expect.any(String));
+    expect(three.as_of).toBe(two.as_of);
+    expect(screen.getByTestId("where")).toHaveTextContent(
+      `?page=3&as_of=${encodeURIComponent(two.as_of)}`,
+    );
+    expect(screen.getByText(/runs in the last 7 days, as of/)).toBeVisible();
+
+    // Page 1 is always the list as it is now.
+    await user.click(screen.getByRole("button", { name: /previous page/i }));
+    await user.click(screen.getByRole("button", { name: /previous page/i }));
+    await waitFor(() => expect(agents()[0]).toBe("agent-0"));
+    expect(screen.getByTestId("where")).toHaveTextContent(
+      /^\/dashboard\/gateway\/runs$/,
+    );
+  });
+
+  it("reads a page as of now when its address has no readable time", async () => {
+    mockGet.mockImplementation(runsApi(manyRuns));
+    renderAt("/dashboard/gateway/runs?page=2&as_of=yesterday");
+    await screen.findByText(/^120 runs in the last 7 days\./);
+    expect(lastParams()).not.toHaveProperty("as_of");
+  });
+
+  it("goes to the last page when the address names one past the end", async () => {
+    mockGet.mockImplementation(runsApi(manyRuns));
+    renderAt("/dashboard/gateway/runs?page=9");
+    await waitFor(() =>
+      expect(screen.getByTestId("where")).toHaveTextContent("?page=3"),
+    );
+    await waitFor(() => expect(agents()[0]).toBe("agent-100"));
+  });
+
+  it("searches on the server, from the first page, after a pause in typing", async () => {
+    const user = userEvent.setup();
+    mockGet.mockImplementation(runsApi(manyRuns));
+    renderAt("/dashboard/gateway/runs?page=2");
+    await screen.findByText(/^120 runs in/);
+    await user.type(
+      screen.getByLabelText("Search by run, agent, step or model"),
+      "agent-7",
+    );
+    await waitFor(() =>
+      expect(lastParams()).toMatchObject({ search: "agent-7", page: 1 }),
+    );
+    expect(
+      mockGet.mock.calls.filter(([, { params }]) => params.search),
+    ).toHaveLength(1);
+    expect(await screen.findByText(/^120 matching runs in/)).toBeVisible();
+    expect(screen.getByTestId("where")).toHaveTextContent("?search=agent-7");
+  });
+
+  it("sorts on the server and keeps its order in the grid", async () => {
+    const user = userEvent.setup();
+    mockGet.mockImplementation(runsApi(manyRuns));
+    renderAt("/dashboard/gateway/runs?page=2");
+    await screen.findByText(/^120 runs in/);
+    expect(columnOf(grid.props, "last").sort).toBe("desc");
+    await user.click(screen.getByRole("button", { name: "Sort by Cost" }));
+    await waitFor(() =>
+      expect(lastParams()).toMatchObject({ ordering: "-total_cost", page: 1 }),
+    );
+    expect(columnOf(grid.props, "cost").sort).toBe("desc");
+    expect(columnOf(grid.props, "last").sort).toBeUndefined();
+    expect(grid.props.defaultColDef.comparator(1, 2)).toBe(0);
   });
 
   it("shows an error with Try again", async () => {
@@ -190,7 +365,7 @@ describe("Runs list", () => {
     expect(
       await screen.findByText("Runs could not be loaded"),
     ).toBeInTheDocument();
-    mockGet.mockResolvedValue({ data: { count: 5, results: ROWS } });
+    mockGet.mockImplementation(runsApi(ROWS));
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(
       (await screen.findAllByRole("link", { name: "Open run" }))[0],
@@ -215,18 +390,26 @@ describe("Run detail", () => {
     );
 
   it("reads every request of the run through the run_id filter", async () => {
-    mockGet.mockResolvedValue({ data: { count: 2, results: RUN } });
+    mockGet.mockImplementation(runsApi(RUN));
     renderAt("/dashboard/gateway/runs/run-1");
     expect(
       await screen.findByRole("heading", { level: 1, name: "Run details" }),
     ).toBeInTheDocument();
-    const [url, { params }] = mockGet.mock.calls[0];
-    expect(url).toBe("/agentcc/request-logs/");
-    expect(params).toMatchObject({
-      run_id: "run-1",
-      limit: 500,
-      ordering: "started_at",
-    });
+    await screen.findByRole("list", { name: "Run timeline" });
+    expect(mockGet.mock.calls).toEqual([
+      ["/agentcc/agent-runs/summary/", { params: { run_id: "run-1" } }],
+      [
+        "/agentcc/request-logs/",
+        {
+          params: {
+            run_id: "run-1",
+            page: 1,
+            limit: 200,
+            ordering: "started_at",
+          },
+        },
+      ],
+    ]);
     expect(screen.getByRole("link", { name: /Runs/ })).toHaveAttribute(
       "href",
       "/dashboard/gateway/runs",
@@ -242,7 +425,7 @@ describe("Run detail", () => {
 
   it("shows the run's calls on one axis and opens a call's request", async () => {
     const user = userEvent.setup();
-    mockGet.mockResolvedValue({ data: { count: 2, results: RUN } });
+    mockGet.mockImplementation(runsApi(RUN));
     renderAt("/dashboard/gateway/runs/run-1");
     const timeline = within(
       await screen.findByRole("list", { name: "Run timeline" }),
@@ -256,7 +439,7 @@ describe("Run detail", () => {
   });
 
   it("breaks the run down by step and by model", async () => {
-    mockGet.mockResolvedValue({ data: { count: 2, results: RUN } });
+    mockGet.mockImplementation(runsApi(RUN));
     renderAt("/dashboard/gateway/runs/run-1");
     expect(
       await screen.findByRole("heading", { name: "Steps" }),
@@ -268,117 +451,91 @@ describe("Run detail", () => {
   });
 
   it("says so when no request carries the run id", async () => {
-    mockGet.mockResolvedValue({ data: { count: 0, results: [] } });
+    mockGet.mockImplementation(runsApi([]));
     renderAt("/dashboard/gateway/runs/nope");
     expect(
       await screen.findByText("No requests carry this run id"),
     ).toBeInTheDocument();
   });
 
-  it("puts the partial-run notice before the summary and labels loaded totals and observed time", async () => {
-    mockGet.mockResolvedValue({ data: { count: 700, results: calls(500) } });
+  it("adds up every call of a long run and pages its timeline", async () => {
+    const user = userEvent.setup();
+    mockGet.mockImplementation(runsApi(calls(450)));
     renderAt("/dashboard/gateway/runs/run-1");
-    const notice = await screen.findByText("Partial run: 500 of 700 calls");
-    const summaryElement = screen.getByRole("group", { name: "Summary" });
-    expect(
-      notice.compareDocumentPosition(summaryElement) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Summary, timeline and breakdowns cover only the loaded calls. Open in Logs to investigate all calls.",
+    const summary = within(
+      await screen.findByRole("group", { name: "Summary" }),
     );
-    const summary = within(summaryElement);
-    expect(summary.getByText("Loaded calls").parentElement).toHaveTextContent(
-      "500",
+    expect(summary.getByText("Requests").parentElement).toHaveTextContent(
+      "450",
+    );
+    // The only failed call is the last one, on the last page.
+    expect(summary.getByText("Errors").parentElement).toHaveTextContent("1");
+    expect(summary.getByText("Duration").parentElement).toHaveTextContent(
+      "7 m 29 s",
     );
     expect(
-      summary.getByText("Errors in loaded calls").parentElement,
-    ).toHaveTextContent("1");
-    expect(summary.getByText("Cost of loaded calls")).toBeInTheDocument();
-    expect(
-      summary.getByText("Observed duration").parentElement,
-    ).toHaveTextContent("8 m 19 s");
-    expect(summary.getByText("Earliest loaded call")).toBeInTheDocument();
-    ["Requests", "Errors", "Cost", "Duration", "Started"].forEach((label) => {
-      expect(
-        summary.queryByText(label, { exact: true }),
-      ).not.toBeInTheDocument();
-    });
-    // The timeline no longer repeats the summary's calls and duration.
-    expect(screen.queryByText(/loaded calls · Observed duration/)).toBeNull();
-    expect(
-      screen.getByText(
-        "Offsets are relative to the earliest loaded call, not the full run's start.",
-      ),
+      screen.getByText("Every request that carried this run id."),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText("Loaded requests that carried this run id."),
-    ).toBeInTheDocument();
-    expect(mockGet).toHaveBeenCalledTimes(1);
-    expect(mockGet).toHaveBeenCalledWith("/agentcc/request-logs/", {
-      params: { run_id: "run-1", page: 1, limit: 500, ordering: "started_at" },
-    });
+    const [steps] = mountedGrids();
+    expect(steps.rowData[0]).toMatchObject({ requests: 450, errors: 1 });
+
+    const timeline = () =>
+      within(screen.getByRole("list", { name: "Run timeline" })).getAllByRole(
+        "listitem",
+      );
+    await screen.findByRole("list", { name: "Run timeline" });
+    expect(timeline()).toHaveLength(200);
+    await user.click(screen.getByRole("button", { name: /next page/i }));
+    // Offsets stay on the run's own axis.
+    await waitFor(() => expect(timeline()[0]).toHaveTextContent("+3 m 20 s"));
+    await user.click(screen.getByRole("button", { name: /next page/i }));
+    await waitFor(() => expect(timeline()).toHaveLength(50));
+    expect(timeline()[49]).toHaveTextContent("502");
   });
 
-  it.each([
-    { count: 2, duration: "1.01 s" },
-    { count: 500, duration: "8 m 19 s" },
-  ])(
-    "keeps normal labels when all $count calls are loaded",
-    async ({ count, duration }) => {
-      mockGet.mockResolvedValue({ data: { count, results: calls(count) } });
-      renderAt("/dashboard/gateway/runs/run-1");
-      const summary = within(
-        await screen.findByRole("group", { name: "Summary" }),
-      );
-      ["Requests", "Errors", "Cost", "Duration", "Started"].forEach((label) => {
-        expect(summary.getByText(label, { exact: true })).toBeInTheDocument();
-      });
-      expect(screen.queryByText(/Partial run:/)).not.toBeInTheDocument();
-      expect(summary.queryByText("Observed duration")).not.toBeInTheDocument();
-      expect(
-        screen.queryByText(/Offsets are relative/),
-      ).not.toBeInTheDocument();
-      expect(summary.getByText("Duration").parentElement).toHaveTextContent(
-        duration,
-      );
-      expect(screen.queryByText(/calls over/)).toBeNull();
-      expect(
-        screen.getByText("Every request that carried this run id."),
-      ).toBeInTheDocument();
-      expect(mockGet).toHaveBeenCalledTimes(1);
-    },
-  );
+  it("keeps the run's totals when its requests cannot be loaded", async () => {
+    const api = runsApi(RUN);
+    mockGet.mockImplementation((url, config) =>
+      url === "/agentcc/request-logs/"
+        ? Promise.reject(new Error("Logs unreachable"))
+        : api(url, config),
+    );
+    renderAt("/dashboard/gateway/runs/run-1");
+    expect(
+      await screen.findByText("The run's requests could not be loaded"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Summary" })).toBeInTheDocument();
+  });
 
-  it("opens Logs with the encoded run id without another request for partial-run labeling", async () => {
+  it("says so when the run cannot be loaded", async () => {
+    mockGet.mockRejectedValue({ message: "Gateway API unreachable" });
+    renderAt("/dashboard/gateway/runs/run-1");
+    expect(
+      await screen.findByText("This run could not be loaded"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No requests carry this run id")).toBeNull();
+  });
+
+  it("opens Logs with the encoded run id", async () => {
     const user = userEvent.setup();
     const runId = "run/old 7&branch=2?#";
-    mockGet.mockResolvedValue({
-      data: {
-        count: 700,
-        results: RUN.map((call) => ({ ...call, agent_run_id: runId })),
-      },
-    });
+    mockGet.mockImplementation(
+      runsApi(RUN.map((call) => ({ ...call, agent_run_id: runId }))),
+    );
     renderAt(`/dashboard/gateway/runs/${encodeURIComponent(runId)}`);
-    expect(
-      await screen.findByText("Partial run: 2 of 700 calls"),
-    ).toBeInTheDocument();
+    await screen.findByRole("group", { name: "Summary" });
     const link = screen.getByRole("link", { name: "Open in Logs" });
     const href =
       "/dashboard/gateway/logs?run_id=run%2Fold+7%26branch%3D2%3F%23";
     expect(link).toHaveAttribute("href", href);
-    expect(mockGet).toHaveBeenCalledWith("/agentcc/request-logs/", {
-      params: { run_id: runId, page: 1, limit: 500, ordering: "started_at" },
-    });
     await user.click(link);
     expect(screen.getByTestId("where")).toHaveTextContent(href);
-    expect(mockGet).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("Runs grid widths", () => {
   const renderRuns = async (rows = ROWS) => {
-    mockGet.mockResolvedValue({ data: { count: rows.length, results: rows } });
+    mockGet.mockImplementation(runsApi(rows));
     renderAt("/dashboard/gateway/runs");
     await screen.findAllByRole("link", { name: "Open run" });
     return grid.props;
@@ -455,12 +612,9 @@ describe("Runs grid widths", () => {
   });
 
   it("cuts off no header in the run's step and model grids", async () => {
-    mockGet.mockResolvedValue({
-      data: {
-        count: 2,
-        results: ROWS.filter((r) => r.agent_run_id === "run-1"),
-      },
-    });
+    mockGet.mockImplementation(
+      runsApi(ROWS.filter((r) => r.agent_run_id === "run-1")),
+    );
     renderAt("/dashboard/gateway/runs/run-1");
     await screen.findByRole("heading", { name: "Steps" });
     const grids = mountedGrids();
@@ -514,9 +668,7 @@ describe("Runs and run detail over unpriced calls", () => {
   };
 
   it("reads a floor for a run with some unpriced calls and an em dash for one with none priced", async () => {
-    mockGet.mockResolvedValue({
-      data: { count: 4, results: [...ALL_UNPRICED, ...MIXED] },
-    });
+    mockGet.mockImplementation(runsApi([...ALL_UNPRICED, ...MIXED]));
     renderAt("/dashboard/gateway/runs");
     await screen.findAllByRole("link", { name: "Open run" });
     const rows = within(screen.getByTestId("ag-grid"))
@@ -546,65 +698,55 @@ describe("Runs and run detail over unpriced calls", () => {
     ).toBeNull();
   });
 
-  it.each([2, 700])(
-    "reads the run's Cost, breakdowns and each unpriced call honestly with total count %i",
-    async (count) => {
-      mockGet.mockResolvedValue({ data: { count, results: MIXED } });
-      renderAt("/dashboard/gateway/runs/run-m");
-      const summary = within(
-        await screen.findByRole("group", { name: "Summary" }),
-      );
-      expect(
-        summary.getByText(count > 2 ? "Cost of loaded calls" : "Cost"),
-      ).toBeInTheDocument();
-      const cost = summary.getByText(/^≥\s\$0\.0042$/);
-      expect(cost.closest("[title]")).toHaveAttribute(
-        "title",
-        expect.stringContaining("1 of 2 requests had no price found"),
-      );
-      const timeline = within(
-        screen.getByRole("list", { name: "Run timeline" }),
-      );
-      const calls = timeline.getAllByRole("listitem");
-      expect(calls[1]).not.toHaveTextContent("$0.00");
-      expect(within(calls[1]).getByTitle("No price found")).toHaveTextContent(
-        "—",
-      );
-      // The Step and Model breakdowns: the unpriced step reads an em dash.
-      const grids = mountedGrids().filter((props) =>
-        props.columnDefs.some((c) => c.headerName === "Cost"),
-      );
-      const stepGrid = grids.find((props) =>
-        props.columnDefs.some((c) => c.headerName === "Step"),
-      );
-      const costCol = stepGrid.columnDefs.find((c) => c.headerName === "Cost");
-      const finalStep = stepGrid.rowData.find((r) => r.key === "final");
-      expect(
-        costCol.valueFormatter({ data: finalStep, value: finalStep.cost }),
-      ).toBe("—");
-      expect(costCol.valueGetter({ data: finalStep })).toBeNull();
-    },
-  );
+  it("reads the run's Cost, breakdowns and each unpriced call honestly", async () => {
+    mockGet.mockImplementation(runsApi(MIXED));
+    renderAt("/dashboard/gateway/runs/run-m");
+    const summary = within(
+      await screen.findByRole("group", { name: "Summary" }),
+    );
+    expect(summary.getByText("Cost")).toBeInTheDocument();
+    const cost = summary.getByText(/^≥\s\$0\.0042$/);
+    expect(cost.closest("[title]")).toHaveAttribute(
+      "title",
+      expect.stringContaining("1 of 2 requests had no price found"),
+    );
+    const timeline = within(
+      await screen.findByRole("list", { name: "Run timeline" }),
+    );
+    const calls = timeline.getAllByRole("listitem");
+    expect(calls[1]).not.toHaveTextContent("$0.00");
+    expect(within(calls[1]).getByTitle("No price found")).toHaveTextContent(
+      "—",
+    );
+    // The Step and Model breakdowns: the unpriced step reads an em dash.
+    const grids = mountedGrids().filter((props) =>
+      props.columnDefs.some((c) => c.headerName === "Cost"),
+    );
+    const stepGrid = grids.find((props) =>
+      props.columnDefs.some((c) => c.headerName === "Step"),
+    );
+    const costCol = stepGrid.columnDefs.find((c) => c.headerName === "Cost");
+    const finalStep = stepGrid.rowData.find((r) => r.key === "final");
+    expect(
+      costCol.valueFormatter({ data: finalStep, value: finalStep.cost }),
+    ).toBe("—");
+    expect(costCol.valueGetter({ data: finalStep })).toBeNull();
+  });
 
-  it.each([2, 700])(
-    "reads an em dash for a run whose calls all had no price with total count %i",
-    async (count) => {
-      mockGet.mockResolvedValue({ data: { count, results: ALL_UNPRICED } });
-      renderAt("/dashboard/gateway/runs/run-u");
-      const summary = within(
-        await screen.findByRole("group", { name: "Summary" }),
-      );
-      expect(
-        summary.getByText(count > 2 ? "Cost of loaded calls" : "Cost"),
-      ).toBeInTheDocument();
-      expect(summary.getByTitle("No price found")).toHaveTextContent("—");
-      expect(summary.queryByText("$0.00")).toBeNull();
-    },
-  );
+  it("reads an em dash for a run whose calls all had no price", async () => {
+    mockGet.mockImplementation(runsApi(ALL_UNPRICED));
+    renderAt("/dashboard/gateway/runs/run-u");
+    const summary = within(
+      await screen.findByRole("group", { name: "Summary" }),
+    );
+    expect(summary.getByText("Cost")).toBeInTheDocument();
+    expect(summary.getByTitle("No price found")).toHaveTextContent("—");
+    expect(summary.queryByText("$0.00")).toBeNull();
+  });
 
   it("opens a run by id with a labelled field and an Open button", async () => {
     const user = userEvent.setup();
-    mockGet.mockResolvedValue({ data: { count: 5, results: ROWS } });
+    mockGet.mockImplementation(runsApi(ROWS));
     renderAt("/dashboard/gateway/runs");
     await screen.findAllByRole("link", { name: "Open run" });
     const field = screen.getByLabelText("Open a run by id");

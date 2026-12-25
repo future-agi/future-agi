@@ -75,18 +75,20 @@ func EndedByCallerWithin(ctx context.Context, gateway time.Duration) bool {
 	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
 		<-ctx.Done()
 	}
+	cause := EndCause(ctx)
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return true
 	}
 	var own requestTimeLimit
-	return errors.As(context.Cause(ctx), &own) && (gateway <= 0 || own.limit < gateway)
+	return errors.As(cause, &own) && (gateway <= 0 || own.limit < gateway)
 }
 
-// CallEndedByCaller is EndedByCaller for a call that returned err. A 429 or 5xx
-// the provider answered before the caller's time ran out, in the wait before a
-// retry, is still the provider's.
+// CallEndedByCaller is EndedByCaller for a call that returned err, and says the
+// same of a stream that a limit on the whole call cut while it still arrived
+// (StreamCutWhileArriving). A 429 or 5xx the provider answered before the
+// caller's time ran out, in the wait before a retry, is still the provider's.
 func CallEndedByCaller(ctx context.Context, err error) bool {
-	if !EndedByCaller(ctx) {
+	if !EndedByCaller(ctx) && !StreamCutWhileArriving(ctx) {
 		return false
 	}
 	return errors.Is(ctx.Err(), context.Canceled) || !ProviderFailureAnswer(err)
@@ -111,13 +113,28 @@ func ProviderFailureAnswer(err error) bool {
 // shutdown deadline ended.
 var ErrServerShutdown = errors.New("server shutdown")
 
+type serverStopKey struct{}
+
+// WithServerStop is ctx with the context that ends when the gateway cancels
+// its requests, for work that goes on after its request's own context has
+// ended: that one cannot tell it of a stop.
+func WithServerStop(ctx, stop context.Context) context.Context {
+	return context.WithValue(ctx, serverStopKey{}, stop)
+}
+
+// ServerStop is the context that WithServerStop put into ctx, or nil.
+func ServerStop(ctx context.Context) context.Context {
+	stop, _ := ctx.Value(serverStopKey{}).(context.Context)
+	return stop
+}
+
 // ShutdownError is the error of a provider call that returned err when the
 // gateway's shutdown cut it: the gateway's own 503, neither the client's
 // cancel nor the provider's failure. nil when the shutdown did not end ctx, or
 // when the provider had already answered with a failure of its own (a wait
 // before a retry).
 func ShutdownError(ctx context.Context, err error) *APIError {
-	if !errors.Is(context.Cause(ctx), ErrServerShutdown) || ProviderFailureAnswer(err) {
+	if !errors.Is(EndCause(ctx), ErrServerShutdown) || ProviderFailureAnswer(err) {
 		return nil
 	}
 	return &APIError{

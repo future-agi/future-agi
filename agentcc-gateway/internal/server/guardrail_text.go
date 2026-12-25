@@ -82,6 +82,15 @@ func responsesTextView(req *models.ResponsesRequest, selected bool) *models.Chat
 	if json.Unmarshal(req.Input, &rawItems) != nil {
 		return out
 	}
+	if selected {
+		n := len(out.Messages)
+		for _, rawItem := range rawItems {
+			if alwaysGivesMessage(rawItem) {
+				n++
+			}
+		}
+		out.Messages = append(make([]models.Message, 0, n), out.Messages...)
+	}
 	type responsesItem struct {
 		Type      string          `json:"type"`
 		Role      json.RawMessage `json:"role"`
@@ -143,7 +152,7 @@ func responsesTextView(req *models.ResponsesRequest, selected bool) *models.Chat
 		}
 		// Tool-specific fields supplement the item's own message content.
 		// Only the two function items above historically replace content.
-		role, text := rawString(item.Role), contentText(item.Content)
+		role, text := rawString(item.Role), itemText(item.Content)
 		if role == "" {
 			role = "user"
 		}
@@ -151,7 +160,23 @@ func responsesTextView(req *models.ResponsesRequest, selected bool) *models.Chat
 			out.Messages = append(out.Messages, textMessage(role, text))
 		}
 	}
+	if len(out.Messages) == 0 {
+		out.Messages = nil // the checks see null, not an empty list
+	}
 	return out
+}
+
+// alwaysGivesMessage says whether the selected view has a message for a Responses
+// input item even when the item has no text. The others have one only for a text.
+func alwaysGivesMessage(item json.RawMessage) bool {
+	if !bytes.HasPrefix(item, []byte("{")) {
+		return bytes.Equal(item, []byte("null")) // read as an empty item
+	}
+	switch string(models.FieldValue(item, "type")) {
+	case "", "null", `""`, `"message"`:
+		return true
+	}
+	return false
 }
 
 func toolOutputText(raw json.RawMessage) string {
@@ -567,22 +592,26 @@ func speechGuardrailRequest(req *models.SpeechRequest) *models.ChatCompletionReq
 	return &models.ChatCompletionRequest{Model: req.Model, Messages: []models.Message{textMessage("user", req.Input)}}
 }
 
-// contentText is the text of a content value: a string, or parts that carry
-// a "text" field (input_text, output_text, text).
-func contentText(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return s
+// itemText is the text of an input item's content (models.EachText), a text on
+// each line.
+func itemText(content json.RawMessage) string {
+	var texts []string
+	models.EachText(content, func(text string) { texts = append(texts, text) })
+	return strings.Join(texts, "\n")
+}
+
+// answerText is the text field of each part of an answer in the provider's own
+// format. A part's other fields, a tool call's arguments or a search result, are
+// not the answer's text.
+func answerText(content json.RawMessage) string {
+	var text string
+	if json.Unmarshal(content, &text) == nil {
+		return text
 	}
 	var parts []struct {
 		Text string `json:"text"`
 	}
-	if json.Unmarshal(raw, &parts) != nil {
-		return ""
-	}
+	_ = json.Unmarshal(content, &parts) // a part of another shape has no text
 	texts := make([]string, 0, len(parts))
 	for _, p := range parts {
 		if p.Text != "" {
@@ -613,7 +642,7 @@ func anthropicResponseText(body []byte) string {
 	if json.Unmarshal(body, &resp) != nil {
 		return ""
 	}
-	return contentText(resp.Content)
+	return answerText(resp.Content)
 }
 
 // responsesOutputText is the text of each message item in a Responses API
@@ -631,7 +660,7 @@ func responsesOutputText(body []byte) string {
 	var texts []string
 	for _, item := range resp.Output {
 		if item.Type == "message" {
-			if t := contentText(item.Content); t != "" {
+			if t := answerText(item.Content); t != "" {
 				texts = append(texts, t)
 			}
 		}
@@ -653,7 +682,7 @@ func genaiResponseText(body []byte) string {
 	}
 	var texts []string
 	for _, c := range resp.Candidates {
-		if t := contentText(c.Content.Parts); t != "" {
+		if t := answerText(c.Content.Parts); t != "" {
 			texts = append(texts, t)
 		}
 	}

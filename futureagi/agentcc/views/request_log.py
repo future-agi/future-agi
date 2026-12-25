@@ -61,6 +61,10 @@ from agentcc.services.cost_pricing import (
     effective_cost_expression,
 )
 from agentcc.services.export import MAX_EXPORT_ROWS, export_csv, export_json
+from agentcc.services.failed_attempts import (
+    failed_provider_matches,
+    with_failed_attempts,
+)
 from agentcc.services.read_time_limit import limit_read_time
 from agentcc.services.request_log_metadata import TAG_SEPARATOR, get_metadata_values
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
@@ -124,6 +128,12 @@ def _custom_property_names(organization):
     )
 
 
+def _number_property_names(organization):
+    return _custom_property_names(organization).filter(
+        property_type=AgentccCustomPropertySchema.TYPE_NUMBER
+    )
+
+
 # Query param: column of the log entry v2 list filters.
 V2_LIST_FILTERS = {
     "credential_type": "credential_type",
@@ -153,7 +163,7 @@ def _error_class_q(error_classes):
     return match
 
 
-def _apply_search(queryset, raw_query):
+def _apply_search(queryset, raw_query, request, since):
     """Apply request-log search semantics shared by list/search/export paths."""
     q = (raw_query or "").strip()
     if len(q) < 2:
@@ -166,6 +176,7 @@ def _apply_search(queryset, raw_query):
         | Q(request_id__icontains=q)
         | Q(user_id__icontains=q)
         | Q(session_id__icontains=q)
+        | failed_provider_matches(q, get_request_organization(request), since)
     )
 
 
@@ -341,11 +352,12 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             queryset = queryset.filter(cost_source_match)
 
         # Date range filters
+        since = None
         started_after = params.get("started_after")
         if started_after:
-            dt = parse_datetime(started_after)
-            if dt:
-                queryset = queryset.filter(started_at__gte=dt)
+            since = parse_datetime(started_after)
+            if since:
+                queryset = queryset.filter(started_at__gte=since)
 
         started_before = params.get("started_before")
         if started_before:
@@ -395,7 +407,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             queryset = queryset.filter(total_tokens__lte=max_tokens)
 
         search_query = params.get("q") or params.get("search")
-        queryset = _apply_search(queryset, search_query)
+        queryset = _apply_search(queryset, search_query, self.request, since)
 
         # Ordering
         ordering = params.get("ordering")
@@ -694,6 +706,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             # The export stops once the requester leaves the organization.
             organization = get_request_organization(request)
             property_names = list(_custom_property_names(organization))
+            queryset = with_failed_attempts(queryset)
 
             if fmt == "json":
                 response = IncrementalStreamingHttpResponse(
@@ -708,7 +721,13 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             else:
                 response = IncrementalStreamingHttpResponse(
                     stream_while_member(
-                        export_csv(queryset, property_names), request, organization
+                        export_csv(
+                            queryset,
+                            property_names,
+                            number_names=set(_number_property_names(organization)),
+                        ),
+                        request,
+                        organization,
                     ),
                     content_type="text/csv",
                 )

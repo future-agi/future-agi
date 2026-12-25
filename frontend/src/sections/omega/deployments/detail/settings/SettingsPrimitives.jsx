@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import React, { useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -11,6 +11,10 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { ClosableDialog } from "src/components/custom-dialog";
+import { copyText } from "src/sections/omega/code/clipboard";
+import { replayBlockProps } from "src/utils/replay-block";
+
+const COPY_FAILED = "Couldn't copy. Select the text and copy it by hand.";
 
 export const MONO_FONT =
   '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
@@ -21,16 +25,44 @@ export function errorText(err, fallback = "The change could not be saved.") {
   return err.message || fallback;
 }
 
+/** Codes of the sign-in step and of the gateway: about the way to EE. */
+const ON_THE_WAY = /^(?:(?:invalid_)?(?:session|omega)|verification)_/;
+
+/**
+ * Whether EE itself says that it does not have this. A connection that breaks,
+ * or a server that is busy or restarting (a 503 without such a code), says
+ * nothing about it.
+ */
 export function isFeatureUnavailable(err) {
   if (!err) return false;
+  const code = String(err.code || "");
+  if (ON_THE_WAY.test(code)) return false;
   return (
-    err.status === 404 ||
-    err.status === 503 ||
-    err.status === 501 ||
-    String(err.code || "").endsWith("_unavailable") ||
-    String(err.code || "").endsWith("_off")
+    err.status === 404 || err.status === 501 || /_(?:unavailable|off)$/.test(code)
   );
 }
+
+/** Whether a row has everything that was asked for. An older EE may not list a field. */
+export const hasFields = (row, input, names) =>
+  names.every((name) => row[name] === undefined || row[name] === input[name]);
+
+/**
+ * What stands in a card in place of a form or a list that was not read. An
+ * empty one would say something that nobody knows, and could be saved over what
+ * is there. The reason stands below, with a button to read again.
+ */
+export function Unread({ error }) {
+  return error ? null : (
+    <Typography typography="s2" color="text.secondary">
+      Loading…
+    </Typography>
+  );
+}
+
+Unread.propTypes = { error: PropTypes.string };
+
+export const sameSet = (a = [], b = []) =>
+  a.length === b.length && a.every((item) => b.includes(item));
 
 export function metadataVersionOf(deployment) {
   return Number.isSafeInteger(deployment?.metadataVersion) &&
@@ -154,20 +186,26 @@ FeedbackBanners.propTypes = {
   testIdPrefix: PropTypes.string,
 };
 
-export function CopyableValue({ label, value, testId }) {
-  const [copied, setCopied] = useState(false);
+/**
+ * A value to copy. `secret` is for one that is shown only once: it stays out of
+ * session recordings.
+ */
+export function CopyableValue({ label, value, testId, secret = false }) {
+  const box = useRef(null);
+  // null, "copied" or "failed": what really happened to the last copy.
+  const [copy, setCopy] = useState(null);
 
-  const handleCopy = () => {
+  const handleCopy = async () => {
     if (!value) return;
-    if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(value).catch(() => {});
-    }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
+    const copied = await copyText(value, box.current);
+    setCopy(copied ? "copied" : "failed");
+    if (copied) setTimeout(() => setCopy(null), 1600);
   };
 
   return (
     <Box
+      ref={box}
+      {...(secret ? replayBlockProps() : {})}
       data-testid={testId}
       sx={{
         display: "flex",
@@ -190,9 +228,16 @@ export function CopyableValue({ label, value, testId }) {
         ) : null}
         <Typography
           typography="s2"
-          sx={{ fontFamily: MONO_FONT, overflowWrap: "anywhere" }}
+          sx={{
+            fontFamily: MONO_FONT,
+            overflowWrap: "anywhere",
+            whiteSpace: "pre-wrap",
+          }}
         >
           {value}
+        </Typography>
+        <Typography typography="s3" color="status.danger.fg" role="status">
+          {copy === "failed" ? COPY_FAILED : ""}
         </Typography>
       </Box>
       <Button
@@ -202,7 +247,7 @@ export function CopyableValue({ label, value, testId }) {
         onClick={handleCopy}
         sx={{ flexShrink: 0 }}
       >
-        {copied ? "Copied" : "Copy"}
+        {copy === "copied" ? "Copied" : "Copy"}
       </Button>
     </Box>
   );
@@ -212,7 +257,11 @@ CopyableValue.propTypes = {
   label: PropTypes.string,
   value: PropTypes.string.isRequired,
   testId: PropTypes.string,
+  secret: PropTypes.bool,
 };
+
+/** The second click of a double click comes within this time. */
+const DOUBLE_CLICK_MS = 500;
 
 export function ConfirmDangerDialog({
   open,
@@ -227,12 +276,21 @@ export function ConfirmDangerDialog({
   testId,
 }) {
   const [typed, setTyped] = useState("");
+  const lossId = React.useId();
   const canSubmit = !pending && (!requireText || typed === requireText);
+  // The second half of a double click on the button that asks lands in the
+  // question. That can be its last button, beside it the dark page: neither is
+  // an answer. A name that has to be typed takes longer anyway.
+  const openedAt = useRef(0);
+  useLayoutEffect(() => {
+    if (open) openedAt.current = Date.now();
+  }, [open]);
+  const tooSoon = () => Date.now() - openedAt.current < DOUBLE_CLICK_MS;
 
-  const handleClose = () => {
-    if (pending) return;
+  const handleClose = (event, reason) => {
+    if (pending || (reason === "backdropClick" && tooSoon())) return;
     setTyped("");
-    onClose();
+    onClose(event, reason);
   };
 
   return (
@@ -241,11 +299,22 @@ export function ConfirmDangerDialog({
       onClose={handleClose}
       maxWidth="xs"
       fullWidth
+      // Read out with the title: it says what is lost.
+      aria-describedby={lossId}
       data-testid={testId}
     >
-      <DialogTitle sx={{ typography: "m1", fontWeight: 600 }}>{title}</DialogTitle>
+      <DialogTitle
+        sx={{ typography: "m1", fontWeight: 600, overflowWrap: "anywhere" }}
+      >
+        {title}
+      </DialogTitle>
       <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-        <Typography typography="s2" color="text.secondary">
+        <Typography
+          id={lossId}
+          typography="s2"
+          color="text.secondary"
+          sx={{ overflowWrap: "anywhere" }}
+        >
           {description}
         </Typography>
         {requireText ? (
@@ -282,7 +351,9 @@ export function ConfirmDangerDialog({
           variant="contained"
           color="error"
           disabled={!canSubmit}
-          onClick={onConfirm}
+          onClick={(event) => {
+            if (requireText || !tooSoon()) onConfirm(event);
+          }}
           data-testid={testId ? `${testId}-submit` : "confirm-danger-submit"}
         >
           {pending ? "Working…" : confirmLabel}
@@ -301,6 +372,71 @@ ConfirmDangerDialog.propTypes = {
   pending: PropTypes.bool,
   error: PropTypes.string,
   onClose: PropTypes.func.isRequired,
+  onConfirm: PropTypes.func.isRequired,
+  testId: PropTypes.string,
+};
+
+/**
+ * A button that takes something away: it asks once and says what is lost.
+ * `color` is for a button that also gives something new, like a new secret.
+ */
+export function DangerButton({
+  children,
+  title,
+  description,
+  color = "error",
+  disabled = false,
+  describedBy,
+  onConfirm,
+  testId,
+}) {
+  const [asking, setAsking] = useState(false);
+  // The question can still be pressed while it fades out. It is answered once:
+  // a double click sends one request, and after Cancel none.
+  const open = useRef(false);
+  const ask = (next) => {
+    open.current = next;
+    setAsking(next);
+  };
+  return (
+    <>
+      <Button
+        size="small"
+        variant="outlined"
+        color={color}
+        disabled={disabled}
+        aria-describedby={describedBy}
+        onClick={() => ask(true)}
+        data-testid={testId}
+      >
+        {children}
+      </Button>
+      <ConfirmDangerDialog
+        open={asking}
+        title={title}
+        description={description}
+        confirmLabel={children}
+        onClose={() => ask(false)}
+        onConfirm={() => {
+          if (!open.current) return;
+          ask(false);
+          onConfirm();
+        }}
+        testId={testId ? `${testId}-dialog` : undefined}
+      />
+    </>
+  );
+}
+
+DangerButton.propTypes = {
+  /** The label, the same on the button and in the question. */
+  children: PropTypes.string.isRequired,
+  title: PropTypes.string.isRequired,
+  description: PropTypes.string.isRequired,
+  color: PropTypes.string,
+  disabled: PropTypes.bool,
+  /** The ID of the text that says why it cannot be pressed. */
+  describedBy: PropTypes.string,
   onConfirm: PropTypes.func.isRequired,
   testId: PropTypes.string,
 };

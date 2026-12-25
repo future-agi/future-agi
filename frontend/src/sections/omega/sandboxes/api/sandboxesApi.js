@@ -7,6 +7,7 @@ import {
   omegaFetch as sharedOmegaFetch,
   omegaJson as sharedOmegaJson,
   openOmegaStream as sharedOpenOmegaStream,
+  requireList,
 } from "src/sections/omega/shared";
 import {
   isCustomerSafe,
@@ -21,6 +22,8 @@ import {
 
 import { sandboxMessageFacts } from "../lib/offStateCopy";
 import { isSandboxesOff, SANDBOXES_UNAVAILABLE } from "../lib/offerCopy";
+import { leftBefore, sayNotSent } from "../lib/notSent";
+import { onlyHere } from "../lib/requestPlace";
 
 /**
  * Client for EE's customer-scoped sandboxes (`omega-workspace-sandboxes/v1`),
@@ -61,6 +64,8 @@ export const sandboxRoutes = {
   lifecycle: (id, verb) => `${ROOT}/${segment(id)}/${verb}`,
   exec: (id) => `${ROOT}/${segment(id)}/exec`,
   code: (id) => `${ROOT}/${segment(id)}/code`,
+  codeRestart: (id) =>
+    `${ROOT}/${segment(id)}/code/contexts/default/restart`,
   cancel: (id, execId) =>
     `${ROOT}/${segment(id)}/exec/${segment(execId)}/cancel`,
   files: (id) => `${ROOT}/${segment(id)}/files`,
@@ -571,15 +576,41 @@ function isPrototypeBuild() {
   }
 }
 
+/** The header that lets a write replace only the file that was read. */
+function onlyOver(file) {
+  if (file === null) return { "If-None-Match": "*" };
+  return file?.version ? { "If-Match": `"${file.version}"` } : undefined;
+}
+
 /**
  * @param {{ omegaJson?: Function, omegaFetch?: Function, openOmegaStream?: Function, prototypeBuild?: boolean }} [deps]
  */
 export function createSandboxesApi({
-  omegaJson = sharedOmegaJson,
+  omegaJson: request = sharedOmegaJson,
   omegaFetch = sharedOmegaFetch,
   openOmegaStream = sharedOpenOmegaStream,
   prototypeBuild = isPrototypeBuild(),
 } = {}) {
+  const omegaJson = async (path, init) => {
+    // The client sends a request with an Idempotency-Key again by itself. When
+    // it gets no sign-in key for that, the first send has left all the same.
+    let left = false;
+    const watched = init?.headers?.["Idempotency-Key"]
+      ? {
+          ...init,
+          onSend: () => {
+            init.onSend?.();
+            left = true;
+          },
+        }
+      : init;
+    try {
+      return await (watched ? request(path, watched) : request(path));
+    } catch (error) {
+      if ((init?.method ?? "GET") === "GET") throw error;
+      throw left ? leftBefore(error) : sayNotSent(error);
+    }
+  };
   // Creates, restores and snapshots carry an Idempotency-Key when the caller
   // gives one, so a retry after a lost reply replays EE's first answer
   // instead of starting a second container.
@@ -608,6 +639,7 @@ export function createSandboxesApi({
       data = await omegaJson(path, {
         ...options,
         onSend() {
+          options.onSend?.();
           sent += 1;
           candidate = null;
         },
@@ -899,7 +931,10 @@ function attachAuthProxyMeta(body) {
       observe(
         "create",
         sandboxRoutes.list(),
-        postOptions(sanitizeCreateInput(input), idempotencyKey),
+        {
+          ...postOptions(sanitizeCreateInput(input), idempotencyKey),
+          onSend: onlyHere(),
+        },
       ).then((body) =>
         normalizeSandboxRecord(body.sandbox || body, prototypeBuild),
       ),
@@ -910,8 +945,11 @@ function attachAuthProxyMeta(body) {
       }).then((body) =>
         normalizeSandboxRecord(body.sandbox || body, prototypeBuild),
       ),
-    destroy: (id) =>
-      omegaJson(sandboxRoutes.one(id), { method: "DELETE" }).then((body) =>
+    destroy: (id, request) =>
+      omegaJson(sandboxRoutes.one(id), {
+        method: "DELETE",
+        ...request,
+      }).then((body) =>
         normalizeSandboxRecord(body.sandbox || body, prototypeBuild),
       ),
     hibernate: (id) =>
@@ -973,8 +1011,9 @@ function attachAuthProxyMeta(body) {
      * Run Python code in the sandbox code interpreter (`POST /workspace/sandboxes/:id/code`).
      * EE streams Server-Sent Events (`started`, `stdout`, `stderr`, `result`, `error`, `end`)
      * on success and returns a JSON refusal before opening the stream when unavailable.
+     * `onEvent(name, payload)` hears each event as it comes; the answer holds them all.
      */
-    runCode: (id, input, { signal } = {}) =>
+    runCode: (id, input, { signal, onEvent, onAlive } = {}) =>
       new Promise((resolve, reject) => {
         let stdout = "";
         let stderr = "";
@@ -987,6 +1026,7 @@ function attachAuthProxyMeta(body) {
           json: input,
           resumable: false,
           signal,
+          onAlive,
           ...(omegaFetch !== sharedOmegaFetch ? { omegaFetch } : {}),
           onEvent: (event) => {
             const payload =
@@ -995,6 +1035,7 @@ function attachAuthProxyMeta(body) {
                 : event?.data && typeof event.data === "object"
                   ? event.data
                   : {};
+            onEvent?.(event?.event, payload);
             if (event?.event === "started") {
               startedInfo = payload;
             } else if (event?.event === "stdout") {
@@ -1014,7 +1055,9 @@ function attachAuthProxyMeta(body) {
         });
         Promise.resolve(handle?.done)
           .then((doneResult) => {
-            if (doneResult && doneResult.ok === false) {
+            // Once the sandbox has said how it ended, a connection that breaks
+            // after that changes nothing.
+            if (doneResult?.ok === false && endInfo === null) {
               reject(new OmegaError(doneResult));
               return;
             }
@@ -1070,6 +1113,8 @@ function attachAuthProxyMeta(body) {
           })
           .catch(reject);
       }),
+    /** Stop the sandbox's kept Python and start it anew: its variables are cleared. */
+    restartCode: (id) => post(sandboxRoutes.codeRestart(id), {}),
     networkPolicy: (id, { signal } = {}) =>
       omegaJson(sandboxRoutes.networkPolicy(id), signal ? { signal } : {}).then(
         (b) => b.policy,
@@ -1141,13 +1186,20 @@ function attachAuthProxyMeta(body) {
         },
       });
     },
-    /** -> { path, encoding, content, bytes, truncated, modifiedAt } */
+    /** -> { path, encoding, content, bytes, truncated, modifiedAt, version? } */
     readFile: (id, relPath) =>
       omegaJson(sandboxRoutes.file(id, relPath)).then((body) => body.file || body),
-    writeFile: (id, relPath, content) =>
+    /**
+     * `over` is the file as it was read right before, or null when there was
+     * none: the write then replaces only that one, and is refused with
+     * `file_changed` when somebody else was faster. A file without a `version`
+     * (an older server, or only a part of the file) is replaced as it is.
+     */
+    writeFile: (id, relPath, content, over) =>
       omegaJson(sandboxRoutes.file(id, relPath), {
         method: "PUT",
         json: { content, encoding: "utf8" },
+        headers: onlyOver(over),
       }).then((body) => body.file || body),
     /**
      * -> Blob: one file's bytes, streamed from inside the sandbox (EE types
@@ -1189,7 +1241,9 @@ function attachAuthProxyMeta(body) {
         (body) => body.folder,
       ),
     snapshots: (id) =>
-      omegaJson(sandboxRoutes.snapshots(id)).then((body) => body.snapshots),
+      omegaJson(sandboxRoutes.snapshots(id)).then((body) =>
+        requireList(body, "snapshots"),
+      ),
     snapshot: (id, { idempotencyKey } = {}) =>
       post(sandboxRoutes.snapshots(id), undefined, idempotencyKey).then(
         (body) => body.snapshot,
@@ -1208,7 +1262,11 @@ function attachAuthProxyMeta(body) {
       read("settings", sandboxRoutes.settings(), signal),
     /** Owners and admins only; EE answers 403 role_forbidden otherwise. */
     saveSettings: (input) =>
-      omegaJson(sandboxRoutes.settings(), { method: "PUT", json: input }),
+      omegaJson(sandboxRoutes.settings(), {
+        method: "PUT",
+        json: input,
+        onSend: onlyHere(),
+      }),
     /**
      * Container templates come from the workspace's environment profiles.
      * This workspace has none to start from, which is not an error to show,
@@ -1233,13 +1291,14 @@ function attachAuthProxyMeta(body) {
      * Run one command as an SSE stream. Never resumable: re-sending the POST
      * would run the command a second time.
      */
-    exec: (id, input, { onEvent, onState, signal } = {}) =>
+    exec: (id, input, { onEvent, onState, onAlive, signal } = {}) =>
       openOmegaStream(sandboxRoutes.exec(id), {
         method: "POST",
         json: input,
         resumable: false,
         onEvent,
         onState,
+        onAlive,
         signal,
         ...(omegaFetch !== sharedOmegaFetch ? { omegaFetch } : {}),
       }),

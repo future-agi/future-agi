@@ -270,6 +270,36 @@ func TestMCPDefaultVirtualServer(t *testing.T) {
 	}
 }
 
+// A virtual server stored without an id is known by its slug, unless another
+// one has that slug as its id.
+func TestMCPVirtualServerWithoutID(t *testing.T) {
+	longest := strings.Repeat("a", 64)
+	tooLong := longest + "a"
+	cfg := mustParse(t, `{"mcp": {"virtual_servers": {
+		"`+longest+`": {},
+		"`+tooLong+`": {},
+		"plain": {"access": {"keys": ["key_1"]}},
+		"empty": {"id": ""},
+		"alpha": {"access": {"default_for_org": true}},
+		"beta": {"id": "alpha"},
+		"null": null
+	}}}`)
+	for address, want := range map[string]struct{ slug, id string }{
+		"plain": {"plain", "plain"}, "empty": {"empty", "empty"}, "alpha": {"beta", "alpha"}, "beta": {"beta", "alpha"},
+		longest: {longest, longest}, tooLong: {tooLong, ""},
+	} {
+		if vs, ok := cfg.MCPVirtualServer(address); !ok || vs.Slug != want.slug || vs.ID != want.id {
+			t.Errorf("%s = %q with id %q, %v; want %+v", address, vs.Slug, vs.ID, ok, want)
+		}
+	}
+	if vs, ok := cfg.MCPDefaultVirtualServer("key_1"); !ok || vs.Slug != "plain" || vs.ID != "plain" {
+		t.Errorf("key-bound default = %q with id %q, %v; want plain", vs.Slug, vs.ID, ok)
+	}
+	if vs, ok := cfg.MCPDefaultVirtualServer("key_other"); !ok || vs.Slug != "alpha" || vs.ID != "" {
+		t.Errorf("org default = %q with id %q, %v; want alpha without an id", vs.Slug, vs.ID, ok)
+	}
+}
+
 func TestMCPUnknownKeyRejected(t *testing.T) {
 	for name, body := range map[string]string{
 		"top level":           `{"mcp": {"enabled": true, "egress": {"private_allow": ["10.0.0.0/8"]}}}`,

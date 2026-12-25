@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -15,11 +15,15 @@ import { useNavigate } from "react-router-dom";
 import { ClosableDialog } from "src/components/custom-dialog";
 
 import {
-  newIdempotencyKey,
-  retryIdempotent,
-  useSandboxMutation,
-  useSnapshots,
-} from "../api/queries";
+  isMade,
+  isSnapshotThere,
+  isUnanswered,
+  makeErrorText,
+  snapshotTaken,
+  useMakeOnce,
+} from "../api/makeOnce";
+import { useSandboxMutation, useSnapshots } from "../api/queries";
+import useLinkNotice from "../components/useLinkNotice";
 import SandboxErrorState from "../components/SandboxErrorState";
 import SandboxIcon from "../components/SandboxIcon";
 import { LoadingRows } from "../components/SessionGate";
@@ -27,9 +31,10 @@ import StatePanel from "../components/StatePanel";
 import { formatDateTime, formatDuration, shortId, timeAgo } from "../lib/format";
 import { sandboxPath } from "../lib/links";
 import { sandboxErrorText } from "../lib/offerCopy";
-import { deletedLine, deleteEach } from "../lib/oldSnapshots";
+import { deletedLine, deleteEach, lateLine } from "../lib/oldSnapshots";
 import DeleteOldSnapshots from "./DeleteOldSnapshots";
 import SnapshotTimelineSpine from "./SnapshotTimelineSpine";
+import useStartOnce from "./useStartOnce";
 
 const mono = { fontFamily: "monospace", fontSize: 11 };
 
@@ -58,24 +63,26 @@ function retentionLine(snapshot) {
 function RestoreDialog({ sandbox, snapshot, onClose }) {
   const navigate = useNavigate();
   const [name, setName] = useState(`${sandbox.name} (restored)`.slice(0, 120));
-  // One key per dialog: a retried restore replays EE's first new sandbox.
-  const key = useRef(newIdempotencyKey());
-  const restore = useSandboxMutation(
-    (api) =>
-      api.restore(
-        sandbox.id,
-        snapshot.id,
-        name.trim() ? { name: name.trim() } : {},
-        { idempotencyKey: key.current },
-      ),
+  const notify = useLinkNotice();
+  const restore = useMakeOnce(
+    (api, input, sent) => api.restore(sandbox.id, snapshot.id, input, sent),
     {
-      retry: retryIdempotent,
-      onSuccess: (created) => {
-        onClose();
-        navigate(sandboxPath(created.id));
+      isForm: true,
+      onMade: (created, { here }) => {
+        if (here) {
+          onClose();
+          navigate(sandboxPath(created.id));
+        } else
+          notify(`A snapshot of ${sandbox.name} is restored`, {
+            link: "Open the new sandbox",
+            to: sandboxPath(created.id),
+            variant: "success",
+          });
       },
     },
   );
+  const submit = () =>
+    restore.press(name.trim() ? { name: name.trim() } : {});
   return (
     <ClosableDialog
       open
@@ -102,10 +109,13 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
         {restore.error && (
           <Typography
             typography="s2"
-            color="error.main"
+            color={isMade(restore.error) ? "text.secondary" : "error.main"}
             data-testid="restore-error"
           >
-            {sandboxErrorText(restore.error)}
+            {makeErrorText(restore.error, {
+              what: "The new sandbox",
+              where: "the list of sandboxes",
+            })}
           </Typography>
         )}
       </DialogContent>
@@ -116,7 +126,7 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
         <LoadingButton
           variant="contained"
           loading={restore.isPending}
-          onClick={() => restore.mutate()}
+          onClick={submit}
           data-testid="restore-confirm"
         >
           Restore
@@ -142,7 +152,8 @@ function DeleteSnapshotDialog({ sandbox, snapshot, onClose, onDeleted }) {
       }),
     {
       onSuccess: (result) => {
-        if (result.failed.length > 0) return;
+        const { failed, unknown, late } = result;
+        if (failed.length + unknown.length + late.length > 0) return;
         enqueueSnackbar(
           result.gone > 0 ? deletedLine(result) : "Snapshot deleted.",
           { variant: "success" },
@@ -152,7 +163,11 @@ function DeleteSnapshotDialog({ sandbox, snapshot, onClose, onDeleted }) {
       },
     },
   );
+  const start = useStartOnce(remove);
   const error = remove.data?.failed[0]?.error;
+  // No answer, and no list either: it may be gone.
+  const unsure = remove.data?.unknown[0]?.error;
+  const isLate = remove.data?.late.length > 0;
   return (
     <ClosableDialog
       open
@@ -170,13 +185,16 @@ function DeleteSnapshotDialog({ sandbox, snapshot, onClose, onDeleted }) {
           </Box>
           ? This cannot be undone.
         </Typography>
-        {error && (
+        {(error || unsure || isLate) && (
           <Typography
             typography="s2"
             color="error.main"
             data-testid="snapshot-delete-error"
           >
-            {sandboxErrorText(error)}
+            {unsure && "It is not known whether this snapshot was deleted. "}
+            {isLate
+              ? lateLine("This snapshot")
+              : sandboxErrorText(error ?? unsure)}
           </Typography>
         )}
       </DialogContent>
@@ -188,7 +206,7 @@ function DeleteSnapshotDialog({ sandbox, snapshot, onClose, onDeleted }) {
           variant="contained"
           color="error"
           loading={remove.isPending}
-          onClick={() => remove.mutate()}
+          onClick={start}
           data-testid="snapshot-delete-confirm"
         >
           Delete
@@ -210,16 +228,26 @@ export default function SnapshotsTab({ sandbox }) {
   const snapshots = useSnapshots(sandbox.id, !sandbox.readOnly);
   const [restoring, setRestoring] = useState(null);
   const [deleting, setDeleting] = useState(null);
-  const takeKey = useRef(null);
-  const take = useSandboxMutation(
-    (api) => api.snapshot(sandbox.id, { idempotencyKey: takeKey.current }),
-    {
-      retry: retryIdempotent,
-      onSuccess: () =>
-        enqueueSnackbar("Snapshot taken", { variant: "success" }),
-      onError: (error) => enqueueSnackbar(error.message, { variant: "error" }),
-    },
-  );
+  const take = useMakeOnce((api, _, sent) => api.snapshot(sandbox.id, sent), {
+    subject: sandbox.id,
+    isThere: (client, snapshot) =>
+      isSnapshotThere(client, sandbox.id, snapshot),
+    onMade: (snapshot, { again }) =>
+      enqueueSnackbar(snapshotTaken(snapshot, again), {
+        variant: again ? "info" : "success",
+      }),
+    onFailed: (error) =>
+      enqueueSnackbar(
+        makeErrorText(error, { what: "The snapshot", where: "this list" }),
+        {
+          variant: isMade(error)
+            ? "info"
+            : isUnanswered(error)
+              ? "warning"
+              : "error",
+        },
+      ),
+  });
   const statement = sandbox.provider?.snapshotStatement;
   const list = useMemo(
     () =>
@@ -228,6 +256,19 @@ export default function SnapshotsTab({ sandbox }) {
         : (snapshots.data?.snapshots ?? []),
     [snapshots.data],
   );
+  // One that has come into the list since the press is seen here.
+  const listed = useRef(null);
+  const { looked } = take;
+  useEffect(() => {
+    if (listed.current && list.some(({ id }) => !listed.current.has(id))) {
+      listed.current = null;
+      looked();
+    }
+  }, [list, looked]);
+  const takeOne = () => {
+    listed.current = new Set(list.map(({ id }) => id));
+    take.press();
+  };
 
   if (sandbox.readOnly) {
     return (
@@ -283,8 +324,7 @@ export default function SnapshotsTab({ sandbox }) {
               loading={take.isPending}
               disabled={sandbox.state !== "active"}
               onClick={() => {
-                takeKey.current = newIdempotencyKey();
-                take.mutate();
+                takeOne();
               }}
               startIcon={<SandboxIcon name="camera" size={14} />}
               data-testid="snapshot-take"

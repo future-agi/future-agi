@@ -81,8 +81,13 @@ def validate_allowed_ips(values):
                 "Each allowed_ips entry must be a non-empty IP address or CIDR."
             )
         entry = raw.strip()
+        address, slash, prefix = entry.partition("/")
         try:
-            if "/" in entry:
+            # The gateway takes a prefix length, no netmask, and a zone (after
+            # "%") names an interface of one machine: no caller ever matches it.
+            if "%" in address or (slash and not prefix.isdigit()):
+                raise ValueError
+            if slash:
                 ipaddress.ip_network(entry, strict=False)
             else:
                 ipaddress.ip_address(entry)

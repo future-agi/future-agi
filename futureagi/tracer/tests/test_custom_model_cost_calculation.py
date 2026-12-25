@@ -809,9 +809,9 @@ def test_span_cost_uses_its_own_projects_workspace(
     seen = []
     pricing = otel._custom_model_pricing
 
-    def recording_pricing(organization_id, scope, name):
+    def recording_pricing(organization_id, scope, name, at=None):
         seen.append(getattr(scope, "pk", None))
-        return pricing(organization_id, scope, name)
+        return pricing(organization_id, scope, name, at)
 
     monkeypatch.setattr(otel, "_custom_model_pricing", recording_pricing)
 
@@ -928,11 +928,15 @@ def test_legacy_pricing_cache_entries_are_never_read(
         name=f"Legacy {model}", organization=organization, created_by=user
     )
     rate = {"input_cost": 100.0, "output_cost": 0.0}
+    from model_hub.models.custom_models import model_name_hash
+
+    digest = model_name_hash(model, organization.id)
     old_keys = [
         f"custom_model_pricing:{organization.id}:{model}",
         f"custom_model_pricing:{organization.id}:{workspace.id}:{model}",
-        # The v2 key names the model as sent; v3 names it by its keyed digest.
+        # The v2 key names the model as sent; v3 held a single unversioned rate.
         f"custom_model_pricing:v2:{organization.id}:{workspace.id}:{model}",
+        f"custom_model_pricing:v3:{organization.id}:{workspace.id}:{digest}",
     ]
     for key in old_keys:
         cache.set(key, rate, 86400)
@@ -961,10 +965,173 @@ def test_legacy_pricing_cache_entries_are_never_read(
         assert calculate_cost_from_tokens(**kwargs) == 0
         assert calculate_cost_from_tokens(**kwargs, unavailable=None) is None
     assert keys
-    assert all(key.startswith("custom_model_pricing:v3:") for key in keys), keys
+    assert all(key.startswith("custom_model_pricing:v4:") for key in keys), keys
     assert not any(model in key for key in keys), keys
     for key in old_keys:
         assert cache.get(key) == rate
+
+
+@pytest.mark.django_db
+def test_scheduled_custom_price_applies_from_its_effective_time(
+    organization,
+    user,
+    workspace,
+    monkeypatch,
+    django_assert_num_queries,
+    django_capture_on_commit_callbacks,
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from model_hub.services.custom_model_prices import add_price
+
+    cache.clear()
+    _catalogue(monkeypatch, {})
+    now = timezone.now()
+    with django_capture_on_commit_callbacks(execute=True):
+        model = CustomAIModel.no_workspace_objects.create(
+            organization=organization,
+            user=user,
+            workspace=workspace,
+            user_model_id="acme-scheduled",
+            provider="openai",
+            input_token_cost=1.0,
+            output_token_cost=2.0,
+            key_config={"key": "test-key"},
+        )
+        add_price(
+            model,
+            {
+                "input_token_cost": 100.0,
+                "output_token_cost": 200.0,
+                "effective_from": now + timedelta(minutes=2),
+            },
+            created_by=user,
+        )
+
+    before = calculate_cost_from_tokens(
+        prompt_tokens=1_000_000,
+        completion_tokens=0,
+        model="acme-scheduled",
+        organization_id=str(organization.id),
+        project_type="observe",
+        workspace=workspace,
+        at=now + timedelta(minutes=1),
+    )
+    assert before == pytest.approx(1.0)
+
+    # Warm cache already holds the future row; no DB query is needed.
+    with django_assert_num_queries(0):
+        after = calculate_cost_from_tokens(
+            prompt_tokens=1_000_000,
+            completion_tokens=0,
+            model="acme-scheduled",
+            organization_id=str(organization.id),
+            project_type="observe",
+            workspace=workspace,
+            at=now + timedelta(minutes=3),
+        )
+    assert after == pytest.approx(100.0)
+
+
+@pytest.mark.django_db
+def test_backdated_late_spans_only_price_prices_late_spans_in_window(
+    organization,
+    user,
+    workspace,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+):
+    from datetime import timedelta
+
+    from model_hub.services.custom_model_prices import add_price
+
+    cache.clear()
+    _catalogue(monkeypatch, {})
+    with django_capture_on_commit_callbacks(execute=True):
+        model = CustomAIModel.no_workspace_objects.create(
+            organization=organization,
+            user=user,
+            workspace=workspace,
+            user_model_id="acme-backdated",
+            provider="openai",
+            input_token_cost=1.0,
+            output_token_cost=2.0,
+            key_config={"key": "test-key"},
+        )
+        created = model.created_at
+        add_price(
+            model,
+            {
+                "input_token_cost": 100.0,
+                "output_token_cost": 200.0,
+                "effective_from": created - timedelta(hours=1),
+                "late_spans_only": True,
+            },
+            created_by=user,
+        )
+
+    late = calculate_cost_from_tokens(
+        prompt_tokens=1_000_000,
+        completion_tokens=0,
+        model="acme-backdated",
+        organization_id=str(organization.id),
+        project_type="observe",
+        workspace=workspace,
+        at=created - timedelta(minutes=30),
+    )
+    current = calculate_cost_from_tokens(
+        prompt_tokens=1_000_000,
+        completion_tokens=0,
+        model="acme-backdated",
+        organization_id=str(organization.id),
+        project_type="observe",
+        workspace=workspace,
+        at=created + timedelta(minutes=1),
+    )
+    assert late == pytest.approx(100.0)
+    assert current == pytest.approx(1.0)
+
+
+@pytest.mark.django_db
+def test_custom_price_without_history_uses_columns(
+    organization, user, workspace, monkeypatch, django_assert_num_queries
+):
+    cache.clear()
+    _catalogue(monkeypatch, {})
+    model = CustomAIModel.no_workspace_objects.create(
+        organization=organization,
+        user=user,
+        workspace=workspace,
+        user_model_id="acme-no-history",
+        provider="openai",
+        input_token_cost=4.0,
+        output_token_cost=8.0,
+        key_config={"key": "test-key"},
+    )
+    model.price_history.all().delete()
+    cache.clear()
+
+    cold = calculate_cost_from_tokens(
+        prompt_tokens=1_000_000,
+        completion_tokens=0,
+        model="acme-no-history",
+        organization_id=str(organization.id),
+        project_type="observe",
+        workspace=workspace,
+    )
+    assert cold == pytest.approx(4.0)
+    with django_assert_num_queries(0):
+        warm = calculate_cost_from_tokens(
+            prompt_tokens=1_000_000,
+            completion_tokens=0,
+            model="acme-no-history",
+            organization_id=str(organization.id),
+            project_type="observe",
+            workspace=workspace,
+        )
+    assert warm == pytest.approx(4.0)
 
 
 @pytest.mark.django_db

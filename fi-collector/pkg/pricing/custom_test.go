@@ -9,11 +9,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/jackc/pgx/v5"
+	"github.com/redis/go-redis/v9"
 )
 
 type fakeRow struct {
 	in, out float64
+	froms   []time.Time
+	ins     []float64
+	outs    []float64
 	err     error
 }
 
@@ -23,12 +28,18 @@ func (r fakeRow) Scan(dest ...any) error {
 	}
 	*(dest[0].(*float64)) = r.in
 	*(dest[1].(*float64)) = r.out
+	if len(dest) >= 5 {
+		*(dest[2].(*[]time.Time)) = r.froms
+		*(dest[3].(*[]float64)) = r.ins
+		*(dest[4].(*[]float64)) = r.outs
+	}
 	return nil
 }
 
 type fakeDB struct {
-	row   fakeRow
-	calls int
+	row     fakeRow
+	calls   int
+	onQuery func()
 
 	// rows, when set, answers only these exact (organization, model,
 	// workspace) query arguments; any other lookup finds no row.
@@ -42,6 +53,9 @@ type fakeDB struct {
 // query context from the caller's ctx (see TestCustomPricing_DetachesFromCallerCtx).
 func (f *fakeDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
 	f.calls++
+	if f.onQuery != nil {
+		f.onQuery()
+	}
 	if err := ctx.Err(); err != nil {
 		return fakeRow{err: err}
 	}
@@ -73,14 +87,14 @@ func TestCustomPricing_PerMillionTokens(t *testing.T) {
 		{"small output", 0, 1_000, 0.01},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := cp.Cost(context.Background(), "org-1", "ws-1", "acme-model", tc.input, tc.output, true)
+			got, ok := cp.Cost(context.Background(), "org-1", "ws-1", "acme-model", tc.input, tc.output, true, time.Now())
 			if !ok || got < tc.want-1e-9 || got > tc.want+1e-9 {
 				t.Fatalf("want %v USD, got %v (found=%v)", tc.want, got, ok)
 			}
 		})
 	}
 	// The same cached settings retain their legacy interpretation outside Observe.
-	if got, ok := cp.Cost(context.Background(), "org-1", "ws-1", "acme-model", 1_000_000, 0, false); !ok || got != 2500 {
+	if got, ok := cp.Cost(context.Background(), "org-1", "ws-1", "acme-model", 1_000_000, 0, false, time.Now()); !ok || got != 2500 {
 		t.Fatalf("non-Observe control: want 2500 USD, got %v (found=%v)", got, ok)
 	}
 }
@@ -88,8 +102,8 @@ func TestCustomPricing_PerMillionTokens(t *testing.T) {
 func TestCustomPricing_CachesPositiveAndNegative(t *testing.T) {
 	db := &fakeDB{row: fakeRow{in: 1, out: 1}}
 	cp := NewCustomPricing(db, time.Hour, slog.Default())
-	cp.Cost(context.Background(), "org-1", "ws-1", "m", 10, 10, true)
-	cp.Cost(context.Background(), "org-1", "ws-1", "m", 10, 10, true)
+	cp.Cost(context.Background(), "org-1", "ws-1", "m", 10, 10, true, time.Now())
+	cp.Cost(context.Background(), "org-1", "ws-1", "m", 10, 10, true, time.Now())
 	if db.calls != 1 {
 		t.Fatalf("positive result must be cached, got %d queries", db.calls)
 	}
@@ -97,10 +111,10 @@ func TestCustomPricing_CachesPositiveAndNegative(t *testing.T) {
 	// Not-found is cached too (Django cached {"not_found": True} for 24h).
 	db2 := &fakeDB{row: fakeRow{err: pgx.ErrNoRows}}
 	cp2 := NewCustomPricing(db2, time.Hour, slog.Default())
-	if _, ok := cp2.Cost(context.Background(), "org-2", "ws-2", "ghost", 10, 10, true); ok {
+	if _, ok := cp2.Cost(context.Background(), "org-2", "ws-2", "ghost", 10, 10, true, time.Now()); ok {
 		t.Fatal("missing custom model must return ok=false")
 	}
-	cp2.Cost(context.Background(), "org-2", "ws-2", "ghost", 10, 10, true)
+	cp2.Cost(context.Background(), "org-2", "ws-2", "ghost", 10, 10, true, time.Now())
 	if db2.calls != 1 {
 		t.Fatalf("negative result must be cached, got %d queries", db2.calls)
 	}
@@ -109,12 +123,12 @@ func TestCustomPricing_CachesPositiveAndNegative(t *testing.T) {
 func TestCustomPricing_DBErrorCachedBriefly(t *testing.T) {
 	db := &fakeDB{row: fakeRow{err: errors.New("conn refused")}}
 	cp := NewCustomPricing(db, time.Hour, slog.Default())
-	if _, ok := cp.Cost(context.Background(), "org-3", "ws-3", "m", 10, 10, true); ok {
+	if _, ok := cp.Cost(context.Background(), "org-3", "ws-3", "m", 10, 10, true, time.Now()); ok {
 		t.Fatal("db error must yield ok=false")
 	}
 	// Second immediate call must be served from the short error-TTL cache
 	// entry, not re-query the DB.
-	if _, ok := cp.Cost(context.Background(), "org-3", "ws-3", "m", 10, 10, true); ok {
+	if _, ok := cp.Cost(context.Background(), "org-3", "ws-3", "m", 10, 10, true, time.Now()); ok {
 		t.Fatal("db error must yield ok=false")
 	}
 	if db.calls != 1 {
@@ -134,7 +148,7 @@ func TestCustomPricing_DBErrorCachedBriefly(t *testing.T) {
 		t.Fatal("error entry not cached under its key")
 	}
 
-	if _, ok := cp.Cost(context.Background(), "org-3", "ws-3", "m", 10, 10, true); ok {
+	if _, ok := cp.Cost(context.Background(), "org-3", "ws-3", "m", 10, 10, true, time.Now()); ok {
 		t.Fatal("db error must yield ok=false")
 	}
 	if db.calls != 2 {
@@ -150,7 +164,7 @@ func TestCustomPricing_DBErrorLogLeavesOutTheModel(t *testing.T) {
 	db := &fakeDB{row: fakeRow{err: errors.New("conn refused")}}
 	cp := NewCustomPricing(db, time.Hour, logger)
 	const model = "model-text-7f3c-not-for-logs"
-	if _, ok := cp.Cost(context.Background(), "org-log", "ws-log", model, 10, 10, true); ok {
+	if _, ok := cp.Cost(context.Background(), "org-log", "ws-log", model, 10, 10, true, time.Now()); ok {
 		t.Fatal("db error must yield ok=false")
 	}
 	out := buf.String()
@@ -181,7 +195,7 @@ func TestCustomPricing_DetachesFromCallerCtx(t *testing.T) {
 	cancelledCtx, cancel := context.WithCancel(context.Background())
 	cancel() // already cancelled before Cost is even called
 
-	c, ok := cp.Cost(cancelledCtx, "org-detach", "ws-detach", "m", 10, 10, true)
+	c, ok := cp.Cost(cancelledCtx, "org-detach", "ws-detach", "m", 10, 10, true, time.Now())
 	if !ok {
 		t.Fatal("want ok=true: the detached query context must not inherit the caller's cancellation")
 	}
@@ -222,7 +236,7 @@ func TestCustomPricing_SweepsExpiredEntriesOnGrowth(t *testing.T) {
 	// One Cost call for a brand-new key forces the write path (cache miss),
 	// which — because len(cache) >= cacheSweepThreshold — sweeps expired
 	// entries before inserting the new one.
-	if _, ok := cp.Cost(context.Background(), "org-new", "ws-new", "m", 10, 10, true); !ok {
+	if _, ok := cp.Cost(context.Background(), "org-new", "ws-new", "m", 10, 10, true, time.Now()); !ok {
 		t.Fatal("want ok=true")
 	}
 
@@ -246,7 +260,7 @@ func TestCustomPricing_ScopedToWorkspace(t *testing.T) {
 		want := map[string]float64{"ws-a": 0.10}
 		for _, pass := range []string{"cold", "warm"} {
 			for _, ws := range order {
-				got, ok := cp.Cost(context.Background(), "org", ws, "m", 1000, 0, true)
+				got, ok := cp.Cost(context.Background(), "org", ws, "m", 1000, 0, true, time.Now())
 				if w, priced := want[ws]; ok != priced || got != w {
 					t.Fatalf("%v %s %s: got %v ok=%v, want %v priced=%v", order, pass, ws, got, ok, w, priced)
 				}
@@ -260,7 +274,154 @@ func TestCustomPricing_ScopedToWorkspace(t *testing.T) {
 	// No workspace scope: nothing is read and nothing is priced.
 	db := &fakeDB{row: fakeRow{in: 100}}
 	cp := NewCustomPricing(db, time.Hour, slog.Default())
-	if got, ok := cp.Cost(context.Background(), "org", "", "m", 1000, 0, true); ok || db.calls != 0 {
+	if got, ok := cp.Cost(context.Background(), "org", "", "m", 1000, 0, true, time.Now()); ok || db.calls != 0 {
 		t.Fatalf("workspace-less lookup: got %v ok=%v after %d queries", got, ok, db.calls)
+	}
+}
+
+func TestCustomPricing_InvalidateOrgEvictsPositiveAndNegative(t *testing.T) {
+	db := &fakeDB{rows: map[[3]string]fakeRow{
+		{"org-1", "m", "ws-1"}:     {in: 1, out: 1},
+		{"org-2", "other", "ws-2"}: {in: 5, out: 5},
+	}}
+	cp := NewCustomPricing(db, time.Hour, slog.Default())
+	now := time.Now()
+
+	if _, ok := cp.Cost(context.Background(), "org-1", "ws-1", "acme-llm", 1_000_000, 0, true, now); ok {
+		t.Fatal("expected initial miss for acme-llm")
+	}
+	if got, ok := cp.Cost(context.Background(), "org-1", "ws-1", "m", 1_000_000, 0, true, now); !ok || got != 1 {
+		t.Fatalf("want 1, got %v (ok=%v)", got, ok)
+	}
+	if got, ok := cp.Cost(context.Background(), "org-2", "ws-2", "other", 1_000_000, 0, true, now); !ok || got != 5 {
+		t.Fatalf("want 5, got %v (ok=%v)", got, ok)
+	}
+	callsBefore := db.calls
+
+	db.rows[[3]string{"org-1", "acme-llm", "ws-1"}] = fakeRow{in: 10, out: 10}
+	db.rows[[3]string{"org-1", "m", "ws-1"}] = fakeRow{in: 2, out: 2}
+	cp.InvalidateOrg("org-1")
+
+	if got, ok := cp.Cost(context.Background(), "org-1", "ws-1", "acme-llm", 1_000_000, 0, true, now); !ok || got != 10 {
+		t.Fatalf("want 10 after invalidation, got %v (ok=%v)", got, ok)
+	}
+	if got, ok := cp.Cost(context.Background(), "org-1", "ws-1", "m", 1_000_000, 0, true, now); !ok || got != 2 {
+		t.Fatalf("want 2 after invalidation, got %v (ok=%v)", got, ok)
+	}
+	// org-2 stayed cached.
+	callsAfterOrg1 := db.calls
+	if got, ok := cp.Cost(context.Background(), "org-2", "ws-2", "other", 1_000_000, 0, true, now); !ok || got != 5 {
+		t.Fatalf("want cached 5 for org-2, got %v (ok=%v)", got, ok)
+	}
+	if db.calls != callsAfterOrg1 || callsAfterOrg1 != callsBefore+2 {
+		t.Fatalf("unexpected query count: before=%d afterOrg1=%d final=%d", callsBefore, callsAfterOrg1, db.calls)
+	}
+}
+
+func TestCustomPricing_InvalidateDuringLookupDoesNotStoreStale(t *testing.T) {
+	var cp *CustomPricing
+	db := &fakeDB{row: fakeRow{in: 1, out: 1}}
+	db.onQuery = func() {
+		if db.calls == 1 {
+			cp.InvalidateOrg("org-race")
+		}
+	}
+	cp = NewCustomPricing(db, time.Hour, slog.Default())
+	now := time.Now()
+
+	if got, ok := cp.Cost(context.Background(), "org-race", "ws-1", "m", 1_000_000, 0, true, now); !ok || got != 1 {
+		t.Fatalf("first call must return fetched rate 1, got %v (ok=%v)", got, ok)
+	}
+	db.row = fakeRow{in: 9, out: 9}
+	if got, ok := cp.Cost(context.Background(), "org-race", "ws-1", "m", 1_000_000, 0, true, now); !ok || got != 9 {
+		t.Fatalf("second call must re-query and return 9, got %v (ok=%v)", got, ok)
+	}
+	if db.calls != 2 {
+		t.Fatalf("want 2 queries, got %d", db.calls)
+	}
+}
+
+func TestCustomPricing_WatchInvalidations(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer rdb.Close()
+
+	db := &fakeDB{rows: map[[3]string]fakeRow{
+		{"org-1", "m", "ws-1"}: {in: 1, out: 1},
+	}}
+	cp := NewCustomPricing(db, time.Hour, slog.Default())
+	now := time.Now()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go cp.WatchInvalidations(ctx, rdb)
+
+	// Wait for subscriber to register.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if mr.PubSubNumSub(pricingInvalidateChannel)[pricingInvalidateChannel] > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if got, ok := cp.Cost(context.Background(), "org-1", "ws-1", "m", 1_000_000, 0, true, now); !ok || got != 1 {
+		t.Fatalf("want 1, got %v (ok=%v)", got, ok)
+	}
+	db.rows[[3]string{"org-1", "m", "ws-1"}] = fakeRow{in: 7, out: 7}
+
+	// Malformed payload is ignored without panicking.
+	mr.Publish(pricingInvalidateChannel, "not-json")
+	mr.Publish(pricingInvalidateChannel, `{"organization_id":"org-1"}`)
+
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		got, ok := cp.Cost(context.Background(), "org-1", "ws-1", "m", 1_000_000, 0, true, now)
+		if ok && got == 7 {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatal("cached entry was not evicted after Redis invalidation publish")
+}
+
+func TestCustomPricing_PicksPriceInEffectAtSpanTime(t *testing.T) {
+	t0 := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	t1 := t0.Add(2 * time.Hour)
+	db := &fakeDB{row: fakeRow{
+		in:    1,
+		out:   2,
+		froms: []time.Time{t0, t1},
+		ins:   []float64{1, 100},
+		outs:  []float64{2, 200},
+	}}
+	cp := NewCustomPricing(db, time.Hour, slog.Default())
+
+	for _, tc := range []struct {
+		name string
+		at   time.Time
+		want float64
+	}{
+		{"before first", t0.Add(-time.Minute), 1},
+		{"between", t0.Add(time.Minute), 1},
+		{"at second", t1, 100},
+		{"after second", t1.Add(time.Minute), 100},
+	} {
+		got, ok := cp.Cost(context.Background(), "org-1", "ws-1", "acme", 1_000_000, 0, true, tc.at)
+		if !ok || got != tc.want {
+			t.Fatalf("%s: want %v, got %v (ok=%v)", tc.name, tc.want, got, ok)
+		}
+	}
+	if db.calls != 1 {
+		t.Fatalf("want 1 DB query across all instants, got %d", db.calls)
+	}
+}
+
+func TestCustomPricing_NoHistoryUsesColumns(t *testing.T) {
+	db := &fakeDB{row: fakeRow{in: 4, out: 8}}
+	cp := NewCustomPricing(db, time.Hour, slog.Default())
+	got, ok := cp.Cost(context.Background(), "org-1", "ws-1", "acme", 1_000_000, 500_000, true, time.Now())
+	if !ok || got != 8 {
+		t.Fatalf("want 8, got %v (ok=%v)", got, ok)
 	}
 }

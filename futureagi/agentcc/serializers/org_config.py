@@ -1104,6 +1104,42 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         ]
 
 
+class OrgConfigActivationSerializer(serializers.Serializer):
+    at = serializers.DateTimeField()
+    by = serializers.CharField(
+        allow_null=True,
+        help_text="The person's name, or the email of an account without one. "
+        "Null for readers who are no Owner or Admin, and when the account no "
+        "longer exists.",
+    )
+    from_version = serializers.IntegerField(
+        allow_null=True, help_text="The version that was in use before."
+    )
+
+
+class OrgConfigVersionSerializer(AgentccOrgConfigSerializer):
+    """A version as the history lists it (org_config_history.with_history)."""
+
+    created_by_name = serializers.CharField(
+        read_only=True,
+        allow_null=True,
+        help_text="Who saved the version, by the same rule as last_activation.by.",
+    )
+    last_activation = OrgConfigActivationSerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="The last time the version was put back into use, null when it "
+        "never was.",
+    )
+
+    class Meta(AgentccOrgConfigSerializer.Meta):
+        fields = [
+            *AgentccOrgConfigSerializer.Meta.fields,
+            "created_by_name",
+            "last_activation",
+        ]
+
+
 ORG_CONFIG_LIST_MAX_PAGE_SIZE = 100
 
 
@@ -1132,7 +1168,7 @@ class OrgConfigListQuerySerializer(serializers.Serializer):
 
 class OrgConfigListResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
-    result = AgentccOrgConfigSerializer(many=True)
+    result = OrgConfigVersionSerializer(many=True)
     next_before_version = serializers.IntegerField(
         required=False,
         help_text="The before_version of the next page. Sent only with limit, "
@@ -1468,8 +1504,6 @@ _MCP_PART_VALUES_MAX = 8
 CONNECTOR_PART_VALUES_LOCKED = "connector_part_values_locked"
 
 _MCP_VIRTUAL_SERVER_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
-
-_MCP_VIRTUAL_SERVER_ID = re.compile(r"^vs_[0-9A-HJKMNP-TV-Z]{26}$")
 
 _MCP_MANAGED_GLOB = re.compile(
     r"^(fagi\.[a-z0-9*][a-z0-9_.*-]*|[a-z*][a-z0-9_.*]*)/[^/\s]+$"
@@ -2565,30 +2599,29 @@ def _validate_managed_tool_globs(managed_tools):
 def _with_virtual_server_ids(virtual_servers, stored, *, issued=frozenset()):
     """Every virtual server with its id: the stored one for an existing slug,
     a new one for a new slug. A client-set id is refused unless it is the
-    slug's stored id. ``issued`` are ids this request already assigned (the
-    writer's rerun of an id validate_mcp gave a new slug): such an id is kept
-    for a slug still new, and replaced by the stored one when a concurrent
-    write stored the slug first."""
+    slug's stored id. A stored slug or id that does not have today's form is
+    kept, so it does not block a write to another server. ``issued`` are ids
+    this request already assigned (the writer's rerun of an id validate_mcp
+    gave a new slug): such an id is kept for a slug still new, and replaced by
+    the stored one when a concurrent write stored the slug first."""
     if not isinstance(virtual_servers, dict):
         raise serializers.ValidationError("mcp.virtual_servers must be a JSON object")
     stored = stored if isinstance(stored, dict) else {}
     out = {}
     for slug, entry in virtual_servers.items():
         path = f"mcp.virtual_servers.{slug}"
-        if not _MCP_VIRTUAL_SERVER_SLUG.fullmatch(slug):
+        if slug not in stored and not _MCP_VIRTUAL_SERVER_SLUG.fullmatch(slug):
             raise serializers.ValidationError(
                 f"{path}: a virtual server slug must match "
                 f"{_MCP_VIRTUAL_SERVER_SLUG.pattern}"
             )
         stored_entry = stored.get(slug)
         stored_id = stored_entry.get("id") if isinstance(stored_entry, dict) else None
-        if not (
-            isinstance(stored_id, str) and _MCP_VIRTUAL_SERVER_ID.fullmatch(stored_id)
-        ):
+        if not isinstance(stored_id, str) or not stored_id:
             stored_id = None
         if not isinstance(entry, dict):
             raise serializers.ValidationError(f"{path} must be a JSON object")
-        sent_id = entry.get("id")
+        sent_id = entry.get("id") or None
         if sent_id is not None and sent_id in issued:
             sent_id = None if stored_id else sent_id
         if sent_id is not None and sent_id != stored_id and sent_id not in issued:
@@ -2600,6 +2633,22 @@ def _with_virtual_server_ids(virtual_servers, stored, *, issued=frozenset()):
             )
         out[slug] = {**entry, "id": stored_id or sent_id or _new_virtual_server_id()}
     return out
+
+
+def mcp_with_virtual_server_ids(value, stored):
+    """``value`` (an mcp section) with every virtual server's id, for
+    update-config, which does not run enforce_mcp_write. Call it under the org
+    lock with the active version's section."""
+    if not isinstance(value, dict) or value.get("virtual_servers") is None:
+        return value
+    stored = stored if isinstance(stored, dict) else {}
+    try:
+        servers = _with_virtual_server_ids(
+            value["virtual_servers"], stored.get("virtual_servers")
+        )
+    finally:
+        _ISSUED_VS_IDS.set(frozenset())
+    return {**value, "virtual_servers": servers}
 
 
 def _new_virtual_server_id() -> str:

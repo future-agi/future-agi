@@ -22,10 +22,12 @@ from omega_hub.models import (
 )
 from omega_hub.services import (
     audit,
+    blocklist,
     cache_keys,
     email_verification,
     moderation,
     notify,
+    refs,
     waiting,
 )
 
@@ -39,6 +41,17 @@ RESOLUTIONS = (
     "restore",
 )
 MAX_PICKS = 6
+# How to undo a decision that still stands. The outcome of an appeal is only recorded.
+UNSUSPEND = "Unsuspend the publisher on the Publishers page"
+UNDO_YANK = "Undo the yank on the entry's page"
+RANK_LATER = "Rank the entry again on its page when it is public again."
+AFTER_AN_APPEAL = {
+    ("entry", "removed"): "Restore the entry on its page.",
+    ("entry", "unranked"): "Rank the entry again on its page.",
+    ("publisher", "suspended"): f"{UNSUSPEND}.",
+}
+# The most entries a next step names one by one.
+NAMED = 8
 
 
 def _listed(entry: Entry) -> Entry:
@@ -214,6 +227,124 @@ def _original_actor(target_type: str, target_id: str):
         .first()
     )
     return event.actor_id if event else None
+
+
+def _state(target_type: str, target_id: str) -> str:
+    if target_type == "publisher":
+        publisher = Publisher.objects.filter(pk=target_id).first()
+        if publisher is None:
+            return "deleted"
+        return "suspended" if publisher.suspended_at else "active"
+    if target_type == "entry":
+        entry = Entry.objects.filter(pk=target_id).first()
+        if entry is None:
+            return "deleted"
+        unranked = entry.status == Entry.Status.LISTED and not entry.ranked
+        return "unranked" if unranked else str(entry.status)
+    rows = Submission.objects if target_type == "submission" else Version.objects
+    status = rows.filter(pk=target_id).values_list("status", flat=True).first()
+    return str(status or "deleted")
+
+
+def appealed(target_type: str, target_id: str) -> dict:
+    """What the appealed target is now and, while the decision still stands, what undoes it."""
+    state = _state(target_type, target_id)
+    step = AFTER_AN_APPEAL.get((target_type, state))
+    if target_type == "publisher" and state == "active":
+        step = _entries_to_restore(Publisher.objects.get(pk=target_id))
+    elif target_type == "submission" and state == "rejected":
+        step = _upload_again(
+            Submission.objects.select_related("publisher").get(pk=target_id)
+        )
+    elif target_type == "entry" and state in ("removed", "unlisted"):
+        step = _entry_step(Entry.objects.select_related("publisher").get(pk=target_id))
+    elif target_type == "version" and state in ("removed", "yanked"):
+        step = _version_step(
+            Version.objects.select_related("entry__publisher").get(pk=target_id)
+        )
+    return {"state": state, "nextStep": step}
+
+
+def _upload_again(submission: Submission) -> str | None:
+    """What the publisher of a rejected upload can do without being refused again, and what has to
+    happen on the Hub before that."""
+    publisher, name = submission.publisher, submission.name
+    if publisher.erased_at is not None:
+        return None
+    moved = refs.moved_to_for(publisher.handle, name) if name else None
+    handle, _, name = moved.partition("/") if moved else (publisher.handle, "", name)
+    if handle != publisher.handle:
+        again = (
+            f"upload it under another name, because the entry belongs to @{handle} now"
+        )
+        entry = None
+    else:
+        rows = Entry.objects.select_related("publisher").filter(publisher=publisher)
+        entry = rows.filter(name=name).first() if name else None
+        target = f" as {moved}" if moved else ""
+        again = f"upload the version again{target}"
+        if entry and refs.version_taken({"entry": entry}, submission.version):
+            again = f"upload it{target} with a new version number, because this one is taken"
+    if entry and entry.status == Entry.Status.REMOVED:
+        return f"{_restore_step(entry)} Then the publisher can {again}."
+    if publisher.suspended_at is not None:
+        return f"{UNSUSPEND}, then the publisher can {again}."
+    return f"The publisher can {again}."
+
+
+def _entry_step(entry: Entry) -> str | None:
+    if entry.status == Entry.Status.UNLISTED:
+        # Its page has nothing to rank then. The lower rank would still be there when a new
+        # version lists it again.
+        return None if entry.ranked else RANK_LATER
+    return _restore_step(entry)
+
+
+def _restore_step(entry: Entry) -> str:
+    if entry.publisher.suspended_at is not None:
+        return _unsuspend_first(entry)
+    return AFTER_AN_APPEAL[("entry", "removed")]
+
+
+def _version_step(version: Version) -> str:
+    """A version is removed with its entry; one that was yanked before is yanked again then."""
+    entry = version.entry
+    removed = entry.status == Entry.Status.REMOVED
+    restore = f"{_restore_step(entry)} " if removed else ""
+    if restore and not version.yanked_at:
+        return restore.strip()
+    # The yank cannot be undone while its files are blocked. A restore lifts the block of the
+    # removal, not one that somebody set for another reason.
+    blocked = blocklist.is_blocked(
+        version.digest, version.bundle_sha256, besides=entry if removed else None
+    )
+    lift = "Lift its block on the Blocklist page. " if blocked else ""
+    off = entry.status == Entry.Status.UNLISTED or moderation.unlisted_before(entry)
+    later = " when it is public again" if off else ""
+    return f"{restore}{lift}{UNDO_YANK}{later}."
+
+
+def _entries_to_restore(publisher: Publisher) -> str | None:
+    """A suspension can end without bringing back the entries it removed."""
+    left = moderation.left_by_suspension(publisher)
+    names = [moderation.called(entry, publisher) for entry in left]
+    if not names:
+        return None
+    more = f" and {len(names) - NAMED} more" if len(names) > NAMED else ""
+    return (
+        "Restore the entries that the suspension removed, each on its page: "
+        f"{', '.join(names[:NAMED])}{more}."
+    )
+
+
+def _unsuspend_first(entry: Entry) -> str:
+    """While its publisher is suspended an entry cannot be restored."""
+    publisher = entry.publisher
+    if not moderation.files_may_be_gone(publisher) and entry in (
+        moderation.removed_by_suspension(publisher)
+    ):
+        return f"{UNSUSPEND} and bring back the entries there."
+    return f"{UNSUSPEND}, then restore the entry on its page."
 
 
 @transaction.atomic

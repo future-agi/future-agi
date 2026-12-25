@@ -1,7 +1,5 @@
 """Gateway admin calls for MCP, with org-scoped response validation."""
 
-from typing import cast
-
 import httpx
 from pydantic import ValidationError
 
@@ -13,12 +11,14 @@ STATUS_PATH = "/-/mcp/status"
 TOOLS_PATH = "/-/mcp/tools"
 RESOURCES_PATH = "/-/mcp/resources"
 PROMPTS_PATH = "/-/mcp/prompts"
-TEST_PATH = "/-/mcp/test"
 
 
-def get_status(org_id: str) -> dict[str, object]:
-    """Return the gateway's MCP status body for ``org_id``."""
-    body = _get(STATUS_PATH, org_id)
+def get_status(org_id: str, timeout: float | None = None) -> dict[str, object]:
+    """Return the gateway's MCP status body for ``org_id``.
+
+    ``timeout`` is in seconds, the client's own when it is not given.
+    """
+    body = _call("GET", STATUS_PATH, params={"org_id": org_id}, timeout=timeout)
     if not isinstance(body, dict):
         raise GatewayClientError(f"{STATUS_PATH} returned a {type(body).__name__}")
     servers = body.get("servers") or []
@@ -78,23 +78,6 @@ def list_prompts(org_id: str) -> list[dict[str, object]]:
     return _list(PROMPTS_PATH, org_id, "prompts")
 
 
-def run_tool_test(
-    org_id: str, name: str, arguments: dict[str, object], vs: str = ""
-) -> dict[str, object]:
-    """Execute one MCP tool test through the gateway admin playground."""
-    request: dict[str, object] = {
-        "org_id": org_id,
-        "name": name,
-        "arguments": arguments,
-    }
-    if vs:
-        request["vs"] = vs
-    body = _call("POST", TEST_PATH, json=request)
-    if not isinstance(body, dict):
-        raise GatewayClientError(f"{TEST_PATH} returned a {type(body).__name__}")
-    return cast("dict[str, object]", body)
-
-
 def _get(path: str, org_id: str) -> object:
     return _call("GET", path, params={"org_id": org_id})
 
@@ -105,6 +88,7 @@ def _call(
     *,
     params: dict[str, str] | None = None,
     json: dict[str, object] | None = None,
+    timeout: float | None = None,
 ) -> object:
     client = GatewayClient(
         base_url=gateway_client.AGENTCC_GATEWAY_INTERNAL_URL,
@@ -112,7 +96,8 @@ def _call(
         admin_base_url=gateway_client.AGENTCC_ADMIN_URL or None,
     )
     try:
-        return client._request(method, path, params=params, json_body=json)
+        options = {} if timeout is None else {"timeout": timeout}
+        return client._request(method, path, params=params, json_body=json, **options)
     except httpx.HTTPError as exc:
         raise GatewayClientError(f"{path} transport error: {exc}") from exc
     except ValueError as exc:

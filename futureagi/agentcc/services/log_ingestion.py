@@ -25,6 +25,7 @@ from agentcc.services.key_metadata import (
     RL_SESSION_METERING_PURPOSE,
 )
 from agentcc.services.notification_filters import entry_is_error as _entry_is_error
+from agentcc.services.request_metrics import settles_request
 
 logger = structlog.get_logger(__name__)
 
@@ -44,9 +45,26 @@ MAX_UNPRICED_MODELS_LOGGED = 20
 # request's period; the entry falls back to the per-day key.
 _BUDGET_PERIOD_SKEW = timedelta(days=1)
 
+# Marks a row that holds the late cost of a request whose own entry has not
+# come yet. Only ingestion writes it.
+_COST_CAME_FIRST = "cost_came_first"
 # Internal retention/control metadata keys that callers must never be able to
 # inject via x-agentcc-metadata or request body metadata.
-RESERVED_LOG_METADATA_KEYS = frozenset({"gateway_log_storage_mode"})
+RESERVED_LOG_METADATA_KEYS = frozenset({"gateway_log_storage_mode", _COST_CAME_FIRST})
+# What the late cost of a request sets on the request's row, with its metadata.
+_LATE_COST_FIELDS = (
+    "resolved_model",
+    "input_tokens",
+    "output_tokens",
+    "total_tokens",
+    "cost",
+    "cost_source",
+    "usage_estimated",
+    "served_upstream_provider",
+    "cached_tokens",
+    "cache_write_tokens",
+    "reasoning_tokens",
+)
 
 # Gateway key ids made from a per-process counter: config-file keys (key_N
 # today, cfg_N once config keys get their own namespace) and keys minted by
@@ -1225,7 +1243,12 @@ def _is_platform_funded_entry(entry: Any) -> bool:
 
 
 def emit_gateway_log_bytes(
-    *, org_id: str, stored_bytes: int, storage_mode: str, rows: int
+    *,
+    org_id: str,
+    stored_bytes: int,
+    storage_mode: str,
+    rows: int,
+    event_id: str | None = None,
 ) -> Any:
     """Unified ``gateway_logs_gb`` producer for stored gateway request log bytes."""
     if stored_bytes <= 0 or storage_mode not in STORED_LOG_MODES:
@@ -1234,6 +1257,7 @@ def emit_gateway_log_bytes(
     from ee.usage.schemas.events import UsageEvent
     from ee.usage.services.emitter import emit
 
+    own_id: dict[str, Any] = {"event_id": event_id} if event_id else {}
     event = UsageEvent(
         org_id=str(org_id),
         event_type=BillingEventType.GATEWAY_LOG_BYTES,
@@ -1243,9 +1267,64 @@ def emit_gateway_log_bytes(
             "rows": int(rows),
             "bytes": int(stored_bytes),
         },
+        **own_id,
     )
     emit(event)
     return event
+
+
+def _request_log_row(org, entry, unpriced_models: set[str]) -> AgentccRequestLog:
+    """The unsaved request log row of an entry."""
+    is_cache_hit = bool(entry.get("cache_hit", False))
+    raw_metadata = entry.get("metadata")
+    metadata = dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
+    if is_cache_hit and not metadata.get("cost_source"):
+        metadata["cost_source"] = "cache_hit"
+    # The gateway sends the refusal code top level; the daily cap
+    # reader counts refusals by metadata.error_code.
+    if entry.get("error_code") in BUDGET_ERROR_CODES:
+        metadata["error_code"] = entry["error_code"]
+
+    row = AgentccRequestLog(
+        organization=org,
+        request_id=entry.get("request_id", ""),
+        model=entry.get("model", ""),
+        provider=entry.get("provider", ""),
+        resolved_model=entry.get("resolved_model", ""),
+        latency_ms=int(entry.get("latency_ms", 0)),
+        started_at=_parse_datetime(entry.get("timestamp") or entry.get("started_at")),
+        input_tokens=int(entry.get("prompt_tokens") or entry.get("input_tokens") or 0),
+        output_tokens=int(
+            entry.get("completion_tokens") or entry.get("output_tokens") or 0
+        ),
+        total_tokens=int(entry.get("total_tokens", 0)),
+        cost=_compute_cost(entry, unpriced_models),
+        status_code=int(entry.get("status_code", 0)),
+        is_stream=bool(entry.get("is_stream", False)),
+        is_error=_entry_is_error(entry),
+        error_message=entry.get("error_message", ""),
+        error_code=_text(entry.get("error_code")),
+        error_source=_error_source(entry),
+        error_category=_error_category(entry),
+        cache_hit=is_cache_hit,
+        fallback_used=bool(entry.get("fallback_used", False)),
+        guardrail_triggered=bool(entry.get("guardrail_triggered", False)),
+        api_key_id=_entry_key_id(entry) or "",
+        user_id=entry.get("user_id", ""),
+        session_id=_sanitize_session_id(entry.get("session_id", "")),
+        routing_strategy=entry.get("routing_strategy", ""),
+        metadata=_sanitize_entry_metadata(metadata),
+        request_body=_truncate_json(entry.get("request_body")),
+        response_body=_truncate_json(entry.get("response_body")),
+        request_headers=_sanitize_headers(entry.get("request_headers")),
+        response_headers=entry.get("response_headers"),
+        guardrail_results=entry.get("guardrail_results"),
+        **_v2_columns(entry, metadata),
+    )
+    # A v2 value that does not fit its column is shortened or left
+    # out, so it never drops the row (and its metering) as a whole.
+    _fit_to_columns(row, _V2_FIT_FIELDS)
+    return row
 
 
 def _ingest_org_logs(org, logs):
@@ -1253,64 +1332,14 @@ def _ingest_org_logs(org, logs):
     if storage_mode == "off":
         return _ingest_unstored_logs(org, logs)
 
+    late_costs = [e for e in logs if settles_request(e)]
+    logs = [e for e in logs if not settles_request(e)]
     objects = []
     entries = []
     unpriced_models: set[str] = set()
     for entry in logs:
         try:
-            is_cache_hit = bool(entry.get("cache_hit", False))
-            raw_metadata = entry.get("metadata")
-            metadata = dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
-            if is_cache_hit and not metadata.get("cost_source"):
-                metadata["cost_source"] = "cache_hit"
-            # The gateway sends the refusal code top level; the daily cap
-            # reader counts refusals by metadata.error_code.
-            if entry.get("error_code") in BUDGET_ERROR_CODES:
-                metadata["error_code"] = entry["error_code"]
-
-            obj = AgentccRequestLog(
-                organization=org,
-                request_id=entry.get("request_id", ""),
-                model=entry.get("model", ""),
-                provider=entry.get("provider", ""),
-                resolved_model=entry.get("resolved_model", ""),
-                latency_ms=int(entry.get("latency_ms", 0)),
-                started_at=_parse_datetime(
-                    entry.get("timestamp") or entry.get("started_at")
-                ),
-                input_tokens=int(
-                    entry.get("prompt_tokens") or entry.get("input_tokens") or 0
-                ),
-                output_tokens=int(
-                    entry.get("completion_tokens") or entry.get("output_tokens") or 0
-                ),
-                total_tokens=int(entry.get("total_tokens", 0)),
-                cost=_compute_cost(entry, unpriced_models),
-                status_code=int(entry.get("status_code", 0)),
-                is_stream=bool(entry.get("is_stream", False)),
-                is_error=_entry_is_error(entry),
-                error_message=entry.get("error_message", ""),
-                error_code=_text(entry.get("error_code")),
-                error_source=_error_source(entry),
-                error_category=_error_category(entry),
-                cache_hit=is_cache_hit,
-                fallback_used=bool(entry.get("fallback_used", False)),
-                guardrail_triggered=bool(entry.get("guardrail_triggered", False)),
-                api_key_id=_entry_key_id(entry) or "",
-                user_id=entry.get("user_id", ""),
-                session_id=_sanitize_session_id(entry.get("session_id", "")),
-                routing_strategy=entry.get("routing_strategy", ""),
-                metadata=_sanitize_entry_metadata(metadata),
-                request_body=_truncate_json(entry.get("request_body")),
-                response_body=_truncate_json(entry.get("response_body")),
-                request_headers=_sanitize_headers(entry.get("request_headers")),
-                response_headers=entry.get("response_headers"),
-                guardrail_results=entry.get("guardrail_results"),
-                **_v2_columns(entry, metadata),
-            )
-            # A v2 value that does not fit its column is shortened or left
-            # out, so it never drops the row (and its metering) as a whole.
-            _fit_to_columns(obj, _V2_FIT_FIELDS)
+            obj = _request_log_row(org, entry, unpriced_models)
             objects.append(obj)
             entries.append(entry)
         except Exception:  # noqa: BLE001 - isolate malformed log entries so valid batch rows save
@@ -1333,6 +1362,9 @@ def _ingest_org_logs(org, logs):
             AgentccRequestLog.no_workspace_objects.filter(
                 id__in=[obj.id for obj in objects]
             ).values_list("id", flat=True)
+        )
+        saved_ids |= _complete_rows_whose_cost_came_first(
+            org, [o for o in objects if o.id not in saved_ids]
         )
         entries = [
             e for o, e in zip(objects, entries, strict=True) if o.id in saved_ids
@@ -1398,7 +1430,109 @@ def _ingest_org_logs(org, logs):
             status=AgentccAPIKey.ACTIVE,
         ).update(last_used_at=timezone.now())
 
+    # Last, so that an error here, after which the gateway sends the batch
+    # again, never stops the metering of the requests above.
+    _save_late_costs(org, late_costs)
+
     return len(objects)
+
+
+def _save_late_costs(org, entries) -> None:
+    """Set the usage and cost that came after their requests were logged.
+
+    The entry of a late cost has the request ID of its request and is not one
+    more request: it is never metered, alerted on or sent to webhooks. It sets
+    values and never adds, so a batch that is sent again changes nothing. When
+    the request has no row, the cost is saved as a row of its own, which the
+    request's entry completes if it still comes. When retention has deleted the
+    row, no row comes back: the cost goes where the purge puts it, to the spend
+    ledger, once.
+    """
+    from agentcc.services import request_metrics, retention
+
+    for entry in entries:
+        if not entry.get("request_id"):
+            continue
+        try:
+            row = _request_log_row(org, entry, set())
+        except Exception:  # noqa: BLE001 - a malformed entry must not refuse its batch
+            logger.exception(
+                "failed_to_parse_log_entry", request_id=str(entry["request_id"])
+            )
+            continue
+        row.latency_ms = 0  # the time until the answer was read
+        try:
+            if not _set_late_cost(org, row):
+                if retention.request_log_expired(org, row.started_at):
+                    # Together: an error in between would lose the cost.
+                    with transaction.atomic():
+                        if request_metrics.first_sighting(org, [entry]):
+                            retention.add_to_spend_ledger(row)
+                    continue
+                metadata = row.metadata
+                row.metadata = {**metadata, _COST_CAME_FIRST: True}
+                _save_request_logs(org, [row])
+                if not AgentccRequestLog.no_workspace_objects.filter(
+                    id=row.id
+                ).exists():
+                    # The request's own entry was saved in between.
+                    row.metadata = metadata
+                    _set_late_cost(org, row)
+            # Remembered, for a batch that is sent again after the purge took
+            # the row and its cost.
+            request_metrics.first_sighting(org, [entry])
+        except DataError as exc:
+            logger.warning(
+                "late_request_cost_refused",
+                org_id=str(org.id),
+                **_database_error_fields(exc),
+            )
+
+
+def _set_late_cost(org, late: AgentccRequestLog) -> bool:
+    """Set the values of ``late`` on its request's row; whether there is one."""
+    with transaction.atomic():
+        return bool(
+            AgentccRequestLog.no_workspace_objects.filter(
+                organization=org, request_id=late.request_id
+            ).update(
+                **{field: getattr(late, field) for field in _LATE_COST_FIELDS},
+                metadata=models.Func(
+                    models.F("metadata"),
+                    models.Value(late.metadata, output_field=models.JSONField()),
+                    template="%(expressions)s",
+                    arg_joiner=" || ",
+                ),
+                updated_at=timezone.now(),
+            )
+        )
+
+
+def _complete_rows_whose_cost_came_first(org, objects) -> set[uuid.UUID]:
+    """Fill in the rows that hold only a late cost with their request's own entry.
+
+    ``objects`` are the rows that a saved row kept out. Returns the ids of those
+    completed: their requests are new, and are metered like any other.
+    """
+    if not objects:
+        return set()
+    by_request_id = {obj.request_id: obj for obj in objects}
+    completed = set()
+    with transaction.atomic():
+        for row in AgentccRequestLog.no_workspace_objects.select_for_update().filter(
+            organization=org,
+            request_id__in=by_request_id,
+            metadata__contains={_COST_CAME_FIRST: True},
+        ):
+            obj = by_request_id[row.request_id]
+            obj.id, obj.created_at = row.id, row.created_at
+            for field in _LATE_COST_FIELDS:
+                setattr(obj, field, getattr(row, field))
+            obj.metadata = {**obj.metadata, **row.metadata}
+            del obj.metadata[_COST_CAME_FIRST]
+            obj.save(force_update=True)
+            completed.add(obj.id)
+    return completed
 
 
 def _ingest_unstored_logs(org, logs):
@@ -1423,6 +1557,7 @@ def _ingest_unstored_logs(org, logs):
         key_id_of=lambda e: _entry_key_id(e) or "",
     )
     _warn_unpriced_models(org, unpriced_models)
+    entries = [e for e in entries if not settles_request(e)]
     metering_keys = _non_billed_platform_key_ids(
         _entry_key_id(e) or "" for e in entries
     )
@@ -1452,8 +1587,32 @@ def _ingest_unstored_logs(org, logs):
     return 0
 
 
+# The codes the gateway refuses a request with when the plan's own request
+# allowance is used up or a usage budget has paused requests
+# (plugins/quota/quota.go). It checks both before it calls a provider.
+_USAGE_REFUSAL_CODES = frozenset({"quota_exceeded", "usage_paused"})
+
+
+def _refused_by_usage_limit(entry) -> bool:
+    """The gateway refused the request because usage had reached a limit.
+
+    A provider can answer with the same words, and that request was made, so
+    the error has to be the gateway's own.
+    """
+    return (
+        _text(entry.get("error_code")) in _USAGE_REFUSAL_CODES
+        and _error_source(entry) == "gateway"
+        and _error_category(entry) != "provider"
+    )
+
+
 def _meter_requests(org, *, entries, stored_bytes, storage_mode):
-    """Emit usage events for gateway requests, semantic cache hits, and stored payload bytes."""
+    """Emit usage events for gateway requests, semantic cache hits, and stored payload bytes.
+
+    The entries were not seen before, by request id. Their events get an id of
+    their own, so they are kept while Redis is away (see ``emit``). An entry
+    without a request id can come again, and nothing tells.
+    """
     if not entries and stored_bytes <= 0:
         return
     try:
@@ -1469,13 +1628,23 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
         from ee.usage.schemas.events import UsageEvent
         from ee.usage.services.emitter import emit
 
+        def own_id() -> dict[str, Any]:
+            named = all(str(e.get("request_id") or "").strip() for e in entries)
+            return {"event_id": str(uuid.uuid4())} if named else {}
+
         semantic_hits = sum(1 for e in entries if _is_semantic_cache_hit(e))
         exact_or_cond_hits = sum(
             1
             for e in entries
             if _classify_cache_hit(e) in ("hit_exact", "hit_conditional")
         )
-        regular_requests = len(entries) - semantic_hits
+        # A refused try is not a use. Counted, it would push the usage further
+        # over the very limit that refused it.
+        regular_requests = sum(
+            1
+            for e in entries
+            if not _is_semantic_cache_hit(e) and not _refused_by_usage_limit(e)
+        )
 
         if regular_requests > 0:
             props: dict[str, Any] = {"batch_size": len(entries)}
@@ -1489,6 +1658,7 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
                     event_type=BillingEventType.GATEWAY_REQUEST,
                     amount=regular_requests,
                     properties=props,
+                    **own_id(),
                 )
             )
         if semantic_hits > 0:
@@ -1498,6 +1668,7 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
                     event_type=BillingEventType.GATEWAY_CACHE_HIT,
                     amount=semantic_hits,
                     properties={"cache_status": "hit_semantic"},
+                    **own_id(),
                 )
             )
         emit_gateway_log_bytes(
@@ -1505,7 +1676,14 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
             stored_bytes=stored_bytes,
             storage_mode=storage_mode,
             rows=len(entries),
+            **own_id(),
         )
+        if any(_refused_by_usage_limit(e) for e in entries):
+            # The gateway reads limits that expire after an hour, and only
+            # counted usage renews them. An organization that is refused has none.
+            from ee.usage.services.metering import publish_quotas_for_org
+
+            publish_quotas_for_org(str(org.id))
     except Exception:  # noqa: BLE001 - metering failure must not break log ingestion
         logger.warning(
             "gateway_usage_metering_failed",

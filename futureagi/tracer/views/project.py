@@ -150,6 +150,7 @@ from tracer.utils.project_tags import (
     PreparedTagOps,
     apply_project_tag_ops,
     prepare_project_tag_ops,
+    tag_identity,
     tag_validation_error,
 )
 from tracer.utils.property_registry import validate_property_graph_namespace
@@ -1987,6 +1988,22 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         List project ids for a given project.
         """
         try:
+            # When tags_only=true, return distinct project tags across the
+            # scoped queryset in one lightweight read without ClickHouse stats.
+            if request.query_params.get("tags_only") == "true":
+                seen: set = set()
+                tags: list = []
+                rows = self.get_queryset().order_by().values_list("tags", flat=True)
+                for project_tags in rows.iterator():
+                    for tag in project_tags if isinstance(project_tags, list) else ():
+                        try:
+                            key = tag_identity(tag)
+                        except TypeError:
+                            continue
+                        if key not in seen:
+                            seen.add(key)
+                            tags.append(tag)
+                return self._gm.success_response({"projects": [], "tags": tags})
             projects = self.get_queryset().values("id", "name", "trace_type")
             return self._gm.success_response({"projects": list(projects)})
         except Exception as e:

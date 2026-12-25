@@ -15,9 +15,11 @@ import CopyField from "../components/CopyField";
 import DeployIcon from "../components/DeployIcon";
 import {
   BundleError,
+  MAY_HOLD_SECRETS,
   bundleFolder,
   formatBytes,
   readBundleArchive,
+  PACK_COMMAND,
 } from "../lib/bundle";
 import { shortDigest } from "../lib/format";
 import SampleProject from "./SampleProject";
@@ -40,8 +42,15 @@ const OPTIONS = [
   },
 ];
 
+/** The first names of a list, and how many more there are. */
+const firstOf = (names) =>
+  names.slice(0, 6).join(", ") +
+  (names.length > 6 ? ` and ${names.length - 6} more` : "");
+
 function BundleSummary({ bundle }) {
-  const { manifest } = bundle;
+  const { manifest, files, excluded } = bundle;
+  const secrets = excluded.filter((item) => item.reason === MAY_HOLD_SECRETS);
+  const others = excluded.filter((item) => item.reason !== MAY_HOLD_SECRETS);
   return (
     <Box
       data-testid="bundle-summary"
@@ -72,27 +81,48 @@ function BundleSummary({ bundle }) {
         color="text.secondary"
         data-testid="bundle-facts"
       >
-        {bundle.files.length} {bundle.files.length === 1 ? "file" : "files"} ·{" "}
+        {files.length} {files.length === 1 ? "file" : "files"} ·{" "}
         {formatBytes(bundle.size)} compressed · sha256{" "}
         <Box component="span" sx={{ fontFamily: "monospace" }}>
           {shortDigest(bundle.sha256)}
         </Box>
       </Typography>
       <HubProvenance provenance={bundle.provenance} />
-      {bundle.excluded.length > 0 && (
+      {/* One text, so that a project of thousands of files stays quick. */}
+      <Box
+        role="region"
+        aria-label="Files in the bundle"
+        tabIndex={0}
+        data-testid="bundle-files"
+        sx={{
+          maxHeight: 160,
+          overflow: "auto",
+          whiteSpace: "pre",
+          typography: "s2",
+          fontFamily: "monospace",
+          color: "text.secondary",
+        }}
+      >
+        {files
+          .map(({ path, size }) => `${path}  ${formatBytes(size)}`)
+          .join("\n")}
+      </Box>
+      {secrets.length > 0 && (
+        <Typography typography="s2" data-testid="bundle-secrets">
+          Left out, because .env and key files may hold secrets:{" "}
+          {firstOf(secrets.map((item) => item.path))}. Add the values that your
+          project needs under Secrets in the next step; it gets them as
+          environment variables.
+        </Typography>
+      )}
+      {others.length > 0 && (
         <Typography
           typography="s2"
           color="text.secondary"
           data-testid="bundle-excluded"
         >
           Left out of the bundle:{" "}
-          {bundle.excluded
-            .slice(0, 6)
-            .map((item) => `${item.path} (${item.reason})`)
-            .join(", ")}
-          {bundle.excluded.length > 6
-            ? ` and ${bundle.excluded.length - 6} more`
-            : ""}
+          {firstOf(others.map((item) => `${item.path} (${item.reason})`))}
         </Typography>
       )}
     </Box>
@@ -136,6 +166,7 @@ function Picker({ kind, onPicked, busy }) {
         color="inherit"
         size="small"
         disabled={busy}
+        sx={{ flexShrink: 0 }}
         onClick={() => input.current?.click()}
         startIcon={
           <DeployIcon name={folder ? "folder" : "archive"} size={16} />
@@ -146,7 +177,8 @@ function Picker({ kind, onPicked, busy }) {
       <Typography typography="s2" color="text.secondary">
         {folder
           ? "The folder that holds omega.studio.json (or the omega.agent.json that omega init writes). It is bundled here, in your browser."
-          : "A .tar.gz with omega.studio.json, omega.workflow.json or omega.agent.json at its top level, holding only files and folders, made with tar --exclude=node_modules --exclude=.git -czf project.tar.gz -C project ."}
+          : "A .tar.gz with omega.studio.json, omega.workflow.json or omega.agent.json at its top level, holding only files and folders. To make one, run this in the folder above the project, with your folder's name after -C: " +
+            PACK_COMMAND}
       </Typography>
     </Box>
   );
@@ -209,6 +241,8 @@ export default function SourceStep({
   onBundle,
   tracingEnabled,
   onToggleTracing,
+  tracesSent,
+  installsPackages,
 }) {
   const cliReleased = useOmegaPart(OMEGA_PART.DEPLOY_CLI);
   const langgraphReleased = useOmegaPart(OMEGA_PART.DEPLOY_LANGGRAPH_JS);
@@ -249,6 +283,8 @@ export default function SourceStep({
       <AnyAgentFrameworkPanel
         tracingEnabled={tracingEnabled}
         onToggleTracing={onToggleTracing}
+        tracesSent={tracesSent}
+        installsPackages={installsPackages}
         cliReleased={cliReleased}
         langgraphReleased={langgraphReleased}
       />
@@ -301,6 +337,17 @@ export default function SourceStep({
         </Alert>
       )}
       {bundle && <BundleSummary bundle={bundle} />}
+      {installsPackages === false && bundle?.packages?.length > 0 && (
+        <Alert
+          severity="warning"
+          variant="outlined"
+          data-testid="source-needs-packages"
+        >
+          This server adds no packages, and package.json names{" "}
+          {firstOf(bundle.packages)}. A deploy of this project will be refused,
+          with a lockfile too.
+        </Alert>
+      )}
     </Box>
   );
 }
@@ -310,4 +357,8 @@ SourceStep.propTypes = {
   onBundle: PropTypes.func.isRequired,
   tracingEnabled: PropTypes.bool,
   onToggleTracing: PropTypes.func,
+  /** Whether traces can reach Observe (lib/observeState.js). */
+  tracesSent: PropTypes.bool,
+  /** Whether the server installs packages; undefined when it does not say. */
+  installsPackages: PropTypes.bool,
 };

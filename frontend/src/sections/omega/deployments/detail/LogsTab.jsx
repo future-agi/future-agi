@@ -8,6 +8,14 @@ import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 
 import LogViewer from "../components/LogViewer";
+import { isAsleep } from "../lib/deploymentStatus";
+import { UNDELETED } from "../lib/format";
+import {
+  holdOf,
+  mayBeGone,
+  restsAtZero,
+  startWaitOf,
+} from "../lib/holdState";
 import { useLogStream } from "../lib/useLogStream";
 
 const TIME_RANGES = [
@@ -41,6 +49,39 @@ function inferLogSeverity(entry) {
   return "info";
 }
 
+// How the server ends a runtime log when no container is up to read.
+const NOTHING_RUNNING = "nothing is running";
+// Somebody shut it down or starts it again, so no start failed.
+const HELD_WORDS = {
+  paused: "paused",
+  pausing: "being paused",
+  starting: "starting again",
+  stopped: "stopped",
+  deleting: "being deleted",
+};
+
+function runtimeEmptyText(deployment, stream) {
+  if (stream.endReason !== NOTHING_RUNNING)
+    return "The agent has printed nothing yet.";
+  if (startWaitOf(deployment))
+    return "The agent is down, so there is no output to read. The server starts it again by itself: press Reload then.";
+  // Neither a call nor a restart starts an agent that is held.
+  const hold = holdOf(deployment)?.kind;
+  if (mayBeGone(deployment) && (!hold || hold === UNDELETED)) {
+    if (!Number.isSafeInteger(deployment.liveRevision))
+      return "Nothing is running, and a delete of it did not finish, so there is no output to read.";
+    return restsAtZero(deployment)
+      ? "The agent is asleep, and a delete of it did not finish. What it prints shows here if a call or a restart can still start it: press Reload then."
+      : "The agent does not run, and a delete of it did not finish. What it prints shows here if a restart can still start it: press Reload then.";
+  }
+  if (isAsleep(deployment))
+    return "The agent is asleep. What it prints shows here once a call has woken it: press Reload then.";
+  const held = HELD_WORDS[hold];
+  return held
+    ? `This deployment is ${held}, so there is no output to read.`
+    : "Nothing is running, so there is no output to read. The build log says why the last start failed.";
+}
+
 /**
  * Runtime: what the serving container prints, followed live (EE reads it
  * from Docker; it is not stored). Build: one revision's build and activation
@@ -50,8 +91,8 @@ export default function LogsTab({ deployment }) {
   const [source, setSource] = useState(
     deployment.liveRevision ? "runtime" : "build",
   );
-  const latest =
-    deployment.operation?.revision ?? deployment.revisions[0]?.revision;
+  const revisions = deployment.revisions || [];
+  const latest = deployment.operation?.revision ?? revisions[0]?.revision;
   const [revision, setRevision] = useState(latest);
   const [timeRange, setTimeRange] = useState("all");
   const [severity, setSeverity] = useState("all");
@@ -115,7 +156,7 @@ export default function LogsTab({ deployment }) {
             }}
             sx={{ minWidth: 150 }}
           >
-            {deployment.revisions.map((r) => (
+            {revisions.map((r) => (
               <MenuItem key={r.revision} value={r.revision}>
                 Revision {r.revision}
               </MenuItem>
@@ -175,7 +216,7 @@ export default function LogsTab({ deployment }) {
           hasActiveFilter && (stream.lines?.length ?? 0) > 0
             ? "No log lines match the active filters."
             : source === "runtime"
-              ? "The server has printed nothing yet."
+              ? runtimeEmptyText(deployment, stream)
               : "This revision has no log lines."
         }
       />
