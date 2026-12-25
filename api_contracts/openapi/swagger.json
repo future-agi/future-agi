@@ -99670,11 +99670,15 @@
                     {
                         "name": "data",
                         "in": "body",
-                        "required": false,
+                        "required": true,
                         "schema": {
-                            "description": "No body: send nothing, or {}.",
                             "type": "object",
-                            "properties": {}
+                            "properties": {
+                                "seenStatus": {
+                                    "description": "The state the person saw; 409 when checks failed or changes were asked for since then",
+                                    "type": "string"
+                                }
+                            }
                         }
                     }
                 ],

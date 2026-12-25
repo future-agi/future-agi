@@ -552,7 +552,7 @@ export default function HubSubmissionPage() {
             color="error"
             disabled={withdraw.isPending}
             onClick={() =>
-              withdraw.mutate(undefined, {
+              withdraw.mutate(row.status, {
                 onSuccess: () => setWithdrawing(false),
               })
             }

@@ -54,7 +54,8 @@ export function submitBlocker({ file, problem, publisher }) {
 // publisher and optional version notes. The checker reads the manifest, so
 // nothing is parsed here.
 // The address can name the upload that this one answers (hubPaths.answer): its
-// publisher is chosen then, and the card says which entry it is about.
+// publisher is chosen then, and the card says which entry it is about. Somebody
+// who cannot publish as that one any more reads so, and nobody is chosen.
 export default function UploadCard({ publishers }) {
   const [search] = useSearchParams();
   const answered = search.get("publisher");
@@ -62,7 +63,7 @@ export default function UploadCard({ publishers }) {
   const entry = known ? search.get("entry") : null;
   const [file, setFile] = useState(null);
   const [publisher, setPublisher] = useState(
-    known ? answered : publishers[0]?.handle || "",
+    answered ? (known && answered) || "" : publishers[0]?.handle || "",
   );
   const [notes, setNotes] = useState("");
   const [dragging, setDragging] = useState(false);
@@ -71,6 +72,11 @@ export default function UploadCard({ publishers }) {
   const id = useId();
   const navigate = useNavigate();
   const upload = useUploadSubmission();
+  let publishAs = "Entries are published as publisher/name.";
+  if (entry && publisher === answered)
+    publishAs = `A new version of ${answered}/${entry}.`;
+  else if (answered && !publisher)
+    publishAs = `You cannot publish as ${answered}. Choose who to publish as.`;
   const problem = uploadProblem(file);
   const blocker = submitBlocker({ file, problem, publisher });
   const reasonId = `${id}-reason`;
@@ -177,11 +183,7 @@ export default function UploadCard({ publishers }) {
         label="Publish as"
         value={publisher}
         onChange={(e) => setPublisher(e.target.value)}
-        helperText={
-          entry && publisher === answered
-            ? `A new version of ${answered}/${entry}.`
-            : "Entries are published as publisher/name."
-        }
+        helperText={publishAs}
         inputProps={{ "data-testid": "hub-upload-publisher" }}
       >
         {publishers.map((p) => (
