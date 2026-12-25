@@ -282,7 +282,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			return
 		}
 		if ctx.Err() == nil && sent {
-			errs <- models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream ended before completing")
+			errs <- models.ErrStreamEnded("upstream stream ended before completing")
 		}
 	}()
 

@@ -308,7 +308,7 @@ func cohereFailure(reason, detail string) error {
 	if detail != "" {
 		message += ": " + detail
 	}
-	return models.ErrUpstreamProvider(http.StatusBadGateway, message)
+	return models.ErrStreamEnded(message)
 }
 
 func parseCohereError(status int, body []byte, secrets ...string) *models.APIError {

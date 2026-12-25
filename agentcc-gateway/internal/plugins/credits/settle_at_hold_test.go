@@ -78,39 +78,6 @@ func TestDispatchedCallWithoutUsageSettlesAtItsHold(t *testing.T) {
 	}
 }
 
-// A stream that is cut can have told a part of its use, such as the tokens of the
-// model's thinking. Its attempt is charged at the hold, or at that use where the hold
-// is lower.
-func TestACutStreamIsNotChargedBelowTheUseItTold(t *testing.T) {
-	for name, above := range map[string]int64{"told more than the hold": 100, "told less": -100} {
-		t.Run(name, func(t *testing.T) {
-			g := newManagedGateway(t, 1_000_000)
-			rc := heldManagedRequest(t, g, "req-cut", models.OutcomeError, models.ErrClassUpstream5xx)
-			defer rc.Release()
-			hold := *rc.Billing.UnansweredMicros
-			rc.Metadata[atHoldMarkerKey] = atHoldMarkerValue
-			priced := hold + above
-			rc.Billing.BilledMicros, rc.Billing.CostSource = priced, models.CostSourceCatalog
-			for _, a := range rc.AttemptsSnapshot() {
-				rc.UpdateAttempt(a.AttemptID, func(a *models.Attempt) {
-					a.Billable, a.BilledCostMicros, a.CostSource, a.UsageEstimated = true, priced, models.CostSourceCatalog, true
-				})
-			}
-
-			g.plugin.ProcessResponse(context.Background(), rc)
-
-			want := max(hold, priced)
-			recs := g.records(t)
-			if len(recs) != 1 || recs[0]["kind"] != "spend" || recs[0]["billed_micros"] != strconv.FormatInt(want, 10) {
-				t.Fatalf("records = %v, want one spend of %d (hold %d, told %d)", recs, want, hold, priced)
-			}
-			if a := g.account(t); a.SpentMicros != want || a.HeldMicros != 0 {
-				t.Fatalf("account spent=%d held=%d, want spent %d and nothing held", a.SpentMicros, a.HeldMicros, want)
-			}
-		})
-	}
-}
-
 // (d) Usage that arrives after an at-hold settle never settles again, neither
 // on the same request nor on a replay of its id.
 func TestLateUsageAfterAtHoldSettleDoesNotSettleAgain(t *testing.T) {

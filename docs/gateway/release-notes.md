@@ -2596,12 +2596,10 @@ to its true amount, also in budgets. **What to do:** nothing.
   `/v1/messages`. They get an error now, as with the other providers.
 - An answer that Cohere itself marks as failed (`ERROR`, `TIMEOUT`) was a 200 with half
   a text. It is a 502 now, and nothing is recorded or charged for it.
-- **Managed credits:** what these streams cost stays the same. New for every cut stream:
-  it is never settled below the use that the provider told before the cut, also where
-  that is more than was reserved for the call.
+- What these streams cost does not rise.
 
 Proof: `TestAStreamThatBrokeDoesNotEndAsComplete`,
-`TestACutStreamIsNotChargedBelowTheUseItTold`, `TestUsagePresenceGeminiInterimFrames`.
+`TestABrokenStreamCostsWhatItDid`, `TestUsagePresenceGeminiInterimFrames`.
 
 **Who notices:** callers who took a half answer for a whole one. **What to do:**
 nothing, or send the request again on this error.
