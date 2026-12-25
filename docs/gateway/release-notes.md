@@ -1154,6 +1154,30 @@ Proof: `TestMessagePartHasOneTypeAndOneText`, `TestTextFieldsAreSentOnce`,
 **Who notices:** nobody with requests in the documented form.
 **What to do:** nothing.
 
+### The answer names the settings that a provider is not sent
+
+- Not every provider has a field for every setting of a chat request. Before,
+  Claude, Bedrock, Cohere and Gemini models answered as if a setting that they
+  have no place for had been used. Now `x-agentcc-translation-drops` names each
+  one that was set and left out, for example
+  `seed_unsupported,reasoning_effort_unsupported`. Requests that come in through
+  the Messages or GenAI routes get the names without `_unsupported`.
+- It covers `seed`, `logprobs`, `top_logprobs`, the penalties, `logit_bias`,
+  `prediction`, `web_search_options`, `verbosity`, `top_k`, `min_p`,
+  `repetition_penalty`, `reasoning`, `n` above 1, `service_tier` other than `auto`
+  or `default`, and where the provider does not take them also
+  `reasoning_effort`, `thinking`, `thinking_budget`, a `response_format` of
+  `json_object`, the schema of `json_schema` (Cohere gets plain JSON mode) and
+  `parallel_tool_calls: false`.
+- The names also come with a streamed answer and with one from the response cache,
+  and they are in the request log. A value that asks for nothing, such as a
+  penalty of 0, is not named.
+- A Gemini client whose request is translated for another provider now also sees
+  the fields that the translation has no place for, for example
+  `thinking_config_unsupported`, `seed_unsupported` or
+  `response_json_schema_unsupported`.
+- What is sent to the providers does not change.
+
 ### A field that is named twice in different spellings counts once
 
 - When a request names `stream`, `background` or `metadata` more than once in
