@@ -125,6 +125,7 @@ type runState struct {
 	org, scope, holdID            string
 	limitMicros                   int64 // the budget the call sends, or AgentBudgetNoLimit
 	pol                           policy
+	orgCfg                        *tenant.OrgConfig
 
 	capMicros     int64 // the per-call cap, -1 for none
 	callerMicros  int64 // capMicros without the org's max_call_cost_usd
@@ -185,7 +186,7 @@ func (p *Plugin) begin(rc *models.RequestContext, cfg *tenant.OrgConfig, fromHoo
 	if scope == "" && !capbudget.NativeControlled(rc) && !sendsCallCap(rc) && pol.maxCallMicros < 0 && (strict == nil || strict.RunLimit() < 0) {
 		return nil
 	}
-	st := &runState{native: capbudget.NativeControlled(rc), org: orgIDOf(rc), scope: scope, holdID: holdIDOf(rc), limitMicros: limitMicrosOf(rc), capMicros: -1, callerMicros: -1, capRunLimit: -1, pol: pol}
+	st := &runState{native: capbudget.NativeControlled(rc), org: orgIDOf(rc), scope: scope, holdID: holdIDOf(rc), limitMicros: limitMicrosOf(rc), capMicros: -1, callerMicros: -1, capRunLimit: -1, pol: pol, orgCfg: cfg}
 	if scope == "" {
 		// A call outside any run: capped on its own, nothing to hold.
 		st.limitMicros, st.skipStore = redisstate.AgentBudgetNoLimit, true

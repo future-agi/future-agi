@@ -8,6 +8,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/billing/admission"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb/orgdb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
@@ -198,8 +199,20 @@ func (p *Plugin) estimateFor(rc *models.RequestContext, st *runState, provider, 
 	listed := p.deps.Prices
 	if isManaged(rc) {
 		e.markupBps = p.deps.Settings.markupBps()
-	} else if p.deps.OwnKeyPrices != nil {
-		listed = p.deps.OwnKeyPrices
+	} else {
+		if p.deps.OwnKeyPrices != nil {
+			listed = p.deps.OwnKeyPrices
+		}
+		if card, ok := orgOwnKeyCard(st.orgCfg, rc, provider, model, listed); ok {
+			e.card = card
+			if !card.Billable() {
+				e.priced = true
+				return e
+			}
+			listed = func(string, string, string) (models.PriceCard, bool) {
+				return card, true
+			}
+		}
 	}
 	prices := listed
 	if prices != nil {
@@ -416,4 +429,35 @@ func hasExplicitOutputCap(req *models.ChatCompletionRequest) bool {
 	}
 	return (req.MaxTokens != nil && *req.MaxTokens > 0) ||
 		(req.MaxCompletionTokens != nil && *req.MaxCompletionTokens > 0)
+}
+
+// orgOwnKeyCard returns the org's own price card for a BYOK call (matching
+// orgdb precedence: cost_tracking.custom_pricing while cost tracking is on,
+// then model_database.overrides merged over the listed card). ok is false when
+// the org sets no own price for the model.
+func orgOwnKeyCard(cfg *tenant.OrgConfig, rc *models.RequestContext, provider, model string, listed models.PriceLookup) (models.PriceCard, bool) {
+	if cfg == nil {
+		return models.PriceCard{}, false
+	}
+	provider = cmp.Or(provider, rc.Provider)
+	model = cmp.Or(model, modelOf(rc))
+	candidates := []string{model}
+	if model == modelOf(rc) && rc.Model != "" && rc.Model != model {
+		candidates = append(candidates, rc.Model)
+	}
+	for _, m := range candidates {
+		if cp := orgdb.CustomPrice(cfg, provider, m); cp != nil {
+			return orgdb.CustomCard(cp), true
+		}
+	}
+	for _, m := range candidates {
+		if ov := orgdb.Override(cfg, provider, m); orgdb.HasPrice(ov) {
+			var base models.PriceCard
+			if listed != nil {
+				base, _ = listed(provider, m, rc.Billing.EndpointID)
+			}
+			return orgdb.PriceCard(ov, base)
+		}
+	}
+	return models.PriceCard{}, false
 }
