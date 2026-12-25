@@ -1611,28 +1611,28 @@ class BulkAnnotationView(APIView):
                         )
                         .order_by("created_at", "id")
                     )
-                    existing_by_key = {}
+                    existing_by_key: dict[tuple[str, str, str, str], Score] = {}
                     for existing in locked_existing:
-                        key = (
+                        score_key = (
                             str(existing.organization_id),
                             str(existing.observation_span_id),
                             str(existing.label_id),
                             str(existing.annotator_id),
                         )
-                        existing_by_key.setdefault(key, existing)
+                        existing_by_key.setdefault(score_key, existing)
 
                     updated_by_pk = {obj.pk: obj for obj in to_update}
-                    remaining_by_key = {}
+                    remaining_by_key: dict[tuple[str, str, str, str], Score] = {}
                     for score in to_create:
-                        key = (
+                        score_key = (
                             str(score.organization_id),
                             str(score.observation_span_id),
                             str(score.label_id),
                             str(score.annotator_id),
                         )
-                        existing = existing_by_key.get(key)
-                        if existing is not None:
-                            target = updated_by_pk.get(existing.pk, existing)
+                        locked_match = existing_by_key.get(score_key)
+                        if locked_match is not None:
+                            target = updated_by_pk.get(locked_match.pk, locked_match)
                             if target.value != score.value:
                                 target.value_history = Score.appended_value_history(
                                     target.value,
@@ -1647,8 +1647,8 @@ class BulkAnnotationView(APIView):
                             if target.pk not in updated_by_pk:
                                 updated_by_pk[target.pk] = target
                                 to_update.append(target)
-                        elif key in remaining_by_key:
-                            pending = remaining_by_key[key]
+                        elif score_key in remaining_by_key:
+                            pending = remaining_by_key[score_key]
                             pending.value = score.value
                             if score.trace_id and not pending.trace_id:
                                 pending.trace_id = score.trace_id
@@ -1658,7 +1658,7 @@ class BulkAnnotationView(APIView):
                             ):
                                 pending.tracer_project_id = score.tracer_project_id
                         else:
-                            remaining_by_key[key] = score
+                            remaining_by_key[score_key] = score
                     to_create = list(remaining_by_key.values())
 
                 if to_create:
