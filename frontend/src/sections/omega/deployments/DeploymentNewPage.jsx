@@ -268,8 +268,8 @@ function Wizard({ linked = null, initialBundle = null }) {
       </Stepper>
       {!canManage && (
         <Alert severity="info" data-testid="deploy-needs-admin">
-          Only workspace owners and admins can deploy. Ask one of them to deploy
-          this project.
+          Only owners and admins of the organization can deploy. Ask one of them
+          to deploy this project.
         </Alert>
       )}
       <Box data-testid={`wizard-step-${STEPS[step].toLowerCase()}`}>
@@ -280,6 +280,7 @@ function Wizard({ linked = null, initialBundle = null }) {
               bundle={bundle}
               onBundle={chooseBundle}
               tracingEnabled={Boolean(settings.tracing?.enabled)}
+              tracingSavedOn={base?.observe?.enabled === true}
               onToggleTracing={togglePreflightTracing}
               tracesSent={tracesSent}
               installsPackages={newLimits.installsPackages}
@@ -393,7 +394,7 @@ function Wizard({ linked = null, initialBundle = null }) {
           blockedText={
             canManage
               ? "Choose a project and valid settings to see the request Deploy would send."
-              : "Only workspace owners and admins can deploy, so there is no request to show. Ask one of them to deploy this project."
+              : "Only owners and admins of the organization can deploy, so there is no request to show. Ask one of them to deploy this project."
           }
           testId="deploy-show-as-code"
         />

@@ -13,10 +13,14 @@ import (
 
 // The refusals of the call-cap gate: a plain 402, before dispatch.
 const (
-	capGateCallCode    = "call_cap_unenforceable"
-	capGateRunCode     = "run_budget_unenforceable"
-	capGateCallMessage = "This endpoint can't enforce a per-request cost limit. Remove the limit from this request, or use chat completions or Messages."
-	capGateRunMessage  = "This endpoint can't enforce a run budget. Send this request without a run budget, or use chat completions."
+	capGateCallCode        = "call_cap_unenforceable"
+	capGateRunCode         = "run_budget_unenforceable"
+	capGateCallMessage     = "This endpoint can't enforce a per-request cost limit. Remove the limit from this request, or use chat completions or Messages."
+	capGateAsyncMessage    = "Async calls don't support a cost limit. Remove the limit from this request."
+	capGateAsyncRunMessage = "Async calls don't count in a run budget, and run %q has one. Send this call without x-agentcc-async, or without the run."
+	// The limit of a scheduled call works in its body.
+	capGateScheduledMessage = "This endpoint can't enforce a per-request cost limit that is sent as a header. Send it inside the scheduled request, in metadata.agent: max_cost_usd, budget_usd or budget_remaining_usd."
+	capGateRunMessage       = "This endpoint can't enforce a run budget. Send this request without a run budget, or use chat completions."
 )
 
 // capGateRoutes are the endpoints that cannot fit a call under a per-request

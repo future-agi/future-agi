@@ -356,7 +356,7 @@ async function walkScene(browser, where) {
         "a member sees who can deploy, not a request",
         (await blocked.isVisible()) &&
           (await blocked.textContent()).startsWith(
-            "Only workspace owners and admins can deploy",
+            "Only owners and admins of the organization can deploy",
           ) &&
           (await page.getByTestId("code-snippet").count()) === 0,
         null,

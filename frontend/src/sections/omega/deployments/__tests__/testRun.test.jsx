@@ -540,7 +540,9 @@ describe("The test form", () => {
     expect(screen.queryByTestId("deployment-test-endpoint-btn")).toBeNull();
     expect(
       screen.getByTestId("deployment-test-endpoint-panel"),
-    ).toHaveTextContent("Only workspace owners and admins can run a test.");
+    ).toHaveTextContent(
+      "Only owners and admins of the organization can run a test.",
+    );
   });
 
   it("sends text that only looks like JSON as plain text when asked", async () => {
