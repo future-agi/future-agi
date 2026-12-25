@@ -941,9 +941,7 @@ def fill_total_tokens(row: dict[str, Any], stored: Any = None) -> None:
 
     counts_changed = "prompt_tokens" in row or "completion_tokens" in row
     total = (
-        None
-        if "total_tokens" not in row and counts_changed
-        else count("total_tokens")
+        None if "total_tokens" not in row and counts_changed else count("total_tokens")
     )
     row["total_tokens"] = total_or_sum(
         total, count("prompt_tokens"), count("completion_tokens")
