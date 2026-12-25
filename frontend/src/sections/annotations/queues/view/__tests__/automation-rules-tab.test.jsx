@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "src/utils/test-utils";
+import { QueryClient } from "@tanstack/react-query";
+import { act, render, screen } from "src/utils/test-utils";
+import {
+  rememberRuleRun,
+  ruleRunProblem,
+} from "src/api/annotation-queues/rule-run-problem";
 import { fDateTime } from "src/utils/format-time";
 import AutomationRulesTab from "../automation-rules-tab";
 
@@ -97,5 +102,36 @@ describe("AutomationRulesTab Last Triggered", () => {
     const at = "2026-12-24T10:15:00Z";
     rerender(<LastTriggered data={{ ...mocks.rule, last_triggered_at: at }} />);
     expect(screen.getByText(fDateTime(at))).toBeInTheDocument();
+  });
+
+  it("marks a rule whose last Run Now here could not deliver", async () => {
+    render(<AutomationRulesTab queueId="queue-1" queue={{ id: "queue-1" }} />);
+    const { cellRenderer: LastTriggered } = mocks.grid.columnDefs.find(
+      (column) => column.field === "last_triggered_at",
+    );
+    const queryClient = new QueryClient();
+    const rule = {
+      ...mocks.rule,
+      destination: "webhook",
+      last_triggered_at: "2026-12-24T10:15:00Z",
+    };
+    render(<LastTriggered data={rule} />, { queryClient });
+    expect(screen.queryByRole("img")).toBeNull();
+
+    act(() => {
+      rememberRuleRun(
+        queryClient,
+        rule.id,
+        ruleRunProblem(
+          { matched: 60, sampled: 60, added: 0, failed: 2, deferred: 58 },
+          rule,
+        ),
+      );
+    });
+    expect(
+      await screen.findByRole("img", {
+        name: "Run Now: 2 deliveries failed, 58 waiting",
+      }),
+    ).toBeInTheDocument();
   });
 });

@@ -7,7 +7,7 @@ import {
   Button,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import SvgColor from "../svg-color";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { LoadingButton } from "@mui/lab";
@@ -44,6 +44,10 @@ export default function GeneratePromptDrawer({
   const theme = useTheme();
   const [isConfirmDialogOpen, setIsConfirmDialogOpen] = useState(false);
   const promptStreamUrl = usePromptStreamUrl();
+  // Ends the run under way without a message. Registered before
+  // useActiveSocket, whose cleanup closes the socket.
+  const cancelRunRef = useRef(null);
+  useEffect(() => () => cancelRunRef.current?.(), []);
   const [activeSocketRef, closeActiveSocket] = useActiveSocket();
   const [streamedText, setStreamedText] = useState("");
 
@@ -108,6 +112,11 @@ export default function GeneratePromptDrawer({
         const markSettled = () => {
           settled = true;
         };
+        cancelRunRef.current = () => {
+          if (settled) return;
+          settled = true;
+          reject(new Error("Prompt generation cancelled"));
+        };
         const resetGenerationState = () => {
           setIsGeneratingPrompt(false);
           setLoadingStage("");
@@ -156,9 +165,9 @@ export default function GeneratePromptDrawer({
                   variant: "error",
                 },
               );
-              setIsGeneratingPrompt(false);
-              setLoadingStage("");
-              setGeneratedPrompt("");
+              settled = true;
+              resetGenerationState();
+              reject(new Error("Failed to generate prompt"));
               return;
             }
             if (
@@ -194,6 +203,8 @@ export default function GeneratePromptDrawer({
             }
           },
           onError: (err) => {
+            if (settled) return;
+            settled = true;
             enqueueSnackbar(
               typeof err === "string"
                 ? err
@@ -216,6 +227,10 @@ export default function GeneratePromptDrawer({
             if (settled) return;
             settled = true;
             setIsGeneratingPrompt(false);
+            enqueueSnackbar(
+              "Connection closed before the prompt was generated. Please try again.",
+              { variant: "error" },
+            );
             reject(
               new Error("WebSocket closed before prompt generation completed"),
             );
@@ -237,6 +252,7 @@ export default function GeneratePromptDrawer({
     setLoadingStage("UNDERSTANDING");
     setIsGeneratingPrompt(true);
     setGeneratedPrompt("");
+    setStreamedText("");
     generatePrompt(data?.prompt);
   };
 
@@ -245,6 +261,7 @@ export default function GeneratePromptDrawer({
     if (!forceOrEvent && (isDirty || promptGeneratingMode)) {
       setIsConfirmDialogOpen(true);
     } else {
+      cancelRunRef.current?.();
       closeActiveSocket();
       reset();
       onClose();

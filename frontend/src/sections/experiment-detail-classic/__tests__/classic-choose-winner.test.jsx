@@ -12,6 +12,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import { madeRealSurfaceIds } from "src/launch/madeReal";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 
 const requests = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 const mixedToolbar = vi.hoisted(() => vi.fn());
@@ -132,22 +133,26 @@ afterEach(() => {
   setLaunchOverrideForTest(null);
 });
 
-function mountSummary() {
+function mountSummary(role) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   clients.push(client);
   render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[`/experiment/${experimentId}/summary`]}>
-        <Routes>
-          <Route
-            path="/experiment/:experimentId/summary"
-            element={<ClassicExperimentSummary />}
-          />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>,
+    <AuthContext.Provider
+      value={{ user: {}, authenticated: Boolean(role), role }}
+    >
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[`/experiment/${experimentId}/summary`]}>
+          <Routes>
+            <Route
+              path="/experiment/:experimentId/summary"
+              element={<ClassicExperimentSummary />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </AuthContext.Provider>,
   );
   return client;
 }
@@ -227,6 +232,50 @@ it.each([false, true])(
     expect(new Set(requests.get.mock.calls.map(([url]) => url))).toEqual(
       new Set([`${baseUrl}stats/`, `${baseUrl}comparisons/`, baseUrl]),
     );
+  },
+);
+
+const VIEWER_REASON =
+  "Viewers can't choose a winner. Ask a workspace admin for Member access.";
+
+// The server answers a Viewer's save with 403, and their read of the saved
+// weights with the weights.
+it.each(["Viewer", "workspace_viewer"])(
+  "shows a %s the saved weights with the save off and says why",
+  async (role) => {
+    savedWeights = {
+      response_time: 2,
+      completion_tokens: 3,
+      total_tokens: 4,
+      scores: { quality: 5 },
+    };
+    mountSummary(role);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Choose winner" }),
+    );
+    const save = await screen.findByRole("button", { name: "Save & Run" });
+    expect(save).toBeDisabled();
+    expect(screen.getByText(VIEWER_REASON)).toBeVisible();
+    expect(
+      screen
+        .getAllByRole("slider")
+        .map((slider) => Number(slider.getAttribute("aria-valuenow"))),
+    ).toEqual([2, 3, 4, 5]);
+    fireEvent.click(save);
+    expect(requests.post).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["Owner", "Admin", "Member", "workspace_admin", "workspace_member"])(
+  "lets a %s save the weights",
+  async (role) => {
+    mountSummary(role);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Choose winner" }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Save & Run" }));
+    await waitFor(() => expect(requests.post).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(VIEWER_REASON)).toBeNull();
   },
 );
 

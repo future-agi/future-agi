@@ -312,10 +312,13 @@ def test_update_cell_value_view_passes_verified_dataset_org_for_null_dataset_cel
         ) as mock_upload,
         patch("model_hub.views.develop_dataset.Row.objects.filter"),
         patch("model_hub.views.develop_dataset.Dataset.objects.filter"),
+        patch("model_hub.views.develop_dataset.mark_dataset_updated") as mark_updated,
     ):
         response = inspect.unwrap(view.post)(view, request, str(dataset_id))
 
     assert response.status_code == 200
+    # An old cell without a dataset link moves the dataset's Updated time too.
+    mark_updated.assert_called_once_with(dataset_id)
     assert mock_upload.call_args.kwargs["org_id"] == org_id
     assert mock_upload.call_args.kwargs["count_storage"] is False
 

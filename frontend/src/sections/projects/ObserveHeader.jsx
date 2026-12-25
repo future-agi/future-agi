@@ -411,24 +411,35 @@ const ObserveHeader = ({
   const handleBoundedCsvExport = useCallback(async () => {
     if (!observeId || isExportingCsv) return;
     const isSessionsExport = text === "Sessions";
+    const activeTab = selectedTab ?? headerConfig?.selectedTab ?? "trace";
+    // A voice project lists its calls, whichever of Trace and Spans is pressed.
+    const isSpansExport =
+      !isSessionsExport &&
+      activeTab === "spans" &&
+      projectDetail?.source !== PROJECT_SOURCE.SIMULATOR;
     const endpoint = isSessionsExport
       ? endpoints.project.projectSessionListExport
-      : endpoints.project.getTraceForObserveExport;
+      : isSpansExport
+        ? endpoints.project.getSpansForObserveExport
+        : endpoints.project.getTraceForObserveExport;
     if (!endpoint) return;
 
     const searchParams = new URLSearchParams(
       location.search || window.location.search,
     );
-    const activeTab = selectedTab ?? headerConfig?.selectedTab ?? "trace";
     const localFilters = isSessionsExport
       ? filterSession ?? headerConfig?.filterSession
-      : activeTab === "span"
+      : isSpansExport
         ? filterSpan ?? headerConfig?.filterSpan
         : filterTrace ?? headerConfig?.filterTrace;
+    // The Spans tab hands over every filter of its list, so nothing is added.
+    const hasListFilters = isSpansExport && Array.isArray(localFilters);
 
     let combinedFilters = Array.isArray(localFilters) ? [...localFilters] : [];
     const viewConfig =
-      typeof getViewConfig === "function" ? getViewConfig() : null;
+      !hasListFilters && typeof getViewConfig === "function"
+        ? getViewConfig()
+        : null;
     if (
       combinedFilters.length === 0 &&
       Array.isArray(viewConfig?.filters) &&
@@ -443,11 +454,11 @@ const ObserveHeader = ({
     ) {
       combinedFilters = [...combinedFilters, ...viewConfig.extra_filters];
     }
-    if (combinedFilters.length === 0) {
+    if (combinedFilters.length === 0 && !hasListFilters) {
       const urlKeys = isSessionsExport
         ? ["sessionFilter", "filters"]
-        : activeTab === "span"
-          ? ["primarySpanFilter", "primaryTraceFilter", "filters"]
+        : isSpansExport
+          ? ["primarySpanFilter", "filters"]
           : ["primaryTraceFilter", "filters"];
       for (const key of urlKeys) {
         const parsed = parseUrlFilterArray(searchParams.get(key));
@@ -479,7 +490,11 @@ const ObserveHeader = ({
           .trim()
           .replace(/[^a-zA-Z0-9._-]+/g, "_")
           .replace(/^_+|_+$/g, "") || "project";
-      const fileSlug = isSessionsExport ? "sessions" : "traces";
+      const fileSlug = isSessionsExport
+        ? "sessions"
+        : isSpansExport
+          ? "spans"
+          : "traces";
       const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -518,6 +533,7 @@ const ObserveHeader = ({
     location.search,
     observeId,
     projectDetail?.name,
+    projectDetail?.source,
     selectedTab,
     text,
   ]);

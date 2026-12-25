@@ -41,6 +41,7 @@ import {
   filterCollabActivity as filterActivity,
   groupActivity,
   threadStatusCounts,
+  withCommentThreads,
 } from "./activityModel";
 import { runResultHref } from "./runsModel";
 
@@ -201,8 +202,8 @@ const RowActivityTab = ({ datasetId, rowId, onOpenVersion }) => {
   const refreshFailed =
     historyShown && Boolean(q.isRefetchError) && !q.isFetching;
   const expired = olderFailed && activityListExpired(q.error);
-  // The history lists row and cell changes only, so comments are counted from
-  // the threads (the same read as the Row view's, so no extra call).
+  // The history lists row and cell changes only, so comments are listed and
+  // counted from the threads (the same read as the Row view's: no extra call).
   const threads = useRowComments(datasetId, rowId, {
     runId: ALL_RUN_THREADS,
     ...(commentsShown ? {} : { enabled: false }),
@@ -214,14 +215,31 @@ const RowActivityTab = ({ datasetId, rowId, onOpenVersion }) => {
   // Without the comments claim the history carries no thread events.
   const events = useMemo(() => {
     const all = historyShown ? q.data ?? [] : [];
-    return commentsShown ? all : all.filter((e) => e?.type !== "comment");
-  }, [q.data, historyShown, commentsShown]);
-  const counts = useMemo(() => activityCounts(events), [events]);
+    return commentsShown
+      ? withCommentThreads(all, threads.data?.threads, more)
+      : all.filter((e) => e?.type !== "comment");
+  }, [q.data, threads.data, more, historyShown, commentsShown]);
   // null until the threads are read: then no number, instead of 0.
   const statusCounts = useMemo(
-    () => (threads.data ? threadStatusCounts(threads.data.threads) : null),
-    [threads.data],
+    () =>
+      commentsShown && threads.data
+        ? threadStatusCounts(threads.data.threads)
+        : null,
+    [threads.data, commentsShown],
   );
+  // All holds the changes and every thread, also one that waits for its place.
+  const counts = useMemo(() => {
+    const c = activityCounts(events);
+    return statusCounts
+      ? {
+          ...c,
+          all: c.all - c.comments + statusCounts.all,
+          comments: statusCounts.all,
+        }
+      : c;
+  }, [events, statusCounts]);
+  const commentsRead =
+    Boolean(statusCounts) || !commentsShown || !commentsOffered;
   const commentStatus = COMMENT_STATUS_FILTERS.some((f) => f.key === view.rcs)
     ? view.rcs
     : "open";
@@ -255,8 +273,10 @@ const RowActivityTab = ({ datasetId, rowId, onOpenVersion }) => {
         >
           {chips.map((f) => {
             const comments = f.key === "comments";
-            const n = (comments ? statusCounts?.all : counts[f.key]) ?? 0;
-            const known = comments ? Boolean(statusCounts) : historyKnown;
+            const n = counts[f.key] ?? 0;
+            const known = comments
+              ? Boolean(statusCounts)
+              : historyKnown && (f.key !== "all" || commentsRead);
             const on = active === f.key;
             // W4-1: Comments stays clickable at 0 (that is where you start one).
             const always = f.key === "all" || comments;

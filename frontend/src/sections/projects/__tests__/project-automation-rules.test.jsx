@@ -355,6 +355,92 @@ describe("project automation entry", () => {
     expect(await row("four")).toMatch(/Tags on traces/);
   });
 
+  // The answers of evaluate_action_rule and evaluate_dataset_rule
+  // (test_a_webhook_run_answers_how_many_failed_and_how_many_wait in
+  // futureagi/model_hub/tests/test_annotation_automation_and_pairwise_queues.py).
+  const webhookRule = {
+    destination: "webhook",
+    webhook_url: "https://hooks.example.com/events",
+    has_webhook_secret: true,
+    action_config: { include_io: false, rate_limit_per_hour: 2 },
+  };
+  it.each([
+    [
+      "a webhook that does not answer",
+      webhookRule,
+      { matched: 60, sampled: 60, added: 0, failed: 2, deferred: 58 },
+      "0 items routed. 2 deliveries failed. Check that the webhook address answers; the next run tries again. 58 items wait for a later run: the limit of 2 deliveries an hour is reached.",
+      "warning",
+      "Run now: 2 deliveries failed, 58 waiting",
+    ],
+    [
+      "a webhook at its hourly limit",
+      webhookRule,
+      { matched: 60, sampled: 60, added: 0, failed: 0, deferred: 60 },
+      "0 items routed. 60 items wait for a later run: the limit of 2 deliveries an hour is reached.",
+      "info",
+      "Run now: 60 waiting",
+    ],
+    [
+      "a webhook run that ended for its time",
+      { ...webhookRule, action_config: { rate_limit_per_hour: 1000 } },
+      { matched: 60, sampled: 60, added: 1, failed: 0, deferred: 59 },
+      "1 item routed. 59 items wait for a later run.",
+      "info",
+      "Run now: 59 waiting",
+    ],
+    [
+      "tags that were not saved",
+      { destination: "add_tags", action_config: { tags: ["review"] } },
+      { matched: 3, sampled: 3, added: 2, failed: 1 },
+      "2 items routed. 1 item failed; the next run tries again.",
+      "warning",
+      "Run now: 1 item failed",
+    ],
+    [
+      "rows the dataset refuses",
+      { destination: "dataset", dataset: "dataset" },
+      { matched: 5, sampled: 5, added: 2 },
+      "2 items routed. 3 rows left out: the values do not fit the dataset.",
+      "warning",
+      "Run now: 3 rows left out",
+    ],
+  ])(
+    "says what a run did not deliver: %s",
+    async (_case, rule, counts, message, variant, line) => {
+      listed(
+        savedRule({
+          source_type: "trace",
+          last_triggered_at: "2026-12-24T18:27:24.104374Z",
+          ...rule,
+        }),
+      );
+      post.mockResolvedValue({ data: { ...counts, duplicates: 0 } });
+      show();
+      await choose("Run now");
+      await waitFor(() =>
+        expect(enqueueSnackbar).toHaveBeenCalledWith(message, {
+          variant,
+          autoHideDuration: 8000,
+        }),
+      );
+      expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+      expect(await screen.findByText(line)).toBeInTheDocument();
+
+      // A clean run takes the line away again.
+      post.mockResolvedValue({
+        data: { matched: 1, sampled: 1, added: 1, duplicates: 0 },
+      });
+      await choose("Run now");
+      await waitFor(() =>
+        expect(enqueueSnackbar).toHaveBeenLastCalledWith("1 item routed", {
+          variant: "success",
+        }),
+      );
+      expect(screen.queryByText(line)).toBeNull();
+    },
+  );
+
   it("edits a webhook rule of a queue without its queue or its secret", async () => {
     listed(
       savedRule({

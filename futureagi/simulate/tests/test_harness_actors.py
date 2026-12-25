@@ -2748,7 +2748,7 @@ def _contract_workers(contract):
         patch.object(harness_environment, "_provenance", return_value={}),
     ):
         return harness_environment._contract_section(
-            SimpleNamespace(),
+            SimpleNamespace(payload={}),
             EnvironmentEvidence(
                 contract=contract,
                 environment=None,

@@ -10,7 +10,7 @@ import {
   IconButton,
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
 import { wsRoleCellStyles, LEVELS } from "./constant";
@@ -242,6 +242,7 @@ RemoveFromWorkspaceButton.propTypes = {
 const WorkspaceDetailPanel = (props) => {
   const { data, api, belowGrid } = props;
   const { orgLevel, user } = useAuthContext();
+  const queryClient = useQueryClient();
   const workspaces = data?.workspaces || [];
   const targetOrgLevel = data?.org_level;
   const isTargetOrgAdmin = targetOrgLevel >= LEVELS.ADMIN;
@@ -254,7 +255,9 @@ const WorkspaceDetailPanel = (props) => {
     (actorOrgLevel >= LEVELS.OWNER || actorOrgLevel > targetOrgLevel);
 
   const handleUpdate = () => {
-    // Refresh the row to pick up new data
+    // The table answers a refresh from its few-second cache, so clear that
+    // first: the row must show the change just saved.
+    queryClient.invalidateQueries({ queryKey: ["user-detail"] });
     api?.refreshServerSide?.({});
   };
 

@@ -45,6 +45,39 @@ const createButtons = () =>
 beforeEach(() => {
   alerts.rows = [];
   alerts.save = vi.fn();
+  sessionStorage.clear();
+  window.history.replaceState({}, "", "/dashboard/error-feed/alerts");
+});
+
+// What the Error Feed page's buttons and the Slack connect flow open.
+const DRAFT_KEY = "error-feed-slack-alert-draft-v1";
+const FORM_LINKS = ["?create=1", "?create=1&project_id=p-1", "?resume_alert=1"];
+
+describe("A link that opens the alert form", () => {
+  const openLink = (search, role) => {
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ name: "Draft" }));
+    window.history.replaceState(
+      {},
+      "",
+      `/dashboard/error-feed/alerts${search}`,
+    );
+    show(role);
+  };
+
+  it.each(FORM_LINKS)("shows a Viewer only the rules (%s)", (link) => {
+    openLink(link, "workspace_viewer");
+
+    expect(screen.queryByText("Create Error Feed alert")).toBeNull();
+    expect(createButtons()).toHaveLength(2);
+    createButtons().forEach((button) => expect(button).toBeDisabled());
+    expect(screen.getByText(REASON)).toBeInTheDocument();
+  });
+
+  it.each(FORM_LINKS)("opens the form for a Member (%s)", (link) => {
+    openLink(link, "workspace_member");
+
+    expect(screen.getByText("Create Error Feed alert")).toBeVisible();
+  });
 });
 
 describe("Error Feed alert rules", () => {

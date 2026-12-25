@@ -38,7 +38,7 @@ vi.mock("notistack", async (importOriginal) => {
   };
 });
 
-function renderDrawer() {
+function renderDrawer(props) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -53,6 +53,7 @@ function renderDrawer() {
         existingPrompt="Answer the user politely."
         onApplyPrompt={vi.fn()}
         variables={[]}
+        {...props}
       />
     </QueryClientProvider>,
   );
@@ -188,6 +189,95 @@ describe("ImprovePromptDrawer timeout and error recovery", () => {
         screen.getByRole("button", { name: /^Improve$/i }),
       ).not.toBeDisabled();
     });
+  });
+
+  // The workbench names the message by its index and saves what it is given.
+  it("offers no Apply after a failed run, only once there is a result", async () => {
+    let capturedHandlers;
+    mocks.runPromptOverSocket.mockImplementation((opts) => {
+      capturedHandlers = opts;
+      return { close: vi.fn() };
+    });
+    const onApplyPrompt = vi.fn();
+    renderDrawer({ onApplyPrompt, promptFor: 0 });
+    submitImprovement();
+    await waitFor(() =>
+      expect(mocks.runPromptOverSocket).toHaveBeenCalledTimes(1),
+    );
+    act(() =>
+      capturedHandlers.onMessage({
+        type: "improve_prompt",
+        status: "error",
+        error: "Provider rejected request",
+      }),
+    );
+    expect(
+      await screen.findByText("Provider rejected request"),
+    ).toBeInTheDocument();
+    const apply = screen.getByRole("button", { name: "Apply" });
+    expect(apply).toBeDisabled();
+    expect(screen.getByLabelText("Copy")).toBeDisabled();
+
+    submitImprovement("Try again");
+    await waitFor(() =>
+      expect(mocks.runPromptOverSocket).toHaveBeenCalledTimes(2),
+    );
+    act(() =>
+      capturedHandlers.onMessage({
+        type: "improve_prompt",
+        status: "completed",
+        current_activity: "generate_refined_prompt",
+        prompt: "Answer politely and briefly.",
+      }),
+    );
+    await waitFor(() => expect(apply).toBeEnabled());
+    fireEvent.click(apply);
+    expect(onApplyPrompt).toHaveBeenCalledTimes(1);
+    expect(onApplyPrompt).toHaveBeenCalledWith(
+      0,
+      "Answer politely and briefly.",
+    );
+  });
+
+  it("closes on Apply, also when the result was closed after a failed run before", async () => {
+    let capturedHandlers;
+    mocks.runPromptOverSocket.mockImplementation((opts) => {
+      capturedHandlers = opts;
+      return { close: vi.fn() };
+    });
+    const onClose = vi.fn();
+    renderDrawer({ onClose, promptFor: 0 });
+    submitImprovement();
+    await waitFor(() =>
+      expect(mocks.runPromptOverSocket).toHaveBeenCalledTimes(1),
+    );
+    act(() =>
+      capturedHandlers.onMessage({
+        type: "improve_prompt",
+        status: "error",
+        error: "Provider rejected request",
+      }),
+    );
+    await screen.findByText("Provider rejected request");
+    // The result's own close button is the last button of the window.
+    fireEvent.click(screen.getAllByRole("button").at(-1));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+
+    submitImprovement("Try again");
+    await waitFor(() =>
+      expect(mocks.runPromptOverSocket).toHaveBeenCalledTimes(2),
+    );
+    act(() =>
+      capturedHandlers.onMessage({
+        type: "improve_prompt",
+        status: "completed",
+        prompt: "Answer politely and briefly.",
+      }),
+    );
+    const apply = screen.getByRole("button", { name: "Apply" });
+    await waitFor(() => expect(apply).toBeEnabled());
+    fireEvent.click(apply);
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 
   it("does not show an error toast when the user closes the drawer mid-improvement", async () => {

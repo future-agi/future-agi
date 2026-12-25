@@ -4,6 +4,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { enqueueSnackbar } from "notistack";
 import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 import ShareDialog from "./ShareDialog";
 
 const mocks = vi.hoisted(() => ({
@@ -375,6 +376,63 @@ describe("ShareDialog retry (R2, R3)", () => {
       expect(screen.queryByText(/can't be shared from here/i)).toBeNull();
       expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
       expect(createMutate).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  const dialogAs = (role, props) => (
+    <AuthContext.Provider value={{ user: {}, authenticated: true, role }}>
+      {dialog(props)}
+    </AuthContext.Provider>
+  );
+
+  it.each([
+    ["Viewer", "project"],
+    ["workspace_viewer", "trace"],
+    ["workspace_viewer", "error_feed_issue"],
+    ["workspace_viewer", "dashboard"],
+  ])(
+    "asks for no link when a %s opens Share on a %s",
+    async (role, resourceType) => {
+      mocks.useGetSharedLinks.mockReturnValue(linksState({ data: [] }));
+      emptyRead();
+      render(dialogAs(role, { resourceType, resourceId: `v-${resourceType}` }));
+
+      expect(
+        await screen.findByText(
+          "Sharing needs edit access to this workspace. Ask a workspace admin for Member access.",
+        ),
+      ).toBeInTheDocument();
+      expect(refetch).toHaveBeenCalledTimes(1);
+      expect(createMutate).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+      screen
+        .queryAllByRole("button", { name: "Create new link" })
+        .forEach((button) => expect(button).toBeDisabled());
+    },
+  );
+
+  it("still shows a Viewer a link they made earlier", async () => {
+    render(dialogAs("workspace_viewer"));
+
+    await findReadyCopy();
+    expect(
+      screen.getByText(/Changing this link needs edit access/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Anyone with the link/ }),
+    ).toHaveAttribute("aria-disabled", "true");
+    expect(createMutate).not.toHaveBeenCalled();
+  });
+
+  it.each(["Owner", "Admin", "Member", "workspace_member"])(
+    "makes the first link when a %s opens Share",
+    async (role) => {
+      mocks.useGetSharedLinks.mockReturnValue(linksState({ data: [] }));
+      emptyRead();
+      render(dialogAs(role, { resourceId: `first-link-${role}` }));
+
+      await waitFor(() => expect(createMutate).toHaveBeenCalledTimes(1));
+      expect(screen.queryByText(/needs edit access/i)).toBeNull();
     },
   );
 

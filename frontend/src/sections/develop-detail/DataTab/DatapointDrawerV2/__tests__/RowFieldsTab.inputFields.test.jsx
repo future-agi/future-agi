@@ -11,10 +11,15 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { palette } from "src/theme/palette";
 import RowFieldsTab from "../RowFieldsTab";
+
+vi.mock("src/sections/develop-detail/Review/correctionsGate", () => ({
+  correctionsEnabled: () => true,
+}));
 
 vi.mock("../OutputCard", () => ({ default: () => null }));
 vi.mock("../RowFieldsStrip", () => ({ default: () => null }));
@@ -135,6 +140,63 @@ describe("Row detail Input fields", () => {
     expect(screen.getByTestId("row-section-input").textContent).toMatch(
       /Input\s*2/,
     );
+  });
+});
+
+// POST datasets/{id}/corrections/ is refused to a workspace Viewer (403 "Write
+// access denied to this workspace"). A Member may suggest one, also on a
+// dataset they may only view.
+describe("Row detail Suggest correction by role", () => {
+  const question = field("c1", "question", "Why?");
+  const showAs = (role, canEdit) =>
+    render(
+      <AuthContext.Provider value={{ user: {}, authenticated: true, role }}>
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter initialEntries={["/dashboard/develop/ds-1?row=R"]}>
+            <Routes>
+              <Route
+                path="/dashboard/develop/:dataset"
+                element={
+                  <RowFieldsTab
+                    model={{
+                      ...MODEL,
+                      input: [
+                        {
+                          ...question,
+                          column: { ...question.column, origin_type: "OTHERS" },
+                        },
+                      ],
+                    }}
+                    row={{
+                      row_id: "R",
+                      c1: { cell_value: "Why?", cell_id: "cell-1" },
+                    }}
+                    view={VIEW}
+                    edit={{ ...mk(), canEdit }}
+                  />
+                }
+              />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+  const suggest = () =>
+    screen.queryByRole("button", { name: "Suggest correction" });
+
+  it.each(["Viewer", "workspace_viewer"])("is not offered to a %s", (role) => {
+    showAs(role, false);
+    expect(screen.getByTestId("field-card-question")).toHaveTextContent("Why?");
+    expect(suggest()).toBeNull();
+  });
+
+  it.each([
+    ["Owner", true],
+    ["Member", true],
+    ["workspace_member", false],
+  ])("is offered to a %s (may edit: %s)", (role, canEdit) => {
+    showAs(role, canEdit);
+    expect(suggest()).toBeEnabled();
   });
 });
 

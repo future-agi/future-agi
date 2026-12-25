@@ -23,6 +23,7 @@ export default function ImporvedPromptHeader({
     copyCurrent,
     apply,
     isImprovingPrompt,
+    hasResult,
   } = promptController;
   return (
     <Stack direction={"row"} justifyContent={"space-between"}>
@@ -80,7 +81,7 @@ export default function ImporvedPromptHeader({
         <Tooltip title="Copy" arrow>
           <IconButton
             onClick={copyCurrent}
-            disabled={isImprovingPrompt}
+            disabled={!hasResult || isImprovingPrompt}
             sx={{
               margin: 0,
               "&.Mui-disabled": {
@@ -99,7 +100,7 @@ export default function ImporvedPromptHeader({
           </IconButton>
         </Tooltip>
         <Button
-          disabled={isImprovingPrompt}
+          disabled={!hasResult || isImprovingPrompt}
           onClick={apply}
           variant="contained"
           color="primary"
@@ -141,5 +142,6 @@ ImporvedPromptHeader.propTypes = {
     copyCurrent: PropTypes.func,
     apply: PropTypes.func,
     isImprovingPrompt: PropTypes.bool,
+    hasResult: PropTypes.bool,
   }),
 };

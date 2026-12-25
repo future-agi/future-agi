@@ -117,6 +117,9 @@ def test_a_run_on_some_rows_keeps_their_numbers(
         [{"type": "rows", "ids": [_rows(auth_client, big, run)[2]["example_id"]]}]
     )
     assert _numbers(auth_client, big, run, filters=filtered) == _expected(10)
+    # A formula means the number the page shows.
+    filtered = json.dumps([{"type": "expression", "expr": "row = 7"}])
+    assert _numbers(auth_client, big, run, filters=filtered) == _expected(6)
 
 
 @pytest.mark.parametrize("sampled", [True, False])

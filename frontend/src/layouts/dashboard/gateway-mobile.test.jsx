@@ -163,6 +163,29 @@ describe("gateway mobile shell", () => {
     expect(within(bar).getByTestId("omega-product-switcher")).toBeVisible();
     expect(within(bar).queryByText("Settings")).not.toBeInTheDocument();
   });
+  it("keeps the menu's close cross above the settings panel", async () => {
+    mount("/dashboard/settings/billing");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Open navigation" }),
+    );
+    const close = await screen.findByRole("button", {
+      name: "Close navigation",
+    });
+    // The panel comes later in the page and covers the whole menu.
+    const panel = screen.getByRole("button", { name: "Back to app" })
+      .parentElement.parentElement.parentElement;
+    expect(getComputedStyle(panel).position).toBe("absolute");
+    expect(getComputedStyle(panel).zIndex).not.toMatch(/^[1-9]/);
+    expect(getComputedStyle(close).position).toBe("relative");
+    expect(getComputedStyle(close).zIndex).toBe("1");
+
+    await userEvent.click(close);
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Close navigation" }),
+      ).not.toBeInTheDocument(),
+    );
+  });
   it.each(["vertical", "mini", "horizontal"])(
     "opens and closes the primary drawer with %s preferences",
     async (layout) => {

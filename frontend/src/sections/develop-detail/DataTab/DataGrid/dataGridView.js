@@ -713,6 +713,28 @@ export function effectiveSplitIds(baseIds, ops, rowId) {
   return ids;
 }
 
+/**
+ * Put a saved membership change into the rows the grid already shows, so the
+ * Splits cells change with the server's answer. The table is read again after
+ * it, which takes longer on a large dataset or a busy server.
+ */
+export function showSplitMembership(api, rowIds, { add, remove }) {
+  if (!isGridApiLive(api)) return;
+  (rowIds ?? []).forEach((id) => {
+    const node = api.getRowNode?.(String(id));
+    if (!node?.data) return;
+    const meta = node.data.row_meta;
+    const op = { op: "set_splits", row_ids: [id], add, remove };
+    node.updateData({
+      ...node.data,
+      row_meta: {
+        ...meta,
+        split_ids: effectiveSplitIds(meta?.split_ids, [op], id),
+      },
+    });
+  });
+}
+
 // ------------------------------------------------------- §7 selection + G11
 /** The bulk bar's count label. */
 export function selectionLabel({ selectAll, count, total, filtered }) {

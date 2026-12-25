@@ -114,7 +114,7 @@ def _make_context():
     return SimpleNamespace(
         user=SimpleNamespace(id="user-1", email="user@example.com", name="User"),
         organization=SimpleNamespace(id="org-1", name="Org"),
-        workspace=SimpleNamespace(id="ws-1", name="Workspace"),
+        workspace=SimpleNamespace(id="ws-1", name="Workspace", display_name=None),
         background_analysis=None,
         require_foreground_execution=lambda: None,
     )

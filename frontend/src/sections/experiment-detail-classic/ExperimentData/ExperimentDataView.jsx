@@ -25,7 +25,11 @@ import ExperimentBarDataRightSection from "../ExperimentBarRightSection/Experime
 import logger from "src/utils/logger";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import useWavesurferCache from "src/hooks/use-wavesurfer-cache";
-import { toExcelLetters, shouldShowDiffModeButton } from "./Common";
+import {
+  runLetterIndexes,
+  shouldShowDiffModeButton,
+  toExcelLetters,
+} from "./Common";
 
 import {
   useShowSummaryStore,
@@ -418,6 +422,7 @@ function ExperimentDataView() {
         columnMap.push(...singleNonBaseColumns);
       }
 
+      const runIndexes = runLetterIndexes(groupedColumns);
       const columnWithHeadAndIndex = columnMap.map((col) => {
         if (col?.children?.length > 0) {
           let letterIndex = 0;
@@ -438,12 +443,16 @@ function ExperimentDataView() {
               isReasonColumn ||
               isBaseEvalColumn ||
               (colOrigin === "Evaluation" && col.children.length === 1);
-            const letter = skipLetter ? "" : toExcelLetters(letterIndex++);
+            const runIndex =
+              runIndexes.get(child?.col?.dataset_id) ?? letterIndex;
+            const letter = skipLetter ? "" : toExcelLetters(runIndex);
+            if (!skipLetter) letterIndex += 1;
 
             child.headerComponentParams = {
               ...child.headerComponentParams,
               head: letter,
-              index: letterIndex,
+              // The badge's color goes with its letter (1 = A).
+              index: skipLetter ? 0 : runIndex + 1,
             };
           }
         }

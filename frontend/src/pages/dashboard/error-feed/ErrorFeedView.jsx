@@ -33,6 +33,7 @@ import {
   useErrorFeedStore,
 } from "./store";
 import { useErrorFeedListTimer } from "./errorFeedActionTimers";
+import { VIEWER_CANT_CREATE_ALERTS } from "src/sections/projects/runPermission";
 import { useCanTriageErrorFeed } from "src/utils/errorFeedPermissions";
 
 // Re-read on every visit/focus: a first Observe project is created by SDK
@@ -148,9 +149,12 @@ export default function ErrorFeedView() {
 
   const handleClearSelection = () => setSelected([]);
 
+  // A Viewer reads the rules but can't create one, so the button only opens
+  // the rules for them.
+  const offersSetup = canTriage && activeAlertCount === 0;
   const openAlertsSetup = () => {
     const q = new URLSearchParams();
-    if (activeAlertCount === 0) q.set("create", "1");
+    if (offersSetup) q.set("create", "1");
     if (selectedProject && !String(selectedProject).includes(",")) {
       q.set("project_id", selectedProject);
     }
@@ -158,7 +162,7 @@ export default function ErrorFeedView() {
     navigate(`/dashboard/error-feed/alerts${qs ? `?${qs}` : ""}`);
   };
 
-  const alertsButtonVariant = activeAlertCount === 0 ? "contained" : "outlined";
+  const alertsButtonVariant = offersSetup ? "contained" : "outlined";
 
   return (
     <Box
@@ -223,9 +227,9 @@ export default function ErrorFeedView() {
                 startIcon={<Iconify icon="solar:bell-bing-linear" width={14} />}
                 onClick={openAlertsSetup}
                 sx={
-                  activeAlertCount > 0
-                    ? { borderColor: "divider", color: "text.primary" }
-                    : undefined
+                  offersSetup
+                    ? undefined
+                    : { borderColor: "divider", color: "text.primary" }
                 }
               >
                 {activeAlertCount > 0 ? (
@@ -242,8 +246,10 @@ export default function ErrorFeedView() {
                     />
                     <span>{activeAlertCount} active</span>
                   </Stack>
-                ) : (
+                ) : offersSetup ? (
                   "Set up alerts"
+                ) : (
+                  "Alerts"
                 )}
               </Button>
               <Button
@@ -351,22 +357,30 @@ export default function ErrorFeedView() {
                 gap={0.75}
                 sx={{ flexShrink: 0 }}
               >
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={openAlertsSetup}
-                  endIcon={
-                    <Iconify icon="solar:arrow-right-linear" width={12} />
-                  }
-                  sx={{
-                    borderColor: "status.warning.border",
-                    color: "text.primary",
-                    bgcolor: "background.paper",
-                    whiteSpace: "nowrap",
-                  }}
+                <Tooltip
+                  title={canTriage ? "" : VIEWER_CANT_CREATE_ALERTS}
+                  arrow
                 >
-                  Set up Slack / email alert
-                </Button>
+                  <span>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={openAlertsSetup}
+                      disabled={!canTriage}
+                      endIcon={
+                        <Iconify icon="solar:arrow-right-linear" width={12} />
+                      }
+                      sx={{
+                        borderColor: "status.warning.border",
+                        color: "text.primary",
+                        bgcolor: "background.paper",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      Set up Slack / email alert
+                    </Button>
+                  </span>
+                </Tooltip>
                 <IconButton
                   size="small"
                   aria-label="Dismiss alert setup notice"

@@ -56,7 +56,11 @@ import { ExperimentDataDefaultColDef, getEachColumnDef } from "./tableConfig";
 import CustomExperimentGroupHeader from "./CustomExperimentGroupHeader";
 import ExperimentDetailDrawer from "./ExperimentDetailDrawer";
 import ExperimentStatusBar from "./ExperimentStatusBar";
-import { toExcelLetters, shouldShowDiffModeButton } from "./Common";
+import {
+  runLetterIndexes,
+  shouldShowDiffModeButton,
+  toExcelLetters,
+} from "./Common";
 import RenderCellRunningOptions from "./RenderCellRunningOptions";
 import {
   createExperimentRowsActionBudget,
@@ -91,6 +95,8 @@ interface RawColumnConfig {
   isAgent?: boolean;
   isFinal?: boolean;
   source_id?: string;
+  /** The run the column belongs to (the dataset's id on its own columns). */
+  dataset_id?: string;
   average_score?: number | null;
   averageScore?: number | null;
   group?: ColumnGroupInfo;
@@ -416,7 +422,11 @@ function ClassicExperimentDataViewInner() {
           children = viewAllPrompts
             ? children
             : children.filter(
-                (child) => !((child?.col?.is_agent ?? child?.col?.isAgent) && !(child?.col?.is_final ?? child?.col?.isFinal)),
+                (child) =>
+                  !(
+                    (child?.col?.is_agent ?? child?.col?.isAgent) &&
+                    !(child?.col?.is_final ?? child?.col?.isFinal)
+                  ),
               );
           if (children.length > 0 && children[0].col?.group) {
             const primaryCol =
@@ -445,6 +455,7 @@ function ClassicExperimentDataViewInner() {
         columnMap.push(...singleNonBaseColumns);
       }
 
+      const runIndexes = runLetterIndexes(groupedColumns);
       const columnWithHeadAndIndex = columnMap.map((col) => {
         if (isGroupDef(col) && col.children.length > 0) {
           let letterIndex = 0;
@@ -464,12 +475,16 @@ function ClassicExperimentDataViewInner() {
               isReasonColumn ||
               isBaseEvalColumn ||
               (colOrigin === "Evaluation" && col.children.length === 1);
-            const letter = skipLetter ? "" : toExcelLetters(letterIndex++);
+            const runIndex =
+              runIndexes.get(child?.col?.dataset_id) ?? letterIndex;
+            const letter = skipLetter ? "" : toExcelLetters(runIndex);
+            if (!skipLetter) letterIndex += 1;
 
             child.headerComponentParams = {
               ...child.headerComponentParams,
               head: letter,
-              index: letterIndex,
+              // The badge's color goes with its letter (1 = A).
+              index: skipLetter ? 0 : runIndex + 1,
             };
           }
         }

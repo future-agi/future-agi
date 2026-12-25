@@ -72,8 +72,26 @@ function Step() {
   );
 }
 
+const openStep = (client) =>
+  render(
+    <QueryClientProvider client={client}>
+      <Step />
+    </QueryClientProvider>,
+  );
+const newClient = () =>
+  new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
+const backToTheTab = () =>
+  act(() => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+  });
+
 beforeEach(() => {
   axios.get.mockReset();
+});
+afterEach(() => focusManager.setFocused(undefined));
+
+it("asks about a deleted prompt once, however often its step is opened", async () => {
   // As the server answers (test_deleted_prompt_steps.py).
   axios.get.mockImplementation((url) =>
     Promise.reject(
@@ -82,39 +100,33 @@ beforeEach(() => {
         : { statusCode: 404, detail: "No PromptVersion matches the query." },
     ),
   );
-  render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <Step />
-    </QueryClientProvider>,
-  );
-});
-afterEach(() => focusManager.setFocused(undefined));
+  const client = newClient();
+  const { unmount } = openStep(client);
+  expect(
+    await screen.findByText(/This prompt was deleted from Prompts/),
+  ).toBeInTheDocument();
+  expect(saveButton()).toBeEnabled();
+  backToTheTab();
+  unmount();
 
-it("opens the step of a deleted prompt and stops asking for its versions", async () => {
+  openStep(client);
   expect(
     await screen.findByText(/This prompt was deleted from Prompts/),
   ).toBeInTheDocument();
   await act(() => new Promise((done) => setTimeout(done, 200)));
 
   expect(saveButton()).toBeEnabled();
-  // Once for the form, once for its name row.
-  expect(versionReads()).toBeLessThanOrEqual(2);
+  expect(axios.get).toHaveBeenCalledTimes(1);
 });
 
-it("keeps that step open while the versions are asked for again", async () => {
-  await screen.findByText(/This prompt was deleted from Prompts/);
+it("asks again after another failure, and keeps the step open meanwhile", async () => {
+  axios.get.mockRejectedValue({ statusCode: 500, detail: "Server error" });
+  openStep(newClient());
+  await screen.findByText(/Couldn't load the versions of this prompt/);
   const before = versionReads();
   axios.get.mockImplementation(() => new Promise(() => {}));
 
-  // Coming back to the browser tab reads them again.
-  act(() => {
-    focusManager.setFocused(false);
-    focusManager.setFocused(true);
-  });
+  backToTheTab();
 
   await waitFor(() => expect(versionReads()).toBe(before + 1));
   expect(saveButton()).toBeEnabled();

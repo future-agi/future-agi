@@ -127,6 +127,30 @@ def test_dataset_jury_resolves_json_and_groups_rows(bound):
 
 
 @pytest.mark.django_db
+def test_jury_report_names_the_rows_as_the_dataset_does(bound):
+    """A run over rows 3 and 7 shows rows 3 and 7, a deleted one too."""
+    parent, _, client, dataset, metric, _ = bound
+    first, second = Row.objects.filter(dataset=dataset).order_by("order")
+    Row.objects.filter(pk=first.pk).update(order=2)
+    Row.objects.filter(pk=second.pk).update(order=6)
+    with patch(
+        "model_hub.views.utils.evals.run_eval_func",
+        return_value={"output": 1, "reason": "row judge", "output_type": "score"},
+    ):
+        CompositeEvaluationRunner(metric.id).run_prompt()
+
+    def numbers():
+        report = client.get(report_url(parent), {"dataset_id": str(dataset.id)})
+        assert report.status_code == 200, report.content
+        rows = report.json()["result"]["rows"]
+        return {row["row_id"]: row["row_number"] for row in rows}
+
+    assert numbers() == {str(first.pk): 3, str(second.pk): 7}
+    Row.objects.filter(pk=second.pk).update(deleted=True)
+    assert numbers() == {str(first.pk): 3, str(second.pk): 7}
+
+
+@pytest.mark.django_db
 def test_pinned_jury_ignores_later_live_settings(bound):
     parent, child, client, dataset, metric, mapping = bound
     version = EvalTemplateVersion.objects.get_default(parent)

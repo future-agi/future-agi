@@ -22,6 +22,7 @@ import {
   AUTOMATION_RULE_LIST_PAGE_SIZE,
   readAutomationRulePage,
 } from "./automation-rule-list-read";
+import { rememberRuleRun, ruleRunProblem } from "./rule-run-problem";
 
 const QUEUE_ENTRY_CONSUMED_FIELDS = [
   "queue",
@@ -1842,6 +1843,8 @@ export const useEvaluateRule = () => {
       const status = response?.status;
       const data = response?.data || {};
       if (status === 202) {
+        // Its result comes by mail, so the sign of an earlier run goes away.
+        rememberRuleRun(queryClient, variables.ruleId, null);
         enqueueSnackbar(
           data.message ||
             "We're preparing your data — you'll get an email when it's ready.",
@@ -1852,10 +1855,15 @@ export const useEvaluateRule = () => {
         if (result?.error) {
           enqueueSnackbar(result.error, { variant: "error" });
         } else {
-          enqueueSnackbar(
-            `Rule evaluated: ${result?.added || 0} items added, ${result?.duplicates || 0} duplicates skipped`,
-            { variant: "success" },
-          );
+          const counts = `Rule evaluated: ${result?.added || 0} items added, ${result?.duplicates || 0} duplicates skipped`;
+          const problem = ruleRunProblem(result, variables.rule);
+          rememberRuleRun(queryClient, variables.ruleId, problem);
+          if (problem)
+            enqueueSnackbar(`${counts}. ${problem.message}`, {
+              variant: problem.variant,
+              autoHideDuration: 8000,
+            });
+          else enqueueSnackbar(counts, { variant: "success" });
           invalidateAutomationRuleDestination(queryClient, variables.rule);
         }
       }

@@ -335,6 +335,32 @@ def test_bad_alerts_are_refused(auth_client, observe_project, body):
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
 
 
+@pytest.mark.parametrize(
+    ("body", "details"),
+    [
+        (
+            {"slack_webhook_url": "https://example.com/hook"},
+            {"slack_webhook_url": ["Enter a valid Slack incoming-webhook URL."]},
+        ),
+        (
+            {"slack_webhook_url": None, "emails": ["someone"]},
+            {"emails": ["0: Enter a valid email address."]},
+        ),
+    ],
+)
+def test_an_alert_names_the_refused_destination(
+    auth_client, observe_project, body, details
+):
+    """The Watch after release dialog reads the refused field from here."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+
+    response = create(auth_client, observe_project, topic_id=str(refunds.id), **body)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert response.json()["details"] == details
+
+
 def test_a_new_alert_needs_somewhere_to_send(auth_client, observe_project):
     live(observe_project)
     refunds = topic(observe_project, "Refund status")

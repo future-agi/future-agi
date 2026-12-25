@@ -358,6 +358,7 @@ export default function ImprovePromptDrawer({
     clearGenerationTimeout();
     closeActiveSocket();
     onClose();
+    improvedPromptCloseClicked.current = false;
     setShowImrpovedPrompt(false);
     setOpenConfirmDialog(false);
     setFollowUpPrompts([]);
@@ -408,9 +409,11 @@ export default function ImprovePromptDrawer({
       navigator.clipboard.writeText(promptHistory[currentPrompt]);
       enqueueSnackbar("Prompt copied", { variant: "success" });
     },
+    // Without a result (a failed first run) there is nothing to take over: the
+    // message would be saved without its text.
+    hasResult: Boolean(promptHistory[currentPrompt]),
     apply: () => {
-      if (typeof promptFor !== "number" && !promptHistory[currentPrompt])
-        return;
+      if (!promptHistory[currentPrompt]) return;
       onApplyPrompt(promptFor, promptHistory[currentPrompt]);
       handleConfirmClose();
     },

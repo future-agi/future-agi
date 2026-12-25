@@ -500,6 +500,52 @@ describe("Close the loop on the live topic page", () => {
     });
   });
 
+  // The 400 of TopicAlertsView (test_an_alert_names_the_refused_destination in
+  // futureagi/tracer/tests/test_topics_topic_page_2_alerts_api.py), as the
+  // axios layer rejects it: the body with its statusCode.
+  it.each([
+    [
+      "slack_webhook_url",
+      "Enter a valid Slack incoming-webhook URL.",
+      "Slack webhook URL: enter the incoming-webhook address Slack gave you (https://hooks.slack.com/services/…).",
+    ],
+    [
+      "emails",
+      "0: Enter a valid email address.",
+      "Email recipient: enter a valid email address.",
+    ],
+    [
+      "threshold",
+      "A measure threshold is a share from 0 to 1.",
+      "threshold: A measure threshold is a share from 0 to 1.",
+    ],
+  ])(
+    "names the destination the server refused (%s)",
+    async (field, reason, shown) => {
+      mount();
+      const dialog = await openWatch();
+      const text = `${field}: ${reason}`;
+      h.save.mockRejectedValueOnce({
+        status: false,
+        type: "validation_error",
+        code: "invalid",
+        detail: text,
+        message: text,
+        error: text,
+        result: text,
+        attr: field,
+        details: { [field]: [reason] },
+        statusCode: 400,
+      });
+      await act(async () => {
+        fireEvent.click(
+          within(dialog).getByRole("button", { name: "Save alert" }),
+        );
+      });
+      expect(within(dialog).getByRole("alert")).toHaveTextContent(shown);
+    },
+  );
+
   it("keeps the Slack webhook URL out of session replay", async () => {
     mount();
     const dialog = await openWatch();

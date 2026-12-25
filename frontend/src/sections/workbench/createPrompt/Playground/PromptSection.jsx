@@ -22,6 +22,7 @@ import SVGColor from "src/components/svg-color";
 import { getRandomId } from "src/utils/utils";
 import GeneratePromptDrawer from "src/components/GeneratePromptDrawer";
 import ImprovePromptDrawer from "src/components/ImprovePromptDrawer";
+import { withPromptText } from "src/components/ImprovePromptDrawer/common";
 import { PromptRoles } from "src/utils/constants";
 import { PROMPT_START } from "../../constant";
 import { extractVariables, isContentNotEmpty } from "./common";
@@ -257,12 +258,7 @@ const PromptSection = ({
     copy[promptIndex] = {
       ...copy[promptIndex],
       id: getRandomId(),
-      content: [
-        {
-          type: "text",
-          text: prompt,
-        },
-      ],
+      content: withPromptText(copy[promptIndex]?.content, prompt),
     };
 
     setPrompts({ prompts: copy, id: getRandomId() });
@@ -582,7 +578,7 @@ const PromptSection = ({
             variables={validVariables}
             existingPrompt={prompts[openImprovePromptDrawer.index]?.content}
             // Opened from the start page on an empty message; a message with
-            // only an image is left alone, since Apply replaces the message.
+            // only an image is left alone.
             askForPrompt={
               !isContentNotEmpty(
                 prompts[openImprovePromptDrawer.index]?.content,

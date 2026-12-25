@@ -9,6 +9,7 @@ import {
   useGetPromptVersionsInfinite,
   useGetPromptVersionDetail,
 } from "src/api/agent-playground/agent-playground";
+import { isPromptGone } from "src/api/agent-playground/promptGone";
 import { mapVersionToFormConfig } from "../utils/promptVersionUtils";
 
 export default function PromptNameRow({ control }) {
@@ -31,7 +32,9 @@ export default function PromptNameRow({ control }) {
     hasNextPage,
     isFetchingNextPage,
     isError: versionsFailed,
+    error: versionsError,
   } = useGetPromptVersionsInfinite(promptTemplateId);
+  const promptGone = isPromptGone(versionsError);
 
   // Flatten all loaded pages into a single versions array
   const versions = useMemo(
@@ -51,12 +54,12 @@ export default function PromptNameRow({ control }) {
     error: selectedVersionError,
     isLoading: selectedVersionLoading,
   } = useGetPromptVersionDetail(selectedVersion, {
-    enabled: !!selectedVersion && !selectedInList,
+    enabled: !!selectedVersion && !selectedInList && !promptGone,
   });
 
   // A saved version keeps the step of a deleted prompt, with its text.
   let versionsNote = null;
-  if (!selectedInList && selectedVersionError?.statusCode === 404)
+  if (!selectedInList && (promptGone || isPromptGone(selectedVersionError)))
     versionsNote =
       "This prompt was deleted from Prompts. The step keeps the text saved in it, and runs use that text.";
   else if (versionsFailed && !selectedVersionLoading)

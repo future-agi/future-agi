@@ -22,6 +22,14 @@ export function mentionIdsOf(body) {
 export const plainTextOf = (body) =>
   String(body ?? "").replace(TOKEN_RE, (_, name) => `@${name}`);
 
+/** The start of a body in one line, without marks for bold and code. */
+export const excerptOf = (body) =>
+  plainTextOf(body)
+    .replace(/\*\*|`/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 140);
+
 /**
  * The body split for rendering: `[{kind: "text", text} | {kind: "mention",
  * id, name}]`. Text parts are Markdown.
@@ -137,13 +145,7 @@ export function foldLine(root, meId, anchorText = "") {
       : root.author?.name
         ? `${root.author.name}'s comment`
         : "a comment";
-  const excerpt = root.deleted
-    ? ""
-    : plainTextOf(root.body)
-        .replace(/\*\*|`/g, "")
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, 140);
+  const excerpt = root.deleted ? "" : excerptOf(root.body);
   return `${resolvedLine(root, meId)} · ${whose}${anchorText ? ` ${anchorText}` : ""}${excerpt ? `: “${excerpt}”` : ""}`;
 }
 

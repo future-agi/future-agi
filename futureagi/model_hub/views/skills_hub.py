@@ -230,6 +230,15 @@ def fetch(request, version, channel=None):
     )
 
 
+def on_web_page(request):
+    """A person signed in to the web app: a sign-in token, so neither an API key
+    nor an in-process MCP call. Opening a skill there is not an agent's fetch."""
+    return (
+        getattr(request, "org_api_key", None) is None
+        and getattr(request, "_force_auth_user", None) is None
+    )
+
+
 def bundle(skill, version, label=None):
     return {
         "name": skill.name,
@@ -581,7 +590,7 @@ class SkillFileView(SkillsView):
         if getattr(request, "_force_auth_user", None) is not None:
             query["max_bytes"] = min(query["max_bytes"], limits.MCP_CHUNK_BYTES)
         chunk = resolve.read_file_chunk(version, **query)
-        if chunk["offset"] == 0:
+        if chunk["offset"] == 0 and not on_web_page(request):
             fetch(request, version)
         return self.output(request, s.FileChunk, chunk)
 

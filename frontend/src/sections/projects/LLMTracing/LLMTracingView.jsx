@@ -2323,6 +2323,19 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     });
   };
 
+  // Every filter of the Spans list as SpanGrid sends it: the date window,
+  // filters, chips and the display toggles.
+  const spanListFilters = useMemo(
+    () =>
+      toBackendFilters([
+        ...primarySpanValidatedFilters,
+        ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
+        ...(extraFilters || []),
+        ...(metricFilters || []),
+      ]),
+    [primarySpanValidatedFilters, hasEvalFilter, extraFilters, metricFilters],
+  );
+
   useEffect(() => {
     // In user mode the page lives outside the observe shell — its parent
     // (CrossProjectUserDetailPage) renders its own header.
@@ -2330,7 +2343,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     setHeaderConfig({
       text: "LLM Tracing",
       filterTrace: primaryTraceValidatedFilters,
-      filterSpan: primarySpanValidatedFilters,
+      filterSpan: spanListFilters,
       selectedTab: selectedTab,
       refreshData: refreshAll,
       resetFilters: resetFilters,
@@ -2341,7 +2354,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     refreshAll,
     setHeaderConfig,
     primaryTraceValidatedFilters,
-    primarySpanValidatedFilters,
+    spanListFilters,
     resetFilters,
   ]);
 
@@ -3405,21 +3418,10 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     () =>
       viewSeed({
         unit: "spans",
-        filters: toBackendFilters([
-          ...primarySpanValidatedFilters,
-          ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
-          ...(extraFilters || []),
-          ...(metricFilters || []),
-        ]),
+        filters: spanListFilters,
         dateFilter: primarySpanDateFilter,
       }),
-    [
-      primarySpanValidatedFilters,
-      hasEvalFilter,
-      extraFilters,
-      metricFilters,
-      primarySpanDateFilter,
-    ],
+    [spanListFilters, primarySpanDateFilter],
   );
   // Evaluate → Ask a question: the Ask page, about the rows this tab shows.
   const openAsk = useCallback(() => {

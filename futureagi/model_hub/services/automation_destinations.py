@@ -4,11 +4,15 @@ No async dispatch is treated as a successful dataset write. The caller holds the
 rule lock; dataset rows, cells, receipts and counters commit in that transaction.
 """
 
+import hashlib
+import json
+from dataclasses import asdict
 from typing import Any, cast
 from uuid import UUID
 
 import structlog
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q
 
@@ -23,6 +27,14 @@ logger = structlog.get_logger(__name__)
 class AutomationScopeError(ValueError):
     pass
 
+
+class AutomationTimeLimitError(ValueError):
+    """A run that reached its time limit; its text is shown to the user."""
+
+
+SCAN_PAGE_SIZE = 1000
+# A rule that did not finish is due again within the hour.
+SCAN_PROGRESS_TTL_SECONDS = 7 * 24 * 60 * 60
 
 # Destinations bound to a source project rather than an annotation queue.
 PROJECT_DESTINATIONS = ("dataset", "webhook", "add_tags")
@@ -212,6 +224,65 @@ def sample_rule_ids(rule, ids):
     )
 
 
+def _scan_progress_key(rule, source_scope, selection):
+    """One place per rule and selection: an edited filter starts from the top."""
+    from model_hub.services.bulk_selection import filters_depend_on_user
+
+    filters = selection.get("filters") or []
+    user = selection.get("user")
+    identity = json.dumps(
+        [
+            rule.source_type,
+            str(source_scope),
+            filters,
+            bool(selection.get("is_voice_call")),
+            bool(selection.get("remove_simulation_calls")),
+            str(user.pk) if user and filters_depend_on_user(filters) else "",
+        ],
+        sort_keys=True,
+        default=str,
+    )
+    digest = hashlib.sha256(identity.encode()).hexdigest()
+    return f"automation_rule_scan:{rule.pk}:{digest}"
+
+
+def _take_scan_progress(key):
+    """Where the last run stopped and what it had found, taken out of the store.
+
+    Taking it makes sure that a run which fails for another reason is followed
+    by one from the top. The store may forget: that costs a repeated read, and
+    never an item, because only a receipt settles one.
+    """
+    from tracer.services.clickhouse.list_cursor import ListCursor
+
+    try:
+        kept = cache.get(key)
+        if not kept:
+            return None, {}
+        cache.delete(key)
+        return ListCursor(**kept["cursor"]), dict.fromkeys(kept["ids"])
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "automation_rule_scan_progress_unreadable", error_type=type(exc).__name__
+        )
+        return None, {}
+
+
+def _keep_scan_progress(key, cursor, selected) -> bool:
+    try:
+        cache.set(
+            key,
+            {"cursor": asdict(cursor), "ids": list(selected)},
+            timeout=SCAN_PROGRESS_TTL_SECONDS,
+        )
+        return cache.get(key) is not None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "automation_rule_scan_progress_not_kept", error_type=type(exc).__name__
+        )
+        return False
+
+
 def resolve_unreceipted_ids(rule, source_scope, resolver, *, cap, **kwargs):
     """Prove a complete post-receipt selection using bounded, resumable pages.
 
@@ -220,6 +291,7 @@ def resolve_unreceipted_ids(rule, source_scope, resolver, *, cap, **kwargs):
     A cursor freezes the source window and preserves checkpoint-only progress;
     its cumulative raw count is NOT the number of unreceipted matches. No caller
     may write until the scan completes or the post-receipt overflow is proven.
+    A scan that reaches its time limit first is kept for the rule's next run.
     """
     from django.conf import settings
 
@@ -227,26 +299,51 @@ def resolve_unreceipted_ids(rule, source_scope, resolver, *, cap, **kwargs):
         BulkSelectionAmbiguousIdentity,
         BulkSelectionReadIncomplete,
         ResolveResult,
+        read_ran_out_of_budget,
+    )
+    from model_hub.utils.annotation_queue_helpers import (
+        AUTOMATION_RULE_CONTINUES_ERROR,
+        AUTOMATION_RULE_TIME_LIMIT_ERROR,
     )
     from tracer.services.clickhouse.read_budget import ReadDeadline
 
     deadline = ReadDeadline.start(
         getattr(settings, "BULK_SELECTION_DEADLINE_MS", 30_000)
     )
-    cursor = None
-    selected: dict[str, Any] = {}
     # Never pass lifetime exclusions, including from a legacy caller.
     kwargs.pop("exclude_ids", None)
+    progress_key = _scan_progress_key(rule, source_scope, kwargs)
+    cursor, selected = _take_scan_progress(progress_key)
+    if selected:
+        # Another filter of this rule may have settled a kept item meanwhile.
+        for sid in AutomationRuleReceipt.objects.filter(
+            rule=rule,
+            source_type=rule.source_type,
+            source_scope=str(source_scope),
+            source_id__in=list(selected),
+        ).values_list("source_id", flat=True):
+            selected.pop(sid, None)
+    resumed_from = cursor
     while True:
-        deadline.remaining_ms(floor_ms=1)
-        result = resolver(
-            **kwargs,
-            cap=min(cap, 1000),
-            exclude_ids=set(),
-            resumable=True,
-            cursor=cursor,
-            deadline=deadline,
-        )
+        try:
+            deadline.remaining_ms(floor_ms=1)
+            result = resolver(
+                **kwargs,
+                cap=min(cap, SCAN_PAGE_SIZE),
+                exclude_ids=set(),
+                resumable=True,
+                cursor=cursor,
+                deadline=deadline,
+            )
+        except Exception as exc:
+            if not read_ran_out_of_budget(exc):
+                raise
+            # Without a step forward the kept position would only fail again.
+            if cursor != resumed_from and _keep_scan_progress(
+                progress_key, cursor, selected
+            ):
+                raise AutomationTimeLimitError(AUTOMATION_RULE_CONTINUES_ERROR) from exc
+            raise AutomationTimeLimitError(AUTOMATION_RULE_TIME_LIMIT_ERROR) from exc
         continuation = getattr(result, "continuation", None)
         if continuation is not None and continuation == cursor:
             raise BulkSelectionReadIncomplete("automation_selection_cursor_stalled")
@@ -263,7 +360,6 @@ def resolve_unreceipted_ids(rule, source_scope, resolver, *, cap, **kwargs):
             if ids
             else set()
         )
-        deadline.remaining_ms(floor_ms=1)
         for sid in ids:
             if sid not in receipted:
                 # The selector rejects ambiguous bare span IDs within a page;

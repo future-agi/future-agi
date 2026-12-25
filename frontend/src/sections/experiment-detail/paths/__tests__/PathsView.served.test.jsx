@@ -21,6 +21,7 @@ import { useRunPaths } from "src/api/develop/r4";
 import { absentTemplateOf } from "src/launch/absentPathGuard";
 import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import { buildFlowData } from "src/sections/projects/LLMTracing/GraphSection/AgentGraph";
+import { RunCatalogContext } from "../../matrix/runCatalog";
 import PathsView from "../PathsView";
 import { pathsGraphData } from "../PathsGraph";
 import { pathsOverlay } from "../PathsCompare";
@@ -265,6 +266,37 @@ describe("Paths without every trace", () => {
     expect(screen.queryByTestId("paths-step-compare")).toBeNull();
     expect(screen.queryByText(/^Only in/)).toBeNull();
     expect(screen.getByTestId("path-sentence")).not.toHaveTextContent("never");
+  });
+
+  it("says why the scores of runs with other set-ups are not compared", async () => {
+    // As the experiment's records say it: a fix run on 2 of the 4 rows.
+    const record = (paths, tries, group) => ({
+      ...RUNS.find((r) => r.run_id === paths.run_id),
+      comparison_group: group,
+      dataset_version: { id: "v1", content_hash: "hash" },
+      progress: { total: tries, trial_total: tries },
+    });
+    const ids = [OTHER_PROMPT_RUN.run_id, PROMPT_RUN.run_id];
+    const page = (tries) => (
+      <Providers route="/paths?pmode=table">
+        <RunCatalogContext.Provider
+          value={[
+            record(OTHER_PROMPT_RUN, tries, tries === 4 ? "a" : "b"),
+            record(PROMPT_RUN, 4, "a"),
+          ]}
+        >
+          <PathsView datasetId={DATASET} runIds={ids} baselineId={ids[1]} />
+        </RunCatalogContext.Provider>
+      </Providers>
+    );
+    const { unmount } = render(page(2));
+    expect(await screen.findByTestId("paths-note")).toHaveTextContent(
+      "Scores aren't compared across all of these runs. #14 and #13 can't be compared together: each uses a different dataset version, trial plan or evaluators.",
+    );
+    unmount();
+    render(page(4));
+    await screen.findByTestId("paths-step-compare");
+    expect(screen.queryByTestId("paths-note")).toBeNull();
   });
 
   it("waits while the runs are read", () => {

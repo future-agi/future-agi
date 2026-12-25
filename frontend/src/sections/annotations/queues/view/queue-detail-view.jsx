@@ -38,6 +38,9 @@ import {
   useDownloadAnnotationQueueExport,
   useUpdateAnnotationQueueStatus,
 } from "src/api/annotation-queues/annotation-queues";
+import QueueLoadError, {
+  isQueueUnavailable,
+} from "../components/queue-load-error";
 import StatusBadge from "../components/status-badge";
 import QueueItemsTable from "../items/queue-items-table";
 import QueueItemsEmpty from "../items/queue-items-empty";
@@ -112,7 +115,11 @@ export default function QueueDetailView() {
   const [itemOrdering, setItemOrdering] = useState("-created_at");
   const gridRef = useRef(null);
 
-  const { data: queue } = useAnnotationQueueDetail(queueId);
+  const {
+    data: queue,
+    error: queueError,
+    refetch: refetchQueue,
+  } = useAnnotationQueueDetail(queueId, { meta: { errorHandled: true } });
   const itemQueryFilters = useMemo(
     () => buildQueueItemQueryFilters(filters),
     [filters],
@@ -404,6 +411,10 @@ export default function QueueDetailView() {
     filters.source_type.length === ALL_SOURCE_VALUES.length &&
     !filters.assigned_to &&
     !filters.review_status;
+
+  if (queueError && (!queue || isQueueUnavailable(queueError))) {
+    return <QueueLoadError error={queueError} onRetry={refetchQueue} />;
+  }
 
   return (
     <Box

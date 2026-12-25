@@ -158,7 +158,8 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
     generation,
   });
   const { shareLink, loading } = link;
-  const shareLinkReady = access.ready;
+  // Every control that changes the link; copying it needs no write access.
+  const shareLinkReady = access.ready && link.canWrite;
   const linkId = shareLink?.id;
   const detail = useGetSharedLinkDetail(open ? linkId || null : null);
 

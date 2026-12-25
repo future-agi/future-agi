@@ -1,4 +1,4 @@
-import { Box, Button, Stack } from "@mui/material";
+import { Box, Button, Stack, Typography } from "@mui/material";
 import React, { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { paths } from "src/routes/paths";
@@ -19,11 +19,26 @@ import SvgColor from "src/components/svg-color";
 import ModelRoutes from "../../ModelRoutes";
 import { useCustomModels } from "../../useModelRoutes";
 import ErrorState from "src/sections/common/ux/ErrorState";
+import { useAuthContext } from "src/auth/hooks";
+import { READ_ONLY_ROLES, viewerCant } from "src/utils/rolePermissionMapping";
+
+// A disabled fieldset switches off every field and button of the cards in it.
+const LOCKABLE_SX = {
+  border: 0,
+  p: 0,
+  m: 0,
+  minWidth: 0,
+  "&:disabled :disabled": { opacity: 0.6, pointerEvents: "none" },
+};
 
 const KeySection = ({ setCurrentLabel }) => {
   const navigate = useNavigate();
   const { data, isFetching, isError, error, refetch } = useApiKeysStatus({});
   const providersFailed = !data && isError;
+  // The server refuses a Viewer every new, changed or deleted key and custom
+  // model; which providers are set up stays readable.
+  const { role } = useAuthContext();
+  const isViewer = READ_ONLY_ROLES.includes(role);
 
   const { data: filteredCustomModels } = useCustomModels();
 
@@ -78,6 +93,16 @@ const KeySection = ({ setCurrentLabel }) => {
         inKeyCards
         sentence="Your organization has Future AGI credits, so there are two ways to call models."
       />
+      {isViewer && (
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
+          {viewerCant("add or change provider keys")}
+        </Typography>
+      )}
+      <Box
+        component="fieldset"
+        disabled={isViewer && !providersFailed}
+        sx={LOCKABLE_SX}
+      >
       <Box
         sx={{
           border: "1px solid",
@@ -159,6 +184,7 @@ const KeySection = ({ setCurrentLabel }) => {
             )}
           </>
         )}
+      </Box>
       </Box>
       <ConfirmDialog
         content={`Are you sure you want to delete this ${deleteNoun}?`}

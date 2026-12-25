@@ -251,21 +251,48 @@ const ResultsGridContent = forwardRef(function ResultsGridContent(
     runIds,
     showReasons ? JSON.parse(reasonBlocks) : [],
   );
+  // A group header's ⋮ menu is open (the header says so, `onHeaderMenu`).
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const context = useMemo(
-    () => (showReasons ? { ...viewContext, reasons } : viewContext),
+    () => ({
+      ...viewContext,
+      ...(showReasons ? { reasons } : null),
+      onHeaderMenu: setHeaderMenuOpen,
+    }),
     [showReasons, viewContext, reasons],
   );
   const s = summary.data;
   const label = (id) => context?.runsById?.[id]?.label ?? id;
-  const pairwiseColumn = {
-    colId: "pairwise",
-    headerName: "Human preference",
-    pinned: "right",
-    width: 236,
-    cellRenderer: PairwiseCell,
-    cellRendererParams: { summary, save, readOnly: context?.readOnly },
-    suppressKeyboardEvent: suppressPairwiseKeyboardEvent,
-  };
+  const votesPending = save.isPending;
+  const saveVote = save.mutate;
+  const votesReadOnly = context?.readOnly;
+  const gridColumnDefs = useMemo(
+    () =>
+      enabled
+        ? [
+            ...columnDefs,
+            {
+              colId: "pairwise",
+              headerName: "Human preference",
+              pinned: "right",
+              width: 236,
+              cellRenderer: PairwiseCell,
+              cellRendererParams: {
+                summary: { data: s },
+                save: { isPending: votesPending, mutate: saveVote },
+                readOnly: votesReadOnly,
+              },
+              suppressKeyboardEvent: suppressPairwiseKeyboardEvent,
+            },
+          ]
+        : columnDefs,
+    [enabled, columnDefs, s, votesPending, saveVote, votesReadOnly],
+  );
+  // AG Grid builds every group header anew for a new list of columns, which
+  // closed a menu just opened while the page still loaded. While one is open
+  // the grid keeps the list it has; closing it hands over the newest.
+  const shownColumnDefs = useRef(gridColumnDefs);
+  if (!headerMenuOpen) shownColumnDefs.current = gridColumnDefs;
   const agTheme = useAgThemeWith(AG_THEME_OVERRIDES.dataGrid);
   const localRef = useRef(null);
   const gridRef = ref ?? localRef;
@@ -562,7 +589,7 @@ const ResultsGridContent = forwardRef(function ResultsGridContent(
         ref={gridRef}
         theme={agTheme}
         rowData={rows}
-        columnDefs={enabled ? [...columnDefs, pairwiseColumn] : columnDefs}
+        columnDefs={shownColumnDefs.current}
         defaultColDef={DEFAULT_COL_DEF}
         components={COMPONENTS}
         context={context}

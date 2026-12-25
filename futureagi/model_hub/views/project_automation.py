@@ -179,16 +179,14 @@ class ProjectAutomationRuleViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["post"])
     def evaluate(self, request, **kwargs):
         rule = self.get_object()
-        # As the scheduled run: no items from a rule its owner turned off.
-        if not rule.enabled:
-            return Response(
-                {
-                    "matched": 0,
-                    "added": 0,
-                    "duplicates": 0,
-                    "error": AUTOMATION_RULE_DISABLED_ERROR,
-                },
-                status=400,
-            )
-        result = evaluate_rule(rule, user=request.user)
+        if rule.enabled:
+            result = evaluate_rule(rule, user=request.user)
+        else:
+            # As the scheduled run: no items from a rule its owner turned off.
+            result = {
+                "matched": 0,
+                "added": 0,
+                "duplicates": 0,
+                "error": AUTOMATION_RULE_DISABLED_ERROR,
+            }
         return Response(result, status=400 if result.get("error") else 200)

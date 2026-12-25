@@ -10,7 +10,10 @@ import ResultGroupHeader from "../results/headers/ResultGroupHeader";
 // dataset compare grid and the legacy experiment grid pass `group`.
 const CustomExperimentGroupHeader = (props) =>
   props.resultGroup ? (
-    <ResultGroupHeader group={props.resultGroup} />
+    <ResultGroupHeader
+      group={props.resultGroup}
+      onMenu={props.context?.onHeaderMenu}
+    />
   ) : (
     <LegacyGroupHeader {...props} />
   );
@@ -144,6 +147,8 @@ const LegacyGroupHeader = ({
 
 CustomExperimentGroupHeader.propTypes = {
   resultGroup: PropTypes.object,
+  // AG Grid's context.
+  context: PropTypes.object,
 };
 
 LegacyGroupHeader.propTypes = {

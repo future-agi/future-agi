@@ -10,7 +10,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
-from model_hub.models.choices import SourceChoices, StatusType
+from model_hub.models.choices import CellStatus, SourceChoices, StatusType
 from model_hub.models.dataset_versions import DatasetVersionItem
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.experiments import (
@@ -25,12 +25,21 @@ from model_hub.models.native_experiment_runs import (
     NativeExperimentSnapshot,
     NativeRunBinding,
 )
+from model_hub.serializers.experiment_iterate import IterateRequestSerializer
 from model_hub.services.dataset_snapshot import create_dataset_snapshot
 from model_hub.services.experiment_iterate import stage_iteration
+from model_hub.services.experiment_run_read import plan_identities
 from model_hub.services.experiment_run_writes import RunWriteError
-from model_hub.services.experiment_submit import stage_rerun_batch
-from model_hub.services.native_run_binding import bind_native_run
+from model_hub.services.experiment_submit import (
+    stage_rerun_batch,
+    stage_subset_submission,
+)
+from model_hub.services.native_run_binding import (
+    bind_native_run,
+    carried_snapshot_row_ids,
+)
 from model_hub.services.native_run_projection import project_run, unbound_experiment
+from model_hub.services.results_catalog import project_run as catalog_row
 from model_hub.tests.eval_version_rewrite import allow_content_rewrites
 from tfc.middleware.workspace_context import (
     get_current_organization,
@@ -379,6 +388,111 @@ def test_iteration_is_created_by_the_person_who_asks(
 
     assert run.pk != parent.pk
     assert recorded_creator(run) == str(user.id)
+
+
+@pytest.mark.parametrize("door", ["test a fix", "rerun failed rows"])
+def test_a_run_on_some_rows_holds_only_those(native_world, workspace, user, door):
+    """What the "Test a fix" panel and the "Rerun failed rows" window say: the
+    other rows are left out of the new run, and the panel can read the model."""
+    w = native_world
+    parent = bind(w)
+    ExperimentRun.no_workspace_objects.filter(pk=parent.pk).update(
+        status=ExperimentRun.Status.COMPLETED, completed_at=timezone.now()
+    )
+    parent.refresh_from_db()
+    shown = project_run(parent, dataset=w["dataset"])
+    assert shown["config"] == {
+        "model": {"name": "model-a", "params": {"temperature": 0.2}},
+        "tools": [],
+    }
+    assert shown["label"] == f"#{parent.ordinal}"
+    link = NativeExampleBinding.objects.filter(
+        snapshot__experiment=w["experiment"]
+    ).first()
+    example = str(link.version_item.example_id)
+
+    if door == "test a fix":
+        scope = {"type": "rows", "row_ids": [example]}
+        request = {
+            "parent_run_id": str(parent.pk),
+            "kind": "iteration",
+            "scope": scope,
+            "trials": 1,
+            "changes": [],
+        }
+        assert IterateRequestSerializer(
+            data={**request, "carry_over": False}
+        ).is_valid()
+        assert not IterateRequestSerializer(
+            data={**request, "carry_over": True}
+        ).is_valid()
+        _, child = stage_iteration(
+            w["experiment"],
+            parent,
+            {"changes": [], "scope": scope},
+            workspace,
+            actor=user,
+        )
+    else:
+        Cell.objects.create(
+            dataset=w["snapshot"],
+            column=w["output_column"],
+            row=link.snapshot_row,
+            value="",
+            status=CellStatus.ERROR.value,
+        )
+        state = stage_subset_submission(
+            w["experiment"],
+            {"source_ids": [str(w["variant"].id)], "failed_only": True},
+            workspace,
+            actor=user,
+        )
+        child = NativeRunBinding.objects.get(execution_id=state["admission_id"]).run
+
+    assert child.pk != parent.pk
+    assert {entry["example_id"] for entry in plan_identities(child)} == {example}
+    assert carried_snapshot_row_ids(child) == set()
+    assert len(plan_identities(parent)) == 2
+
+
+# (3, 1): a run that only scored stored answers has one trial of its own.
+@pytest.mark.parametrize("trials,parent_trials", [(1, 1), (3, 3), (3, 1)])
+@pytest.mark.parametrize("parent_rows", [1, 2])
+def test_a_fix_on_all_rows_runs_what_its_parent_ran(
+    native_world, workspace, user, parent_rows, trials, parent_trials
+):
+    """The page counts, prices and compares the parent's own rows, also when the
+    parent is itself a run on some of them, and the experiment's trials."""
+    w = native_world
+    ExperimentsTable.no_workspace_objects.filter(pk=w["experiment"].pk).update(
+        run_policy={"trials": trials}
+    )
+    w["experiment"].refresh_from_db()
+    links = NativeExampleBinding.objects.filter(snapshot__experiment=w["experiment"])
+    parent = bind(
+        w,
+        snapshot_row_ids=[str(link.snapshot_row_id) for link in links[:parent_rows]],
+        requested_settings={"trials": parent_trials},
+        effective_settings={"trials": parent_trials, "concurrency": 10},
+    )
+    ExperimentRun.no_workspace_objects.filter(pk=parent.pk).update(
+        status=ExperimentRun.Status.COMPLETED, completed_at=timezone.now()
+    )
+    parent.refresh_from_db()
+
+    _, child = stage_iteration(
+        w["experiment"],
+        parent,
+        {"changes": [], "scope": {"type": "all"}, "trials": 1},
+        workspace,
+        actor=user,
+    )
+
+    assert len(plan_identities(child)) == parent_rows * trials
+    shown, base = catalog_row(child), catalog_row(parent)
+    assert (shown["trials"], base["trials"]) == (trials, parent_trials)
+    same = shown["comparison_group"] == base["comparison_group"]
+    assert same == (trials == parent_trials)
 
 
 def test_source_mutation_cannot_change_pinned_input(native_world):

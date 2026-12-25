@@ -51,6 +51,11 @@ VERTEX_CREDENTIALS_REQUIRED = (
     "private_key and client_email."
 )
 CREDENTIALS_NOT_AN_OBJECT = "Model credentials must be a JSON object."
+API_KEY_IS_JSON_TEXT = (
+    "The API key looks like JSON, not like a key. Enter the key on its own, or "
+    "correct the JSON (commas, quotes and brackets) and send it as the credentials."
+)
+OPENAI_BASE_URL_MISSPELLED = "Write the base URL as api_base, not apiBase."
 DISALLOWED_CREDENTIAL_FIELDS = (
     "These credentials contain settings that are not supported: an AWS "
     "profile, role, web identity, STS or runtime endpoint, a value read from "
@@ -473,6 +478,34 @@ def is_secret_reference(value):
     if not isinstance(value, str):
         return False
     return value.strip().lower().startswith(_SECRET_REFERENCES)
+
+
+def api_key_is_json_text(config):
+    """True when a config's API key is JSON text, such as pasted credentials
+    with a typing mistake.
+
+    Its ``api_base`` is then only text inside the key, so the key of a private
+    server would go to the provider's own address. Checked when a config is
+    saved, never at run time.
+    """
+    return any(
+        isinstance(key, str) and key.lstrip().startswith(("{", "["))
+        for key in (config.get("key"), config.get("api_key"))
+    )
+
+
+def openai_base_url_is_misspelled(provider, config):
+    """True when an OpenAI config names its address ``apiBase``.
+
+    Only Azure credentials accept that spelling. An OpenAI call reads
+    ``api_base``, so a private server's key would go to OpenAI's own address.
+    Checked when a config is saved, never at run time.
+    """
+    return bool(
+        _provider_family(provider) == "openai"
+        and config.get("apiBase")
+        and not config.get("api_base")
+    )
 
 
 def plain_key_credential_error(provider, key):

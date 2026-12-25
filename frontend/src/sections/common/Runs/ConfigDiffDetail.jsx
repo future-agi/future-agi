@@ -13,7 +13,7 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { copyToClipboard } from "src/utils/utils";
 import TextDiff from "src/sections/common/ValueViewer/TextDiff";
-import { kindDiffLabel } from "./configDiff";
+import { kindDiffLabel, namedModelOf } from "./configDiff";
 import { captureLabel, provenanceOf } from "./provenanceModel";
 
 const names = (list) => (list ?? []).map((x) => x.name ?? x.id).join(", ");
@@ -484,8 +484,8 @@ const ConfigDiffDetail = ({ chip, a, b, labelA, labelB }) => {
           rows={[
             [
               "model",
-              ca.model?.id ?? chip.detail?.from,
-              cb.model?.id ?? chip.detail?.to,
+              namedModelOf(ca) ?? chip.detail?.from,
+              namedModelOf(cb) ?? chip.detail?.to,
             ],
             ...keysOf(ca.model?.params, cb.model?.params).map((k) => [
               k,
@@ -533,8 +533,8 @@ const ConfigDiffDetail = ({ chip, a, b, labelA, labelB }) => {
             ],
             [
               "model",
-              ca.model?.id ?? ca.harness?.model,
-              cb.model?.id ?? cb.harness?.model,
+              namedModelOf(ca) ?? ca.harness?.model,
+              namedModelOf(cb) ?? cb.harness?.model,
             ],
             [
               "agent",

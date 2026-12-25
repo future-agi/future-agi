@@ -48,14 +48,17 @@ export function rerunSomeBody({ rowNoun = "row", allLine = "", runs = [] }) {
   return `${joinAnd(labelsOf(runs))} run again on every ${rowNoun}${detail} as new runs${named(nextsOf(runs))}. ${keep(labelsOf(runs))} The other runs keep theirs: Future AGI cannot start them again.`;
 }
 
-/** Experiment header `Rerun ▾` → Rerun failed rows (ExperimentRow). */
+/**
+ * Experiment header `Rerun ▾` → Rerun failed rows (ExperimentRow). The new
+ * run holds the rerun rows only (stage_subset_submission): nothing that
+ * passed is copied into it.
+ */
 export function rerunFailedBody({ rowNoun = "row", runs = [] }) {
   const nexts = nextsOf(runs);
   const labels = labelsOf(runs);
   const next = nexts.length ? ` ${joinAnd(nexts)}` : "";
-  if (runs.length === 1)
-    return `Only the ${rowNoun}s that failed a check or errored run again, in a new run${next}. The ${rowNoun}s that passed are carried over from ${labels[0]}, so ${nexts[0] ?? "the new run"} is complete and ${labels[0]} stays as it was.`;
-  return `Only the ${rowNoun}s that failed a check or errored run again, in new runs${next}. The ${rowNoun}s that passed are carried over from ${joinAnd(labels)}, so the new runs are complete and ${joinAnd(labels)} stay as they were.`;
+  const one = runs.length === 1;
+  return `Only the ${rowNoun}s that failed a check or errored run again, in ${one ? "a new run" : "new runs"}${next}. The ${rowNoun}s that passed are left out of ${one ? "it" : "them"}. ${keep(labels)}`;
 }
 
 /** Experiment header `Rerun ▾` → Rerun changed configs (ExperimentRow). */
@@ -87,7 +90,7 @@ export const leaderboardRerunBody = (runs = []) =>
 
 /** Leaderboard row menu / selection bar: Re-run failed rows. */
 export const leaderboardRerunFailedBody = () =>
-  "Only rows that failed a check, errored or were stopped run again, in a new run. Rows that passed are carried over.";
+  "Only rows that failed a check, errored or were stopped run again, in a new run. Rows that passed are left out of it and keep their results.";
 
 /**
  * The toast once the new runs started: "Started #2A·2 and #2B·2. #2A and

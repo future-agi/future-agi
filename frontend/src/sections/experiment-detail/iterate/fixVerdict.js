@@ -187,7 +187,7 @@ export function fixVerdict(s, opts = {}) {
 export function triesText(cell) {
   const t = Array.isArray(cell?.trials) ? cell.trials : [];
   if (!t.length) return "—";
-  return `${t.filter((x) => x === 1).length}/${t.length}`;
+  return `${t.filter((x) => x === 1 || x === true).length}/${t.length}`;
 }
 
 /**

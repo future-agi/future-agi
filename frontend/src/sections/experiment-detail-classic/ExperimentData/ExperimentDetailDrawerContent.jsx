@@ -36,6 +36,7 @@ import ImageDatapointCard from "src/sections/common/ImageDatapointCard";
 import ImagesDatapointCard from "src/sections/common/ImagesDatapointCard";
 import DocumentDatapointCard from "src/sections/common/DocumentDatapointCard";
 import AgentFlowRenderer from "./AgentFlowRenderer";
+import { toExcelLetters } from "./Common";
 import { useParams } from "react-router";
 import ExperimentFeedbackDialog from "../ExperimentFeedbackDialog";
 
@@ -234,10 +235,9 @@ export default function ExperimentDetailDrawerContent({
           }
         } else {
           // Sort to match grid order: alphabetical by base name, -reason after base
-          const firstCol = value[0];
-          const rest = value.slice(1);
+          const sorted = [...value];
           // eslint-disable-next-line no-shadow
-          rest.sort((a, b) => {
+          sorted.sort((a, b) => {
             const nameA = a?.name || "";
             const nameB = b?.name || "";
             const baseA = nameA.replace(/-reason.*/, "");
@@ -250,7 +250,7 @@ export default function ExperimentDetailDrawerContent({
             return 0;
           });
 
-          datasetCols.push(firstCol, ...rest);
+          datasetCols.push(...sorted);
         }
       }
     }
@@ -920,8 +920,13 @@ export default function ExperimentDetailDrawerContent({
                             variant="s2"
                             fontWeight={"fontWeightSemiBold"}
                           >
-                            {String.fromCharCode(
-                              65 + (index > 0 ? index - 1 : 0),
+                            {/* As in the grid: the dataset's own columns
+                                carry no letter and take none. */}
+                            {toExcelLetters(
+                              datasetCols
+                                .slice(0, index)
+                                .filter((c) => c?.group?.origin !== "Dataset")
+                                .length,
                             )}
                           </Typography>
                         </Box>

@@ -6,6 +6,7 @@ import { getRandomId } from "src/utils/utils";
 import { getDefaultPromptConfig } from "./common";
 import GeneratePromptDrawer from "src/components/GeneratePromptDrawer";
 import ImprovePromptDrawer from "src/components/ImprovePromptDrawer";
+import { withPromptText } from "src/components/ImprovePromptDrawer/common";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 
 const EXCLUDED_CONFIG_KEYS = new Set([
@@ -185,9 +186,12 @@ const PromptTemplateSection = ({
   };
 
   const handleApplyPrompt = (messageIndex, prompt, parentIndex) => {
+    const message = getValues(
+      `promptConfig.${parentIndex}.messages.${messageIndex}`,
+    );
     const currentMessageFor = {
-      ...getValues(`promptConfig.${parentIndex}.messages.${messageIndex}`),
-      content: [{ type: "text", text: prompt }],
+      ...message,
+      content: withPromptText(message?.content, prompt),
       id: getRandomId(),
     };
     setValue(

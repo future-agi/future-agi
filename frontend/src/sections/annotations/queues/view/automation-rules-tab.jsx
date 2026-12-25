@@ -21,6 +21,7 @@ import {
   useDeleteAutomationRule,
   useEvaluateRule,
 } from "src/api/annotation-queues/annotation-queues";
+import { useRuleRunProblem } from "src/api/annotation-queues/rule-run-problem";
 import { fDateTime } from "src/utils/format-time";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
@@ -137,14 +138,35 @@ function RoutedCountCellRenderer({ data }) {
 }
 
 function LastTriggeredCellRenderer({ data }) {
+  const problem = useRuleRunProblem(data?.id);
   if (!data) return null;
   // The server dates completed runs only: a failed one leaves no trace here.
   const date = data.last_triggered_at;
   return (
-    <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
+    <Box
+      sx={{ display: "flex", alignItems: "center", height: "100%", gap: 0.5 }}
+    >
       <Typography variant="body2" color="text.secondary">
         {date ? fDateTime(date) : "No completed run yet"}
       </Typography>
+      {problem && (
+        <Tooltip title={`Run Now: ${problem.short}`} placement="top">
+          <Box
+            component="span"
+            role="img"
+            aria-label={`Run Now: ${problem.short}`}
+            sx={{
+              display: "inline-flex",
+              color:
+                problem.variant === "warning"
+                  ? "status.warning.fg"
+                  : "text.secondary",
+            }}
+          >
+            <Iconify icon="solar:danger-triangle-linear" width={14} />
+          </Box>
+        </Tooltip>
+      )}
     </Box>
   );
 }
@@ -183,6 +205,7 @@ function ActionsCellRenderer({ data, context }) {
                   destination: data?.destination,
                   dataset: data?.dataset,
                   queue: data?.queue ?? context?.queueId,
+                  action_config: data?.action_config,
                 },
               });
             }}

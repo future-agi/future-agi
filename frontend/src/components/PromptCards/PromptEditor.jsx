@@ -191,6 +191,9 @@ const PromptEditor = React.forwardRef(
         hasInitializedRef.current = true;
         return;
       }
+      // Another role changes the placeholder, and the editor is built again:
+      // from the text of now, not the one it opened with.
+      defaultValueRef.current = defaultValue;
       // Normalize trailing newlines on BOTH sides of the comparison — Quill
       // always keeps a trailing "\n" in its document, and getBlocks() carries
       // that newline into the block text, so a raw compare would always miss.
@@ -211,8 +214,8 @@ const PromptEditor = React.forwardRef(
         .replace(/\n+$/, "");
       if (currentText === newText) return;
       // Sync incoming prop silently so Quill does not echo a trailing newline back as an edit.
+      const wasEmpty = quill.getLength() <= 1;
       quill.setContents(defaultValue, "silent");
-      defaultValueRef.current = defaultValue;
 
       // setContents drops all formatting, so re-apply variable coloring /
       // validator styling to any {{variable}} tokens in the new content.
@@ -228,6 +231,9 @@ const PromptEditor = React.forwardRef(
           jinjaMode,
         );
       }
+      // A stored text that arrives after the editor opened is not an undo step.
+      // Over an existing text it stays one, so undo brings that text back.
+      if (wasEmpty) quill.history.clear();
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [prompt]); // depend on prompt (string content), not defaultValue (new object each render)
 
@@ -607,6 +613,10 @@ const PromptEditor = React.forwardRef(
           jinjaMode,
         );
       }
+      // Undo goes back to the text the editor opened with. Quill keeps loading
+      // it as a step too, and undoing that one emptied the message, which is
+      // then saved without its text.
+      quill.history.clear();
 
       return () => {
         // Close mention dropdown before unmounting to prevent orphaned DOM elements

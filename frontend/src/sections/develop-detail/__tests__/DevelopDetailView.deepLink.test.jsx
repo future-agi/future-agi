@@ -1,7 +1,13 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import {
+  BrowserRouter,
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+} from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
@@ -13,11 +19,31 @@ import { madeRealSurfaceIds } from "src/launch/madeReal";
 const { Null } = vi.hoisted(() => ({ Null: () => null }));
 
 vi.mock("../DevelopBar/DevelopBar", () => ({
-  default: function DevelopBarProbe({ currentTab }) {
-    return <div data-testid="current-tab">{currentTab}</div>;
+  default: function DevelopBarProbe({ currentTab, setCurrentTab }) {
+    return (
+      <>
+        <div data-testid="current-tab">{currentTab}</div>
+        <button onClick={() => setCurrentTab("data")}>Data</button>
+      </>
+    );
   },
 }));
-vi.mock("../DevelopBar/DatasetHeaderBar", () => ({ default: Null }));
+// Compare datasets on the dataset's own page: what the header and the base
+// column drawer set, in their order.
+vi.mock("../DevelopBar/DatasetHeaderBar", () => ({
+  default: function DatasetHeaderBarProbe(props) {
+    const compare = () => {
+      props.setSelectedDatasets(["ds-1", "ds-2"]);
+      props.setSelectedDatasetData(["Golden set", "Prod sample"]);
+      props.setBaseColumn("input");
+      props.setCompareFromOutside(true);
+      props.setIsCompareDataset(true);
+      props.setCurrentTab("summary");
+      props.setIsCommonColumn(true);
+    };
+    return <button onClick={compare}>Compare datasets</button>;
+  },
+}));
 // Compare mode: the real CompareDatasetsTop, as DatasetsSelectRow mounts it.
 vi.mock("../DatasetsSelectRow", async () => {
   const { default: CompareDatasetsTop } = await import("../CompareDatasetsTop");
@@ -92,7 +118,15 @@ vi.mock("../AddColumn/Retrieval/Retrieval", () => ({ default: Null }));
 vi.mock("../AddColumn/ConditionalNode/ConditionalNodeV2", () => ({
   default: Null,
 }));
-vi.mock("../DataTab/CompareData", () => ({ default: Null }));
+vi.mock("../DataTab/CompareData", () => ({
+  default: function CompareDataProbe({ selectedDatasetsValues, baseColumn }) {
+    return (
+      <div data-testid="compared">
+        {[...selectedDatasetsValues, `by ${baseColumn}`].join(" ")}
+      </div>
+    );
+  },
+}));
 vi.mock("../DataTab/DevelopDataV2", () => ({ default: Null }));
 vi.mock("../DataTab/DevelopEvaluationDrawer", () => ({ default: Null }));
 vi.mock("../DataTab/Versions/PendingChangesGate", () => ({ default: Null }));
@@ -220,5 +254,114 @@ describe("DevelopDetailView deep links (critic r3 #1)", () => {
     await settle();
     expect(screen.getByTestId("current-tab").textContent).toBe("data");
     expect(screen.getByTestId("search").textContent).toContain("tab=data");
+  });
+});
+
+// The browser's own history, as the app has it: a reload mounts the page again
+// from the address and the history entry.
+describe("DevelopDetailView: a comparison and a reload", () => {
+  const mountPage = () =>
+    render(
+      <HelmetProvider>
+        <QueryClientProvider client={new QueryClient()}>
+          <BrowserRouter useTransitions={false}>
+            <Routes>
+              <Route
+                path="/dashboard/develop/:dataset"
+                element={<DevelopDetailView />}
+              />
+            </Routes>
+          </BrowserRouter>
+        </QueryClientProvider>
+      </HelmetProvider>,
+    );
+  const reload = async (page) => {
+    page.unmount();
+    const next = mountPage();
+    await settle();
+    return next;
+  };
+  const press = async (name) => {
+    fireEvent.click(screen.getByRole("button", { name }));
+    await settle();
+  };
+  const compares = () =>
+    screen.queryByRole("button", {
+      name: "Remove Prod sample from the comparison",
+    }) !== null;
+  const at = (state) =>
+    window.history.pushState(
+      state ? { usr: state, key: "k1", idx: 0 } : null,
+      "",
+      "/dashboard/develop/ds-1?tab=data",
+    );
+
+  it("keeps a comparison opened on the dataset's page", async () => {
+    at(null);
+    let page = mountPage();
+    await settle();
+    expect(compares()).toBe(false);
+    await press("Compare datasets");
+    expect(compares()).toBe(true);
+    page = await reload(page);
+    expect(compares()).toBe(true);
+    expect(screen.getByTestId("current-tab").textContent).toBe("summary");
+    // After a tab too, which writes the address anew.
+    await press("Data");
+    await reload(page);
+    expect(compares()).toBe(true);
+    expect(screen.getByTestId("compared").textContent).toBe(
+      "ds-1 ds-2 by input",
+    );
+    expect(window.history.state.usr).toEqual({
+      isCompare: true,
+      compareFromOutside: true,
+      selectedDatasets: ["ds-1", "ds-2"],
+      selectedDatasetsValues: ["Golden set", "Prod sample"],
+      baseColumn: "input",
+      isCommonColumn: true,
+    });
+  });
+
+  it("keeps a comparison opened from the dataset list after a change of tab", async () => {
+    // What the list hands over (BaseColumnsDrawer, compareFromOutside).
+    window.history.pushState(
+      {
+        usr: {
+          isCompare: true,
+          selectedDatasets: ["ds-1", "ds-2"],
+          baseColumn: "input",
+          selectedDatasetsValues: ["Golden set", "Prod sample"],
+          compareFromOutside: true,
+          isCommonColumn: true,
+        },
+        key: "k1",
+        idx: 0,
+      },
+      "",
+      "/dashboard/develop/ds-1?tab=summary",
+    );
+    const page = mountPage();
+    await settle();
+    expect(compares()).toBe(true);
+    await press("Data");
+    await reload(page);
+    expect(compares()).toBe(true);
+    expect(screen.getByTestId("compared").textContent).toBe(
+      "ds-1 ds-2 by input",
+    );
+  });
+
+  it("forgets the comparison on Exit", async () => {
+    at(null);
+    const page = mountPage();
+    await settle();
+    await press("Compare datasets");
+    await press("Data");
+    await press("Exit");
+    expect(compares()).toBe(false);
+    await reload(page);
+    expect(compares()).toBe(false);
+    expect(window.history.state?.usr ?? null).toBeNull();
   });
 });

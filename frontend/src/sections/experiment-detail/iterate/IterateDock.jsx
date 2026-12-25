@@ -111,7 +111,9 @@ function bodyOf(dock, { asIs = false, from } = {}) {
               noPassFail: Boolean(dock.sets?.noPassFail),
             })
           : undefined,
-    trials: dock.trials,
+    // The only number the server takes (serializers/experiment_iterate.py); the
+    // run gets the experiment's own trials (dock.trials).
+    trials: 1,
     carryOver: then ? true : dock.draft.carryOver !== false,
     changes: keepChanges ? dock.changes : [],
     // v2.1 g4: only an agent edit saves a version (every node + limits);
@@ -303,9 +305,12 @@ const IterateDock = ({ datasetId, runIds, baselineId }) => {
       { experimentId: dock.parent.experiment_id, datasetId, ...body },
       {
         onSuccess: (result) => {
+          // No door to a comparison the server refuses (dock.lands).
           const compareUrl =
             result.compare_url ??
-            `/dashboard/develop/${datasetId}/compare/${from ?? "data"}?runs=${parentId},${result.run_id}&baseline=${parentId}&from=iterate`;
+            (dock.lands?.comparable === false
+              ? null
+              : `/dashboard/develop/${datasetId}/compare/${from ?? "data"}?runs=${parentId},${result.run_id}&baseline=${parentId}&from=iterate`);
           start(result, {
             datasetId,
             baseId: parentId,
@@ -543,7 +548,11 @@ const IterateDock = ({ datasetId, runIds, baselineId }) => {
         onClick={toggle}
         endIcon={
           <Iconify
-            icon={expanded ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-up-linear"}
+            icon={
+              expanded
+                ? "solar:alt-arrow-down-linear"
+                : "solar:alt-arrow-up-linear"
+            }
             width={14}
           />
         }

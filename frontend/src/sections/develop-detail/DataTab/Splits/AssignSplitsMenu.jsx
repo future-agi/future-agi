@@ -27,7 +27,7 @@ import {
 import { useDevelopDetailContext } from "../../Context/DevelopDetailContext";
 import { notify } from "src/sections/common/ux/toast";
 import { fmtCount } from "src/sections/common/format/fmt";
-import { splitCheckState } from "../DataGrid/dataGridView";
+import { showSplitMembership, splitCheckState } from "../DataGrid/dataGridView";
 import { useManageSplitsStore } from "./splitStores";
 import SplitCatalogState from "./SplitCatalogState";
 
@@ -66,8 +66,14 @@ const AssignSplitsMenu = ({
       enabled: isDevelopEndpointOffered(endpoints?.develop?.splits?.list),
     });
   const catalogUnavailable = isPending || isError;
-  const { refreshGrid } = useDevelopDetailContext();
+  const { gridApi, refreshGrid } = useDevelopDetailContext();
   const { mutateAsync: assign, isPending: saving } = useAssignSplits(datasetId);
+  // Show the saved change in the rows on screen, then read the table again.
+  const save = async (change) => {
+    await assign({ row_ids: rowIds, ...change });
+    showSplitMembership(gridApi?.current, rowIds, change);
+    refreshGrid?.();
+  };
   const { mutateAsync: createSplit, isPending: creating } =
     useCreateSplit(datasetId);
   const openManage = useManageSplitsStore((s) => s.setOpen);
@@ -87,12 +93,10 @@ const AssignSplitsMenu = ({
     if (catalogUnavailable || !n || loading || saving || creating) return;
     const remove = state === "all";
     try {
-      await assign({
-        row_ids: rowIds,
+      await save({
         add: remove ? [] : [split.id],
         remove: remove ? [split.id] : [],
       });
-      refreshGrid?.();
       notify(`Saved split membership for ${fmtCount(n, "row")}`, {
         key: "split-assign",
         variant: "success",
@@ -111,8 +115,7 @@ const AssignSplitsMenu = ({
         color: nextSplitColor(splits),
       });
       if (created?.id) {
-        await assign({ row_ids: rowIds, add: [created.id], remove: [] });
-        refreshGrid?.();
+        await save({ add: [created.id], remove: [] });
         notify(
           `Created split “${created.name}” and saved ${fmtCount(n, "row")}`,
           { key: "split-create", variant: "success" },

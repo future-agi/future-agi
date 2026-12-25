@@ -28,6 +28,11 @@ import {
   invalidateAutomationRuleDestination,
   useAnnotationQueuesList,
 } from "src/api/annotation-queues/annotation-queues";
+import {
+  rememberRuleRun,
+  ruleRunProblem,
+  useRuleRunProblem,
+} from "src/api/annotation-queues/rule-run-problem";
 import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
@@ -288,6 +293,23 @@ export default function ProjectAutomationRules({ projectId }) {
   );
 }
 
+function LastRunProblem({ ruleId }) {
+  const problem = useRuleRunProblem(ruleId);
+  if (!problem) return null;
+  return (
+    <Typography
+      component="div"
+      variant="s3"
+      color={
+        problem.variant === "warning" ? "status.warning.fg" : "text.secondary"
+      }
+    >
+      {`Run now: ${problem.short}`}
+    </Typography>
+  );
+}
+LastRunProblem.propTypes = { ruleId: PropTypes.string.isRequired };
+
 function ProjectAutomationDialog({ projectId, onClose }) {
   const [editing, setEditing] = useState(undefined);
   const [page, setPage] = useState(1);
@@ -321,9 +343,15 @@ function ProjectAutomationDialog({ projectId, onClose }) {
       if (variables.action === "run") {
         invalidateAutomationRuleDestination(client, variables.rule);
         const added = response.data?.added ?? 0;
-        enqueueSnackbar(`${added} ${added === 1 ? "item" : "items"} routed`, {
-          variant: "success",
-        });
+        const routed = `${added} ${added === 1 ? "item" : "items"} routed`;
+        const problem = ruleRunProblem(response.data, variables.rule);
+        rememberRuleRun(client, variables.rule.id, problem);
+        if (problem)
+          enqueueSnackbar(`${routed}. ${problem.message}`, {
+            variant: problem.variant,
+            autoHideDuration: 8000,
+          });
+        else enqueueSnackbar(routed, { variant: "success" });
       }
       // The last rule of a later page is gone, and that page with it.
       if (variables.action === "delete" && rows.length === 1 && page > 1)
@@ -433,6 +461,7 @@ function ProjectAutomationDialog({ projectId, onClose }) {
                                 ? `Last run ${fDateTime(rule.last_triggered_at)}`
                                 : "No completed run yet"}
                             </Typography>
+                            <LastRunProblem ruleId={rule.id} />
                           </TableCell>
                           <TableCell>{rule.sampling_rate ?? 100}%</TableCell>
                           <TableCell>{rule.routed_count ?? 0}</TableCell>

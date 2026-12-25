@@ -309,7 +309,8 @@ class GraphViewSet(ModelViewSet):
             instance = self.get_object()
             serializer = GraphDetailSerializer(instance)
             return self._gm.success_response(serializer.data)
-        except Graph.DoesNotExist:
+        except (Graph.DoesNotExist, ValidationError):
+            # An id that is no UUID names no graph either.
             return self._gm.not_found(get_error_message("GRAPH_NOT_FOUND"))
         except Exception as e:
             logger.exception("Error retrieving graph", error=str(e))

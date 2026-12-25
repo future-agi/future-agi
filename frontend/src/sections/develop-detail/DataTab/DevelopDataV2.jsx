@@ -147,6 +147,7 @@ import { flashRows, takeReveal } from "./DataGrid/newRowsReveal";
 import { addColumnDef } from "./DataGrid/AddColumnHeader";
 import {
   rowHeightFor,
+  showSplitMembership,
   syncGridRowDensity,
 } from "./DataGrid/dataGridView";
 import useDataGridLayout from "./DataGrid/useDataGridLayout";
@@ -2074,15 +2075,18 @@ const DevelopDataV2 = ({
               });
               return;
             }
+            const change = {
+              add: on ? [splitId] : [],
+              remove: on ? [] : [splitId],
+            };
             try {
-              await axios.post(
-                `${splitsUrl}membership/`,
-                {
-                  row_ids: [id],
-                  add: on ? [splitId] : [],
-                  remove: on ? [] : [splitId],
-                },
-              );
+              await axios.post(`${splitsUrl}membership/`, {
+                row_ids: [id],
+                ...change,
+              });
+              // An older version keeps its own splits: only live rows change.
+              if (!asOfLink.isAsOf)
+                showSplitMembership(params.api, [id], change);
               await invalidateDatasetSplits(queryClient, dataset);
               params.api.refreshServerSide({ purge: false });
               enqueueSnackbar("Split membership saved", { variant: "success" });
@@ -2121,6 +2125,7 @@ const DevelopDataV2 = ({
       canAssign,
       roleViewer,
       accessReason,
+      asOfLink.isAsOf,
     ],
   );
 

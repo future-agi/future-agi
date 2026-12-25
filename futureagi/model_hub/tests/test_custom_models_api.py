@@ -13,8 +13,9 @@ Endpoints covered:
 - DELETE custom_models/delete/           - Delete models
 """
 
+import socket
 import uuid
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
@@ -34,7 +35,12 @@ from agentic_eval.core_evals.run_prompt.available_models import (
 from model_hub.models.ai_model import AIModel
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.metric import Metric
-from model_hub.utils.custom_model_credentials import API_KEY_REQUIRED
+from model_hub.utils.custom_model_credentials import (
+    API_KEY_IS_JSON_TEXT,
+    API_KEY_REQUIRED,
+    CREDENTIALS_NOT_AN_OBJECT,
+    OPENAI_BASE_URL_MISSPELLED,
+)
 from model_hub.views import custom_model as custom_model_views
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
@@ -967,6 +973,122 @@ class TestCustomModelsCreateView(CustomModelsAPITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
+    @patch("model_hub.views.custom_model.validate_model_working")
+    def test_create_refuses_json_text_as_the_api_key(self, mock_validate):
+        """Mistyped JSON sent as the key is refused before any provider call.
+
+        Its api_base is only text inside the key, so the check would send a
+        private server's key to the provider's own address. The first is what
+        the page sent for pasted credentials with a comma too many.
+        """
+        for key in (
+            '{"key":"synthetic","api_base":"http://private-host/v1",}',
+            ' {"key":"synthetic","api_base":"http://private-host/v1"}',
+            '["synthetic"]',
+        ):
+            with self.subTest(key=key):
+                response = self.client.post(
+                    f"{BASE_URL}/custom_models/create/",
+                    {
+                        "model_provider": "openai",
+                        "model_name": "mistyped-model",
+                        "input_token_cost": 0,
+                        "output_token_cost": 0,
+                        "config_json": {"key": key},
+                    },
+                    format="json",
+                )
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(response.data["message"], API_KEY_IS_JSON_TEXT)
+        mock_validate.assert_not_called()
+        self.assertFalse(
+            CustomAIModel.objects.filter(user_model_id="mistyped-model").exists()
+        )
+
+    @patch("model_hub.views.custom_model.validate_model_working")
+    def test_create_says_when_the_credentials_are_no_json_object(self, mock_validate):
+        """The page sent unreadable AWS and Azure credentials as one text."""
+        text = (
+            '{"aws_access_key_id":"a","aws_secret_access_key":"b",'
+            '"aws_region_name":"us-east-1",}'
+        )
+        for provider in ("bedrock", "sagemaker", "azure", "openai", "custom"):
+            with self.subTest(provider=provider):
+                response = self.client.post(
+                    f"{BASE_URL}/custom_models/create/",
+                    {
+                        "model_provider": provider,
+                        "model_name": "anthropic.synthetic-model",
+                        "input_token_cost": 0,
+                        "output_token_cost": 0,
+                        "config_json": text,
+                    },
+                    format="json",
+                )
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(response.data["message"], CREDENTIALS_NOT_AN_OBJECT)
+        mock_validate.assert_not_called()
+
+    def _create_own_endpoint(self, address):
+        """Create through the real check, with ``address`` as the host's IP.
+
+        The payload is the one the Configure Custom Model form sends. Returns
+        the response and the mocked connection pool."""
+        answer = MagicMock(status=200, headers={})
+        answer.read1.side_effect = [
+            b'{"choices":[{"message":{"role":"assistant","content":"Sunny."}}]}',
+            b"",
+        ]
+        with (
+            patch(
+                "tfc.utils.ssrf_guard.socket.getaddrinfo",
+                return_value=[
+                    (socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 0))
+                ],
+            ),
+            patch("model_hub.services.custom_endpoint._open_pinned_pool") as open_pool,
+        ):
+            open_pool.return_value.request.return_value = answer
+            response = self.client.post(
+                f"{BASE_URL}/custom_models/create/",
+                {
+                    "model_provider": "custom",
+                    "model_name": "own-endpoint-model",
+                    "input_token_cost": 1,
+                    "output_token_cost": 2,
+                    "config_json": {
+                        "headers": {},
+                        "api_base": "http://llm.example/v1/chat/completions",
+                        "custom_provider": True,
+                    },
+                },
+                format="json",
+            )
+        return response, open_pool
+
+    def test_create_own_endpoint_on_a_public_address(self):
+        response, open_pool = self._create_own_endpoint("93.184.216.34")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            open_pool.return_value.request.call_args.args,
+            ("POST", "/v1/chat/completions"),
+        )
+        self.assertTrue(
+            CustomAIModel.objects.filter(user_model_id="own-endpoint-model").exists()
+        )
+
+    def test_create_own_endpoint_on_a_private_address_says_why_not(self):
+        response, open_pool = self._create_own_endpoint("10.20.30.40")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("must be a public address", response.data["message"])
+        self.assertNotIn("llm.example", response.data["message"])
+        self.assertNotIn("10.20.30.40", response.data["message"])
+        open_pool.assert_not_called()
+
     @patch("model_hub.utils.utils.post_custom_endpoint")
     def test_create_custom_provider_base_url_404_asks_for_full_endpoint(
         self, mock_post
@@ -1628,6 +1750,62 @@ class TestEditCustomModelView(CustomModelsAPITestCase):
         model.refresh_from_db()
         self.assertEqual(model.user_model_id, "new-name")
         self.assertEqual(model.input_token_cost, 0.02)
+
+    @patch("model_hub.views.custom_model.validate_model_working")
+    def test_patch_edit_refuses_json_text_as_the_api_key(self, mock_validate):
+        """A mistyped JSON is not saved over the working key."""
+        model = self.create_custom_model(user_model_id="keeps-its-key")
+        original_key_config = model.key_config.copy()
+        text = '{"key":"synthetic","api_base":"http://private-host/v1",}'
+
+        for change in ({"key": text}, {"config_json": {"key": text}}):
+            with self.subTest(change=change):
+                response = self.client.patch(
+                    f"{BASE_URL}/custom_models/edit/",
+                    {"id": str(model.id), **change},
+                    format="json",
+                )
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(response.data["message"], API_KEY_IS_JSON_TEXT)
+        mock_validate.assert_not_called()
+        saved_model = CustomAIModel.objects.get(id=model.id)
+        self.assertEqual(saved_model.key_config, original_key_config)
+
+    @patch("model_hub.views.custom_model.validate_model_working")
+    def test_an_openai_address_named_apibase_is_refused(self, mock_validate):
+        """An OpenAI call reads ``api_base``; ``apiBase`` would be dropped and
+        the private server's key sent to OpenAI's own address."""
+        model = self.create_custom_model(user_model_id="keeps-its-address")
+        original_key_config = model.key_config.copy()
+        config = {"key": "synthetic", "apiBase": "http://private-host/v1"}
+
+        created = self.client.post(
+            f"{BASE_URL}/custom_models/create/",
+            {
+                "model_provider": "openai",
+                "model_name": "misspelled-address",
+                "input_token_cost": 0,
+                "output_token_cost": 0,
+                "config_json": config,
+            },
+            format="json",
+        )
+        edited = self.client.patch(
+            f"{BASE_URL}/custom_models/edit/",
+            {"id": str(model.id), "config_json": config},
+            format="json",
+        )
+
+        for response in (created, edited):
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertEqual(response.data["message"], OPENAI_BASE_URL_MISSPELLED)
+        mock_validate.assert_not_called()
+        self.assertFalse(
+            CustomAIModel.objects.filter(user_model_id="misspelled-address").exists()
+        )
+        saved_model = CustomAIModel.objects.get(id=model.id)
+        self.assertEqual(saved_model.key_config, original_key_config)
 
     @patch("model_hub.views.custom_model.validate_model_working")
     def test_patch_edit_model_partial_cost_update_preserves_existing_fields(

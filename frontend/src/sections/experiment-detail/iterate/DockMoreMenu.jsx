@@ -20,6 +20,10 @@ import { useIterateStore } from "./iterateStore";
 const DockMoreMenu = ({ dock }) => {
   const [anchor, setAnchor] = useState(null);
   const { parent, draft, patch, canEdit, quickTest } = dock;
+  const canStartOver = Boolean(draft.ran || (dock.changes ?? []).length);
+  // The server starts no quick test from here (serializers/
+  // experiment_iterate.py): the switch shows only while a draft has it on.
+  if (!quickTest && !canStartOver) return null;
   return (
     <>
       <Button
@@ -39,24 +43,26 @@ const DockMoreMenu = ({ dock }) => {
         transformOrigin={{ vertical: "bottom", horizontal: "right" }}
         slotProps={{ paper: { sx: { minWidth: 300 } } }}
       >
-        <MenuItem
-          disabled={!canEdit}
-          onClick={() => patch({ quickTest: !quickTest })}
-          sx={{ gap: 1 }}
-        >
-          <Switch size="small" checked={quickTest} tabIndex={-1} />
-          <Stack>
-            <Typography typography="s2">
-              Quick test (not listed on the leaderboard)
-            </Typography>
-            <Typography typography="s3" color="text.secondary">
-              {`Up to ${MAX_QUICK_TEST_ROWS} rows, 1 trial`}
-            </Typography>
-          </Stack>
-        </MenuItem>
+        {quickTest ? (
+          <MenuItem
+            disabled={!canEdit}
+            onClick={() => patch({ quickTest: false })}
+            sx={{ gap: 1 }}
+          >
+            <Switch size="small" checked tabIndex={-1} />
+            <Stack>
+              <Typography typography="s2">
+                Quick test (not listed on the leaderboard)
+              </Typography>
+              <Typography typography="s3" color="text.secondary">
+                {`Up to ${MAX_QUICK_TEST_ROWS} rows, 1 trial`}
+              </Typography>
+            </Stack>
+          </MenuItem>
+        ) : null}
         {/* v2.1 g4 (action:dock:start-over): any unrun draft (model, params,
             tools, limits, node prompts) can start over; resetDraft resets all. */}
-        {draft.ran || (dock.changes ?? []).length ? (
+        {canStartOver ? (
           // P3: the draft is kept across opens; this is the way back.
           <MenuItem
             sx={{ typography: "s2", gap: 1 }}

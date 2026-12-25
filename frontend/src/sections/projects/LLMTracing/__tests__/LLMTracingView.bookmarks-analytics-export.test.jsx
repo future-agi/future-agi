@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   readQuery: vi.fn(),
   agGridProps: null,
   emptyArray: [],
+  urlState: {},
   projectDetail: { id: "project-1", name: "Demo", source: "observe" },
   savedViews: { custom_views: [] },
   queues: { results: [] },
@@ -65,7 +66,7 @@ vi.mock("src/routes/hooks/use-url-state", async () => {
   return {
     useUrlState: (key, defaultValue) => {
       const [val, setVal] = ReactModule.useState(
-        key === "selectedTab" ? "trace" : defaultValue,
+        mocks.urlState[key] ?? (key === "selectedTab" ? "trace" : defaultValue),
       );
       const reset = ReactModule.useCallback(
         () => setVal(defaultValue),
@@ -531,6 +532,43 @@ describe("LLMTracingView mounts Bookmarked filter, Score Analytics, and Bulk Exp
       });
     });
     expect(screen.getByText("Export schedules")).toBeInTheDocument();
+  });
+
+  it("hands the header the same span filters its own export sends", async () => {
+    const user = userEvent.setup();
+    mocks.urlState = { selectedTab: "spans", hasEvalFilter: true };
+    mocks.observeHeader.setHeaderConfig.mockClear();
+    mocks.axiosPost.mockResolvedValueOnce({
+      data: { id: "job-2", status: "queued" },
+    });
+    try {
+      renderTracingView();
+      await user.click(await screen.findByRole("button", { name: "Export" }));
+      await user.click(
+        await screen.findByRole("button", { name: "Export all rows" }),
+      );
+      const hasEval = {
+        column_id: "has_eval",
+        filter_config: {
+          filter_type: "boolean",
+          filter_op: "equals",
+          filter_value: true,
+        },
+      };
+      await waitFor(() =>
+        expect(mocks.axiosPost).toHaveBeenCalledWith("/tracer/bulk-exports/", {
+          project_id: "project-1",
+          row_type: "spans",
+          format: "csv",
+          filters: { filters: [hasEval] },
+        }),
+      );
+      expect(
+        mocks.observeHeader.setHeaderConfig.mock.lastCall[0],
+      ).toMatchObject({ selectedTab: "spans", filterSpan: [hasEval] });
+    } finally {
+      mocks.urlState = {};
+    }
   });
 
   it("exposes Score Analytics from LLMTracingView Evaluate menu, ObserveTabBar, and dashboard routes", async () => {

@@ -52,10 +52,13 @@ export function serveBlockOf(machine, run = {}) {
 /**
  * options-truth L5 G2: the model a prompt or agent run really called: the
  * prompt's model, else the agent's own model, else the model of its last
- * llm node (the one that writes the reply), as the run engine reads it.
+ * llm node (the one that writes the reply), as the run engine reads it. The
+ * server names a prompt run's model `model.name` (native_run_projection
+ * sanitize_config).
  */
 export function runModelOf(config = {}) {
   if (config?.model?.id) return config.model.id;
+  if (config?.model?.name) return config.model.name;
   if (config?.agent?.model) return config.agent.model;
   const llms = (config?.agent?.nodes ?? []).filter(
     (n) => n?.type === "llm" && n.model,

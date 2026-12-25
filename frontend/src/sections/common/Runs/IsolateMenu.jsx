@@ -6,6 +6,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { iterateHref } from "src/sections/common/Analysis/analysisLinks";
+import { namedModelOf } from "./configDiff";
 import { isolateOptions } from "./isolate";
 
 /**
@@ -40,7 +41,7 @@ const IsolateMenu = ({ baseline, candidate, runs, readOnly }) => {
     if (!iterateShown) return;
     const value =
       opt.axis === "model"
-        ? candidate.config?.model?.id
+        ? namedModelOf(candidate.config)
         : opt.axis === "prompt"
           ? candidate.config?.prompt?.version
           : null;

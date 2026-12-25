@@ -1576,7 +1576,9 @@ export default function ErrorFeedAlerts() {
   const save = useSaveErrorFeedAlert();
   const remove = useDeleteErrorFeedAlert();
   const test = useTestErrorFeedAlert();
-  const ruleDrawerOpen = createOpen || Boolean(editing);
+  // `?create=1` or a returning draft asks for the form; a Viewer stays on the
+  // rules, where Create alert is off and says why.
+  const ruleDrawerOpen = canEdit && (createOpen || Boolean(editing));
   const ruleDrawerCovered = useDrawerCovered(ruleDrawerOpen);
 
   return (
@@ -1993,7 +1995,7 @@ export default function ErrorFeedAlerts() {
           sx: { width: 560, maxWidth: "100vw", overflow: "hidden" },
         }}
       >
-        {(createOpen || editing) && (
+        {ruleDrawerOpen && (
           <AlertRuleForm
             rule={editing}
             draft={editing ? null : returningDraft}

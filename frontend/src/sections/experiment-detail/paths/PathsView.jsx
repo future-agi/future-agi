@@ -46,6 +46,8 @@ import StepCompareTable from "./StepCompareTable";
 import { triesThrough } from "./stepCompare";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import { selectionGroupsLine } from "../matrix/comparableRuns";
+import { useRefusedRuns } from "../matrix/runCatalog";
 import { useRootCauses } from "../matrix/useMatrixData";
 import { useIterateStore } from "../iterate/iterateStore";
 import { canIterate, llmNodes } from "../iterate/iterateModel";
@@ -235,6 +237,7 @@ export default function PathsView({
   // fails in, on the node that emitted the failing step, with the reason.
   const { role } = useAuthContext();
   const canEdit = Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]);
+  const setUpsLine = selectionGroupsLine(useRefusedRuns(runIds));
   const causesQ = useRootCauses(
     { datasetId, runIds, baselineId },
     { enabled: Boolean(agg?.paths?.length) },
@@ -536,6 +539,9 @@ export default function PathsView({
       compare ? leftOutText(cmpAgg, labels.b) : null,
       cmpAgg && !compare
         ? `Nothing is compared. ${noPathsText(cmpAgg, labels.b)}`
+        : null,
+      setUpsLine
+        ? `Scores aren't compared across all of these runs. ${setUpsLine}`
         : null,
     ].filter(Boolean);
     // Only beside a graph do the paths need a fixed height.

@@ -14,12 +14,21 @@ import urllib3
 
 from tfc.utils.ssrf_guard import (
     METADATA_HOSTNAMES,
+    SsrfBlocked,
     _open_pinned_pool,
     _resolve_pinned_ip,
 )
 
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 REQUEST_TIMEOUT_SECONDS = 60
+
+# One sentence for a private address and for a name that is not found, so the
+# answer never tells which internal names exist.
+ADDRESS_REFUSED = (
+    "Custom model endpoint request refused or unavailable. The API Base URL must "
+    "be a public address that can be found by its name; a private or internal "
+    "address can't be used here."
+)
 
 
 class CustomEndpointError(ValueError):
@@ -152,6 +161,8 @@ def post_custom_endpoint(
         raise
     except urllib3.exceptions.TimeoutError:
         raise CustomEndpointError("Custom model endpoint request timed out.") from None
+    except SsrfBlocked:
+        raise CustomEndpointError(ADDRESS_REFUSED) from None
     except Exception:
         raise CustomEndpointError(
             "Custom model endpoint request refused or unavailable."

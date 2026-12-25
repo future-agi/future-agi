@@ -85,6 +85,16 @@ AUTOMATION_RULE_FILTER_ERROR_MESSAGE = (
     "Rule evaluation failed while applying filters. Check the selected fields "
     "and values, then try again."
 )
+AUTOMATION_RULE_TIME_LIMIT_ERROR = (
+    "This run reached its time limit, so nothing was added or sent. The next run "
+    "starts again. If this happens every time, narrow the filters or shorten the "
+    "time range."
+)
+AUTOMATION_RULE_CONTINUES_ERROR = (
+    "This run reached its time limit before it had read the whole project, so "
+    "nothing was added or sent yet. The next run, by schedule or with Run now, "
+    "goes on where this one stopped."
+)
 AUTOMATION_RULE_RUN_FAILED_ERROR = (
     "Rule run failed unexpectedly. Please retry; contact support if it persists."
 )
@@ -123,12 +133,15 @@ def _is_finished_root_span(root_span):
 
 def _automation_rule_filter_error_message(exc):
     """Return a short public error while full exception details stay in logs."""
+    from model_hub.services.bulk_selection import read_ran_out_of_budget
     from tracer.services.clickhouse.query_builders.filters import (
         FilterTranslationError,
     )
 
     if isinstance(exc, FilterTranslationError):
         return "One or more filter conditions are unsupported or invalid."
+    if read_ran_out_of_budget(exc):
+        return AUTOMATION_RULE_TIME_LIMIT_ERROR
     message = str(exc).strip()
     if isinstance(exc, ValueError) and message and "\n" not in message:
         return message[:240]
@@ -6659,6 +6672,8 @@ def send_rule_completion_email(
                 "matched": result.get("matched", 0),
                 "added": result.get("added", 0),
                 "duplicates": result.get("duplicates", 0),
+                "failed": result.get("failed", 0),
+                "waiting": result.get("deferred", 0),
                 "queue_url": queue_url,
                 "triggered_by_name": triggered_by_name,
                 "status": status,

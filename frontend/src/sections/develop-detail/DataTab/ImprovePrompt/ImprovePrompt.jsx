@@ -264,6 +264,15 @@ const LeftSection = ({
                 settled = true;
                 // Set final improved prompt
                 const improvedPrompt = wsData?.chunk;
+                if (!improvedPrompt?.trim()) {
+                  resetImprovementState();
+                  enqueueSnackbar(
+                    "Prompt improvement returned an empty result. Please try again.",
+                    { variant: "error" },
+                  );
+                  reject(new Error("Prompt improvement returned no text"));
+                  return;
+                }
                 const prompt = [userPrompt];
                 prompt.push({
                   role: "assistant",
@@ -315,6 +324,10 @@ const LeftSection = ({
               if (settled) return;
               settled = true;
               resetImprovementState();
+              enqueueSnackbar(
+                "Connection closed before the prompt was improved. Please try again.",
+                { variant: "error" },
+              );
               reject(new Error("WebSocket connection closed unexpectedly"));
             },
           });
@@ -385,6 +398,8 @@ const LeftSection = ({
         controllerRef.current.abort();
       }
       if (websocketRef.current) {
+        // The person closed the window: not a lost connection.
+        websocketRef.current.onclose = null;
         websocketRef.current.close();
       }
     };

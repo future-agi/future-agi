@@ -64,10 +64,12 @@ describe("vercel.json security headers", () => {
     },
   );
 
-  // The knowledge base preview holds the file as a blob: address and reads it.
+  // The knowledge base preview holds the file as a blob: address and reads it;
+  // the player of a voice call (wavesurfer-multitrack) reads a short silence
+  // from a data: address before it draws the recording.
   it("lets the page read a file it holds itself", () => {
     expect(directive(nginxPolicy(), "connect-src")).toBe(
-      "connect-src 'self' blob: http: https: ws: wss:",
+      "connect-src 'self' data: blob: http: https: ws: wss:",
     );
     // The development server sends the same directive.
     expect(read("vite.config.js")).toContain(

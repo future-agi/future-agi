@@ -29,6 +29,8 @@ import RowSectionBar from "./RowSectionBar";
 import { mediaCellKind } from "src/sections/common/Media/mediaModel";
 import { defaultExpectedFor, isEmptyValue } from "./rowModel";
 import { useGetDatasetDetail } from "src/api/develop/develop-detail";
+import { useAuthContext } from "src/auth/hooks";
+import { READ_ONLY_ROLES } from "src/utils/rolePermissionMapping";
 import { useChangeSetStore } from "../Versions/changeSetStore";
 import { notify } from "src/sections/common/ux/toast";
 import FieldCollabMenu from "src/sections/common/Collab/FieldCollabMenu";
@@ -184,6 +186,10 @@ const RowFieldsTab = ({
   const [compareWith, setCompareWith] = useState({});
   const { mode, diffOn, asOf, collapseTick = 0 } = view;
   const { dataset: datasetId } = useParams();
+  // The server refuses a workspace Viewer's correction. A Member who may only
+  // view this dataset can still suggest one, so `edit.canEdit` doesn't decide.
+  const { role } = useAuthContext();
+  const isViewer = READ_ONLY_ROLES.includes(role);
   // HO D1 / D2: each field's ⋯ menu; the grid's Translate cell… names one.
   const [rowParams] = useSearchParams();
   const translateField = rowParams.get(TRANSLATE_FIELD_PARAM);
@@ -286,6 +292,7 @@ const RowFieldsTab = ({
     const tKey = `${row?.row_id}:${id}`;
     const emptyField = isEmptyValue(f.value) && !f.edited && !editing;
     const canSuggest =
+      !isViewer &&
       !emptyField &&
       correctionsEnabled() &&
       datasetId &&

@@ -41,6 +41,9 @@ import {
 } from "src/api/annotation-queues/annotation-queues";
 import AnnotateHeader from "./annotate-header";
 import AnnotateItemError from "./annotate-item-error";
+import QueueLoadError, {
+  isQueueUnavailable,
+} from "../components/queue-load-error";
 import AnnotateFooter from "./annotate-footer";
 import ContentPanel from "./content-panel";
 import LabelPanel from "./label-panel";
@@ -273,16 +276,22 @@ export default function AnnotateWorkspaceView() {
     staleTime: 0,
     refetchOnMount: "always",
     refetchOnWindowFocus: "always",
+    // The queue's own read says what is wrong; this one adds no toast.
+    meta: { errorHandled: true },
   });
   const {
     data: queueDetail,
     isFetching: isQueueDetailFetching,
+    error: queueError,
     refetch: refetchQueueDetail,
   } = useAnnotationQueueDetail(queueId, {
     staleTime: 0,
     refetchOnMount: "always",
     refetchOnWindowFocus: "always",
-    refetchInterval: 15000,
+    // Only a queue that opened is kept up to date; one that did not has its
+    // own screen below, which offers to try again.
+    refetchInterval: (query) => (query.state.data ? 15000 : false),
+    meta: { errorHandled: true },
   });
   const currentUserId = String(
     user?.id ||
@@ -1499,6 +1508,10 @@ export default function AnnotateWorkspaceView() {
     },
     [],
   );
+
+  if (queueError && (!queueDetail || isQueueUnavailable(queueError))) {
+    return <QueueLoadError error={queueError} onRetry={refetchQueueDetail} />;
+  }
 
   // Loading state
   if (

@@ -19,6 +19,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { replayBlockProps } from "src/utils/replay-block";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { useLinkedEnvironments } from "src/api/simulate-environments/evidenceReview";
+import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { useRunUnits } from "../useRunUnits";
 import { useTopicSessions } from "../api/topicSessionsApi";
@@ -48,6 +49,16 @@ const FAILED = new Set([
 ]);
 const LIMIT = 50;
 const HTTPS = /^https:\/\/\S+$/i;
+const NOT_SAVED = "Could not save. Check permissions and the selected data.";
+// The server takes only a Slack incoming-webhook address and a valid email,
+// and names the one it refused in `details` (tfc/utils/api_errors.py).
+const refusedDestination = (failure) => {
+  if (failure?.details?.slack_webhook_url)
+    return "Slack webhook URL: enter the incoming-webhook address Slack gave you (https://hooks.slack.com/services/…).";
+  if (failure?.details?.emails)
+    return "Email recipient: enter a valid email address.";
+  return null;
+};
 // The topic alerts the Watch step saves, and so the ones it can change in
 // place. A growth alert on the topic is a different condition.
 const WATCH_KINDS = new Set(["measure_below", "measure_above"]);
@@ -383,9 +394,15 @@ export default function TopicFixPlan({
       }
       setActive(null);
       leaveAction();
-    } catch {
+    } catch (failure) {
       if (mounted.current)
-        setError("Could not save. Check permissions and the selected data.");
+        setError(
+          refusedDestination(failure) ??
+            actionErrorMessage(failure, {
+              fallback: NOT_SAVED,
+              retry: NOT_SAVED,
+            }),
+        );
     } finally {
       if (mounted.current) setPending(false);
     }

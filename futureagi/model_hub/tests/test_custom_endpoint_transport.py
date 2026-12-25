@@ -102,6 +102,28 @@ def test_nonpublic_dns_answers_refused_before_connection(transport, ip):
     open_pool.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"return_value": answers("10.0.0.1")},
+        {"return_value": answers("127.0.0.1")},
+        {"side_effect": socket.gaierror()},
+    ],
+)
+def test_refused_address_says_what_to_enter(transport, answer):
+    """The same sentence for a private address and an unknown name, so it never
+    tells which internal names exist."""
+    dns, _, _ = transport
+    dns.configure_mock(**answer)
+    with pytest.raises(CustomEndpointError) as error:
+        send()
+    assert str(error.value) == (
+        "Custom model endpoint request refused or unavailable. The API Base URL "
+        "must be a public address that can be found by its name; a private or "
+        "internal address can't be used here."
+    )
+
+
 def test_mixed_dns_answer_refused_before_connection(transport):
     dns, open_pool, _ = transport
     dns.return_value = answers(PUBLIC_IP, "127.0.0.1")

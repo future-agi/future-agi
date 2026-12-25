@@ -13,6 +13,11 @@ import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import ValueViewer from "src/sections/common/ValueViewer/ValueViewer";
+import {
+  isBareId,
+  metricTitle,
+} from "src/sections/common/Leaderboards/metricDisplay";
+import { formatValue } from "src/sections/common/Metrics/metricFormat";
 import { outputText } from "../outputText";
 import { runLabel, runShortName } from "src/sections/common/Runs/runLabel";
 import { formatMs } from "./alignSteps";
@@ -23,7 +28,7 @@ import {
 
 const money = (v) => formatExactMoney(v, { missing: null });
 
-function ResponseColumn({ title, color, run, result, blind, mode }) {
+function ResponseColumn({ title, color, run, result, metrics, blind, mode }) {
   const meta = blind
     ? []
     : [
@@ -106,7 +111,7 @@ function ResponseColumn({ title, color, run, result, blind, mode }) {
           {meta.join(" · ")}
         </Typography>
       ) : null}
-      {!blind ? <ScoreChips scores={result?.scores} /> : null}
+      {!blind ? <ScoreChips scores={result?.scores} metrics={metrics} /> : null}
     </Stack>
   );
 }
@@ -119,16 +124,29 @@ const metricName = (key) => {
   return s.charAt(0).toUpperCase() + s.slice(1);
 };
 
-/** The row's eval results for one run (hidden when blind). */
-function ScoreChips({ scores }) {
+/**
+ * The row's eval results for one run (hidden when blind). The scores are
+ * keyed by evaluator id, so the names come from the results summary's
+ * `metrics`, as on the Compare tab. An id no evaluator names is left out.
+ */
+function ScoreChips({ scores, metrics }) {
+  const defOf = (key) => (metrics ?? []).find((m) => m.key === key);
   const entries = Object.entries(scores ?? {}).filter(
-    ([, v]) => v && (v.display != null || Number.isFinite(v.value)),
+    ([key, v]) =>
+      v &&
+      (v.display != null || Number.isFinite(v.value)) &&
+      (defOf(key) || !isBareId(key)),
   );
   if (!entries.length) return null;
   return (
     <Stack direction="row" gap={0.5} flexWrap="wrap">
       {entries.map(([key, v]) => {
-        const display = v.display ?? Number(v.value).toFixed(2);
+        const def = defOf(key);
+        const display =
+          v.display ??
+          (def
+            ? formatValue(def, v.value, { agg: "value", tries: v.n })
+            : Number(v.value).toFixed(2));
         const pass =
           /^(pass|passed)$/i.test(display) ||
           (/^\d+\/\d+$/.test(display) &&
@@ -159,7 +177,7 @@ function ScoreChips({ scores }) {
                 : "text.secondary",
             })}
           >
-            {metricName(key)} · {display}
+            {def ? metricTitle(def) : metricName(key)} · {display}
           </Box>
         );
       })}
@@ -167,13 +185,17 @@ function ScoreChips({ scores }) {
   );
 }
 
-ScoreChips.propTypes = { scores: PropTypes.object };
+ScoreChips.propTypes = {
+  scores: PropTypes.object,
+  metrics: PropTypes.arrayOf(PropTypes.object),
+};
 
 ResponseColumn.propTypes = {
   title: PropTypes.string,
   color: PropTypes.string,
   run: PropTypes.object,
   result: PropTypes.object,
+  metrics: PropTypes.arrayOf(PropTypes.object),
   blind: PropTypes.bool,
   mode: PropTypes.string,
 };
@@ -191,6 +213,7 @@ export default function PairwiseCard({
   runB,
   resultA,
   resultB,
+  metrics,
   colors,
   blind,
   onBlindChange,
@@ -274,6 +297,7 @@ export default function PairwiseCard({
           color={sideColor(left)}
           run={sideRun(left)}
           result={sideResult(left)}
+          metrics={metrics}
           blind={blind}
           mode={mode}
         />
@@ -282,6 +306,7 @@ export default function PairwiseCard({
           color={sideColor(right)}
           run={sideRun(right)}
           result={sideResult(right)}
+          metrics={metrics}
           blind={blind}
           mode={mode}
         />
@@ -407,6 +432,8 @@ PairwiseCard.propTypes = {
   runB: PropTypes.object.isRequired,
   resultA: PropTypes.object,
   resultB: PropTypes.object,
+  /** The summary's evaluators (`key` = the id a score is keyed by). */
+  metrics: PropTypes.arrayOf(PropTypes.object),
   colors: PropTypes.shape({ a: PropTypes.string, b: PropTypes.string })
     .isRequired,
   blind: PropTypes.bool,

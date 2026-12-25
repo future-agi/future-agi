@@ -96,15 +96,12 @@ const mount = (search = "") => {
 beforeEach(() => {
   calls.history.length = 0;
   calls.comments.length = 0;
-  events = [
-    { id: "e1", type: "run", at: AT },
-    { id: "e2", type: "comment", at: AT, resolved: false },
-  ];
+  events = [{ id: "e1", type: "run", at: AT }];
   threads = [
-    { root: { id: "t1", resolved: false, deleted: false }, replies: [] },
-    { root: { id: "t2", resolved: true, deleted: false }, replies: [] },
-    { root: { id: "t3", resolved: false, deleted: true }, replies: [] },
-  ];
+    { id: "t1", resolved: false, deleted: false },
+    { id: "t2", resolved: true, deleted: false },
+    { id: "t3", resolved: false, deleted: true },
+  ].map((root) => ({ root: { ...root, created_at: AT }, replies: [] }));
   vi.spyOn(axios, "get").mockResolvedValue({
     data: { result: { column_config: [] } },
   });
@@ -139,7 +136,9 @@ describe("P0 705: RowActivityTab per claim", () => {
     expect(calls.history.at(-1)?.enabled).not.toBe(false);
     expect(screen.getByTestId("activity-chip-comments")).toBeTruthy();
     expect(screen.getByTestId("activity-chip-runs")).toBeTruthy();
-    expect(screen.getByTestId("history").textContent).toBe("runcomment");
+    expect(screen.getByTestId("history").textContent).toBe(
+      "runcommentcommentcomment",
+    );
     expect(screen.getByTestId("pinned-composer")).toBeTruthy();
   });
 
@@ -173,7 +172,7 @@ describe("P0 705: RowActivityTab per claim", () => {
     expect(screen.getByTestId("activity-chip-comments")).toBeTruthy();
     expect(screen.getByTestId("activity-chip-runs")).toBeTruthy();
     const history = screen.getByTestId("history");
-    expect(history.textContent).toBe("runcomment");
+    expect(history.textContent).toBe("runcommentcommentcomment");
     expect(history.dataset.commentDoor).toBe("yes");
     expect(screen.getByTestId("pinned-composer")).toBeTruthy();
   });

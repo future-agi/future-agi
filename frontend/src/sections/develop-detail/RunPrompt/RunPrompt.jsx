@@ -84,6 +84,7 @@ import GeneratePromptDrawer from "src/components/GeneratePromptDrawer";
 import { PromptRoles } from "src/utils/constants";
 import CustomModelDropdownControl from "src/components/custom-model-dropdown/CustomModelDropdownControl";
 import ImprovePromptDrawer from "src/components/ImprovePromptDrawer";
+import { withPromptText } from "src/components/ImprovePromptDrawer/common";
 import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectField";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { sanitizeContent } from "src/utils/utils";
@@ -1348,15 +1349,7 @@ export const RunPromptForm = React.forwardRef(
 
       const updatedMessages = currentMessages.map((msg, i) =>
         i === index
-          ? {
-              ...msg,
-              content: [
-                {
-                  type: "text",
-                  text: prompt,
-                },
-              ],
-            }
+          ? { ...msg, content: withPromptText(msg.content, prompt) }
           : msg,
       );
       setValue("config.messages", updatedMessages, { shouldDirty: true });

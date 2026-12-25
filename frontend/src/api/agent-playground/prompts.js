@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { getNextLibraryTemplatePageParam } from "./libraryTemplateResponseUtils";
+import { untilPromptGone } from "./promptGone";
 
 /**
  * Hook for fetching prompt templates filtered by chat modality.
@@ -54,7 +55,10 @@ export const useGetPromptVersions = (templateId, options = {}) =>
  * @param {string} versionId - The prompt version ID
  * @param {object} options - Additional react-query options
  */
-export const useGetPromptVersionDetail = (versionId, options = {}) =>
+export const useGetPromptVersionDetail = (
+  versionId,
+  { enabled = true, ...options } = {},
+) =>
   useQuery({
     queryKey: ["prompt-version-detail", versionId],
     queryFn: ({ signal }) =>
@@ -64,7 +68,7 @@ export const useGetPromptVersionDetail = (versionId, options = {}) =>
       ),
     select: (res) => res.data,
     staleTime: 30 * 1000,
-    enabled: !!versionId,
+    ...untilPromptGone(versionId && enabled),
     // PromptNameRow says it: a step may outlive its prompt.
     meta: { errorHandled: true },
     ...options,
@@ -156,7 +160,7 @@ export const useGetPromptVersionsInfinite = (templateId, options = {}) =>
     },
     initialPageParam: 1,
     staleTime: 30 * 1000,
-    enabled: !!templateId,
+    ...untilPromptGone(templateId),
     // PromptNameRow says it: a step may outlive its prompt.
     meta: { errorHandled: true },
     ...options,

@@ -105,6 +105,7 @@ const ReviewTab = ({
   onReviewKind,
   pairwise,
   readOnly,
+  summary,
 }) => {
   const { base, focused } = resolveRuns(runs, baselineId, focusedRunId);
   const canPair = Boolean(base && focused && focused.run_id !== base.run_id);
@@ -398,6 +399,7 @@ const ReviewTab = ({
           runB={focused}
           resultA={row.results?.[A]}
           resultB={row.results?.[B]}
+          metrics={summary?.metrics}
           colors={{ a: colorMap[A]?.solid, b: colorMap[B]?.solid }}
           blind={Boolean(blind)}
           onBlindChange={setBlind}
@@ -475,6 +477,8 @@ ReviewTab.propTypes = {
   /** usePairwise's answer with the column's `runIds` (pairVoteState). */
   pairwise: PropTypes.object,
   readOnly: PropTypes.bool,
+  /** The results summary: its `metrics` name the evaluators. */
+  summary: PropTypes.object,
 };
 
 export default ReviewTab;

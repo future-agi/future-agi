@@ -18,9 +18,12 @@
 const trialsOf = (cell) =>
   Array.isArray(cell) ? cell : Array.isArray(cell?.trials) ? cell.trials : [];
 
-/** True when a matrix cell (or a trials array) has a failed or errored try. */
+/**
+ * True when a matrix cell (or a trials array) has a failed or errored try.
+ * The server sends a failed try as `false` (services/results_matrix.py).
+ */
 export const failsSome = (cell) =>
-  trialsOf(cell).some((t) => t === 0 || t === "error");
+  trialsOf(cell).some((t) => t === 0 || t === false || t === "error");
 
 // The per-try pass / fail output types (one verdict per try).
 const PER_TRY_TYPES = new Set(["pass_fail", "thumbs"]);

@@ -677,6 +677,50 @@ _MANY_IDS = [f"id-{index}" for index in range(2 * _CH_TRACE_ID_BATCH + 1)]
 _MANY_BATCHES = [_CH_TRACE_ID_BATCH, _CH_TRACE_ID_BATCH, 1]
 
 
+@pytest.mark.django_db
+def test_a_webhook_run_answers_how_many_failed_and_how_many_wait():
+    """The rule lists put these counts in words (rule-run-problem.js)."""
+    org, ws, user, project = _setup_tenant()
+    rule = AutomationRule.no_workspace_objects.create(
+        organization=org,
+        project=project,
+        name="Notify webhook",
+        destination="webhook",
+        source_type="trace",
+        webhook_url="https://hooks.example.com/events",
+        webhook_secret=automation_actions.encrypt_secret("a-strong-signing-secret"),
+        action_config={"include_io": False, "rate_limit_per_hour": 2},
+        conditions={"scope": {"project_id": str(project.pk)}, "filter": []},
+        created_by=user,
+    )
+    matches = [str(uuid.uuid4()) for _ in range(5)]
+
+    def run():
+        selection = ResolveResult(ids=matches, total_matching=5, truncated=False)
+        with (
+            patch.object(
+                automation_destinations, "select_unreceipted", return_value=selection
+            ),
+            patch.object(automation_actions, "load_source_summaries", return_value={}),
+            patch.object(automation_actions, "deliver", return_value=False),
+        ):
+            answer = _api_call(
+                "post",
+                f"/model-hub/projects/{project.pk}/automation-rules/{rule.pk}/evaluate/",
+                user=user,
+                org=org,
+                ws=ws,
+                data={},
+            )
+        assert answer.status_code == 200, answer.data
+        return answer.data
+
+    counts = {"matched": 5, "sampled": 5, "added": 0, "duplicates": 0}
+    assert run() == {**counts, "failed": 2, "deferred": 3}
+    # The two failed ones used up the hour's limit.
+    assert run() == {**counts, "failed": 0, "deferred": 5}
+
+
 @pytest.mark.parametrize("source_type", ["trace", "observation_span"])
 def test_webhook_summaries_are_read_in_batches(monkeypatch, source_type):
     reader = _BatchReader()

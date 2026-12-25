@@ -66,6 +66,14 @@ describe("configDiff labels (R2-SPEC §1.1)", () => {
     ]);
   });
 
+  it("names a changed model as the server's run list sends it", () => {
+    const of = (name) => ({ model: { name, params: { temperature: 0.2 } } });
+    expect(
+      labels(configDiff(of("gpt-4o-mini"), of("claude-sonnet-4-5"))),
+    ).toEqual(["model gpt-4o-mini → claude-sonnet-4-5"]);
+    expect(configDiff(of("gpt-4o-mini"), of("gpt-4o-mini"))).toEqual([]);
+  });
+
   it("tools added / removed and mode changes", () => {
     const b = {
       ...base,

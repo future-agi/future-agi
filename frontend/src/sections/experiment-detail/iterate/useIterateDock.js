@@ -12,13 +12,14 @@ import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { readR2Params } from "src/sections/common/Analysis/analysisLinks";
 import { readResultsState } from "../results/useResultsUrlState";
+import { knownApart } from "../matrix/comparableRuns";
 import { useRootCauses } from "../matrix/useMatrixData";
 import { runKindOf } from "src/sections/common/Runs/runKind";
 import { runLabel } from "src/sections/common/Runs/runLabel";
 import { useIterateStore } from "./iterateStore";
 import useIterateSession from "./useIterateSession";
+import { runModelOf } from "src/sections/common/RunSources/rerunWhere";
 import {
-  MAX_DOCK_TRIALS,
   MAX_QUICK_TEST_ROWS,
   canIterate,
   changeTabsFor,
@@ -28,6 +29,7 @@ import {
   freeAgentVersion,
   landsAs,
   llmNodes,
+  maxTokensOf,
   nextAgentVersion,
   nextPromptVersion,
   presetOf,
@@ -115,9 +117,11 @@ export function initialDraft(parent, entry) {
     rows: doorRows,
     // A single-row door (drawer) offers `This row`, not `These 1 rows`.
     rowOnly: scope === "row",
-    trials: Math.min(MAX_DOCK_TRIALS, c.trials ?? parent?.trials ?? 1),
-    carryOver: true,
-    quickTest: scope === "row",
+    // What the server starts (serializers/experiment_iterate.py): one trial,
+    // the chosen rows only, no quick test. The dock opens ready to run.
+    trials: 1,
+    carryOver: false,
+    quickTest: false,
     presetId: preset?.id ?? null,
     causeId: entry?.cause ?? null,
     chip: null,
@@ -235,9 +239,15 @@ export default function useIterateDock({ datasetId, runIds, baselineId }) {
       ? focused
       : null;
   const parent = runs.find((r) => r.run_id === parentId) ?? null;
-  const baseline =
+  const pageBaseline =
     baselineId && baselineId !== parentId
       ? runs.find((r) => r.run_id === baselineId) ?? null
+      : null;
+  // The server refuses to read runs of other rows, trials or evaluators
+  // together (409), so such a run is read alone.
+  const baseline =
+    pageBaseline && parent && !knownApart([pageBaseline, parent])
+      ? pageBaseline
       : null;
 
   // A new entry (URL or button) restarts the draft for its run.
@@ -365,7 +375,22 @@ export default function useIterateDock({ datasetId, runIds, baselineId }) {
     );
     const rowLabels = rowIds.map((id) => labelById.get(id) ?? id);
     const quickTest = Boolean(draft.quickTest);
-    const trials = quickTest ? 1 : draft.trials;
+    // The server runs a fix with the experiment's own trials per row, fixed
+    // when it was made (_native_run_settings), whatever the request says. Its
+    // runs tell them; a run that only scored stored answers says 1.
+    const trials = quickTest
+      ? 1
+      : Math.max(
+          1,
+          ...[
+            parent,
+            ...runs.filter(
+              (r) =>
+                r.experiment_id === parent.experiment_id &&
+                r.source === parent.source,
+            ),
+          ].map((r) => Number(r.trials) || 1),
+        );
     const changes = collectChanges(parent.config, draftEdits(parent, draft));
     // P3: the draft as it last ran (nothing new to run until it changes).
     const sameAsRan = Boolean(
@@ -375,14 +400,14 @@ export default function useIterateDock({ datasetId, runIds, baselineId }) {
     );
     const costEach = costPerAttempt(matrix.data, parentId);
     const edits = draftEdits(parent, draft);
-    const fromModel = parent.config?.harness?.model ?? parent.config?.model?.id;
+    const fromModel =
+      parent.config?.harness?.model ??
+      runModelOf(parent.config ?? {}) ??
+      undefined;
     const toModel = edits.harness?.model ?? edits.model?.id ?? fromModel;
     // L3 G9 (fix 9): the child's tool modes and cost cap price its tries.
     // v2.1 g4: and its max tokens (the engine caps each reply there).
-    const fromMaxTokens =
-      parent.config?.model?.params?.max_tokens ??
-      parent.config?.model?.params?.maxTokens ??
-      null;
+    const fromMaxTokens = maxTokensOf(parent.config);
     const costKnobs = {
       fromMaxTokens,
       toMaxTokens: edits.model?.maxTokens ?? fromMaxTokens,
@@ -404,13 +429,16 @@ export default function useIterateDock({ datasetId, runIds, baselineId }) {
       toModel,
       ...costKnobs,
     });
+    const carriedCount = then ? 0 : sets.all.length - rowIds.length;
     const lands = landsAs({
       parent,
       datasetRuns: runs,
       quickTest,
       parentLabel: label,
+      rowCount: rowIds.length,
+      leftOut: carriedCount,
+      trials,
     });
-    const carriedCount = then ? 0 : sets.all.length - rowIds.length;
     // P4: what `Also verify the other 17 rows` adds (`+$0.39`).
     const verifyPreview = previewOf({
       rows: others.length,
@@ -443,7 +471,7 @@ export default function useIterateDock({ datasetId, runIds, baselineId }) {
     const unsupported = unsupportedIterationReason({
       kind,
       quickTest,
-      trials,
+      trials: 1, // what bodyOf asks for
       changes,
       carriedCount,
       carryOver: draft.carryOver !== false,

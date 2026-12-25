@@ -34,30 +34,29 @@ export function useDatasetSplits(datasetId, { enabled = true } = {}) {
 const errorText = (error, fallback) =>
   error?.result || error?.response?.data?.result || error?.message || fallback;
 
-/** Refresh every reader of current split membership, including export snapshots. */
-export function invalidateDatasetSplits(queryClient, datasetId) {
-  return Promise.all([
-    queryClient.invalidateQueries({
-      queryKey: datasetSplitsQueryKey(datasetId),
-    }),
-    queryClient.invalidateQueries({
-      queryKey: ["develop", "row-view", datasetId],
-    }),
-    queryClient.invalidateQueries({
-      queryKey: ["develop", "dataset-splits", datasetId],
-    }),
-    queryClient.invalidateQueries({
-      queryKey: ["dataset-detail", datasetId],
-    }),
-    queryClient.invalidateQueries({
-      queryKey: ["training-set", datasetId],
-    }),
-  ]);
-}
+// The split list first, then the other readers of current membership. A table
+// page asked for before the save is cancelled, so its old rows cannot answer
+// the read after it (as refreshCommentGrid does).
+const refreshSplitReaders = (queryClient, datasetId) => {
+  queryClient.cancelQueries({ queryKey: ["dataset-detail", datasetId] });
+  return [
+    datasetSplitsQueryKey(datasetId),
+    ["develop", "row-view", datasetId],
+    ["develop", "dataset-splits", datasetId],
+    ["dataset-detail", datasetId],
+    ["training-set", datasetId],
+  ].map((queryKey) => queryClient.invalidateQueries({ queryKey }));
+};
 
+/** Refresh every reader of current split membership, including export snapshots. */
+export const invalidateDatasetSplits = (queryClient, datasetId) =>
+  Promise.all(refreshSplitReaders(queryClient, datasetId));
+
+// Waits for the split list only (it names a new split): the table reads take
+// longer, and a save that waits for them shows its result late.
 function useInvalidateSplits(datasetId) {
   const queryClient = useQueryClient();
-  return () => invalidateDatasetSplits(queryClient, datasetId);
+  return () => refreshSplitReaders(queryClient, datasetId)[0];
 }
 
 /** Rows one membership request may name (DatasetSplitMembershipSerializer). */
@@ -90,7 +89,10 @@ export function useAssignSplits(datasetId) {
       }
       return { updated };
     },
-    onSettled: invalidate,
+    // Not waited for: the save is done when the server has answered.
+    onSettled: () => {
+      invalidate();
+    },
     onError: (error) =>
       enqueueSnackbar(errorText(error, "Couldn't save split membership."), {
         variant: "error",

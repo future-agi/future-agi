@@ -990,6 +990,8 @@ function Integrations({
 }) {
   const theme = useTheme();
   const navigate = useNavigate();
+  // The server refuses a Viewer every new alert and Linear issue.
+  const canTriage = useCanTriageErrorFeed();
   // Live active org (matches the X-Organization-Id header) rather than the
   // cached user.organization.id, which can drift and 404 the request (TH-6156).
   const { currentOrganizationId } = useOrganization();
@@ -1025,7 +1027,7 @@ function Integrations({
 
   const handleSlackAction = () => {
     const q = new URLSearchParams();
-    if (matchingAlertRules.length === 0) {
+    if (canTriage && matchingAlertRules.length === 0) {
       q.set("create", "1");
       if (projectId) q.set("project_id", projectId);
     }
@@ -1048,7 +1050,11 @@ function Integrations({
     }
     return parts.length > 0 ? parts.join(" · ") : "Active";
   })();
-  const alertAction = matchingAlertRules.length > 0 ? "Manage" : "Set up";
+  const alertAction = !canTriage
+    ? "View"
+    : matchingAlertRules.length > 0
+      ? "Manage"
+      : "Set up";
 
   const linearSubtitle = linked
     ? externalIssueId
@@ -1061,7 +1067,7 @@ function Integrations({
           : "Not connected";
   const linearAction = linked
     ? `View ${externalIssueId ?? "issue"}`
-    : linearLoading
+    : linearLoading || !canTriage
       ? null
       : linearConnected
         ? "Create issue"

@@ -199,6 +199,24 @@ describe("Error Feed viewer role gating", () => {
     ).toBeInTheDocument();
   });
 
+  it("offers a viewer to look at the alerts, not to set them up or connect Linear", () => {
+    renderWithQuery(<ErrorMetadataPanel error={sampleIssue} />);
+
+    expect(screen.getByRole("button", { name: "View" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Set up" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+  });
+
+  it("offers a member to set up alerts and connect Linear", () => {
+    mocks.workspace.currentWorkspaceRole = "workspace_member";
+    mocks.workspace.wsLevel = 3;
+
+    renderWithQuery(<ErrorMetadataPanel error={sampleIssue} />);
+
+    expect(screen.getByRole("button", { name: "Set up" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Connect" })).toBeInTheDocument();
+  });
+
   it("hides the Resolve button and More actions menu from viewers on ErrorFeedDetailView", () => {
     renderWithQuery(<ErrorFeedDetailView />);
 

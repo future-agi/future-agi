@@ -92,14 +92,7 @@ const EditPromptChild = ({ prompts, onClose, variables }) => {
               acc[key] = ["1"];
               return acc;
             }, {})}
-            prompt={[
-              {
-                type: "text",
-                text:
-                  prompts?.find((prompt) => prompt.role === "system")
-                    ?.content || "",
-              },
-            ]}
+            prompt={promptData}
             onPromptChange={(content) => setPromptData(content)}
             openVariableEditor={() => {}}
             ref={quillRef}
