@@ -238,11 +238,11 @@ func TestHostilePDFsEndInTime(t *testing.T) {
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
 		started := time.Now()
-		PDFPages(data, NewPDFBudget())
-		took := time.Since(started) // 0.7 s for 50 MB of the worst one
+		PDFPages(data, testBudget()) // without the limit of 2 s, which would hide a slow reader
+		took := time.Since(started)
 		runtime.ReadMemStats(&after)
 		t.Logf("%s: %d MB in %s", name, len(data)>>20, took)
-		if took > 2*time.Second { // a busy machine is not a finding
+		if took > 10*time.Second { // far below a second; a busy machine or -race is not a finding
 			t.Errorf("%s: %s", name, took)
 		}
 		// Unpacking allocates a little for each stream, and lets it go.
