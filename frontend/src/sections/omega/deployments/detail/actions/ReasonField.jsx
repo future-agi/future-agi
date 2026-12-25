@@ -17,7 +17,10 @@ export default function ReasonField({ value, onChange, disabled }) {
       onChange={(e) => onChange(e.target.value.slice(0, REASON_MAX))}
       inputProps={{ maxLength: REASON_MAX }}
       helperText={
-        <span data-testid="reason-counter">{`${value.length}/${REASON_MAX}`}</span>
+        <>
+          Everybody with access can read it in the history.{" "}
+          <span data-testid="reason-counter">{`${value.length}/${REASON_MAX}`}</span>
+        </>
       }
     />
   );

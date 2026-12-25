@@ -11,6 +11,7 @@ import { useSnackbar } from "notistack";
 import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
 import { newIdempotencyKey } from "../../api/idempotency";
 import { useDeploymentMutation } from "../../api/queries";
+import { callExample } from "../../lib/callExample";
 import { absoluteTime } from "../../lib/format";
 import { holdOf } from "../../lib/holdState";
 import { isHostOnly } from "../../lib/reach";
@@ -344,12 +345,9 @@ EarlierTokenCard.propTypes = {
 };
 
 function ApiIntegrationsGuideCard({ deployment }) {
-  const base =
-    typeof deployment.url === "string" && /^https?:\/\//i.test(deployment.url)
-      ? deployment.url.replace(/\/+$/, "")
-      : "";
+  const example = callExample(deployment);
 
-  if (!base) {
+  if (!example) {
     return (
       <SettingsCard
         title="API, MCP & A2A endpoints"
@@ -363,21 +361,18 @@ function ApiIntegrationsGuideCard({ deployment }) {
     );
   }
 
-  const curlExample = `curl -X POST "${base}/invoke" -H "Authorization: Bearer <ACCESS_KEY>" -H "Content-Type: application/json" -d '{"input":"Hello"}'`;
-  const mcpUrl = `${base}/mcp`;
-  const a2aCardUrl = `${base}/.well-known/agent.json`;
-  const scrapeUrl = `${base}/metrics`;
-
   return (
     <SettingsCard
       title="API, MCP, A2A & Prometheus scrape"
       description="Authenticate every request with a named access key or the deployment access token."
       testId="settings-api-guides"
     >
-      <CopyableValue label="HTTP invoke example" value={curlExample} />
-      <CopyableValue label="MCP server endpoint" value={mcpUrl} />
-      <CopyableValue label="A2A agent card" value={a2aCardUrl} />
-      <CopyableValue label="Prometheus scrape endpoint" value={scrapeUrl} />
+      <CopyableValue label="Example call" value={example.curl} />
+      <CopyableValue label="MCP server endpoint" value={example.mcp} />
+      {example.cards.map(({ name, url }) => (
+        <CopyableValue key={name} label={`A2A agent card of ${name}`} value={url} />
+      ))}
+      <CopyableValue label="Prometheus scrape endpoint" value={example.metrics} />
     </SettingsCard>
   );
 }

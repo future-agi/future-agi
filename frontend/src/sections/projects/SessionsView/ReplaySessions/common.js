@@ -88,6 +88,9 @@ export const replaySessionsFormSchema = z
     return transformedData;
   });
 
+export const isVoiceReplay = (createdReplay) =>
+  createdReplay?.suggestions?.agent_type === "voice";
+
 export const getReplaySessionsFormDefaultValues = (createdReplay) => {
   const agentDefinitionExists = createdReplay?.exists;
 

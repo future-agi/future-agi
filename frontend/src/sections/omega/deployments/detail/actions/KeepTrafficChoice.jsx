@@ -11,8 +11,9 @@ import Typography from "@mui/material/Typography";
  * The second copy is an ordinary copy from then on, and when it stops is up to
  * the server's scaling: the text promises no time.
  *
- * A conversation belongs to the copy that made it, and the store to the first
- * copy: calls for them are refused while that copy is replaced.
+ * A conversation belongs to the copy that made it: calls for it are refused
+ * while that copy is replaced. Everything outside Studio's API, and its store,
+ * belongs to the first copy: those calls wait for it, up to 30 seconds.
  */
 export default function KeepTrafficChoice({ checked, disabled, onChange }) {
   const helpId = useId();
@@ -48,8 +49,10 @@ export default function KeepTrafficChoice({ checked, disabled, onChange }) {
         <Typography typography="s2" color="text.secondary">
           The second copy starts first, so the switch takes longer. It counts as
           usage while it runs, and it can stay on for some time after the
-          switch. Messages in conversations that are already open, and calls to
-          the agent&apos;s store, can fail for a short time.
+          switch. Messages in conversations that are already open can fail for a
+          short time. Calls of LangGraph clients, A2A, MCP and your own routes,
+          and calls to the agent&apos;s store, wait while the first copy is
+          replaced, and fail after 30 seconds.
         </Typography>
       </Box>
     </Box>

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -134,6 +135,16 @@ func answer(w http.ResponseWriter, status int, code string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code}})
 }
 
+// answerLimited refuses a call over a limit, and says when to try again.
+func answerLimited(w http.ResponseWriter, refusal *mcp.Denial) {
+	if meta, ok := refusal.Metadata.(map[string]any); ok {
+		if seconds, ok := meta["retry_after_s"].(int); ok {
+			w.Header().Set("Retry-After", strconv.Itoa(seconds))
+		}
+	}
+	answer(w, http.StatusTooManyRequests, refusal.Code)
+}
+
 // Decode once, refusing encoded separators and ambiguous paths before joining.
 func safePath(raw string) (string, bool) {
 	lower := strings.ToLower(raw)
@@ -240,6 +251,18 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	cleanedHeaders := cleanHeaders(in.Headers)
+
+	// Before the certificate, which can be used once: a call that a limit refuses
+	// can be sent again with it.
+	sent := false
+	if auth != nil && auth.Admit != nil {
+		done, refusal := auth.Admit(r.Context())
+		if refusal != nil {
+			answerLimited(w, refusal)
+			return
+		}
+		defer func() { done(sent) }()
+	}
 
 	// Server-side effectClassifier is strictly authoritative. Untrusted client
 	// effect-class headers may only escalate to EffectIrreversible, NEVER
@@ -406,6 +429,7 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id string) {
 		answer(w, 409, "connector_not_connected")
 		return
 	}
+	sent = true
 	resp, err := client.Do(upstream)
 	if err != nil {
 		answer(w, 502, "proxy_upstream_failed")

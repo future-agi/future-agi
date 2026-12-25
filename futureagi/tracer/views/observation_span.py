@@ -6472,7 +6472,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 except Exception:
                     logger.exception("Error in auto-completing queue items")
 
-            if notes:
+            if notes is not None:
                 note_org = _get_request_organization(request) or getattr(
                     observation_span.project, "organization", None
                 )
@@ -6484,26 +6484,29 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     existing_qs = existing_qs.filter(
                         Q(organization=note_org) | Q(organization__isnull=True)
                     )
-                span_note = existing_qs.first()
-                if span_note is not None:
-                    span_note.notes = notes
-                    update_fields = ["notes"]
-                    if span_note.organization_id is None and note_org is not None:
-                        span_note.organization = note_org
-                        update_fields.append("organization")
-                    if span_note.project_id is None and note_project is not None:
-                        span_note.project = note_project
-                        update_fields.append("project")
-                    span_note.save(update_fields=update_fields)
+                if notes:
+                    span_note = existing_qs.first()
+                    if span_note is not None:
+                        span_note.notes = notes
+                        update_fields = ["notes"]
+                        if span_note.organization_id is None and note_org is not None:
+                            span_note.organization = note_org
+                            update_fields.append("organization")
+                        if span_note.project_id is None and note_project is not None:
+                            span_note.project = note_project
+                            update_fields.append("project")
+                        span_note.save(update_fields=update_fields)
+                    else:
+                        SpanNotes.objects.create(
+                            span=observation_span,
+                            organization=note_org,
+                            project=note_project,
+                            notes=notes,
+                            created_by_user=request.user,
+                            created_by_annotator=str(request.user.id),
+                        )
                 else:
-                    SpanNotes.objects.create(
-                        span=observation_span,
-                        organization=note_org,
-                        project=note_project,
-                        notes=notes,
-                        created_by_user=request.user,
-                        created_by_annotator=str(request.user.id),
-                    )
+                    existing_qs.delete()
 
             return self._gm.success_response(
                 {

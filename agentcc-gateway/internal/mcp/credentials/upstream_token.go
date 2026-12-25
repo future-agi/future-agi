@@ -59,7 +59,7 @@ func (r *Refusal) Error() string { return "mcp upstream token refused: " + r.Rea
 // ErrTokenChannel wraps every failure to get an answer from Django: the
 // request did not go out, timed out, was refused or was not understood. It
 // is never a reason to use another credential.
-var ErrTokenChannel = errors.New("mcp credentials: the upstream token service is unavailable")
+var ErrTokenChannel error = mcp.OwnError("mcp credentials: the upstream token service is unavailable")
 
 // TokenClient fetches users' upstream tokens from Django just in time. It
 // sends the internal secret only to the configured address: it follows no

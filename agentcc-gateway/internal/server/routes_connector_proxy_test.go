@@ -13,6 +13,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/credentials"
+	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -165,5 +166,31 @@ func TestConnectorProxyRouteRefusals(t *testing.T) {
 				t.Fatal("refused route read credential")
 			}
 		})
+	}
+}
+
+type noOwnLimits struct{}
+
+func (noOwnLimits) Admit(*mcp.CallContext) (func(), *mcp.Denial) { return func() {}, nil }
+
+// The route takes from the calls a minute that the caller's tool calls take from.
+func TestConnectorProxyIsUnderTheFairUseLimits(t *testing.T) {
+	s, cat, _, _ := proxyRouteFixture(t)
+	fair := mcp.NewFairUse(mcp.FairUseLimits{OrgRPM: 1}, ratelimitplugin.NewRateLimiter(), noOwnLimits{})
+	deps := *s.mcp.Deps()
+	deps.RateLimiter = fair
+	s.mcp.SetDeps(deps)
+	router := NewRouter()
+	router.Handle("POST", "/v1/connectors/{serverId}/proxy", s.connectorProxyHandler(cat))
+	call := &mcp.CallContext{Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-a", KeyID: "another-key"}, Dispatched: true}
+	end, d := fair.Admit(call)
+	if d != nil {
+		t.Fatal(d)
+	}
+	end()
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, proxyRouteRequest("user-a"))
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" || !strings.Contains(w.Body.String(), `"code":"tool_rate_limited"`) {
+		t.Fatalf("status %d, Retry-After %q, body %s", w.Code, w.Header().Get("Retry-After"), w.Body)
 	}
 }

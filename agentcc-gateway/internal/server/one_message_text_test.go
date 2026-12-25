@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,6 +18,8 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/orgfactory"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/pii"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	cacheplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cache"
@@ -35,6 +38,11 @@ type oneTextGateway struct {
 }
 
 func newOneTextGateway(t *testing.T, checks map[string]*tenant.GuardrailCheck) *oneTextGateway {
+	t.Helper()
+	return newOneTextGatewayWith(t, &tenant.GuardrailConfig{PipelineMode: "sequential", TimeoutMs: 5000, Checks: checks}, orgfactory.New(nil))
+}
+
+func newOneTextGatewayWith(t *testing.T, checks *tenant.GuardrailConfig, factory guardrails.DynamicFactory) *oneTextGateway {
 	t.Helper()
 	g := &oneTextGateway{}
 	tries := map[string]int{}
@@ -74,7 +82,7 @@ func newOneTextGateway(t *testing.T, checks map[string]*tenant.GuardrailCheck) *
 	store := tenant.NewStore()
 	store.Set("org-one-text", &tenant.OrgConfig{
 		Cache:      &tenant.CacheConfig{Enabled: true},
-		Guardrails: &tenant.GuardrailConfig{PipelineMode: "sequential", TimeoutMs: 5000, Checks: checks},
+		Guardrails: checks,
 		Routing: &tenant.RoutingConfig{
 			FallbackEnabled: true,
 			ModelFallbacks:  map[string][]string{"always-busy": {"gpt-5.5"}},
@@ -85,7 +93,7 @@ func newOneTextGateway(t *testing.T, checks map[string]*tenant.GuardrailCheck) *
 	keys := auth.NewKeyStore(cfg.Auth)
 	g.srv = New(cfg, "", registry, pipeline.NewEngine(
 		authplugin.New(keys, true),
-		guardrails.NewPlugin(engine, nil, orgfactory.New(nil), nil, store),
+		guardrails.NewPlugin(engine, nil, factory, nil, store),
 		cacheplugin.NewFromStore(cache.NewStore(100), time.Minute),
 	), keys, engine, nil, nil, testModelDBPtr(), store, nil)
 	g.srv.ready.Store(true)
@@ -187,6 +195,8 @@ func TestTextFieldsAreSentOnce(t *testing.T) {
 			`{"model":"gpt-5.5","input":"a","tools":[{"type":"function","name":"f","parameters":{"Name":1,"name":2}}]}`},
 		{"/v1/chat/completions", `{"model":"gpt-5.5","messages":[{"role":"user","Content":[{"type":"text","text":"a","Text":"b"}]}]}`,
 			`{"model":"gpt-5.5","messages":[{"role":"user","content":[{"type":"text","text":"a"}]}]}`},
+		{"/v1/chat/completions", `{"model":"gpt-5.5","messages":[{"role":"user","content":{"type":"refusal","Refusal":"b","refusal":"a","TITLE":"c"}}]}`,
+			`{"model":"gpt-5.5","messages":[{"role":"user","content":{"type":"refusal","refusal":"a","title":"c"}}]}`},
 		{"/v1/responses", `{"model":"gpt-5.5","input":[{"type":"new_item","payload":{"text":"b","text":"a"}}]}`,
 			`{"model":"gpt-5.5","input":[{"type":"new_item","payload":{"text":"a"}}]}`},
 		{"/v1/responses", `{"model":"gpt-5.5","input":"a","prompt":{"id":"p","variables":{"v":"b","v":"a"}}}`,
@@ -238,5 +248,194 @@ func TestChecksReadMessagePartsOneWay(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Every check reads the text of every part of a chat message, and a rewrite
+// keeps the form of the part, on each way that a request takes.
+func TestChecksReadTheTextOfEveryPart(t *testing.T) {
+	const word = "zebra"
+	contents := []string{
+		`"a zebra"`,
+		`[{"type":"text","text":"a zebra"}]`,
+		`[{"type":"input_text","text":"a zebra"}]`,
+		`[{"type":"output_text","text":"a zebra"}]`,
+		`[{"type":"refusal","refusal":"a zebra"}]`,
+		`[{"type":"new_part","text":"a zebra"}]`,
+		`[{"type":"new_part","id":"i","title":"b","content":[{"type":"text","text":"a zebra"}]}]`,
+		`["a zebra",{"type":"text","text":"b"}]`,
+		`{"type":"text","text":"a zebra"}`,
+		`{"type":"refusal","refusal":"a zebra"}`,
+		`[{"type":"text","text":["b","a zebra"]}]`,
+		`[{"type":"text","text":{"value":"a zebra","annotations":[{"type":"url_citation","url":"https://example.com/z"}]}}]`,
+		`[{"type":"image_url","image_url":{"url":"https://example.com/a.png"},"text":"a zebra"}]`,
+		`[{"type":"file","file":{"file_data":"QUFB","filename":"a.txt"},"text":"a zebra"},{"type":"text","text":"b"}]`,
+	}
+	ways := []struct {
+		name, body string
+		calls      int
+	}{
+		{"chat", `{"model":"gpt-5.5","messages":[{"role":"user","content":PART}]}`, 1},
+		{"chat, again", `{"model":"gpt-5.5","messages":[{"role":"user","content":PART}]}`, 0},
+		{"chat stream", `{"model":"gpt-5.5","stream":true,"messages":[{"role":"user","name":"s","content":PART}]}`, 1},
+		{"chat retry", `{"model":"busy-once","messages":[{"role":"user","content":PART}]}`, 2},
+		{"chat fallback", `{"model":"always-busy","messages":[{"role":"user","name":"f","content":PART}]}`, 3},
+	}
+	words := map[string]interface{}{"words": []interface{}{word}}
+	redact := map[string]interface{}{"words": []interface{}{word}, "remediation": "redact"}
+	for name, check := range map[string]*tenant.GuardrailCheck{
+		"block":  {Enabled: true, Action: "block", ConfidenceThreshold: .1, Config: words},
+		"redact": {Enabled: true, Action: "log", ConfidenceThreshold: .1, Config: redact},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, content := range contents {
+				g := newOneTextGateway(t, map[string]*tenant.GuardrailCheck{"keyword-blocklist": check})
+				for _, way := range ways {
+					w, sent := g.send("/v1/chat/completions", strings.Replace(way.body, "PART", content, 1))
+					if name == "block" {
+						if w.Code != http.StatusForbidden || len(sent) != 0 {
+							t.Errorf("%s, %s: status %d, sent %s", content, way.name, w.Code, sent)
+						}
+						continue
+					}
+					if w.Code != http.StatusOK || len(sent) != way.calls {
+						t.Errorf("%s, %s: status %d, %d calls, want %d", content, way.name, w.Code, len(sent), way.calls)
+					}
+					want := `"content":` + strings.ReplaceAll(content, word, "[REDACTED:blocklist]")
+					for _, body := range sent {
+						if !strings.Contains(body, want) {
+							t.Errorf("%s, %s: sent %s, want %s", content, way.name, body, want)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestItemText(t *testing.T) {
+	for in, want := range map[string]string{
+		`"a"`: "a", `null`: "", `7`: "",
+		`[{"type":"input_text","text":"a"},{"type":"input_image","image_url":"u","text":"b"},{"type":"refusal","refusal":"c"},"d"]`: "a\nb\nc\nd",
+		`[{"type":"reasoning_text","text":"a"},{"type":"document","text":"b"}]`:                                                     "a\nb",
+	} {
+		if got := itemText(json.RawMessage(in)); got != want {
+			t.Errorf("%s: got %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestResponsesFileTextIsReadOnce(t *testing.T) {
+	req := &models.ResponsesRequest{Input: json.RawMessage(`[{"role":"user","content":[{"type":"input_file","file_id":"f","text":"a zebra"},{"type":"input_text","text":"b"}]}]`)}
+	view, _ := json.Marshal(selectedResponsesGuardrailRequest(req).Messages)
+	if got := strings.Count(string(view), "zebra"); got != 1 {
+		t.Errorf("read %d times in %s, want once", got, view)
+	}
+}
+
+// An answer is read as it came, so a field that it repeats is checked and
+// rewritten each time.
+func TestAnswerWithARepeatedFieldIsCheckedWhole(t *testing.T) {
+	const mail = "bob@example.com"
+	for _, part := range []string{
+		`{"type":"text","text":"a bob@example.com","text":"b"}`, `{"type":"text","text":"b","text":"a bob@example.com"}`,
+		`{"type":"text","TEXT":"a bob@example.com","te\u0078t":"bob@example.com b"}`, `{"type":"refusal","refusal":"a bob@example.com","Refusal":"b"}`,
+	} {
+		for remediation, want := range map[string]string{"block": part, "mask": strings.ReplaceAll(part, mail, "***")} {
+			g := pii.New(map[string]interface{}{"entities": []interface{}{"email"}, "remediation": remediation})
+			answer := &models.ChatCompletionResponse{Choices: []models.Choice{{Message: models.Message{Role: "assistant", Content: json.RawMessage("[" + part + "]")}}}}
+			if got := g.Check(context.Background(), &guardrails.CheckInput{Response: answer}); got.Pass {
+				t.Errorf("%s, %s: passed", part, remediation)
+			}
+			if got := string(answer.Choices[0].Message.Content); got != "["+want+"]" {
+				t.Errorf("%s, %s: got %s", part, remediation, got)
+			}
+		}
+	}
+}
+
+// mailCountCheck is pii-detection that also keeps how often each request it
+// reads holds the mail address.
+type mailCountCheck struct {
+	*pii.PIIGuardrail
+	mu    *sync.Mutex
+	times *[]int
+}
+
+func (c mailCountCheck) Check(ctx context.Context, in *guardrails.CheckInput) *guardrails.CheckResult {
+	read, _ := json.Marshal(in.Request)
+	c.mu.Lock()
+	*c.times = append(*c.times, strings.Count(string(read), "bob@example.com"))
+	c.mu.Unlock()
+	return c.PIIGuardrail.Check(ctx, in)
+}
+
+func TestOrgAndKeyChecksReadTheTextOfAFileOnce(t *testing.T) {
+	const body = `{"model":"gpt-5.5","input":[{"role":"user","content":[{"type":"input_file","file_id":"f","filename":"n","text":"to bob@example.com"},{"type":"input_text","text":"b"}]}]}`
+	for _, remediation := range []string{"block", "redact"} {
+		action := map[string]string{"block": "block", "redact": "log"}[remediation]
+		checks := map[string]*tenant.GuardrailCheck{"pii-detection": {Enabled: true, Action: action, ConfidenceThreshold: .1,
+			Config: map[string]interface{}{"entities": []interface{}{"email"}, "remediation": remediation}}}
+		for name, cfg := range map[string]*tenant.GuardrailConfig{
+			"organization": {PipelineMode: "sequential", TimeoutMs: 5000, Checks: checks},
+			"key policy":   {KeyPolicies: []*tenant.KeyGuardrailPolicy{{ID: "p", Name: "p", Mode: "enforce", Priority: 1, KeyIDs: []string{"cfg_1"}, Checks: checks}}},
+		} {
+			if name == "key policy" && remediation == "block" {
+				continue // refused before the checks: the file itself is not read
+			}
+			t.Run(name+", "+remediation, func(t *testing.T) {
+				var mu sync.Mutex
+				var times []int
+				g := newOneTextGatewayWith(t, cfg, func(_ string, c map[string]interface{}) guardrails.Guardrail {
+					return mailCountCheck{pii.New(c), &mu, &times}
+				})
+				w, sent := g.send("/v1/responses", body)
+				mu.Lock()
+				defer mu.Unlock()
+				if len(times) == 0 || slices.ContainsFunc(times, func(n int) bool { return n != 1 }) {
+					t.Errorf("the checks read the text %v times, want once each", times)
+				}
+				if remediation == "block" {
+					if w.Code != http.StatusForbidden || len(sent) != 0 {
+						t.Errorf("status %d, sent %s", w.Code, sent)
+					}
+					return
+				}
+				if want := strings.Replace(body, "bob@example.com", "[REDACTED:email]", 1); w.Code != http.StatusOK || len(sent) != 1 || sent[0] != want {
+					t.Errorf("status %d %s, sent %s, want %s", w.Code, w.Body, sent, want)
+				}
+			})
+		}
+	}
+}
+
+// A mask on a route that sends the body as the client wrote it is written into
+// the text of a media part too. When a match runs into that text, the text goes
+// and the part stays.
+func TestMaskOfTheTextOfAMediaPart(t *testing.T) {
+	image := func(text string) string {
+		return `{"type":"input_image","image_url":"https://example.com/a.png","text":"` + text + `"}`
+	}
+	part := func(text string) string { return `{"type":"input_text","text":"` + text + `"}` }
+	for _, content := range []string{
+		part("card 4111 1111 1111 1111") + "," + image("a caption") + "," + part("mail a@example.com"),
+		part("card 4111 1111 1111 1111") + "," + image("mail a@example.com"),
+		part("card 4111 1111") + "," + image("1111 1111 b"),
+	} {
+		g := newOneTextGateway(t, map[string]*tenant.GuardrailCheck{"pii-detection": {Enabled: true, Action: "log", ConfidenceThreshold: .1,
+			Config: map[string]interface{}{"entities": []interface{}{"email", "credit_card"}, "remediation": "mask"}}})
+		for path, body := range map[string]string{
+			"/v1/responses": `{"model":"gpt-5.5","input":[{"role":"user","content":[PARTS]}]}`,
+			"/v1/threads":   `{"messages":[{"role":"user","content":[PARTS]}]}`,
+		} {
+			w, sent := g.send(path, strings.Replace(body, "PARTS", content, 1))
+			if w.Code != http.StatusOK || len(sent) != 1 {
+				t.Errorf("%s %s: status %d %s", path, content, w.Code, w.Body)
+				continue
+			}
+			if strings.Contains(sent[0], "1111") || strings.Contains(sent[0], "a@example.com") || !strings.Contains(sent[0], `"image_url":"https://example.com/a.png"`) {
+				t.Errorf("%s: sent %s", path, sent[0])
+			}
+		}
 	}
 }

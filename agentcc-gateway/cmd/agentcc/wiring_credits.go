@@ -42,6 +42,7 @@ func initCredits(d *wiringDeps) error {
 		AccountMissingRetryAfter:   m.AccountMissingRetryAfter,
 		GrantOnlyCredits:           m.GrantOnlyCredits,
 	})
+	plugin.SetMaxCallTime(longestCall(d.cfg))
 	plugin.SetOrgLedger(d.orgLedger, d.cfg.Managed.RequireCredits)
 	if d.creditStore != nil {
 		plugin.SetRedisCredit(d.creditStore)

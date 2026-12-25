@@ -487,7 +487,12 @@ class TraceAnnotationView(ModelViewSet):
                     annotators_list,
                     exclude_annotators_list,
                 )
-            notes_details = self._get_notes_from_pg(request, observation_span_id)
+            notes_details = self._get_notes_from_pg(
+                request,
+                observation_span_id,
+                annotators=annotators_list,
+                exclude_annotators=exclude_annotators_list,
+            )
             return self._gm.success_response(
                 {"annotations": ch_annotations, "notes": notes_details}
             )
@@ -496,7 +501,13 @@ class TraceAnnotationView(ModelViewSet):
             return self._gm.bad_request(f"error getting the annotation values {str(e)}")
 
     @staticmethod
-    def _get_notes_from_pg(request, observation_span_id):
+    def _get_notes_from_pg(
+        request,
+        observation_span_id,
+        *,
+        annotators=None,
+        exclude_annotators=None,
+    ):
         """Fetch span notes from PostgreSQL.
 
         A span note is keyed on the bare span id, which other organizations'
@@ -520,6 +531,10 @@ class TraceAnnotationView(ModelViewSet):
             .select_related("created_by_user")
             .order_by("-created_at")
         )
+        if annotators:
+            notes = notes.filter(created_by_user_id__in=annotators)
+        if exclude_annotators:
+            notes = notes.exclude(created_by_user_id__in=exclude_annotators)
         for note in notes:
             notes_details.append(
                 {

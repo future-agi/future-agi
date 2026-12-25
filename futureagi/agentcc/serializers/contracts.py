@@ -358,7 +358,8 @@ class GatewayMCPStatusResultSerializer(serializers.Serializer):
         child=serializers.JSONField(),
         help_text=(
             "Organization server configurations, each with an id and status. "
-            "A configured server has not been connected by saving it."
+            "A server the gateway has called also has healthy, tool_count, "
+            "last_error and last_refreshed_at; without healthy it is only saved."
         ),
     )
     reason = serializers.CharField(required=False)

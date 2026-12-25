@@ -283,8 +283,9 @@ func assistantsMessages(b *builder, o map[string]json.RawMessage, at path, key s
 // assistantsMessage reads a message of a thread (at path at): its content,
 // a string or a list of parts, as a message of its role. A text part is its
 // text; an image_url part its image. An image_file part and the message's
-// attachments name files stored at the provider, which are not read. The
-// text of a part of a type the reader does not know is read (pickText).
+// attachments name files stored at the provider, which are not read. The text
+// field of an image part is read too (mediaText), and the text of a part of a
+// type the reader does not know (pickText).
 func assistantsMessage(b *builder, raw json.RawMessage, at path) error {
 	d := b.d
 	o, ok := d.object(raw)
@@ -330,8 +331,10 @@ func assistantsMessage(b *builder, raw json.RawMessage, at path) error {
 					url, _ := stringField(u, pat, "url")
 					m.addImage(url)
 				}
+				d.mediaText(m, p, pat)
 			case "image_file":
-				// A file stored at the provider, named by id: not read.
+				// A file stored at the provider, named by id.
+				d.mediaText(m, p, pat)
 			default:
 				d.pickText(m, raw, pat)
 			}

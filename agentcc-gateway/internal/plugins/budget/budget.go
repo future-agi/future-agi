@@ -376,7 +376,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 
 		// Through an alias, the model named is held to its own per-model
 		// budget too (OME-1005): both must pass.
-		result, hold := p.tracker.ReserveBudgetUsersRouted(id.team, id.users, id.keyName, rc.Model, rc.RoutedModel, id.tags, est)
+		result, hold := p.tracker.ReserveBudgetUsersRouted(ctx, id.team, id.users, id.keyName, rc.Model, rc.RoutedModel, id.tags, est)
 		if requested := rc.Model; requested != id.model && requested != "" {
 			result = asRequested(result, id.model, requested)
 		}

@@ -13,8 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/futureagi/agentcc-gateway/internal/models"
-
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentpolicy"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/ratelimit"
@@ -39,9 +37,8 @@ func (e *rpcFailureError) Error() string {
 	return fmt.Sprintf("%s error: %s", e.method, e.message)
 }
 
-// upstreamLogAttrs formats an upstream MCP failure for operator logs: HTTP
-// status failures log class and status rather than whole upstream bodies, and
-// any logged error text passes through full RedactSecrets.
+// upstreamLogAttrs is an upstream MCP failure for the operator's log: its class,
+// its status or code, and how it failed in the gateway's words.
 func upstreamLogAttrs(err error) []any {
 	if err == nil {
 		return nil
@@ -51,7 +48,7 @@ func upstreamLogAttrs(err error) []any {
 		return []any{
 			"error_class", "http_status",
 			"status", statusErr.Status,
-			"error", fmt.Sprintf("http %d", statusErr.Status),
+			"error", loggedFailure(err),
 		}
 	}
 	var rpcErr *rpcFailureError
@@ -59,12 +56,12 @@ func upstreamLogAttrs(err error) []any {
 		return []any{
 			"error_class", "rpc_error",
 			"rpc_code", rpcErr.code,
-			"error", models.RedactSecrets(rpcErr.Error()),
+			"error", loggedFailure(err),
 		}
 	}
 	return []any{
 		"error_class", "transport",
-		"error", models.RedactSecrets(err.Error()),
+		"error", loggedFailure(err),
 	}
 }
 
@@ -860,7 +857,7 @@ func (c *Client) initialize(ctx context.Context, t Transport, version string) er
 	params, _ := json.Marshal(InitializeParams{ProtocolVersion: version, Capabilities: ClientCapabilities{}, ClientInfo: gatewayClientInfo})
 	resp, err := c.send(ctx, t, &Message{JSONRPC: "2.0", ID: c.newID(), Method: MethodInitialize, Params: params}, sendOptions{})
 	if err != nil {
-		return fmt.Errorf("initialize: %w", err)
+		return AtStep(MethodInitialize, err)
 	}
 	if resp.Error != nil {
 		return &rpcFailureError{method: "initialize", code: resp.Error.Code, message: resp.Error.Message}
@@ -872,7 +869,7 @@ func (c *Client) initialize(ctx context.Context, t Transport, version string) er
 		negotiated = version
 	}
 	if negotiated == wire.Version2026 || !slices.Contains(config.MCPProtocolVersions(), negotiated) {
-		return fmt.Errorf("initialize: the server chose protocol version %q, which the gateway does not speak", negotiated)
+		return AtStep(MethodInitialize, fmt.Errorf("%w: %q", errProtocolVersion, negotiated))
 	}
 	c.useEra(t, negotiated)
 	if _, err := c.send(ctx, t, &Message{JSONRPC: "2.0", Method: MethodInitialized}, sendOptions{}); err != nil {
@@ -1020,7 +1017,7 @@ func (c *Client) cancelUpstream(t Transport, id json.RawMessage, cause error) {
 	ctx, cancel := context.WithTimeout(c.life, 2*time.Second)
 	defer cancel()
 	if _, err := t.Send(ctx, &Message{JSONRPC: "2.0", Method: MethodCancelled, Params: params}); err != nil {
-		slog.Debug("mcp cancel notification not sent", "server", c.serverID, "error", err)
+		slog.Debug("mcp cancel notification not sent", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 	}
 }
 
@@ -1088,7 +1085,7 @@ func (c *Client) listAll(ctx context.Context, t Transport, method, key string) (
 		}
 		resp, err := c.exchange(ctx, t, method, params, sendOptions{}, mirrorInput{})
 		if err != nil {
-			return nil, "", fmt.Errorf("%s: %w", method, err)
+			return nil, "", AtStep(method, err)
 		}
 		if resp.Error != nil {
 			return nil, "", &rpcFailureError{method: method, code: resp.Error.Code, message: resp.Error.Message}
@@ -1256,7 +1253,7 @@ func (c *Client) listenLoop(ctx context.Context, t Transport) {
 			return
 		case errors.Is(err, errSessionNotFound):
 			if rerr := c.reinitialize(ctx, t, sid); rerr != nil {
-				slog.Warn("mcp re-initialize for the notification stream failed", "server", c.serverID, "error", rerr)
+				slog.Warn("mcp re-initialize for the notification stream failed", append([]any{"server", c.serverID}, upstreamLogAttrs(rerr)...)...)
 			}
 		}
 		if time.Since(opened) > listenMaxBackoff {
@@ -1304,7 +1301,7 @@ func (c *Client) answerServerRequest(m *Message) {
 		ctx, cancel := context.WithTimeout(c.life, 10*time.Second)
 		defer cancel()
 		if _, err := t.Send(ctx, resp); err != nil {
-			slog.Debug("mcp answer to a server request not sent", "server", c.serverID, "method", m.Method, "error", err)
+			slog.Debug("mcp answer to a server request not sent", append([]any{"server", c.serverID, "method", m.Method}, upstreamLogAttrs(err)...)...)
 		}
 	}()
 }

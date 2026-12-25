@@ -47,7 +47,7 @@ func TestOME1159AFullCreditStoreNeverAdmitsPastTheBalance(t *testing.T) {
 	check := func() string {
 		rc := makeRC(managed.ID, "managed")
 		defer rc.Release()
-		if res := p.checkKeyBalance(rc); res.Error != nil {
+		if res := p.checkKeyBalance(context.Background(), rc); res.Error != nil {
 			return res.Error.Code
 		}
 		return "allowed"

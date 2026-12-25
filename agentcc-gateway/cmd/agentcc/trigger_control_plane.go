@@ -64,8 +64,15 @@ func configureConnectorTriggerControlPlane(d *wiringDeps) error {
 		deliverySigningSecret = candidate
 	}
 	index := redisstate.NewConnectorTriggerStore(d.redis, redisKeyPrefix(d.cfg))
+	var tenantsLoaded func() (bool, bool) // Without a control plane there is no load to wait for.
+	if d.cfg.ControlPlane.URL != "" {
+		tenantsLoaded = func() (bool, bool) {
+			return d.tenantStore.OrgConfigsLoaded(), d.tenantStore.InitialSyncComplete()
+		}
+	}
 	cp, err := connectortriggers.NewControlPlane(connectortriggers.ControlPlaneOptions{
 		Tenants:               d.tenantStore,
+		TenantsLoaded:         tenantsLoaded,
 		Catalog:               manifestCat,
 		Index:                 index,
 		StateKeys:             d.cfg.MCP.StateKeys,
