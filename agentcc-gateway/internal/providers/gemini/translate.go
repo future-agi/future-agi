@@ -134,6 +134,14 @@ func toolCallIDName(id string) string {
 // recognize this literal value and skip strict signature validation.
 const dummyThoughtSignature = "skip_thought_signature_validator"
 
+// IsSignedToolCallID reports whether a tool_call id carries a thoughtSignature
+// this adapter packed into it (packToolCallID), in either form: the base64url
+// "-sig-" form or the legacy "::sig::" form. Routing uses it to tell tool
+// history the native adapter can restore from history it cannot.
+func IsSignedToolCallID(id string) bool {
+	return toolCallIDSignature(id) != ""
+}
+
 type geminiFileData struct {
 	MimeType string `json:"mimeType"`
 	FileURI  string `json:"fileUri"`

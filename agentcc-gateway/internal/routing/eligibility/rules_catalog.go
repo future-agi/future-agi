@@ -8,6 +8,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/gemini"
 )
 
 // StatusFor is the HTTP status of an explicit route refused with code: 410
@@ -69,20 +70,15 @@ func checkCatalogState(c *checker) (string, string) {
 // list of globs replaces the default.
 const ThoughtSignatureFromGeneration = 3
 
-// signedToolCallMarker separates a tool call id from the thought signature
-// restored by the native Gemini adapter. OpenRouter instead restores opaque
-// extra_content or reasoning_details, never this native-only ID marker.
-const signedToolCallMarker = "::sig::"
-
 // checkToolHistory is rule 10: Gemini refuses a transcript whose earlier
 // assistant tool calls lack a thought signature, as calls another model made
 // do, so a candidate in the thought-signature family is refused when any
-// assistant tool call in the request is unsigned.
+// assistant message in the request has tool calls and none of them is signed.
 func checkToolHistory(c *checker) (string, string) {
 	if !needsThoughtSignature(c.in.Model, c.in.ThoughtSignatureModels) || !hasUnsignedToolCall(c.in.Request, c.in.Aggregator) {
 		return "", ""
 	}
-	return CodeToolHistoryIncompatible, "model " + c.in.Model + " needs a thought signature on every earlier tool call, and this transcript's tool calls have none"
+	return CodeToolHistoryIncompatible, "model " + c.in.Model + " needs a thought signature in every earlier assistant message that calls tools, and this transcript has a message without one"
 }
 
 // needsThoughtSignature reports whether model is in the thought-signature
@@ -140,22 +136,21 @@ func hasUnsignedToolCall(req *models.ChatCompletionRequest, aggregator bool) boo
 		if m.Role != "assistant" || len(m.ToolCalls) == 0 {
 			continue
 		}
-		if aggregator {
-			// Gemini signs a parallel-call group, not every sibling. Never
-			// carry that signature across separate assistant messages.
-			signed := hasOpenRouterGeminiReasoning(m.ReasoningDetails)
-			for _, tc := range m.ToolCalls {
-				signed = signed || hasOpenRouterGeminiSignature(tc.ExtraContent)
-			}
-			if !signed {
-				return true
-			}
-			continue
-		}
+		// Gemini signs a parallel-call group, not every sibling. Never carry
+		// that signature across separate assistant messages. The native Gemini
+		// adapter restores it from the tool call id it signed, in either of its
+		// id forms. OpenRouter instead restores opaque extra_content or
+		// reasoning_details, never these ids.
+		signed := aggregator && hasOpenRouterGeminiReasoning(m.ReasoningDetails)
 		for _, tc := range m.ToolCalls {
-			if !strings.Contains(tc.ID, signedToolCallMarker) {
-				return true
+			if aggregator {
+				signed = signed || hasOpenRouterGeminiSignature(tc.ExtraContent)
+			} else {
+				signed = signed || gemini.IsSignedToolCallID(tc.ID)
 			}
+		}
+		if !signed {
+			return true
 		}
 	}
 	return false
