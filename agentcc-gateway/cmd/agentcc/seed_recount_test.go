@@ -43,8 +43,9 @@ type loggedCalls struct {
 	malformed string
 	reads     int
 	// before and after are called once, before and after the next answer for the
-	// spend.
+	// spend, that of during when it is set.
 	before, after func()
+	during        string
 }
 
 func newLoggedCalls(t *testing.T, calls ...paidCall) *loggedCalls {
@@ -106,16 +107,18 @@ func (p *loggedCalls) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.take(batch.Logs)
 		return
 	}
+	period, only := r.URL.Query().Get("period"), r.URL.Query().Get("org_id")
 	var before, after func()
 	p.set(func() {
-		before, after = p.before, p.after
-		p.before, p.after = nil, nil
+		if p.during == "" || p.during == period {
+			before, after = p.before, p.after
+			p.before, p.after = nil, nil
+		}
 		p.reads++
 	})
 	if before != nil {
 		before()
 	}
-	period, only := r.URL.Query().Get("period"), r.URL.Query().Get("org_id")
 	summary := &tenant.SpendSummary{Period: period, PeriodStart: logspool.PeriodStart(period, time.Now()).Format(time.RFC3339), Orgs: map[string]tenant.OrgSpendSummary{}}
 	p.set(func() {
 		for _, l := range p.logs {
@@ -811,7 +814,7 @@ func TestTheCountersInRedisHaveTheCallsDuringTheSecondRead(t *testing.T) {
 				g.seeder.budgetPlugin.MarkSpendSeeded() // the start is over
 				g.changed(recountOrg, budgets)
 				plane.set(func() {
-					plane.status = 0
+					plane.status, plane.during = 0, "daily"
 					plane.after = func() {
 						for _, one := range calls(later, "meanwhile", call) {
 							g.call(one)
