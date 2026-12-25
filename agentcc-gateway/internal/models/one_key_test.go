@@ -236,6 +236,23 @@ func TestOnlyText(t *testing.T) {
 	}
 }
 
+func TestTextPartsOnly(t *testing.T) {
+	for in, want := range map[string][]string{
+		`"a"`: {`"a"`},
+		`[{"type":"text","text":"a","n":1}, {"type":"image_url"}]`:                                 {`[{"type":"text","text":"a","n":1}]`},
+		`[{"type":"text","text":"a"},{"type":"new","title":"b"},{"type":"refusal","refusal":"c"}]`: {`[{"type":"text","text":"a"}]`, "b", "c"},
+		`[{"text":"a","title":"abc"}]`:                                                             {`[{"type":"text","text":"a"}]`, "abc"}, // as long as before
+		`[{"type":"text","type":"new","text":"a"},"b"]`:                                            {``, "a", "b"},
+		`{"type":"new","title":"b"}`:                                                               {``, "b"},
+		`[{"type":"text","text":{"value":"a"}},{"text":""}]`:                                       {`[{"text":""}]`, "a"},
+	} {
+		content, texts := TextPartsOnly(json.RawMessage(in))
+		if got := append([]string{string(content)}, texts...); !slices.Equal(got, want) {
+			t.Errorf("%s: got %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestWithoutRefusals(t *testing.T) {
 	for _, tc := range []struct{ in, want, refusals string }{
 		{`"a"`, `"a"`, ""}, {``, ``, ""}, {`null`, `null`, ""}, {`[{"type":"text","text":"a"}]`, `[{"type":"text","text":"a"}]`, ""},

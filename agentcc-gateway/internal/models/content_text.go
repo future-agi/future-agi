@@ -1,6 +1,7 @@
 package models
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -241,23 +242,18 @@ func RewriteContent(raw json.RawMessage, rewrite func(text string) string) (cont
 // strings, parts of the types in textTypes, and parts of no type that hold a
 // text. It is the empty string when no part is left.
 func OnlyText(raw json.RawMessage) json.RawMessage {
-	texts := 0
-	w := contentWalk{raw: raw, text: func(start, end int) {
-		if end-start > len(`""`) {
-			texts++
+	content := mapParts(raw, func(part json.RawMessage) json.RawMessage {
+		w := contentWalk{raw: part}
+		switch part[0] {
+		case '"':
+			return part
+		case '{':
+			typ := w.partType(0)
+			if slices.Contains(textTypes, typ) || typ == "" && len(w.plainText(0)) > len(`""`) {
+				return part
+			}
 		}
-	}}
-	content := keepParts(raw, func(start, _ int) bool {
-		if raw[start] != '{' {
-			return raw[start] == '"'
-		}
-		typ := w.partType(start)
-		if typ != "" {
-			return slices.Contains(textTypes, typ)
-		}
-		texts = 0
-		w.object(start, []string{"text"}, false)
-		return texts > 0
+		return nil
 	})
 	if content == nil && len(raw) > 0 {
 		return json.RawMessage(`""`)
@@ -267,47 +263,93 @@ func OnlyText(raw json.RawMessage) json.RawMessage {
 
 // WithoutRefusals is raw, a message's content, without its refusal parts, nil
 // when no other part is left, and their texts.
-func WithoutRefusals(raw json.RawMessage) (content json.RawMessage, refusals []string) {
-	w := contentWalk{raw: raw}
-	content = keepParts(raw, func(start, end int) bool {
-		if raw[start] != '{' || w.partType(start) != "refusal" {
-			return true
+func WithoutRefusals(raw json.RawMessage) (content json.RawMessage, texts []string) {
+	content = mapParts(raw, func(part json.RawMessage) json.RawMessage {
+		w := contentWalk{raw: part}
+		if part[0] != '{' || w.partType(0) != "refusal" {
+			return part
 		}
-		text, _ := ContentText(raw[start:end])
-		refusals = append(refusals, text)
-		return false
+		EachText(part, func(text string) { texts = append(texts, text) })
+		return nil
 	})
-	return content, refusals
+	return content, texts
 }
 
-// keepParts is raw, a message's content, with the parts, from start to end in
-// raw, that keep says yes to: raw itself when it does to all, or when raw has no
+// TextPartsOnly is raw, a message's content, with only its text parts, those of
+// the type text or of no type that have a text field, nil when there is none, and
+// the other texts of the content. A part of no type with other texts is left as
+// a text part.
+func TextPartsOnly(raw json.RawMessage) (content json.RawMessage, texts []string) {
+	content = mapParts(raw, func(part json.RawMessage) json.RawMessage {
+		var own []string
+		EachText(part, func(text string) { own = append(own, text) })
+		w := contentWalk{raw: part}
+		var plain json.RawMessage
+		if part[0] == '{' {
+			if typ := w.partType(0); typ == "text" || typ == "" {
+				plain = w.plainText(0)
+			}
+		}
+		if plain == nil {
+			texts = append(texts, own...)
+			return nil
+		}
+		if text := string(jsonKeyName(plain)); text != "" {
+			i := slices.Index(own, text)
+			own = slices.Delete(own, i, i+1)
+		}
+		if len(own) == 0 {
+			return part
+		}
+		texts = append(texts, own...)
+		return slices.Concat(json.RawMessage(`{"type":"text","text":`), plain, json.RawMessage(`}`))
+	})
+	return content, texts
+}
+
+// plainText is the text field of the object at pos when it is a string, the last
+// one if it is repeated, else nil.
+func (w *contentWalk) plainText(pos int) (text json.RawMessage) {
+	for pos = skipJSONWS(w.raw, pos+1); w.raw[pos] != '}'; pos = nextJSONMember(w.raw, pos) {
+		keyEnd := skipJSONString(w.raw, pos)
+		field, _ := TextField(jsonKeyName(w.raw[pos:keyEnd]), false)
+		pos = jsonMemberValue(w.raw, keyEnd)
+		end := skipJSONValue(w.raw, pos)
+		if field == "text" && w.raw[pos] == '"' {
+			text = w.raw[pos:end]
+		}
+		pos = end
+	}
+	return text
+}
+
+// mapParts is raw, a message's content, with each part as edit gives it, without
+// those it gives nil for: raw itself when edit changes none, or when raw has no
 // parts, and nil when no part is left.
-func keepParts(raw json.RawMessage, keep func(start, end int) bool) json.RawMessage {
+func mapParts(raw json.RawMessage, edit func(part json.RawMessage) json.RawMessage) json.RawMessage {
 	pos := skipJSONWS(raw, 0)
 	if pos == len(raw) || raw[pos] != '[' && raw[pos] != '{' || !json.Valid(raw) {
 		return raw
 	}
 	if raw[pos] == '{' {
-		if keep(pos, skipJSONValue(raw, pos)) {
-			return raw
-		}
-		return nil
+		return edit(raw[pos:skipJSONValue(raw, pos)])
 	}
-	out, dropped := json.RawMessage{'['}, false
+	out, changed := json.RawMessage{'['}, false
 	for pos = skipJSONWS(raw, pos+1); raw[pos] != ']'; pos = nextJSONMember(raw, pos) {
 		start := pos
-		if pos = skipJSONValue(raw, pos); !keep(start, pos) {
-			dropped = true
+		pos = skipJSONValue(raw, pos)
+		part := edit(raw[start:pos])
+		changed = changed || !bytes.Equal(part, raw[start:pos])
+		if part == nil {
 			continue
 		}
 		if len(out) > 1 {
 			out = append(out, ',')
 		}
-		out = append(out, raw[start:pos]...)
+		out = append(out, part...)
 	}
 	switch {
-	case !dropped:
+	case !changed:
 		return raw
 	case len(out) == 1:
 		return nil
