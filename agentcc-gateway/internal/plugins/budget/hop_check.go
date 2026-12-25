@@ -32,6 +32,7 @@ func (p *Plugin) CheckHop(ctx context.Context, rc *models.RequestContext, provid
 	if model == "" || models.PlatformFunded(rc) || rc.Flags.NoSpend {
 		return nil
 	}
+	sent := model
 	model = budgetpkg.CanonicalModel(model)
 	id := extractIdentity(rc)
 	if p.enabled && p.tracker != nil {
@@ -45,8 +46,13 @@ func (p *Plugin) CheckHop(ctx context.Context, rc *models.RequestContext, provid
 		var est float64
 		longPrompt := false
 		if p.estimate != nil && isChat(rc) && rc.Request != nil {
-			if e := p.estimate(ctx, rc, Attempt{Provider: providerID, Model: model, FullOutput: true}); e.State == Estimated && e.USD > 0 {
-				est, longPrompt = e.USD, e.LongPrompt
+			// A provider can have a price for the name that is sent, and none for
+			// the one without its first part: openai/gpt-4o at a router.
+			for _, name := range []string{sent, model} {
+				if e := p.estimate(ctx, rc, Attempt{Provider: providerID, Model: name, FullOutput: true}); e.State == Estimated && e.USD > 0 {
+					est, longPrompt = e.USD, e.LongPrompt
+					break
+				}
 			}
 		}
 		var result budgetpkg.CheckResult
