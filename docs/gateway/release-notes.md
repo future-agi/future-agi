@@ -2768,6 +2768,38 @@ With Redis, the gateway serves the tools of MCP servers whose shared token or
 API key is kept in the credential vault. Without Redis, a removal holds on the
 gateway that got it.
 
+### MCP: tool approvals and tool call limits work on every virtual server
+
+- A virtual server that is created or changed in the console now gets an id, and
+  keeps it. `update-config` answers 400 when a request sets or changes an id.
+- For a virtual server that is stored without an id, the gateway uses its name.
+  Its tool approvals and its tool call limits then work without a new save. Each
+  virtual server has its own approvals and counters.
+- When another virtual server of the organization has that name as its id, the
+  gateway does not guess. A call that needs an approval or has a limit is refused
+  with `policy_unavailable`, and the gateway's log says which virtual server has no
+  id. The same holds for a name with more than 64 characters. To give it an id, save
+  the organization's MCP settings in the console.
+
+Proof: `TestVirtualServersWithoutAnIDKeepTheirOwnApprovals`,
+`TestVirtualServersWithoutAnIDKeepTheirOwnLimits`,
+`TestAVirtualServerWhoseNameIsAnotherOnesID`,
+`agentcc/tests/test_mcp_console_virtual_server_ids.py`.
+
+**Who notices:** organizations with approvals or tool call limits on a virtual
+server from the console, and API clients that create a virtual server through
+`update-config` with an id of their own, or with a new name that does not match
+`^[a-z0-9][a-z0-9-]{0,62}$`: they get a 400 now. **What to do:** such a client
+leaves the id out and uses a name of that form. Everyone else does nothing.
+
+When a stored virtual server gets its id, this happens once:
+
+- Its rate counters and the calls per run of one tool start again. The total of
+  calls per run continues.
+- An approval that waits or is already given no longer counts. The call must ask
+  again.
+- With flat tool names, the owner of a name that two servers share is chosen again.
+
 ### Provider type defaults before validation
 
 **PROVIDER-PRESET-ORDER-1.** A config.yaml provider's `type` now fills preset
