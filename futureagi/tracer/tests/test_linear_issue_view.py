@@ -898,9 +898,7 @@ def test_link_written_during_linear_call_is_kept_and_reported_as_already_linked(
 
     try:
         with (
-            patch(
-                "tracer.views.feed.linear_issue_view.logger.error"
-            ) as mock_log_error,
+            patch("tracer.views.feed.linear_issue_view.logger.error") as mock_log_error,
             patch(
                 "integrations.services.linear_service.requests.post",
                 side_effect=_simulate_concurrent_link,

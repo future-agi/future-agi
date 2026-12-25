@@ -13,6 +13,8 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db.models import F, Q
 from django.utils import timezone
+from django_redis.exceptions import ConnectionInterrupted
+from redis.exceptions import RedisError
 from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -48,6 +50,7 @@ from tracer.views.feed._permissions import (
 logger = structlog.get_logger(__name__)
 
 _LINEAR_LINK_CLAIM_TTL_SECONDS = 45
+_LINK_CLAIM_CACHE_ERRORS = (ConnectionInterrupted, RedisError, OSError)
 
 ERROR_RESPONSES = {
     400: ApiErrorResponseSerializer,
@@ -300,11 +303,18 @@ def _already_linked_response(gm: GeneralMethods, cluster: TraceErrorGroup):
     )
 
 
+def _refresh_already_linked_response(gm: GeneralMethods, cluster: TraceErrorGroup):
+    cluster.refresh_from_db(fields=["external_issue_url", "external_issue_id"])
+    if cluster.external_issue_url:
+        return _already_linked_response(gm, cluster)
+    return None
+
+
 def _release_link_claim(claim_key: str, claim_token: str, cluster_id: str) -> None:
     try:
         if cache.get(claim_key) == claim_token:
             cache.delete(claim_key)
-    except Exception as exc:
+    except _LINK_CLAIM_CACHE_ERRORS as exc:
         logger.warning(
             "linear_issue_claim_release_failed",
             cluster_id=cluster_id,
@@ -386,7 +396,7 @@ class CreateLinearIssueView(ErrorFeedLicenseRequired, APIView):
                 claim_token,
                 timeout=_LINEAR_LINK_CLAIM_TTL_SECONDS,
             )
-        except Exception as exc:
+        except _LINK_CLAIM_CACHE_ERRORS as exc:
             logger.warning(
                 "linear_issue_claim_unavailable",
                 cluster_id=cluster_id,
@@ -405,9 +415,9 @@ class CreateLinearIssueView(ErrorFeedLicenseRequired, APIView):
             )
 
         try:
-            cluster.refresh_from_db(fields=["external_issue_url", "external_issue_id"])
-            if cluster.external_issue_url:
-                return _already_linked_response(self._gm, cluster)
+            already_linked = _refresh_already_linked_response(self._gm, cluster)
+            if already_linked is not None:
+                return already_linked
 
             f6_owned = is_grouping_issue(cluster.pk)
             if f6_owned:
@@ -421,11 +431,9 @@ class CreateLinearIssueView(ErrorFeedLicenseRequired, APIView):
                         protect_on_intent=True,
                     )
                 except GroupingHumanEditUnavailable:
-                    cluster.refresh_from_db(
-                        fields=["external_issue_url", "external_issue_id"]
-                    )
-                    if cluster.external_issue_url:
-                        return _already_linked_response(self._gm, cluster)
+                    already_linked = _refresh_already_linked_response(self._gm, cluster)
+                    if already_linked is not None:
+                        return already_linked
                     return self._gm.not_found(f"Cluster {cluster_id} not found")
 
             try:
@@ -451,17 +459,15 @@ class CreateLinearIssueView(ErrorFeedLicenseRequired, APIView):
                         lambda current: _set_linear_issue_link(current, issue),
                     )
                 except GroupingHumanEditUnavailable:
-                    cluster.refresh_from_db(
-                        fields=["external_issue_url", "external_issue_id"]
-                    )
+                    already_linked = _refresh_already_linked_response(self._gm, cluster)
                     logger.error(
                         "linear_issue_link_conflict",
                         cluster_id=cluster_id,
                         orphan_issue_id=issue["identifier"],
                         orphan_issue_url=issue["url"],
                     )
-                    if cluster.external_issue_url:
-                        return _already_linked_response(self._gm, cluster)
+                    if already_linked is not None:
+                        return already_linked
                     return self._gm.bad_request("Failed to link Linear issue")
             else:
                 updated = TraceErrorGroup.objects.filter(
@@ -473,17 +479,15 @@ class CreateLinearIssueView(ErrorFeedLicenseRequired, APIView):
                     updated_at=timezone.now(),
                 )
                 if updated == 0:
-                    cluster.refresh_from_db(
-                        fields=["external_issue_url", "external_issue_id"]
-                    )
+                    already_linked = _refresh_already_linked_response(self._gm, cluster)
                     logger.error(
                         "linear_issue_link_conflict",
                         cluster_id=cluster_id,
                         orphan_issue_id=issue["identifier"],
                         orphan_issue_url=issue["url"],
                     )
-                    if cluster.external_issue_url:
-                        return _already_linked_response(self._gm, cluster)
+                    if already_linked is not None:
+                        return already_linked
                     return self._gm.bad_request("Failed to link Linear issue")
 
             logger.info(
