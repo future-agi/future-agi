@@ -36,13 +36,13 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 	// (resolveRoute, AnthropicMessages, and an async job's clone carries it),
 	// so this only ever fixes one for a request that reached dispatch without
 	// routing, from its state before any attempt (fallback_plan.go).
-	fixFallbackRoute(rc)
+	h.fixFallbackRoute(rc)
 	if rc.Flags.AdmissionDryRun != nil {
 		return provider, nil
 	}
 	// Fix the request's fallback route before any attempt or failover rewrites
 	// rc.Request.Model (no-op if routing already fixed it).
-	fixFallbackRoute(rc)
+	h.fixFallbackRoute(rc)
 
 	// Determine effective failover: org routing config takes priority over global.
 	effectiveFailover := h.effectiveFailover(orgCfg)
@@ -71,7 +71,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 		activeProvider := provider
 		err := h.retryRoutedCall(ctx, orgCfg, false, models.AttemptPrimary, nil, func(kind models.AttemptKind, previous error) error {
 			return h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, activeProvider, func() error {
-				attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, originalModel)
+				attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, rc.Model, originalModel)
 				defer attemptCancel()
 				var err error
 				resp, err = h.callChat(attemptCtx, rc, activeProvider, rc.Provider, kind, previous)
@@ -157,7 +157,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 				var fbResp *models.ChatCompletionResponse
 				fbCallErr := h.retryRoutedCall(ctx, orgCfg, false, fallbackKind(rc), lastErr, func(kind models.AttemptKind, previous error) error {
 					return h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, fbProvider, func() error {
-						attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, resolvedModel)
+						attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, fbModel, resolvedModel)
 						defer attemptCancel()
 						var err error
 						fbResp, err = h.callChat(attemptCtx, rc, fbProvider, fbProviderID, kind, previous)
@@ -377,7 +377,7 @@ func clearDispatchedWithoutUsage(rc *models.RequestContext) {
 // over its providers, which tries the chain on any error. key is the model
 // fo's router knows the request by.
 func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.RequestContext, fo, effective *routing.Failover, orgCfg *tenant.OrgConfig, of *orgFailover, key string) (providers.Provider, error) {
-	originalModel := rc.Request.Model
+	originalModel, routedProvider := rc.Request.Model, rc.Provider
 	originalOverride := rc.Flags.UpstreamOverride
 	originalGroupModel := rc.Flags.FallbackAccessGroupModel
 	orgID := rc.Metadata["org_id"]
@@ -429,7 +429,11 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 			// The model's own timeout (model_timeouts) bounds each attempt,
 			// as on the plain path: an attempt it cuts is a 504 the failover
 			// and the model fallbacks move on from.
-			attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, model)
+			asked := ""
+			if providerID == routedProvider && model == originalModel {
+				asked = rc.Model
+			}
+			attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, asked, model)
 			defer attemptCancel()
 			resp, err := h.callChat(attemptCtx, rc, p, providerID, kind, hops.lastErr)
 			err = wrapAttemptTimeout(ctx, attemptCtx, err)
@@ -532,7 +536,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 					}
 					var fbResp *models.ChatCompletionResponse
 					fbCallErr := h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, fbProvider, func() error {
-						attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, resolvedModel)
+						attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, fbModel, resolvedModel)
 						defer attemptCancel()
 						var err error
 						fbResp, err = h.callChat(attemptCtx, rc, fbProvider, fbProviderID, fallbackKind(rc), lastErr)
