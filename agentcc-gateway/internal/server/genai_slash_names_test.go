@@ -1,13 +1,18 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -64,6 +69,59 @@ func TestGenAISlashNameOfAnOrganizationsOwnProvider(t *testing.T) {
 				t.Fatalf("status = %d, groq was called %q: %s", w.Code, seen, w.Body)
 			}
 		})
+	}
+}
+
+// A listed name that a conditional route sends to another provider is refused
+// for a key with access groups, as on chat; a key without them is served.
+func TestGenAIListedNameSentToAnotherProviderIsHeldToChatsRules(t *testing.T) {
+	off := false
+	for _, model := range []string{"vertex_ai/gemini-3.8-pro", "team/vendor/hidden"} {
+		for _, grouped := range []bool{true, false} {
+			for _, route := range []struct{ name, path, body string }{
+				{"chat", "/v1/chat/completions", ikmChat(model, "")},
+				{"gemini", "/v1beta/models/" + model + ":generateContent", okGenAI},
+			} {
+				t.Run(fmt.Sprintf("%s/groups %v/%s", model, grouped, route.name), func(t *testing.T) {
+					up := newIKMUpstream(t)
+					cfg := config.DefaultConfig()
+					cfg.Auth.Enabled = true
+					cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "internal", Key: ikmInternalKey, KeyType: "internal"}}
+					if grouped {
+						cfg.Auth.Keys[0].Metadata = map[string]string{"access_groups": "g1"}
+						cfg.Routing.AccessGroups = config.AccessGroupsConfig{"g1": {Models: []string{model}}}
+					}
+					cfg.Providers["lists-it"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "k1", APIFormat: "openai", Models: []string{model}, AutoDiscover: &off}
+					cfg.Providers["elsewhere"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "k2", APIFormat: "openai", Models: []string{"m-listed"}, AutoDiscover: &off}
+					cfg.Routing.ConditionalRoutes = []config.ConditionalRouteConfig{{
+						Name:      "elsewhere",
+						Condition: config.ConditionConfig{Field: "model", Op: "$eq", Value: model},
+						Action:    config.RouteActionConfig{Provider: "elsewhere"},
+					}}
+					registry, err := providers.NewRegistry(cfg)
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { registry.Close() })
+					keyStore := auth.NewKeyStore(cfg.Auth)
+					srv := New(cfg, "", registry, pipeline.NewEngine(authplugin.New(keyStore, true)), keyStore, nil, nil, nil, testModelDBPtr(), nil, nil)
+					releaseTestServer(t, srv)
+					srv.ready.Store(true)
+
+					w := ikmPost(srv, route.path, route.body)
+					want, calls := http.StatusOK, 1
+					if grouped {
+						want, calls = http.StatusForbidden, 0
+					}
+					if w.Code != want || up.count() != calls {
+						t.Fatalf("status = %d, want %d; provider calls = %d, want %d: %s", w.Code, want, up.count(), calls, w.Body)
+					}
+					if served := w.Header().Get("x-agentcc-provider"); !grouped && served != "elsewhere" {
+						t.Errorf("served by %q, want the provider of the conditional route", served)
+					}
+				})
+			}
+		}
 	}
 }
 
