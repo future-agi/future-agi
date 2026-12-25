@@ -562,3 +562,123 @@ func TestDropsOfARequestOverResponses(t *testing.T) {
 		t.Errorf("without tools: route %q, drops %v", route, drops)
 	}
 }
+
+// The call's place goes back when the stream of the caller's own request is closed, and
+// at once when there is no stream.
+func TestAResponseGivesItsPlaceBack(t *testing.T) {
+	free := func(p *Provider) bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		if p.acquireSemaphore(ctx) != nil {
+			return false
+		}
+		p.releaseSemaphore()
+		return true
+	}
+	a := &azureResource{refuse: always}
+	ts := httptest.NewServer(a)
+	t.Cleanup(ts.Close)
+	p, err := New("azure", config.ProviderConfig{BaseURL: ts.URL, APIKey: "test-api-key", MaxConcurrent: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, status, err := p.StreamResponse(context.Background(), []byte(`{"model":"d","stream":true,"input":"hi"}`))
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("stream: %d %v", status, err)
+	}
+	if free(p) {
+		t.Error("the place is free while the stream is open")
+	}
+	stream.Close()
+	if !free(p) {
+		t.Error("the place is not free after the stream was closed")
+	}
+	a.responsesStatus, a.responsesError = http.StatusBadRequest, `{"error":{"message":"synthetic"}}`
+	for _, body := range []string{`{"model":"d","stream":true}`, `{"model":"d"}`} {
+		if strings.Contains(body, "stream") {
+			_, status, err = p.StreamResponse(context.Background(), []byte(body))
+		} else {
+			_, status, err = p.CreateResponse(context.Background(), []byte(body))
+		}
+		if err == nil || status != http.StatusBadRequest || !free(p) {
+			t.Errorf("%s: status %d, error %v, place free %v", body, status, err, free(p))
+		}
+	}
+}
+
+func TestResponsesBindingNamesTheResourceAndTheKey(t *testing.T) {
+	bind := func(id string, cfg config.ProviderConfig) string {
+		p, err := New(id, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		binding := p.ResponsesBinding(context.Background())
+		if binding == "" || strings.Contains(binding, "fixture") {
+			t.Fatalf("binding %q", binding)
+		}
+		return binding
+	}
+	cfg := config.ProviderConfig{BaseURL: "https://one.fixture.invalid", APIKey: "fixture-a"}
+	want := bind("azure", cfg)
+	if bind("azure", cfg) != want {
+		t.Error("the same entry has another binding")
+	}
+	for name, got := range map[string]string{
+		"another entry":    bind("azure-2", cfg),
+		"another resource": bind("azure", config.ProviderConfig{BaseURL: "https://two.fixture.invalid", APIKey: "fixture-a"}),
+		"another key":      bind("azure", config.ProviderConfig{BaseURL: "https://one.fixture.invalid", APIKey: "fixture-b"}),
+		"another header":   bind("azure", config.ProviderConfig{BaseURL: "https://one.fixture.invalid", APIKey: "fixture-a", Headers: map[string]string{"x-project": "p"}}),
+	} {
+		if got == want {
+			t.Errorf("%s has the same binding", name)
+		}
+	}
+}
+
+// An answer that is longer than the gateway reads is an error, not a cut answer.
+func TestAResponseThatIsTooLongIsAnError(t *testing.T) {
+	for _, length := range []int{maxResponseBytes, maxResponseBytes + 1} {
+		a := &azureResource{refuse: always, responsesStatus: http.StatusOK, responsesError: strings.Repeat("x", length)}
+		answer, _, err := newResource(t, a).CreateResponse(context.Background(), []byte(`{"model":"d"}`))
+		if tooLong := length > maxResponseBytes; (err != nil) != tooLong || !tooLong && len(answer) != length {
+			t.Errorf("%d bytes: got %d, error %v", length, len(answer), err)
+		}
+	}
+}
+
+// What a caller's own request shows about the resource is remembered, for chat too. A
+// 404 for something that the request names shows nothing.
+func TestARefusedResponseTeachesThatTheAPIIsMissing(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		status        int
+		body          string
+		lacks, cannot bool
+	}{
+		{"no such address", http.StatusNotFound, `{"error":{"code":"404","message":"Resource not found"}}`, true, true},
+		{"the same in words only", http.StatusNotFound, `{"error":{"message":"Resource not found."}}`, true, true},
+		{"the model", http.StatusBadRequest, `{"error":{"code":"OperationNotSupported","message":"The responses operation does not work with the specified model, d."}}`, true, true},
+		{"no deployment", http.StatusNotFound, `{"error":{"code":"DeploymentNotFound","message":"The API deployment for this resource does not exist."}}`, false, true},
+		{"no file", http.StatusNotFound, `{"error":{"code":"not_found","message":"No file with the id file-1 was found."}}`, false, true},
+		{"the key", http.StatusUnauthorized, `{"error":{"code":"401","message":"Access denied"}}`, false, true},
+		{"the right", http.StatusForbidden, `{"error":{"code":"403","message":"forbidden"}}`, false, true},
+		{"the request", http.StatusBadRequest, `{"error":{"code":"invalid_value","message":"input is wrong"}}`, false, false},
+		{"the rate", http.StatusTooManyRequests, `{"error":{"code":"429","message":"slow down"}}`, false, false},
+		{"the server", http.StatusInternalServerError, `{"error":{"code":"500","message":"broken"}}`, false, false},
+	} {
+		eachWay(t, func(t *testing.T, stream bool) {
+			t.Run(tc.name, func(t *testing.T) {
+				p := newResource(t, &azureResource{refuse: always, responsesStatus: tc.status, responsesError: tc.body})
+				var err error
+				if stream {
+					_, _, err = p.StreamResponse(context.Background(), []byte(`{"model":"d","stream":true}`))
+				} else {
+					_, _, err = p.CreateResponse(context.Background(), []byte(`{"model":"d"}`))
+				}
+				if err == nil || p.LacksResponses("azure/d") != tc.lacks || p.CannotServeResponses(err) != tc.cannot || p.LacksResponses("azure/other") {
+					t.Errorf("lacks %v, cannot serve %v, error %v", p.LacksResponses("azure/d"), p.CannotServeResponses(err), err)
+				}
+			})
+		})
+	}
+}

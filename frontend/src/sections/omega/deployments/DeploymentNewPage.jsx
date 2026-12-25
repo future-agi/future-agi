@@ -47,7 +47,7 @@ import {
   recordEdits,
   redeployBase,
 } from "./lib/redeploy";
-import { replicaCapOf } from "./lib/scalingTracing";
+import { replicaCapOf, saysReplicaLimit } from "./lib/scalingTracing";
 import { settingsProblems } from "./lib/settingsForm";
 import { useDeploymentLimits } from "./lib/useDeploymentLimits";
 import { useDeploymentPlan } from "./lib/useDeploymentPlan";
@@ -128,10 +128,16 @@ function Wizard({ linked = null, initialBundle = null }) {
   } = useRedeployTarget(linked, edits.name);
   // What the deployment's own detail says counts first, limit by limit.
   const serverLimits = { ...newLimits, ...current?.limits };
-  const replicaLimit = serverLimits.maxReplicas;
+  // Its number of replicas counts only with the word whose limit it is, and
+  // then the plan that the page reads adds nothing.
+  const isOwnLimit = saysReplicaLimit(current?.limits);
+  const { maxReplicas: replicaLimit, limitedBy } = isOwnLimit
+    ? current.limits
+    : newLimits;
+  const plan = isOwnLimit ? null : workspacePlan;
   const currentCap = useMemo(
-    () => replicaCapOf({ limit: replicaLimit, plan: workspacePlan }),
-    [replicaLimit, workspacePlan],
+    () => replicaCapOf({ limit: replicaLimit, limitedBy, plan }),
+    [replicaLimit, limitedBy, plan],
   );
   // The review shows, and Deploy sends, the settings and the server's limits as
   // they were read when the review opened; a version that appears meanwhile is
@@ -291,8 +297,9 @@ function Wizard({ linked = null, initialBundle = null }) {
           <SettingsStep
             value={settings}
             checks={checks}
-            plan={workspacePlan}
+            plan={plan}
             replicaLimit={replicaLimit}
+            limitedBy={limitedBy}
             grandfatheredMaxReplicas={existingMaxReplicas}
             replicaFiles={replicaFiles}
             tracesSent={tracesSent}
