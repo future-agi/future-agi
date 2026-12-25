@@ -838,6 +838,39 @@ Proof: `TestAccountPoolTestNamesTheProvidersReason`,
 **Who notices:** people who test a connected account, and a client that matches
 the text of `error.message`. **What to do:** match `upstream_status` instead.
 
+### The action `redact` applies on every route
+
+- `pii-detection`, `secret-detection` and `keyword-blocklist` can take the action
+  `redact`: as an organization check, in a key policy in Enforce mode, and as a rule
+  in the gateway's config file. The provider then gets the request without what the
+  check found in message texts and tool-call arguments, on every route.
+- When such a check fails or times out, `fail_open` decides, as with `block`: off,
+  the request gets 503 `guardrail_unavailable`; on, it goes on and the log records
+  the failure.
+- A request with a part that no check can read (audio, a document, token ids, tool
+  arguments nested too deep) gets 403 `request_unavailable`, as with `block`.
+- A realtime speech session cannot rewrite text. When `redact` applies to what the
+  client sends, the session is refused before it opens: 403
+  `realtime_guardrail_unsupported`.
+- `secret-detection` and `keyword-blocklist` also rewrite the arguments of tool calls.
+  With a `remediation` of their own they follow the same rules on every route.
+- For a key policy, a masked value that the gateway cannot take out of the body is
+  refused in every spelling, as it was in the plain one: 403
+  `remediation_unavailable`. This holds for `pii-detection` with a `remediation` too.
+- `redact` rewrites requests, not answers. Under Monitor, `log-only` and `async` it
+  records and changes nothing.
+
+Proof: `TestKeyPolicyRedactReachesPassThroughUpstream`,
+`TestRequestCheck_FailedRedactFollowsFailOpenOnEveryRoute`,
+`TestRequestCheck_OtherAPIsUnreadableInputIsRefused`,
+`TestFailedRedactFollowsFailOpen`, `TestRedact_ToolCallArguments`,
+`TestRealtimeSessionIsRefusedUnderRedact`, `TestRemovedWordsRemain`.
+
+**Who notices:** organizations that use the action `redact`, or a `remediation`, on
+requests. **What to do:** use `redact` only where a refusal is right for audio,
+documents and realtime sessions. Turn `fail_open` on where a failed check must not
+stop a request.
+
 ### All guardrail checks read a message part in one way
 
 - The checks of a chat message, and the rewrite of its text, now use the same

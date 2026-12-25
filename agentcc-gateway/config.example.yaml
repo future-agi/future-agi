@@ -861,7 +861,8 @@ guardrails:
   #   - name: "pii-detection"           # Must match a registered guardrail name
   #     stage: "pre"                    # "pre" (before provider) or "post" (after provider)
   #     mode: "sync"                    # "sync" (blocks pipeline) or "async" (fire-and-forget)
-  #     action: "block"                 # "block", "warn", or "log"
+  #     action: "block"                 # "block", "warn", "log", or "redact". redact rewrites requests, not
+  #                                     # answers; pii-detection, secret-detection and keyword-blocklist can do it
   #     threshold: 0.8                  # Score above this triggers the action
   #     timeout: 3s                     # Per-rule timeout override
   #     config:                         # Rule-specific config passed to the guardrail
