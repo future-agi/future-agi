@@ -54,3 +54,39 @@ func TestBedrockAnthropicStreamCacheTokens(t *testing.T) {
 	}
 	checkCacheUsage(t, chunk.Usage)
 }
+
+// Converse counts the cached tokens apart from inputTokens, as the Messages API
+// does, and splits the writes by how long they are kept.
+func TestBedrockConverseCacheTokens(t *testing.T) {
+	const usage = `"usage":{"inputTokens":10,"cacheReadInputTokens":40,"cacheWriteInputTokens":30,"outputTokens":5,"totalTokens":85,
+		"cacheDetails":[{"ttl":"1h","inputTokens":20},{"ttl":"5m","inputTokens":10}]}`
+	check := func(u *models.Usage) {
+		t.Helper()
+		checkCacheUsage(t, u)
+		if u.CacheCreation == nil || u.CacheCreation.OneHourTokens != 20 || u.CacheCreation.FiveMinuteTokens != 10 {
+			t.Errorf("writes by lifetime = %+v, want 20 for an hour and 10 for five minutes", u.CacheCreation)
+		}
+	}
+	var resp converseResponse
+	if err := json.Unmarshal([]byte(`{"output":{"message":{"role":"assistant","content":[{"text":"ok"}]}},"stopReason":"end_turn",`+usage+`}`), &resp); err != nil {
+		t.Fatal(err)
+	}
+	check(resp.Usage.toUsage())
+
+	state := newConverseStreamState("us.anthropic.claude")
+	chunk, _, err := state.parseConverseEvent(&eventStreamMessage{
+		Headers: map[string]string{":message-type": "event", ":event-type": "metadata"}, Payload: []byte(`{` + usage + `}`)})
+	if err != nil || chunk == nil {
+		t.Fatalf("metadata: chunk %v, err %v", chunk, err)
+	}
+	check(chunk.Usage)
+
+	// Without a cache nothing is said about one.
+	var plain converseUsage
+	if err := json.Unmarshal([]byte(`{"inputTokens":10,"outputTokens":5,"totalTokens":15}`), &plain); err != nil {
+		t.Fatal(err)
+	}
+	if u := plain.toUsage(); u.PromptTokens != 10 || u.PromptTokensDetails != nil || u.CacheCreation != nil {
+		t.Errorf("usage without a cache = %+v", u)
+	}
+}
