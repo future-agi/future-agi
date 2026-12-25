@@ -1917,6 +1917,33 @@ describe("a map label", () => {
       }),
     ).toBeInTheDocument();
   });
+
+  // More people asking is no fault, whatever way the group moved.
+  it("writes a group's growth in grey", () => {
+    const label = (text, up) => ({
+      key: text,
+      kind: "group",
+      name: "Refunds",
+      count: 79,
+      badge: { text, up },
+      group: { topic: { id: text, flags: {} } },
+      left: 0,
+      top: 0,
+    });
+    render(
+      <ThemeProvider theme={theme}>
+        <MapLabel
+          label={label("Grew +119%", true)}
+          unit="sessions"
+          onClick={vi.fn()}
+          onHover={vi.fn()}
+        />
+      </ThemeProvider>,
+    );
+    expect(screen.getByText("Grew +119%")).toHaveStyle({
+      color: theme.palette.text.secondary,
+    });
+  });
 });
 
 describe("a dot read over the map", () => {
