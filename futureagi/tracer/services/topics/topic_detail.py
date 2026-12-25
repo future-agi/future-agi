@@ -2608,7 +2608,16 @@ def _card_batch(ctx, props: list[dict]):
     )
 
 
+def _attributes_seen(ctx) -> int:
+    """Of how many attributes the page picks its cards for their gaps: those
+    the suggestions read. One for a card of the attribute a person picked."""
+    return len(ctx.split_found[0].by_read) if ctx.split_found else 1
+
+
 def _measure_card(ctx, prop: dict, filters=(), batch=None) -> dict | None:
+    """One card of the measure by an attribute's values. A value is worse
+    where the split says so and the gap is more than chance gives among the
+    card's values and the attributes looked at."""
     split = _optional("split")
     if split is None:
         return None
@@ -2668,14 +2677,22 @@ def _measure_card(ctx, prop: dict, filters=(), batch=None) -> dict | None:
                 "cut": value.get("cut"),
             }
         )
-    for item in values:
+    tables = []
+    for item, own in zip(values, measured, strict=True):
         others = [
             (o["value"], n)
             for o, n in zip(values, measured, strict=True)
             if o is not item and o["value"] is not None
         ]
         weight = sum(n for _, n in others)
-        item["rest"] = _r4(sum(v * n for v, n in others) / weight) if weight else None
+        total = sum(v * n for v, n in others)
+        item["rest"] = _r4(total / weight) if weight else None
+        tables.append((round((item["value"] or 0) * own), own, round(total), weight))
+    # Only a gap that was tested is called one: money, time and scores are not.
+    rate = unit == "pct"
+    told = apart(tables, _attributes_seen(ctx)) if rate else [False] * len(values)
+    for item, real in zip(values, told, strict=True):
+        item["worse"] = item["worse"] and real
     worst = None
     best_gap = None
     for item in values:
@@ -2885,12 +2902,23 @@ def _incidence_card(ctx, prop: dict, *, most: int | None = None) -> dict:
         n_scope = sum(scope_counts.values())
         n_topic = sum(topic_counts.values())
     values = []
-    for v, label, n, all_v, is_other, is_unset, cut in groups:
+    # Beyond what chance gives among the values and the attributes looked at.
+    told = apart(
+        [
+            (n, all_v, n_topic - n, n_scope - all_v)
+            for _, _, n, all_v, _, _, _ in groups
+        ],
+        _attributes_seen(ctx),
+    )
+    for (v, label, n, all_v, is_other, is_unset, cut), real in zip(
+        groups, told, strict=True
+    ):
         value = n / all_v if all_v else 0.0
         rest_all = n_scope - all_v
         rest = (n_topic - n) / rest_all if rest_all > 0 else 0.0
         worse = (
-            not is_other
+            real
+            and not is_other
             and not is_unset
             and n >= MIN_N
             and rest > 0

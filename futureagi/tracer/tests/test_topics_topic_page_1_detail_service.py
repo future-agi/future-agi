@@ -45,7 +45,7 @@ from tracer.models.topics import (
     TopicSessionFact,
     TopicStatus,
 )
-from tracer.services.topics import alerts, topic_detail
+from tracer.services.topics import alerts, stats, topic_detail
 
 pytestmark = pytest.mark.django_db
 
@@ -1166,6 +1166,67 @@ def test_a_measure_card_draws_the_topics_own_top_values(
     assert [v["label"] for v in named] == [f"r{n:02}" for n in range(10)]
     assert all(v["value"] == 1.0 for v in named)
     assert card["values"][-1]["label"] == "Other"
+
+
+def test_a_group_is_worse_only_beyond_what_chance_gives(
+    observe_project, config, monkeypatch
+):
+    """English 10 of 70 against 6 of 22 for the rest: 13 points apart, which
+    chance gives one time in five, stood in red. A cost is not tested."""
+    monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+    refunds = make_topic(observe_project, "Refund status")
+
+    def held(language, n, resolved, cost):
+        add_facts(
+            observe_project,
+            refunds,
+            n,
+            attrs={"language": language},
+            outcome=lambda i: "resolved" if i < resolved else "unresolved",
+            metrics={"cost_usd": cost},
+        )
+
+    def card(measure_id="resolution_rate"):
+        found = topic_detail.concentration_card(
+            observe_project,
+            refunds,
+            prop={"key": "language", "type": "attribute", "value_type": "string"},
+            kind="measure",
+            window=window(),
+            measure_id=measure_id,
+            unit_ids=None,
+            filters=[],
+        )
+        return found, {v["label"]: v for v in found["values"]}
+
+    held("English", 70, 10, 0.2)
+    held("Russian", 22, 6, 0.1)
+    found, values = card()
+    assert (values["English"]["value"], values["English"]["rest"]) == pytest.approx(
+        (10 / 70, 6 / 22), abs=1e-3
+    )
+    assert values["English"]["worse"] is False
+    assert (found["worst"], found["answer"]) == (None, "No clear gap")
+    found, values = card("cost_per_session")
+    assert values["English"]["value"] == pytest.approx(0.2)
+    assert (values["English"]["worse"], found["worst"]) == (False, None)
+    # As wide a gap on more of them is one.
+    held("Russian", 100, 40, 0.1)
+    found, values = card()
+    assert values["English"]["worse"] is True
+    assert found["worst"]["label"] == "English"
+
+
+def test_a_card_picked_for_its_gap_counts_the_attributes_looked_at():
+    """Of forty attributes one or more shows a gap that would pass alone."""
+    read = SimpleNamespace(by_read=dict.fromkeys(range(40)))
+    picked = topic_detail._attributes_seen(SimpleNamespace(split_found=[read]))
+    alone = topic_detail._attributes_seen(SimpleNamespace(split_found=[]))
+    assert (picked, alone) == (40, 1)
+    gap = [(10, 40, 40, 80)]
+    assert stats.apart(gap, alone) == [True]
+    assert stats.apart(gap, picked) == [False]
+    assert stats.apart([(5, 100, 60, 100)], picked) == [True]
 
 
 # ─── Auto-picked cards ───────────────────────────────────────────────────────

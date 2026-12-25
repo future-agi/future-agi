@@ -108,12 +108,14 @@ def bh(pvalues: list[float]) -> list[float]:
     return q
 
 
-def apart(tables: list[tuple[int, int, int, int]]) -> list[bool]:
+def apart(tables: list[tuple[int, int, int, int]], among: int = 1) -> list[bool]:
     """Whether each ``(k, n, k of the rest, n of the rest)``, the rate of one
     group of a whole against that of all the others, is apart by more than
     chance gives among all of the groups looked at (its BH q under
-    SIGNIFICANCE)."""
-    return [q < SIGNIFICANCE for q in bh([fisher_p(*table) for table in tables])]
+    SIGNIFICANCE). ``among``: of how many ways to group the whole this one was
+    picked for its gaps, each of which had as much chance to show one."""
+    found = bh([fisher_p(*table) for table in tables])
+    return [q * max(1, among) < SIGNIFICANCE for q in found]
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
