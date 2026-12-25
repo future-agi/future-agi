@@ -209,8 +209,22 @@ def test_the_short_answer_names_the_value_nearly_all_of_it_carries():
     }
     clusters = [_c("misheard", 100, share=0.2, lobes=[whole])]
     result = answer("short", clusters, UNITS)
-    assert result["text"] == "Misheard · 95% Spanish"
-    assert result["bad"] == "95% Spanish"
+    assert result["text"] == "Misheard · 95% in Spanish"
+    assert result["bad"] == "95% in Spanish"
+    # A part named after a request is that request's name.
+    whole["top_attrs"] = [{"key": "want", "v": "x", "v_label": "Refund status"}]
+    assert answer("short", clusters, UNITS)["bad"] == "95% Refund status"
+    # A value no plain words fit is left out: the line counts the group.
+    whole["top_attrs"] = [{"key": "channel", "v": "unknown", "v_label": "unknown"}]
+    assert answer("short", clusters, UNITS)["bad"] == "100 sessions"
+
+
+def test_the_answer_writes_a_long_name_in_full():
+    name = "Ignored Explicit Instructions and Constraints"
+    group = _c("ignored", 139, share=0.36)
+    group.update(name=name, short_name=map_read.short_name(name))
+    assert answer("short", [group], UNITS)["text"] == f"{name} · 139 sessions"
+    assert answer("did", [group], UNITS)["text"] == f"{name} · 139 sessions"
 
 
 def test_the_short_answer_leads_with_the_groups_stand_out_value():
@@ -246,6 +260,55 @@ def test_a_stand_out_value_is_one_clearly_more_common_in_the_group():
     assert set(found) == {"loop"}
     assert found["loop"]["v"] == "v2.4"
     assert found["loop"]["share"] == 0.9
+
+
+@pytest.mark.parametrize(
+    "key, value, other, sessions, words",
+    [
+        ("turn_number", 1, 4, True, "ended after one turn"),
+        ("turn_number", 3.0, 1, True, "ended after 3 turns"),
+        # Turns numbered from 0, and a run's own place in its conversation.
+        ("turn_number", 1, 0, True, "with turn number: 1"),
+        ("turn_number", 1, 4, False, "with turn number: 1"),
+        ("shop.returning_customer", True, False, True, "with returning customer: yes"),
+        ("shop.returning_customer", False, True, True, "with returning customer: no"),
+        ("language", "English", "Spanish", True, "in English"),
+        ("prompt_version", "v2.4", "v2.3", True, "Prompt v2.4"),
+    ],
+)
+def test_a_stand_out_value_is_said_with_its_property(
+    key, value, other, sessions, words
+):
+    def dot(cid, held, i):
+        return {"id": f"{cid}{i}", "cluster_id": cid, "attrs": {key: held}}
+
+    dots = [dot("loop", value if i < 18 else other, i) for i in range(20)]
+    dots += [dot("even", value if i < 54 else other, i) for i in range(180)]
+    found = map_read._standouts(dots, [key], sessions=sessions)
+    assert found["loop"]["v_label"] == words
+    result = answer("short", [_c("loop", 20)], UNITS, found)
+    assert result["text"] == f"Loop · 90% {words}"
+
+
+def test_a_value_with_no_plain_words_never_leads():
+    """A blank stands out most in the group; the language, with less of a
+    lead, is said instead, and with nothing else to say no value is."""
+
+    def dot(cid, blank, language, i):
+        attrs = {"channel": blank, "language": language}
+        return {"id": f"{cid}{i}", "cluster_id": cid, "attrs": attrs}
+
+    dots = [
+        dot("loop", "" if i < 19 else "web", "Spanish" if i < 15 else "English", i)
+        for i in range(20)
+    ]
+    dots += [
+        dot("even", "" if i < 9 else "web", "Spanish" if i < 45 else "English", i)
+        for i in range(180)
+    ]
+    found = map_read._standouts(dots, ["channel", "language"])
+    assert found["loop"]["v_label"] == "in Spanish"
+    assert "loop" not in map_read._standouts(dots, ["channel"])
 
 
 def test_the_feel_answer_names_the_largest_feeling_and_its_top_request():
