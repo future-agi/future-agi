@@ -28,6 +28,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
+	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/server"
@@ -101,7 +102,7 @@ func TestR7AgentBudgetWiring(t *testing.T) {
 	mdb.Store(server.BuildModelDB(nil, catalog.NewStore()))
 
 	d := &wiringDeps{cfg: cfg, registry: registry, redis: client, keyStore: keyStore, catalogStore: catalog.NewStore(),
-		plugins: []pipeline.Plugin{authplugin.New(keyStore, true)}}
+		plugins: []pipeline.Plugin{authplugin.New(keyStore, true), costplugin.New(true, mdb.Load, nil, nil)}}
 	d.seedInjected(mdb.Load)
 	d.step = "agentbudget"
 	if err := initAgentBudget(d); err != nil {

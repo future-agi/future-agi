@@ -843,7 +843,7 @@ function SettingsForm({ view, onCheckAgain }) {
             </Typography>
             <Typography typography="s2" color="text.secondary">
               {operator.allowNetwork
-                ? "Network is off by default. This setting lets people request a sandbox with networking; it does not by itself allow outbound traffic."
+                ? "Network is off by default. With this on, people can start a sandbox that reaches all public addresses, or only the ones they list, as far as this deployment allows it."
                 : "This deployment offers sandboxes without a network only."}
             </Typography>
           </Box>

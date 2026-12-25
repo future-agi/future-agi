@@ -99,6 +99,31 @@ func (e estimate) explain(refusal *models.APIError, leftMicros int64) *models.AP
 	return refusal
 }
 
+// maximumRefusal is the 402 of an attempt that can cost required, with available left of
+// the call's maximum. orgLimit says that the org's limit for credits is the one.
+func maximumRefusal(m *models.CallMaximum, required, available int64, orgLimit, lowerTokens bool) *models.APIError {
+	switch {
+	case orgLimit:
+		err := ErrCallCapExceeded(m.Scope, required, available, lowerTokens)
+		err.Message += " Your organization sets this cap (managed_models.max_call_cost_usd)."
+		return err
+	case !m.FromBudget:
+		return ErrCallCapExceeded(m.Scope, required, available, lowerTokens)
+	case m.Scope == "":
+		return errCallBudgetExhausted(required, available, lowerTokens)
+	}
+	return ErrBudgetExhausted(m.Scope, required, available)
+}
+
+// errCallCapUnknown is ErrCallCapUnenforceable for a model with a price, when
+// what is not known is another part of the most that the call can cost.
+func errCallCapUnknown(scope, model, what string) *models.APIError {
+	err := ErrCallCapUnenforceable(scope, model)
+	err.Message = fmt.Sprintf("The %s of model %q is not known, so the most that this call can cost is not known either, "+
+		"and its cost cap cannot be kept. Choose another model, or send the call without the cap.", what, model)
+	return err
+}
+
 // ErrCallCapUnenforceable is the 402 for a call to a model with no price
 // under a cap: its worst case cannot be known
 // (routing.agents.unpriced_under_cap=allow admits it).

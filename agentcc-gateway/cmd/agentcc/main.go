@@ -747,6 +747,7 @@ func main() {
 		}
 	}
 	if budgetPlugin != nil {
+		srv.SetBudgetLevelSpend(budgetPlugin.LevelSpend)
 		h := srv.Handlers()
 		budgetPlugin.SetAdmissionEstimator(orgAdmissionEstimator(
 			func(providerID, model, endpointID string) (models.PriceCard, bool) {
