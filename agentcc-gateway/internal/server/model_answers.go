@@ -43,12 +43,17 @@ func (h *Handlers) modelNotServed(rc *models.RequestContext, orgCfg *tenant.OrgC
 		return apiErr
 	}
 	if h.futureAGIModelWithCreditsOff(rc, orgCfg, model) {
-		return errFutureAGICreditsOff(model)
+		return notServed(errFutureAGICreditsOff(model))
 	}
 	if h.unknownModel(orgCfg, model) || h.orgListsOtherCase(rc, orgCfg, model) {
-		return errModelNotFound(model, h.modelSuggestions(rc, orgCfg, model))
+		return notServed(errModelNotFound(model, h.modelSuggestions(rc, orgCfg, model)))
 	}
-	return errModelNotAvailable(model)
+	return notServed(errModelNotAvailable(model))
+}
+
+func notServed(apiErr *models.APIError) *models.APIError {
+	apiErr.NotServed = true
+	return apiErr
 }
 
 // keyModelRestriction is the 403 model_not_permitted for a key whose

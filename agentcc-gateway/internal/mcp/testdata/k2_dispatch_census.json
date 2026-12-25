@@ -59,7 +59,7 @@
     "count": 1,
     "reason": "Codex upstream provider request uses account pool OAuth credential"
   },
-  "internal/accountpool/codex_upstream.go|*CodexUpstreamProvider.doRequest|Do": {
+  "internal/accountpool/codex_upstream.go|*CodexUpstreamProvider.doRequest|DoStream": {
     "count": 1,
     "reason": "Codex upstream provider HTTP dispatch"
   },
@@ -68,6 +68,10 @@
     "reason": "GitHub Copilot upstream chat request uses account pool Copilot session or GitHub Models OAuth bearer token"
   },
   "internal/accountpool/copilot_upstream.go|*CopilotUpstreamProvider.doChatRequest|Do": {
+    "count": 1,
+    "reason": "GitHub Copilot upstream chat HTTP dispatch"
+  },
+  "internal/accountpool/copilot_upstream.go|*CopilotUpstreamProvider.doChatRequest|DoStream": {
     "count": 1,
     "reason": "GitHub Copilot upstream chat HTTP dispatch"
   },
@@ -187,11 +191,11 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/cache/semantic_pinecone.go|*PineconeBackend.search|Do": {
+  "internal/cache/semantic_pinecone.go|*PineconeBackend.Search|Do": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/cache/semantic_pinecone.go|*PineconeBackend.set|Do": {
+  "internal/cache/semantic_pinecone.go|*PineconeBackend.Set|Do": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
@@ -207,11 +211,11 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/cache/semantic_qdrant.go|*QdrantBackend.search|Do": {
+  "internal/cache/semantic_qdrant.go|*QdrantBackend.Search|Do": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/cache/semantic_qdrant.go|*QdrantBackend.set|Do": {
+  "internal/cache/semantic_qdrant.go|*QdrantBackend.Set|Do": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
@@ -227,7 +231,7 @@
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
-  "internal/cache/semantic_weaviate.go|*WeaviateBackend.search|Do": {
+  "internal/cache/semantic_weaviate.go|*WeaviateBackend.Search|Do": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
@@ -235,7 +239,7 @@
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
-  "internal/cache/semantic_weaviate.go|*WeaviateBackend.set|Do": {
+  "internal/cache/semantic_weaviate.go|*WeaviateBackend.Set|Do": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
@@ -499,11 +503,11 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/providers/anthropic/anthropic.go|*Provider.StreamAnthropicMessage|Do": {
+  "internal/providers/anthropic/anthropic.go|*Provider.StreamAnthropicMessage|DoStream": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/providers/anthropic/anthropic.go|*Provider.StreamChatCompletion|Do": {
+  "internal/providers/anthropic/anthropic.go|*Provider.StreamChatCompletion|DoStream": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
@@ -523,7 +527,7 @@
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
-  "internal/providers/azure/azure.go|*Provider.CreateSpeech|Do": {
+  "internal/providers/azure/azure.go|*Provider.CreateSpeech|DoStream": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
@@ -535,7 +539,7 @@
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
-  "internal/providers/azure/azure.go|*Provider.StreamChatCompletion|Do": {
+  "internal/providers/azure/azure.go|*Provider.StreamChatCompletion|DoStream": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
@@ -551,7 +555,7 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/providers/bedrock/bedrock.go|*Provider.StreamChatCompletion|Do": {
+  "internal/providers/bedrock/bedrock.go|*Provider.StreamChatCompletion|DoStream": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
@@ -559,7 +563,7 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/providers/bedrock/converse.go|*Provider.streamChatCompletionConverse|Do": {
+  "internal/providers/bedrock/converse.go|*Provider.streamChatCompletionConverse|DoStream": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
@@ -575,7 +579,7 @@
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
-  "internal/providers/cohere/cohere.go|*Provider.StreamChatCompletion|Do": {
+  "internal/providers/cohere/cohere.go|*Provider.StreamChatCompletion|DoStream": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
@@ -587,11 +591,15 @@
     "count": 1,
     "reason": "Provider native HTTP relay transport"
   },
+  "internal/providers/common/stream.go|DoStream|Do": {
+    "count": 2,
+    "reason": "Sends the provider request that its caller built and set the headers of; each caller is listed by its own DoStream call."
+  },
   "internal/providers/deepgram/deepgram.go|*Provider.CreateSpeech|AuthorizationSet": {
     "count": 1,
     "reason": "Deepgram TTS provider sets provider API key Authorization header"
   },
-  "internal/providers/deepgram/deepgram.go|*Provider.CreateSpeech|Do": {
+  "internal/providers/deepgram/deepgram.go|*Provider.CreateSpeech|DoStream": {
     "count": 1,
     "reason": "Deepgram TTS provider HTTP dispatch"
   },
@@ -619,11 +627,11 @@
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
-  "internal/providers/gemini/gemini.go|*Provider.StreamChatCompletion|Do": {
+  "internal/providers/gemini/gemini.go|*Provider.StreamChatCompletion|DoStream": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
-  "internal/providers/gemini/gemini.go|*Provider.StreamGenerateContent|Do": {
+  "internal/providers/gemini/gemini.go|*Provider.StreamGenerateContent|DoStream": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
@@ -651,8 +659,12 @@
     "count": 1,
     "reason": "c2.6 existing OpenAI Decisions HTTP send with provider-owned key and no redirects, separate from MCP connector dispatch; exact function/count only."
   },
+  "internal/providers/openai/headers.go|*Provider.doStream|DoStream": {
+    "count": 1,
+    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
+  },
   "internal/providers/openai/headers.go|*Provider.do|Do": {
-    "count": 2,
+    "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
   "internal/providers/openai/openai.go|*Provider.ChatCompletion|AuthorizationSet": {
@@ -910,6 +922,10 @@
   "internal/redisstate/credits.go|*CreditStore.SettleKeyHold|Do": {
     "count": 1,
     "reason": "Redis circuit breaker Do call for key hold settlement"
+  },
+  "internal/redisstate/credits.go|*CreditStore.TopUpMicros|Do": {
+    "count": 1,
+    "reason": "Redis circuit breaker Do call for idempotent prepaid key credit top-up on the gateway's own Redis, not an MCP HTTP sender; exact function/count only."
   },
   "internal/redisstate/envelope_nonce.go|*EnvelopeNonceStore.Consume|Do": {
     "count": 1,

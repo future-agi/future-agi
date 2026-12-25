@@ -112,7 +112,8 @@ import {
   columnStateToOrder,
   isColumnOrderDirty,
 } from "../LLMTracing/savedViewColumns";
-import { filtersContentEqual } from "../saved-view-utils";
+import { dateFilterEqual, filtersContentEqual } from "../saved-view-utils";
+import { resolvePresetDateFilter } from "../timeWindowPresets";
 import {
   DEFAULT_OBSERVE_LIST_DATE_OPTION,
   getDefaultObserveListDateRangeForMode,
@@ -455,11 +456,23 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     ) {
       return true;
     }
-    if (
-      baselineDisplay.showCompare !== undefined &&
-      baselineDisplay.showCompare !== showCompare
-    ) {
+    if (Boolean(baselineDisplay.showCompare) !== Boolean(showCompare)) {
       return true;
+    }
+    if (showCompare) {
+      const baselineCompareDate =
+        activeViewConfig.compare_date_filter ?? defaultDateFilter;
+      if (!dateFilterEqual(compareDateFilter, baselineCompareDate)) {
+        return true;
+      }
+      const baselineCompareExtraFilters = hydrateStoredFilterList(
+        activeViewConfig.compare_extra_filters,
+      );
+      if (
+        !filtersContentEqual(compareExtraFilters, baselineCompareExtraFilters)
+      ) {
+        return true;
+      }
     }
     // Column visibility — prefer the saved baseline (`display.visibleColumns`),
     // fall back to the snapshot taken when the view was loaded so older views
@@ -504,6 +517,9 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     dateFilter,
     cellHeight,
     showCompare,
+    compareDateFilter,
+    compareExtraFilters,
+    defaultDateFilter,
     updateObj,
     sessionColumns,
   ]);
@@ -533,12 +549,20 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         ...(customColumns.length > 0 ? { customColumns } : {}),
       },
       extra_filters: extraFilters || [],
+      ...(showCompare
+        ? {
+            compare_date_filter: compareDateFilter,
+            compare_extra_filters: compareExtraFilters || [],
+          }
+        : {}),
     };
   }, [
     cellHeight,
     showCompare,
     dateFilter,
     extraFilters,
+    compareDateFilter,
+    compareExtraFilters,
     updateObj,
     sessionColumns,
   ]);
@@ -675,6 +699,8 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       // state reverts via useUrlState; the rest lives in useState / AG Grid
       // and needs explicit reset.
       setExtraFilters((prev) => (prev.length === 0 ? prev : []));
+      setCompareDateFilter(defaultDateFilter);
+      setCompareExtraFilters((prev) => (prev.length === 0 ? prev : []));
       viewLoadedUpdateObjRef.current = null;
       setUpdateObj(initialVisibility);
       const api = getLiveSessionGridApi(sessionGridApiRef);
@@ -737,12 +763,25 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     }
     const display = activeViewConfig.display || {};
     if (display.cellHeight) setCellHeight(display.cellHeight);
-    if (typeof display.showCompare === "boolean") {
-      setShowCompare(display.showCompare);
-    }
+    setShowCompare(Boolean(display.showCompare));
     if (display.dateFilter) {
       setDateFilter(display.dateFilter);
     }
+    if (activeViewConfig.compare_date_filter) {
+      setCompareDateFilter(
+        resolvePresetDateFilter(activeViewConfig.compare_date_filter),
+      );
+    } else {
+      setCompareDateFilter(defaultDateFilter);
+    }
+    const nextCompareExtraFilters = hydrateStoredFilterList(
+      activeViewConfig.compare_extra_filters,
+    );
+    setCompareExtraFilters((prev) =>
+      filtersContentEqual(prev, nextCompareExtraFilters)
+        ? prev
+        : nextCompareExtraFilters,
+    );
     // Push visibility into AG Grid directly when the api is available so
     // the display matches without waiting for re-render. Done before the
     // snapshot below so canSaveView's baseline matches the just-applied state.
@@ -941,15 +980,39 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   const { canEdit: canAddScenarios } = useSimulationAccess();
   // Any selection goes, select-all included: drafting runs 20 at a time.
   const bulkActions = useMemo(() => {
-    let disabledReason = null;
-    if (!observeId) disabledReason = EVIDENCE_COPY.actionNoProject;
-    else if (!canAddScenarios) disabledReason = HANDOFF_COPY.viewer;
-    return sessionBulkActions.map((one) =>
-      one.id === EVIDENCE_ACTION_ID
-        ? { ...one, disabled: Boolean(disabledReason), disabledReason }
-        : one,
-    );
-  }, [sessionBulkActions, observeId, canAddScenarios]);
+    let evidenceDisabledReason = null;
+    if (!observeId) evidenceDisabledReason = EVIDENCE_COPY.actionNoProject;
+    else if (!canAddScenarios) evidenceDisabledReason = HANDOFF_COPY.viewer;
+    const replayDisabledReason = !observeId
+      ? EVIDENCE_COPY.actionNoProject
+      : null;
+    const queueDisabledReason =
+      !observeId && selectAll ? EVIDENCE_COPY.actionNoProject : null;
+    return sessionBulkActions.map((one) => {
+      if (one.id === EVIDENCE_ACTION_ID) {
+        return {
+          ...one,
+          disabled: Boolean(evidenceDisabledReason),
+          disabledReason: evidenceDisabledReason,
+        };
+      }
+      if (one.id === REPLAY_ACTION_ID) {
+        return {
+          ...one,
+          disabled: Boolean(replayDisabledReason),
+          disabledReason: replayDisabledReason,
+        };
+      }
+      if (one.id === "annotation-queue") {
+        return {
+          ...one,
+          disabled: Boolean(queueDisabledReason),
+          disabledReason: queueDisabledReason,
+        };
+      }
+      return one;
+    });
+  }, [sessionBulkActions, observeId, canAddScenarios, selectAll]);
   useEffect(() => {
     if (!selectAll) setSessionFilterSelectionMode(false);
   }, [selectAll]);
@@ -965,6 +1028,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       if (action === EVIDENCE_ACTION_ID) {
         setEvidenceAnchor(event?.currentTarget || null);
       } else if (action === REPLAY_ACTION_ID) {
+        if (!observeId) return;
         const replayData = {
           project_id: observeId,
           replay_type: REPLAY_MODULES.SESSIONS,
@@ -982,10 +1046,11 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
           },
         });
       } else if (action === "annotation-queue") {
+        if (!observeId && selectAll) return;
         // Choosing the queue action is an explicit request to operate on the
         // header's inverted select-all set. Switch to the server-side filter
         // contract immediately; `toggledNodes` remains the exclusion list.
-        if (selectAll && !sessionFilterSelectionMode) {
+        if (observeId && selectAll && !sessionFilterSelectionMode) {
           setSessionFilterSelectionMode(true);
         }
         setQueueAnchorEl(event?.currentTarget || null);
@@ -1429,7 +1494,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       )}
 
       <SelectAllBanner
-        visible={selectAll && !sessionFilterSelectionMode}
+        visible={Boolean(observeId) && selectAll && !sessionFilterSelectionMode}
         visibleCount={
           getLiveSessionGridApi(sessionGridApiRef)?.getDisplayedRowCount?.() ||
           0
@@ -1441,7 +1506,9 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         }
         totalMatchingIsLowerBound={totalRowCountIsLowerBound}
         noun="session"
-        onSelectAll={() => setSessionFilterSelectionMode(true)}
+        onSelectAll={() => {
+          if (observeId) setSessionFilterSelectionMode(true);
+        }}
       />
 
       {/* Content */}

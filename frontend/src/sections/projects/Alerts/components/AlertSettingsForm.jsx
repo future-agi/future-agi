@@ -6,9 +6,11 @@ import {
   AlertConfigValidationSchema,
   getDefaultAlertConfigValues,
   getThresholdValueDefaults,
+  previewThresholdValues,
 } from "./validation";
 import { zodResolver } from "@hookform/resolvers/zod";
 import CardWrapper from "./CardWrapper";
+import ThresholdPreview from "./ThresholdPreview";
 import {
   alertTypes,
   directionOfAnomaly,
@@ -143,15 +145,21 @@ export default function AlertSettingsForm({
   const { alertRuleDetails, refreshGrid: refreshIssues } = useAlertSheetView();
   const { currentOrganizationId } = useOrganization();
   const queryClient = useQueryClient();
-  const observeId = selectedProject || alertRuleDetails?.project || null;
+  const matchingAlertDetails =
+    openSheetView &&
+    alertRuleDetails?.id != null &&
+    String(alertRuleDetails.id) === String(openSheetView)
+      ? alertRuleDetails
+      : null;
+  const observeId = selectedProject || matchingAlertDetails?.project || null;
 
   const buildFormValues = useCallback(
     () =>
       allowStoredNoEmails(
         getDefaultAlertConfigValues({
-          ...(openSheetView && alertRuleDetails),
+          ...(openSheetView && matchingAlertDetails),
           name: openSheetView
-            ? duplicateAlertName || alertRuleDetails?.name || ""
+            ? duplicateAlertName || matchingAlertDetails?.name || ""
             : prefillName || "",
           ...(alertType &&
             !openSheetView && {
@@ -166,7 +174,7 @@ export default function AlertSettingsForm({
       ),
     [
       openSheetView,
-      alertRuleDetails,
+      matchingAlertDetails,
       duplicateAlertName,
       alertType,
       prefillName,
@@ -198,14 +206,14 @@ export default function AlertSettingsForm({
       hydratedKeyRef.current = null;
       return;
     }
-    if (!alertRuleDetails?.id) return;
-    const key = `${alertRuleDetails.id}|${duplicateAlertName ?? ""}`;
+    if (!matchingAlertDetails?.id) return;
+    const key = `${matchingAlertDetails.id}|${duplicateAlertName ?? ""}`;
     if (hydratedKeyRef.current === key) return;
     hydratedKeyRef.current = key;
     reset(buildFormValues());
   }, [
     openSheetView,
-    alertRuleDetails,
+    matchingAlertDetails,
     duplicateAlertName,
     buildFormValues,
     reset,
@@ -499,22 +507,9 @@ export default function AlertSettingsForm({
     },
   });
 
-  const handleCreateAlert = (data) => {
-    setSubmitError(null);
+  const buildMonitorPayload = (data) => {
     const { observation_type, span_attributes_filters } =
       convertFiltersToPayload(data?.filters);
-
-    if (
-      selectedMetricOptions?.length > 0 &&
-      data?.metric_type === "evaluation_metrics" &&
-      !data?.threshold_metric_value
-    ) {
-      setError("threshold_metric_value", {
-        message: "Choice is required",
-      });
-      return;
-    }
-
     const isUpdate = Boolean(openSheetView && !duplicateAlertName);
     const notificationFields = notificationPayload(
       data?.notification,
@@ -530,7 +525,7 @@ export default function AlertSettingsForm({
       ? evalUsesChoiceThreshold(selectedEval)
       : !isUpdate;
 
-    const payload = {
+    return {
       name: data?.name,
       metric_type: data?.metric_type,
       project: observeId,
@@ -558,6 +553,23 @@ export default function AlertSettingsForm({
         auto_threshold_time_window: data?.auto_threshold_time_window,
       }),
     };
+  };
+
+  const handleCreateAlert = (data) => {
+    setSubmitError(null);
+
+    if (
+      selectedMetricOptions?.length > 0 &&
+      data?.metric_type === "evaluation_metrics" &&
+      !data?.threshold_metric_value
+    ) {
+      setError("threshold_metric_value", {
+        message: "Choice is required",
+      });
+      return;
+    }
+
+    const payload = buildMonitorPayload(data);
 
     if (openSheetView && !duplicateAlertName) {
       updateAlert(payload);
@@ -1375,6 +1387,12 @@ export default function AlertSettingsForm({
               </ShowComponent>
             </Box>
           </CardWrapper>
+          <ThresholdPreview
+            definition={buildMonitorPayload(previewThresholdValues(watch()))}
+            monitorId={
+              openSheetView && !duplicateAlertName ? openSheetView : undefined
+            }
+          />
           {submitError && (
             <Alert
               severity="error"

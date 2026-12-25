@@ -154,7 +154,13 @@ func TestSpendAnomalyAlertReachesOperatorNotOrgLoopback(t *testing.T) {
 	store := anomalyTenants(&tenant.AlertChannelConfig{Name: "internal", Type: "webhook", URL: internal.srv.URL + "/internal-only"})
 
 	channels, names := anomalyChannels(operatorAlerting(ops.srv.URL+"/ops"), store, anomalyEgress(t), "org-a")
-	sendAnomalyAlert(channels, names, hourlyAnomaly())
+	sender := alertpkg.NewSender()
+	sendAnomalyAlert(sender, channels, names, hourlyAnomaly())
+	drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if unsent := sender.Close(drainCtx); unsent != 0 {
+		t.Fatalf("sender.Close left %d unsent alerts", unsent)
+	}
 
 	if hits, _, name := ops.seen(); hits != 1 || name != spendguard.EventKindAnomaly {
 		t.Fatalf("the operator's channel got %d alerts (last %q), want 1 %s", hits, name, spendguard.EventKindAnomaly)
@@ -173,7 +179,13 @@ func TestSpendAnomalyOrgChannelListedTargetDelivers(t *testing.T) {
 	dialer := anomalyEgress(t, strings.TrimPrefix(listed.srv.URL, "http://"))
 
 	channels, names := anomalyChannels(config.AlertingConfig{}, store, dialer, "org-a")
-	sendAnomalyAlert(channels, names, hourlyAnomaly())
+	sender := alertpkg.NewSender()
+	sendAnomalyAlert(sender, channels, names, hourlyAnomaly())
+	drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if unsent := sender.Close(drainCtx); unsent != 0 {
+		t.Fatalf("sender.Close left %d unsent alerts", unsent)
+	}
 
 	hits, header, name := listed.seen()
 	if hits != 1 || header != "org-a" || name != spendguard.EventKindAnomaly {
@@ -208,6 +220,73 @@ func TestSpendAnomalyOrgAlertingOffSendsNothingToOrg(t *testing.T) {
 	channels, names := anomalyChannels(config.AlertingConfig{}, store, anomalyEgress(t), "org-a")
 	if len(channels) != 0 || len(names) != 0 {
 		t.Fatalf("an org with alerting off has anomaly channels %v", names)
+	}
+}
+
+type panicAnomalyChannel struct{}
+
+func (panicAnomalyChannel) Send(alertpkg.Alert) error { panic("anomaly webhook boom") }
+
+// TestSpendAnomalyAlertDrainsOnGracefulShutdown verifies that an in-flight
+// spend anomaly alert sent to a slow channel still arrives inside the
+// graceful shutdown drain window.
+func TestSpendAnomalyAlertDrainsOnGracefulShutdown(t *testing.T) {
+	started := make(chan struct{}, 1)
+	var mu sync.Mutex
+	var hits int
+	var alertName string
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		time.Sleep(100 * time.Millisecond)
+		var body struct {
+			Alert string `json:"alert"`
+		}
+		_ = json.NewDecoder(req.Body).Decode(&body)
+		mu.Lock()
+		hits++
+		alertName = body.Alert
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(slow.Close)
+
+	channels, names := anomalyChannels(operatorAlerting(slow.URL+"/ops"), nil, anomalyEgress(t), "org-a")
+	sender := alertpkg.NewSender()
+	sendAnomalyAlert(sender, channels, names, hourlyAnomaly())
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("slow anomaly channel did not receive request in time")
+	}
+
+	summary := executeGracefulShutdown(context.Background(), 2*time.Second, shutdownDrainTargets{
+		closeAlerts: sender.Close,
+	})
+	if summary.AlertsUnsent != 0 {
+		t.Fatalf("shutdown left %d unsent anomaly alerts, want 0", summary.AlertsUnsent)
+	}
+
+	mu.Lock()
+	gotHits, gotName := hits, alertName
+	mu.Unlock()
+	if gotHits != 1 || gotName != spendguard.EventKindAnomaly {
+		t.Fatalf("slow channel got %d alerts (last %q), want 1 %s", gotHits, gotName, spendguard.EventKindAnomaly)
+	}
+}
+
+// TestSpendAnomalyAlertRecoversChannelPanic verifies that a panicking anomaly
+// alert channel is recovered by the background sender and releases its slot.
+func TestSpendAnomalyAlertRecoversChannelPanic(t *testing.T) {
+	sender := alertpkg.NewSender()
+	sendAnomalyAlert(sender, map[string]alertpkg.Channel{"bad": panicAnomalyChannel{}}, []string{"bad"}, hourlyAnomaly())
+	drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if unsent := sender.Close(drainCtx); unsent != 0 {
+		t.Fatalf("sender.Close left %d unsent alerts after panic", unsent)
 	}
 }
 

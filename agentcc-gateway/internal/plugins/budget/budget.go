@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/billing"
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -40,7 +41,7 @@ type Plugin struct {
 	nativePolicy NativePolicyPreparer // injected before serving; nil refuses native quotes
 	capStore     *redisstate.CapHoldStore
 	capStates    sync.Map
-	trackerHolds sync.Map // *models.RequestContext -> []*budgetpkg.Reservation
+	trackerHolds sync.Map // *models.RequestContext -> *budgetpkg.Reservation
 	orgHolds     sync.Map // *models.RequestContext -> *orgBudgetReservation
 	orgHoldSeq   atomic.Uint64
 	tracker      *budgetpkg.Tracker
@@ -366,35 +367,18 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		}
 
 		var est float64
+		longPrompt := false
 		if p.estimate != nil && isChat(rc) && rc.Request != nil {
 			if e := p.estimate(ctx, rc, Attempt{Provider: rc.Provider, FullOutput: true}); e.State == Estimated && e.USD > 0 {
-				est = e.USD
+				est, longPrompt = e.USD, e.LongPrompt
 			}
 		}
 
-		var holds []*budgetpkg.Reservation
-		result, hold := p.tracker.ReserveBudgetUsers(id.team, id.users, id.keyName, id.model, id.tags, est)
-		if hold != nil {
-			holds = append(holds, hold)
-		}
 		// Through an alias, the model named is held to its own per-model
 		// budget too (OME-1005): both must pass.
+		result, hold := p.tracker.ReserveBudgetUsersRouted(id.team, id.users, id.keyName, rc.Model, rc.RoutedModel, id.tags, est)
 		if requested := rc.Model; requested != id.model && requested != "" {
-			if result.Allowed {
-				reqRes, reqHold := p.tracker.ReserveBudgetUsers(id.team, id.users, id.keyName, requested, id.tags, est)
-				if reqHold != nil {
-					holds = append(holds, reqHold)
-				}
-				result = mergeChecks(asRequested(result, id.model, requested), reqRes)
-			} else {
-				result = mergeChecks(asRequested(result, id.model, requested), p.tracker.CheckBudgetUsers(id.team, id.users, id.keyName, requested, id.tags))
-			}
-		}
-
-		releaseHolds := func() {
-			for _, h := range holds {
-				h.Release()
-			}
+			result = asRequested(result, id.model, requested)
 		}
 
 		if result.Remaining >= 0 {
@@ -406,19 +390,29 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		// A store outage is never reported as an exhausted budget. Ordinary
 		// requests were checked against local counters; video needs the ledger.
 		if result.StoreUnavailable && rc.EndpointType == "video" {
-			releaseHolds()
+			hold.Release()
 			return budgetStoreUnavailable()
 		}
 
 		if !result.Allowed {
-			releaseHolds()
 			rc.Metadata["budget_blocked_by"] = result.BlockedBy
+			if est > 0 {
+				budget := result.BlockedBy
+				if strings.HasPrefix(budget, "user:") {
+					budget = "user" // the caller's value, which can be an e-mail address
+				}
+				slog.Info("budget: call refused", "request_id", rc.RequestID, "budget", budget, "model", id.model,
+					"estimate_usd", est, "prompt_tokens", billing.EstimateInputTokens(rc.Request))
+			}
 			stampRefusal(rc, result.BlockedLevel, result.BlockedPeriod, result.BlockedPeriodStart, tenant.BudgetActionBlock)
+			if result.OnEstimate {
+				return pipeline.ResultError(trackerEstimateBlock(trackerScope(result.BlockedBy), result.BlockMsg, est, result.Left, longPrompt, result.BlockedPeriod, result.BlockedPeriodStart, p.clock()))
+			}
 			return pipeline.ResultError(trackerBudgetBlock(trackerScope(result.BlockedBy), result.BlockMsg, result.BlockedPeriod, result.BlockedPeriodStart, p.clock()))
 		}
 
-		if len(holds) > 0 {
-			p.trackerHolds.Store(rc, holds)
+		if hold != nil {
+			p.trackerHolds.Store(rc, hold)
 			rc.AddFinalizer(func() {
 				p.releaseTrackerHolds(rc)
 			})
@@ -648,11 +642,14 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 			*lowestRemaining = remaining
 		}
 	}
-	past := func(message string) *models.APIError {
+	past := func(message string, onEstimate bool) *models.APIError {
 		switch c.action {
 		case tenant.BudgetActionBlock:
 			rc.Metadata["org_budget_blocked"] = "true"
 			stampRefusal(rc, refusalLevel, period, start, tenant.BudgetActionBlock)
+			if onEstimate {
+				return orgEstimateBlock(orgScope(c.level, c.key), message, c.estimate.LongPrompt, period, start, now)
+			}
 			return orgBudgetBlock(orgScope(c.level, c.key), message, period, start, now)
 		case tenant.BudgetActionThrottle:
 			for _, t := range *throttled {
@@ -678,15 +675,11 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 		}
 		switch judgeHold(c.limit, spend, held, holdAmt, strict) {
 		case limitSpent:
-			msg := fmt.Sprintf("org budget exceeded: spent $%s of $%s %s limit", usdAmount(spend), usdAmount(c.limit), c.period)
-			if c.level != "org" {
-				msg = fmt.Sprintf("%s '%s' budget exceeded: spent $%s of $%s %s limit", c.level, c.key, usdAmount(spend), usdAmount(c.limit), c.period)
-			}
-			if err := past(msg); err != nil {
+			if err := past(spentMessage(c.level, c.key, "", spend, c.limit, c.period), false); err != nil {
 				return err
 			}
 		case overWorstCase:
-			if err := past(worstCaseMessage(c.level, c.key, c.estimate.USD, c.limit-spend)); err != nil {
+			if err := past(worstCaseMessage(c.level, c.key, c.estimate.USD, c.limit-spend), true); err != nil {
 				return err
 			}
 		case holdsFull:
@@ -722,12 +715,11 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 			}
 			switch judgeHold(modelLimit, ms, modelHeld[cm], holdAmt, strict) {
 			case limitSpent:
-				msg := fmt.Sprintf("%s '%s' per-model budget exceeded: %s spent $%s of $%s %s limit", c.level, c.key, named, usdAmount(ms), usdAmount(modelLimit), c.period)
-				if err := past(msg); err != nil {
+				if err := past(spentMessage(c.level, c.key, named, ms, modelLimit, c.period), false); err != nil {
 					return err
 				}
 			case overWorstCase:
-				if err := past(worstCaseMessage(c.level, c.key, c.estimate.USD, modelLimit-ms) + " (" + named + " per-model budget)"); err != nil {
+				if err := past(worstCaseMessage(c.level, c.key, c.estimate.USD, modelLimit-ms)+" ("+named+" per-model budget)", true); err != nil {
 					return err
 				}
 			case holdsFull:
@@ -752,10 +744,11 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 // routed, never the routed target, as the other OME-1005 refusals do
 // (OME-1057). BlockedBy, read only by the audit log, keeps the routed name.
 func asRequested(r budgetpkg.CheckResult, routed, requested string) budgetpkg.CheckResult {
-	if r.Allowed || !strings.HasSuffix(r.BlockedBy, ":model:"+routed) {
+	name := budgetpkg.NodeModel(routed)
+	if r.Allowed || !strings.HasSuffix(r.BlockedBy, ":model:"+name) {
 		return r
 	}
-	r.BlockMsg = strings.ReplaceAll(r.BlockMsg, "'"+routed+"'", "'"+requested+"' as routed")
+	r.BlockMsg = strings.ReplaceAll(r.BlockMsg, "model '"+name+"'", "model '"+requested+"' as routed")
 	return r
 }
 
@@ -841,9 +834,7 @@ func (p *Plugin) getCounterSpend(bc *orgBudgetCounter, period string, now time.T
 
 func (p *Plugin) releaseTrackerHolds(rc *models.RequestContext) {
 	if v, ok := p.trackerHolds.LoadAndDelete(rc); ok {
-		for _, h := range v.([]*budgetpkg.Reservation) {
-			h.Release()
-		}
+		v.(*budgetpkg.Reservation).Release()
 	}
 }
 
@@ -1254,7 +1245,7 @@ func (p *Plugin) warnUnpriced(rc *models.RequestContext) {
 	if !p.unpricedWarned.first(model) {
 		return
 	}
-	slog.Warn("budget: no pricing for model; a budget counts its requests at the estimate made before each, or at $0 without one",
+	slog.Warn("budget: no pricing for model; a budget counts its requests at the estimate made before each, or at $0 without one or on Future AGI credits",
 		"alert", "budget_cost_source_unpriced",
 		"cost_source", string(models.CostSourceUnpriced),
 		"model", model,

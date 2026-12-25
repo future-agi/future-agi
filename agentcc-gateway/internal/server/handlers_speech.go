@@ -141,9 +141,14 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	var session *speech.Session
 	var upstream *websocket.Conn
 	var speechPolicy *guardrails.RealtimePolicy
-	dialCtx, cancel := context.WithTimeout(r.Context(), speechDialTimeout)
-	defer cancel()
-	err := h.engine.Process(dialCtx, rc, func(ctx context.Context, rc *models.RequestContext) error {
+	// Bound the plugin pipeline (and any shared Redis budget hold) by
+	// speechMaxSession rather than the HTTP request timeout middleware or
+	// the 10-second vendor dial timeout; apply speechDialTimeout only to the
+	// upstream WebSocket dial itself. The session starts after the dial, so its
+	// checks get that much longer than it.
+	sessionCtx, sessionCancel := context.WithTimeout(context.WithoutCancel(r.Context()), speechDialTimeout+speechMaxSession)
+	defer sessionCancel()
+	err := h.engine.Process(sessionCtx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 		relayer, providerID, isOrgProvider, err := h.resolveSpeechRelayProvider(ctx, rc, orgID, orgCfg, vendor)
 		if err != nil {
 			return err
@@ -193,7 +198,9 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 			return &models.APIError{Status: http.StatusForbidden, Type: models.ErrTypeGuardrail,
 				Code: "realtime_guardrail_unsupported", Message: "configured blocking guardrails cannot inspect this speech protocol; use a supported text direction"}
 		}
-		conn, resp, err := speechDialerFor(openedSession).DialContext(ctx, openedSession.URL, openedSession.Header)
+		dialCtx, dialCancel := context.WithTimeout(r.Context(), speechDialTimeout)
+		defer dialCancel()
+		conn, resp, err := speechDialerFor(openedSession).DialContext(dialCtx, openedSession.URL, openedSession.Header)
 		if err != nil {
 			return speechDialErrorFor(rc, resp, err, isOrgProvider)
 		}
@@ -223,7 +230,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	session.AdmitModel = func(model string) error {
 		err := h.speechModelAllowed(rc, vendor, model)
 		if err == nil {
-			if admitErr := h.engine.AdmitModel(r.Context(), rc, model); admitErr != nil {
+			if admitErr := h.engine.AdmitModel(sessionCtx, rc, model); admitErr != nil {
 				err = admitErr
 			}
 		}
@@ -234,6 +241,12 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	}
 	relaySession := realtime.NewSession("speech-"+rc.RequestID, rc.RequestID, orgID, rc.Model, rc.Provider, client, upstream)
 	expire := time.AfterFunc(speechMaxSession, func() { relaySession.Close("max_duration") })
+	if stop := serverStop(r.Context()); stop != nil {
+		defer context.AfterFunc(stop, func() {
+			relaySession.Close("server_shutdown")
+			sessionCancel()
+		})()
+	}
 	relayConfig := realtime.RelayConfig{
 		PingInterval:   30 * time.Second,
 		PongTimeout:    10 * time.Second,
@@ -243,7 +256,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 			return session.ClientMessage(messageType == websocket.BinaryMessage, data)
 		},
 	}
-	inspector := realtime.NewSpeechGuardrails(r.Context(), speechPolicy, vendor)
+	inspector := realtime.NewSpeechGuardrails(sessionCtx, speechPolicy, vendor)
 	if session.Kind == speech.Synthesis && speechPolicy.Has(guardrails.StagePre) {
 		relayConfig.FilterClient = inspector.Client
 	}

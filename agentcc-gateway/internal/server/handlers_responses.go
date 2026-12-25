@@ -17,7 +17,9 @@ import (
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/openai"
+	"github.com/futureagi/agentcc-gateway/internal/requestview"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
+	"github.com/futureagi/agentcc-gateway/internal/statedir"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/toolview"
@@ -57,6 +59,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		body = requestview.ResponsesOneKey(body)
 	}
 	var req models.ResponsesRequest
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -108,7 +111,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve timeout.
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, req.Stream)
 	defer cancel()
 	rc.Metadata["timeout_ms"] = fmt.Sprintf("%d", timeout.Milliseconds())
 
@@ -170,7 +173,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		// A provider the org lists the model under (host != ""): this route does
 		// not apply the org's model_map (resolveOrgProvider's rule), as before
 		// the map was read.
-		if orgProvider, providerID, host, _ := h.orgProviderFor(orgID, orgCfg, req.Model); orgProvider != nil && host != "" {
+		if orgProvider, providerID, host, _ := h.orgProviderFor(rc, orgID, orgCfg, req.Model); orgProvider != nil && host != "" {
 			provider = orgProvider
 			rc.Provider = providerID
 			rc.Metadata["org_provider_model_match"] = req.Model
@@ -182,7 +185,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 
 	if !orgModelResolved {
 		var upstreamModel string
-		provider, upstreamModel, err = h.resolveProvider(ctx, rc, req.Model)
+		provider, upstreamModel, err = h.resolveProvider(ctx, rc, orgCfg, req.Model)
 		if err != nil {
 			if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 				if orgP, providerID, _ := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
@@ -428,7 +431,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		var contRefusal *models.APIError
 		continuation, contRefusal = h.prepareResponseContinuation(dispatchCtx, targetRP, nativeBody, ownerOrgID)
 		if contRefusal != nil {
-			return contRefusal
+			return refuseContinuation(contRefusal)
 		}
 		continuation.providerSecrets = callRC.ProviderSecrets()
 		if background {
@@ -436,17 +439,23 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			if !ok || h.responsesStore == nil {
 				return models.ErrBadRequest("background_not_supported", "Background responses require provider retrieval and response storage; use background:false")
 			}
-			continuation.retriever = retriever
+			continuation.retriever, continuation.providerID = retriever, targetProviderID
 		}
 		body, statusCode, err := targetRP.CreateResponse(dispatchCtx, nativeBody)
+		stampProvider(err, targetProviderID)
 		if err != nil {
 			if callRC.Inspection != nil && callRC.Inspection.Required(models.InspectionOutput) {
-				if statusCode >= 400 && statusCode <= 599 {
-					return models.UpstreamRejection(statusCode)
-				}
 				var apiErr *models.APIError
-				if errors.As(err, &apiErr) && apiErr.UpstreamStatus >= 400 && apiErr.UpstreamStatus <= 599 {
-					return models.UpstreamRejection(apiErr.UpstreamStatus)
+				isAPIErr := errors.As(err, &apiErr)
+				if (statusCode < 400 || statusCode > 599) && isAPIErr {
+					statusCode = apiErr.UpstreamStatus
+				}
+				if statusCode >= 400 && statusCode <= 599 {
+					rej := models.UpstreamRejection(statusCode)
+					// The rejection drops the provider's code and text, which
+					// failover needs to know a moderation refusal by.
+					rej.ContentModerated = isAPIErr && routing.IsContentModerationBlock(apiErr)
+					return rej
 				}
 			}
 			return err
@@ -552,20 +561,19 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	// The response is stored for retrieval only once the response-side checks
 	// have accepted it, and before it is exported to the observers, so what a
 	// later GET returns is what this caller was given.
-	committed, stored := false, false
+	committed, stored, backgroundFallback := false, false, false
 	commit := func(context.Context, *models.RequestContext) *models.APIError {
 		committed = true
-		// Refuse an upstream that silently ignored background=true and ran
-		// synchronously (it echoes background=false): nothing publishes it.
+		// If an unknown upstream silently ignored background=true and ran
+		// synchronously (echoing background=false), the upstream call already
+		// completed and will be billed: deliver the completed response with a
+		// fallback header instead of withholding it behind a 400.
 		if background {
 			var bgCheck struct {
 				Background *bool `json:"background"`
 			}
 			if err := json.Unmarshal(respBody, &bgCheck); err == nil && bgCheck.Background != nil && !*bgCheck.Background {
-				return models.ErrBadRequest(
-					"background_not_supported",
-					fmt.Sprintf("Provider %q ignored background=true and returned a synchronous response", rc.Provider),
-				)
+				backgroundFallback = true
 			}
 		}
 		// A failed response's error is the upstream's text, and a 200 body
@@ -610,6 +618,9 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	}
 	if !stored {
 		w.Header().Set("X-AgentCC-Response-Stored", "false")
+	}
+	if backgroundFallback {
+		w.Header().Set("X-AgentCC-Background-Fallback", "synchronous")
 	}
 
 	h.setAgentccHeaders(w, rc)
@@ -675,11 +686,12 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		}()
 		continuation, refusal = h.prepareResponseContinuation(dispatchCtx, targetRP, body, ownerOrgID)
 		if refusal != nil {
-			return refusal
+			return refuseContinuation(refusal)
 		}
 		continuation.providerSecrets = callRC.ProviderSecrets()
 		ttft.begin()
 		s, _, err := targetRP.StreamResponse(dispatchCtx, body)
+		stampProvider(err, targetProviderID)
 		if err != nil {
 			if s != nil {
 				s.Close()
@@ -843,6 +855,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 relay:
 	for {
 		ev, readErr := events.Next()
+		if !keepsAlive(ev) {
+			models.StreamStarted(ctx)
+		}
 		if readErr != nil && readErr != io.EOF {
 			slog.Warn("error reading response stream",
 				"request_id", rc.RequestID,
@@ -880,17 +895,23 @@ relay:
 						"request_id", rc.RequestID,
 						"error", writeErr,
 					)
+					markShutdownCut(ctx, rc, sawTerminal || isTerminal)
 					cancelUpstream()
 					break relay
 				}
 				flusher.Flush()
 			}
-			if isTerminal {
+			if isTerminal || isFailure || responsesUntypedErrorFrame(ev) ||
+				(!responsesAPIEvent(ev) && !keepsAlive(ev)) {
 				sawTerminal = true
 			}
 		}
 		if readErr == io.EOF {
-			ended = true
+			if sawTerminal {
+				ended = true
+			} else {
+				streamErr = responsesStreamEndError(ctx, streamCallCtx, rc, incompleteStreamError())
+			}
 			break relay
 		}
 		// Check for context cancellation.
@@ -973,8 +994,9 @@ relay:
 	// Only publish a successful terminal response after output checks pass.
 	// rememberResponse also enforces the client's storage opt-out (not the
 	// upstream's store echo, as for non-streamed responses) and keeps the same
-	// tenant and upstream binding as non-streamed responses.
-	if ended && usage.completed && !usage.finalSkipped && pipelineErr(rc, nil) == nil {
+	// tenant and upstream binding as non-streamed responses. The answer is whole
+	// with that event: a client that leaves then can still read it.
+	if usage.completed && !usage.finalSkipped && pipelineErr(rc, nil) == nil {
 		h.rememberResponse(usage.response, ownerOrgID, continuation, true, false)
 	}
 	if terminal != nil {
@@ -1061,6 +1083,10 @@ func (h *Handlers) GetResponse(w http.ResponseWriter, r *http.Request) {
 	}
 	// Another org's response answers 404, the same as a missing one.
 	stored, err := h.responsesStore.GetErr(responseID, orgID)
+	if errors.Is(err, statedir.ErrDamaged) {
+		models.WriteError(w, damagedAPIError("response_damaged", "This stored response is damaged on the gateway's disk", err))
+		return
+	}
 	if err != nil {
 		writeStoreUnavailable(w, "responses", err)
 		return
@@ -1070,10 +1096,15 @@ func (h *Handlers) GetResponse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if stored.Refresh != nil {
+	refresh, refusal := h.storedRefresh(r.Context(), stored)
+	if refusal != nil {
+		models.WriteError(w, refusal)
+		return
+	}
+	if refresh != nil {
 		// Ownership is checked before contacting the origin. Its HTTP client
 		// and the incoming request context bound this single poll.
-		body, err := stored.Refresh(r.Context())
+		body, err := refresh(r.Context())
 		if err != nil {
 			models.WriteErrorFromError(w, err)
 			return
@@ -1104,7 +1135,11 @@ func (h *Handlers) GetResponse(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		stored = h.responsesStore.Update(stored, body, pending)
+		stored, err = h.responsesStore.UpdateErr(stored, body, pending)
+		if err != nil {
+			writeStoreUnavailable(w, "responses", err)
+			return
+		}
 		if stored == nil || len(stored.Body) == 0 {
 			models.WriteError(w, models.ErrNotFound("response_not_found", "Response not found"))
 			return

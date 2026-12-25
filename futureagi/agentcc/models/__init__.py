@@ -18,6 +18,7 @@ from agentcc.models.cap_activation import (
 )
 from agentcc.models.checkout_binding import AgentccCheckoutBinding
 from agentcc.models.console_run_signer_key import AgentccConsoleRunSignerKey
+from agentcc.models.counted_request import AgentccCountedRequest
 from agentcc.models.custom_property import AgentccCustomPropertySchema
 from agentcc.models.delegated_grant import AgentccDelegatedGrant
 from agentcc.models.deployment_grant import AgentccDeploymentGrant
@@ -88,6 +89,7 @@ from agentcc.models.settled_entries import (
 from agentcc.models.shadow_experiment import AgentccShadowExperiment
 from agentcc.models.shadow_result import AgentccShadowResult
 from agentcc.models.siem import AgentccSIEMDelivery, AgentccSIEMDestination
+from agentcc.models.spend_ledger import AgentccSpendLedger
 from agentcc.models.used_assertion import AgentccUsedAssertion
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 
@@ -135,6 +137,7 @@ __all__ = [
     "AgentccSession",
     "AgentccWebhook",
     "AgentccWebhookEvent",
+    "AgentccCountedRequest",
     "AgentccCustomPropertySchema",
     "AgentccRoutingPolicy",
     "AgentccSIEMDelivery",
@@ -165,5 +168,6 @@ __all__ = [
     "AgentccSettledEntriesRecovery",
     "AgentccSettledEntryQuarantine",
     "AgentccSettledEntrySequence",
+    "AgentccSpendLedger",
     "AgentccUsedAssertion",
 ]

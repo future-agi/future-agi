@@ -1142,6 +1142,9 @@ export const endpoints = {
       addAddon: apiPath("/usage/v2/add-addon/"),
       removeAddon: apiPath("/usage/v2/remove-addon/"),
       reinstateAddon: apiPath("/usage/v2/reinstate-addon/"),
+      packs: apiPath("/usage/v2/packs/"),
+      packAttach: (slug) => apiPath("/usage/v2/packs/{slug}/attach/", { slug }),
+      packDetach: (slug) => apiPath("/usage/v2/packs/{slug}/detach/", { slug }),
       paymentMethods: apiPath("/usage/v2/payment-methods/"),
       paymentMethodSetupIntent: apiPath(
         "/usage/v2/payment-methods/setup-intent/",
@@ -3360,6 +3363,8 @@ export const endpoints = {
       }),
     requestLogExport: apiPath("/agentcc/request-logs/export/"),
     requestLogVolume: apiPath("/agentcc/request-logs/volume/"),
+    agentRuns: apiPath("/agentcc/agent-runs/"),
+    agentRunSummary: apiPath("/agentcc/agent-runs/summary/"),
     analyticsOverview: apiPath("/agentcc/analytics/overview/"),
     analyticsUsage: apiPath("/agentcc/analytics/usage-timeseries/"),
     analyticsCost: apiPath("/agentcc/analytics/cost-breakdown/"),

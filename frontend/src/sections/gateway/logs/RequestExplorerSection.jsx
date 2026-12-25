@@ -64,6 +64,7 @@ import {
 } from "./filterChips";
 import { GatewayContext } from "../context/GatewayContext";
 import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
+import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useMCPStatus } from "../mcp/hooks/useMCPConfig";
 import { toolCallFeatures } from "../mcp/hooks/useMCPToolCallFeatures";
 import { isMCPRuntimeOff } from "../mcp/hooks/mcpRuntimeState";
@@ -98,7 +99,7 @@ import {
 
 const AUTO_REFRESH_KEY = "gateway-logs:auto-refresh";
 const AUTO_REFRESH_MS = 10000;
-const MCP_TOOL_CALLS_HREF = `${paths.dashboard.gateway.mcp}?tab=calls`;
+const MCP_TOOL_CALLS_HREF = `${paths.dashboard.gateway.mcp}?tab=calls&sub=log`;
 
 function readAutoRefresh() {
   try {
@@ -445,7 +446,9 @@ function ExportDialog({ format, filters, onClose }) {
             <Typography typography="s1">{countSentence(count)}</Typography>
           )}
           <Typography variant="caption" color="text.secondary">
-            Times in the file are in UTC.
+            The file holds every column the table can show, hidden ones too, and
+            the name and ID of each request&apos;s API key. Times in the file are
+            in UTC.
           </Typography>
           {error && <Alert severity="error">{error}</Alert>}
         </Stack>
@@ -533,6 +536,7 @@ const RequestExplorerSection = () => {
   });
   // Only link to MCP > Tool calls when the tool-call explorer is available.
   const mcpStatus = useMCPStatus(gatewayId);
+  const { canEdit } = useGatewayAdmin();
   const toolCallsAvailable =
     Boolean(gatewayId) &&
     !isMCPRuntimeOff(mcpStatus.data) &&
@@ -770,14 +774,16 @@ const RequestExplorerSection = () => {
           {toolCallsAvailable && (
             <>
               {" "}
-              Every tool call is in{" "}
+              {canEdit
+                ? "Every tool call is in the"
+                : "Your own tool calls are in the"}{" "}
               <Link
                 color="text.link"
                 component={RouterLink}
                 href={MCP_TOOL_CALLS_HREF}
                 underline="hover"
               >
-                MCP tool calls
+                Call log
               </Link>
               .
             </>

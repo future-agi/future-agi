@@ -9,6 +9,7 @@ from omega_hub import reserved
 from omega_hub.errors import HubError
 from omega_hub.models import Entry, EntryRedirect, Publisher, PublisherRedirect
 from omega_hub.services import audit, cache_keys, notify
+from omega_hub.services.moderation import locked_entry, locked_publisher
 from omega_hub.services.publish import refresh_entry
 from omega_hub.services.publishers import check_handle
 from omega_hub.services.refs import reference_used
@@ -23,17 +24,19 @@ def _note(note) -> str:
 @transaction.atomic
 def move_entry(user, entry: Entry, *, to_publisher=None, to_name=None, note) -> Entry:
     note = _note(note)
-    entry = (
-        Entry.objects.select_for_update(of=("self",))
-        .select_related("publisher")
-        .get(pk=entry.pk)
-    )
-    target_publisher = entry.publisher
+    target_publisher = None
     if to_publisher not in (None, "", entry.publisher.handle):
-        found_publisher = Publisher.objects.filter(handle=to_publisher).first()
-        if found_publisher is None:
+        # Locked before the entry, the way a suspension takes them, so neither waits for the other.
+        handles = Publisher.objects.select_for_update(no_key=True)
+        target_publisher = handles.filter(handle=to_publisher).first()
+        if target_publisher is None:
             raise HubError("OMEGA_HUB_NOT_FOUND", 404, f"no publisher {to_publisher}")
-        target_publisher = found_publisher
+        if target_publisher.suspended_at is not None:
+            raise HubError(
+                "OMEGA_HUB_PUBLISHER_SUSPENDED", 409, "unsuspend the publisher first"
+            )
+    entry = locked_entry(entry)
+    target_publisher = target_publisher or entry.publisher
     name = to_name or entry.name
     if not reserved.NAME.match(name):
         raise HubError(
@@ -79,14 +82,16 @@ def move_entry(user, entry: Entry, *, to_publisher=None, to_name=None, note) -> 
 @transaction.atomic
 def rename_publisher(user, publisher: Publisher, *, to_handle, note) -> Publisher:
     note = _note(note)
-    publisher = Publisher.objects.select_for_update().get(pk=publisher.pk)
+    publisher = locked_publisher(publisher)
     if publisher.tier == Publisher.Tier.OFFICIAL:
         raise HubError(
             "OMEGA_HUB_FORBIDDEN", 403, "the Official publisher keeps its handle"
         )
     check_handle(to_handle)
     old = publisher.handle
-    for entry in Entry.objects.filter(publisher=publisher):
+    # Locked before the handle changes: whoever holds one of them now needs the publisher to finish.
+    entries = Entry.objects.select_for_update().filter(publisher=publisher)
+    for entry in entries.order_by("pk"):
         EntryRedirect.objects.create(
             from_publisher_handle=old,
             from_name=entry.name,

@@ -69,7 +69,8 @@ class SubmissionsView(HubView):
         status = request.query_params.get("status")
         if status:
             rows = rows.filter(status=status)
-        rows = rows.select_related("publisher").order_by("-created_at")[:200]
+        rows = rows.select_related("publisher", "published_version__entry")
+        rows = rows.order_by("-created_at")[:200]
         # Asks whether a checker is alive once for the whole list, not once per row.
         return Response(for_submitter_list(rows))
 

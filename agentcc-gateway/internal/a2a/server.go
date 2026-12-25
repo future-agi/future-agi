@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -371,6 +372,9 @@ func (s *Server) HandleMessage(w http.ResponseWriter, r *http.Request) {
 
 	var msg mcp.Message
 	if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
+		if middleware.AnsweredBodyWithoutRoom(w, r) {
+			return
+		}
 		writeA2AError(w, nil, mcp.ErrCodeParse, "invalid JSON: "+err.Error())
 		return
 	}
@@ -505,15 +509,16 @@ func (s *Server) handleMessageSend(w http.ResponseWriter, r *http.Request, msg *
 	}
 
 	// Extract text from the A2A message.
-	var inputText string
+	var text strings.Builder
 	for _, part := range params.Message.Parts {
 		if part.Type == "text" {
-			if inputText != "" {
-				inputText += "\n"
+			if text.Len() > 0 {
+				text.WriteByte('\n')
 			}
-			inputText += part.Text
+			text.WriteString(part.Text)
 		}
 	}
+	inputText := text.String()
 
 	if inputText == "" {
 		task.Status.State = TaskStatusFailed

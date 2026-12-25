@@ -13,7 +13,13 @@ from typing import Any
 import structlog
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import DatabaseError, connection, connections, transaction
+from django.db import (
+    DatabaseError,
+    IntegrityError,
+    connection,
+    connections,
+    transaction,
+)
 from django.db.models import (
     Count,
     Exists,
@@ -187,6 +193,7 @@ from simulate.models.test_execution import CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.utils.stored_transcript_roles import get_displayable_transcript_roles
 from tfc.routers import primary_required
+from tfc.services.csv_export import sanitize_csv_cell
 from tfc.utils import email_unsubscribe
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import ApiErrorCode
@@ -846,7 +853,7 @@ def _discussion_payload(item, request, *, is_reviewer, comment=None, thread=None
         item,
         request.user,
         is_reviewer=is_reviewer,
-    ).filter(action=QueueItemReviewComment.ACTION_COMMENT)
+    )
     threads = _visible_review_threads(item, request.user, is_reviewer=is_reviewer)
     context = {"request": request}
     payload = {
@@ -3858,7 +3865,7 @@ def write_queue_export_csv_rows(writer, rows):
     for item_data in rows:
         review = item_data.get("review") or {}
         source_columns = [
-            item_data["source_id"],
+            sanitize_csv_cell(item_data["source_id"]),
             json.dumps(item_data["source"], cls=JSONEncoder),
         ]
         item_columns = [
@@ -3868,11 +3875,11 @@ def write_queue_export_csv_rows(writer, rows):
             item_data["order"],
             review.get("requires_review"),
             review.get("status") or "",
-            review.get("reviewed_by_name") or "",
-            review.get("reviewed_by_email") or "",
+            sanitize_csv_cell(review.get("reviewed_by_name") or ""),
+            sanitize_csv_cell(review.get("reviewed_by_email") or ""),
             review.get("reviewed_by_id") or "",
             review.get("reviewed_at") or "",
-            review.get("notes") or "",
+            sanitize_csv_cell(review.get("notes") or ""),
         ]
         if not item_data["annotations"]:
             writer.writerow(
@@ -3889,15 +3896,21 @@ def write_queue_export_csv_rows(writer, rows):
                 ]
             )
         for ann in item_data["annotations"]:
+            value = ann["value"]
+            value_cell = (
+                sanitize_csv_cell(value)
+                if isinstance(value, str)
+                else _to_cell_str(value)
+            )
             writer.writerow(
                 [
                     *item_columns,
                     ann["label_id"],
-                    ann["label_name"],
-                    _to_cell_str(ann["value"]),
+                    sanitize_csv_cell(ann["label_name"]),
+                    value_cell,
                     ann["score_source"],
-                    ann["notes"] or "",
-                    ann["annotator_name"],
+                    sanitize_csv_cell(ann["notes"] or ""),
+                    sanitize_csv_cell(ann["annotator_name"]),
                     ann["created_at"],
                     *source_columns,
                 ]
@@ -3914,6 +3927,19 @@ def render_queue_export_csv(rows):
     writer.writerow(QUEUE_EXPORT_CSV_HEADER)
     write_queue_export_csv_rows(writer, rows)
     return output.getvalue()
+
+
+def _annotation_queue_integrity_error_message(exc: IntegrityError) -> str | None:
+    """Map AnnotationQueue uniqueness violations to a 400 message, else None."""
+    cause = getattr(exc, "__cause__", None)
+    diag = getattr(cause, "diag", None)
+    constraint = getattr(diag, "constraint_name", None) or str(exc)
+    pgcode = getattr(cause, "pgcode", None)
+    if "unique_default_queue_per_" in constraint:
+        return "A default queue already exists for this scope."
+    if "unique_active_queue_name_" in constraint or pgcode == "23505":
+        return "A queue with this name already exists."
+    return None
 
 
 class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
@@ -4049,7 +4075,14 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             msg = _flatten_validation_errors(exc.detail)
             return self._gm.custom_error_response(status_code=400, result=msg)
 
-        self.perform_create(serializer)
+        try:
+            with transaction.atomic():
+                self.perform_create(serializer)
+        except IntegrityError as exc:
+            integrity_msg = _annotation_queue_integrity_error_message(exc)
+            if integrity_msg is None:
+                raise
+            return self._gm.custom_error_response(status_code=400, result=integrity_msg)
         headers = self.get_success_headers(serializer.data)
 
         return Response(
@@ -4081,10 +4114,16 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             check_ee_feature("review_workflow", org_id=str(org.id))
 
         try:
-            return super().update(request, *args, **kwargs)
+            with transaction.atomic():
+                return super().update(request, *args, **kwargs)
         except serializers.ValidationError as exc:
             msg = _flatten_validation_errors(exc.detail)
             return self._gm.custom_error_response(status_code=400, result=msg)
+        except IntegrityError as exc:
+            integrity_msg = _annotation_queue_integrity_error_message(exc)
+            if integrity_msg is None:
+                raise
+            return self._gm.custom_error_response(status_code=400, result=integrity_msg)
 
     def perform_update(self, serializer):
         old_strategy = serializer.instance.assignment_strategy
@@ -8633,14 +8672,26 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
     def release_reservation(self, request, queue_id=None, pk=None):
         """Release reservation on an item."""
         try:
-            item = QueueItem.objects.get(
+            item = QueueItem.objects.select_related("queue").get(
                 pk=pk,
                 queue_id=queue_id,
+                queue__deleted=False,
                 organization=request.organization,
                 deleted=False,
             )
         except QueueItem.DoesNotExist:
             return self._gm.not_found("Queue item not found.")
+
+        if not getattr(item.queue, "is_default", False) and not _has_queue_role(
+            queue_id,
+            request.user,
+            AnnotatorRole.ANNOTATOR.value,
+            AnnotatorRole.REVIEWER.value,
+            AnnotatorRole.MANAGER.value,
+        ):
+            return self._gm.forbidden_response(
+                "Only queue members can release item reservations in this queue."
+            )
 
         if item.reserved_by and item.reserved_by != request.user:
             return self._gm.bad_request("You can only release your own reservation.")

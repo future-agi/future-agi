@@ -265,6 +265,7 @@ func TestPreset_KnownProvidersComplete(t *testing.T) {
 		"anyscale":    {BaseURL: "https://api.endpoints.anyscale.com", APIFormat: "openai", PathPrefix: "/v1"},
 		"replicate":   {BaseURL: "https://api.replicate.com", APIFormat: "openai", PathPrefix: "/v1"},
 		"openrouter":  {BaseURL: "https://openrouter.ai/api", APIFormat: "openai", PathPrefix: "/v1"},
+		"minimax":     {BaseURL: "https://api.minimax.io", APIFormat: "openai", PathPrefix: "/v1"},
 		"vercel":      {BaseURL: "https://ai-gateway.vercel.sh", APIFormat: "openai", PathPrefix: "/v1"},
 		"orcarouter":  {BaseURL: "https://api.orcarouter.ai", APIFormat: "openai", PathPrefix: "/v1"},
 		"telnyx":      {BaseURL: "https://api.telnyx.com/v2/ai", APIFormat: "openai", PathPrefix: "/openai"},
@@ -402,5 +403,71 @@ func TestPreset_BothExplicitFieldsPreserved(t *testing.T) {
 	}
 	if cfg.APIFormat != customFmt {
 		t.Errorf("APIFormat = %q, want %q", cfg.APIFormat, customFmt)
+	}
+}
+
+func TestPreset_MiniMax(t *testing.T) {
+	tests := []struct {
+		name         string
+		cfg          config.ProviderConfig
+		wantURL      string
+		wantFmt      string
+		wantEndpoint string
+	}{
+		{
+			name:         "global OpenAI default",
+			cfg:          config.ProviderConfig{Type: "minimax"},
+			wantURL:      "https://api.minimax.io",
+			wantFmt:      "openai",
+			wantEndpoint: "https://api.minimax.io/v1/chat/completions",
+		},
+		{
+			name: "China OpenAI override",
+			cfg: config.ProviderConfig{
+				Type:      "minimax",
+				BaseURL:   "https://api.minimaxi.com",
+				APIFormat: "openai",
+			},
+			wantURL:      "https://api.minimaxi.com",
+			wantFmt:      "openai",
+			wantEndpoint: "https://api.minimaxi.com/v1/chat/completions",
+		},
+		{
+			name: "global Anthropic override",
+			cfg: config.ProviderConfig{
+				Type:      "minimax",
+				BaseURL:   "https://api.minimax.io/anthropic",
+				APIFormat: "anthropic",
+			},
+			wantURL: "https://api.minimax.io/anthropic",
+			wantFmt: "anthropic",
+		},
+		{
+			name: "China Anthropic override",
+			cfg: config.ProviderConfig{
+				Type:      "minimax",
+				BaseURL:   "https://api.minimaxi.com/anthropic",
+				APIFormat: "anthropic",
+			},
+			wantURL: "https://api.minimaxi.com/anthropic",
+			wantFmt: "anthropic",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			applyProviderPreset(&tt.cfg)
+			if tt.cfg.BaseURL != tt.wantURL {
+				t.Errorf("BaseURL = %q, want %q", tt.cfg.BaseURL, tt.wantURL)
+			}
+			if tt.cfg.APIFormat != tt.wantFmt {
+				t.Errorf("APIFormat = %q, want %q", tt.cfg.APIFormat, tt.wantFmt)
+			}
+			if tt.wantEndpoint != "" {
+				if got := tt.cfg.EndpointURL("/v1/chat/completions"); got != tt.wantEndpoint {
+					t.Errorf("EndpointURL = %q, want %q", got, tt.wantEndpoint)
+				}
+			}
+		})
 	}
 }
