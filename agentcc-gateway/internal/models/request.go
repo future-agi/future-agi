@@ -476,6 +476,11 @@ func decodeMessages(raw json.RawMessage, msgs []Message, entries *int, keep bool
 					err = json.Unmarshal(val, &msg.ReasoningContent)
 				case "annotations":
 					msg.Annotations = bytes.Clone(val)
+				case "is_error":
+					hasUnknown = true
+					// No field of the chat API: another value than true or
+					// false is passed over, as every unknown field is.
+					_ = json.Unmarshal(val, &msg.IsError)
 				case "prefix":
 					hasUnknown = true
 					err = json.Unmarshal(val, &msg.Prefix)
@@ -594,6 +599,9 @@ type Message struct {
 	Name       string          `json:"name,omitempty"`
 	ToolCalls  []ToolCall      `json:"tool_calls,omitempty"`
 	ToolCallID string          `json:"tool_call_id,omitempty"`
+	// IsError marks the result of a tool that failed. The chat completions API
+	// has no field for it, so an OpenAI-compatible upstream is not sent it.
+	IsError bool `json:"is_error,omitempty"`
 	// FunctionCall is the legacy form of one call. Read calls with
 	// FunctionCalls, which lists both forms.
 	FunctionCall *FunctionCall `json:"function_call,omitempty"`

@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -49,6 +50,26 @@ var chatParams = []chatParam{
 	{"parallel_tool_calls", func(r *ChatCompletionRequest) bool {
 		return r.ParallelToolCalls != nil && !*r.ParallelToolCalls && len(r.Tools) > 0 && !toolChoiceIsNone(r.ToolChoice)
 	}},
+	{"is_error", func(r *ChatCompletionRequest) bool {
+		return slices.ContainsFunc(r.Messages, func(m Message) bool { return m.IsError })
+	}},
+	{"input_audio", hasPart("input_audio")},
+	{"file", hasPart("file")},
+}
+
+// BedrockTakesResultStatus reports whether the model takes the status of a tool
+// result: Claude and Nova do.
+// https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_ToolResultBlock.html
+func BedrockTakesResultStatus(model string) bool {
+	return strings.Contains(model, "anthropic.") || strings.Contains(model, "amazon.nova")
+}
+
+func hasPart(kind string) func(*ChatCompletionRequest) bool {
+	return func(r *ChatCompletionRequest) bool {
+		return slices.ContainsFunc(r.Messages, func(m Message) bool {
+			return slices.ContainsFunc(m.ParsedContent().Parts, func(p ContentPartSummary) bool { return p.Type == kind })
+		})
+	}
 }
 
 func extraSet(name string) func(*ChatCompletionRequest) bool {
@@ -63,18 +84,19 @@ func extraSet(name string) func(*ChatCompletionRequest) bool {
 // a response-cache hit, which reports about the request it answers.
 var omittedParams = map[ChatRoute]map[string]bool{
 	RouteResponses: names("stop", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias", "n",
-		"prediction", "web_search_options"),
+		"prediction", "web_search_options", "is_error"),
+	RouteChat: names("is_error"),
 	RouteMessages: names("seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier"),
+		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio"),
 	RouteMiniMax: names("seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier"),
+		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier", "input_audio"),
 	RouteBedrock: names("seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier"),
+		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error"),
 	RouteGemini: names("seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "thinking", "verbosity", "service_tier"),
 	RouteCohere: names("seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "json_schema", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier",
-		"parallel_tool_calls"),
+		"parallel_tool_calls", "is_error", "input_audio", "file"),
 }
 
 func names(list ...string) map[string]bool {
@@ -94,6 +116,9 @@ func OmittedParams(route ChatRoute, req *ChatCompletionRequest) []string {
 	}
 	var params []string
 	for _, param := range chatParams {
+		if param.name == "is_error" && route == RouteBedrock && BedrockTakesResultStatus(req.Model) {
+			continue
+		}
 		if omitted[param.name] && param.set(req) {
 			params = append(params, param.name)
 		}
@@ -113,7 +138,9 @@ type ChatRoute string
 
 const (
 	RouteResponses ChatRoute = "responses"
-	RouteGemini    ChatRoute = "gemini"
+	// RouteChat is chat completions for a request that came in another dialect.
+	RouteChat   ChatRoute = "chat"
+	RouteGemini ChatRoute = "gemini"
 	// RouteMessages is Anthropic's Messages API; RouteMiniMax the same API at
 	// MiniMax, which is sent the caller's thinking settings.
 	RouteMessages ChatRoute = "messages"

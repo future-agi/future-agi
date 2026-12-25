@@ -30,7 +30,7 @@ func withCarriage(resp *models.ChatCompletionResponse, route models.ChatRoute) *
 	switch route {
 	case models.RouteResponses:
 		extra[carriageField] = json.RawMessage(`true`)
-	case models.RouteGemini, models.RouteMessages, models.RouteMiniMax, models.RouteBedrock, models.RouteCohere:
+	case models.RouteGemini, models.RouteMessages, models.RouteMiniMax, models.RouteBedrock, models.RouteCohere, models.RouteChat:
 		extra[carriageField] = json.RawMessage(`"` + string(route) + `"`)
 	}
 	if len(extra) == 0 {
@@ -76,7 +76,7 @@ func restoreCarriage(rc *models.RequestContext, resp *models.ChatCompletionRespo
 		// The provider uses this same helper to apply the request's
 		// allowed_tools selection. Recompute warnings for the served request.
 		drops = models.GeminiOmittedParams(rc.Request)
-	case `"messages"`, `"minimax"`, `"bedrock"`, `"cohere"`:
+	case `"messages"`, `"minimax"`, `"bedrock"`, `"cohere"`, `"chat"`:
 		rc.ChatRoute = models.ChatRoute(strings.Trim(string(raw), `"`))
 		drops = models.OmittedParams(rc.ChatRoute, rc.Request)
 	default:
