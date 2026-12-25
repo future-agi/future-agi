@@ -194,7 +194,9 @@ func (p *Provider) createResponse(ctx context.Context, body []byte) ([]byte, int
 		return nil, 0, err
 	}
 	defer p.releaseSemaphore()
-	resp, err := p.postResponse(ctx, body, p.httpClient.Do)
+	resp, err := p.postResponse(ctx, body, func(r *http.Request) (*http.Response, error) {
+		return p.httpClient.Do(r)
+	})
 	if err != nil {
 		return nil, 0, err
 	}
