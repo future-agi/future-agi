@@ -319,6 +319,38 @@ describe("Pause and start again", () => {
     expect(dialog).not.toHaveTextContent("answers calls again");
   });
 
+  // Without a public address a newer server also shuts the agent down.
+  it.each([
+    ["always runs", {}],
+    [
+      "may rest at zero",
+      {
+        scale: { min: 0, max: 2 },
+        replicas: [{ index: 0, state: "stopped" }],
+      },
+    ],
+  ])(
+    "says that a stopped agent that %s answers no calls once nothing of it runs",
+    async (_, over) => {
+      const { api } = engine(
+        detailView({
+          url: "http://127.0.0.1:4111",
+          urlReach: "deployment-host",
+          stopped: { at: minutesAgo(3), reason: null },
+          health: { status: "unreachable", httpStatus: null },
+          ...over,
+        }),
+      );
+      openDetail(api);
+      const notice = await screen.findByTestId("hold-notice");
+      expect(notice).toHaveTextContent("it answers no calls");
+      expect(notice).not.toHaveTextContent("can still call it");
+      await userEvent.click(within(notice).getByTestId("notice-resume"));
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toHaveTextContent("answers calls again");
+    },
+  );
+
   it("does not call an agent stopped that is still stopping, as its chip says", async () => {
     const stopped = { at: minutesAgo(0), reason: null, closing: true };
     const { api } = engine(detailView({ ...PUBLIC, stopped }));

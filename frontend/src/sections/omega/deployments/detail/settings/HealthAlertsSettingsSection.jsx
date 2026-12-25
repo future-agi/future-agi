@@ -29,23 +29,29 @@ import {
   metadataVersionOf,
 } from "./SettingsPrimitives";
 
-const NO_MESSAGE = "No message, only shown in the app";
+/** The app shows whether a metric is over its limit; an event leaves no mark. */
+const noMessage = (kind) =>
+  kind === "event" ? "No message" : "No message, only shown in the app";
 
 /** Whom an alert tells; the server sends a message only to the rule's own target. */
 const toldBy = (rule, targets) => {
   const id = rule.notificationSubscriptionId;
   if (!id) return "sends no message";
   const target = (targets ?? []).find((row) => row.id === id);
-  return target ? `to ${target.name}` : "to a webhook subscription";
+  if (target) return `to ${target.name}`;
+  // The list has the reader's own, and only those that can be sent to.
+  return targets
+    ? "to a webhook subscription that is not among yours"
+    : "to a webhook subscription";
 };
 
 /** Why nobody can be chosen for a new alert; "" when somebody can. */
-function noTargetWords(targets) {
+function noTargetWords(targets, kind) {
   if (targets === null)
     return "Your webhook subscriptions could not be read, so a new alert would send no message. Reload the page to choose one.";
-  return targets?.length === 0
-    ? "A new alert sends no message, it is only shown in the app: you have no webhook subscription that is active and has a signing secret."
-    : "";
+  if (targets?.length !== 0) return "";
+  const shown = kind === "event" ? "" : ", it is only shown in the app";
+  return `A new alert sends no message${shown}: you have no webhook subscription that is active and has a signing secret.`;
 }
 
 /** What an alert is called, in its row and in the question before it goes. */
@@ -717,7 +723,16 @@ function DeploymentAlertsCard({ deployment, canManage }) {
       const listed = await api
         .listAlertNotificationTargets(deployment.id)
         .catch(() => null);
-      setTargets(Array.isArray(listed) ? listed : null);
+      if (!Array.isArray(listed)) {
+        // What was read before stays, and with it the choice made from it.
+        setTargets((before) => before ?? null);
+        return;
+      }
+      setTargets(listed);
+      // The server refuses a target that is gone, and nobody could see it here.
+      setTargetId((chosen) =>
+        listed.some((row) => row.id === chosen) ? chosen : "",
+      );
     };
     const loadAlerts = async () => {
       try {
@@ -979,7 +994,7 @@ function DeploymentAlertsCard({ deployment, canManage }) {
                   InputLabelProps={{ shrink: true }}
                   SelectProps={{ displayEmpty: true }}
                 >
-                  <MenuItem value="">{NO_MESSAGE}</MenuItem>
+                  <MenuItem value="">{noMessage(alertKind)}</MenuItem>
                   {targets.map((t) => (
                     <MenuItem key={t.id} value={t.id}>
                       {t.name} ({t.channel})
@@ -997,14 +1012,14 @@ function DeploymentAlertsCard({ deployment, canManage }) {
               >
                 {pending ? "Adding…" : "Add alert"}
               </Button>
-              {noTargetWords(targets) ? (
+              {noTargetWords(targets, alertKind) ? (
                 <Typography
                   typography="s2"
                   color="text.secondary"
                   sx={{ flexBasis: "100%" }}
                   data-testid="alert-no-target"
                 >
-                  {noTargetWords(targets)}
+                  {noTargetWords(targets, alertKind)}
                 </Typography>
               ) : null}
             </Box>

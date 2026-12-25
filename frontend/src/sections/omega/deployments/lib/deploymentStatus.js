@@ -411,8 +411,17 @@ function servingStatus(deployment, normalizedStatus, health, replicas) {
 
 /** The label of a deployment with nothing serving: never "Live". */
 function idleStatus(deployment, rawStatus, normalizedStatus) {
-  if (mayBeGone(deployment) && !BUSY_LABELS[normalizedStatus])
-    return { label: "Asleep, may not start", role: "warning" };
+  if (mayBeGone(deployment)) {
+    const doing =
+      BUSY_LABELS[normalizedStatus] &&
+      RUNNING_OPERATIONS[deployment.operation?.action];
+    if (doing) return { label: `Asleep · ${doing}`, role: "info" };
+    if (!BUSY_LABELS[normalizedStatus])
+      return {
+        label: `Asleep, may not start${inMaintenance(deployment) ? " · Maintenance mode" : ""}`,
+        role: "warning",
+      };
+  }
   if (!rawStatus) return { label: "Unknown", role: "neutral" };
   if (FAILED_STATUSES.has(normalizedStatus)) {
     return lastOutcome(deployment) === CANCELLED
@@ -506,6 +515,8 @@ export function listStatusOf(deployment) {
       noneReady ||
       BUSY_LABELS[status] ||
       inMaintenance(deployment)
-    : status === "live" || (failed && lastOutcome(deployment) === CANCELLED);
+    : status === "live" ||
+      mayBeGone(deployment) ||
+      (failed && lastOutcome(deployment) === CANCELLED);
   return wordIsWrong ? { label, role } : null;
 }

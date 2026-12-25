@@ -11,8 +11,8 @@ import {
   deleteFailureOf,
   holdFailureOf,
   holdOf,
-  isDown,
   restsAtZero,
+  runsWhileStopped,
   startWaitOf,
   startWaitWords,
 } from "../../lib/holdState";
@@ -121,10 +121,10 @@ function wordsOf(hold, deployment) {
         };
       return {
         title: `${name} is stopped`,
-        // A stop holds calls at the public address. An agent without one keeps
-        // running, and its own address still answers.
+        // A stop holds calls at the public address. An agent without one that
+        // keeps running still answers at its own address.
         text:
-          isHostOnly(deployment) && !deployment.suspended && !isDown(deployment)
+          isHostOnly(deployment) && runsWhileStopped(deployment)
             ? `It was stopped${since} through the API: its schedules do not run and it cannot be changed. Programs on the machine it runs on can still call it. To shut it down, pause it.`
             : sentences(
                 `It was stopped${since} through the API: it answers no calls and its schedules do not run.`,
