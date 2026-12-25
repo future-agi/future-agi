@@ -23,11 +23,11 @@ type leaveKey struct{}
 
 // slowAnswerCheck reads the answer for a while. The client leaves meanwhile.
 type slowAnswerCheck struct {
-	result           guardrails.CheckResult
-	hangs            bool
-	whileRunning     func()
-	running, ran     atomic.Int32
-	ended, most, cut atomic.Int32
+	result       guardrails.CheckResult
+	hangs        bool
+	whileRunning func()
+	running, ran atomic.Int32
+	ended, most  atomic.Int32
 }
 
 func (*slowAnswerCheck) Name() string            { return "slow-answer" }
@@ -50,7 +50,6 @@ func (c *slowAnswerCheck) Check(ctx context.Context, _ *guardrails.CheckInput) *
 	}
 	select {
 	case <-ctx.Done():
-		c.cut.Add(1)
 		return &guardrails.CheckResult{Err: ctx.Err()}
 	case <-time.After(wait):
 	}
@@ -190,8 +189,8 @@ func TestAnswerChecks_EndWithTheGatewaysStop(t *testing.T) {
 				check.whileRunning = func() { g.srv.cancelRequests(errServerShutdown) }
 				start := time.Now()
 				g.chatAndLeave(leaves)
-				if d := time.Since(start); d > 30*time.Second || check.cut.Load() != 1 {
-					t.Errorf("took %s with %d checks ended by the stop, want one at once", d, check.cut.Load())
+				if d := time.Since(start); d > 30*time.Second || check.ran.Load() != 1 || check.ended.Load() != 0 {
+					t.Errorf("took %s, %d checks ran and %d to their end, want one that the stop ended", d, check.ran.Load(), check.ended.Load())
 				}
 				if body := fmt.Sprint(g.entry(t)["response_body"]); strings.Contains(body, postBlockLeak) || store.Len() != 0 {
 					t.Errorf("an answer whose check did not finish is kept: log %s, cache %d", body, store.Len())
