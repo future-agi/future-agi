@@ -102,8 +102,12 @@ func TestCreditChatCallIsTheSameInEverySpelling(t *testing.T) {
 	var sent []byte
 	next := g.managed.Server.Config.Handler
 	g.managed.Server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sent, _ = io.ReadAll(r.Body)
-		r.Body = io.NopCloser(bytes.NewReader(sent))
+		// The gateway asks its providers on its own too, whether they can be reached. Such
+		// a request can come at any time and has no body.
+		if r.Method == http.MethodPost {
+			sent, _ = io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(sent))
+		}
 		next.ServeHTTP(w, r)
 	})
 	var held int64
