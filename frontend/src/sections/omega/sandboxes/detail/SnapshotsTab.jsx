@@ -32,6 +32,7 @@ import { formatDateTime, formatDuration, shortId, timeAgo } from "../lib/format"
 import { sandboxPath } from "../lib/links";
 import { sandboxErrorText } from "../lib/offerCopy";
 import { deletedLine, deleteEach, lateLine } from "../lib/oldSnapshots";
+import { onlyPath, snapshotTitle } from "../lib/snapshotWhat";
 import DeleteOldSnapshots from "./DeleteOldSnapshots";
 import SnapshotTimelineSpine from "./SnapshotTimelineSpine";
 import useStartOnce from "./useStartOnce";
@@ -96,7 +97,7 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
       <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
         <Typography typography="s1" color="text.secondary">
           {snapshot.subpath
-            ? `This snapshot holds only ${snapshot.subpath}. A new sandbox starts with that and no other files,`
+            ? `A restore of this snapshot gives back only ${onlyPath(snapshot)}. A new sandbox starts with that and no other files,`
             : "A new sandbox starts with this snapshot\u2019s files,"}{" "}
           {sandbox.name}&apos;s image and its limits.
           {` ${snapshot.statement}`}
@@ -185,7 +186,8 @@ function DeleteSnapshotDialog({ sandbox, snapshot, onClose, onDeleted }) {
           <Box component="span" sx={mono}>
             {snapshot.id}
           </Box>
-          ? This cannot be undone.
+          {snapshot.subpath && ` of only ${onlyPath(snapshot)}`}? This cannot be
+          undone.
         </Typography>
         {(error || unsure || isLate) && (
           <Typography
@@ -393,10 +395,7 @@ export default function SnapshotsTab({ sandbox }) {
                   typography="s1"
                   title={formatDateTime(snapshot.createdAt)}
                 >
-                  {snapshot.subpath
-                    ? `Only ${snapshot.subpath}`
-                    : "Files snapshot"}{" "}
-                  · {timeAgo(snapshot.createdAt)}
+                  {snapshotTitle(snapshot)} · {timeAgo(snapshot.createdAt)}
                 </Typography>
                 <Typography
                   typography="s2"
