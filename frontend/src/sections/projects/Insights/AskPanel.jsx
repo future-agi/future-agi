@@ -621,6 +621,13 @@ export default function AskPanel({ run, lens }) {
               setText(event.target.value.slice(0, ASK_QUESTION_MAX))
             }
             onKeyDown={(event) => {
+              if (
+                event.nativeEvent?.isComposing ||
+                event.isComposing ||
+                event.keyCode === 229
+              ) {
+                return;
+              }
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
                 ask(text);

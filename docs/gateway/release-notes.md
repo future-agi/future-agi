@@ -623,6 +623,24 @@ Proof: `TestRawBodyIsFreeWhileTheProviderWorks`,
 **Who notices:** a gateway with many large chat requests at the same time.
 **What to do:** nothing.
 
+### Requests with long lists take less memory
+
+- A request with a long list of messages, tools, tool calls, Responses input
+  items or texts to embed needs less memory. The gateway gives each list its size
+  before it reads it, and it does not copy a list only to read it.
+- A check that needs a copy of the request gets it with less memory, too.
+- Reading a list with more than 1,000 entries takes longer than before, up to about
+  twice as long.
+- What the provider gets, and what each check finds, stays the same.
+
+Proof: `TestDecodedListsHaveTheirOwnSize`, `TestResponsesViewHasTheSizeOfItsInput`,
+`TestCloneOfALongListTakesLessThanJSON`,
+`TestChatRequestForUpstreamSharesOnlyAnUnchangedList`,
+`TestUserTurnWithToolResultsBetweenBlocks`.
+
+**Who notices:** a gateway with many requests with long lists at the same time.
+**What to do:** nothing.
+
 ### Calls to Bedrock with many tool results in a row are prepared faster
 
 - The gateway puts the tool results that follow each other into one message for
@@ -838,6 +856,35 @@ Proof: `TestAccountPoolTestNamesTheProvidersReason`,
 **Who notices:** people who test a connected account, and a client that matches
 the text of `error.message`. **What to do:** match `upstream_status` instead.
 
+### Checks on an answer run to their end
+
+- A check on an answer runs to its end, within its own time limit, also when the
+  client closes the connection. A stop of the gateway ends the check, and it then
+  counts as failed.
+
+Proof: `TestAnswerChecksRunToTheirEndWhenTheClientLeaves`,
+`TestAnswerChecksEndWithTheRequestsDeadline`,
+`TestAnswerChecks_AClientThatLeavesMakesNoDifference`,
+`TestAnswerChecks_ClientsThatLeaveKeepTheirPlace`,
+`TestAnswerChecks_EndWithTheGatewaysStop`.
+
+**Who notices:** a client that still waits when the gateway stops gets 503
+`guardrail_unavailable` if a check did not finish. **What to do:** nothing.
+
+### A check that finds nothing leaves the request as it was
+
+- With an organization's check that masks or redacts, a message with only an image
+  is sent when its link has a `&`, as each signed link does. It got 403
+  `remediation_unavailable`, although the check found nothing.
+- Texts with `<`, `>` or `&` in which the check finds nothing reach the provider in
+  the same bytes as without the check.
+
+Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
+`TestRequestCheck_RewriteBesideAnImageIsSent`.
+
+**Who notices:** organizations with a check that masks or redacts requests.
+**What to do:** nothing.
+
 ### The action `redact` applies on every route
 
 - `pii-detection`, `secret-detection` and `keyword-blocklist` can take the action
@@ -870,6 +917,28 @@ Proof: `TestKeyPolicyRedactReachesPassThroughUpstream`,
 requests. **What to do:** use `redact` only where a refusal is right for audio,
 documents and realtime sessions. Turn `fail_open` on where a failed check must not
 stop a request.
+
+### A check of a key policy that masks does so on every chat request
+
+- A check of a key policy that masks now does so on every chat request. This is for
+  `pii-detection`, `keyword-blocklist` and `secret-detection` with a `remediation` of
+  their own and an action other than `block`.
+- With a check of a key policy that masks, a tool call whose arguments are nested
+  more than 64 levels deep gets 403 `request_unavailable`, as with an organization
+  check.
+- When such a check fails or times out, `fail_open` decides, as on other chat
+  requests: off, the request gets 503 `guardrail_unavailable`; on, it goes on and the
+  log records the failure.
+- As in an organization check, an image, audio or a file beside a text that is masked stays
+  in a chat message only with `keep_non_text_parts` on.
+
+Proof: `TestKeyPolicyRemediation_MasksWhateverTheRequestHolds`,
+`TestKeyPolicyRemediation_FailureIsTheSameWhateverTheRequestHolds`,
+`TestKeyPolicyRemediation_BlockRefuses`,
+`TestKeyPolicyRemediation_DeeplyNestedArgumentsAreRefused`.
+
+**Who notices:** organizations with such a key policy. **What to do:** turn
+`keep_non_text_parts` on where images must reach the model.
 
 ### All guardrail checks read a message part in one way
 
@@ -1707,6 +1776,12 @@ refused for those other reasons. **What to do:** nothing.
   as `initialize https://mcp.example.com: http 401`. What the server itself
   answered is not passed on. The gateway's log lines about a server that does not
   connect, and about a lost connection, follow the same rule.
+- A server that refuses the credential only when it is asked for its tools, or
+  that begins to refuse it later, reads Unhealthy with the reason, such as
+  `tools/list https://mcp.example.com: http 401`. So does one that worked and
+  went down, and one whose signed-in account must be signed in again. The gateway
+  asks such a server again with every health check, every 30 seconds, until it
+  names its tools.
 - When the settings of a working server are changed and the new ones do not
   connect, the gateway goes on with the earlier ones. The page says "Healthy, the
   new settings do not connect".
@@ -2427,16 +2502,23 @@ give the cache.
   scheduled requests, async jobs and fallbacks. A GPT-6 or later name that the
   gateway does not know yet goes there too.
 - On that way `stop`, `seed`, `logprobs`, `top_logprobs`, the penalties,
-  `logit_bias` and `n` above 1 are left out, and `x-agentcc-translation-drops`
-  names them. Custom tools beside function tools are refused with a 400.
-- This is for providers at `api.openai.com`. Azure OpenAI has the same limits, and
+  `logit_bias`, `n` above 1, `prediction` and `web_search_options` are left out,
+  and `x-agentcc-translation-drops` names them. Custom tools beside function tools
+  are refused with a 400.
+- The tokens that such a call writes to the prompt cache are counted and priced as
+  on chat completions, also for GPT-5.6. Before, they were taken for ordinary input,
+  so the cost of these calls was recorded too low. The answer names them in
+  `prompt_tokens_details.cache_write_tokens`.
+- This is for providers at `api.openai.com` and OpenAI's regional hosts, such as
+  `eu.api.openai.com`. Azure OpenAI has the same limits, and
   the gateway still sends its chat requests to chat completions there.
 
 Proof: `TestToolRouteOfEachModel`, `TestGPT6ToolsOnEveryWayIn`,
 `TestToolsWithAReasoningEffortReachAnEndpointThatTakesThem`.
 
 **Who notices:** callers that use tools with these models: their requests are
-answered. **What to do:** nothing.
+answered. The recorded cost of GPT-5.6 calls with tools and long prompts can rise
+to its true amount, also in budgets. **What to do:** nothing.
 
 ### A limit refusal says which limit it is, also with a guardrail
 
@@ -3178,18 +3260,24 @@ The figures, the machine and the command that reproduces them are in
   budget or a guardrail, gives its count back while that minute runs.
 - The calls a minute of a virtual server count the same way now. Before, a call
   that a later check refused stayed counted there.
+- What a call gives back to a limit a minute, tool calls, requests and tokens alike,
+  is taken out once also when the connection to Redis ends in between, and a
+  give-back that fails is no longer counted as an outage of Redis.
+- A call that was not sent to a tool server leaves nothing in the state of its
+  run in Redis. Before, each one stayed there until the run was idle for a day.
 - The values the gateway filled in by itself (600, 300 and 32) are gone: a limit
   you do not set is off, so a gateway without `mcp.fair_use` limits nothing, as
   before.
 
 **Who notices:** a gateway whose config sets `mcp.fair_use`, and an organization
-whose virtual servers limit both the calls a minute and the calls of a run. **What to do:**
-check that the values are the ones you want, before you upgrade.
+whose virtual servers limit the calls a minute. **What to do:** check that the
+values are the ones you want, before you upgrade.
 
 Proof: `TestFairUseCallsAMinute`, `TestFairUseCallsAtOnce`,
 `TestFairUseRefusedCallLeavesTheOthersTheirLimit`,
 `TestFairUseCallALaterCheckRefusesIsNotCounted`,
-`TestToolCallGiveBackIsForTheMinuteOfTheCall`,
+`TestToolCallGiveBackIsForTheMinuteOfTheCall`, `TestGiveBackCountsOnceAfterAFault`,
+`TestToolCallsThatWereNotSentLeaveNothingInTheRun`,
 `TestFairUseRefusalGivesTheMinuteBack`, `TestFairUseLimitsFollowAReload`,
 `TestFairUseKeepsTheOrganizationsOwnLimits`, `TestFairUseOnAToolsCall`,
 `TestFairUseLimitsWired`, `TestFairUseLimitsSharedByReplicas`,

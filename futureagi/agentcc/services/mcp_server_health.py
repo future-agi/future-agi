@@ -21,10 +21,20 @@ _STATUS_TIMEOUT = 4.0
 # (agentcc-gateway/internal/mcp/upstream_failure.go), and how a gateway wrote
 # them before it kept the server's words to itself. No other text is shown.
 
+_SIGN_IN_AGAIN = (
+    "not connected: the organization's account must be signed in again;"
+    " an Owner or Admin signs it in"
+)
+# How a gateway wrote that before.
+_ACCOUNT_REFUSED = re.compile(
+    r"mcp upstream token refused: (?:needs_reauth|revoked|expired|no_credential)"
+)
+
 # The whole error, as it is.
 _SENTENCES = (
     "not connected: the organization's account is not signed in;"
     " an Owner or Admin signs it in",
+    _SIGN_IN_AGAIN,
     "not connected",
     "the built-in server is not registered",
     "Connect your account for this server to use its tools.",
@@ -121,6 +131,8 @@ def shown_error(text: str, address: object) -> str:
             return sentence
     if _REFUSED_BY_THE_GATEWAY.fullmatch(text):
         return text
+    if _ACCOUNT_REFUSED.fullmatch(text):
+        return _SIGN_IN_AGAIN
     if text.startswith(_SETTINGS):
         return _ADDRESS.sub(_scheme_and_host, text)
     step, what = "connect", "failed"

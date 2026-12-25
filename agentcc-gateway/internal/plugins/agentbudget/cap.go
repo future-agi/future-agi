@@ -175,6 +175,10 @@ type estimate struct {
 // A call that is not a chat completion is held at 0 and settled at what it
 // cost.
 func (p *Plugin) estimate(rc *models.RequestContext, st *runState) estimate {
+	return p.estimateFor(rc, st, rc.Provider, modelOf(rc))
+}
+
+func (p *Plugin) estimateFor(rc *models.RequestContext, st *runState, provider, model string) estimate {
 	if capbudget.NativeCapsRequired(rc) {
 		q, ok := capbudget.NativeQuoteFor(rc)
 		if !ok {
@@ -187,7 +191,7 @@ func (p *Plugin) estimate(rc *models.RequestContext, st *runState) estimate {
 	if req == nil || (rc.EndpointType != "" && rc.EndpointType != "chat") {
 		return estimate{priced: true}
 	}
-	e := estimate{maxOut: p.defaultMaxOut(rc, st)}
+	e := estimate{maxOut: p.defaultMaxOutFor(rc, st, provider, model)}
 	listed := p.deps.Prices
 	if isManaged(rc) {
 		e.markupBps = p.deps.Settings.markupBps()
@@ -199,13 +203,13 @@ func (p *Plugin) estimate(rc *models.RequestContext, st *runState) estimate {
 		// The shared estimator intentionally does not pin model-lookup token
 		// cards. Retain that same lookup's card for token-only clamping, without
 		// a second read of a potentially refreshed price catalogue.
-		prices = func(providerID, model, endpointID string) (models.PriceCard, bool) {
-			card, ok := listed(providerID, model, endpointID)
+		prices = func(providerID, m, endpointID string) (models.PriceCard, bool) {
+			card, ok := listed(providerID, m, endpointID)
 			e.card = card
 			return card, ok
 		}
 	}
-	bound := admission.WorstCase(rc, rc.Provider, modelOf(rc), prices, e.markupBps, e.maxOut)
+	bound := admission.WorstCase(rc, provider, model, prices, e.markupBps, e.maxOut)
 	e.micros, e.priced, e.longPrompt = bound.Micros, bound.Priced, bound.LongPrompt
 	if bound.Card != nil {
 		e.card = *bound.Card
@@ -213,16 +217,16 @@ func (p *Plugin) estimate(rc *models.RequestContext, st *runState) estimate {
 	return e
 }
 
-// defaultMaxOut is the output a call with no max_tokens is held for, as the
-// credits plugin holds it.
-func (p *Plugin) defaultMaxOut(rc *models.RequestContext, st *runState) int {
+// defaultMaxOutFor is the output a call with no max_tokens is held for on
+// (provider, model), as the credits plugin holds it.
+func (p *Plugin) defaultMaxOutFor(_ *models.RequestContext, st *runState, provider, model string) int {
 	configured := p.deps.Settings.ReserveDefaultOutputTokens
 	if st.pol.defaultMaxTokens > 0 {
 		configured = st.pol.defaultMaxTokens
 	}
 	modelMax := 0
 	if p.deps.MaxOutput != nil {
-		modelMax = p.deps.MaxOutput(rc.Provider, modelOf(rc))
+		modelMax = p.deps.MaxOutput(provider, model)
 	}
 	return billing.DefaultMaxOut(modelMax, configured)
 }
@@ -234,6 +238,10 @@ func (p *Plugin) defaultMaxOut(rc *models.RequestContext, st *runState) int {
 // unpriced model under a cap is refused with call_cap_unenforceable unless
 // the org allows it.
 func (p *Plugin) fit(rc *models.RequestContext, st *runState, e *estimate) *models.APIError {
+	return p.fitFor(rc, st, e, modelOf(rc))
+}
+
+func (p *Plugin) fitFor(rc *models.RequestContext, st *runState, e *estimate, model string) *models.APIError {
 	if st.capMicros < 0 {
 		return nil
 	}
@@ -241,7 +249,7 @@ func (p *Plugin) fit(rc *models.RequestContext, st *runState, e *estimate) *mode
 		if st.pol.allowUnpriced {
 			return nil
 		}
-		return ErrCallCapUnenforceable(st.scope, modelOf(rc))
+		return ErrCallCapUnenforceable(st.scope, model)
 	}
 	if e.micros <= st.capMicros {
 		if rc.Request != nil && !hasExplicitOutputCap(rc.Request) &&
@@ -257,6 +265,46 @@ func (p *Plugin) fit(rc *models.RequestContext, st *runState, e *estimate) *mode
 		return nil
 	}
 	return e.overCap(rc, st)
+}
+
+// HoldAttempt implements pipeline.AttemptHold. When an attempt moves to another
+// provider or model (such as a model fallback or failover), it re-checks the
+// call's cost cap and run budget at the new target's price: lowering the output
+// limit when the target still fits, or returning a refusal so the attempt is
+// skipped. A retry on the same provider and model changes nothing.
+func (p *Plugin) HoldAttempt(_ context.Context, rc *models.RequestContext, kind models.AttemptKind, provider, model string) *models.APIError {
+	if rc == nil || rc.Flags.AdmissionDryRun != nil {
+		return nil
+	}
+	v, ok := p.states.Load(rc)
+	if !ok {
+		return nil
+	}
+	st := v.(*runState)
+	if st.native || st.strict != nil || st.done.Load() || st.capMicros < 0 {
+		return nil
+	}
+	if provider == "" {
+		provider = rc.Provider
+	}
+	if model == "" {
+		model = modelOf(rc)
+	}
+	if kind == models.AttemptRetry || (provider == st.provider && model == st.model) {
+		return nil
+	}
+	est := p.estimateFor(rc, st, provider, model)
+	if apiErr := p.fitFor(rc, st, &est, model); apiErr != nil {
+		return apiErr
+	}
+	st.provider, st.model = provider, model
+	if est.micros > st.estMicros {
+		st.estMicros = est.micros
+	}
+	if est.priced {
+		st.estPriced = true
+	}
+	return nil
 }
 
 // overCap is the refusal of a call whose estimate e is over its cap.

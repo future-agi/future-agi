@@ -270,6 +270,10 @@ export function renderDeployments(
       mutations: { retry: false },
     },
   });
+  // An own server has no plans, and then nobody asks for them.
+  queryClient.setQueryData(["deployment-info"], {
+    data: { result: { mode: "cloud" } },
+  });
   queryClient.setQueryData(CAPABILITIES_QUERY_KEY, {
     data: capabilitiesAnswer({ parts }),
   });

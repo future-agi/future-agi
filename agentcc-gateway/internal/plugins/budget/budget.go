@@ -374,6 +374,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 			}
 		}
 
+		p.startTrackerHolds(rc)
 		// Through an alias, the model named is held to its own per-model
 		// budget too (OME-1005): both must pass.
 		result, hold := p.tracker.ReserveBudgetUsersRouted(ctx, id.team, id.users, id.keyName, rc.Model, id.model, id.tags, est)
@@ -829,15 +830,35 @@ func (p *Plugin) getCounterSpend(bc *orgBudgetCounter, period string, now time.T
 	return bc.totalSpend, ms
 }
 
-func (p *Plugin) addTrackerHold(rc *models.RequestContext, hold *budgetpkg.Reservation) {
-	if prev, loaded := p.trackerHolds.Load(rc); loaded {
-		p.trackerHolds.Store(rc, append(prev.([]*budgetpkg.Reservation), hold))
-		return
-	}
-	p.trackerHolds.Store(rc, []*budgetpkg.Reservation{hold})
+// startTrackerHolds lets the request hold from here on; before, CheckHop only
+// reads. Until then the request may be handed to a copy (an async job), which
+// would count its hold as another call's. The holds of an earlier run of the
+// plugin go first.
+func (p *Plugin) startTrackerHolds(rc *models.RequestContext) {
+	p.releaseTrackerHolds(rc)
+	p.trackerHolds.Store(rc, []*budgetpkg.Reservation(nil))
 	rc.AddFinalizer(func() {
 		p.releaseTrackerHolds(rc)
 	})
+}
+
+// addTrackerHold keeps hold until the request ends. If it has ended already,
+// hold goes back at once.
+func (p *Plugin) addTrackerHold(rc *models.RequestContext, hold *budgetpkg.Reservation) {
+	holds, started := p.trackerHoldsOf(rc)
+	if !started {
+		hold.Release()
+		return
+	}
+	p.trackerHolds.Store(rc, append(holds, hold))
+}
+
+// trackerHoldsOf are the tracker's holds of the request, and whether it may
+// hold (startTrackerHolds).
+func (p *Plugin) trackerHoldsOf(rc *models.RequestContext) ([]*budgetpkg.Reservation, bool) {
+	v, started := p.trackerHolds.Load(rc)
+	holds, _ := v.([]*budgetpkg.Reservation)
+	return holds, started
 }
 
 func (p *Plugin) releaseTrackerHolds(rc *models.RequestContext) {

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 
 const mocks = vi.hoisted(() => ({
+  askRun: vi.fn(),
   credits: { isSuccess: true, isFetching: false, data: {} },
   snack: vi.fn(),
 }));
@@ -22,6 +23,7 @@ vi.mock("src/sections/projects/runPermission", async (importOriginal) => ({
 // Questions can be asked here; pricing is covered in InsightsView.test.jsx.
 vi.mock("../insightsApi", async (importOriginal) => ({
   ...(await importOriginal()),
+  askRun: (...args) => mocks.askRun(...args),
   useActionCredits: () => mocks.credits,
 }));
 vi.mock("../ActionCreditNote", () => ({ default: () => null }));
@@ -149,6 +151,44 @@ describe("the composer", () => {
     expect(
       screen.getByRole("textbox", { name: "Ask about this report" }),
     ).not.toBeDisabled();
+  });
+
+  it("does not submit on Enter while an IME composition is active", () => {
+    renderPanel(false);
+    const input = screen.getByRole("textbox", {
+      name: "Ask about this report",
+    });
+    fireEvent.change(input, { target: { value: "しっぱい" } });
+    fireEvent.keyDown(input, {
+      key: "Enter",
+      isComposing: true,
+      nativeEvent: { isComposing: true },
+    });
+    expect(mocks.askRun).not.toHaveBeenCalled();
+    expect(input).toHaveValue("しっぱい");
+  });
+
+  it("does not submit on Enter when IME keyCode 229 is reported", () => {
+    renderPanel(false);
+    const input = screen.getByRole("textbox", {
+      name: "Ask about this report",
+    });
+    fireEvent.change(input, { target: { value: "しっぱい" } });
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+    expect(mocks.askRun).not.toHaveBeenCalled();
+    expect(input).toHaveValue("しっぱい");
+  });
+
+  it("submits on Enter once composition has finished", () => {
+    mocks.askRun.mockReturnValue(new Promise(() => {}));
+    renderPanel(false);
+    const input = screen.getByRole("textbox", {
+      name: "Ask about this report",
+    });
+    fireEvent.change(input, { target: { value: "失敗の原因は？" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(mocks.askRun).toHaveBeenCalledTimes(1);
+    expect(input).toHaveValue("");
   });
 });
 

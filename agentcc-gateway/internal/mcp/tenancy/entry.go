@@ -352,6 +352,11 @@ func (e *entry) status() mcp.PoolServer {
 		Tools: slices.Clone(e.tools), Resources: slices.Clone(e.resources), Prompts: slices.Clone(e.prompts),
 	}
 	ps.Healthy = e.client != nil && e.client.Healthy()
+	if fault := clientFault(e.client); fault != nil {
+		// Its connection is gone, or it does not name its tools, for example
+		// because it does not take the credential any more.
+		ps.Healthy, ps.LastError = false, e.errText(fault)
+	}
 	for _, uc := range e.users {
 		ps.Healthy = ps.Healthy || uc.client.Healthy()
 	}

@@ -14,7 +14,7 @@ import (
 // The run guard's refusals name only recovery paths that exist: approving
 // requests in Gateway > MCP tools > Approvals does not release a paused run,
 // and the Console has the limit in Gateway > Settings > Run guard. What does exist: an
-// Owner or Admin resuming the run (Gateway > MCP > Tool calls, or POST
+// Owner or Admin resuming the run (Connectors & MCP > Analytics & tool calls > Call log, or POST
 // /agentcc/mcp/runs/<scope>/resume/), starting a new run (a new run id, and
 // a new budget scope when one is set), and an Owner or Admin raising
 // routing.agents.envelopes.defaults.max_calls in Gateway > Settings > Run
@@ -92,7 +92,7 @@ func TestRunPausedMessageNamesOnlyRealRecoveryPaths(t *testing.T) {
 		"This run is paused: it has reached its tool-call limit (routing.agents.envelopes.defaults.max_calls = 1).",
 		"No tool call was sent.",
 		"This refusal did not create an approval, and the Approvals page cannot release the run.",
-		"An Owner or Admin can resume this run, with a fresh tool-call allowance, in Gateway > MCP > Tool calls, or with POST /agentcc/mcp/runs/run-1/resume/.",
+		"An Owner or Admin can resume this run, with a fresh tool-call allowance, in Connectors & MCP > Analytics & tool calls > Call log, or with POST /agentcc/mcp/runs/run-1/resume/.",
 		newRunFragment,
 		raiseFragment,
 	)
@@ -168,7 +168,7 @@ func TestRunStoppedMessageNamesOnlyRealRecoveryPaths(t *testing.T) {
 	promisesNoMissingPath(t, d.Code, d.Message)
 	requireFragments(t, d.Code, d.Message,
 		"This run was stopped (operator_stop).",
-		"An Owner or Admin can resume it in Gateway > MCP > Tool calls, or with POST /agentcc/mcp/runs/run-1/resume/.",
+		"An Owner or Admin can resume it in Connectors & MCP > Analytics & tool calls > Call log, or with POST /agentcc/mcp/runs/run-1/resume/.",
 		"Or start a new run in a new run scope: a new x-agentcc-budget-scope if the run sends one, else a new x-agentcc-run-id (a runtime token pins the scope, so it needs a new token with a new budget_scope).",
 	)
 }

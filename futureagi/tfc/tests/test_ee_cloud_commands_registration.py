@@ -19,6 +19,7 @@ EE_CLOUD_OPERATOR_COMMANDS = (
     "generate_invoices",
     "grandfather_autoreload_consent",
     "reconcile_usage_from_event_log",
+    "retie_month_invoices",
     "start_usage_consumer",
     "sync_v2_retention",
     "sync_v2_security_entitlements",

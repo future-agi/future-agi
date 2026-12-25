@@ -105,8 +105,7 @@ type requestHold struct {
 	plugin          *Plugin
 	tpmKeys         []string
 	estimate        int64
-	window          int64
-	tpmLocal        bool
+	decision        redisstate.LimitDecision
 	remaining       int64
 	setKeyTokenMeta bool
 
@@ -182,7 +181,7 @@ func (h *requestHold) finalize(rc *models.RequestContext, fromPostPlugin bool) {
 			delta = -h.estimate
 		}
 		if delta != 0 {
-			h.plugin.multi.Settle(h.tpmKeys, h.window, delta, h.tpmLocal)
+			h.plugin.multi.Settle(h.tpmKeys, h.decision, delta)
 		}
 		if rc != nil {
 			remaining := h.remaining - delta
@@ -1066,8 +1065,7 @@ func (p *Plugin) applyAdmittedHeadersAndHold(
 		plugin:          p,
 		tpmKeys:         tpmKeys,
 		estimate:        estimate,
-		window:          d.Window,
-		tpmLocal:        d.Local,
+		decision:        d,
 		remaining:       tpmRemaining,
 		setKeyTokenMeta: setKeyTokenMeta,
 		leaseKeys:       leaseKeys,
