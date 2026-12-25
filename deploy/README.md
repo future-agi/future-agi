@@ -1149,13 +1149,12 @@ server to a new install or to one that runs already, Standalone or Distributed.
 The installer first checks that the images, the key files `.env` names and the
 settings are right. If something is missing it lists all of it at once and
 stops; `.env` and a running install stay as they were. Then it makes the key
-files ([Required settings](#required-settings-env)) and lets Compose read the
-whole stack with Omega in it, your own Compose files included. If Compose
-cannot, it stops before `.env` lists Omega and prints the command that shows
-why. Otherwise it generates `OMEGA_OS_API_KEY` and `OMEGA_EE_INTERNAL_TOKEN`,
-and records the overlay and its profiles in `COMPOSE_FILE` and
-`COMPOSE_PROFILES`, so plain `docker compose` commands include Omega from then
-on. It ends once the gateway answers `{"ready":true}` on `/omega/api/readyz`, or
+files ([Required settings](#required-settings-env)), generates
+`OMEGA_OS_API_KEY` and `OMEGA_EE_INTERNAL_TOKEN`, and records the overlay and
+its profiles in `COMPOSE_FILE` and `COMPOSE_PROFILES`, so plain
+`docker compose` commands include Omega from then on. Before anything starts,
+Compose reads the whole stack, your own Compose files included. If it cannot,
+the installer says why, puts `.env` back and stops. It ends once the gateway answers `{"ready":true}` on `/omega/api/readyz`, or
 names the service that does not run and exits with 1; Future AGI keeps running.
 
 - **Your own Omega EE on another machine:** first do steps 1 to 4 of

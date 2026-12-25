@@ -581,6 +581,53 @@ class InitKeysTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(lock.read_text(), holder)
 
+    def test_a_run_whose_shell_alone_was_killed_spoils_nothing(self) -> None:
+        shims = self.folder.parent / "shims"
+        shims.mkdir()
+        # As openssl does it: the file is opened first and written at the end,
+        # here once the next run is through.
+        slow = shims / "openssl"
+        real = shutil.which("openssl")
+        slow.write_text(
+            f'#!/bin/sh\n[ "$1" = genpkey ] || exec {real} "$@"\n'
+            'for out; do :; done; exec 3> "$out"; : > "$0.started"\n'
+            'until [ -e "$0.go" ]; do sleep 0.1; done\n'
+            f'{real} genpkey -algorithm RSA >&3 2>/dev/null; : > "$0.done"\n'
+        )
+        slow.chmod(0o700)
+        path = f"{shims}{os.pathsep}{os.environ['PATH']}"
+        first = subprocess.Popen(
+            ["bash", str(INIT_KEYS), str(self.folder)],
+            env={**os.environ, "PATH": path},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(Path(f"{slow}.go").touch)
+        started = Path(f"{slow}.started")
+        deadline = time.monotonic() + 60
+        while not started.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(started.exists())
+        first.kill()
+        first.wait()
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        names = ("issuer.pem", "issuer.jwks.json")
+        made = [(self.folder / name).read_bytes() for name in names]
+        Path(f"{slow}.go").touch()
+        while not Path(f"{slow}.done").exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(Path(f"{slow}.done").exists())
+        self.assertEqual([(self.folder / name).read_bytes() for name in names], made)
+        self.assertEqual(
+            {file.name for file in self.folder.iterdir()},
+            {"host-events-secrets.json", *names},
+        )
+        # The public file, made again from the private key, is the same.
+        (self.folder / "issuer.jwks.json").unlink()
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertEqual((self.folder / "issuer.jwks.json").read_bytes(), made[1])
+
     def test_a_file_an_interrupted_run_left_empty_is_made_again(self) -> None:
         self.assertEqual(self.run_script().returncode, 0)
         secrets = self.folder / "host-events-secrets.json"

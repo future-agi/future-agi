@@ -32,6 +32,12 @@ OMEGA_PUBLIC_HALF=()
 # is here or the host of an address: this output is kept in the install log.
 omega_lacks() { OMEGA_MISSING+=("$1"); }
 
+# As omega_lacks when this run adds Omega. An install that has it may go on:
+# Future AGI works without it, and such an update went through before.
+omega_misses() { # ITEM
+  if (( WITH_OMEGA == 1 )); then omega_lacks "$1"; else warn "  $1"; fi
+}
+
 # Sets OMEGA_VALUE to VAR as Compose reads it, or to DEFAULT when it is empty.
 # Fails, after a line that says so, when VAR is made of another variable: the
 # installer cannot tell what Compose makes of it.
@@ -261,7 +267,7 @@ omega_check_address() { # VAR
     host=${host##*@}
     if [[ -z "$host" || "$host" == :* || "$host" == *[\<\>^\|]* || "$host" == *%20* ]] \
        || [[ "${host%%:*}" =~ $ipv4 && ".${host%%:*}." =~ $above_255 ]]; then
-      omega_lacks "$1 has to be an address such as https://futureagi.example.com"
+      omega_misses "$1 has to be an address such as https://futureagi.example.com"
       continue
     fi
     port=${host##*]}
@@ -269,7 +275,7 @@ omega_check_address() { # VAR
     # Without the zeros in front.
     port=${port#"${port%%[!0]*}"}
     if [[ "$port" == *[!0-9]* ]]; then
-      omega_lacks "$1 has a port that is not a number"
+      omega_misses "$1 has a port that is not a number"
     elif [[ -n "$port" ]] && (( ${#port} > 5 || port > 65535 )); then
       omega_lacks "$1 has a port above 65535"
     fi
@@ -453,13 +459,13 @@ omega_check() {
     # An Omega EE elsewhere trusts the public keys it was given.
     if omega_runs_own_server; then item+=", or empty both and the installer makes a pair"; fi
     # An install that ran like this may go on: Future AGI works without it.
-    if (( WITH_OMEGA == 1 )); then omega_lacks "$item"; else warn "  $item"; fi
+    omega_misses "$item"
   elif [[ -z "$public" && -n "$private" ]]; then
     omega_lacks "OMEGA_ASSERTION_JWKS_FILE is empty. Set it to the public keys (JWKS) of the key in OMEGA_ISSUER_PRIVATE_KEY_PATH, or empty both and the installer makes a pair"
   fi
   omega_check_keys
   for item in ${OMEGA_KEY_FAULTS[@]+"${OMEGA_KEY_FAULTS[@]}"}; do
-    if (( WITH_OMEGA == 1 )); then omega_lacks "$item"; else warn "  $item"; fi
+    omega_misses "$item"
   done
   omega_check_local_hosts
   omega_check_address OMEGA_ALLOWED_ORIGINS
@@ -468,7 +474,7 @@ omega_check() {
     if [[ "$OMEGA_VALUE" != https://?* ]]; then
       omega_lacks "OMEGA_ASSERTION_ISSUER has to start with https://"
     elif [[ ! "$OMEGA_VALUE" =~ $issuer ]]; then
-      omega_lacks "OMEGA_ASSERTION_ISSUER has to be an address without spaces, a user name, \`?\` or \`#\`"
+      omega_misses "OMEGA_ASSERTION_ISSUER has to be an address without spaces, a user name, \`?\` or \`#\`"
     fi
   fi
   if omega_keys_have_to_be_made && ! command -v openssl >/dev/null 2>&1; then
@@ -492,12 +498,16 @@ omega_check() {
 # Makes the key files .env does not name yet. The new settings are exported,
 # so Compose can read the stack at once, and written by omega_record_settings.
 omega_prepare_keys() {
-  local lines line public secrets fault known
+  local lines line public secrets fault known file
   if ! omega_keys_have_to_be_made; then return 0; fi
   public=$(compose_env_value OMEGA_ASSERTION_JWKS_FILE "")
   secrets=$(compose_env_value OMEGA_HOST_EVENTS_SECRETS_FILE "")
+  for file in host-events-secrets.json issuer.pem issuer.jwks.json; do
+    file=".futureagi-omega/$file"
+    if [[ ! -e "$file" ]]; then OMEGA_KEY_FILES_MADE+=("$file"); fi
+  done
   lines=$(./services/omega-gateway/scripts/init-keys.sh) \
-    || die "Could not make Omega's key files (the line above says why). .env is as it was."
+    || omega_refuse "Could not make Omega's key files (the line above says why)."
   while IFS= read -r line; do
     if [[ -n "$(compose_env_value "${line%%=*}" "")" ]]; then continue; fi
     # Not the new private key next to public keys of your own, nor the name of
@@ -522,49 +532,117 @@ omega_prepare_keys() {
   done
 }
 
-# Stops a run that cannot add Omega, before .env lists it. With --force, and in
-# a run without --with-omega, it goes on: Future AGI may work without Omega.
-omega_stop() { # REASON
+# What a run that adds Omega goes back to when it cannot: .env as it was, and
+# none of the key files it made. Kept in memory: a copy on disk would hold every
+# secret of .env, and a killed run would leave it there.
+OMEGA_CAN_GO_BACK=0
+OMEGA_ENV_BEFORE=""
+OMEGA_ENV_LINK=""
+OMEGA_KEY_FILES_MADE=()
+omega_remember_env() {
+  if (( WITH_OMEGA == 0 )); then return 0; fi
+  if [[ -L .env ]]; then OMEGA_ENV_LINK=$(readlink .env); fi
+  # The x keeps the empty lines at the end.
+  if [[ -f .env ]]; then OMEGA_ENV_BEFORE=$(cat .env; printf x); fi
+  OMEGA_CAN_GO_BACK=1
+}
+omega_put_back() {
+  local file
+  if (( OMEGA_CAN_GO_BACK == 0 )); then return 0; fi
+  if [[ -n "$OMEGA_ENV_LINK" ]]; then
+    # The first write of the installer puts a file where the link was.
+    rm -f -- .env
+    ln -s -- "$OMEGA_ENV_LINK" .env
+  elif [[ -n "$OMEGA_ENV_BEFORE" ]]; then
+    file=$(mktemp .env.tmp.XXXXXX)
+    if ! { printf '%s' "${OMEGA_ENV_BEFORE%x}" > "$file" && mv -- "$file" .env; }; then
+      rm -f -- "$file"
+      die "Could not put .env back (is the disk full?). It lists Omega now: take the Omega overlay out of COMPOSE_FILE."
+    fi
+  else
+    # This run made it.
+    rm -f -- .env
+  fi
+  for file in ${OMEGA_KEY_FILES_MADE[@]+"${OMEGA_KEY_FILES_MADE[@]}"}; do rm -f -- "$file"; done
+  # Only when nothing else is in it.
+  rmdir .futureagi-omega 2>/dev/null || true
+}
+
+# Stops a run that cannot add Omega. With --force, and in a run without
+# --with-omega, it goes on: Future AGI may work without Omega.
+omega_stop() { # REASON [WHAT IS LEFT]
   if (( WITH_OMEGA == 0 || FORCE == 1 )); then
     warn "$1 Omega may not start."
   else
-    omega_refuse "$1"
+    omega_refuse "$@"
   fi
 }
 
-omega_refuse() { # REASON
-  die "$1 Omega's settings in .env and what runs are as they were. Then re-run $(install_retry_command)"
+omega_refuse() { # REASON [WHAT IS LEFT]
+  omega_put_back
+  die "$1 ${2:-.env and what runs are as they were.} Then re-run $(install_retry_command)"
 }
 
-# Reads the stack as it will be once .env has COMPOSE_FILE and COMPOSE_PROFILES
-# with these values, unless the shell sets them. When Compose cannot read it,
-# every later command of the customer would fail, so --force does not help then.
-omega_check_stack() { # COMPOSE_FILE COMPOSE_PROFILES
-  local files=${COMPOSE_FILE-$1} profiles=${COMPOSE_PROFILES-$2} command="" shell="" line
-  # Compose v1 cannot print it.
-  if (( COMPOSE_RENDERS == 0 )); then return 0; fi
+# What Compose said, in one line, without the values of .env in it: one can be
+# a password in the wrong place.
+omega_said() { # TEXT
+  local text line name value
+  text=$(grep -v 'level=warning' <<<"$1" | tr -s '[:space:]' ' ' || true)
+  # Of a line it cannot read, Compose repeats a part.
+  if [[ "$text" =~ ^(.*\.env:\ line\ [0-9]+): ]]; then text="${BASH_REMATCH[1]} cannot be read"; fi
+  while IFS= read -r line; do
+    if [[ "$line" != *=* ]]; then continue; fi
+    line=${line#"${line%%[![:space:]]*}"}
+    line=${line#export }
+    name=${line%%=*}
+    value=${line#*=}
+    value=${value%% #*}
+    value=${value#[\"\']}
+    value=${value%[\"\']}
+    # Names of files are what the message is about.
+    case "$name" in
+      *[!A-Za-z0-9_]* | COMPOSE_* | *_FILE | *_PATH | *_DIR) continue ;;
+      *KEY* | *SECRET* | *PASS* | *TOKEN* | *CREDENTIAL* | *AUTH* | *DSN*) ;;
+      *) if (( ${#value} < 16 )); then continue; fi ;;
+    esac
+    if (( ${#value} >= 6 )); then text=${text//"$value"/(the value of $name)}; fi
+  done < .env
+  text=${text# }
+  text=${text% }
+  printf '%s' "${text:0:600}"
+}
+
+# Compose reads the whole stack with .env as this run leaves it, before anything
+# starts. When it cannot, every later command of the customer would fail too, so
+# --force does not help then.
+omega_check_stack() {
+  local said shell="" left=""
+  if (( WITH_OMEGA == 0 )); then return 0; fi
+  if (( WIPE_VOLS == 1 )); then left=".env is as it was. The old volumes are wiped, as you asked."; fi
   if [[ -n "${COMPOSE_FILE+set}" ]]; then shell=" COMPOSE_FILE is set in your shell and wins over the one in .env."; fi
-  if COMPOSE_PROFILES="$profiles" compose_state_render "$files"; then
-    if [[ "$COMPOSE_RENDER" == *$'\n'"S omega-gateway "* ]]; then return 0; fi
-    omega_stop "The stack Docker Compose reads has no omega-gateway service, although Omega's overlay and profile are on. Look for omega-gateway in your own Compose files.$shell"
-    return 0
+  if ! said=$($DC config --quiet 2>&1 >/dev/null); then
+    said=$(omega_said "$said")
+    # With Omega in the list the setting is written as plain text.
+    if [[ -z "$shell" ]] && omega_read_again COMPOSE_FILE && [[ "$OMEGA_VALUE" == *\$* ]]; then
+      shell=" COMPOSE_FILE in .env has a variable: write the full path instead, then Omega can be added to it."
+    fi
+    omega_refuse "Docker Compose cannot read the stack with Omega in it. It says: ${said:-nothing}.$shell Put that right." "$left"
   fi
-  # Compose reads it, only the installer cannot read what it prints.
-  if COMPOSE_FILE="$files" COMPOSE_PROFILES="$profiles" $DC config --quiet >/dev/null 2>&1; then return 0; fi
-  # Its error can hold a value of .env, so it does not go into the install log.
-  # The command can: Compose files, profiles, and the files the installer made.
-  for line in ${OMEGA_NEW_SETTINGS[@]+"${OMEGA_NEW_SETTINGS[@]}"} "COMPOSE_FILE=$files" "COMPOSE_PROFILES=$profiles"; do
-    # Compose reads the stack without a key's name too.
-    if [[ "$line" == *_KEY_ID=* ]]; then continue; fi
-    command+="${line%%=*}=$(printf '%q' "${line#*=}") "
-  done
-  omega_refuse "Docker Compose cannot read the stack with Omega in it. This command shows why: ${command}$DC config --quiet. Put that right.$shell"
+  # Compose v1 cannot print it, and one the installer cannot read is no fault.
+  if compose_state_render && [[ "$COMPOSE_RENDER" != *$'\n'"S omega-gateway "* ]]; then
+    omega_stop "The stack Docker Compose reads has no omega-gateway service, although Omega's overlay and profile are on. Look for omega-gateway in your own Compose files.$shell" "$left"
+  fi
+  # From here on what this run wrote stays.
+  OMEGA_CAN_GO_BACK=0
+  OMEGA_ENV_BEFORE=""
 }
 
 omega_record_settings() {
   local line
   for line in ${OMEGA_NEW_SETTINGS[@]+"${OMEGA_NEW_SETTINGS[@]}"}; do
     set_env_var "${line%%=*}" "${line#*=}"
+    # Compose reads it from .env now, in this run as in every later one.
+    unset "${line%%=*}"
   done
   OMEGA_NEW_SETTINGS=()
   # The bundled server's own keys. A server of yours brings its own.

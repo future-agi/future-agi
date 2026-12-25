@@ -392,6 +392,7 @@ install_retry_command() {
 # leaves the install as it was. An install that has Omega already is checked
 # too: a plain re-run starts it again.
 if omega_is_selected; then omega_check; else omega_check_shell; fi
+omega_remember_env
 
 # ---------------- .env ----------------
 step "Configuring .env"
@@ -820,11 +821,7 @@ record_mode() {
   # First the settings the Omega overlay cannot be read without.
   if omega_is_selected; then omega_record_settings; fi
   if [[ -n "$new_compose_setting" ]]; then
-    # A separator only this shell has: elsewhere the list would be one name.
-    if [[ "$compose_path_separator" != : && -z "$(env_value COMPOSE_PATH_SEPARATOR "")" ]]; then
-      set_env_var COMPOSE_PATH_SEPARATOR "$compose_path_separator"
-    fi
-    set_env_var COMPOSE_FILE "$new_compose_setting"
+    record_compose_file "$new_compose_setting"
     new_compose_setting=""
   fi
   if [[ -n "$new_profiles_setting" ]]; then
@@ -835,6 +832,28 @@ record_mode() {
     set_env_var OMEGA_REMOTE_BASE_URL "$new_omega_remote_setting"
     new_omega_remote_setting=""
   fi
+}
+
+record_compose_file() { # SETTING
+  # A separator only this shell has: elsewhere the list would be one name.
+  if [[ "$compose_path_separator" != : && -z "$(env_value COMPOSE_PATH_SEPARATOR "")" ]]; then
+    set_env_var COMPOSE_PATH_SEPARATOR "$compose_path_separator"
+  fi
+  set_env_var COMPOSE_FILE "$1"
+}
+
+# What is recorded at once for a distributed install that is there already.
+# Omega joins it with the rest, when Compose can read the stack with it: a run
+# that stops before then leaves the install without it.
+record_running_stack() {
+  local stack
+  if (( WITH_OMEGA == 0 )); then
+    record_mode
+    return 0
+  fi
+  if [[ "$compose_file_setting" == *"$omega_overlay"* ]]; then return 0; fi
+  stack=$(without_file_entry "$new_compose_setting" "$omega_overlay")
+  if [[ -n "$stack" && "$stack" != "$compose_file_setting" ]]; then record_compose_file "$stack"; fi
 }
 
 # Succeeds when SETTING lists only compose files the installer writes there.
@@ -864,6 +883,15 @@ append_file_entry() { # LIST ENTRY
   else
     printf '%s' "$entry"
   fi
+}
+
+# LIST without ENTRY.
+without_file_entry() { # LIST ENTRY
+  local item rest="" IFS="$compose_path_separator"
+  for item in $1; do
+    if [[ "$item" != "$2" ]]; then rest+="${rest:+$compose_path_separator}$item"; fi
+  done
+  printf '%s' "$rest"
 }
 
 # Append PROFILE to comma-separated LIST if not already present.
@@ -956,7 +984,7 @@ fi
 if (( DISTRIBUTED == 1 && WIPE_VOLS == 0 )); then
   if (( standalone_app_container == 1 )) && [[ -n "$distributed_signal" ]]; then
     # The data is a distributed install's: keep plain `docker compose` on it.
-    record_mode
+    record_running_stack
     die "Project ${project_name} holds a distributed install (${distributed_signal}) and also a Standalone app container. That happens when a plain \`docker compose up -d\` starts the new docker-compose.yml against an older distributed install. Your data is in the distributed stack's volumes, and .env now records COMPOSE_FILE=${distributed_setting}. Remove the stray container, then re-run ./bin/install: docker compose -f docker-compose.yml -p ${project_name} rm -sf app"
   elif (( standalone_app_container == 1 || standalone_app_volume == 1 )) && [[ -z "$distributed_signal" ]]; then
     refuse_standalone_to_distributed
@@ -989,17 +1017,12 @@ if [[ -n "${COMPOSE_FILE+set}" ]]; then
   fi
 fi
 
-if (( WITH_OMEGA == 1 )); then
-  omega_check_stack "${new_compose_setting:-$compose_file_setting}" \
-    "${new_profiles_setting:-$(env_value COMPOSE_PROFILES "")}"
-fi
-
 if (( DISTRIBUTED == 1 )); then
   COMPOSE_PATH=docker-compose.distributed.yml
   APP_SVC=backend
   # An existing distributed install is recorded at once, so that a plain
   # `docker compose up -d` can no longer start the default file against it.
-  if [[ -n "$distributed_signal" ]]; then record_mode; fi
+  if [[ -n "$distributed_signal" ]]; then record_running_stack; fi
   if (( DISTRIBUTED_DETECTED == 1 )); then
     warn "Existing distributed install detected (${distributed_signal}); staying on the distributed stack."
     warn "  Recorded COMPOSE_FILE=${distributed_setting} in .env, so plain \`docker compose\` commands use it too."
@@ -1109,6 +1132,7 @@ check_host_ports "$DISTRIBUTED" "$project_name" "$NON_INTERACTIVE" \
 
 if [[ "$NO_UP" -eq 1 ]]; then
   record_mode
+  omega_check_stack
   telemetry_notice
   if [[ "$TELEMETRY_RENDER_STATE" != on ]] && compose_state_inventory "$project_name" && [[ -n "$COMPOSE_INVENTORY" ]]; then
     telemetry_containers_notice "$project_name"
@@ -1238,6 +1262,7 @@ fi
 
 # Every preflight check passed, so --distributed can be recorded now.
 record_mode
+omega_check_stack
 
 # ---------------- collect first-user creds ----------------
 # Done up-front so the rest of the install can run unattended. Captured

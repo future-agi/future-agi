@@ -44,7 +44,7 @@ CHECKOUT = (
 )
 
 FAKE_DOCKER = """\
-import json, os, sys
+import json, os, re, sys
 
 args = sys.argv[1:]
 with open(os.environ["FAKE_DOCKER_CALLS"], "a", encoding="utf-8") as log:
@@ -72,13 +72,30 @@ elif args[:2] == ["compose", "config"]:
     # setting the overlay asks for is missing.
     said = dict(l.split("=", 1) for l in open(".env") if "=" in l and l[0] != "#")
     def setting(name, default=""):
-        return os.environ.get(name, said.get(name, "").strip()) or default
+        value = said.get(name, "").strip()
+        # It fills in variables of .env, not those of a value from the shell.
+        value = value[1:-1] if value[:1] == "'" else os.path.expandvars(value)
+        return os.environ.get(name, value) or default
+    def refuse(text):
+        sys.stderr.write('time="x" level=warning msg="a warning"\\n' + text + "\\n")
+        sys.exit(15)
     files = setting("COMPOSE_FILE", "docker-compose.yml")
     files = files.split(setting("COMPOSE_PATH_SEPARATOR", ":"))
     omega = any("docker-compose.omega." in file for file in files)
     needed = ("OMEGA_HOST_EVENTS_SECRETS_FILE", "OMEGA_ASSERTION_JWKS_FILE")
-    if not all(map(os.path.isfile, files)) or omega and not all(map(setting, needed)):
-        sys.exit(15)
+    for file in files:
+        if not os.path.isfile(file):
+            refuse(f"open {os.path.abspath(file)}: no such file or directory")
+        # The files of the checkout are not read closely here.
+        ours = file.startswith("deploy/") or "override" not in file and "compose." in file
+        text = "" if ours else open(file).read()
+        for name in re.findall(r"\\$\\{(\\w+):\\?", text):
+            if not setting(name):
+                refuse(f"required variable {name} is missing a value: is missing")
+        for name in re.findall(r"port \\$\\{(\\w+)\\}", text):
+            refuse(f"invalid hostPort: {setting(name)}")
+    if omega and not all(map(setting, needed)):
+        refuse("required variable of the overlay is missing a value")
     services = {"app": {"image": "futureagi/standalone:local"}}
     # Compose reads `*` as every profile.
     if omega and {"omega", "*"} & set(setting("COMPOSE_PROFILES").split(",")):
@@ -326,49 +343,58 @@ class WithOmegaTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, self.output)
                 self.env_file.unlink()
 
-    def test_a_stack_compose_cannot_read_is_not_written(self) -> None:
+    def test_a_stack_compose_cannot_read_is_taken_back(self) -> None:
         images = (EE_IMAGE, CONSOLE_IMAGE)
         override = self.checkout / "docker-compose.override.yml"
         override.write_text("services: {omega-gateway: !reset null}\n")
+        folder = self.checkout / ".futureagi-omega"
         distributed = "docker-compose.distributed.yml"
+        gone = "open {}/gone.yml: no such file or directory".format(self.checkout)
         for listed, flags, volumes, said in (
             ("", (), "", "has no omega-gateway service"),
-            ("COMPOSE_FILE=docker-compose.yml:gone.yml\n", (), "", "cannot read"),
+            ("COMPOSE_FILE=docker-compose.yml:gone.yml\n", (), "", gone),
+            # Every later command would fail too.
+            ("COMPOSE_FILE=docker-compose.yml:gone.yml\n", ("--force",), "", gone),
             # An install that runs: its stack is written down early.
             (
                 f"COMPOSE_FILE={distributed}:gone.yml\n",
                 ("--distributed",),
                 "futureagi_minio-data",
-                "cannot read",
+                gone,
             ),
         ):
             with self.subTest(listed=listed, flags=flags):
-                self.env_file.write_text(listed)
+                text = f"# mine\n{listed}FRONTEND_PORT=3100\n\n\n"
+                self.env_file.write_text(text)
                 result = self.install("--no-up", *flags, images=images, volumes=volumes)
                 self.assertNotEqual(result.returncode, 0, self.output)
                 self.assertIn(said, self.output)
-                settings = self.settings()
-                self.assertEqual(
-                    settings.get("COMPOSE_FILE", ""),
-                    parse_env(listed).get("COMPOSE_FILE", ""),
-                )
-                for name in ("COMPOSE_PROFILES", *KEY_SETTINGS, "OMEGA_OS_API_KEY"):
-                    self.assertFalse(settings.get(name), name)
-                if said != "cannot read":
-                    continue
-                # The command it gives is the one that shows the reason.
-                command = re.search(
-                    r"shows why: (.*?docker compose config --quiet)", self.output
-                )[1]
-                self.assertEqual(self.run_script("-c", command).returncode, 15)
-                (self.checkout / "gone.yml").write_text("services: {}\n")
-                self.assertEqual(self.run_script("-c", command).returncode, 0)
-                (self.checkout / "gone.yml").unlink()
+                self.assertNotIn("a warning", self.output)
+                self.assertEqual(self.env_file.read_text(), text)
+                self.assertFalse(folder.exists())
+        # Without a .env before, none is left; keys from before stay.
+        self.env_file.unlink()
+        self.assertEqual(
+            self.run_script("services/omega-gateway/scripts/init-keys.sh").returncode, 0
+        )
+        keys = {file.name: file.read_bytes() for file in folder.iterdir()}
+        self.assertNotEqual(self.install("--no-up", images=images).returncode, 0)
+        self.assertFalse(self.env_file.exists())
+        self.assertEqual(
+            {file.name: file.read_bytes() for file in folder.iterdir()}, keys
+        )
+        # A link is a link again.
+        shared = self.checkout / "shared.env"
+        shared.write_text("FRONTEND_PORT=3100\n")
+        self.env_file.symlink_to("shared.env")
+        self.assertNotEqual(self.install("--no-up", images=images).returncode, 0)
+        self.assertEqual(os.readlink(self.env_file), "shared.env")
+        self.assertEqual(shared.read_text(), "FRONTEND_PORT=3100\n")
+        self.env_file.unlink()
         # A setting of the shell is not in .env, so its message names it.
         self.assertNotIn("set in your shell", self.output)
         for entry, said, flags, stops in (
             ("gone", "cannot read", (), True),
-            # Every later command would fail too.
             ("gone", "cannot read", ("--force",), True),
             ("docker-compose.override", "no omega-gateway", (), True),
             # Future AGI runs without Omega.
@@ -384,6 +410,63 @@ class WithOmegaTests(unittest.TestCase):
                 self.assertIn(said, self.output)
                 self.assertIn("COMPOSE_FILE is set in your shell", self.output)
                 self.assertEqual(bool(self.settings().get("COMPOSE_FILE")), not stops)
+
+    def test_a_file_of_your_own_may_ask_for_what_the_installer_makes(self) -> None:
+        override = self.checkout / "docker-compose.override.yml"
+        for name in ("OMEGA_OS_API_KEY", "OMEGA_REMOTE_BASE_URL", "REDIS_PASSWORD"):
+            with self.subTest(name=name):
+                override.write_text(f"# KEY: ${{{name}:?is missing}}\n")
+                self.env_file.write_text("")
+                result = self.install("--no-up", images=(EE_IMAGE, CONSOLE_IMAGE))
+                self.assertEqual(result.returncode, 0, self.output)
+                self.assertTrue(self.settings()[name])
+        override.write_text("# KEY: ${MINE:?is missing}\n")
+        self.assertNotEqual(
+            self.install("--no-up", images=(EE_IMAGE, CONSOLE_IMAGE)).returncode, 0
+        )
+        self.assertIn("required variable MINE is missing a value", self.output)
+
+    def test_a_variable_in_the_list_of_files_is_read_as_compose_does(self) -> None:
+        images = (EE_IMAGE, CONSOLE_IMAGE)
+        home = self.checkout / "home"
+        home.mkdir()
+        (home / "mine.yml").write_text("services: {}\n")
+        shell = {"HOME": str(home)}
+        text = "COMPOSE_FILE=docker-compose.yml:${HOME}/mine.yml\n"
+        self.env_file.write_text(text)
+        result = self.install("--no-up", images=images, shell=shell)
+        # Written with the overlay it would be plain text.
+        self.assertNotEqual(result.returncode, 0, self.output)
+        self.assertIn("write the full path instead", self.output)
+        self.assertEqual(self.env_file.read_text(), text)
+        self.env_file.write_text(text.replace("mine.yml", f"mine.yml:{STANDALONE_OVERLAY}"))
+        for flags in ((), (), ("--force",)):
+            result = self.install("--no-up", *flags, images=images, shell=shell)
+            self.assertEqual(result.returncode, 0, self.output)
+            self.assertIn("${HOME}/mine.yml", self.settings()["COMPOSE_FILE"])
+
+    def test_what_compose_says_comes_without_the_values_of_env(self) -> None:
+        override = self.checkout / "docker-compose.override.yml"
+        for line, shown in (
+            ("DB_PASSWORD=hunter-22", "invalid hostPort: (the value of DB_PASSWORD)"),
+            ("export DB_PASSWORD='hunter-22' # old", "(the value of DB_PASSWORD)"),
+            ("MINE=hunter-22-hunter-22", "invalid hostPort: (the value of MINE)"),
+            ("WEB_PORT=http", "invalid hostPort: http"),
+        ):
+            with self.subTest(line=line):
+                name = line.removeprefix("export ").split("=")[0]
+                override.write_text(f"# port ${{{name}}}\n")
+                self.env_file.write_text(f"{line}\n")
+                before = set(self.checkout.glob("install-*.log"))
+                shell = {} if not line.startswith("export") else {name: "hunter-22"}
+                result = self.install(
+                    "--no-up", images=(EE_IMAGE, CONSOLE_IMAGE), shell=shell
+                )
+                self.assertNotEqual(result.returncode, 0, self.output)
+                self.assertIn(shown, self.output)
+                logs = set(self.checkout.glob("install-*.log")) - before
+                for text in (self.output, *(log.read_text() for log in logs)):
+                    self.assertNotIn("hunter", text)
 
     def test_a_stack_only_the_installer_cannot_read_is_no_fault(self) -> None:
         result = self.install(
@@ -474,13 +557,8 @@ class WithOmegaTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("in each other's place", self.output)
         self.assertNotIn(entry["secret"], self.output)
-        self.assertNotIn(entry["secret"], self.env_file.read_text())
+        self.assertFalse(self.env_file.exists())
         file.write_text(json.dumps({"keys": [{**entry, "keyId": "prod-1"}]}))
-        # The command for a stack Compose cannot read needs no name.
-        self.env_file.write_text("COMPOSE_FILE=docker-compose.yml:gone.yml\n")
-        self.assertNotEqual(self.install("--no-up", images=images).returncode, 0)
-        self.assertIn("This command shows why", self.output)
-        self.assertNotIn("prod-1", self.output)
         self.env_file.write_text("")
         self.assertEqual(self.install("--no-up", images=images).returncode, 0)
         self.assertEqual(self.settings()["OMEGA_GATEWAY_HOST_EVENTS_KEY_ID"], "prod-1")
@@ -591,6 +669,10 @@ class WithOmegaTests(unittest.TestCase):
             "OMEGA_EE_IMAGE=${MY_REGISTRY}/omega-ee:local",
             "OMEGA_ASSERTION_ISSUER=${MY_ISSUER}",
             "OMEGA_ALLOWED_ORIGINS=http://${MY_LAN}:3000",
+            # Named, but Future AGI is updated.
+            "OMEGA_ALLOWED_ORIGINS=https://192.0.2.256:3000",
+            "OMEGA_ALLOWED_ORIGINS=https://ai.example.com:web",
+            "OMEGA_ASSERTION_ISSUER=https://ai.example.com/omega?tenant=1",
         ):
             with self.subTest(line=line):
                 # The last line for a setting is the one that counts.

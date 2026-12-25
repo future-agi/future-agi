@@ -57,7 +57,8 @@ until (set -C; printf '%s %s\n' "$$" "${HOSTNAME:-}" > "$LOCK") 2>/dev/null; do
   waited=$((waited + 1))
   sleep 1
 done
-trap 'rm -f "$LOCK"' EXIT
+NEW=""
+trap 'rm -f "$LOCK" ${NEW:+"$NEW"}' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -69,28 +70,42 @@ ISSUER_JWKS="${KEYS_DIR}/issuer.jwks.json"
 if [[ -f "$HOST_EVENTS" && ! -s "$HOST_EVENTS" ]]; then rm -f "$HOST_EVENTS"; fi
 "${SCRIPT_DIR}/init-selfhost.sh" "$HOST_EVENTS" "$KEY_ID" >/dev/null
 
-# Written next to its final name first, so an interrupted run leaves no half key.
+# Puts the file this run wrote in place, unless another run did so first. Each
+# run writes under a name of its own: of one whose shell alone was killed,
+# openssl may still be writing, and a half key never gets the final name.
+put_in_place() { # file
+  if [[ -e "$1" && ! -s "$1" ]]; then rm -f "$1"; fi
+  # A folder on a system without hard links gets the file itself.
+  ln "$NEW" "$1" 2>/dev/null || [[ -s "$1" ]] || mv -f "$NEW" "$1"
+  rm -f "$NEW"
+  NEW=""
+}
 if [[ ! -s "$ISSUER_KEY" ]]; then
   [[ ! -s "$ISSUER_JWKS" ]] || fail "${ISSUER_JWKS} exists without ${ISSUER_KEY}: put the private key back, or remove the JWKS file to make a new pair"
-  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "${ISSUER_KEY}.new" 2>/dev/null \
+  NEW="$(mktemp "${ISSUER_KEY}.new.XXXXXX")"
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$NEW" 2>/dev/null \
     || fail 'openssl could not make an RSA key'
-  mv -f "${ISSUER_KEY}.new" "$ISSUER_KEY"
+  put_in_place "$ISSUER_KEY"
 fi
 
+# Made from the private key that is in place, whichever run made it.
 if [[ ! -s "$ISSUER_JWKS" ]]; then
+  NEW="$(mktemp "${ISSUER_JWKS}.new.XXXXXX")"
   modulus="$(openssl rsa -in "$ISSUER_KEY" -noout -modulus 2>/dev/null)" || fail "${ISSUER_KEY} is not an RSA private key"
   modulus="${modulus#Modulus=}"
   [[ "$modulus" =~ ^([0-9A-Fa-f]{2})+$ ]] || fail "could not read the public half of ${ISSUER_KEY}"
   # The modulus as base64url: hex to bytes, then base64 with the URL alphabet.
   # shellcheck disable=SC2059
   n="$(printf "$(printf '%s' "$modulus" | sed 's/../\\x&/g')" | openssl base64 -A | tr '+/' '-_' | tr -d '=')"
-  printf '{"keys":[{"kty":"RSA","kid":"%s","alg":"RS256","use":"sig","e":"AQAB","n":"%s"}]}\n' "$KEY_ID" "$n" > "${ISSUER_JWKS}.new"
-  mv -f "${ISSUER_JWKS}.new" "$ISSUER_JWKS"
+  printf '{"keys":[{"kty":"RSA","kid":"%s","alg":"RS256","use":"sig","e":"AQAB","n":"%s"}]}\n' "$KEY_ID" "$n" > "$NEW"
+  put_in_place "$ISSUER_JWKS"
 fi
+# What a killed run left: a private key that nobody uses.
+rm -f "$ISSUER_KEY".new* "$ISSUER_JWKS".new*
 
 # The name of the key in a file: the one asked for when it is there, else the first. Shows names
 # only: a file somebody edited can hold the name and the secret in each other's place.
-name_in() { # file, field, the length from which it may be no name
+name_in() { # file, field, [the length from which it may be no name]
   local LC_ALL=C key name="" secret="" part
   local field="\"$2\" *: *\"([^\"]*)\"" value='"secret" *: *"(([^"\]|\\.)*)"'
   while IFS= read -r key; do
@@ -106,14 +121,14 @@ name_in() { # file, field, the length from which it may be no name
   if [[ -n "$secret" ]] && (( ${#secret} < 32 )); then
     fail "the \"secret\" in $1 has fewer than 32 characters. If it is the name of the key, it and the \"$2\" are in each other's place"
   fi
-  if (( ${#name} >= $3 )) && [[ "$name" != "$KEY_ID" ]]; then
+  if (( ${#name} >= ${3:-65} )) && [[ "$name" != "$KEY_ID" ]]; then
     fail "the \"$2\" in $1 is as long as a secret, so it is not shown. If it is a name, run this script again with it as the key-id, and put the lines it prints in .env"
   fi
   printf '%s' "$name"
 }
 EVENTS_KEY="$(name_in "$HOST_EVENTS" keyId 32)"
 # This file is public, and other tools give a key there a long name.
-SIGNING_KEY="$(name_in "$ISSUER_JWKS" kid 64)"
+SIGNING_KEY="$(name_in "$ISSUER_JWKS" kid)"
 if [[ -n "${2:-}" && ( "$EVENTS_KEY" != "$2" || "$SIGNING_KEY" != "$2" ) ]]; then
   printf 'Note: there were keys in %s already. They keep their name, not the one you gave.\n' "$KEYS_DIR" >&2
 fi
