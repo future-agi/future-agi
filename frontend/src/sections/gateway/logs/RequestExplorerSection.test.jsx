@@ -907,7 +907,7 @@ describe("Incident investigation", () => {
       expect(rowReads).toHaveLength(1);
       expect(volumeReads).toHaveLength(1);
       expect(volumeReads[0][1].params.end).toBe(
-        snapshot ? firstVolume.end : "2026-11-09T12:00:10.000Z",
+        snapshot ? firstVolume.end : undefined,
       );
       if (snapshot) {
         expect(volumeReads[0][1].params.start).toBe(firstVolume.start);
@@ -1012,7 +1012,7 @@ describe("Incident investigation", () => {
       expect(pending.rows).toHaveLength(1);
       expect(pending.volume).toHaveLength(1);
       expect(pending.volume[0].params.end).toBe(
-        snapshot ? initialVolume.end : "2026-11-09T12:00:10.000Z",
+        snapshot ? initialVolume.end : undefined,
       );
       for (const elapsed of [20000, 30000]) {
         await advanceTo(elapsed);
@@ -1068,7 +1068,7 @@ describe("Incident investigation", () => {
       expect(pending.rows).toHaveLength(2);
       expect(pending.volume).toHaveLength(2);
       expect(pending.volume[1].params.end).toBe(
-        snapshot ? initialVolume.end : "2026-11-09T12:00:50.000Z",
+        snapshot ? initialVolume.end : undefined,
       );
       if (snapshot) {
         expect(pending.volume[1].params.start).toBe(initialVolume.start);

@@ -33,6 +33,7 @@ import { deploymentPath } from "../lib/links";
 import { TRACING, tracingStateOf } from "../lib/observeState";
 import {
   cannotBeAsked,
+  doesNotKnowQuestion,
   holdsConversations,
   lowerMaximumQuestion,
 } from "../lib/lowerMaximum";
@@ -213,6 +214,12 @@ DeploymentTracesPane.propTypes = {
   deployment: PropTypes.object.isRequired,
 };
 
+/** The question of a server that does not know it: nothing was counted. */
+const UNCOUNTED = Object.freeze({
+  status: 409,
+  code: "replicas_hold_conversations",
+});
+
 const isRefusedNumber = (error) =>
   error?.status === 400 && error.code === "validation";
 
@@ -325,7 +332,10 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
     try {
       return await putScaling({ ...payload, keepConversations: true });
     } catch (err) {
+      // An older server cannot say what is stored there: asked without numbers.
+      if (doesNotKnowQuestion(err)) throw UNCOUNTED;
       if (!cannotBeAsked(err)) throw err;
+      // Refused for the number itself, which the plain change is told as well.
       return putWithoutQuestion(payload);
     }
   };
@@ -356,6 +366,7 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
       if (holdsConversations(err)) {
         // Asked again later, the server counts again.
         scalingKeysRef.current.clear();
+        unansweredRef.current = "";
         if (!isOpenRef.current)
           enqueueSnackbar(
             `The maximum of ${effectiveDeployment.name} is not lowered yet: there is a question to answer first. Save it again in the settings.`,

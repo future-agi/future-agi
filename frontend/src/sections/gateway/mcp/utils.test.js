@@ -160,4 +160,16 @@ describe("serverHealth", () => {
       label: "Healthy",
     });
   });
+
+  it("says so when a server works only with its earlier settings", () => {
+    const last_error = "connect https://mcp.example.test: connection refused";
+    expect(serverHealth({ healthy: true, last_error }, {})).toEqual({
+      tone: "healthy",
+      label: "Healthy, the new settings do not connect",
+    });
+    expect(serverHealth({ healthy: false, last_error }, {})).toEqual({
+      tone: "error",
+      label: "Unhealthy",
+    });
+  });
 });

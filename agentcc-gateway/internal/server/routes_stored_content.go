@@ -30,6 +30,9 @@ type removedContentView struct {
 	Files     int    `json:"files"`
 	Responses int    `json:"responses"`
 	Batches   int    `json:"batches"`
+	// TriggerEvents counts the events of its connector triggers that were not
+	// delivered yet.
+	TriggerEvents int `json:"trigger_events"`
 	// DamagedLeft counts the damaged records in the state folder that do not
 	// say whose they are.
 	DamagedLeft int `json:"damaged_left"`
@@ -41,7 +44,8 @@ type removedContentView struct {
 // handleRemoveStoredContent serves DELETE /-/orgs/{org_id}/stored-content
 // (admin): it removes the organization's uploaded files, stored responses and
 // batches, and takes no new ones of it for an hour, but responses and batches in
-// Redis, which expire there. The control plane calls it when an organization is
+// Redis, which expire there. It also removes the organization's connector triggers
+// with the events that are not delivered yet. The control plane calls it when an organization is
 // erased. It answers 200 only when none is left; after another answer the call
 // can be repeated.
 func (s *Server) handleRemoveStoredContent(w http.ResponseWriter, r *http.Request) {
@@ -70,12 +74,16 @@ func (s *Server) handleRemoveStoredContent(w http.ResponseWriter, r *http.Reques
 	if err == nil {
 		batches, damagedBatches, err = s.batchProcessor.RemoveOrg(orgID)
 	}
+	events := 0
+	if err == nil {
+		events, err = s.connectorTriggers.RemoveOrg(r.Context(), orgID)
+	}
 	if err != nil {
 		refuse(codeStoredContentLeft, fmt.Sprintf("removed %d files, %d responses and %d batches, and could not remove all: %v", files, responses, batches, err))
 		return
 	}
-	slog.Info("removed the stored content of an organization", "org_id", orgID, "files", files, "responses", responses, "batches", batches)
-	view := removedContentView{OrgID: orgID, Files: files, Responses: responses, Batches: batches, DamagedLeft: damaged + damagedFiles + damagedResponses + damagedBatches, Expiring: []string{}}
+	slog.Info("removed the stored content of an organization", "org_id", orgID, "files", files, "responses", responses, "batches", batches, "trigger_events", events)
+	view := removedContentView{OrgID: orgID, Files: files, Responses: responses, Batches: batches, TriggerEvents: events, DamagedLeft: damaged + damagedFiles + damagedResponses + damagedBatches, Expiring: []string{}}
 	if s.batchProcessor.Shared() {
 		view.Expiring = append(view.Expiring, "batches")
 	}

@@ -238,6 +238,31 @@ describe("SecurityConfigTab gateway request log storage", () => {
     await waitFor(() => expect(select()).toHaveTextContent("Raw gateway logs"));
   });
 
+  it("shows the mode that a save applied although its answer was lost", async () => {
+    get.mockResolvedValueOnce(applied("raw_050"));
+    get.mockResolvedValue(applied("off"));
+    post.mockRejectedValue(new Error("Network Error"));
+    render(<Tab />);
+    await waitFor(() => expect(select()).toHaveTextContent("Raw gateway logs"));
+    choose(OFF);
+    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalled());
+    await waitFor(() => expect(select()).not.toHaveAttribute("aria-disabled"));
+    expect(select()).toHaveTextContent(OFF);
+  });
+
+  it("saves once on a double click", async () => {
+    get.mockResolvedValue(applied("raw_050"));
+    post.mockResolvedValue({ data: { status: true } });
+    render(<Tab />);
+    await waitFor(() => expect(select()).toHaveTextContent("Raw gateway logs"));
+    fireEvent.mouseDown(select());
+    const off = within(screen.getByRole("listbox")).getByText(OFF);
+    fireEvent.click(off);
+    fireEvent.click(off);
+    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalled());
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ["the read fails", () => Promise.reject(new Error("unavailable"))],
     ["the config names no mode", async () => ({ data: { result: {} } })],

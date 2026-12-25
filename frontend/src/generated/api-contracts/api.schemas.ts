@@ -5589,7 +5589,7 @@ export interface GatewayMCPStatusResultApi {
   tools: number;
   resources: number;
   prompts: number;
-  /** Organization server configurations, each with an id and status. A configured server has not been connected by saving it. */
+  /** Organization server configurations, each with an id and status. A server the gateway has called also has healthy, tool_count, last_error and last_refreshed_at; without healthy it is only saved. */
   servers: GatewayMCPStatusResultApiServersItem[];
   /** @minLength 1 */
   reason?: string;

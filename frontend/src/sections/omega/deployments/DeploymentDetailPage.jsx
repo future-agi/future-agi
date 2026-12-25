@@ -171,6 +171,9 @@ function DetailBody({ id, tab }) {
   // One that may still be running stays in sight, also when no other can start.
   const offersTest = deployment.test?.available === true || testRun.isOpen;
   const replicaSummary = formatReplicaSummary(statusInfo.replicas);
+  const servedBefore =
+    statusInfo.isWaiting ||
+    (deployment.revisions || []).some(({ liveAt }) => Boolean(liveAt));
 
   const copyUrl = async () => {
     const copied = await copyText(endpointUrl);
@@ -284,7 +287,7 @@ function DetailBody({ id, tab }) {
               data-testid="deployment-endpoint-url"
             >
               {endpointUrl ||
-                (statusInfo.isWaiting
+                (servedBefore
                   ? NO_ENDPOINT_URL_NOW_COPY
                   : MISSING_ENDPOINT_URL_COPY)}
             </Typography>

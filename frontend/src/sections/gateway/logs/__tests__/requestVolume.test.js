@@ -116,6 +116,13 @@ describe("the heights the bars are drawn with", () => {
     ]);
   });
 
+  it("keeps the height of a bar that is nearly all errors", () => {
+    const [busy, outage] = heights([at(1050, 0, 0), at(965, 950, 10)]);
+    expect(busy).toEqual([1050, 0, 0]);
+    expect(outage).toEqual([42, 881, 42]);
+    expect(outage.reduce((sum, height) => sum + height, 0)).toBe(965);
+  });
+
   it("changes nothing where every part can be seen, and draws no part of zero", () => {
     expect(heights([at(10, 2, 3), at(0, 0, 0), at(5, 5, 0)])).toEqual([
       [5, 2, 3],

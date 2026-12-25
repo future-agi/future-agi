@@ -9496,7 +9496,7 @@ export const AgentccGatewaysMcpStatusResponse = zod.object({
     servers: zod
       .array(zod.looseObject({}))
       .describe(
-        "Organization server configurations, each with an id and status. A configured server has not been connected by saving it.",
+        "Organization server configurations, each with an id and status. A server the gateway has called also has healthy, tool_count, last_error and last_refreshed_at; without healthy it is only saved.",
       ),
     reason: zod.string().min(1).optional(),
     deployment_profile: zod.enum(["hosted", "self-hosted"]).optional(),

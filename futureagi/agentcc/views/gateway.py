@@ -232,6 +232,7 @@ from agentcc.services.mcp_credentials import (
     vault_write,
     without_kept_secret,
 )
+from agentcc.services.mcp_server_health import server_status
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     contains_plaintext_guardrail_secret,
@@ -3656,6 +3657,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             payload["gateway_mcp_enabled"] = False
         elif caps.get("reason"):
             payload["reason"] = caps["reason"]
+        org = self._current_org(request)
+        asks = payload["enabled"] and "reason" not in payload
+        if org and servers and isinstance(servers, dict) and asks:
+            payload |= server_status(str(org.id), servers)
         if "tools_enabled" in caps:
             payload["gateway_tools_enabled"] = caps["tools_enabled"]
         elif profile == "hosted":

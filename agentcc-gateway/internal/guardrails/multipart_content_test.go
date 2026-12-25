@@ -69,12 +69,12 @@ func TestMultipartContentVerdicts(t *testing.T) {
 			emptyText := map[string]string{"type": "text", "text": ""}
 			image := map[string]interface{}{
 				"type": "image_url", "image_url": map[string]string{"url": "https://example.invalid/image.png"},
-				"text": "ignored image field",
 			}
 			audio := map[string]interface{}{
 				"type": "input_audio", "input_audio": map[string]string{"data": "AA==", "format": "wav"},
-				"text": "ignored audio field",
 			}
+			imageWithText := map[string]interface{}{"type": "image_url", "image_url": image["image_url"], "text": tc.first}
+			audioWithText := map[string]interface{}{"type": "input_audio", "input_audio": audio["input_audio"], "text": tc.second}
 			for _, variant := range []struct {
 				name  string
 				parts []interface{}
@@ -82,6 +82,7 @@ func TestMultipartContentVerdicts(t *testing.T) {
 			}{
 				{"text parts", []interface{}{first, second}, plain},
 				{"mixed parts", []interface{}{first, image, audio, second}, plain},
+				{"text of media parts", []interface{}{imageWithText, audioWithText}, plain},
 				{"empty text part", []interface{}{first, emptyText, second}, plain},
 				{"image only", []interface{}{image}, &guardrails.CheckResult{Pass: true}},
 				{"audio only", []interface{}{audio}, &guardrails.CheckResult{Pass: true}},

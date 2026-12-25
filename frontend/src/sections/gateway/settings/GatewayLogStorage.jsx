@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -45,6 +45,7 @@ export default function GatewayLogStorage({
   const queryClient = useQueryClient();
   // The mode being saved, until the config is read again.
   const [savingMode, setSavingMode] = useState(null);
+  const saving = useRef(false);
 
   const [openedAt] = useState(() => Date.now());
 
@@ -77,6 +78,9 @@ export default function GatewayLogStorage({
   else if (storesNothing) helperText = GATEWAY_LOGS_NOTHING;
 
   const save = async (nextMode) => {
+    // The second click of a double click comes before the box is disabled.
+    if (saving.current) return;
+    saving.current = true;
     setSavingMode(nextMode);
     try {
       await axiosInstance.post(getBillingV2Endpoint("retentionUpdate"), {
@@ -91,11 +95,14 @@ export default function GatewayLogStorage({
         { variant: readAgain ? "success" : "warning" },
       );
     } catch (error) {
+      // The save can be stored although its answer was lost.
+      await refreshGatewayConfig(queryClient);
       enqueueSnackbar(
         error?.statusCode ? getErrorMessage(error, NOT_UPDATED) : NOT_UPDATED,
         { variant: "error" },
       );
     } finally {
+      saving.current = false;
       setSavingMode(null);
     }
   };
@@ -111,8 +118,8 @@ export default function GatewayLogStorage({
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         Control whether gateway requests are stored for Logs, Sessions, and
-        Analytics. When it is off, webhooks for requests, errors, guardrails and
-        budgets stop as well.
+        Analytics. When it is off, webhooks and email alerts for requests,
+        errors, guardrails and budgets stop as well.
       </Typography>
       {onFindGateway || unread ? (
         <Alert

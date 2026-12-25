@@ -1,6 +1,7 @@
 package budget
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"math"
@@ -16,8 +17,6 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-const defaultBudgetHoldTTL = 5 * time.Minute
-
 // Tracker manages hierarchical budget tracking across org, team, user, key, and tag levels.
 // Thread-safe: each budget level has its own mutex, and reserveMu serializes
 // multi-level atomic pre-flight reservations.
@@ -27,7 +26,7 @@ type Tracker struct {
 	defaultPeriod string
 	reserveMu     sync.Mutex
 	holdSeq       atomic.Uint64
-	holdTTL       time.Duration
+	maxCallTime   time.Duration // SetMaxCallTime
 
 	org   *levelBudget
 	teams map[string]*levelBudget
@@ -36,17 +35,9 @@ type Tracker struct {
 	tags  map[string]*levelBudget
 }
 
-// SetHoldTTL configures the TTL applied to shared cross-replica budget holds.
-func (t *Tracker) SetHoldTTL(ttl time.Duration) {
-	t.holdTTL = ttl
-}
-
-func (t *Tracker) holdTTLDuration() time.Duration {
-	if t.holdTTL > 0 {
-		return t.holdTTL
-	}
-	return defaultBudgetHoldTTL
-}
+// SetMaxCallTime gives the tracker the longest that a call may run, for the shared
+// holds of calls without a deadline; set it before the gateway serves.
+func (t *Tracker) SetMaxCallTime(d time.Duration) { t.maxCallTime = d }
 
 // levelBudget pairs a budget configuration with a runtime counter.
 type levelBudget struct {
@@ -221,7 +212,7 @@ func newLevelBudget(lc config.BudgetLevelConfig, defaultPeriod string) *levelBud
 // cannot bypass hard caps. Callers must call Reservation.Release() on completion,
 // cancellation, or error.
 func (t *Tracker) ReserveBudget(team, user, keyName, model string, tags map[string]string, estimatedCost float64) (CheckResult, *Reservation) {
-	return t.ReserveBudgetUsersRouted(team, []string{user}, keyName, model, "", tags, estimatedCost)
+	return t.ReserveBudgetUsersRouted(context.Background(), team, []string{user}, keyName, model, "", tags, estimatedCost)
 }
 
 // ReserveBudgetUsersRouted is ReserveBudget for a request with several users,
@@ -230,8 +221,9 @@ func (t *Tracker) ReserveBudget(team, user, keyName, model string, tags map[stri
 // Each level holds the estimate once, under the model it will book the call
 // under (bookingModel) unless a fallback serves it. In a shared ledger that
 // model's limit is checked in one step with the hold; the other name's limit is
-// only read, and the call's cost is never booked there.
-func (t *Tracker) ReserveBudgetUsersRouted(team string, users []string, keyName, requested, routed string, tags map[string]string, estimatedCost float64) (CheckResult, *Reservation) {
+// only read, and the call's cost is never booked there. A hold in a shared ledger
+// lives as long as the call under ctx may run (HoldTTL).
+func (t *Tracker) ReserveBudgetUsersRouted(ctx context.Context, team string, users []string, keyName, requested, routed string, tags map[string]string, estimatedCost float64) (CheckResult, *Reservation) {
 	callModels := distinctModels(requested, routed)
 	invalidEstimate := math.IsNaN(estimatedCost) || math.IsInf(estimatedCost, 0) || estimatedCost < 0
 	if invalidEstimate {
@@ -339,7 +331,7 @@ func (t *Tracker) ReserveBudgetUsersRouted(team string, users []string, keyName,
 	if dh, ok := t.durable.(GlobalBudgetHoldBackend); ok {
 		durableHolder = dh
 		holdID := fmt.Sprintf("bh-%d-%d", now.UnixNano(), t.holdSeq.Add(1))
-		ttl := t.holdTTLDuration()
+		ttl := HoldTTL(ctx, t.maxCallTime)
 		for _, h := range holds {
 			k := h.key
 			if h.level == "org" {

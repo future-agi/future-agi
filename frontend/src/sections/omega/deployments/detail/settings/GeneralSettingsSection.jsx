@@ -11,9 +11,17 @@ import Typography from "@mui/material/Typography";
 
 import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
 import { newIdempotencyKey } from "../../api/idempotency";
-import { HOLD_LABELS, servingRevision } from "../../lib/deploymentStatus";
+import {
+  HOLD_LABELS,
+  isClosing,
+  servingRevision,
+} from "../../lib/deploymentStatus";
 import { liveRevisionOf } from "../../lib/format";
-import { deleteFailureOf, holdOf } from "../../lib/holdState";
+import {
+  deleteFailureOf,
+  holdOf,
+  runsWhileStopped,
+} from "../../lib/holdState";
 import { manageAction } from "../manage/manageActions";
 import {
   CopyableValue,
@@ -268,15 +276,14 @@ function ServingCard({ deployment, canManage, onUpdated }) {
 
   // While it is held the server keeps the number and refuses a new revision.
   const hold = holdOf(deployment)?.kind;
-  // A stop holds the calls and keeps the agent running.
-  const runs =
-    hold === "stopped" && !deployment.suspended
-      ? deployment.liveRevision
-      : servingRevision(deployment);
+  const runs = servingRevision(deployment);
   // After a delete that failed nobody knows whether it is still there.
   const isKept =
     hold && hold !== "deleting" && !deleteFailureOf(deployment) && !runs;
   const kept = isKept ? deployment.liveRevision : null;
+  // A stop holds the calls; the agent itself may run on.
+  const keptWords = runsWhileStopped(deployment) ? "keeps running" : "is kept";
+  const holdLabel = HOLD_LABELS[isClosing(deployment) ? "closing" : hold];
   // A new revision needs what a restart needs, so the reason is the same.
   const studioOff = manageAction(deployment, "restart").reason;
   const showsReason = Boolean(live && canManage && studioOff);
@@ -321,7 +328,7 @@ function ServingCard({ deployment, canManage, onUpdated }) {
           <Box component="span" sx={{ fontFamily: MONO_FONT, color: "text.primary" }}>
             {runs ?? "None"}
           </Box>
-          {hold ? ` (${HOLD_LABELS[hold]}${kept ? `, revision ${kept} is kept` : ""})` : ""}
+          {hold ? ` (${holdLabel}${kept ? `, revision ${kept} ${keptWords}` : ""})` : ""}
         </Typography>
         {deployment.region ? (
           <Typography typography="s2" color="text.secondary">
