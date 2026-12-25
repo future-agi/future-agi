@@ -1466,6 +1466,10 @@ What this means:
   soon as it runs, and Omega EE sets no limit on its traffic. Whoever may make
   sandboxes in such a workspace can send data out, and other sites see your
   machine's address.
+- To limit a sandbox to certain addresses, make it through the API with a list.
+  It then reaches nothing else, and names do not resolve either:
+  `"networkPolicy": {"mode": "allow-list", "allow": [{"cidr": "192.0.2.10/32"}]}`
+  next to `"network": "full"`.
 - Private addresses, the machine itself, the metadata address of cloud providers
   and all of IPv6 stay blocked.
 - The computer an agent works on in a Console chat has no internet access, with
@@ -1599,8 +1603,8 @@ to its first call. Requests and approvals outlast a restart.
 The gateway then uses this Redis for more than approvals:
 
 - **Uploaded files** from before are not copied. They answer 404 until you take
-  the two lines out of `.env` again, so download what you still need first. New
-  files expire after seven days. What else changes, for stored responses for
+  the service and the two lines out again, so download what you still need first.
+  New files expire after seven days. What else changes, for stored responses for
   example, is in
   [State without Redis](agentcc-gateway/README.md#state-without-redis).
 - **When this Redis does not run**, the gateway refuses every call with 503
