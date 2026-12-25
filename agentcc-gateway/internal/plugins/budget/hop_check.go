@@ -24,14 +24,15 @@ import (
 // refusal names the requested model, not the hop's.
 //
 // Until the spend seed succeeds (or while the org is a held late org), the
-// hop is held to every blocking org, team, user, key and tag level of the
-// seeded period exactly as the first attempt is (unseededBudget, OME-1159):
+// hop is held to every blocking org, team, user, key and tag level of a
+// period not read yet exactly as the first attempt is (unseededBudget):
 // that level's counter starts from zero, so an exhausted budget would admit
 // the hop's call.
 func (p *Plugin) CheckHop(ctx context.Context, rc *models.RequestContext, providerID string, model string) *models.APIError {
 	if model == "" || models.PlatformFunded(rc) || rc.Flags.NoSpend {
 		return nil
 	}
+	sent := model
 	model = budgetpkg.CanonicalModel(model)
 	id := extractIdentity(rc)
 	if p.enabled && p.tracker != nil {
@@ -45,8 +46,13 @@ func (p *Plugin) CheckHop(ctx context.Context, rc *models.RequestContext, provid
 		var est float64
 		longPrompt := false
 		if p.estimate != nil && isChat(rc) && rc.Request != nil {
-			if e := p.estimate(ctx, rc, Attempt{Provider: providerID, Model: model, FullOutput: true}); e.State == Estimated && e.USD > 0 {
-				est, longPrompt = e.USD, e.LongPrompt
+			// A provider can have a price for the name that is sent, and none for
+			// the one without its first part: openai/gpt-4o at a router.
+			for _, name := range []string{sent, model} {
+				if e := p.estimate(ctx, rc, Attempt{Provider: providerID, Model: name, FullOutput: true}); e.State == Estimated && e.USD > 0 {
+					est, longPrompt = e.USD, e.LongPrompt
+					break
+				}
 			}
 		}
 		var result budgetpkg.CheckResult

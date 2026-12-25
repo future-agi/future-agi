@@ -1207,13 +1207,13 @@
     "count": 1,
     "reason": "Redis client constructor, no caller credential: NewSingle builds a Redis client from the redis.Options its caller passes (the operator's Redis address and auth); it never carries a caller credential and has no non-test caller at 91521bfe. Exact function/count only."
   },
-  "internal/tenant/spend_sync.go|fetchSpendSummaryPage|AuthorizationSet": {
+  "internal/tenant/spend_sync.go|spendQuery.page|AuthorizationSet": {
     "count": 1,
-    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review. (moved by 79a88acd: paged control-plane spend read; same single sender)"
+    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review. (moved from fetchSpendSummaryPage: paged control-plane spend read; same single sender)"
   },
-  "internal/tenant/spend_sync.go|fetchSpendSummaryPage|Do": {
+  "internal/tenant/spend_sync.go|spendQuery.page|Do": {
     "count": 1,
-    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review. (moved by 79a88acd: paged control-plane spend read; same single sender)"
+    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review. (moved from fetchSpendSummaryPage: paged control-plane spend read; same single sender)"
   },
   "internal/tenant/sync.go|fetchOrgConfigPage|AuthorizationSet": {
     "count": 1,

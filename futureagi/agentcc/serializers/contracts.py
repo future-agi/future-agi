@@ -965,6 +965,14 @@ class SpendSummaryQuerySerializer(serializers.Serializer):
         required=False,
         help_text="Answer for this organization only. orgs is empty when it has no spend.",
     )
+    since = serializers.DateTimeField(
+        required=False,
+        help_text="Count only the requests of the period that started at this time or later.",
+    )
+    until = serializers.DateTimeField(
+        required=False,
+        help_text="Count only the requests of the period that started before this time.",
+    )
     page_size = serializers.IntegerField(
         required=False,
         min_value=1,
@@ -979,6 +987,8 @@ class SpendSummaryQuerySerializer(serializers.Serializer):
     def validate(self, attrs):
         if "cursor" in attrs and "page_size" not in attrs:
             raise serializers.ValidationError({"cursor": "Needs page_size."})
+        if "since" in attrs and "until" in attrs and attrs["since"] >= attrs["until"]:
+            raise serializers.ValidationError({"until": "Has to be after since."})
         return attrs
 
 
@@ -992,6 +1002,12 @@ class SpendSummaryOrgSerializer(serializers.Serializer):
 class SpendSummaryResultSerializer(serializers.Serializer):
     period = serializers.ChoiceField(choices=("daily", "weekly", "monthly", "total"))
     period_start = serializers.DateTimeField()
+    since = serializers.DateTimeField(
+        required=False, help_text="As in the query, when it was sent."
+    )
+    until = serializers.DateTimeField(
+        required=False, help_text="As in the query, when it was sent."
+    )
     orgs = serializers.DictField(child=SpendSummaryOrgSerializer())
     next_cursor = serializers.CharField(
         required=False,

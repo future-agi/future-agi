@@ -52,6 +52,8 @@ type ListRow struct {
 	CreatedAt   time.Time  `json:"created_at"`
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+
+	keyPrint string // see submittedBy
 }
 
 // Inventory is every org's batches this replica runs, sorted by id. The
@@ -97,7 +99,7 @@ func (b *Batch) rowIf(accept func() bool) (ListRow, bool) {
 		b.mu.Unlock()
 		return ListRow{}, false
 	}
-	row := ListRow{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, CreatedAt: b.CreatedAt}
+	row := ListRow{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, CreatedAt: b.CreatedAt, keyPrint: b.keyPrint}
 	if b.CompletedAt != nil {
 		at := *b.CompletedAt
 		row.CompletedAt = &at
