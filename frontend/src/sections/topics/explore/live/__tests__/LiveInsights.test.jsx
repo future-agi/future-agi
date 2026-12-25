@@ -649,6 +649,39 @@ describe("Trends", () => {
     for (const label of ["Growing", "Steady", "Before"])
       expect(screen.getByText(label)).toBeVisible();
   });
+
+  it("says which topics have too few sessions to judge", () => {
+    const item = (id, name, last_week, this_week, kind) => ({
+      topic_id: id,
+      name,
+      daily: [...Array(13).fill(0), this_week],
+      this_week,
+      last_week,
+      pct_change: last_week ? this_week / last_week - 1 : null,
+      is_new: false,
+      kind,
+    });
+    reads.views.trends = envelope("trends", {
+      items: [
+        item("return", "Return an item", 60, 100, "grow"),
+        item("promo", "Promo code", 40, 41, "steady"),
+        item("prompts", "Prompts", 0, 18, "few"),
+        item("code", "Code", 1, 4, "few"),
+      ],
+      extra: { row_lens: "want", days },
+    });
+    setup("trends");
+    expect(
+      screen.getByText("+3 more · steady or too few to judge"),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    // The count before, not +300% of one session.
+    for (const name of [
+      "Prompts: 18 this week, 0 last week, Too few to judge",
+      "Code: 4 this week, 1 last week, Too few to judge",
+    ])
+      expect(screen.getByRole("button", { name })).toBeVisible();
+  });
 });
 
 describe("Who is hit hardest", () => {

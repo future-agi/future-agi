@@ -87,7 +87,8 @@ def test_trend_kind_is_the_topics_lists_rule():
     assert trend_kind(1290, 1000) == "steady"
     assert trend_kind(700, 1000) == "fade"
     assert trend_kind(710, 1000) == "steady"
-    assert trend_kind(60, 29) == "steady"
+    assert trend_kind(60, 29) == "few"
+    assert trend_kind(18, 0, False) == "few"
     # Against every session of the two weeks.
     assert trend_kind(1900, 1000, units=(1650, 1000)) == "steady"
     assert trend_kind(1000, 1000, units=(1650, 1000)) == "fade"
@@ -120,7 +121,13 @@ def test_shape_orders_new_grow_fade_steady_then_size_of_change():
     grow = out["items"][1]
     assert grow["this_week"] == 1400 and grow["last_week"] == 1000
     assert grow["pct_change"] == pytest.approx(0.4)
-    assert out["extra"]["counts"] == {"new": 1, "growing": 1, "fading": 1, "steady": 2}
+    assert out["extra"]["counts"] == {
+        "new": 1,
+        "growing": 1,
+        "fading": 1,
+        "steady": 2,
+        "too_few": 0,
+    }
     assert out["extra"]["row_lens"] == "want"
     assert len(out["extra"]["days"]) == 14
     assert out["scope_tag"] == (
@@ -165,6 +172,41 @@ def test_no_movement_says_every_topic_is_about_as_busy():
     )
     assert out["answer"]["text"] == "Every topic about as busy as last week"
     assert out["state"] == "weak"
+
+
+def test_topics_with_too_few_sessions_are_not_called_steady():
+    """With a filter: 0 to 18 sessions, and 14 to 20, say nothing."""
+
+    def shown(*weeks, **extra):
+        return shape_trends(
+            {f"t{i}": _daily(last, this) for i, (last, this) in enumerate(weeks)},
+            _topics(*(f"Topic {i}" for i in range(len(weeks)))),
+            DAYS,
+            "want",
+            "What users want",
+            # Seen before the week, so none is new.
+            new_since=None,
+            **extra,
+        )
+
+    out = shown((1, 18), (14, 20))
+    assert [i["kind"] for i in out["items"]] == ["few", "few"]
+    assert out["answer"]["text"] == (
+        "Too few sessions to judge: every topic had under 30 last week"
+    )
+    assert out["extra"]["counts"]["too_few"] == 2
+    assert out["scope_tag"].endswith("0 steady · 2 too few to judge")
+    assert out["state"] == "weak"
+
+    held = shown((14, 20), (40, 45), many="runs")
+    assert held["answer"]["text"] == (
+        "1 topic about as busy as last week · 1 with too few runs to judge"
+    )
+    together = shown((14, 20), (40, 66), units=(660, 400))
+    assert together["answer"]["text"] == (
+        "No topic moved more than the rest · 1 with too few sessions to judge"
+        " · all sessions +65%"
+    )
 
 
 def test_no_volume_cannot_draw():

@@ -43,8 +43,9 @@ OUTCOME_BUCKET = {
 # Fact outcomes that land in the API bucket "unresolved".
 UNRESOLVED_OUTCOMES = ("unresolved", "abandoned")
 
-# Trend kinds, in the order the card lists them.
-KIND_ORDER = {"new": 0, "grow": 1, "fade": 2, "steady": 3}
+# Trend kinds, in the order the card lists them; ``few``: too few sessions
+# last week to say.
+KIND_ORDER = {"new": 0, "grow": 1, "fade": 2, "steady": 3, "few": 4}
 
 
 # --------------------------------------------------------------------------
@@ -398,17 +399,20 @@ def trend_kind(
     units: tuple[int, int] = (1, 1),
     whole: bool = True,
 ) -> str:
-    """new | grow | fade | steady: growing and fading by the rule of the
+    """new | grow | fade | steady | few: growing and fading by the rule of the
     Topics list's chips (``growth``), against ``units``, every unit of this
-    week and of last week. ``is_new`` None: when the topic was first seen is
-    not known, so one with nothing last week is taken for new. ``whole``:
-    whether last week is held (``growth.kind``)."""
+    week and of last week; ``few`` with too few last week to say. ``is_new``
+    None: when the topic was first seen is not known, so one with nothing last
+    week is taken for new. ``whole``: whether last week is held
+    (``growth.kind``)."""
     if is_new or (is_new is None and not last_week):
         return "new"
     found = growth.kind(this_week, last_week, *units, whole=whole)
     if found == growth.GROWN:
         return "grow"
-    return "fade" if found == growth.FADING else "steady"
+    if found == growth.FADING:
+        return "fade"
+    return "few" if found == growth.FEW else "steady"
 
 
 def shape_trends(
@@ -462,6 +466,9 @@ def shape_trends(
                 units=units,
                 whole=comparable and whole,
             )
+            if kind == "few" and not comparable:
+                # Too little of last week is held to say how many it had.
+                kind = "steady"
         items.append(
             {
                 "topic_id": tid,
@@ -494,6 +501,7 @@ def shape_trends(
         "growing": len(by_kind["grow"]),
         "fading": len(by_kind["fade"]),
         "steady": len(by_kind["steady"]),
+        "too_few": len(by_kind["few"]),
     }
     extra = {
         "row_lens": row_lens_id,
@@ -508,6 +516,8 @@ def shape_trends(
         f"{lens_label} · {counts['new']} new · {counts['growing']} growing"
         f" · {counts['fading']} fading · {counts['steady']} steady"
     )
+    if counts["too_few"]:
+        scope_tag += f" · {counts['too_few']} too few to judge"
     if not items:
         return result(
             title=TITLE,
@@ -563,12 +573,22 @@ def shape_trends(
         )
         state = "ok"
     else:
+        steady, few = counts["steady"], counts["too_few"]
         held = "Every topic about as busy as last week"
         if not comparable:
             held = "Too little of last week to compare with"
+        elif few and not steady:
+            held = f"Too few {many} to judge: every topic had under {growth.MIN_BEFORE} last week"
         elif all_change is not None:
-            held = f"No topic moved more than the rest · {meanwhile}"
-        answer_ = answer([held])
+            held = "No topic moved more than the rest"
+        elif few:
+            held = f"{steady} {'topic' if steady == 1 else 'topics'} about as busy as last week"
+        parts = [held]
+        if comparable and few and steady:
+            parts.append(f"{few} with too few {many} to judge")
+        if comparable and meanwhile:
+            parts.append(meanwhile)
+        answer_ = answer([" · ".join(parts)])
         state = "weak"
     return result(
         title=TITLE,

@@ -113,8 +113,9 @@ const VIEW_HOW = {
   spend:
     "Each topic's share of spend against its share of sessions; the darker part was spent on sessions left unresolved.",
 };
-// The topic folded into "+N more" while steady.
-const QUIET_TRENDS = new Set(["steady"]);
+// The topics folded into "+N more": steady, or with too few sessions last
+// week to say.
+const QUIET_TRENDS = new Set(["steady", "few"]);
 // The most attributes one "Who is hit hardest" request may name.
 const MAX_ATTRIBUTES = 12;
 const CHART_HEIGHT = 168;
@@ -898,6 +899,7 @@ const KIND_WORDS = {
   grow: "Growing",
   fade: "Fading",
   steady: "Steady",
+  few: "Too few to judge",
 };
 
 function TrendTile({ item, days, startsAt, now, before, short, onOpen }) {
@@ -907,9 +909,11 @@ function TrendTile({ item, days, startsAt, now, before, short, onOpen }) {
   const amount = Number.isFinite(change)
     ? `${change < 0 ? "↓" : "↑"} ${Math.round(Math.abs(change) * 100) || "<1"}%`
     : null;
-  // An arrow only where the change is one: a steady topic's takes a sign.
+  // An arrow only where the change is one: a steady topic's takes a sign, and
+  // of a few sessions the count says more than a percentage ("+300%" of 1).
   const moving = ["grow", "fade"].includes(item.kind);
-  const badge = amount && !moving ? signedChange(amount) : amount;
+  let badge = amount && !moving ? signedChange(amount) : amount;
+  if (item.kind === "few") badge = `${formatCount(item.last_week)} last week`;
   const kind = KIND_WORDS[item.kind];
   const bar = (n, j, color) => (
     <Box
@@ -1026,8 +1030,11 @@ function TrendsView({ data, items, open }) {
   // Steady topics fold into "+N more · Show all"; what moved leads.
   const moved = items.filter((item) => !QUIET_TRENDS.has(item.kind));
   const steady = items.filter((item) => QUIET_TRENDS.has(item.kind));
+  const few = steady.some((item) => item.kind === "few");
+  const held = steady.some((item) => item.kind !== "few");
   const shown = all || !moved.length ? items : moved;
   const hidden = items.length - shown.length;
+  const rest = [held && "steady", few && "too few to judge"].filter(Boolean);
   return (
     <>
       <Legend
@@ -1040,7 +1047,7 @@ function TrendsView({ data, items, open }) {
           {
             color: calm,
             label: "Steady",
-            tip: "This week, on a steady or fading topic",
+            tip: `This week, on a ${few ? "steady or fading topic, or one too small to judge" : "steady or fading topic"}`,
           },
           { color: before, label: "Before", tip: "Last week" },
         ]}
@@ -1069,7 +1076,7 @@ function TrendsView({ data, items, open }) {
         <Stack direction="row" alignItems="center" gap={1} sx={{ mt: 1 }}>
           {hidden > 0 && (
             <Typography variant="s1" color="text.secondary">
-              {`+${formatCount(hidden)} more · steady`}
+              {`+${formatCount(hidden)} more · ${rest.join(" or ")}`}
             </Typography>
           )}
           <Button size="small" color="inherit" onClick={() => setAll(!all)}>

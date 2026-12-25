@@ -350,9 +350,10 @@ def test_a_topic_quiet_last_week_is_not_new(project):
     out, items = trends_of(project)
     item = items["Lost parcel"]
     assert (item["last_week"], item["this_week"]) == (0, 24)
-    assert item["kind"] == "steady" and item["pct_change"] is None
+    assert item["kind"] == "few" and item["pct_change"] is None
     assert out["answer"]["text"] == (
-        "No topic moved more than the rest · all sessions +343%"
+        "Too few sessions to judge: every topic had under 30 last week"
+        " · all sessions +343%"
     )
     # Nor does What moved, beside it, call its step one.
     steps = moved.compute(
