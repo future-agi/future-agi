@@ -61,11 +61,15 @@ describe("why automatic reload is off or adds nothing", () => {
     ["amount_not_priced", /amount is no longer offered.*Choose another/],
     ["receivable_open", /payment is still open/],
     ["dispute_open", /payment is still open/],
-    ["no_billing_customer", /cannot be charged right now/],
+    ["no_billing_customer", /billing account could not be found.*Contact/],
+    ["some_new_code", /something holds it up right now.*contact support/],
     ["daily_amount_cap_below_reload", /lower than one reload.*smaller amount/],
     ["marketplace_billed", /through a cloud marketplace.*turn it off/],
     ["reload_unsettled", /earlier reload has no result yet.*Contact support/],
-    ["daily_limit_reached", /limit for today is used.*after midnight UTC/],
+    [
+      "daily_limit_reached",
+      /limit for today is used.*after midnight UTC.*larger reload amount can also/,
+    ],
   ])("%s keeps it from adding credits while it is on", (reason, words) => {
     expect(text(reason, true)).toMatch(words);
     expect(text(reason, true)).toMatch(
@@ -82,6 +86,19 @@ describe("why automatic reload is off or adds nothing", () => {
     expect(words).toMatch(
       /was removed\. Choose a default card or add one, then turn it on again\.$/,
     );
+  });
+
+  it("names the card first where an agreement needs one", () => {
+    const idle = (reason) =>
+      reloadReasonText(reason, {
+        enabled: true,
+        canTurnOn: true,
+        hasCard: false,
+      });
+    expect(idle("auto_reload_consent_required")).toMatch(
+      /again\. Choose a default card or add one first\. Accept the authorization below and save\.$/,
+    );
+    expect(idle("reload_unsettled")).not.toMatch(/default card/);
   });
 
   it("never shows a code, and gives no advice that cannot be followed", () => {

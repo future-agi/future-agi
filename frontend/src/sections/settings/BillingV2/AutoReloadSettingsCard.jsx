@@ -24,7 +24,7 @@ import { creditKeys } from "./gateway-credits/api";
 import { CARD_UNREADABLE_TEXT } from "./gateway-credits/autoReloadConsent";
 import {
   agreementStands,
-  reloadHeldUp,
+  reloadChargesFrom,
   reloadReasonText,
 } from "./reloadReason";
 import {
@@ -192,10 +192,7 @@ export default function AutoReloadSettingsCard() {
     !runningText ||
     chargesOtherCard(data) ||
     Number(amountUsd) !== Number(data.amount_usd);
-  const from =
-    data.enabled && reloadHeldUp(data.idle_reason)
-      ? "Once reloads can run again"
-      : "After you save";
+  const from = reloadChargesFrom(data.enabled ? data.idle_reason : null);
   const nextText =
     last4 && changesTerms && Number(amountUsd) > 0
       ? `${from}, a reload charges your card ending in ${last4}. ${nextLimitText(data, amountUsd)}`.trim()

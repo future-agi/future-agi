@@ -291,6 +291,16 @@ describe("AutoReloadSettingsCard", () => {
     expect(
       screen.getByLabelText("Authorize automatic credit reload"),
     ).toBeChecked();
+
+    // A larger amount raises the limit for the amount, so it may charge today.
+    fireEvent.change(screen.getByLabelText(/Auto-reload amount/), {
+      target: { value: "60" },
+    });
+    expect(
+      screen.getByText(
+        /^Once the limit for a day allows it, a reload charges your card ending in 4242/,
+      ),
+    ).toBeInTheDocument();
   });
 
   it("takes no earlier reload for an agreement to these terms", async () => {
