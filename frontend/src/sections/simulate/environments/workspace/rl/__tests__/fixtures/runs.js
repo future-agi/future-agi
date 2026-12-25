@@ -125,6 +125,7 @@ const fullResults = [
     name: "run 2a4c",
     // Not priced on this stack.
     credits: null,
+    reward_versions: ["futureagi.reward.v1", "futureagi.reward.v2"],
   }),
   ...Array.from({ length: 10 }, (_, index) =>
     row(index + 3, {

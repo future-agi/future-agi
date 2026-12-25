@@ -77,6 +77,7 @@ export const runFromApi = (row) =>
           scored: row.scored ?? null,
         },
         heldOut: heldOutSummaryFromApi(row.held_out),
+        rewardVersions: row.reward_versions ?? [],
         trend: row.trend ?? [],
       }
     : null;

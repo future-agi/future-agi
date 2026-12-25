@@ -308,6 +308,10 @@ export const RL_RUNS_COPY = {
   partialTip: "Some attempts have no price yet, so this total is partial.",
   untagged: "Untagged attempts",
   untaggedDetail: "add run and round to see a curve",
+  rewardVersions: (versions) =>
+    `reward ${versions
+      .map((version) => version.replace("futureagi.reward.", ""))
+      .join(", ")}`,
   notPriced: "Not priced",
   heldOut: {
     notScored: "Not scored",
@@ -635,6 +639,13 @@ export const RL_RUN_VIEW_COPY = {
 // Attempts sent with no training_run label have no name: the Untagged row.
 export const runTitle = (run) => run.name ?? RL_RUNS_COPY.untagged;
 
+export const runDetail = ({ kind, trains, rewardVersions }) => {
+  if (kind === "untagged") return RL_RUNS_COPY.untaggedDetail;
+  const versions =
+    rewardVersions.length > 0 && RL_RUNS_COPY.rewardVersions(rewardVersions);
+  return [RL_RUNS_COPY.kinds[trains], versions].filter(Boolean).join(" · ");
+};
+
 // The attempt drawer, opened from an Attempts row.
 export const RL_ATTEMPT_COPY = {
   // The row's round and checkpoint, then its number in the run.
@@ -689,10 +700,7 @@ export const RL_COMPARE_COPY = {
     change_too_small: "too small to tell",
     reward_versions_differ: "not comparable",
   },
-  rewardVersions: (versions) =>
-    `reward ${versions
-      .map((version) => version.replace("futureagi.reward.", ""))
-      .join(", ")}`,
+  rewardVersions: RL_RUNS_COPY.rewardVersions,
   rewardVersionsDiffer:
     "Some of these scores come from different reward versions, so they aren't directly comparable.",
   notScored: RL_RUNS_COPY.heldOut.notScored,
