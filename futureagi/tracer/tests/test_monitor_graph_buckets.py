@@ -10,7 +10,9 @@ from tracer.models.monitor import (
     MonitorMetricTypeChoices,
     ThresholdCalculationMethodChoices,
 )
+from tracer.utils.monitor import get_baseline_bucket_seconds
 from tracer.utils.monitor_graphs import (
+    _evaluator_percentage_band,
     _get_frequency_seconds,
     _get_graph_bucket_seconds,
     get_graph_data,
@@ -233,6 +235,40 @@ def test_additive_static_and_percentage_graph_queries_use_alert_window_bucket():
         result["alert_bar_data"][0]["end_timestamp"]
         == (start_7d + timedelta(seconds=7200)).isoformat()
     )
+
+
+@pytest.mark.parametrize("alert_frequency", [5, 45, 120])
+@pytest.mark.parametrize("metric_type", ADDITIVE_METRICS)
+def test_additive_baseline_bucket_matches_graph_point(metric_type, alert_frequency):
+    """The percentage band's baseline bucket is one graph point (one alert
+    window), so a steady series sits on the baseline mean."""
+    monitor = _make_monitor(
+        alert_frequency=alert_frequency,
+        metric_type=metric_type,
+        threshold_type=ThresholdCalculationMethodChoices.PERCENTAGE_CHANGE,
+    )
+    assert get_baseline_bucket_seconds(monitor) == _get_frequency_seconds(monitor)
+
+    builder = MagicMock()
+    builder.build_historical_stats_query.return_value = ("SELECT 1", {})
+    analytics = MagicMock()
+    analytics.execute_ch_query.return_value = SimpleNamespace(
+        data=[{"mean": 5.0, "stddev": 0.0}]
+    )
+    deadline = MagicMock()
+    deadline.remaining_ms.return_value = 1000
+    band = _evaluator_percentage_band(
+        monitor,
+        builder,
+        analytics,
+        datetime(2026, 8, 8, tzinfo=UTC),
+        timedelta(days=1),
+        deadline,
+    )
+
+    assert band == (5.0, 0.0)
+    kwargs = builder.build_historical_stats_query.call_args.kwargs
+    assert kwargs["bucket_seconds"] == alert_frequency * 60
 
 
 @pytest.mark.parametrize(

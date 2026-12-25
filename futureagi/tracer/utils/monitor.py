@@ -187,6 +187,23 @@ def _metric_window_duration(monitor: UserAlertMonitor) -> timedelta:
     return timedelta(minutes=monitor.alert_frequency)
 
 
+def get_evaluation_window_seconds(monitor: UserAlertMonitor) -> int:
+    """Length of one evaluation window in seconds."""
+    return int(_metric_window_duration(monitor).total_seconds())
+
+
+def get_baseline_bucket_seconds(monitor: UserAlertMonitor) -> int | None:
+    """Percentage-change baseline bucket for window-sum metrics: one
+    evaluation window, so the baseline mean is per window like the value it
+    is compared with. None keeps calendar buckets (DAILY / MONTHLY metrics)."""
+    if monitor.metric_type in (
+        MonitorMetricTypeChoices.COUNT_OF_ERRORS,
+        MonitorMetricTypeChoices.TOKEN_USAGE,
+    ):
+        return get_evaluation_window_seconds(monitor)
+    return None
+
+
 def get_interval_kind(monitor: UserAlertMonitor) -> str:
     """Calendar bucket kind for the monitor's frequency (Trunc parity)."""
     interval = _metric_window_duration(monitor)
@@ -853,6 +870,7 @@ def _get_historical_stats(
         start_time,
         end_time,
         interval_kind=get_interval_kind(monitor),
+        bucket_seconds=get_baseline_bucket_seconds(monitor),
     )
     result = analytics.execute_ch_query(
         query,
