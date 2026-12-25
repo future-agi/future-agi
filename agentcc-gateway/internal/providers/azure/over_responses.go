@@ -315,7 +315,7 @@ func (p *Provider) streamResponse(ctx context.Context, place *place, body []byte
 		if err != nil {
 			return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading responses error")
 		}
-		return nil, resp.StatusCode, p.refusedResponse(resp, answer)
+		return nil, resp.StatusCode, p.refusal(resp, answer)
 	}
 	return resp.Body, resp.StatusCode, nil
 }

@@ -119,15 +119,7 @@ func (p *Provider) readResponse(resp *http.Response) ([]byte, int, error) {
 		return nil, resp.StatusCode, models.ErrUpstreamProvider(http.StatusBadGateway, "the provider's response is longer than the gateway reads")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, resp.StatusCode, p.refusedResponse(resp, answer)
+		return nil, resp.StatusCode, p.refusal(resp, answer)
 	}
 	return answer, resp.StatusCode, nil
-}
-
-// refusedResponse is a refusal of the Responses API, with the time to wait that Azure
-// names.
-func (p *Provider) refusedResponse(resp *http.Response, answer []byte) *models.APIError {
-	refusal := parseProviderError(resp.StatusCode, answer, p.apiKey)
-	refusal.RetryAfter = resp.Header.Get("Retry-After")
-	return refusal
 }
