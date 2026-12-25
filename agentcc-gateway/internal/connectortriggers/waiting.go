@@ -55,8 +55,8 @@ const (
 	receiptsDropped  = 256 << 10
 	// turnedAwayEvery bounds the writes that note events turned away.
 	turnedAwayEvery = 30 * time.Second
-	// asideFor bounds how long one call moves the bodies of events that a
-	// switched-off trigger holds. The next one goes on with the rest.
+	// asideFor bounds how long one call moves the bodies of events out of the
+	// snapshot. The next one goes on with the rest.
 	asideFor          = 2 * time.Second
 	maxWaitingRows    = 50
 	attemptsOfOneSlot = 4
@@ -195,13 +195,16 @@ func (s *Service) wait(ctx context.Context, job Job, due time.Time, reason strin
 	return err
 }
 
-// aside returns the events of switched-off triggers whose bodies are still in
-// the snapshot, the largest first. Nobody sends them now, and there they would
-// keep out the new events of the triggers that work.
+// aside returns the events that are not new any more and whose bodies are still
+// in the snapshot, the largest first: those that wait, and those of switched-off
+// triggers, which nobody sends now. There they would keep out the new events of
+// the triggers that work. An event that waits may not get its next attempt for a
+// long time, so its body does not stay until then: the attempts of a receiver
+// that does not answer take ten seconds each, and new events go before it.
 func (state *State) aside(now time.Time) []Job {
 	var jobs []Job
 	for _, job := range state.Jobs {
-		if job.Sealed != "" && now.Before(job.Deadline) && !state.enabled(job.SubscriptionID) {
+		if job.Sealed != "" && now.Before(job.Deadline) && (job.Waits || !state.enabled(job.SubscriptionID)) {
 			jobs = append(jobs, job)
 		}
 	}
@@ -297,6 +300,30 @@ func (state *State) giveUp(job Job, now time.Time) {
 		reason = "delivery_expired"
 	}
 	state.finish(job, Delivery{Status: "failed", Error: reason}, now)
+}
+
+// endExpired ends the events whose time is over, all at once: one after another
+// they would keep the worker from the events that can still be sent. One that is
+// being sent stays. It returns their ids.
+func (state *State) endExpired(now time.Time) []string {
+	var over []Job
+	for _, job := range state.Jobs {
+		if !now.Before(job.Deadline) && (job.Lease == "" || !now.Before(job.LeaseUntil)) {
+			over = append(over, job)
+		}
+	}
+	sort.Slice(over, func(i, j int) bool {
+		if !over[i].Deadline.Equal(over[j].Deadline) {
+			return over[i].Deadline.Before(over[j].Deadline)
+		}
+		return over[i].ID < over[j].ID
+	})
+	var gone []string
+	for _, job := range over {
+		state.finish(job, Delivery{Status: "failed", Error: "delivery_expired"}, now)
+		gone = append(gone, job.ID)
+	}
+	return gone
 }
 
 // load is how much of a limit some events use.

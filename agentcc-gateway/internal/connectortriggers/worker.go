@@ -38,8 +38,9 @@ func (w *Worker) claim(ctx context.Context, org string) (Job, bool, error) {
 	err := w.Service.Update(ctx, org, func(state *State) error {
 		claimed, found = Job{}, false
 		now := w.Service.now()
+		gone = state.endExpired(now)
 		given, ended := state.endQuickAttempts(now)
-		gone = append(given, state.boundAside(now)...)
+		gone = append(append(gone, given...), state.boundAside(now)...)
 		aside = state.aside(now)
 		ids := []string{}
 		for id, j := range state.Jobs {
@@ -86,8 +87,9 @@ func (w *Worker) claim(ctx context.Context, org string) (Job, bool, error) {
 		return nil
 	})
 	if err == nil {
-		// Patch does this when it switches a trigger off. Here it is made up for
-		// when that failed, and for an event that came in at the same moment.
+		// For the events that began to wait just now. Patch does it when it switches
+		// a trigger off; here it is made up for when that failed, and for an event
+		// that came in at the same moment.
 		w.Service.forgetBodies(ctx, org, gone...)
 		w.Service.putAside(ctx, org, aside)
 	}

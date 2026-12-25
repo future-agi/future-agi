@@ -126,7 +126,10 @@ func (o *outage) run() {
 		if due.After(*o.now) {
 			*o.now = due
 		}
-		workerStep(o.t, o.Worker, o.scope.Org, true)
+		// A step that only ends events whose time is over has made no attempt.
+		if _, err := o.Step(context.Background(), o.scope.Org); err != nil {
+			o.t.Fatal(err)
+		}
 	}
 	o.t.Fatal("the queue is never empty")
 }
@@ -635,13 +638,22 @@ func TestTriggerSwitchedOffLeavesTheSnapshot(t *testing.T) {
 		if page := o.page(); page.WaitingCount != kept || len(page.Items) != 0 || page.TurnedAway == nil || o.pageOf(good.ID).WaitingCount != 0 {
 			t.Fatalf("%d of %d wait, %d given up", page.WaitingCount, kept, len(page.Items))
 		}
-		// Their day is over: nothing of them is left but the receipts.
+		// Their day is over: all of them end in one step, which also sends the new
+		// event of the trigger that works. Nothing is left but the receipts.
 		*o.now = o.start.Add(deliveryWindow + deliveryGrace)
-		for range kept {
-			workerStep(t, o.Worker, o.scope.Org, true)
+		id := o.mustAccept("next-day", large("beta", 1_000))
+		workerStep(t, o.Worker, o.scope.Org, true)
+		if items := o.pageOf(good.ID).Items; items[0].ID != id || items[0].Status != "delivered" {
+			t.Fatalf("the new event waited: %+v", items[0])
 		}
-		if page := o.page(); page.WaitingCount != 0 || len(o.store.bodies) != 0 {
-			t.Fatalf("%d wait, %d bodies", page.WaitingCount, len(o.store.bodies))
+		state := o.state()
+		if len(state.Jobs) != 0 || len(o.store.bodies) != 0 || len(state.Receipts[o.sub.ID]) != kept {
+			t.Fatalf("%d wait, %d bodies, %d receipts of %d", len(state.Jobs), len(o.store.bodies), len(state.Receipts[o.sub.ID]), kept)
+		}
+		for _, row := range state.Receipts[o.sub.ID] {
+			if row.Status != "failed" || row.Error != "delivery_expired" || row.Attempts != 0 {
+				t.Fatalf("receipt=%+v", row)
+			}
 		}
 	})
 	t.Run("and goes on when it is on again", func(t *testing.T) {
@@ -721,6 +733,77 @@ func TestTriggerSwitchedOffLeavesTheSnapshot(t *testing.T) {
 				t.Fatalf("receipt=%+v bodies=%d", row, len(o.store.bodies))
 			}
 		})
+	}
+}
+
+// A receiver that takes the call and does not answer uses up the ten seconds of
+// each attempt. Its events do not get the attempt after which their bodies left
+// the snapshot, so these have to leave it before.
+func TestTriggerSlowReceiverKeepsNoNewOnesOut(t *testing.T) {
+	o := newOutage(t, 0)
+	o.patch(`{"filter":{"/count":0}}`)
+	slow := []Subscription{o.sub, createSubscription(t, o.Service, o.scope, `{"/count":1}`)}
+	good := createSubscription(t, o.Service, o.scope, `{"/count":2}`)
+	hangs := true
+	o.Sender = &Sender{client: &http.Client{Transport: triggerTransport(func(r *http.Request) (*http.Response, error) {
+		body, _ := io.ReadAll(r.Body)
+		if hangs && !strings.Contains(string(body), `"count":2`) {
+			*o.now = o.now.Add(10 * time.Second)
+			return nil, context.DeadlineExceeded
+		}
+		return &http.Response{StatusCode: 202, Body: io.NopCloser(strings.NewReader(`{"runId":"run-1"}`)), Header: http.Header{}}, nil
+	})}}
+	accept := func(n, trigger int) {
+		if err := o.accept(fmt.Sprintf("%d-%d", trigger, n), fmt.Sprintf(`{"count":%d,"text":"%s"}`, trigger, strings.Repeat("x", 250_000))); err != nil {
+			t.Fatalf("after %v: %v, the snapshot has %d bytes", o.now.Sub(o.start), err, len(o.store.rows[o.scope.Org]))
+		}
+	}
+	// Every 15 seconds one for a receiver that hangs, every minute one for the
+	// other. What comes in during an attempt is taken after it.
+	largest, sent := 0, 0
+	for n, next := 0, o.start; o.now.Sub(o.start) < 20*time.Minute; {
+		for ; !next.After(*o.now); n, next = n+1, next.Add(15*time.Second) {
+			accept(n, n%2)
+			if n%4 == 0 {
+				accept(n, 2)
+				sent++
+			}
+		}
+		largest = max(largest, len(o.store.rows[o.scope.Org]))
+		if worked, err := o.Step(context.Background(), o.scope.Org); err != nil {
+			t.Fatal(err)
+		} else if !worked {
+			*o.now = o.now.Add(time.Second)
+		}
+	}
+	workerStep(t, o.Worker, o.scope.Org, true)
+	if page := o.pageOf(good.ID); len(page.Items)+page.WaitingCount != sent || page.WaitingCount > 1 {
+		t.Fatalf("%d of %d events of the working trigger are delivered, %d wait", len(page.Items), sent, page.WaitingCount)
+	}
+	// The bodies of two minutes, and not of all that wait.
+	waiting := 0
+	for _, sub := range slow {
+		page := o.pageOf(sub.ID)
+		if waiting += page.WaitingCount; page.TurnedAway != nil || page.WaitingCount < 20 {
+			t.Fatalf("%d wait, turned away %+v", page.WaitingCount, page.TurnedAway)
+		}
+	}
+	if largest > 5<<20 {
+		t.Fatalf("the snapshot had %d bytes", largest)
+	}
+	// The receivers answer again: what waits is delivered.
+	hangs = false
+	o.run()
+	delivered := 0
+	for _, sub := range slow {
+		for _, row := range o.state().Receipts[sub.ID] {
+			if row.Status == "delivered" {
+				delivered++
+			}
+		}
+	}
+	if delivered != waiting || len(o.store.bodies) != 0 {
+		t.Fatalf("%d of %d delivered, %d bodies left", delivered, waiting, len(o.store.bodies))
 	}
 }
 
@@ -1175,7 +1258,7 @@ func TestTriggerWaitingEventsGoOnAfterAChange(t *testing.T) {
 		fail(o)
 		o.patch(`{"enabled":false}`)
 		*o.now = o.start.Add(deliveryWindow + deliveryGrace)
-		workerStep(t, o.Worker, o.scope.Org, true)
+		workerStep(t, o.Worker, o.scope.Org, false)
 		if row := o.page().Items; len(row) != 1 || row[0].Status != "failed" || row[0].Error != "delivery_expired" || len(o.sent) != len(quickAttempts) || len(o.store.bodies) != 0 {
 			t.Fatalf("receipt=%+v sent=%v", row, o.sent)
 		}

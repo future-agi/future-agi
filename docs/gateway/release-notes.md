@@ -33,7 +33,8 @@ no test is not listed here as a feature.
 - Events of switched-off triggers count for none of this. Their bodies leave the
   stored state when the trigger is switched off. They have a limit of their own,
   another 2,000 events and 64 MiB for all such triggers of an organization
-  together; with more, the oldest are given up.
+  together; with more, the oldest are given up. When their day is over they end
+  together, and new events do not wait for that.
 - When the receiver takes an event, the others of the same trigger that wait are
   sent right after it, the oldest first, not at their next hour.
 - An event that the receiver refuses until somebody changes something, such as a
@@ -49,8 +50,8 @@ no test is not listed here as a feature.
   of the next one, and says since when events were turned away (`turnedAway`). A
   delivery that the first attempt did not settle says when the event came
   (`receivedAt`) and how often it was sent (`attempts`).
-- The sealed body of an event that waits is kept in Redis until it is delivered
-  or given up, for a day at most. Records from before this version stay
+- The sealed body of an event that waits is kept in Redis, beside the stored
+  state, until it is delivered or given up, for a day at most. Records from before this version stay
   readable.
 - `DELETE /-/orgs/{org_id}/stored-content`, which the app calls when it erases an
   organization, also removes the organization's triggers with their events and
@@ -66,6 +67,7 @@ Proof: `TestTriggerEventOutlivesAnOutage`, `TestTriggerWaitsGrowForADay`,
 `TestTriggerQueueHasLimits`, `TestTriggerWaitingHasPlaces`,
 `TestTriggerWaitingEventsKeepNoNewOnesOut`,
 `TestTriggerSwitchedOffLeavesTheSnapshot`,
+`TestTriggerSlowReceiverKeepsNoNewOnesOut`,
 `TestTriggerSwitchedOffDoesNotCount`,
 `TestTriggerQuickAttemptsTakeTwoMinutes`,
 `TestTriggerSuccessBringsTheOthersForwardOnce`,

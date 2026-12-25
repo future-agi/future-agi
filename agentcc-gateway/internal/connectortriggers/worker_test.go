@@ -367,7 +367,7 @@ func TestTriggerWorkerDeadlineAndCancelledSend(t *testing.T) {
 	w, s, _, scope, sub, now, sent := workerFixture(t, 202)
 	enqueueWorker(t, s, scope)
 	*now = now.Add(deliveryWindow + deliveryGrace)
-	workerStep(t, w, scope.Org, true)
+	workerStep(t, w, scope.Org, false) // It ends without an attempt.
 	page, _ := s.Deliveries(context.Background(), scope, sub.ID, "", 0)
 	if len(*sent) != 0 || len(page.Items) != 1 || page.Items[0].Error != "delivery_expired" {
 		t.Fatalf("deadline=%+v sent=%v", page, *sent)
