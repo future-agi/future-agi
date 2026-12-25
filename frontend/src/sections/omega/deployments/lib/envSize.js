@@ -3,7 +3,7 @@
 // 1024 bytes (it is only known when the revision starts), next to its own names.
 
 import { formatBytes } from "./bundle";
-import { RESERVED_ENV_NAMES } from "./envNames";
+import { COUNTED_ENV_NAMES } from "./envNames";
 
 const SECRET_VALUE_BYTES = 1024;
 /** Names a refusal lists: enough to see what to shorten. */
@@ -20,7 +20,7 @@ const sum = (sizes) => sizes.reduce((total, [, size]) => total + size, 0);
  */
 export const ENV_TOTAL_BYTES =
   96 * 1024 -
-  RESERVED_ENV_NAMES.reduce(
+  COUNTED_ENV_NAMES.reduce(
     (total, name) => total + entryBytes(name, SECRET_VALUE_BYTES),
     0,
   );

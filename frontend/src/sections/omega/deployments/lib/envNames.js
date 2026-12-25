@@ -5,8 +5,8 @@
 
 export const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-/** Set by the deployment itself, on every server. */
-export const RESERVED_ENV_NAMES = [
+/** Set by the deployment itself, on every server, and counted in its size. */
+export const COUNTED_ENV_NAMES = [
   "OMEGA_SERVE_TOKEN",
   "OMEGA_DEPLOY_NAME",
   "OMEGA_DEPLOY_REVISION",
@@ -23,6 +23,16 @@ export const RESERVED_ENV_NAMES = [
   "OMEGA_RUN_CALLBACK_ORIGINS",
   "OMEGA_RUN_CALLBACK_SECRET_FILE",
   "OMEGA_RUN_CALLBACK_HEADERS_FILE",
+];
+
+/** All that EE refuses because the deployment sets them itself. */
+export const RESERVED_ENV_NAMES = [
+  ...COUNTED_ENV_NAMES,
+  "OMEGA_DEPLOY_PUBLIC_ORIGIN",
+  "OMEGA_PLATFORM_CREDENTIAL_DIGEST",
+  "OMEGA_REVISION_CONTROL_DIGEST",
+  "OMEGA_SERVE_RUN_SHARE",
+  "OMEGA_HOSTED_POSTGRES_CA_PATH",
 ];
 
 /**
