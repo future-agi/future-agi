@@ -1097,7 +1097,8 @@ type ServerConfig struct {
 	// across all data-plane requests; past it the gateway answers 503 with
 	// Retry-After: 1, except to an org inside MaxOrgInFlightBodyBytes, which may
 	// use a quarter more. One body larger than the cap counts as the whole
-	// cap, so it runs when nothing else does. A request waits up to 30 s for room
+	// cap, so it runs when nothing else does. Long lists of short entries count for
+	// the memory they take (middleware.RoomForEntries). A request waits up to 30 s for room
 	// first. Defaults to DefaultMaxInFlightBodyBytes(); 0 or less turns the
 	// total body-byte gate off, and the per-org one with it unless that is set.
 	// AGENTCC_MAX_IN_FLIGHT_BODY_BYTES overrides it.

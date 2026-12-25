@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -147,7 +149,8 @@ func TestBodyLineWhoWaits(t *testing.T) {
 		return rr
 	}
 	large := `{"messages":["` + lineText + `"]}`
-	for path := range lineRoutes {
+	paths := append(slices.Collect(maps.Keys(lineRoutes)), "/v1/batches", "/v1beta/models/gemini-held:generateContent", "/v1/models/gemini-held:streamGenerateContent")
+	for _, path := range paths {
 		for _, contentType := range []string{"application/json", "text/plain", ""} {
 			rr := send(path, heldBodyKey, contentType, large)
 			if rr.Code != http.StatusServiceUnavailable || rr.Header().Get("Retry-After") != "1" || !strings.Contains(rr.Body.String(), "large requests waiting") {
@@ -192,6 +195,41 @@ func TestBodyLineOff(t *testing.T) {
 		srv.httpServer.Handler.ServeHTTP(rr, heldBodyRequest("/v1/chat/completions", heldBodyKey, strings.NewReader(`{"messages":["`+lineText+`"]}`)))
 		if rr.Code != http.StatusBadRequest {
 			t.Errorf("max_waiting_bodies %d: %d %.200s, want 400 for the missing model", setting, rr.Code, rr.Body)
+		}
+	}
+}
+
+// The room for list entries belongs to max_in_flight_body_bytes, with the line and
+// without it. Without that limit, every number of entries reaches the handler.
+func TestEntriesNeedRoomOnEveryRoute(t *testing.T) {
+	entries := strings.Repeat(`{},`, 99_999) + `{}`
+	bodies := map[string]string{
+		"/v1/chat/completions": `{"messages":[` + entries + `]}`,
+		"/v1/completions":      `{"prompt":[` + entries + `]}`,
+		"/v1/embeddings":       `{"input":[` + entries + `]}`,
+		"/v1/responses":        `{"input":[` + entries + `]}`,
+		"/v1/messages":         `{"messages":[` + entries + `]}`,
+		"/v1/batches":          `{"requests":[{"messages":[` + entries + `]}]}`,
+		"/v1beta/models/gemini-held:generateContent": `{"contents":[` + entries + `]}`,
+	}
+	for name, tc := range map[string]struct {
+		limit   int64
+		waiting int
+		refused bool
+	}{
+		"with the line":     {1 << 20, 1, true},
+		"without the line":  {1 << 20, 0, true},
+		"without the limit": {0, 0, false},
+	} {
+		srv := newHeldBodyServer(t, "http://127.0.0.1:1", func(cfg *config.Config) {
+			cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxWaitingBodies = tc.limit, tc.waiting
+		})
+		for path, body := range bodies {
+			rr := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(rr, heldBodyRequest(path, heldBodyKey, strings.NewReader(body)))
+			if refused := rr.Code == http.StatusRequestEntityTooLarge && strings.Contains(rr.Body.String(), "too_many_entries"); refused != tc.refused {
+				t.Errorf("%s, %s = %d %.200s, want refused for its entries: %v", name, path, rr.Code, rr.Body, tc.refused)
+			}
 		}
 	}
 }

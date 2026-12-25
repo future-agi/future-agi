@@ -731,6 +731,33 @@ Proof: `TestBodyLineTurnGoesToTheLeastWork`,
 wait, and some get this 503.
 **What to do:** nothing. If you see that 503 often, give the gateway more CPU.
 
+### Less memory for long lists
+
+- A request with a long list of short entries takes more memory than its text. The
+  gateway now counts these entries in `server.max_in_flight_body_bytes`: messages,
+  content parts, tools, stop words, inputs, prompts and the calls of a batch. Such
+  a request waits for room like a larger one. Normal messages need no more than
+  their text.
+- With more entries than the gateway has room for, the answer is
+  `413 too_many_entries`. It names the list, its number of entries and how many are
+  possible.
+- Batches and Google's `generateContent` with more than 16 KiB now also wait for
+  their turn to be decoded (`server.max_waiting_bodies`).
+- `server.max_in_flight_body_bytes: 0` turns the count off.
+  `server.max_waiting_bodies: 0` does not.
+
+Proof: `TestEntriesCountForWhatTheyKeep`,
+`TestEntriesWaitForRoom`,
+`TestBodiesThatWaitForEntriesDoNotBlockEachOther`,
+`TestTooManyEntries`,
+`TestNormalTextsNeedNoRoomForEntries`,
+`TestEntriesNeedRoomOnEveryRoute`,
+`TestBodyLineWhoWaits`.
+
+**Who notices:** callers that send very many short entries in one list.
+**What to do:** after a `413 too_many_entries`, send the entries in more than one
+request, or give the gateway more memory.
+
 ### A chat request takes less memory
 
 - The gateway kept a chat request's body in memory a second time until the
@@ -2512,7 +2539,7 @@ email delivery set up.
 ### Google's SDK works without naming the API version
 
 - A call of Google's API is also served under `/v1`: `POST
-  /v1/models/<model>:generateContent`, `:streamGenerateContent`, `:countTokens`
+/v1/models/<model>:generateContent`, `:streamGenerateContent`, `:countTokens`
   and `:embedContent`, with the key where Google's SDKs send it. The `google-genai`
   SDK from version 3 asks for `v1` when its user names no version. Before, such a
   call was answered 401 "No API key was sent", also with a key.
