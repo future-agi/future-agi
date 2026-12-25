@@ -412,6 +412,7 @@ state_dir:
   ```
 
   `logs`, `log-journal` and `logs-refused` hold the request logs of all organizations together, and neither the route nor the command removes any of them. The first two are empty again once the control plane has taken what waits; delete `logs-refused`.
+
 - A batch of waiting logs that got damaged goes to `logs/unreadable` at the next start, and a part of `log-journal` that cannot be read gets the ending `.unreadable`, with one line in the log for each. `logs/unreadable` takes no part in the limits; the part of `log-journal` takes room there until you delete it.
 - On Windows a state folder is not supported: the gateway says so and keeps this state in memory.
 - Only the gateway's user can read the folder. It holds uploads, answers and the waiting logs as they are, so protect its backups.
@@ -1296,7 +1297,21 @@ The default follows the Go memory limit: (limit - 240 MiB) / 7, at least 16 MiB 
 
 **With less than 4 GiB**, many large requests of one organization can still make the large requests of others wait. Some of them then get the `503`, above all when the provider takes longer than the 30 seconds of the wait. What helps: more memory, or a `server.max_org_in_flight_body_bytes` that is lower than "Most of one organization" in the table. If you use a response cache in memory, it also helps to make it smaller (`cache.max_size_bytes`) or to keep it in Redis (`cache.backend: redis`).
 
-Give the gateway more memory if it refuses bodies that you need, and raise `GOMEMLIMIT` with it where it is set. For more than 256 MiB, set the limit yourself, and give the gateway more CPU too. The values are in bytes. `server.max_in_flight_body_bytes: 0` turns both limits off. An organization limit that you set yourself stays on then, as a fixed limit for each organization. The environment variables `AGENTCC_MAX_IN_FLIGHT_BODY_BYTES` and `AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES` override the config file. Bodies that wait in the request log, in an async job or in a batch after the answer are not counted. The limit protects memory, not CPU: many bodies of about 1 MB can still keep the CPU of a small gateway busy.
+Give the gateway more memory if it refuses bodies that you need, and raise `GOMEMLIMIT` with it where it is set. For more than 256 MiB, set the limit yourself, and give the gateway more CPU too. The values are in bytes. `server.max_in_flight_body_bytes: 0` turns both limits off. An organization limit that you set yourself stays on then, as a fixed limit for each organization. The environment variables `AGENTCC_MAX_IN_FLIGHT_BODY_BYTES` and `AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES` override the config file. Bodies that wait in the request log, in an async job or in a batch after the answer are not counted. The limit protects memory; the next section is about the CPU.
+
+### Large request bodies take turns
+
+To decode a large body is work for the CPU. Many at once slow each other down, and with them the short checks of every other call, such as the check of its key. So the gateway decodes only a few large bodies at once: one fewer than it has CPUs, and at least one. The others wait for their turn (`server.max_waiting_bodies`).
+
+- This is for bodies over 16 KiB of chat completions, completions, responses, messages and embeddings. A smaller body never waits. Other routes, such as rerank, images, audio, MCP and the native Google API, have no turns.
+- The next turn goes to the organization whose bodies were the smallest in total so far. So one that sends many or large bodies waits longer than one that sends a few. After a pause, an organization starts level with the others.
+- A body waits up to 10 seconds. Then it gets `503` `server_overloaded` with `Retry-After: 1`, and the caller can send it again. The wait counts toward `server.max_request_timeout` and `x-agentcc-timeout`.
+- At most 128 bodies wait, and at most a quarter of `server.max_in_flight`. When all these places are taken, a body of an organization with fewer waiting bodies takes the place of the newest one of the organization with the most. That one, or the new body when nobody has two more, gets the `503` at once.
+- The turn is over when the body is decoded, before the guardrails and the provider call. A body that takes longer than one second lets the next one in.
+- An item of a batch waits until `server.max_request_timeout` and takes none of the 128 places. The platform's own calls keep up to half of them.
+- Each gateway has its own line. When a gateway stops, the bodies that wait still get their turn within `server.shutdown_timeout`.
+
+`server.max_waiting_bodies: 0`, or a negative value, turns this off. The environment variable `AGENTCC_MAX_WAITING_BODIES` overrides the config file.
 
 ### CAT-2 catalogue activation
 

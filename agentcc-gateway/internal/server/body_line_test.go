@@ -1,0 +1,324 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
+	"github.com/futureagi/agentcc-gateway/internal/models"
+)
+
+var lineText = strings.Repeat("long input ", 5000)
+
+// lineRoutes are the routes whose bodies wait for their turn.
+var lineRoutes = map[string]string{
+	"/v1/chat/completions": `{"model":"gpt-5.5","messages":[{"role":"user","content":"TEXT"}]}`,
+	"/v1/completions":      `{"model":"gpt-3.5-turbo-instruct","prompt":"TEXT"}`,
+	"/v1/embeddings":       `{"model":"text-embedding-3-small","input":"TEXT"}`,
+	"/v1/responses":        `{"model":"gpt-5.5","input":"TEXT"}`,
+	"/v1/messages":         `{"model":"claude-held","max_tokens":16,"messages":[{"role":"user","content":"TEXT"}]}`,
+}
+
+// oneAtATime makes the servers of a test decode one large body at once.
+func oneAtATime(t *testing.T) {
+	before := runtime.GOMAXPROCS(2)
+	t.Cleanup(func() { runtime.GOMAXPROCS(before) })
+}
+
+// takeTheTurn takes the only place of srv until the function it returns is called.
+func takeTheTurn(t *testing.T, srv *Server) (leave func()) {
+	t.Helper()
+	srv.bodyLine.Hold = time.Hour
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", http.NoBody)
+	_, leave, ok := srv.bodyLine.Enter(httptest.NewRecorder(), r, []byte(lineText))
+	if !ok {
+		t.Fatal("no turn in an empty line")
+	}
+	t.Cleanup(leave)
+	return leave
+}
+
+// While the provider works on a call, the next large body is decoded: on every
+// route, streamed or not, for keys whose metadata the gateway checks first too.
+func TestBodyLineIsFreeWhileTheProviderWorks(t *testing.T) {
+	oneAtATime(t)
+	wire := &routeR2Wire{}
+	var srv *Server
+	var beside atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			rr := httptest.NewRecorder() // no model: 400 once it is decoded
+			srv.httpServer.Handler.ServeHTTP(rr, heldBodyRequest("/v1/chat/completions", heldBodyKey, strings.NewReader(`{"messages":["`+lineText+`"]}`)))
+			beside.Store(int32(rr.Code))
+		}
+		wire.ServeHTTP(w, r)
+	}))
+	t.Cleanup(upstream.Close)
+	srv = newHeldBodyServer(t, upstream.URL, nil)
+	srv.bodyLine.Hold, srv.bodyLine.Wait = time.Hour, 100*time.Millisecond
+	for path, body := range lineRoutes {
+		for _, key := range []string{heldBodyKey, heldBodyLoggedKey, heldBodyRejectKey} {
+			for _, stream := range []bool{false, true} {
+				if stream && path == "/v1/embeddings" {
+					continue
+				}
+				body := strings.Replace(body, "TEXT", lineText, 1)
+				if stream {
+					body = strings.Replace(body, "{", `{"stream":true,`, 1)
+					body = strings.Replace(body, "gpt-3.5-turbo-instruct", "gpt-5.5", 1) // the other does not stream
+				}
+				beside.Store(0)
+				req := heldBodyRequest(path, key, strings.NewReader(body))
+				req.Header.Set("x-agentcc-metadata", `{"application":"a"}`)
+				rr := httptest.NewRecorder()
+				srv.httpServer.Handler.ServeHTTP(rr, req)
+				if got := beside.Load(); got != http.StatusBadRequest {
+					t.Errorf("%s with %s, stream %v: a large body during the provider call = %d, want 400 for its missing model (the call: %d %.200s)", path, key, stream, got, rr.Code, rr.Body)
+				}
+			}
+		}
+	}
+}
+
+// The turn lasts until the handler has decoded the body, also when a check in
+// front of it ran a part of the pipeline. A call that ends before the pipeline
+// gives it back too.
+func TestBodyLineTurnLastsUntilTheBodyIsDecoded(t *testing.T) {
+	oneAtATime(t)
+	srv := newHeldBodyServer(t, "http://127.0.0.1:1", nil)
+	srv.bodyLine.Wait = 100 * time.Millisecond
+	for path, body := range lineRoutes {
+		for _, key := range []string{heldBodyKey, heldBodyLoggedKey, heldBodyRejectKey} {
+			for name, tc := range map[string]struct {
+				body  string
+				early bool // the pipeline lets the next one in
+			}{
+				"whole":  {strings.Replace(body, "TEXT", "a", 1), true},
+				"broken": {strings.Replace(body, "TEXT", "a", 1) + "}", false},
+			} {
+				early := false
+				req := heldBodyRequest(path, key, strings.NewReader(tc.body))
+				req.Header.Set("x-agentcc-metadata", `{"application":"a"}`)
+				rr := httptest.NewRecorder()
+				srv.httpServer.Handler.ServeHTTP(rr, req.WithContext(models.WithBodyLine(req.Context(), func() { early = true })))
+				if early != tc.early {
+					t.Errorf("%s with %s, %s body: the pipeline let the next one in = %v, want %v (%d %.200s)", path, key, name, early, tc.early, rr.Code, rr.Body)
+				}
+			}
+			for range 2 {
+				rr := httptest.NewRecorder()
+				srv.httpServer.Handler.ServeHTTP(rr, heldBodyRequest(path, key, strings.NewReader(`{"`+lineText)))
+				if rr.Code != http.StatusBadRequest {
+					t.Errorf("%s with %s: a large broken body = %d %.200s, want 400 each time", path, key, rr.Code, rr.Body)
+				}
+			}
+		}
+	}
+}
+
+// Large bodies wait, whatever content type they name. A body that is small, too
+// large or without a valid key has its answer at once and takes nobody's turn.
+func TestBodyLineWhoWaits(t *testing.T) {
+	oneAtATime(t)
+	srv := newHeldBodyServer(t, "http://127.0.0.1:1", func(cfg *config.Config) {
+		cfg.Server.MaxRequestBodySize = 100 << 10
+		cfg.Server.MaxWaitingBodies = 1
+	})
+	srv.bodyLine.Wait = 50 * time.Millisecond
+	leave := takeTheTurn(t, srv)
+	send := func(path, key, contentType, body string) *httptest.ResponseRecorder {
+		req := heldBodyRequest(path, key, strings.NewReader(body))
+		req.Header.Set("Content-Type", contentType)
+		rr := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(rr, req)
+		return rr
+	}
+	large := `{"messages":["` + lineText + `"]}`
+	for path := range lineRoutes {
+		for _, contentType := range []string{"application/json", "text/plain", ""} {
+			rr := send(path, heldBodyKey, contentType, large)
+			if rr.Code != http.StatusServiceUnavailable || rr.Header().Get("Retry-After") != "1" || !strings.Contains(rr.Body.String(), "large requests waiting") {
+				t.Errorf("%s, content type %q = %d %.200s, want 503 with Retry-After after the wait", path, contentType, rr.Code, rr.Body)
+			}
+		}
+	}
+	srv.bodyLine.Wait = time.Minute
+	for name, tc := range map[string]struct {
+		key, body string
+		want      int
+	}{
+		"small":            {heldBodyKey, `{"messages":[]}`, http.StatusBadRequest},
+		"too large":        {heldBodyKey, large + large, http.StatusRequestEntityTooLarge},
+		"unknown key":      {"sk-unknown", large, http.StatusUnauthorized},
+		"no key":           {"", large, http.StatusUnauthorized},
+		"unknown, too big": {"sk-unknown", large + large, http.StatusUnauthorized},
+	} {
+		if rr := send("/v1/chat/completions", tc.key, "application/json", tc.body); rr.Code != tc.want {
+			t.Errorf("%s = %d %.200s, want %d", name, rr.Code, rr.Body, tc.want)
+		}
+	}
+	var waiting sync.WaitGroup
+	waiting.Go(func() {
+		if rr := send("/v1/chat/completions", heldBodyKey, "application/json", large); rr.Code != http.StatusBadRequest {
+			t.Errorf("a body whose turn came = %d %.200s, want 400 for its missing model", rr.Code, rr.Body)
+		}
+	})
+	time.Sleep(20 * time.Millisecond)
+	leave()
+	waiting.Wait()
+}
+
+// A setting of 0 or less decodes every body at once.
+func TestBodyLineOff(t *testing.T) {
+	for _, setting := range []int{0, -1} {
+		srv := newHeldBodyServer(t, "http://127.0.0.1:1", func(cfg *config.Config) { cfg.Server.MaxWaitingBodies = setting })
+		if srv.bodyLine != nil {
+			t.Errorf("max_waiting_bodies %d has a line", setting)
+		}
+		rr := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(rr, heldBodyRequest("/v1/chat/completions", heldBodyKey, strings.NewReader(`{"messages":["`+lineText+`"]}`)))
+		if rr.Code != http.StatusBadRequest {
+			t.Errorf("max_waiting_bodies %d: %d %.200s, want 400 for the missing model", setting, rr.Code, rr.Body)
+		}
+	}
+}
+
+// A batch item waits as long as its batch gives it: nobody sends it again.
+func TestBodyLineBatchItemWaits(t *testing.T) {
+	oneAtATime(t)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !answerModelList(w, r) {
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"id":"c","object":"chat.completion","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+		}
+	}))
+	defer up.Close()
+	cfg := config.DefaultConfig()
+	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: up.URL, APIFormat: "openai", Models: []string{"gpt-4o"}}
+	srv := chargeEvidenceGateway(t, cfg)
+	srv.bodyLine.Wait = 20 * time.Millisecond
+	leave := takeTheTurn(t, srv)
+	p := srv.newBatchProcessor(nil)
+	defer p.Stop()
+	item := &models.ChatCompletionRequest{Model: "gpt-4o", Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"` + lineText + `"`)}}}
+	b := p.Submit([]*models.ChatCompletionRequest{item, item, item}, 3)
+	time.Sleep(200 * time.Millisecond)
+	if b.GetCompletedAt() != nil {
+		t.Fatalf("the items ended before their turn: %+v", b.Results[0])
+	}
+	leave()
+	for end := time.Now().Add(10 * time.Second); b.GetCompletedAt() == nil && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
+	if b.GetCompletedAt() == nil {
+		t.Fatal("the batch did not end")
+	}
+	for i, result := range b.Results {
+		if result.Status != "success" {
+			t.Errorf("item %d = %+v, want an answer", i, result)
+		}
+	}
+}
+
+// lineBehindABudget is a server where one body has its turn and each request body
+// needs room in a budget of limit bytes. ended gets each status.
+func lineBehindABudget(t *testing.T, limit int64, waiting int) (server *httptest.Server, line *middleware.BodyLine, leave func(), ended chan int) {
+	line = middleware.NewBodyLine(1, waiting, 0)
+	line.Hold, line.Wait = time.Hour, time.Minute
+	_, leave, _ = line.Enter(nil, httptest.NewRequest(http.MethodPost, "/", http.NoBody), []byte(lineText))
+	t.Cleanup(leave)
+	ended = make(chan int, 16)
+	handler := waitToDecode(line, 0)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	handler = middleware.MaxInFlightBodyBytes(limit, 0, 0, 0, 0)(handler)
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, r)
+		ended <- rr.Code
+		w.WriteHeader(rr.Code)
+	}))
+	t.Cleanup(server.Close)
+	return server, line, leave, ended
+}
+
+// A caller that hangs up leaves the line at once, and its bytes are free again.
+func TestBodyLineCallerThatHangsUp(t *testing.T) {
+	server, _, leave, ended := lineBehindABudget(t, int64(len(lineText)), 8)
+	post := func(ctx context.Context) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v1/chat/completions", strings.NewReader(lineText))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if resp, err := server.Client().Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}
+	ctx, hangUp := context.WithCancel(t.Context())
+	var calls sync.WaitGroup
+	calls.Go(func() { post(ctx) })
+	select {
+	case code := <-ended:
+		t.Fatalf("the call ended with %d before its turn", code)
+	case <-time.After(200 * time.Millisecond):
+	}
+	hangUp()
+	select {
+	case code := <-ended:
+		if code == http.StatusOK {
+			t.Error("the call that hung up had its turn")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the call that hung up still waits")
+	}
+	calls.Go(func() { post(t.Context()) }) // needs all the room
+	time.Sleep(50 * time.Millisecond)
+	leave()
+	calls.Wait()
+	if code := <-ended; code != http.StatusOK {
+		t.Errorf("the next call = %d, want 200", code)
+	}
+}
+
+// A gateway that stops serves the bodies that wait.
+func TestBodyLineShutdown(t *testing.T) {
+	server, _, leave, ended := lineBehindABudget(t, 1<<20, 8)
+	var call sync.WaitGroup
+	call.Go(func() {
+		resp, err := server.Client().Post(server.URL+"/v1/chat/completions", "application/json", strings.NewReader(lineText))
+		if err != nil {
+			t.Errorf("the call that waited: %v", err)
+			return
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("the call that waited = %d, want 200", resp.StatusCode)
+		}
+	})
+	time.Sleep(100 * time.Millisecond)
+	stopped := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		stopped <- server.Config.Shutdown(ctx)
+	}()
+	select {
+	case code := <-ended:
+		t.Fatalf("the stop ended the call with %d", code)
+	case <-time.After(100 * time.Millisecond):
+	}
+	leave()
+	call.Wait()
+	if err := <-stopped; err != nil {
+		t.Errorf("shutdown: %v", err)
+	}
+}

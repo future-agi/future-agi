@@ -607,6 +607,36 @@ wait, and some get a 503 where the gateway ran out of memory before.
 **What to do:** nothing. If you see that 503 often, give the gateway more
 memory, and raise `GOMEMLIMIT` with it where it is set, or raise the limit.
 
+### A key check no longer waits behind large requests
+
+- The gateway decodes only a few large request bodies at once: one fewer than it
+  has CPUs, and at least one. The others wait for their turn, so the checks that
+  every call needs stay fast. This is for bodies over 16 KiB of chat completions,
+  completions, responses, messages and embeddings.
+- The next turn goes to the organization whose bodies were the smallest in total
+  so far. A body that takes longer than one second lets the next one in.
+- A body waits up to 10 seconds, then it gets `503 server_overloaded` with
+  `Retry-After: 1`. At most 128 wait, and at most a quarter of
+  `server.max_in_flight`. When all these places are taken, an organization with
+  fewer waiting bodies gets the place of the newest one of the organization with
+  the most.
+- A batch item waits until `server.max_request_timeout` instead.
+- `server.max_waiting_bodies` (`AGENTCC_MAX_WAITING_BODIES`) sets the 128. `0` or
+  a negative value turns this off.
+
+Proof: `TestBodyLineTurnGoesToTheLeastWork`,
+`TestBodyLineFullLineMakesRoom`,
+`TestBodyLineSlowBodyDoesNotBlock`,
+`TestBodyLineHowTheWaitEnds`,
+`TestBodyLineWhoWaits`,
+`TestBodyLineIsFreeWhileTheProviderWorks`,
+`TestBodyLineBatchItemWaits`,
+`TestBodyLineShutdown`.
+
+**Who notices:** callers that send many large requests at the same time: some
+wait, and some get this 503.
+**What to do:** nothing. If you see that 503 often, give the gateway more CPU.
+
 ### A chat request takes less memory
 
 - The gateway kept a chat request's body in memory a second time until the
@@ -3052,8 +3082,7 @@ check the stop time of the container.
   `owner_lost` after the restart, and has the results of the items that had
   finished. The gateway does not run the others again, but those it was running
   at that moment may have run to their end, and have been charged. The answer
-  says so in `error`, and the console shows it. Before, such a batch answered
-  404.
+  says so in `error`, and the console shows it. Before, such a batch answered 404.
 - While the gateway is stopping, a new batch answers 503. Before, it was
   accepted and lost.
 - Batches may take a tenth of `AGENTCC_STATE_DIR_MAX_MB`, and one organization's,

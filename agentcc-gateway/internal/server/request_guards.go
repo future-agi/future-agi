@@ -164,10 +164,7 @@ func enforceCallerMetadataLimits(maxBodySize int64) func(http.Handler) http.Hand
 			}
 
 			if r.Method == http.MethodPost && r.Body != nil && shouldInspectMetadataBody(r.URL.Path, r.Header.Get("Content-Type")) {
-				limit := maxBodySize
-				if limit <= 0 {
-					limit = 10 << 20 // 10 MiB safety bound
-				}
+				limit := bodyReadLimit(maxBodySize)
 				raw, err := peekBody(r, limit)
 				if err != nil {
 					models.WriteError(w, bodyReadRefusal(err, "invalid_request", "failed to read request body"))
@@ -191,13 +188,23 @@ func enforceCallerMetadataLimits(maxBodySize int64) func(http.Handler) http.Hand
 	}
 }
 
-func shouldInspectMetadataBody(path, contentType string) bool {
-	if !strings.HasPrefix(path, "/v1/") {
-		return false
+// bodyReadLimit is the most of a body that is read in front of its handler.
+func bodyReadLimit(maxBodySize int64) int64 {
+	if maxBodySize <= 0 {
+		return 10 << 20
 	}
+	return maxBodySize
+}
+
+func shouldInspectMetadataBody(path, contentType string) bool {
 	if contentType != "" && !strings.Contains(strings.ToLower(contentType), "application/json") {
 		return false
 	}
+	return isModelCallPath(path)
+}
+
+// isModelCallPath: the calls whose JSON body can be a long prompt.
+func isModelCallPath(path string) bool {
 	switch path {
 	case "/v1/chat/completions", "/v1/completions", "/v1/responses", "/v1/messages", "/v1/embeddings":
 		return true
