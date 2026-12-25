@@ -183,14 +183,19 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 		}
 
 		// Failure policy precedes scoring; admission remains an auditable outcome.
+		failedAction := effectiveAction
+		if unenforced {
+			failedAction = ActionLog // a failed redact cannot withhold this answer
+		}
+		failureBlocks := remediatorFailureBlocks(rule.guardrail, failedAction, checkResult)
 		if checkResult.FailureAdmitted {
 			effectiveAction = ActionLog
-		} else if remediatorFailureBlocks(rule.guardrail, checkResult) {
+		} else if failureBlocks {
 			effectiveAction = ActionBlock
 		}
 
 		// Apply threshold.
-		triggered := remediatorFailureBlocks(rule.guardrail, checkResult) || shouldTrigger(checkResult, effectiveThreshold)
+		triggered := failureBlocks || shouldTrigger(checkResult, effectiveThreshold)
 		if !triggered {
 			continue
 		}

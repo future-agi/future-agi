@@ -86,6 +86,7 @@ func (p *GuardrailPlugin) resolveKeyPolicies(orgID, keyID string, cfg *tenant.Gu
 // applies to Enforce Block while Monitor remains observation-only. Neither the
 // policy config nor any request/provider content is included in the error.
 type unavailableKeyPolicyCheck struct {
+	redactStandIn
 	name       string
 	stage      Stage
 	stageKnown bool

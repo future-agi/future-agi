@@ -533,14 +533,15 @@ func guardrailOutcome(rc *models.RequestContext, cr *CheckResult, action Action)
 
 func (p *GuardrailPlugin) recordKeyOutcome(result *PipelineResult, rc *models.RequestContext, pol *tenant.KeyGuardrailPolicy, c orgCheck, cr *CheckResult, monitor bool) {
 	threshold := c.check.ConfidenceThreshold
-	if !remediatorFailureBlocks(c.g, cr) && !shouldTrigger(cr, threshold) {
+	configuredAction := parseAction(c.check.Action)
+	failureBlocks := remediatorFailureBlocks(c.g, configuredAction, cr)
+	if !failureBlocks && !shouldTrigger(cr, threshold) {
 		return
 	}
-	configuredAction := parseAction(c.check.Action)
 	action := configuredAction
 	if cr.FailureAdmitted {
 		action = ActionLog
-	} else if !monitor && remediatorFailureBlocks(c.g, cr) {
+	} else if !monitor && failureBlocks {
 		action = ActionBlock
 	}
 	message, outcome := guardrailOutcome(rc, cr, action)

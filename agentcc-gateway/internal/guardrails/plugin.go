@@ -998,14 +998,19 @@ func (p *GuardrailPlugin) collectOrgChecks(snap *orgSnapshot, stage Stage) []org
 	return checks
 }
 
+// effectiveAction is the action the check takes when it triggers.
+func (c orgCheck) effectiveAction() Action {
+	if c.check != nil && c.check.Action != "" && c.action == ActionBlock {
+		return parseAction(c.check.Action)
+	}
+	return c.action
+}
+
 // orgCheckBlocks reports whether a check outcome blocks the request.
 func orgCheckBlocks(c orgCheck, cr *CheckResult) bool {
-	if remediatorFailureBlocks(c.g, cr) {
+	action := c.effectiveAction()
+	if remediatorFailureBlocks(c.g, action, cr) {
 		return true
-	}
-	action := c.action
-	if c.check != nil && c.check.Action != "" && action == ActionBlock && parseAction(c.check.Action) != ActionBlock {
-		action = parseAction(c.check.Action)
 	}
 	return cr != nil && !cr.FailureAdmitted && shouldTrigger(cr, c.check.ConfidenceThreshold) && action == ActionBlock
 }
@@ -1085,17 +1090,14 @@ func (p *GuardrailPlugin) runOrgChecksParallel(ctx context.Context, checks []org
 // result. Block decisions are made by the caller.
 func (p *GuardrailPlugin) recordOrgOutcome(result *PipelineResult, orgID string, rc *models.RequestContext, c orgCheck, cr *CheckResult, diagnostics *postDiagnostics) {
 	threshold := c.check.ConfidenceThreshold
-	if !remediatorFailureBlocks(c.g, cr) && !shouldTrigger(cr, threshold) {
+	action := c.effectiveAction()
+	failureBlocks := remediatorFailureBlocks(c.g, action, cr)
+	if !failureBlocks && !shouldTrigger(cr, threshold) {
 		return
-	}
-
-	action := c.action
-	if c.check != nil && c.check.Action != "" && action == ActionBlock && parseAction(c.check.Action) != ActionBlock {
-		action = parseAction(c.check.Action)
 	}
 	if cr.FailureAdmitted {
 		action = ActionLog
-	} else if remediatorFailureBlocks(c.g, cr) {
+	} else if failureBlocks {
 		action = ActionBlock
 	}
 	message, outcome := guardrailOutcome(rc, cr, action)

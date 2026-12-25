@@ -39,11 +39,19 @@ func shouldPublishRewrite(g Guardrail, cr *CheckResult, applyThreshold bool, thr
 	return ok && (m.MutatesInput() || !applyThreshold || shouldTrigger(cr, threshold))
 }
 
-// remediatorFailureBlocks reports whether a failed content-rewriting check must
-// block dispatch under fail-closed policy regardless of its configured match action.
-func remediatorFailureBlocks(g Guardrail, cr *CheckResult) bool {
-	return cr != nil && cr.Err != nil && !cr.FailureAdmitted && mutatesInput(g)
+// remediatorFailureBlocks reports whether a failed check that rewrites content,
+// by its own remediation or because its action is redact, must block under
+// fail-closed policy: what it had to rewrite is still there.
+func remediatorFailureBlocks(g Guardrail, action Action, cr *CheckResult) bool {
+	return cr != nil && cr.Err != nil && !cr.FailureAdmitted && willMutateInput(g, action)
 }
+
+// redactStandIn is part of a check that takes the place of one that cannot run:
+// with the action redact it counts as a check that rewrites, so its failure
+// follows fail_open.
+type redactStandIn struct{}
+
+func (redactStandIn) MutatesInput() bool { return false }
 
 // cloneCheckInput also copies RawMessage byte slices, tool arguments, provider
 // extras, response choices and metadata. A shallow struct copy is insufficient:
