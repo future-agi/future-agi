@@ -306,7 +306,22 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 // can still come when the next one is under way.
 type dispatchTrace struct{ last atomic.Pointer[dispatchMarks] }
 
-type dispatchMarks struct{ written, reused, answered atomic.Bool }
+type dispatchMarks struct {
+	written, reused, answered atomic.Bool
+	wroteAt                   atomic.Pointer[time.Time] // of the latest send, once it is written
+	earlier                   atomic.Bool               // a send before the latest was at the upstream
+}
+
+// closedConnFails is the time in which a send on a connection that the upstream
+// had already closed fails. One that fails later was at the upstream.
+const closedConnFails = time.Second
+
+// atUpstream reports whether the latest send was taken by the upstream: it was
+// written on a fresh connection, or on a reused one that did not fail at once.
+func (m *dispatchMarks) atUpstream() bool {
+	at := m.wroteAt.Load()
+	return at != nil && (!m.reused.Load() || time.Since(*at) > closedConnFails)
+}
 
 // trace returns ctx observed by d.
 func (d *dispatchTrace) trace(ctx context.Context) context.Context {
@@ -315,35 +330,49 @@ func (d *dispatchTrace) trace(ctx context.Context) context.Context {
 
 func (d *dispatchTrace) next(ctx context.Context) context.Context {
 	m := &dispatchMarks{}
+	// The refused request ran nothing. A send that was lost before it can have run.
+	if refused := d.last.Load(); refused != nil && refused.earlier.Load() {
+		m.earlier.Store(true)
+	}
 	d.last.Store(m)
 	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GetConn: func(string) { // the first send, or an adapter sends again
+			if m.atUpstream() {
+				m.earlier.Store(true)
+			}
+			m.wroteAt.Store(nil)
+		},
 		GotConn: func(info httptrace.GotConnInfo) { m.reused.Store(info.Reused) },
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			if info.Err == nil {
 				m.written.Store(true)
+				now := time.Now()
+				m.wroteAt.Store(&now)
 			}
 		},
 		GotFirstResponseByte: func() { m.answered.Store(true) },
 	})
 }
 
-// sent reports whether the last request was written.
+// sent reports whether a request was written, other than one that ran nothing.
 func (d *dispatchTrace) sent() bool {
 	m := d.last.Load()
-	return m != nil && m.written.Load()
+	return m != nil && (m.written.Load() || m.earlier.Load())
 }
 
 // unanswered reports whether a call that ended with err on ctx (its attempt's
 // context, read before the attempt's finish releases it) was sent and ended
 // without an answer from the upstream, so what it used is unknown: the caller
-// left or a timeout cut it, or the transport failed after the send (once the
-// upstream began answering, or on a fresh connection: a reused idle one the
-// upstream had closed fails the same way without having taken the request).
+// left or a timeout cut it, or the transport failed after a send that was at the
+// upstream (atUpstream; a reused idle connection the upstream had closed fails
+// at once, without the upstream having taken the request). An answer that began
+// counts as sent: the connection can break before WroteRequest is seen.
 // An upstream status (a refusal, a 5xx, its own 408 or 504) is an answer, and
 // a call never written (a wait for an upstream slot, a refused dial) was never
 // dispatched.
 func (d *dispatchTrace) unanswered(ctx context.Context, err error) bool {
-	if err == nil || !d.sent() {
+	m := d.last.Load()
+	if err == nil || m == nil || !d.sent() && !m.answered.Load() {
 		return false
 	}
 	outcome, class, origin := routing.AttemptResult(ctx, err)
@@ -353,8 +382,7 @@ func (d *dispatchTrace) unanswered(ctx context.Context, err error) bool {
 	case outcome == models.OutcomeTimeout:
 		return origin == models.OriginGateway
 	case class == models.ErrClassNetwork, class == models.ErrClassUnknown:
-		m := d.last.Load()
-		return m.answered.Load() || !m.reused.Load()
+		return m.answered.Load() || m.earlier.Load() || m.atUpstream()
 	}
 	return false
 }
@@ -364,10 +392,11 @@ func (d *dispatchTrace) unanswered(ctx context.Context, err error) bool {
 // (credits chargeAtHold) rather than voiding it or billing a visible-text
 // estimate, whatever the request's later attempts do
 // (Attempt.DispatchedWithoutUsage), and marks the request, whose latest
-// attempt it is (usage_unreadable). An attempt or a request on the caller's
-// own credentials is never marked.
+// attempt it is (usage_unreadable). On the caller's own credentials only the
+// attempt is marked (Attempt.Unanswered), for the call's maximum and its run.
 func markDispatchedWithoutUsage(rc *models.RequestContext, attemptID string) {
 	rc.UpdateAttempt(attemptID, func(a *models.Attempt) {
+		a.Unanswered = true
 		if a.CredentialType == models.CredentialManaged {
 			a.DispatchedWithoutUsage = true
 		}

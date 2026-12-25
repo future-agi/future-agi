@@ -138,3 +138,21 @@ func TestOnlyTheLastRequestSaysThatAnAttemptWasSent(t *testing.T) {
 		t.Fatal("the second request was written and does not count as sent")
 	}
 }
+
+// A send that was lost on its way, before the one that the provider refused, can have
+// run. The second request does not take that back.
+func TestASendThatWasLostBeforeTheRefusalCounts(t *testing.T) {
+	var d dispatchTrace
+	first := d.trace(context.Background())
+	hooks := httptrace.ContextClientTrace(first)
+	for range 2 { // the lost one, and the refused one
+		hooks.GetConn("host:443")
+		hooks.GotConn(httptrace.GotConnInfo{})
+		hooks.WroteRequest(httptrace.WroteRequestInfo{})
+	}
+	hooks.GotFirstResponseByte()
+	httptrace.ContextClientTrace(models.NextRequest(first)).GetConn("host:443")
+	if !d.sent() || !d.unanswered(context.Background(), errors.New("no connection")) {
+		t.Fatal("the lost send does not count")
+	}
+}
