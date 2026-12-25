@@ -293,6 +293,27 @@ Proof: `TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders`,
 `TestInFlightExtraSlotsCanAllGoToTheBackendsKey`,
 `TestMaxInFlightPerOrgRefusalShape`.
 
+### A chat request reaches a model that only the Responses API serves
+
+- `gpt-5-pro`, `gpt-5.2-pro`, `gpt-5.4-pro`, `gpt-5.5-pro` and `gpt-5.3-codex` are
+  served on the Responses API only, and Azure has further ones: `gpt-5-codex`, the
+  Codex models of GPT-5.1 and GPT-5.2, `codex-mini` and `o3-pro`. A chat request for
+  one of them now goes there, on OpenAI's own API and on Azure OpenAI, streamed or
+  not, and its answer comes back as a chat completion. Before, only a request with
+  tools for `gpt-5.4-pro` and `gpt-5.5-pro` did; the others were refused by the
+  provider.
+- An Azure deployment with a name of its own is found by Azure's refusal: the first
+  request is sent twice, the next ones go to the right API at once.
+- Settings that the Responses API does not have are left out and named in
+  `x-agentcc-translation-drops`, as for a request with tools.
+- `/v1/responses` for these models is unchanged.
+
+Proof: `TestToolRouteOfEachModel`, `TestModelsThatAzureServesOnResponsesOnly`,
+`TestAModelThatIsNotOnChatCompletions`.
+
+**Who notices:** clients that ask one of these models with chat completions or
+`/v1/messages`. **What to do:** nothing.
+
 ### Finished batches say until when they are kept, and there is a setting
 
 - A finished batch has `expires_at`: at least until then it and its results can
