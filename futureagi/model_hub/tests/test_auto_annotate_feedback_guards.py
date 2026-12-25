@@ -183,9 +183,9 @@ def test_feedback_ignores_review_in_foreign_cell_dataset(tenants):
         value="Foreign review",
         feedback_info={"annotation": {"user_id": str(foreign.user.id)}},
     )
-    # If the existing-cell dataset filter is dropped, allocation is erroneously
-    # entered and sees a full one-response slot already owned by another user.
-    Cell.objects.create(
+    # Allocation must ignore the foreign-dataset cell so the single response
+    # slot in own.dataset remains available to own.user.
+    own_cell = Cell.objects.create(
         dataset=own.dataset,
         row=own.row,
         column=output,
@@ -205,10 +205,13 @@ def test_feedback_ignores_review_in_foreign_cell_dataset(tenants):
             format="json",
         )
     assert response.status_code == 200, response.content
-    allocate.assert_not_called()
+    allocate.assert_called_once()
     clear_workspace_context()
     sentinel.refresh_from_db()
     assert sentinel.value == "Foreign review"
+    own_cell.refresh_from_db()
+    assert own_cell.value == "Reviewed"
+    assert own_cell.feedback_info["annotation"]["user_id"] == str(own.user.id)
 
 
 @pytest.mark.parametrize("source", ["stored_cell", "allocation"])
