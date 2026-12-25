@@ -255,6 +255,31 @@ describe("Deployments list", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("says when the rows are old because the list cannot be read again", async () => {
+    const api = fakeApi();
+    const { queryClient } = renderDeployments(<DeploymentsListPage />, { api });
+    expect(await screen.findByTestId("deployment-row")).toBeInTheDocument();
+    expect(screen.queryByTestId("deployments-stale")).toBeNull();
+    const rows = await api.list.mock.results[0].value;
+    await failRefetch(
+      queryClient,
+      deploymentKeys.list(workspace.currentWorkspaceId),
+      api.list,
+      refetchErrors[1],
+    );
+    const stale = await screen.findByTestId("deployments-stale");
+    expect(stale).toHaveTextContent(
+      /^Could not refresh the deployments\. This is the list as it was at .*\d.*\./,
+    );
+    // The rows stay, and one press reads them again.
+    expect(screen.getByTestId("deployment-row")).toBeInTheDocument();
+    api.list.mockResolvedValue(rows);
+    await userEvent.click(within(stale).getByRole("button"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("deployments-stale")).toBeNull(),
+    );
+  });
+
   it.each(refetchErrors)(
     "keeps New deployment available after an empty list's $code refetch failure",
     async (error) => {

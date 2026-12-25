@@ -241,6 +241,8 @@ export default function SourceStep({
   onBundle,
   tracingEnabled,
   onToggleTracing,
+  tracesSent,
+  installsPackages,
 }) {
   const cliReleased = useOmegaPart(OMEGA_PART.DEPLOY_CLI);
   const langgraphReleased = useOmegaPart(OMEGA_PART.DEPLOY_LANGGRAPH_JS);
@@ -281,6 +283,8 @@ export default function SourceStep({
       <AnyAgentFrameworkPanel
         tracingEnabled={tracingEnabled}
         onToggleTracing={onToggleTracing}
+        tracesSent={tracesSent}
+        installsPackages={installsPackages}
         cliReleased={cliReleased}
         langgraphReleased={langgraphReleased}
       />
@@ -333,6 +337,17 @@ export default function SourceStep({
         </Alert>
       )}
       {bundle && <BundleSummary bundle={bundle} />}
+      {installsPackages === false && bundle?.packages?.length > 0 && (
+        <Alert
+          severity="warning"
+          variant="outlined"
+          data-testid="source-needs-packages"
+        >
+          This server adds no packages, and package.json names{" "}
+          {firstOf(bundle.packages)}. A deploy of this project will be refused,
+          with a lockfile too.
+        </Alert>
+      )}
     </Box>
   );
 }
@@ -342,4 +357,8 @@ SourceStep.propTypes = {
   onBundle: PropTypes.func.isRequired,
   tracingEnabled: PropTypes.bool,
   onToggleTracing: PropTypes.func,
+  /** Whether traces can reach Observe (lib/observeState.js). */
+  tracesSent: PropTypes.bool,
+  /** Whether the server installs packages; undefined when it does not say. */
+  installsPackages: PropTypes.bool,
 };

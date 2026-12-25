@@ -282,6 +282,11 @@ func (p *Provider) ConfiguredType() string { return p.configType }
 // BaseURLHost is the hostname of the provider's base_url, lower-cased.
 func (p *Provider) BaseURLHost() string { return p.baseURLHost }
 
+// OutputLimitVendor implements providers.OutputLimitVendor.
+func (p *Provider) OutputLimitVendor() string {
+	return common.VendorAt(p.baseURL, "openai", officialAPIHost, "."+officialAPIHost)
+}
+
 // IgnoresProviderCost reports the config's ignore_provider_cost.
 func (p *Provider) IgnoresProviderCost() bool { return p.ignoreProviderCost }
 

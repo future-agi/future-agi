@@ -215,7 +215,7 @@ const LIMIT_WHO = {
   server: "",
 };
 
-function AtCapNotice({ limit, canEdit, onSettings }) {
+function AtCapNotice({ limit, reason, canEdit, onSettings }) {
   const planPath = usePlanPath();
   const canChange = {
     workspace: canEdit,
@@ -251,7 +251,7 @@ function AtCapNotice({ limit, canEdit, onSettings }) {
         )
       }
     >
-      {capReason(limit)}
+      {reason}
       {canChange ? "" : LIMIT_WHO[limit.by]}
     </Alert>
   );
@@ -262,6 +262,7 @@ AtCapNotice.propTypes = {
     max: PropTypes.number.isRequired,
     by: PropTypes.string.isRequired,
   }).isRequired,
+  reason: PropTypes.string.isRequired,
   canEdit: PropTypes.bool,
   onSettings: PropTypes.func.isRequired,
 };
@@ -650,7 +651,18 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
   const runningRuns = sandboxes.filter(
     (s) => s.origin === "agent_run" && s.state === "active",
   ).length;
-  const atCap = listKnown && limit !== null && visibleActiveCount >= limit.max;
+  // A member's list holds only their own sandboxes; the server says how many
+  // run in all. An older one does not, and then what can be seen decides.
+  const running = Number.isSafeInteger(caps?.activeSandboxes)
+    ? Math.max(caps.activeSandboxes, visibleActiveCount ?? 0)
+    : visibleActiveCount;
+  const atCap = listKnown && limit !== null && running >= limit.max;
+  const atCapReason = atCap
+    ? capReason(limit, {
+        own: visibleActiveCount,
+        others: running - visibleActiveCount,
+      })
+    : "";
   const explicitCanCreate =
     caps?.canCreate === true && !off && marker === null && !atCap && formUsable;
   const canCreate =
@@ -669,7 +681,7 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
     : recovery.fallback || off
       ? [ENTRY_REASON_ID, recovery.model?.createReason ?? CREATE_UNCONFIRMED]
       : atCap
-        ? [CAP_REASON_ID, capReason(limit)]
+        ? [CAP_REASON_ID, atCapReason]
         : visibleCheck && recovery.model?.createReason
           ? [ENTRY_REASON_ID, recovery.model.createReason]
           : hasBannerReason
@@ -819,6 +831,7 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
             active={sandboxes.length > 0 ? active : null}
             runs={runningRuns}
             limit={limit}
+            running={running}
           />
         ) : null
       }
@@ -911,6 +924,7 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
       {!off && atCap && (
         <AtCapNotice
           limit={limit}
+          reason={atCapReason}
           canEdit={Boolean(caps.settings?.canEdit)}
           onSettings={() => navigate(SETTINGS_PATH)}
         />

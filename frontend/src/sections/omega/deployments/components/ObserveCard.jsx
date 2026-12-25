@@ -10,6 +10,7 @@ import { buildObserveLink } from "src/sections/omega/shared/observeLinks";
 
 import { deploymentPath } from "../lib/links";
 import {
+  TRACES_NOT_SENT,
   TRACING,
   pendingTracingText,
   tracingStateOf,
@@ -105,7 +106,7 @@ export default function ObserveCard({ deployment }) {
   const message = isOff
     ? OFF
     : observe.link === "off"
-      ? "This server does not send deployment traces to Observe. An administrator maps this workspace to Future AGI Observe to turn it on."
+      ? TRACES_NOT_SENT
       : observe.link === "failing"
         ? `Traces do not reach Observe: ${observe.linkError?.message || "the link to Observe failed."}`
         : "Linking this deployment to its own Observe project. Traces reach Observe once it is linked.";
