@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { deploymentCreateRequest } from "../../code/deploymentRequests";
+import ScalingControlsSection from "../components/ScalingControlsSection";
 import { DeploymentEnvSecretsPane } from "../detail/DeploymentLiveWorkspace";
 import DeploymentOverview from "../detail/DeploymentOverview";
 import {
@@ -164,6 +165,55 @@ describe("Scaling & Concurrency + Observe Tracing model", () => {
     expect(req.json.tracing).toBeUndefined();
     expect(req.json.observe).toEqual({ enabled: true, captureContent: true });
     expect(req.json.env).toEqual({});
+  });
+});
+
+describe("Which calls several replicas help", () => {
+  const SAYS =
+    "Several replicas help new threads and runs of Studio's API (/studio/v1) only. LangGraph clients, A2A, MCP, hooks, channels and your own routes always use the first replica, because it keeps their threads and sessions.";
+
+  it.each([
+    ["a running deployment", { savedMinReplicas: 1 }],
+    ["a new one", {}],
+  ])("is said before the numbers of %s", (_, props) => {
+    renderDeployments(
+      <ScalingControlsSection
+        value={{ minReplicas: 1, maxReplicas: 1 }}
+        onChange={() => {}}
+        limit={3}
+        {...props}
+      />,
+      { api: fakeApi() },
+    );
+    const note = screen.getByText(SAYS);
+    for (const box of ["scaling-min-replicas", "scaling-max-replicas"])
+      expect(
+        note.compareDocumentPosition(screen.getByTestId(box)) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+  });
+
+  it("is not said where nothing spreads the calls", () => {
+    renderDeployments(
+      <ScalingControlsSection
+        value={{ minReplicas: 1, maxReplicas: 1 }}
+        onChange={() => {}}
+        limit={3}
+        hostOnly
+      />,
+      { api: fakeApi() },
+    );
+    expect(screen.getByTestId("scaling-max-replicas")).toBeVisible();
+    expect(screen.queryByText(SAYS)).toBeNull();
+  });
+
+  it("is not said on a server without scaling", () => {
+    renderDeployments(
+      <ScalingControlsSection onChange={() => {}} limit={null} />,
+      { api: fakeApi() },
+    );
+    expect(screen.getByTestId("scaling-off")).toBeVisible();
+    expect(screen.queryByText(SAYS)).toBeNull();
   });
 });
 

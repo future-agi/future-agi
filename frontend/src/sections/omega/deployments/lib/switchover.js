@@ -49,6 +49,29 @@ const isUnanswered = ({ code, status }) =>
     ? code === "network_error" || code === "omega_remote_unreachable"
     : !status || status === 502 || status === 504;
 
+/** The server may have taken a request that failed so, or holds an earlier one. */
+export const leavesOpen = (error) =>
+  Boolean(error) &&
+  (error.code === "deployment_busy" ||
+    error.code === "omega_remote_timeout" ||
+    (!NOT_SENT.has(error.code) && isUnanswered(error)));
+
+/**
+ * What became of a request that has no good answer: "asked" when the
+ * deployment now shows the change that was asked for, "other" when another one
+ * began instead, "" while nothing is known. `before` is the number of the last
+ * change when the request was sent.
+ */
+export function startedSwitch(deployment, { action, revision, error, before }) {
+  const operation = deployment?.operation;
+  if (!leavesOpen(error) || before === null || !(operation?.seq > before))
+    return "";
+  if (operation.action === action && operation.revision === revision)
+    return "asked";
+  // Refused because of that other change: the refusal says so already.
+  return error.code === "deployment_busy" ? "" : "other";
+}
+
 /**
  * Why a switch asked for with a second copy has no good answer yet, or null
  * for the refusals that mean the same without one.
