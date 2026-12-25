@@ -446,17 +446,45 @@ def _was_unlisted(entry: Entry, removal: AuditEvent) -> bool:
     )
 
 
+def _held_for_the_end(publisher: Publisher) -> tuple[Publisher, list[Entry]]:
+    """The suspended publisher, and what its suspension removed, both locked. Publishers first, then
+    entries, each by key: the order of a suspension, a rename and a move. Whoever changed one of them
+    finishes first, so the list is read again under the locks."""
+    seen = Publisher.objects.get(pk=publisher.pk)
+    entries = removed_by_suspension(seen)
+    publishers = {seen.pk, *(entry.publisher_id for entry in entries)}
+    held = {
+        row.pk: row
+        for row in Publisher.objects.select_for_update(no_key=True)
+        .filter(pk__in=publishers)
+        .order_by("pk")
+    }
+    keys = [entry.pk for entry in entries]
+    locked = {
+        row.pk
+        for row in Entry.objects.select_for_update().filter(pk__in=keys).order_by("pk")
+    }
+    publisher = held[seen.pk]
+    if publisher.suspended_at is None or publisher.suspended_at != seen.suspended_at:
+        raise HubError("OMEGA_HUB_BAD_STATE", 409, "not suspended")
+    return publisher, [
+        entry for entry in removed_by_suspension(publisher) if entry.pk in locked
+    ]
+
+
 @transaction.atomic
 def unsuspend_publisher(
     user, publisher: Publisher, note, *, restore_entries: bool = False
 ) -> Publisher:
     note = text(note, "note")
-    publisher = locked_publisher(publisher)
-    if publisher.suspended_at is None:
-        raise HubError("OMEGA_HUB_BAD_STATE", 409, "not suspended")
-    entries = removed_by_suspension(publisher)
+    publisher, entries = _held_for_the_end(publisher)
     gone = files_may_be_gone(publisher)
-    restore_entries = restore_entries and not gone
+    blocked = blocklist.blocked_besides(entries)
+    back = [
+        entry
+        for entry in entries
+        if restore_entries and not gone and entry.pk not in blocked
+    ]
     publisher.suspended_at, publisher.suspended_reason = None, ""
     publisher.save()
     audit.record(
@@ -468,19 +496,20 @@ def unsuspend_publisher(
         data={
             "handle": publisher.handle,
             "entriesRemoved": len(entries),
-            "entriesRestored": len(entries) if restore_entries else 0,
+            "entriesRestored": len(back),
         },
     )
-    if restore_entries:
-        for entry in entries:
-            restore_entry(user, entry, note)
+    for entry in back:
+        restore_entry(user, entry, note)
     # The email is about the publisher's own entries, not about one that belongs to another now.
-    refs = [entry.ref for entry in entries if entry.publisher_id == publisher.pk]
+    own = [entry for entry in entries if entry.publisher_id == publisher.pk]
+    restored = [entry.ref for entry in own if entry in back]
+    left = [entry.ref for entry in own if entry not in back]
     notify.unsuspended(
         publisher,
-        restored=refs if restore_entries else [],
-        removed=[] if restore_entries or gone else refs,
-        gone=refs if gone else [],
+        restored=restored,
+        removed=[] if gone else left,
+        gone=left if gone else [],
         days=REMOVED_DAYS,
     )
     return publisher

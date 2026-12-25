@@ -7,7 +7,14 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from omega_hub.models import AuditEvent, EmailOutbox, Entry, Publisher
+from omega_hub.models import (
+    AuditEvent,
+    BlockedDigest,
+    EmailOutbox,
+    Entry,
+    Publisher,
+    Version,
+)
 from omega_hub.services import community, moderation
 from omega_hub.tests.flows import publish
 
@@ -276,3 +283,22 @@ def test_a_suspension_of_the_new_publisher_does_not_stop_the_end_of_this_one(wor
     assert _row(world)["removedBySuspension"] == ["notes-plugin"]
     _act(world, "unsuspend", restoreEntries=True)
     assert (_status("first-agent"), _status("notes-plugin")) == ("removed", "unlisted")
+
+
+def test_an_entry_with_blocked_files_stays_removed_and_is_named(world):
+    _three_entries(world)
+    _act(world, "suspend")
+    # The blocks of the removals themselves do not count, also not when two entries share files.
+    assert _row(world)["removedBySuspension"] == ["first-agent", "notes-plugin"]
+    blocked = Version.objects.get(entry__name="first-agent")
+    BlockedDigest.objects.create(digest=blocked.digest, category="security issue")
+    row = _row(world)
+    assert row["removedBySuspension"] == ["notes-plugin"]
+    assert row["blockedFromComingBack"] == ["first-agent"]
+    _act(world, "unsuspend", restoreEntries=True)
+    assert _states()["first-agent"] == "removed"
+    assert _states()["notes-plugin"] == "unlisted"
+    data = AuditEvent.objects.get(action="publisher.unsuspended").data
+    assert (data["entriesRemoved"], data["entriesRestored"]) == (2, 1)
+    still = EmailOutbox.objects.get(template="unsuspended").body.split("still removed")
+    assert "c-test/notes-plugin" in still[0] and "c-test/first-agent" in still[1]
