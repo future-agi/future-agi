@@ -285,7 +285,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 		}
 	}
 
-	if schema := extractResponseFormatSchema(req.ResponseFormat); len(schema) > 0 {
+	if schema := models.ClaudeAnswerSchema(req); len(schema) > 0 {
 		br.OutputConfig = &bedrockOutputConfig{
 			Format: &bedrockOutputFormat{
 				Type:   "json_schema",
@@ -295,19 +295,6 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 	}
 
 	return br, modelID
-}
-
-func extractResponseFormatSchema(rf *models.ResponseFormat) json.RawMessage {
-	if rf == nil || rf.Type != "json_schema" || len(rf.JSONSchema) == 0 {
-		return nil
-	}
-	var wrapper struct {
-		Schema json.RawMessage `json:"schema"`
-	}
-	if json.Unmarshal(rf.JSONSchema, &wrapper) == nil && len(wrapper.Schema) > 0 {
-		return wrapper.Schema
-	}
-	return rf.JSONSchema
 }
 
 func translateMessage(msg models.Message) bedrockMessage {

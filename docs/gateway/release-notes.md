@@ -75,10 +75,17 @@ no test is not listed here as a feature.
 - A `json_schema` with `additionalProperties`, `$ref`, `const` or a list of types
   was refused by Gemini. The gateway now sends such a schema in
   `responseJsonSchema`. A schema that worked before is sent as before.
-- What to look for: a Messages or Gemini client that asks for a schema from a
-  model without structured output now gets the refusal that a chat client gets,
-  and so does one whose organization switched Response Schema off for the model.
-  The schema counts as input tokens, also in the hold for a managed price.
+- A request of a Messages or Gemini client that was answered before is not refused
+  for its schema now. The schema is sent to a model that the model database knows
+  to take one. For any other model, for one where the organization switched
+  Response Schema off, for a schema that is not an object at the top (except to
+  Gemini), and for one with something that Claude refuses, such as `minimum` or
+  `maxLength`, the request goes out as before and the answer names
+  `response_schema_unsupported` or `json_schema`. For a model of your own that
+  takes schemas, switch Response Schema on in the Model Database.
+- Claude wants every object closed. The gateway adds `additionalProperties: false`
+  to the schema of a Gemini client where it is missing.
+- The schema counts as input tokens, also in the hold for a managed price.
 - The answer to a Messages client whose request is translated for another provider
   now also names the request fields that have no place there, for example
   `service_tier_unsupported`, `container_unsupported` or `mcp_servers_unsupported`.
