@@ -233,6 +233,21 @@ describe("Logs request volume strip", () => {
     usage.result = { isLoading: false, isError: true, error, data: undefined };
     render(<RequestVolumeStrip filters={{}} />);
     expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+  });
+
+  it("says that a window is too long, and does not offer to try it again", () => {
+    const message =
+      "This window has 4,376 day buckets; a chart takes at most 2,000. Choose a shorter window or a larger bucket size.";
+    const error = { statusCode: 400, message };
+    usage.result = { isLoading: false, isError: true, error, data: undefined };
+    render(
+      <RequestVolumeStrip
+        filters={{ startedAfter: "2014-01-01T00:00:00.000Z" }}
+      />,
+    );
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   // A gap in the background colour hid every part no higher than itself: a day
