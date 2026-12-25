@@ -264,11 +264,12 @@ func apiTakesSchema(provider providers.Provider, req *models.ChatCompletionReque
 }
 
 // schemaBesideToolsRefused names the APIs that take a schema or tools and not both:
-// https://ai.google.dev/gemini-api/docs/structured-output (from Gemini 3 on)
+// https://ai.google.dev/gemini-api/docs/structured-output (both from Gemini 3 on)
 // https://inference-docs.cerebras.ai/capabilities/structured-outputs
 // https://console.groq.com/docs/structured-outputs
+// https://docs.x.ai/docs/guides/structured-outputs (both from Grok 4 on)
 func schemaBesideToolsRefused(provider providers.Provider, model string) bool {
-	return strings.Contains(model, "gemini-1") || strings.Contains(model, "gemini-2") ||
+	return slices.ContainsFunc([]string{"gemini-1", "gemini-2", "grok-2", "grok-3"}, func(old string) bool { return strings.Contains(model, old) }) ||
 		servedBy(provider, []string{"cerebras", "groq"}, "cerebras.ai", "groq.com")
 }
 
