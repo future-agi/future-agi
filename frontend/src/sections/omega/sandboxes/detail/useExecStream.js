@@ -75,6 +75,7 @@ export default function useExecStream(sandboxId, { keeps = false } = {}) {
         silence.heard();
       }, limit);
       silence.asked();
+      if (isKept) silence.kept();
       handle = open({
         onAlive: silence.alive,
         onState: () => change(awayExec),
@@ -83,6 +84,7 @@ export default function useExecStream(sandboxId, { keeps = false } = {}) {
           change((current) => applyExecEvent(current, event));
           if (event?.event === "started") {
             isKept = Boolean(event.json?.isKept);
+            if (isKept) silence.kept();
             onStarted?.();
           }
         },

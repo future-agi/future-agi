@@ -6,7 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createOmegaClient } from "src/sections/omega/shared/omegaClient";
 
@@ -191,6 +191,7 @@ const asksBeforeLeaving = () =>
 beforeEach(() => {
   server = newServer();
 });
+afterEach(() => vi.useRealTimers());
 
 describe("a command where the server keeps commands", () => {
   it("goes on when the page is left, and is found again with all it printed", async () => {
@@ -244,6 +245,41 @@ describe("a command where the server keeps commands", () => {
     await soon(() => server.end(command, { exitCode: 2 }));
     expect(screen.getByTestId("run-status")).toHaveTextContent("exit 2");
   });
+
+  it.each([
+    ["the runner", (command) => run(command), output],
+    [
+      "the terminal",
+      async (command) => {
+        const line = screen.getByTestId("terminal-input");
+        fireEvent.change(line, { target: { value: command } });
+        await soon(() => fireEvent.keyDown(line, { key: "Enter" }));
+      },
+      () => screen.getByTestId("terminal-output").textContent,
+    ],
+  ])(
+    "comes back by itself when the line is dead without a word: %s",
+    async (_where, start, shown) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const wait = (ms) => act(() => vi.advanceTimersByTimeAsync(ms));
+      page();
+      await wait(100);
+      await start("make all");
+      const [command] = server.commands;
+      await soon(() => server.print(command, "step 1\n"));
+      // Nobody hears the server any more, and no error comes either.
+      server.readers = [];
+      server.print(command, "step 2\n");
+      await wait(19_000);
+      const reads = () => sent("GET", "processes/exec_1/logs");
+      expect(reads()).toHaveLength(1);
+      await wait(15_000);
+      expect(reads().map(({ from }) => from)).toEqual([undefined, "7"]);
+      expect(shown()).toContain("step 1\nstep 2\n");
+      await soon(() => server.end(command));
+      expect(sent("POST", "exec")).toHaveLength(1);
+    },
+  );
 
   it("is stopped with Cancel", async () => {
     page();

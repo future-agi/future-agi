@@ -383,6 +383,7 @@ export default function InteractiveTerminal({
               activeExecIdRef.current = payload.execId;
               goesOn = Boolean(payload.isKept);
               setIsKept(goesOn);
+              if (goesOn) silence.kept();
               if (stopWantedRef.current) cancelRunning();
             } else if (event.event === "stdout" && typeof text === "string") {
               appendOutput("stdout", text);
