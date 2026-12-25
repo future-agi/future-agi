@@ -304,7 +304,7 @@ function mapOfOptions(one = "session") {
     {
       id: "feel",
       label: "How users feel",
-      detail: `Every ${one}, grouped by how the user felt at the end`,
+      detail: `Only ${one}s where the user showed a feeling`,
     },
     {
       id: "did",

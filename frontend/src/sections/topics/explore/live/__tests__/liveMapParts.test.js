@@ -1059,14 +1059,21 @@ it("offers What the AI did on the map, with what each grouping holds", () => {
     lenses: [{ id: "want" }, { id: "did", map_only: true }],
   };
   const groupings = mapGroupings(
-    [{ id: "want", label: "What users want" }],
+    [
+      { id: "want", label: "What users want" },
+      { id: "feel", label: "How users feel" },
+    ],
     config,
   );
-  expect(groupings.map((g) => g.id)).toEqual(["want", "did"]);
+  expect(groupings.map((g) => g.id)).toEqual(["want", "feel", "did"]);
   expect(groupings[0].detail).toBe(
     "Groups every run by what the user came to do",
   );
-  expect(groupings[1]).toMatchObject({
+  // The map draws only those whose user showed a feeling.
+  expect(groupings[1].detail).toBe(
+    "Groups runs by the feeling the user showed; runs with none are left out",
+  );
+  expect(groupings[2]).toMatchObject({
     label: "What the AI did",
     count: "Map only",
     detail: "The agent’s own steps, grouped by behaviour",

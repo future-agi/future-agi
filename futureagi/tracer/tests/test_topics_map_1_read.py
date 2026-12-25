@@ -838,6 +838,7 @@ def test_a_user_who_showed_no_feeling_is_not_drawn_as_other(live_project):
     """Most users show no feeling in their words and are in no topic because
     of it. The map draws those who did, and says how many it leaves out; a
     feeling's share stays of every session."""
+    from tracer.services.topics import analytics
     from tracer.tests._topics import topic
 
     frustrated = topic(live_project, "Ignored what I said", lens="feel")
@@ -863,6 +864,18 @@ def test_a_user_who_showed_no_feeling_is_not_drawn_as_other(live_project):
     assert meta["caption"] == "14 of 20 sessions showed no feeling, not drawn"
     held = next(c for c in result["clusters"] if c["id"] == str(frustrated.id))
     assert held["share"] == 0.2
+    # As the Topics list counts them.
+    listed = analytics.overview(
+        live_project,
+        "feel",
+        window=WINDOW,
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=None,
+        sort=None,
+        with_why=False,
+    )
+    assert (listed["no_feeling"]["sessions"], listed["other"]["sessions"]) == (14, 2)
     # A filter matches among what is drawn.
     matched = model_for(live_project, "feel", unit_ids={"f-000", "s-000", "n-000"})
     assert matched["meta"]["matched"] == 2

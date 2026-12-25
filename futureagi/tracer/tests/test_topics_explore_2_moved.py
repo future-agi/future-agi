@@ -282,6 +282,21 @@ def test_fold_names_big_steps_and_caps_them():
     assert not named_keys & {"hidden", None, "sorting"}
 
 
+@pytest.mark.parametrize(
+    "row_lens, sub, name, nothing",
+    [
+        ("want", False, "Other", False),
+        ("short", False, "No problem, or in no topic", True),
+        ("feel", False, "Showed no feeling, or in no topic", True),
+        # Inside a topic, the ones in none of its sub-topics.
+        ("feel", True, "Other", False),
+    ],
+)
+def test_the_rest_says_what_most_of_it_is(row_lens, sub, name, nothing):
+    rest = moved._row(None, 780, 0.49, 780, None, row_lens=row_lens, sub=sub)
+    assert (rest["name"], rest["np"], rest["is_other"]) == (name, nothing, not nothing)
+
+
 def test_fold_threshold_for_other_units_is_three_percent_of_the_change():
     steps = [step("a", 10.0), step("b", 0.2), step("c", 1.0)]
     named, listed, _unlisted = moved.fold(steps, 20.0, pct=False)

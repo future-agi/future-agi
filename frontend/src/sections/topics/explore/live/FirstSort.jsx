@@ -12,6 +12,7 @@ import {
   currentWindow,
   liveRows,
   liveTopicPath,
+  noFeelingRow,
   reportWindow,
   scopeParams,
 } from "./liveModel";
@@ -112,6 +113,7 @@ export default function FirstSortTopics({ projectId, config, lens }) {
             onOpen={nothing}
             handoffs={{ live: true }}
             noProblem={lens.id === "short" ? source.no_problem : null}
+            noFeeling={noFeelingRow(source, lens.id)}
           />
         </Box>
       ) : (
