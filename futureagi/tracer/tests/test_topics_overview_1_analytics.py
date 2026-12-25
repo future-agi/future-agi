@@ -163,10 +163,10 @@ def test_compare_previous_30_days_is_the_30_days_before(observe_project, window_
 def test_grew_is_read_per_day_against_a_longer_compare(observe_project):
     live(observe_project)
     owner = topic(observe_project, "Refunds", first_seen_at=NOW - timedelta(days=60))
-    # 60 this week; 121 over the 30 days before: 28 a week, so twice as many.
-    # All sessions rose from 86 a week to 118, 36%: it grew against those.
+    # 60 this week; 151 over the 30 days before: 35 a week, so 1.7 times as
+    # many, while the others held at 58 a week.
     many(observe_project, owner, 60, 60)
-    many(observe_project, owner, 120, 120, started_at=NOW - timedelta(days=20))
+    many(observe_project, owner, 150, 150, started_at=NOW - timedelta(days=20))
     many(observe_project, None, 58, 58)
     many(observe_project, None, 249, 249, started_at=NOW - timedelta(days=20))
     # The 30 days hold data from their first day: a full baseline, scaled by
@@ -176,6 +176,30 @@ def test_grew_is_read_per_day_against_a_longer_compare(observe_project):
     assert "grew" in rows[str(owner.id)]["chips"]
     # Set against the 30 days' raw count it would have read as fewer.
     assert "fewer" not in rows[str(owner.id)]["chips"]
+
+
+def test_a_day_against_30_is_tagged_only_with_enough_to_expect(observe_project):
+    """Past 24 hours against the previous 30 days: 90 sessions in those are 3
+    a day, so a day of none says nothing; 900 are 30, and a day of 3 does."""
+    live(observe_project)
+    small = topic(observe_project, "Refunds")
+    large = topic(observe_project, "Log in")
+    many(observe_project, large, 3, 3)
+    many(observe_project, None, 10, 10)
+    for owner, before in ((small, 90), (large, 900), (None, 300)):
+        many(
+            observe_project,
+            owner,
+            before,
+            before,
+            started_at=NOW - timedelta(days=10),
+        )
+    fact(observe_project, None, started_at=NOW - timedelta(days=30, hours=20))
+    rows = rows_by_id(
+        observe_project, window=(NOW - timedelta(days=1), NOW), compare="prev30"
+    )
+    assert not {"grew", "fewer"} & set(rows[str(small.id)]["chips"])
+    assert "fewer" in rows[str(large.id)]["chips"]
 
 
 def test_compare_previous_7_days_on_30_days_never_overlaps(observe_project):

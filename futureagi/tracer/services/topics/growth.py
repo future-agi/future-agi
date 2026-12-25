@@ -19,7 +19,9 @@ and one down 1% beside a topic that doubled did neither.
 ``all_now`` and ``all_before`` count every unit the project holds in the two
 periods, in a topic or not, under the same filters. Against other units, two
 periods of other lengths need no scaling: it is the same for the topic and for
-them. A topic's own change does (``scale``).
+them. A topic's own change does (``scale``), and so does every MIN_BEFORE: it
+asks as much of the shorter period. A topic of 90 units in 30 days has 3 to
+expect on a day, and a day of none says nothing.
 
 Where all units moved by ALL_MOVED or more the pages say so beside a topic's
 plain change (``all_words``)."""
@@ -38,7 +40,7 @@ OWN_MOVED = 0.05
 GROWN = "grew"
 FADING = "faded"
 STEADY = "steady"
-# Too few units in the period before to judge.
+# Too few units in the period before, or to expect in a shorter one, to judge.
 FEW = "few"
 
 # Float slack, so exactly 30% counts.
@@ -76,19 +78,22 @@ def kind(
     whole: bool = True,
     scale: float = 1.0,
 ) -> str:
-    """GROWN, FADING, STEADY or, with under MIN_BEFORE units before, FEW.
+    """GROWN, FADING, STEADY or, with under MIN_BEFORE units before or to
+    expect now, FEW.
     ``whole``: whether the lens holds the period before
     (``first_seen.Seen.tells_growth``); more than in a part of it is no
     growth, fewer than in a part of it is fewer all the same. ``scale``: what
     ``before`` is multiplied by to stand beside ``now`` where that period is
     the longer one (``analytics.count_scale``)."""
-    if before < MIN_BEFORE:
+    # So many before that the shorter period has MIN_BEFORE to expect.
+    enough = MIN_BEFORE / min(1.0, scale) - EPSILON
+    if before < enough:
         return FEW
     found = times(now, before, all_now, all_before, scale=scale)
     if found is None:
         return STEADY
     up, down = 1 + OWN_MOVED, 1 - OWN_MOVED
-    if all_before - before < MIN_BEFORE:
+    if all_before - before < enough:
         up, down = GREW, FADED
     own = now / (before * scale)
     if found >= GREW - EPSILON and own >= up - EPSILON:
