@@ -1432,6 +1432,26 @@ Proof: `test_api_key_edits_at_one_moment.py`.
 
 **Who notices:** scripts that change keys. **What to do:** nothing.
 
+### `/v1/messages`: a message thread for a model of another provider is refused
+
+- Anthropic's API can keep a conversation (`thread`), and a client then sends only
+  the new messages. The gateway left the field out for a model that is not served
+  over Anthropic's API, so the second turn reached the model without the first
+  one, and a tool result without its call was refused by the provider.
+- Such a request now gets 400 with `error.details.error_code`
+  `thread_unsupported_request`, as Anthropic answers a request that it cannot
+  thread. The tool runner of the Anthropic SDKs then goes on by itself with the
+  full conversation. Other code has to send the full conversation without
+  `thread`.
+- For Anthropic's own API the field goes through, as before. A `thread` that is
+  neither of type `create` nor `continue` is left out for another API, as before.
+
+**Who notices:** programs that send `thread`, the tool runner of the Anthropic
+SDKs among them. **What to do:** send the full conversation without `thread`;
+the tool runner does it by itself.
+
+Proof: `TestMessagesThreadIsAnsweredAsAnthropicAnswersIt`.
+
 ### Provider lock and data policy: a call goes to a provider they allow
 
 - When several providers list a model and the organization's rules refuse one
