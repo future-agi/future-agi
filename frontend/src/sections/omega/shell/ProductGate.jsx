@@ -12,6 +12,7 @@ import { CAPABILITIES_QUERY_KEY } from "src/hooks/useCapabilities";
 
 import OmegaEmptyState from "./OmegaEmptyState";
 import { OMEGA_GATEWAY_GUIDE } from "./OmegaNotEnabledPage";
+import { PausedProductContext } from "./pausedProduct";
 import {
   OMEGA_PRODUCT,
   OMEGA_PRODUCTS,
@@ -35,7 +36,10 @@ import { useOmegaProducts } from "./useOmegaProducts";
 //     enterprise): a clear FeatureOffState explaining what is missing and how
 //     an admin admits the organization (matching SandboxesNotAdmitted);
 //   - paused: Future AGI's own paused copy (never a 404, so the product does
-//     not seem to vanish for its users);
+//     not seem to vanish for its users). The Hub's pages stay open instead,
+//     under a notice of their own: a paused Hub still serves reads and
+//     take-downs (omega_rollout/hub_gate.py), and a maintainer who paused it
+//     because of a bad entry has to reach that entry;
 //   - the answer cannot be read: a retry state, and still nothing renders;
 //   - while loading: the host's loading screen, never the product.
 
@@ -44,6 +48,8 @@ const PLURAL_PRODUCTS = new Set([
   OMEGA_PRODUCT.DEPLOYMENTS,
   OMEGA_PRODUCT.SANDBOXES,
 ]);
+
+const OPEN_WHILE_PAUSED = new Set([OMEGA_PRODUCT.HUB]);
 
 const ICONS = {
   console: "console",
@@ -190,6 +196,13 @@ export default function ProductGate({ product, children }) {
   if (status === PRODUCT_STATUS.LOADING)
     return <LoadingScreen sx={undefined} />;
   if (status === PRODUCT_STATUS.PAUSED) {
+    if (OPEN_WHILE_PAUSED.has(product)) {
+      return (
+        <PausedProductContext.Provider value>
+          {children}
+        </PausedProductContext.Provider>
+      );
+    }
     return <ProductPausedView product={product} />;
   }
   if (status === PRODUCT_STATUS.UNAVAILABLE) {
