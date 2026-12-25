@@ -323,7 +323,7 @@ async function walkScene(browser, where) {
         where,
         "the drawer's request is a create",
         before.includes("-X POST") &&
-          before.includes("Idempotency-Key: fa-sbx-"),
+          before.includes("Idempotency-Key: $(date +%s)"),
         null,
       );
       await drawer.getByLabel(/name/i).first().fill("walk-sandbox");

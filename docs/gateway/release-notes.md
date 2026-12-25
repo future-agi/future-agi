@@ -2621,6 +2621,26 @@ Proof: `TestToolRouteOfEachModel`, `TestGPT6ToolsOnEveryWayIn`,
 answered. The recorded cost of GPT-5.6 calls with tools and long prompts can rise
 to its true amount, also in budgets. **What to do:** nothing.
 
+### Calls over the Responses API count the tokens that the provider reports
+
+- Some OpenAI models take tools on the Responses API only, and the gateway sends a chat
+  or `/v1/messages` request with tools for them there. The token counts of such an
+  answer were taken for missing, and an estimate from the visible text replaced them.
+  Reasoning tokens were not in it. So these calls were counted much too low on managed
+  credits, and in the budget of a gateway key when they were streamed, also on an
+  organization's own provider key. A budget did not stop them in time.
+- The reported counts are used now, streamed or not. The same holds for calls that run
+  on a subscription account and for runs of the Assistants API.
+
+Proof: `TestCallOverTheResponsesAPICostsTheTokensItReports`,
+`TestCallOverTheResponsesAPICountsInTheKeysBudget`,
+`TestReportedCountsAreNoPlainUsage`.
+
+**Who notices:** since version 1.68.0, callers that use tools with GPT-5.4 and later:
+the cost, the credits and the budgets show what these calls use. Nothing is charged
+afterwards for calls of the past. **What to do:** look at the budgets of keys that make
+such calls; they are used up faster than before.
+
 ### A limit refusal says which limit it is, also with a guardrail
 
 - With an enforced guardrail on a key, a request that a gateway limit refused
@@ -4115,12 +4135,12 @@ A budget in `config.yaml` can limit a single model (`per_model`). A call that fa
 back to that model holds its estimated cost there until it ends. Where the provider
 lists the model with its maker, such as `openai/gpt-4o` at a router, that cost was
 not found and nothing was held. The gateway now asks for the price of the name that
-it sends.
+it sends. A model that is free under that name holds nothing.
 
 **Who notices:** an operator with `per_model` limits in `config.yaml` and a fallback
 to a router. **What to do:** nothing.
 
-Proof: `TestAFallbackIsPricedUnderTheNameThatIsSent`.
+Proof: `TestAFallbackIsPricedUnderTheNameThatIsSent`, `TestAFreeFallbackHoldsNothing`.
 
 ### A charge on a prepaid key counts once
 
