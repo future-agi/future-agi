@@ -3652,6 +3652,22 @@ does one whose only account belongs to another person or needs a new sign-in.
 **Who notices:** a client that handled this 404 or 403. **What to do:** wait for
 the time in `Retry-After`, then send the request again.
 
+### Every stream on Azure OpenAI is recorded with Azure's own token counts
+
+Azure tells the usage of a stream only when it is asked for it. For streams of the
+Gemini API (`:streamGenerateContent`), and for those of `/v1/completions` without
+`stream_options`, the gateway did not ask. It estimated the tokens from the text of the
+answer, so the recorded cost was far too low: it left out long instructions, tools and
+reasoning. Gemini clients saw no counts either. An entry with an `api-version` before
+`2024-09-01-preview`, which does not know the field, works as before.
+
+Proof: `TestAzureStreamCostsWhatAzureCounted`,
+`TestAStreamAsksForItsUsageWhereAzureKnowsTheField`.
+
+**Who notices:** organizations that call Azure models with a Gemini client or through
+`/v1/completions`. Their recorded cost rises to its true amount, also in budgets and on
+credits. **What to do:** nothing.
+
 ### A rate limit on one model no longer rests the whole connected account
 
 A provider's 429 for one model now rests only that model on the account. The
