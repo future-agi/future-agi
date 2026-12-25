@@ -1,6 +1,7 @@
 """Where the price catalog is looked for, and what happens without one."""
 
 import json
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -72,8 +73,24 @@ def test_a_cloud_server_without_a_catalog_says_so_at_its_start(
     assert names.count("price_catalog_missing") == 2 * told
 
 
+@pytest.mark.parametrize("damage", ["a folder nobody may read", "a list of nothing"])
+def test_a_catalog_that_cannot_be_used_is_no_catalog(cloud, tmp_path, damage):
+    """It is reported at the start, and the server starts."""
+    (tmp_path / "price-catalog.v0.json").write_text("[]")
+    refused = {"side_effect": PermissionError("no")} if "folder" in damage else {}
+    with (
+        override_settings(BILLING_PRICE_CATALOG_DIR=str(tmp_path)),
+        patch.object(Path, "iterdir", **refused) if refused else nullcontext(),
+        patch("tfc.logging.sentry.capture_message") as capture,
+    ):
+        apps.get_app_config("usage").ready()
+        assert rating.catalogs() == ()
+
+    assert [c.args[0] for c in capture.call_args_list] == ["price_catalog_missing"]
+
+
 def _memory(org, workspace=None, **change):
-    """Memory has no name among the products of the contract."""
+    """Memory has no name of its own among the products of the contract."""
     event = v1_event(
         org.pk,
         f"omega:usage:v1:{org.pk}:memory:1",
@@ -93,31 +110,35 @@ def _memory(org, workspace=None, **change):
 @pytest.fixture
 def with_memory(tmp_path):
     catalog = json.loads((CATALOG_DIR / "price-catalog.v0.json").read_text())
-    row = {
-        "id": "memory_storage_gb_month",
-        "product": "memory",
-        "native_unit": "gb_month",
-        "native_to_display_divisor": 1,
-        "settlement_class": {"value": "invoice"},
-    }
-    catalog["dimensions"].append(row)
-    for event_type in (row["id"], "memory_kept_gb_month"):
-        catalog["event_types"].append(
-            {"event_type": event_type, "dimension": row["id"]}
+    for name, product, event_types in (
+        ("memory_storage_gb_month", "memory", ["memory_kept_gb_month"]),
+        ("judge_gb_month", "evaluate", []),
+        ("trace_gb_month", "observe", []),
+    ):
+        catalog["dimensions"].append(
+            {
+                "id": name,
+                "product": product,
+                "native_unit": "gb_month",
+                "native_to_display_divisor": 1,
+                "settlement_class": {"value": "invoice"},
+            }
         )
+        for event_type in (name, *event_types):
+            catalog["event_types"].append({"event_type": event_type, "dimension": name})
     (tmp_path / "price-catalog.v0.json").write_text(json.dumps(catalog))
     with with_catalog(tmp_path):
         yield tmp_path
 
 
 @pytest.mark.integration
-def test_platform_stands_for_a_product_the_contract_has_no_name_for(
+def test_two_products_have_another_name_in_the_contract(
     with_memory, organization, workspace
 ):
     credential, _token = usage_ingest.create_service_credential(
         "hosted",
         systems=["ee_daemon"],
-        products=["platform", "sandboxes"],
+        products=["platform", "sandboxes", "evals"],
         bindings=[(organization, workspace.pk)],
     )
     event = _memory(organization, workspace)
@@ -131,7 +152,14 @@ def test_platform_stands_for_a_product_the_contract_has_no_name_for(
     assert ingest(event) == ("accepted", None)
     assert ingest(event) == ("duplicate", None)
     assert UsageEventRecord.objects.get().product == "platform"
-    assert ingest(event | {"product": "sandboxes"}) == ("refused", "product_mismatch")
+    refused = ("refused", "product_mismatch")
+    assert ingest(event | {"product": "sandboxes"}) == refused
+
+    judge = event | {"dimension": "judge_gb_month", "event_type": "judge_gb_month"}
+    assert ingest(judge) == refused
+    assert ingest(judge | {"product": "evals"}) == ("accepted", None)
+    trace = event | {"dimension": "trace_gb_month", "event_type": "trace_gb_month"}
+    assert ingest(trace) == refused
 
 
 OLD_NAME = {
@@ -273,3 +301,108 @@ def test_an_event_stored_under_an_earlier_id_is_known(
     assert statuses(event) == ("duplicate", "duplicate")
     assert statuses(event | {"quantity": "9"}) == ("refused", "refused")
     assert UsageEventLog.objects.count() == 1
+
+
+@pytest.mark.integration
+def test_a_catalog_that_goes_away_in_the_middle_refuses_nothing(
+    with_memory, organization, workspace, monkeypatch
+):
+    credential, token = usage_ingest.create_service_credential(
+        "hosted",
+        systems=["ee_daemon"],
+        products=["platform"],
+        bindings=[(organization, workspace.pk)],
+    )
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+    at = (datetime.now(UTC) - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    events = [
+        _memory(organization, workspace, occurred_at=at)
+        | {"event_id": usage_ingest.derive_event_id(f"memory:{n}")}
+        for n in range(3)
+    ]
+    catalog = with_memory / "price-catalog.v0.json"
+    text, store = catalog.read_text(), usage_ingest._store
+    monkeypatch.setattr(rating, "CATALOG_RECHECK_SECONDS", 0)
+
+    def store_and_lose_the_catalog(*args):
+        catalog.unlink(missing_ok=True)
+        return store(*args)
+
+    def send():
+        return client.post("/usage/ledger/v1/events/", {"events": events}, "json")
+
+    with patch.object(usage_ingest, "_store", store_and_lose_the_catalog):
+        assert send().status_code == 503
+    with pytest.raises(usage_ingest.CatalogMissing):
+        usage_ingest.check_event(events[1], credential=credential)
+    assert not UsageEventRefusal.objects.exists()
+
+    catalog.write_text(text)
+    # On Cloud the whole request was taken back; else the first one is stored already.
+    assert {r["status"] for r in send().json()["results"]} <= {"accepted", "duplicate"}
+    assert UsageEventLog.objects.count() == len(events)
+    assert not UsageEventRefusal.objects.exists()
+
+
+@pytest.mark.integration
+def test_a_date_that_does_not_exist_refuses_its_own_event(
+    with_memory, organization, workspace
+):
+    credential, _token = usage_ingest.create_service_credential(
+        "hosted",
+        systems=["ee_daemon"],
+        products=["platform"],
+        bindings=[(organization, workspace.pk)],
+    )
+    good = _memory(organization, workspace)
+    bad = good | {"occurred_at": "2026-02-30T00:00:00Z"}
+    results = usage_ingest.ingest_events(
+        [bad, good], credential=credential, received_at=NOW
+    )
+    assert [(r.status, r.reason) for r in results] == [
+        ("refused", "malformed_event"),
+        ("accepted", None),
+    ]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("sent", ["as it is", "in capitals", "wrong", "missing"])
+def test_the_check_names_the_same_id_as_the_intake(
+    with_memory, organization, workspace, sent
+):
+    credential, _token = usage_ingest.create_service_credential(
+        "hosted",
+        systems=["ee_daemon"],
+        products=["platform"],
+        bindings=[(organization, workspace.pk)],
+    )
+    event = _memory(organization, workspace)
+    if sent == "missing":
+        del event["event_id"]
+    elif sent != "as it is":
+        event["event_id"] = "x" if sent == "wrong" else event["event_id"].upper()
+
+    told = usage_ingest.check_event(event, credential=credential, received_at=NOW)
+    (result,) = usage_ingest.ingest_events(
+        [event], credential=credential, received_at=NOW
+    )
+    assert told == result
+
+
+@pytest.mark.integration
+def test_a_known_dimension_keeps_the_event_type_that_was_sent(
+    with_memory, organization, workspace
+):
+    credential, _token = usage_ingest.create_service_credential(
+        "hosted",
+        systems=["ee_daemon"],
+        products=["platform"],
+        bindings=[(organization, workspace.pk)],
+    )
+    event = _memory(organization, workspace)
+    mixed = event | {"event_type": OLD_NAME["event_type"]}
+    results = usage_ingest.ingest_events(
+        [event, mixed], credential=credential, received_at=NOW
+    )
+    assert [r.status for r in results] == ["accepted", "accepted"]

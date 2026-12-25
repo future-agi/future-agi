@@ -13,10 +13,9 @@ Per item, in order, the first failure wins:
 5. the org exists -> ``unknown_org``;
 6. the workspace is in the org -> ``workspace_not_in_org``;
 7. the catalog (price-catalog-v1 section 1) knows the dimension and event type,
-   maps one to the other, and agrees on product and unit (``platform`` stands for
-   every product of the catalog that this contract has no name for). A dimension
-   that is called by one of its event types is stored under its own name, so that
-   the event has one id under both; and
+   maps one to the other, and agrees on product (``CONTRACT_NAMES``) and unit. A
+   dimension that the catalog knows only as one of its event types is stored under
+   its own name (``_by_its_own_name``); and
    ``gateway_managed_spend`` maps only to a ``prepaid_only`` dimension (UMP d);
 8. ``occurred_at <= received_at + 5 min`` and ``received_at - occurred_at <= 35 days``;
 9. ``INSERT ... ON CONFLICT (event_id) DO NOTHING``: an equal ``payload_sha256`` is
@@ -24,7 +23,8 @@ Per item, in order, the first failure wins:
    never overwritten.
 
 Without a catalog nothing can be checked, and a refusal is final for a producer
-outside: ``CatalogMissing`` (503) is raised for its whole request instead.
+outside: ``CatalogMissing`` (503) is raised for its whole request instead, also
+when the catalog goes away in the middle of it.
 
 Every refusal is a ``UsageEventRefusal`` row and a
 ``usage_ingest_refused_total{reason,system}`` alarm (structlog plus a tagged
@@ -73,6 +73,8 @@ IN_PROCESS_SYSTEMS = frozenset(
 )
 CONTRACTS_DIR = Path(__file__).resolve().parents[1] / "contracts"
 TOKEN_PREFIX = "fa_ledger_"
+# Products of the catalog that this contract calls by another name.
+CONTRACT_NAMES = {"memory": "platform", "evaluate": "evals"}
 
 
 @dataclass(frozen=True)
@@ -177,23 +179,12 @@ def token_sha256(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-@lru_cache(maxsize=1)
-def _contract_products() -> frozenset[str]:
-    schema = json.loads((CONTRACTS_DIR / "usage-event-v1.schema.json").read_text())
-    return frozenset(schema["$defs"]["Product"]["enum"])
-
-
-def _names_product(sent: str, product: str) -> bool:
-    """Whether a producer can only mean the catalog's ``product`` by ``sent``."""
-    return sent == product or (
-        sent == "platform" and product not in _contract_products()
-    )
-
-
 def _by_its_own_name(item: dict[str, Any], catalog: Any) -> dict[str, Any]:
-    """``item`` with the dimension's own name where the producer uses the name of
-    one of its event types. The id and the fingerprint are taken from this form: an
-    event that comes again under the other name is a duplicate."""
+    """``item`` with the dimension's own name where the producer calls it by the name
+    of one of its event types, which is no dimension of the catalog. The id and the
+    fingerprint are taken from this form, so an event with the other name in both
+    fields is the same event. One whose dimension the catalog knows stays as it was
+    sent: with another event type it is another event."""
     sent = item["dimension"]
     own = catalog.event_types.get(sent)
     if own is None or sent in catalog.dimensions:
@@ -395,10 +386,15 @@ def _check(item: Any, *, credential, system_in_process, received_at) -> dict[str
         ).exists()
     ):
         raise _Refused("workspace_not_in_org", "the workspace is not in the org")
-    occurred = _instant(item["occurred_at"])
+    try:
+        occurred = _instant(item["occurred_at"])
+    except ValueError:  # the contract's pattern lets 30 February through
+        raise _Refused("malformed_event", "occurred_at: no such date") from None
     catalog = rating.catalog_for_validation(occurred)
     if catalog is not None:
         item = _by_its_own_name(item, catalog)
+    elif credential is not None:
+        raise CatalogMissing()
     dimension = catalog.dimensions.get(item["dimension"]) if catalog else None
     if catalog is None or dimension is None:
         raise _Refused(
@@ -420,7 +416,7 @@ def _check(item: Any, *, credential, system_in_process, received_at) -> dict[str
             "event_type_dimension_mismatch",
             "UMP guard d: managed spend is prepaid only",
         )
-    if not _names_product(product, dimension.product):
+    if product not in (dimension.product, CONTRACT_NAMES.get(dimension.product)):
         raise _Refused(
             "product_mismatch", f"{dimension.id} is product {dimension.product}"
         )
@@ -548,17 +544,20 @@ def _store(item: dict[str, Any], ok: dict[str, Any], received_at: datetime) -> s
     return _classify_existing_event(existing, record, item, ok)
 
 
+def _id_of(item: Any) -> str | None:
+    """The id that an answer names, or None when the item has none."""
+    try:
+        return str(uuid.UUID(str(item.get("event_id"))))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
 def _refuse(
     index, item, reason, detail, *, credential, system, received_at
 ) -> IngestItemResult:
     from ee.usage.models.billing_ledger import UsageEventRefusal
 
-    event_id = None
-    if isinstance(item, dict):
-        try:
-            event_id = str(uuid.UUID(str(item.get("event_id"))))
-        except (ValueError, TypeError, AttributeError):
-            event_id = None
+    event_id = _id_of(item)
     sha = ""
     payload = None
     if isinstance(item, dict):
@@ -600,11 +599,12 @@ def _refuse(
 def check_event(
     item: Any, *, credential: Any, received_at: datetime | None = None
 ) -> IngestItemResult:
-    """What ``ingest_events`` would answer for ``item`` now. Writes nothing."""
+    """What ``ingest_events`` would answer for ``item`` now, ``CatalogMissing``
+    included. Writes nothing."""
     from ee.usage.models.billing_ledger import UsageEventRecord
     from ee.usage.models.usage import UsageEventLog
 
-    event_id = str(item.get("event_id")) if isinstance(item, dict) else None
+    event_id = _id_of(item)
     try:
         ok = _check(
             item,
