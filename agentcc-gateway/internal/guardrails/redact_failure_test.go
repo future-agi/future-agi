@@ -183,8 +183,15 @@ func (g secretRedactor) Check(_ context.Context, in *CheckInput) *CheckResult {
 	return &CheckResult{Score: 0.6, Message: "found"}
 }
 
+// kpWireBody is a kpWire whose body can be read again to confirm the rewrite.
+type kpWireBody struct{ kpWire }
+
+func (w *kpWireBody) Body() []byte { return []byte(w.sent) }
+
 // What a key policy's check rewrites in a request passed through to the
 // provider is written into the body sent, and the record says what was sent.
+// The check runs on the policy's projection (run 1), on the body (2), and on
+// the projection again to confirm that the body holds the rewrite (3).
 func TestKeyPolicyRedactOfAPassedThroughBody(t *testing.T) {
 	for _, tc := range []struct {
 		name, action     string
@@ -199,23 +206,32 @@ func TestKeyPolicyRedactOfAPassedThroughBody(t *testing.T) {
 		{name: "redact, below its threshold", action: "redact", threshold: 0.9, sent: `"my secret"`},
 		{name: "remediation of its own", action: "log", own: true, sent: `"my ***"`, want: "redacted"},
 		{name: "log", action: "log", sent: `"my secret"`, want: "logged"},
+		{name: "fails on the projection", action: "redact", failRun: 1, code: "guardrail_unavailable", want: "blocked"},
+		{name: "fails on the projection, fail_open", action: "redact", failRun: 1, failOpen: true, sent: `"my secret"`, want: "logged"},
 		{name: "fails on the body", action: "redact", failRun: 2, code: "guardrail_unavailable", want: "blocked"},
 		{name: "fails on the body, fail_open", action: "redact", failRun: 2, failOpen: true, sent: `"my secret"`, want: "logged"},
+		{name: "fails to confirm", action: "redact", failRun: 3, code: "guardrail_unavailable", want: "blocked"},
+		{name: "fails to confirm, fail_open", action: "redact", failRun: 3, failOpen: true, sent: `"my ***"`, want: "redacted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			policy := &tenant.KeyGuardrailPolicy{ID: "p", Name: "P", Mode: "enforce", KeyIDs: []string{"key-a"}, Checks: map[string]*tenant.GuardrailCheck{
 				"secret-detection": {Enabled: true, Action: tc.action, ConfidenceThreshold: tc.threshold}}}
+			var runs atomic.Int32
 			p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: &tc.failOpen, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}},
-				map[string]Guardrail{"secret-detection": secretRedactor{own: tc.own, failRun: tc.failRun, runs: &atomic.Int32{}}})
-			wire := &kpWire{}
-			rc := kpWireContext("my secret", wire)
+				map[string]Guardrail{"secret-detection": secretRedactor{own: tc.own, failRun: tc.failRun, runs: &runs}})
+			wire := &kpWireBody{}
+			rc := kpWireContext("my secret", &wire.kpWire)
+			rc.PassThrough = wire
 			defer rc.Release()
 			if tc.incomplete {
 				rc.GuardrailInputUnsupported = "synthetic"
 			}
 			res := p.ProcessRequest(context.Background(), rc)
+			if runs.Load() < tc.failRun {
+				t.Fatalf("the check ran %d times, want its run %d to fail", runs.Load(), tc.failRun)
+			}
 			if tc.code != "" {
-				if res.Error == nil || res.Error.Code != tc.code || wire.sent != `"my secret"` {
+				if res.Error == nil || res.Error.Code != tc.code {
 					t.Fatalf("reply %+v, want %s", res.Error, tc.code)
 				}
 			} else if res.Error != nil || wire.sent != tc.sent {
@@ -225,8 +241,148 @@ func TestKeyPolicyRedactOfAPassedThroughBody(t *testing.T) {
 				return
 			}
 			if len(rc.GuardrailResults) != 1 || rc.GuardrailResults[0].Outcome != tc.want {
-				t.Errorf("record %+v, want the outcome %q", rc.GuardrailResults, tc.want)
+				t.Fatalf("record %+v, want the outcome %q", rc.GuardrailResults, tc.want)
+			}
+			if noted := strings.Contains(rc.GuardrailResults[0].Message, "confirm the rewrite failed"); noted != (tc.failRun == 3 && tc.failOpen) {
+				t.Errorf("record %+v: it names a failed confirmation = %v", rc.GuardrailResults, noted)
 			}
 		})
+	}
+}
+
+// A redact check that failed and was let go on keeps no other check of the
+// policy from writing its rewrite.
+func TestKeyPolicyRedactBesideAFailedOne(t *testing.T) {
+	for _, mode := range []string{"sequential", "parallel"} {
+		for failRun := int32(1); failRun <= 2; failRun++ {
+			t.Run(fmt.Sprintf("%s, run %d fails", mode, failRun), func(t *testing.T) {
+				failOpen, check := true, &tenant.GuardrailCheck{Enabled: true, Action: "redact"}
+				policy := &tenant.KeyGuardrailPolicy{ID: "p", Name: "P", Mode: "enforce", KeyIDs: []string{"key-a"},
+					Checks: map[string]*tenant.GuardrailCheck{"a-a-reads": {Enabled: true, Action: "log"}, "a-fails": check, "secret-detection": check}}
+				p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: &failOpen, PipelineMode: mode, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}},
+					map[string]Guardrail{"a-a-reads": secretRedactor{runs: &atomic.Int32{}}, "a-fails": secretRedactor{failRun: failRun, runs: &atomic.Int32{}}, "secret-detection": secretRedactor{runs: &atomic.Int32{}}})
+				wire := &kpWireBody{}
+				rc := kpWireContext("my secret", &wire.kpWire)
+				rc.PassThrough = wire
+				defer rc.Release()
+				if res := p.ProcessRequest(context.Background(), rc); res.Error != nil || wire.sent != `"my ***"` {
+					t.Fatalf("sent %s, reply %+v; want the second check's rewrite", wire.sent, res.Error)
+				}
+				got := map[string]string{}
+				for _, r := range rc.GuardrailResults {
+					got[r.Name] = r.Outcome
+				}
+				if got["a-a-reads"] != "logged" || got["a-fails"] != "logged" || got["secret-detection"] != "redacted" {
+					t.Errorf("record %v, want secret-detection redacted and the others logged", got)
+				}
+			})
+		}
+	}
+}
+
+// A realtime session cannot rewrite text, so a check whose action redact is in
+// effect on what the client sends refuses it before the dial.
+func TestRealtimeSessionIsRefusedUnderRedact(t *testing.T) {
+	redact := &tenant.GuardrailCheck{Enabled: true, Action: "redact"}
+	rule := config.GuardrailRuleConfig{Name: "secret-detection", Stage: "pre", Action: "redact"}
+	async, post := rule, rule
+	async.Mode, post.Stage = "async", "post"
+	key := func(mode string, c *tenant.GuardrailCheck) *tenant.GuardrailConfig {
+		return &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{{ID: "p", Name: "P", Mode: mode, KeyIDs: []string{"key-a"},
+			Checks: map[string]*tenant.GuardrailCheck{"secret-detection": c}}}}
+	}
+	org := func(c *tenant.GuardrailCheck) *tenant.GuardrailConfig {
+		return &tenant.GuardrailConfig{Checks: map[string]*tenant.GuardrailCheck{"secret-detection": c}}
+	}
+	for _, tc := range []struct {
+		name, header string
+		rules        []config.GuardrailRuleConfig
+		org          *tenant.GuardrailConfig
+		own, refuses bool
+		readable     RealtimeText
+	}{
+		{name: "rule", rules: []config.GuardrailRuleConfig{rule}, refuses: true},
+		{name: "rule, async", rules: []config.GuardrailRuleConfig{async}},
+		{name: "rule on answers", rules: []config.GuardrailRuleConfig{post}},
+		{name: "rule, the request says log-only", header: "log-only", rules: []config.GuardrailRuleConfig{rule}},
+		{name: "rule, the org turns it off", rules: []config.GuardrailRuleConfig{rule}, org: org(&tenant.GuardrailCheck{Action: "redact"})},
+		{name: "org", org: org(redact), refuses: true},
+		{name: "org, fail_open", org: &tenant.GuardrailConfig{FailOpen: new(true), Checks: org(redact).Checks}, refuses: true},
+		{name: "org, the request says log-only", header: "log-only", org: org(redact)},
+		{name: "org, disabled", org: org(&tenant.GuardrailCheck{Action: "redact"})},
+		{name: "org, only audio from the client", org: org(redact), readable: RealtimeText{StagePost: true}, refuses: true},
+		{name: "org, remediation of its own", own: true, org: org(&tenant.GuardrailCheck{Enabled: true, Action: "log"})},
+		{name: "key policy", org: key("enforce", redact), refuses: true},
+		{name: "key policy, Monitor", org: key("monitor", redact)},
+		{name: "key policy, disabled", org: key("enforce", &tenant.GuardrailCheck{Action: "redact"})},
+		{name: "key policy, log", org: key("enforce", &tenant.GuardrailCheck{Enabled: true, Action: "log"})},
+		{name: "key policy, only audio from the client", org: key("enforce", redact), readable: RealtimeText{StagePost: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry := map[string]Guardrail{"secret-detection": secretRedactor{own: tc.own, runs: &atomic.Int32{}}}
+			store := tenant.NewStore()
+			store.Set("org", &tenant.OrgConfig{Guardrails: tc.org})
+			p := NewPlugin(NewEngine(config.GuardrailsConfig{Rules: tc.rules}, registry), registry, nil, nil, store)
+			rc := models.AcquireRequestContext()
+			defer rc.Release()
+			rc.Metadata["org_id"], rc.Metadata["auth_key_id"] = "org", "key-a"
+			rc.Metadata["x-guardrail-policy"], rc.Metadata["key_allow_policy_override"] = tc.header, "true"
+			if tc.readable == (RealtimeText{}) {
+				tc.readable = RealtimeTextBoth
+			}
+			_, err := p.BindRealtime(rc, tc.readable)
+			if refused := err != nil; refused != tc.refuses || refused && (err.Status != 403 || err.Code != "realtime_guardrail_unsupported") {
+				t.Fatalf("reply %+v, want refused = %v", err, tc.refuses)
+			}
+		})
+	}
+}
+
+// The action redact rewrites requests: a check on the answer that cannot run
+// withholds no answer.
+func TestRedactOnAnswersWithholdsNothing(t *testing.T) {
+	check := &tenant.GuardrailCheck{Enabled: true, Action: "redact"}
+	failed := &CheckResult{Err: errors.New("synthetic")}
+	for stage, blocks := range map[Stage]bool{StagePre: true, StagePost: false} {
+		c := orgCheck{name: "x", check: check, action: ActionRedact, g: unavailableKeyPolicyCheck{name: "x", stage: stage}}
+		if got := orgCheckBlocks(c, failed); got != blocks {
+			t.Errorf("stage %v: blocks = %v, want %v", stage, got, blocks)
+		}
+	}
+}
+
+// Only the checks of an Enforce policy that rewrite for their action refuse a
+// request no check can read; pii-detection's own remediation does not.
+func TestRedactingKeyChecks(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, action string
+		check              Guardrail
+		want               int
+	}{
+		{"redact", "enforce", "redact", secretRedactor{runs: &atomic.Int32{}}, 1},
+		{"Monitor", "monitor", "redact", secretRedactor{runs: &atomic.Int32{}}, 0},
+		{"log", "enforce", "log", secretRedactor{runs: &atomic.Int32{}}, 0},
+		{"a remediation that always applies", "enforce", "redact", kpWireRewriter{}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := &tenant.KeyGuardrailPolicy{ID: "p", Name: "P", Mode: tc.mode, KeyIDs: []string{"key-a"},
+				Checks: map[string]*tenant.GuardrailCheck{"secret-detection": {Enabled: true, Action: tc.action}}}
+			p := keyTestPlugin(&tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}, map[string]Guardrail{"secret-detection": tc.check})
+			rc := kpWireContext("my secret", &kpWire{})
+			defer rc.Release()
+			if got := p.redactingKeyChecks(context.Background(), rc); len(got) != tc.want {
+				t.Errorf("redacting checks %v, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRewritingPreNamesSyncRedactOnly(t *testing.T) {
+	registry := map[string]Guardrail{"secret-detection": secretRedactor{runs: &atomic.Int32{}}}
+	for mode, want := range map[string]int{"sync": 1, "async": 0} {
+		e := NewEngine(config.GuardrailsConfig{Rules: []config.GuardrailRuleConfig{{Name: "secret-detection", Stage: "pre", Mode: mode, Action: "redact"}}}, registry)
+		if got := e.RewritingPre(nil, policy.RequestPolicyNone); len(got) != want {
+			t.Errorf("%s: %v, want %d", mode, got, want)
+		}
 	}
 }

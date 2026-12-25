@@ -49,7 +49,8 @@ func shouldPublishRewrite(g Guardrail, cr *CheckResult, applyThreshold bool, thr
 // by its own remediation or because its action is redact, must block under
 // fail-closed policy: what it had to rewrite is still there.
 func remediatorFailureBlocks(g Guardrail, action Action, cr *CheckResult) bool {
-	return cr != nil && cr.Err != nil && !cr.FailureAdmitted && willMutateInput(g, action)
+	return cr != nil && cr.Err != nil && !cr.FailureAdmitted && willMutateInput(g, action) &&
+		(action != ActionRedact || g.Stage() == StagePre) // redact rewrites requests, not answers
 }
 
 // redactStandIn is part of a check that takes the place of one that cannot run:

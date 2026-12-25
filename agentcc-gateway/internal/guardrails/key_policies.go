@@ -58,6 +58,7 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			if notApplicable, _, _ := inspectionCapability(rc, stage, true); notApplicable {
 				continue
 			}
+			c.action = orgCheckAction(c.check, c.g)
 			if !monitor && writtenToWire(c) {
 				rewriters = append(rewriters, wireRewriter{orgCheck: c, at: len(checks)})
 			}
@@ -373,7 +374,7 @@ func (p *GuardrailPlugin) redactingKeyChecks(ctx context.Context, rc *models.Req
 	for _, entry := range p.keyPoliciesForInvocation(ctx, orgID, keyID, cfg).policies {
 		for _, c := range entry.checks {
 			if !strings.EqualFold(entry.policy.Mode, "monitor") && parseAction(c.check.Action) == ActionRedact &&
-				writtenToWire(c) && selectedCheckStage(rc, c.g) == StagePre {
+				followsFailOpen(c) && selectedCheckStage(rc, c.g) == StagePre {
 				names = append(names, c.name)
 			}
 		}
@@ -405,11 +406,15 @@ func (p *GuardrailPlugin) writeKeyPolicyRewrites(ctx context.Context, rc *models
 		return orgCheck{}, -1, nil
 	}
 	wire := &CheckInput{Request: req, Metadata: input.Metadata, CallerMetadataKeys: input.CallerMetadataKeys}
-	applied := make([]orgCheck, 0, len(rewriters))
+	var ran, toConfirm []wireRewriter
 	for _, c := range rewriters {
+		confirm := true
 		if followsFailOpen(c.orgCheck) {
-			if _, unsupported := checks[c.at].g.(unsupportedRouteCheck); !unsupported && outcomes[c.at].Err != nil {
-				continue // it failed on the projection, and fail_open let it
+			if _, unsupported := checks[c.at].g.(unsupportedRouteCheck); !unsupported {
+				if outcomes[c.at].Err != nil {
+					continue // it failed on the projection, and fail_open let it
+				}
+				confirm = outcomes[c.at].InputRewritten
 			}
 			checks[c.at] = c.orgCheck
 		}
@@ -426,16 +431,31 @@ func (p *GuardrailPlugin) writeKeyPolicyRewrites(ctx context.Context, rc *models
 				continue
 			}
 		}
-		applied = append(applied, c.orgCheck)
+		ran = append(ran, c)
+		if confirm {
+			toConfirm = append(toConfirm, c)
+		}
 	}
-	if len(applied) == 0 {
+	if len(ran) == 0 {
 		return orgCheck{}, -1, nil
 	}
-	if err := rc.PassThrough.ApplyChecks(); err != nil {
-		return applied[0], -1, err
+	var original []byte
+	withBody, _ := rc.PassThrough.(interface{ Body() []byte })
+	if withBody != nil {
+		original = withBody.Body()
 	}
-	failed, err = p.unwrittenProjectionRewrite(ctx, rc, applied, input, timeout, failOpen)
-	return failed, -1, err
+	if err := rc.PassThrough.ApplyChecks(); err != nil {
+		return ran[0].orgCheck, -1, err
+	}
+	if withBody == nil || input.Request == nil || len(toConfirm) == 0 {
+		return orgCheck{}, -1, nil
+	}
+	c, cr, err := p.unwrittenProjectionRewrite(ctx, toConfirm, outcomes, input, original, withBody.Body(), timeout, failOpen)
+	if cr != nil {
+		outcomes[c.at] = cr
+		return orgCheck{}, c.at, nil
+	}
+	return c.orgCheck, -1, err
 }
 
 // unwrittenProjectionRewrite checks that what the rewriters change in the
@@ -444,37 +464,46 @@ func (p *GuardrailPlugin) writeKeyPolicyRewrites(ctx context.Context, rc *models
 // sent: they run again on a copy of the projection, and each run of text
 // they took out of it must be absent from the body. Otherwise the body
 // still holds content they rewrite and the request is refused. Without a
-// projection or a body to read, the body's chat view is all there is.
-func (p *GuardrailPlugin) unwrittenProjectionRewrite(ctx context.Context, rc *models.RequestContext, rewriters []orgCheck, input *CheckInput, timeout time.Duration, failOpen bool) (orgCheck, error) {
-	withBody, ok := rc.PassThrough.(interface{ Body() []byte })
-	if !ok || input.Request == nil {
-		return orgCheck{}, nil
-	}
+// projection or a body to read, the body's chat view is all there is. It
+// returns the check and why, or its result when it failed and that blocks. A
+// failure that fail_open lets go on leaves the body as rewritten.
+func (p *GuardrailPlugin) unwrittenProjectionRewrite(ctx context.Context, rewriters []wireRewriter, outcomes []*CheckResult, input *CheckInput, original, sent []byte, timeout time.Duration, failOpen bool) (wireRewriter, *CheckResult, error) {
 	owned, err := cloneCheckInput(&CheckInput{Request: input.Request})
 	if err != nil || owned.Request == nil {
-		return rewriters[0], errors.New("the request's projection cannot be copied to confirm the rewrite")
+		return rewriters[0], nil, errors.New("the request's projection cannot be copied to confirm the rewrite")
 	}
 	before := append([]models.Message(nil), owned.Request.Messages...)
-	sent := withBody.Body()
 	for _, c := range rewriters {
-		cr, unapplied := p.runWireRewriter(ctx, c, owned, timeout, failOpen)
-		if unapplied == "" && cr.Err != nil && !cr.FailureAdmitted {
-			unapplied = "it failed when it ran again to confirm the rewrite"
-		}
+		cr, unapplied := p.runWireRewriter(ctx, c.orgCheck, owned, timeout, failOpen)
 		if unapplied != "" {
-			return c, errors.New(unapplied)
+			return c, nil, errors.New(unapplied)
 		}
+		if followsFailOpen(c.orgCheck) && orgCheckBlocks(c.orgCheck, cr) {
+			return c, cr, nil
+		}
+		client := original
+		if !followsFailOpen(c.orgCheck) {
+			client = nil
+		} else if cr.Err != nil {
+			outcomes[c.at].Message += " (its run to confirm the rewrite failed)"
+		}
+		var texts, rewritten []string
 		for i, m := range owned.Request.Messages {
 			if i >= len(before) {
 				break
 			}
-			if removedTextRemains(sent, messageTexts(before[i]), messageTexts(m)) {
-				return c, errors.New("part of the request this check rewrites is not read from the body the gateway passes through, so the rewrite cannot be written")
+			was, is := messageTexts(before[i]), messageTexts(m)
+			for len(is) < len(was) {
+				is = append(is, "")
 			}
+			texts, rewritten = append(texts, was...), append(rewritten, is[:len(was)]...)
+		}
+		if removedTextRemains(client, sent, texts, rewritten) {
+			return c, nil, errors.New("part of the request this check rewrites is not read from the body the gateway passes through, so the rewrite cannot be written")
 		}
 		before = append(before[:0], owned.Request.Messages...)
 	}
-	return orgCheck{}, nil
+	return wireRewriter{}, nil, nil
 }
 
 // messageTexts is the texts of m a rewrite can change: its content's text
@@ -493,7 +522,24 @@ func messageTexts(m models.Message) []string {
 // removedTextRemains says whether a run of words a rewrite took out of a text
 // (before, against after) is still in body, as written or JSON-escaped. Runs
 // shorter than five bytes are not looked for: they are too common to tell.
-func removedTextRemains(body []byte, before, after []string) bool {
+//
+// With the body as the client sent it (original), a run that is in body does
+// not remain when it was taken out of body as often as out of the texts: what
+// is left is not in them, such as "token" in the field max_tokens.
+func removedTextRemains(original, body []byte, before, after []string) bool {
+	remains := func(phrase string, written []byte) bool {
+		if !bytes.Contains(body, written) {
+			return false
+		}
+		if original == nil {
+			return true
+		}
+		fromTexts := 0
+		for k := range before {
+			fromTexts += strings.Count(before[k], phrase) - strings.Count(after[k], phrase)
+		}
+		return bytes.Count(original, written)-bytes.Count(body, written) < fromTexts
+	}
 	for k := range before {
 		if k >= len(after) || before[k] == after[k] {
 			continue
@@ -509,7 +555,7 @@ func removedTextRemains(body []byte, before, after []string) bool {
 			if len(phrase) < 5 {
 				return false
 			}
-			if bytes.Contains(body, []byte(phrase)) {
+			if remains(phrase, []byte(phrase)) {
 				return true
 			}
 			var buf bytes.Buffer
@@ -518,7 +564,7 @@ func removedTextRemains(body []byte, before, after []string) bool {
 			if enc.Encode(phrase) == nil {
 				escaped := bytes.TrimSuffix(bytes.TrimSpace(buf.Bytes()), []byte(`"`))
 				escaped = bytes.TrimPrefix(escaped, []byte(`"`))
-				return bytes.Contains(body, escaped)
+				return remains(phrase, escaped)
 			}
 			return false
 		}

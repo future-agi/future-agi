@@ -766,16 +766,22 @@ the text of `error.message`. **What to do:** match `upstream_status` instead.
   the failure.
 - A request with a part that no check can read (audio, a document, token ids, tool
   arguments nested too deep) gets 403 `request_unavailable`, as with `block`.
+- A realtime speech session cannot rewrite text. When `redact` applies to what the
+  client sends, the session is refused before it opens: 403
+  `realtime_guardrail_unsupported`.
+- `secret-detection` and `keyword-blocklist` also rewrite the arguments of tool calls.
+  With a `remediation` of their own they follow the same rules on every route.
 - `redact` rewrites requests, not answers. Under Monitor, `log-only` and `async` it
   records and changes nothing.
 
 Proof: `TestKeyPolicyRedactReachesPassThroughUpstream`,
 `TestRequestCheck_FailedRedactFollowsFailOpenOnEveryRoute`,
 `TestRequestCheck_OtherAPIsUnreadableInputIsRefused`,
-`TestFailedRedactFollowsFailOpen`.
+`TestFailedRedactFollowsFailOpen`, `TestRedact_ToolCallArguments`,
+`TestRealtimeSessionIsRefusedUnderRedact`.
 
 **Who notices:** organizations that use the action `redact`. **What to do:** use it
-only where a refusal is right for audio and documents, or turn `fail_open` on where a
+only where a refusal is right for audio, documents and realtime sessions, or turn `fail_open` on where a
 failed check must not stop a request.
 
 ### All guardrail checks read a message part in one way
