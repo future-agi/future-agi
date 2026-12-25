@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -47,6 +48,9 @@ type Provider struct {
 	// configType is the provider config's type ("deepinfra", "openrouter", …),
 	// "" when the config sets none.
 	configType string
+	// askedReasoningBack has the models whose server has asked for the field
+	// reasoning_content of earlier turns (reasoning_back.go).
+	askedReasoningBack sync.Map
 	// baseURLHost is base_url's hostname, lower-cased, without a trailing dot.
 	baseURLHost string
 	// ignoreProviderCost is the config's ignore_provider_cost.
@@ -214,46 +218,6 @@ func (p *Provider) acceptsMessagePrefix() bool {
 	return strings.EqualFold(strings.TrimSpace(p.configType), "mistral")
 }
 
-// wantsReasoningBack reports whether the upstream refuses a request with tools
-// in which an earlier assistant turn comes without its reasoning_content:
-// DeepSeek does while it thinks, and it thinks unless a request says otherwise.
-func (p *Provider) wantsReasoningBack() bool {
-	return p.baseURLHost == "api.deepseek.com" || strings.EqualFold(strings.TrimSpace(p.configType), "deepseek")
-}
-
-// missingReasoning stands where a turn's reasoning is not known. DeepSeek asks
-// only that the field is there.
-const missingReasoning = " "
-
-// fillReasoning gives every assistant turn of a request with tools the fields
-// DeepSeek requires of it. A client whose API has no place for the reasoning of
-// another vendor's model (Anthropic Messages, Gemini), and many a chat client,
-// does not send it back, and the turn may be another model's. A turn with calls
-// and no text gets a null content: the field may be null but not left out.
-func fillReasoning(req *models.ChatCompletionRequest) {
-	tools := len(req.Tools) > 0
-	for i := range req.Messages {
-		tools = tools || req.Messages[i].HasCalls()
-	}
-	if !tools {
-		return
-	}
-	messages := slices.Clone(req.Messages) // the caller's list may be sent elsewhere too
-	for i := range messages {
-		m := &messages[i]
-		if m.Role != "assistant" || m.Prefix {
-			continue
-		}
-		if m.ReasoningContent == "" {
-			m.ReasoningContent = missingReasoning
-		}
-		if len(m.Content) == 0 && m.HasCalls() {
-			m.Content = json.RawMessage("null")
-		}
-	}
-	req.Messages = messages
-}
-
 // prepareChatRequest builds the per-dispatch outbound request copy without
 // mutating the caller's request (which may be reused across retries/fallbacks).
 func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream bool) models.ChatCompletionRequest {
@@ -268,7 +232,7 @@ func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream 
 			}
 		}
 	}
-	if p.wantsReasoningBack() {
+	if p.wantsReasoningBack(reqCopy.Model) && !thinkingIsOff(&reqCopy) {
 		fillReasoning(&reqCopy)
 	}
 	if p.isChatOnlyCompat() {
@@ -484,8 +448,24 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer p.releaseSemaphore()
 
+	var result *models.ChatCompletionResponse
+	err := p.withReasoningBack(ctx, req, func(ctx context.Context, filled bool) (err error) {
+		result, err = p.sendChat(ctx, req, filled)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// sendChat is one request of ChatCompletion.
+func (p *Provider) sendChat(ctx context.Context, req *models.ChatCompletionRequest, filled bool) (*models.ChatCompletionResponse, error) {
 	// Project continuation state and upstream-specific parameters for this selected instance.
 	reqCopy := p.prepareChatRequest(req, false)
+	if filled {
+		fillReasoning(&reqCopy)
+	}
 	actualModel := reqCopy.Model
 
 	body, err := json.Marshal(&reqCopy)
@@ -568,6 +548,53 @@ func embeddedErrorStatus(extra map[string]json.RawMessage) (int, bool) {
 	return http.StatusBadGateway, true
 }
 
+// openChatStream is one request of StreamChatCompletion. Its answer is the stream.
+func (p *Provider) openChatStream(ctx context.Context, req *models.ChatCompletionRequest, filled bool) (*http.Response, error) {
+	reqCopy := p.prepareChatRequest(req, true)
+	if filled {
+		fillReasoning(&reqCopy)
+	}
+	actualModel := reqCopy.Model
+	// Always collect accounting evidence, independently of whether the
+	// caller opted into usage chunks. Replace only the outbound copy's
+	// options; never mutate the caller's shared StreamOptions pointer.
+	reqCopy.StreamOptions = &models.StreamOptions{IncludeUsage: true}
+
+	body, err := json.Marshal(&reqCopy)
+	if err != nil {
+		return nil, models.ErrInternal(fmt.Sprintf("marshaling request: %v", err))
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/chat/completions"), bytes.NewReader(body))
+	if err != nil {
+		return nil, models.ErrInternal(fmt.Sprintf("creating request: %v", err))
+	}
+
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "text/event-stream")
+	if credential := p.credential(ctx); credential != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+credential)
+	}
+
+	resp, err := p.doStream(httpReq)
+	if err != nil {
+		if common.TimedOut(ctx, err) {
+			return nil, models.ErrGatewayTimeout("provider request timed out")
+		}
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024+1))
+		if readErr != nil {
+			return nil, models.ErrUpstreamProvider(resp.StatusCode,
+				fmt.Sprintf("provider error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
+		}
+		return nil, p.chatProviderError(actualModel, resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+	}
+	return resp, nil
+}
+
 // StreamChatCompletion sends a streaming chat completion request.
 func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
 	if apiErr := p.UnsupportedChatRoute(req); apiErr != nil {
@@ -606,52 +633,17 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 		defer p.releaseSemaphore()
 
-		reqCopy := p.prepareChatRequest(req, true)
-		actualModel := reqCopy.Model
-		// Always collect accounting evidence, independently of whether the
-		// caller opted into usage chunks. Replace only the outbound copy's
-		// options; never mutate the caller's shared StreamOptions pointer.
-		reqCopy.StreamOptions = &models.StreamOptions{IncludeUsage: true}
-
-		body, err := json.Marshal(&reqCopy)
+		var resp *http.Response
+		err := p.withReasoningBack(ctx, req, func(next context.Context, filled bool) (err error) {
+			ctx = next // what is read below belongs to the request that is answered
+			resp, err = p.openChatStream(ctx, req, filled)
+			return err
+		})
 		if err != nil {
-			errs <- models.ErrInternal(fmt.Sprintf("marshaling request: %v", err))
-			return
-		}
-
-		httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/chat/completions"), bytes.NewReader(body))
-		if err != nil {
-			errs <- models.ErrInternal(fmt.Sprintf("creating request: %v", err))
-			return
-		}
-
-		httpReq.Header.Set("Content-Type", "application/json")
-		httpReq.Header.Set("Accept", "text/event-stream")
-		if credential := p.credential(ctx); credential != "" {
-			httpReq.Header.Set("Authorization", "Bearer "+credential)
-		}
-
-		resp, err := p.doStream(httpReq)
-		if err != nil {
-			if common.TimedOut(ctx, err) {
-				errs <- models.ErrGatewayTimeout("provider request timed out")
-				return
-			}
-			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
+			errs <- err
 			return
 		}
 		defer resp.Body.Close()
-
-		if resp.StatusCode != http.StatusOK {
-			respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024+1))
-			if readErr != nil {
-				errs <- models.ErrUpstreamProvider(resp.StatusCode,
-					fmt.Sprintf("provider error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
-				return
-			}
-			errs <- p.chatProviderError(actualModel, resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
-			return
-		}
 
 		models.MarkStreamAccepted(ctx)
 		scanner := bufio.NewScanner(resp.Body)

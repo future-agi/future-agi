@@ -1336,11 +1336,21 @@ restarts. **What to do:** connect again after `server_shutdown`.
   `reasoning_content` back keeps it.
 - A turn with tool calls and no text is sent to DeepSeek with `"content": null`,
   which it requires.
+- This holds for the address of DeepSeek and for an entry of type `deepseek`. The space
+  is not added when the request turns thinking off (`thinking` of type `disabled`, or
+  `reasoning_effort` `none` without `thinking`).
+- Behind any other address, such as an organization's own proxy, a request goes out as
+  before. When the server answers 400 because `reasoning_content` is missing, the gateway
+  asks once more with the field, and sends it at once from then on for this model of this
+  provider. The refused request ran nothing and costs nothing.
 
 **Who notices:** agents that use tools with a DeepSeek model. **What to do:**
-nothing.
+nothing. Give the type `deepseek` only to an entry whose server knows the field
+`reasoning_content`.
 
-Proof: `TestDeepSeekGetsTheReasoningOfEveryTurn`.
+Proof: `TestDeepSeekGetsTheReasoningOfEveryTurn`,
+`TestDeepSeekOfAnOrganizationBehindItsOwnAddress`,
+`TestDeepSeekBehindAnOwnAddressAnswersAfterAToolResult`.
 
 ### Responses: background on Groq, the `store` field, and own-key labels
 
