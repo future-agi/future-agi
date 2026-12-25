@@ -1270,5 +1270,9 @@
   "internal/providers/azure/over_responses.go|*Provider.streamResponse|DoStream": {
     "count": 1,
     "reason": "Azure chat requests: streamResponse posts to the resource of this provider entry with the key or token of the same entry (setAuth). It carries no personal MCP credential."
+  },
+  "internal/providers/azure/responses.go|*Provider.GetResponse|Do": {
+    "count": 1,
+    "reason": "Azure Responses API: GetResponse reads a background response from the resource of this provider entry with the key or token of the same entry (setAuth). It carries no personal MCP credential."
   }
 }
