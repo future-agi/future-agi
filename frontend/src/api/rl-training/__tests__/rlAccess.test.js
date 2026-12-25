@@ -94,6 +94,7 @@ describe("accessFromApi", () => {
       // An older backend sends no rl_available: null, read as available.
       rlAvailable: null,
       unavailableReason: null,
+      unavailableCode: null,
       trainerKey: null,
       sessions: [],
     });
