@@ -9,7 +9,29 @@ export const TABLE_COLUMNS = 50;
 // How large the table is, as pandas and polars write it next to the table.
 const TABLE_SIZE = /^(\d+ rows × \d+ columns|shape: \([\d_, ]+\))$/;
 /** Elements whose content is not shown as text. */
-const NOT_SHOWN = new Set(["script", "style", "template", "title"]);
+const NOT_SHOWN = new Set([
+  "script",
+  "style",
+  "template",
+  "title",
+  // Their text is only for a browser that can't play them.
+  "audio",
+  "video",
+]);
+/** Elements that show nothing of their own around a script or a style. */
+const AROUND_CODE = new Set([
+  "script",
+  "style",
+  "template",
+  "title",
+  "html",
+  "head",
+  "body",
+  "link",
+  "meta",
+  "br",
+]);
+const HIDDEN = /\shidden(?:[\s=/]|$)/i;
 /** Elements that start on a line of their own. */
 const NEW_LINE = new Set(["br", "div", "li", "p"]);
 const GROUPS = new Set(["table", "thead", "tbody", "tfoot"]);
@@ -105,6 +127,23 @@ export function textIn(html) {
     },
   );
   return oneLine(resolved([text])?.[0] ?? "");
+}
+
+/** Whether the HTML has scripts and styles only, and nothing to look at. */
+export function isOnlyCode(html) {
+  let isOnly = true;
+  const isWhole = read(
+    html,
+    (text) => {
+      if (text.trim()) isOnly = false;
+    },
+    (name, isEnd, tag) => {
+      if (AROUND_CODE.has(name) || HIDDEN.test(tag)) return;
+      // Of an element whose text is not shown only the end is told.
+      if (!isEnd || NOT_SHOWN.has(name)) isOnly = false;
+    },
+  );
+  return isWhole && isOnly;
 }
 
 const spanOf = (tag, given) => Math.max(1, Number(given.exec(tag)?.[1] ?? 1));

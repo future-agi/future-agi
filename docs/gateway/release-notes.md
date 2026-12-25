@@ -3053,6 +3053,37 @@ Proof: `TestToolRouteOfEachModel`, `TestGPT6ToolsOnEveryWayIn`,
 answered. The recorded cost of GPT-5.6 calls with tools and long prompts can rise
 to its true amount, also in budgets. **What to do:** nothing.
 
+### An Azure OpenAI entry serves the Responses API
+
+- `/v1/responses` answered 501 `not_supported` for every model of an Azure OpenAI
+  entry. A model that Azure has on this API only, such as `gpt-5-codex`, could not be
+  used at all.
+- The request goes to the Responses API of the resource (`/openai/v1/responses`) as the
+  client wrote it, with the deployment as the model: whole, streamed and in the
+  background. The answer comes back as Azure sent it, and its tokens and cost are
+  recorded as at OpenAI.
+- A response is read again, and continued with `previous_response_id`, at the resource
+  that made it and with the same key.
+- A resource without this API answers for itself: 404 with Azure's words.
+- When Azure refuses such a request for its rate, `Retry-After` says how long to wait.
+
+- In a routing strategy with a failover, an Azure target that cannot serve the call at
+  all is passed over, whatever statuses the failover names: the resource has no such API,
+  the model does not work with it, there is no such deployment, or the key has no right.
+  A resource without the API is remembered for five minutes and not asked again in that
+  time. The refused request costs nothing.
+
+**Who notices:** organizations with an Azure OpenAI entry. In a failover or a routing
+strategy of `/v1/responses`, an Azure entry was passed over, or answered 501 when the
+strategy chose it first, and is now one of the targets. **What to do:** nothing. A
+deployment that should not serve this API can be left out of these targets.
+
+Proof: `TestAzureEntryServesTheResponsesAPI`,
+`TestAzureResponseIsReadAndContinuedWhereItWasMade`,
+`TestAzureRefusalOfAResponseSaysHowLongToWait`,
+`TestResponsesPassAnAzureTargetOverThatCannotServeThem`,
+`TestAnAzureTargetThatIsPassedOverCostsNothing`.
+
 ### Calls over the Responses API count the tokens that the provider reports
 
 - Some OpenAI models take tools on the Responses API only, and the gateway sends a chat
@@ -3848,6 +3879,20 @@ tried on the account first, so each model can answer one 429. A provider key of
 the organization that lists the model, or that is for the account's own provider,
 is still used before the account. **What to do:** wait for the time in
 `Retry-After`, then send the request again.
+
+### Providers shows the same numbers in every workspace
+
+The gateway stores its request logs without a workspace. The Logs page shows them to an
+Owner or Admin in every workspace, but the Providers page counted them in the default
+workspace only. In any other workspace each provider had 0 requests and "Too few
+requests", also one that failed every time. An Owner or Admin sees the numbers in every
+workspace now, and a provider that belongs to one workspace has its own there. Members
+see what they saw before.
+
+Proof: `test_an_owner_sees_the_same_numbers_in_every_workspace`.
+
+**Who notices:** Owners and Admins of an organization with several workspaces. **What to
+do:** nothing.
 
 ### Connected accounts and the organization's rules
 
