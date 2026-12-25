@@ -57,9 +57,8 @@ func TestValidPhoneMatches(t *testing.T) {
 	}
 }
 
-// The time of a check grows with the length of the text. The limit is far above
-// what a slow machine needs for that, and far below what it needs when each
-// match reads the text again.
+// The time of a check grows in proportion to the length of the text. The limit is
+// far above what a slow machine needs for that.
 func TestLongTextTakesTimeInProportion(t *testing.T) {
 	for name, line := range map[string]string{
 		"phone":      "+1 415 555 1234\n",

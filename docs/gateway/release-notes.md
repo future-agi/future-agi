@@ -1368,8 +1368,7 @@ keep it at least the preStop wait plus `server.shutdown_timeout` plus 45 s.
 - When the time limit of the check is over, it stops before the next type of
   data.
 
-Proof: `TestLongTextTakesTimeInProportion`, `TestValidPhoneMatches`,
-`TestDetectStopsWhenTheCheckIsOver`.
+Proof: `TestLongTextTakesTimeInProportion`, `TestDetectStopsWhenTheCheckIsOver`.
 
 **Who notices:** organizations with PII detection on long texts.
 **What to do:** nothing.
