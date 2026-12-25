@@ -122,7 +122,11 @@ def test_a_name_that_npm_does_not_have_needs_a_checkout_in_each_field(world, fie
     [
         json.dumps({"overrides": {"esbuild": "npm:is-odd@3.0.1"}}),
         json.dumps({"workspaces": ["more"]}),
+        json.dumps({"resolutions": {"esbuild": "npm:is-odd@3.0.1"}}),
+        json.dumps({"pnpm": {"overrides": {"esbuild": "npm:is-odd@3.0.1"}}}),
         json.dumps({"dependencies": ["@omega/core"]}),
+        json.dumps({"devDependencies": "1"}),
+        json.dumps({"devDependencies": None}),
         json.dumps({"peerDependencies": {"left-pad": "1.0.0"}}),
         "[]",
         "no json",

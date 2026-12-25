@@ -3,9 +3,11 @@ import { block } from "./findings.mjs";
 
 const FIELDS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
 const SCRIPTS = ["preinstall", "install", "postinstall", "prepare"];
-const LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock"];
-/** With one of these in package.json npm fetches packages that nobody sees among the dependencies. */
-const STEERS = ["overrides", "workspaces", "bundleDependencies", "bundledDependencies"];
+// By names in small letters: a file system may not tell Package-Lock.json apart.
+const LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"];
+const SETTINGS = [".npmrc", ".yarnrc", ".yarnrc.yml", "pnpm-workspace.yaml", "bunfig.toml"];
+/** With one of these in package.json a package manager fetches packages that nobody sees among the dependencies. */
+const STEERS = ["overrides", "resolutions", "workspaces", "bundleDependencies", "bundledDependencies", "pnpm", "packageManager"];
 
 export function dependencyFindings(files) {
   const out = [];
@@ -20,19 +22,26 @@ export function dependencyFindings(files) {
         continue;
       }
       for (const field of FIELDS) {
-        for (const name of Object.keys(pkg?.[field] ?? {})) {
+        const asked = pkg?.[field];
+        if (asked === undefined) continue;
+        // npm takes the places of any other value as names: "devDependencies": "1" installs the package named "0".
+        if (asked === null || typeof asked !== "object" || Array.isArray(asked)) {
+          out.push(block("dependencies", "D1", rel, `${field} is no list of names and versions`, { fix: `write { "<name>": "<version>" }, or remove ${field}` }));
+          continue;
+        }
+        for (const name of Object.keys(asked)) {
           if (!name.startsWith("@omega/")) out.push(block("dependencies", "D1", rel, `${field} names ${name}; entries depend only on @omega/* packages`, { fix: `remove ${name}` }));
         }
       }
       for (const field of STEERS) {
-        if (pkg?.[field] !== undefined) out.push(block("dependencies", "D1", rel, `${field} changes which packages npm installs`, { fix: `remove ${field}` }));
+        if (pkg?.[field] !== undefined) out.push(block("dependencies", "D1", rel, `${field} changes which packages are installed`, { fix: `remove ${field}` }));
       }
       for (const script of SCRIPTS) {
         if (pkg?.scripts?.[script] !== undefined) out.push(block("dependencies", "D2", rel, `a ${script} script runs at install time`, { fix: `remove scripts.${script}` }));
       }
     }
-    if (base === ".npmrc" || base === ".yarnrc" || base === ".yarnrc.yml") out.push(block("dependencies", "D3", rel, `${base} can point installs at another registry`, { fix: "delete it" }));
-    if (LOCKFILES.includes(base)) out.push(block("dependencies", "D3", rel, `${base} pins packages that no review sees`, { fix: "delete it" }));
+    if (SETTINGS.includes(base.toLowerCase())) out.push(block("dependencies", "D3", rel, `${base} can point installs at another registry`, { fix: "delete it" }));
+    if (LOCKFILES.includes(base.toLowerCase())) out.push(block("dependencies", "D3", rel, `${base} pins packages that no review sees`, { fix: "delete it" }));
   }
   return out;
 }

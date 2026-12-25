@@ -46,8 +46,17 @@ ASKED = (
     "optionalDependencies",
     "peerDependencies",
 )
-# With one of these npm fetches packages that nobody sees in the line.
-STEERS = ("overrides", "workspaces", "bundleDependencies", "bundledDependencies")
+# With one of these a package manager fetches packages that nobody sees in the line. The checker
+# refuses them in an upload (services/omega-hub-checker/src/deps.mjs).
+STEERS = (
+    "overrides",
+    "resolutions",
+    "workspaces",
+    "bundleDependencies",
+    "bundledDependencies",
+    "pnpm",
+    "packageManager",
+)
 
 
 def _imported(code: bytes) -> set[str]:
@@ -71,8 +80,8 @@ def _asked(files: dict[str, bytes]) -> set[str] | None:
     package = json.loads(files.get("package.json", b"{}"))
     if any(package.get(field) for field in STEERS):
         return None
-    asked = [package.get(field) or {} for field in ASKED]
-    # Of a list npm would take the places as names.
+    asked = [package.get(field, {}) for field in ASKED]
+    # npm takes the places of any other value as names of packages.
     if not all(isinstance(names, dict) for names in asked):
         return None
     names = {name for field in asked for name in field}
