@@ -24,17 +24,28 @@ func keyCheckGateway(t *testing.T, name, action string, cfg map[string]any, g gu
 // refuses it.
 func TestKeyPolicyRedact_AWordThatIsAlsoElsewhereInTheBody(t *testing.T) {
 	const messages = `{"model":"` + postBlockClaude + `","max_tokens":9,"messages":[{"role":"user","content":"TEXT"}]}`
+	const reason = `{"model":"gpt-4o","input":[{"role":"user","content":"TEXT"},{"type":"mcp_approval_response","approval_request_id":"a","approve":false,"reason":"TEXT"}]}`
 	for _, tc := range []struct{ name, path, body, word, text, sent string }{
 		{"a field's name", "/v1/messages", messages, "token", "my token please", "my *** please"},
 		{"the model", "/v1/messages", messages, "claude", "ask claude now", "ask *** now"},
 		{"another word", "/v1/messages", messages, "apple", "pineapples and one apple", "and one ***"},
 		{"twice", "/v1/messages", messages, "token", "token and token", "*** and ***"},
 		{"a field's name, Responses", "/v1/responses", `{"model":"gpt-4o","input":"TEXT"}`, "input", "my input please", "my *** please"},
-		{"a text that is not reached", "/v1/responses", `{"model":"gpt-4o","input":[{"role":"user","content":"TEXT"},{"type":"mcp_approval_response","approval_request_id":"a","approve":false,"reason":"TEXT"}]}`,
+		{"a text that is not reached", "/v1/responses", reason,
 			"token", "my token please", ""},
+		{"not reached, escaped by the client", "/v1/responses", reason, "Müller", `my M\u00fcller please`, ""},
+		{"not reached, two words and a line break", "/v1/responses", reason, "falcon condor", `falcon\ncondor`, ""},
+		{"not reached, a short word", "/v1/responses", reason, "abcd", "my abcd please", ""},
+		{"not reached, a symbol", "/v1/responses", reason, "🦅", "my 🦅 please", ""},
+		{"not reached, a word of the mask", "/v1/responses", reason, "block", "please block it", ""},
+		{"escaped by the client", "/v1/messages", messages, "Müller", `M\u00fcllers und M\u00fcller`, "Müllers und ***"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := map[string]any{"words": []any{tc.word}, "whole_word": true}
+			words := []any{}
+			for _, word := range strings.Fields(tc.word) {
+				words = append(words, word)
+			}
+			cfg := map[string]any{"words": words, "whole_word": tc.word != "🦅"} // a symbol has no word boundary
 			g := keyCheckGateway(t, "keyword-blocklist", "redact", cfg, blocklist.New(cfg))
 			sf := otherAPISurface{path: tc.path, body: func(string) string { return strings.ReplaceAll(tc.body, "TEXT", tc.text) }}
 			code, body := g.send(t, postBlockKey, sf, "", nil)
@@ -107,5 +118,19 @@ func TestKeyPolicyRemediation_WithoutAnAction(t *testing.T) {
 		body: jsonBody(`{"model":"` + postBlockClaude + `","max_tokens":9,"messages":[{"role":"user","content":%s}]}`)}, "the falcon flies", nil)
 	if code != http.StatusOK || g.providerCalls() != 1 || strings.Contains(g.calls.bodies[0], "falcon") {
 		t.Fatalf("status %d, sent %v, want 200 with the word masked: %s", code, g.calls.bodies, body)
+	}
+}
+
+// A match that runs from a key of the arguments into its value takes the value.
+func TestRedact_ToolCallArgumentsFromAKeyIntoItsValue(t *testing.T) {
+	cfg := map[string]any{"words": []any{"pin: falcon"}}
+	g := keyCheckGateway(t, "keyword-blocklist", "redact", cfg, blocklist.New(cfg))
+	body := `{"model":"` + postBlockClaude + `","max_tokens":9,"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"tool_use","id":"c","name":"f","input":{"pin":"falcon","n":1}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"c","content":"ok"}]}]}`
+	code, resp := g.send(t, postBlockKey, otherAPISurface{path: "/v1/messages", body: func(string) string { return body }}, "", nil)
+	if code != http.StatusOK || g.providerCalls() != 1 {
+		t.Fatalf("status %d, provider calls %d, want 200: %s", code, g.providerCalls(), resp)
+	}
+	if sent := g.calls.bodies[0]; strings.Contains(sent, "falcon") || !strings.Contains(sent, `"pin":"[REDACTED:blocklist]"`) {
+		t.Errorf("sent %s, want the value redacted", sent)
 	}
 }

@@ -1,7 +1,6 @@
 package guardrails
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,44 +14,38 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// slowTextRemains answers as removedTextRemains does, with a search of its own
-// for each run.
-func slowTextRemains(original, body []byte, before, after []string) bool {
+// slowTextRemains is a search of its own for each run that was taken out: in
+// body as written or JSON-escaped, and with decoded in the strings of body.
+func slowTextRemains(body []byte, before, after []string, decoded bool) bool {
+	texts := []string{string(body)}
+	if decoded {
+		_ = eachString(context.Background(), texts[0], true, func(s string) { texts = append(texts, strings.Join(strings.Fields(s), " ")) })
+	}
 	for k := range before {
 		kept := map[string]bool{}
 		for _, w := range strings.Fields(after[k]) {
 			kept[w] = true
 		}
-		var runs []string
 		run := ""
 		for _, w := range append(strings.Fields(before[k]), "") {
 			if w != "" && !kept[w] {
 				run = strings.TrimSpace(run + " " + w)
 				continue
 			}
-			runs, run = append(runs, run), ""
-		}
-		for _, run := range runs {
-			if len(run) < 5 || before[k] == after[k] {
-				continue
-			}
-			removed := 0
-			for i := range before {
-				removed += strings.Count(before[i], run) - strings.Count(after[i], run)
-			}
-			for _, form := range []string{run, jsonEscaped(run)} {
-				left := bytes.Count(body, []byte(form))
-				if left > 0 && (original == nil || bytes.Count(original, []byte(form))-left < removed) {
+			for i, text := range texts {
+				if escaped, _ := json.Marshal(run); len(run) >= minPhrase && before[k] != after[k] &&
+					(strings.Contains(text, run) || i == 0 && strings.Contains(text, string(escaped[1:len(escaped)-1]))) {
 					return true
 				}
 			}
+			run = ""
 		}
 	}
 	return false
 }
 
 func TestRemovedTextRemainsAnswersAsASearchForEachRun(t *testing.T) {
-	words := []string{"token", "tokens", "max_token", "aaaaa", "aaaaaaa", "aaaaaaaaaa", "ab", "x", "a@b.example", `"q"uote`, "<b>&", "ééé", "日本語", "\xffbad\xff", "to\\ken", "[R]"}
+	words := []string{"token", "tokens", "max_token", "aaaaa", "aaaaaaa", "aaaaaaaaaa", "ab", "x", "a@b.example", `"q"uote`, "<b>&", "ééé", "日本語", "\ufffdbad", "to\\ken", "[R]"}
 	rng := rand.New(rand.NewSource(1))
 	text := func() string {
 		var b strings.Builder
@@ -60,12 +53,16 @@ func TestRemovedTextRemainsAnswersAsASearchForEachRun(t *testing.T) {
 			b.WriteString(words[rng.Intn(len(words))])
 			b.WriteString([]string{" ", " ", "", "\n"}[rng.Intn(4)])
 		}
+		for range max(0, rng.Intn(5)-2) { // a tool's output is often JSON
+			raw, _ := json.MarshalIndent(map[string]any{words[rng.Intn(len(words))]: b.String(), "l": []any{words[rng.Intn(len(words))], 12345}}, "", " ")
+			b.Reset()
+			b.Write(raw)
+		}
 		return b.String()
 	}
 	found := map[bool]int{}
 	for range 30000 {
 		var before, after []string
-		out := text()
 		for range 1 + rng.Intn(3) {
 			was := text()
 			is := was
@@ -74,24 +71,21 @@ func TestRemovedTextRemainsAnswersAsASearchForEachRun(t *testing.T) {
 			}
 			before, after = append(before, was), append(after, is)
 		}
-		body := func(texts []string) []byte {
-			raw, err := json.Marshal(map[string]any{"max_tokens": 1, "input": texts, "other": out})
-			if err != nil {
-				t.Fatal(err)
-			}
-			return raw
-		}
-		original, sent := body(before), body(after)
+		sent := after
 		if rng.Intn(3) == 0 {
-			sent = original // no rewrite was written
+			sent = before // no rewrite was written
 		}
-		if rng.Intn(3) == 0 {
-			original = nil
+		body, err := json.Marshal(map[string]any{"max_tokens": 1, "input": sent, "other": text()})
+		if err != nil {
+			t.Fatal(err)
 		}
-		want := slowTextRemains(original, sent, before, after)
-		got, err := removedTextRemains(context.Background(), original, sent, before, after)
+		want := slowTextRemains(body, before, after, true)
+		if !want && slowTextRemains(body, before, after, false) {
+			t.Fatalf("the strings of the body do not hold what the body does: %s", body)
+		}
+		got, err := removedTextRemains(context.Background(), body, before, after)
 		if err != nil || got != want {
-			t.Fatalf("got %v, %v, want %v\noriginal %s\nsent %s\nbefore %q\nafter %q", got, err, want, original, sent, before, after)
+			t.Fatalf("got %v, %v, want %v\nbody %s\nbefore %q\nafter %q", got, err, want, body, before, after)
 		}
 		found[want]++
 	}
@@ -100,21 +94,56 @@ func TestRemovedTextRemainsAnswersAsASearchForEachRun(t *testing.T) {
 	}
 }
 
+func TestRemovedWordsRemain(t *testing.T) {
+	for _, tc := range []struct {
+		name, original, sent, before, after string
+		want                                bool
+	}{
+		{name: "taken out", original: `{"max_tokens":9,"t":"my token"}`, sent: `{"max_tokens":9,"t":"my [R]"}`, before: "my token", after: "my [R]"},
+		{name: "not taken out", original: `{"t":"my token"}`, sent: `{"t":"my token"}`, before: "my token", after: "my [R]", want: true},
+		{name: "also where no check reads", original: `{"t":"my token","user":"token"}`, sent: `{"t":"my [R]","user":"token"}`, before: "my token", after: "my [R]"},
+		{name: "in one of two places", original: `{"t":["my token","my token"]}`, sent: `{"t":["my [R]","my token"]}`, before: "my token my token", after: "my [R] my [R]", want: true},
+		{name: "escaped by the client", original: `{"t":"M\u00fcller R\u0026D a\/b"}`, sent: `{"t":"M\u00fcller R\u0026D a\/b"}`, before: "Müller R&D a/b", after: "[R] R&D a/b", want: true},
+		{name: "escaped by the client, written unescaped", original: `{"t":"M\u00fcllers und M\u00fcller"}`, sent: `{"t":"Müllers und [R]"}`, before: "Müllers und Müller", after: "Müllers und [R]"},
+		{name: "a line break between", original: `{"t":"falcon\ncondor"}`, sent: `{"t":"falcon\ncondor"}`, before: "falcon\ncondor", after: "[R]\n[R]", want: true},
+		{name: "a short word", original: `{"t":"my ab"}`, sent: `{"t":"my ab"}`, before: "my ab", after: "my [R]", want: true},
+		{name: "a word that the mask holds", original: `{"t":"block it"}`, sent: `{"t":"block it"}`, before: "block it", after: "[REDACTED:blocklist] it", want: true},
+		{name: "a symbol", original: `{"t":"my 🦅"}`, sent: `{"t":"my 🦅"}`, before: "my 🦅", after: "my [R]", want: true},
+		{name: "a symbol taken out", original: `{"t":"my 🦅"}`, sent: `{"t":"my [R]"}`, before: "my 🦅", after: "my [R]"},
+		{name: "a number", original: `{"t":{"card":4111111111111111}}`, sent: `{"t":{"card":4111111111111111}}`, before: `{"card":4111111111111111}`, after: `{"card":"[R]"}`, want: true},
+		{name: "arguments that are an object in the body", original: `{"in":{"k":"M\u00fc x"},"u":"u00fc M"}`, sent: `{"in":{"k":"[R] x"},"u":"u00fc M"}`, before: `{"k":"M\u00fc x"}`, after: `{"k":"[R] x"}`},
+		{name: "arguments that are a string in the body", original: `{"in":"{\"k\":\"M\\u00fc x\"}"}`, sent: `{"in":"{\"k\":\"M\\u00fc x\"}"}`, before: `{"k":"M\u00fc x"}`, after: `{"k":"[R] x"}`, want: true},
+		{name: "a body that is no JSON", original: `my token`, sent: `my token`, before: "my token", after: "my [R]", want: true},
+		{name: "nothing taken out", original: `{"t":"my token"}`, sent: `{"t":"my token"}`, before: "my token", after: "my token"},
+	} {
+		got, err := removedWordsRemain(context.Background(), []byte(tc.original), []byte(tc.sent), []string{tc.before}, []string{tc.after})
+		if got != tc.want || err != nil {
+			t.Errorf("%s: got %v, %v, want %v", tc.name, got, err, tc.want)
+		}
+	}
+}
+
 // remainsCase is a request of about n bytes and what a check makes of it.
 func remainsCase(kind string, n int) (original, sent []byte, before, after []string) {
-	field := "max_out"
-	if strings.HasSuffix(kind, "a field of that name") {
-		field = "max_tokens"
-	}
 	var was, is strings.Builder
 	size := 0
+	if kind == "one long value" { // that begins as the rest of the text does
+		was.WriteString(strings.Repeat("a", n/3) + "@example.com ")
+		is.WriteString("[REDACTED] ")
+	}
 	for i := 0; size < n; i++ {
 		removed := "token"
 		if strings.HasPrefix(kind, "different values") {
 			removed = fmt.Sprintf("user%d@example.com", i)
+		} else if kind == "one long value" {
+			removed = strings.Repeat("a", 2*n/3)
 		}
 		fmt.Fprintf(&was, "%s x%d ", removed, i%7)
-		fmt.Fprintf(&is, "[REDACTED] x%d ", i%7)
+		if kind == "one long value" {
+			fmt.Fprintf(&is, "%s x%d ", removed, i%7)
+		} else {
+			fmt.Fprintf(&is, "[REDACTED] x%d ", i%7)
+		}
 		size += len(removed) + 4
 		if strings.HasSuffix(kind, "short messages") || size >= n {
 			before, after = append(before, was.String()), append(after, is.String())
@@ -123,61 +152,43 @@ func remainsCase(kind string, n int) (original, sent []byte, before, after []str
 		}
 	}
 	body := func(texts []string) []byte {
-		raw, _ := json.Marshal(map[string]any{"model": "m", field: 5, "input": texts})
+		raw, _ := json.Marshal(map[string]any{"token": 5, "input": texts})
 		return raw
 	}
 	return body(before), body(after), before, after
 }
 
-var remainsKinds = []string{"one word", "one word and a field of that name", "different values", "one word, short messages", "different values, short messages"}
+var remainsKinds = []string{"one word", "different values", "one word, short messages", "different values, short messages", "one long value"}
 
-// One search for each run takes minutes for these.
-func TestRemovedTextRemainsReadsLongTextsOnce(t *testing.T) {
+// A search for each run takes minutes for these.
+func TestRemainingTextIsLookedForInOnePass(t *testing.T) {
 	for _, kind := range remainsKinds {
 		original, sent, before, after := remainsCase(kind, 1<<20)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		if remains, err := removedTextRemains(ctx, original, sent, before, after); remains || err != nil {
-			t.Errorf("%s: got %v, %v", kind, remains, err)
+		if remains, err := removedWordsRemain(ctx, original, sent, before, after); remains || err != nil {
+			t.Errorf("%s, words: got %v, %v", kind, remains, err)
+		}
+		if remains, err := removedTextRemains(ctx, sent, before, after); remains != strings.HasPrefix(kind, "one word") || err != nil {
+			t.Errorf("%s, text: got %v, %v", kind, remains, err)
 		}
 		cancel()
 	}
 }
 
-// longRunRedactor takes out words of the letter a. The search for them in a
-// text of many such words, each a part of the next, is slow.
-type longRunRedactor struct{ secretRedactor }
+// ownRewriter always rewrites the request, as pii-detection with a remediation
+// does.
+type ownRewriter struct{ secretRedactor }
 
-func (g longRunRedactor) Check(_ context.Context, in *CheckInput) *CheckResult {
-	g.runs.Add(1)
-	words := strings.Fields(contentString(in.Request.Messages[0].Content))
-	for i, w := range words {
-		if w[0] == 'a' {
-			words[i] = "***"
-		}
-	}
-	in.Request.Messages[0].Content, _ = json.Marshal(strings.Join(words, " "))
-	return &CheckResult{Score: 1, InputRewritten: true, Message: "found"}
-}
+func (ownRewriter) RewritesRequest() bool { return true }
 
-// ownLongRunRedactor always rewrites the request, as pii-detection with a
-// remediation does.
-type ownLongRunRedactor struct{ longRunRedactor }
+// longWire has a body that takes long to read.
+type longWire struct{ kpWire }
 
-func (ownLongRunRedactor) MutatesInput() bool    { return true }
-func (ownLongRunRedactor) RewritesRequest() bool { return true }
-
-func contentString(raw json.RawMessage) (text string) {
-	_ = json.Unmarshal(raw, &text)
-	return text
-}
+func (w *longWire) Body() []byte { return []byte("[" + strings.Repeat("1,", 12<<20) + w.sent + "]") }
 
 // The search for text that remains stops at the check's time limit, and that
 // is a failure of the run that confirms the rewrite.
 func TestKeyPolicyRedactWhoseSearchTakesTooLong(t *testing.T) {
-	var long strings.Builder
-	for i := 5; i < 1000; i++ {
-		long.WriteString(strings.Repeat("a", i) + " x ")
-	}
 	for _, tc := range []struct {
 		name, action  string
 		own, failOpen bool
@@ -190,20 +201,20 @@ func TestKeyPolicyRedactWhoseSearchTakesTooLong(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			policy := &tenant.KeyGuardrailPolicy{ID: "p", Name: "P", Mode: "enforce", KeyIDs: []string{"key-a"}, Checks: map[string]*tenant.GuardrailCheck{
 				"secret-detection": {Enabled: true, Action: tc.action}}}
-			var check Guardrail = longRunRedactor{secretRedactor{runs: &atomic.Int32{}}}
+			var check Guardrail = secretRedactor{runs: &atomic.Int32{}}
 			if tc.own {
-				check = ownLongRunRedactor{check.(longRunRedactor)}
+				check = ownRewriter{secretRedactor{own: true, runs: &atomic.Int32{}}}
 			}
-			p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: &tc.failOpen, TimeoutMs: 1000, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}},
+			p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: &tc.failOpen, TimeoutMs: 400, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}},
 				map[string]Guardrail{"secret-detection": check})
 			wire := &longWire{}
-			rc := kpWireContext(long.String(), &wire.kpWire)
+			rc := kpWireContext("my secret", &wire.kpWire)
 			rc.PassThrough = wire
 			defer rc.Release()
 			start := time.Now()
 			res := p.ProcessRequest(context.Background(), rc)
 			if d := time.Since(start); d > 20*time.Second {
-				t.Errorf("took %s with a limit of 1s", d)
+				t.Errorf("took %s with a limit of 400ms", d)
 			}
 			if code := ""; res.Error != nil {
 				code = res.Error.Code
@@ -223,17 +234,14 @@ func TestKeyPolicyRedactWhoseSearchTakesTooLong(t *testing.T) {
 	}
 }
 
-// longWire has a long word of the letter a in its body, in a field that no
-// check reads.
-type longWire struct{ kpWire }
-
-func (w *longWire) Body() []byte { return []byte(w.sent + strings.Repeat("a", 8<<20)) }
-
-func TestRemovedTextRemainsStopsWithItsContext(t *testing.T) {
-	original, sent, before, after := remainsCase("one word", 1<<10)
+func TestTheSearchForRemainingTextStopsWithItsContext(t *testing.T) {
+	original, sent, before, after := remainsCase("different values", 1<<10)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := removedTextRemains(ctx, original, sent, before, after); !errors.Is(err, context.Canceled) {
-		t.Errorf("got %v, want the error of the context", err)
+	if _, err := removedWordsRemain(ctx, original, sent, before, after); !errors.Is(err, context.Canceled) {
+		t.Errorf("words: got %v, want the error of the context", err)
+	}
+	if _, err := removedTextRemains(ctx, sent, before, after); !errors.Is(err, context.Canceled) {
+		t.Errorf("text: got %v, want the error of the context", err)
 	}
 }

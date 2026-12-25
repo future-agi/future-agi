@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
-	"maps"
+	"index/suffixarray"
 	"slices"
 	"sort"
 	"strings"
@@ -475,13 +475,12 @@ func (p *GuardrailPlugin) unwrittenProjectionRewrite(ctx context.Context, rewrit
 	}
 	before := append([]models.Message(nil), owned.Request.Messages...)
 	for _, c := range rewriters {
-		cr, unapplied := p.runWireRewriter(ctx, c.orgCheck, owned, timeout, failOpen)
+		// The run and the search after it share the check's time limit.
+		runCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		cr, unapplied := p.runWireRewriter(runCtx, c.orgCheck, owned, timeout, failOpen)
 		if unapplied != "" {
 			return c, nil, errors.New(unapplied)
-		}
-		client := original
-		if !followsFailOpen(c.orgCheck) {
-			client = nil
 		}
 		var texts, rewritten []string
 		for i, m := range owned.Request.Messages {
@@ -494,9 +493,12 @@ func (p *GuardrailPlugin) unwrittenProjectionRewrite(ctx context.Context, rewrit
 			}
 			texts, rewritten = append(texts, was...), append(rewritten, is[:len(was)]...)
 		}
-		searchCtx, cancel := context.WithTimeout(ctx, timeout)
-		remains, err := removedTextRemains(searchCtx, client, sent, texts, rewritten)
-		cancel()
+		var remains bool
+		if followsFailOpen(c.orgCheck) {
+			remains, err = removedWordsRemain(runCtx, original, sent, texts, rewritten)
+		} else {
+			remains, err = removedTextRemains(runCtx, sent, texts, rewritten)
+		}
 		if followsFailOpen(c.orgCheck) {
 			if err != nil {
 				cr = &CheckResult{FailureAdmitted: failOpen, Score: 1, Message: fmt.Sprintf("guardrail_unavailable: %q", c.name), Err: err}
@@ -531,22 +533,63 @@ func messageTexts(m models.Message) []string {
 	return texts
 }
 
-// removedTextRemains says whether a run of words a rewrite took out of a text
-// (before, against after) is still in body, as written or JSON-escaped. Runs
-// shorter than minPhrase are not looked for. It returns the error of ctx when
-// that ends first.
-//
-// With the body as the client sent it (original), a run that is in body does
-// not remain when it was taken out of body as often as out of the texts: what
-// is left is not in them, such as "token" in the field max_tokens.
-func removedTextRemains(ctx context.Context, original, body []byte, before, after []string) (bool, error) {
-	escaped := map[string]string{} // each run, and as it is in JSON
-	var was, is []string
+// removedWordsRemain says whether words that a rewrite took out of the texts
+// (before, against after) left the body less often than the texts, and are
+// still in it. original is the body as the client sent it. The words are those
+// of the bodies' strings, so one is found whatever JSON makes of the text. It
+// returns the error of ctx when that ends first.
+func removedWordsRemain(ctx context.Context, original, sent []byte, before, after []string) (bool, error) {
+	var err error
+	each := func(text string, f func(word string)) {
+		if err == nil {
+			err = eachString(ctx, text, false, func(s string) {
+				for word := range strings.FieldsFuncSeq(s, betweenWords) {
+					f(word)
+				}
+			})
+		}
+	}
+	removed, gone, left := map[string]int{}, map[string]int{}, map[string]int{}
 	for k := range before {
-		if k >= len(after) || before[k] == after[k] {
+		if before[k] != after[k] {
+			each(before[k], func(word string) { removed[word]++ })
+			each(after[k], func(word string) { removed[word]-- })
+		}
+	}
+	each(string(original), func(word string) {
+		if removed[word] > 0 {
+			gone[word]++
+		}
+	})
+	each(string(sent), func(word string) {
+		if removed[word] > 0 {
+			gone[word]--
+			left[word]++
+		}
+	})
+	for word := range left {
+		if err == nil && gone[word] < removed[word] {
+			return true, nil
+		}
+	}
+	return false, err
+}
+
+// minPhrase is the length of the shortest run that removedTextRemains looks
+// for: shorter ones are too common to tell.
+const minPhrase = 5
+
+// removedTextRemains says whether a run of words a rewrite took out of a text
+// (before, against after) is anywhere in body, as it is or in one of its
+// strings, whatever the white space between the words. It returns the error of
+// ctx when that ends first.
+func removedTextRemains(ctx context.Context, body []byte, before, after []string) (bool, error) {
+	seen := map[string]bool{}
+	var runs []string
+	for k := range before {
+		if before[k] == after[k] {
 			continue
 		}
-		was, is = append(was, before[k]), append(is, after[k])
 		kept := map[string]bool{}
 		for _, w := range strings.Fields(after[k]) {
 			kept[w] = true
@@ -555,8 +598,9 @@ func removedTextRemains(ctx context.Context, original, body []byte, before, afte
 		endRun := func() {
 			phrase := strings.Join(run, " ")
 			run = run[:0]
-			if _, seen := escaped[phrase]; len(phrase) >= minPhrase && !seen {
-				escaped[phrase] = jsonEscaped(phrase)
+			if len(phrase) >= minPhrase && !seen[phrase] {
+				seen[phrase] = true
+				runs = append(runs, phrase)
 			}
 		}
 		for _, w := range strings.Fields(before[k]) {
@@ -568,48 +612,34 @@ func removedTextRemains(ctx context.Context, original, body []byte, before, afte
 		}
 		endRun()
 	}
-	if len(escaped) == 0 {
+	if len(runs) == 0 {
 		return false, nil
 	}
-	runs := newPhraseCounter(slices.Collect(maps.Keys(escaped)))
-	written := newPhraseCounter(slices.AppendSeq(slices.Clone(runs.phrases), maps.Values(escaped)))
-	inBody, err := written.count(ctx, string(body))
-	if err != nil || slices.Max(inBody) == 0 || original == nil {
-		return err == nil && slices.Max(inBody) > 0, err
-	}
-	inOriginal, err := written.count(ctx, string(original))
-	if err != nil {
+	// The body's texts, one in a line. No run has a line break.
+	var texts bytes.Buffer
+	if err := eachString(ctx, string(body), true, func(s string) {
+		for word := range strings.FieldsSeq(s) {
+			texts.WriteString(word)
+			texts.WriteByte(' ')
+		}
+		texts.WriteByte('\n')
+	}); err != nil {
 		return false, err
 	}
-	inBefore, err := runs.count(ctx, was...)
-	if err != nil {
-		return false, err
+	isThere := func(run []byte) bool { return bytes.Contains(texts.Bytes(), run) }
+	if len(runs) > 16 { // an index costs as much as many searches
+		index := suffixarray.New(texts.Bytes())
+		isThere = func(run []byte) bool { return index.Lookup(run, 1) != nil }
 	}
-	inAfter, err := runs.count(ctx, is...)
-	if err != nil {
-		return false, err
-	}
-	for k, phrase := range runs.phrases {
-		for _, form := range []string{phrase, escaped[phrase]} {
-			n, _ := slices.BinarySearch(written.phrases, form)
-			if inBody[n] > 0 && inOriginal[n]-inBody[n] < inBefore[k]-inAfter[k] {
-				return true, nil
-			}
+	for _, run := range runs {
+		if isThere([]byte(run)) {
+			return true, nil
+		}
+		if ctx.Err() != nil {
+			return false, ctx.Err()
 		}
 	}
 	return false, nil
-}
-
-// jsonEscaped is text as it is inside a JSON string, with <, > and & as
-// written.
-func jsonEscaped(text string) string {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if enc.Encode(text) != nil {
-		return text
-	}
-	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(buf.String()), `"`), `"`)
 }
 
 // refuseKeyPolicyRewrite refuses a request whose Enforce key-policy rewrite

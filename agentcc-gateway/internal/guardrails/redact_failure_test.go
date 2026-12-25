@@ -287,6 +287,8 @@ func TestRealtimeSessionIsRefusedUnderRedact(t *testing.T) {
 	rule := config.GuardrailRuleConfig{Name: "secret-detection", Stage: "pre", Action: "redact"}
 	async, post := rule, rule
 	async.Mode, post.Stage = "async", "post"
+	unbuilt, unbuiltAsync := rule, async
+	unbuilt.Name, unbuiltAsync.Name = "not-registered", "not-registered"
 	key := func(mode string, c *tenant.GuardrailCheck) *tenant.GuardrailConfig {
 		return &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{{ID: "p", Name: "P", Mode: mode, KeyIDs: []string{"key-a"},
 			Checks: map[string]*tenant.GuardrailCheck{"secret-detection": c}}}}
@@ -303,10 +305,13 @@ func TestRealtimeSessionIsRefusedUnderRedact(t *testing.T) {
 	}{
 		{name: "rule", rules: []config.GuardrailRuleConfig{rule}, refuses: true},
 		{name: "rule, async", rules: []config.GuardrailRuleConfig{async}},
+		{name: "rule that cannot be built", rules: []config.GuardrailRuleConfig{unbuilt}, refuses: true},
+		{name: "rule that cannot be built, async", rules: []config.GuardrailRuleConfig{unbuiltAsync}},
 		{name: "rule on answers", rules: []config.GuardrailRuleConfig{post}},
 		{name: "rule, the request says log-only", header: "log-only", rules: []config.GuardrailRuleConfig{rule}},
 		{name: "rule, the org turns it off", rules: []config.GuardrailRuleConfig{rule}, org: org(&tenant.GuardrailCheck{Action: "redact"})},
 		{name: "org", org: org(redact), refuses: true},
+		{name: "org, a check that cannot be built", org: &tenant.GuardrailConfig{Checks: map[string]*tenant.GuardrailCheck{"not-registered": redact}}, refuses: true},
 		{name: "org, fail_open", org: &tenant.GuardrailConfig{FailOpen: new(true), Checks: org(redact).Checks}, refuses: true},
 		{name: "org, the request says log-only", header: "log-only", org: org(redact)},
 		{name: "org, disabled", org: org(&tenant.GuardrailCheck{Action: "redact"})},

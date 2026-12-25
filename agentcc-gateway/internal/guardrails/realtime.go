@@ -343,7 +343,7 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readableArgs .
 			if requested == policy.RequestPolicyStrict {
 				action = ActionBlock
 			}
-			if action == ActionBlock {
+			if bindsRealtime(action) && (action == ActionBlock || rule.Mode != "async") {
 				return nil, realtimeUnsupported("configured guardrail implementation or stage is unavailable")
 			}
 		}
@@ -388,7 +388,7 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readableArgs .
 					continue
 				}
 				if g == nil || (g.Stage() != StagePre && g.Stage() != StagePost) {
-					if action == ActionBlock {
+					if bindsRealtime(action) {
 						return nil, realtimeUnsupported("configured guardrail implementation or stage is unavailable")
 					}
 					continue

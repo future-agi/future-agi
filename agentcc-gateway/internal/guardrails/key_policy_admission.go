@@ -166,6 +166,9 @@ func (p *GuardrailPlugin) refuseKeyPolicyRoute(rc *models.RequestContext, pol *t
 	message := unsupported.code + ": " + unsupported.reason
 	result := &PipelineResult{Blocked: true}
 	p.recordKeyOutcome(result, rc, pol, c, &CheckResult{Message: message}, false)
+	for i := range result.Triggered {
+		result.Triggered[i].Action, result.Triggered[i].Outcome = ActionBlock, "blocked"
+	}
 	storeGuardrailResults(rc, result)
 	rc.Flags.GuardrailTriggered = true
 	rc.Flags.GuardrailRefused = true
