@@ -2793,6 +2793,19 @@ the cost, the credits and the budgets show what these calls use. Nothing is char
 afterwards for calls of the past. **What to do:** look at the budgets of keys that make
 such calls; they are used up faster than before.
 
+### A stream over the Responses API that fails costs what it used
+
+A streamed chat or `/v1/messages` call that goes over the Responses API can fail after a
+part of the answer. The provider then says how many tokens it used. The gateway did not
+read that and settled the call on managed credits as one of which nothing is known, which
+is more. It is settled at the tokens that the provider tells now. A call that fails at
+once costs nothing, as before.
+
+Proof: `TestFailedStreamOverTheResponsesAPICostsTheTokensItReports`.
+
+**Who notices:** organizations on managed credits, when a provider fails in the middle of
+an answer. **What to do:** nothing.
+
 ### A limit refusal says which limit it is, also with a guardrail
 
 - With an enforced guardrail on a key, a request that a gateway limit refused
