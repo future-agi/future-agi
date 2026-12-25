@@ -175,8 +175,8 @@ def entry_detail(entry: Entry, user=None) -> dict:
     }
 
 
-def tombstone(entry: Entry) -> dict:
-    category = entry.removed_category or "publisher's request"
+def tombstone(entry: Entry, category: str | None = None) -> dict:
+    category = category or entry.removed_category or "publisher's request"
     return {
         "tombstone": {
             "ref": f"{entry.publisher.handle}/{entry.name}",

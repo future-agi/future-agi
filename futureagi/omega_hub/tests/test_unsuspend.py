@@ -453,7 +453,7 @@ def test_blocked_files_of_a_yanked_version_do_not_keep_the_entry_away(world):
     assert row["blockedYankedVersions"] == ["first-agent 1.0.0"]
     _act(world, "unsuspend", restoreEntries=True)
     states = dict(Version.objects.values_list("version", "status"))
-    assert states == {"1.0.0": "yanked", "1.1.0": "approved"}
+    assert states == {"1.0.0": "removed", "1.1.0": "approved"}
     assert (_status("first-agent"), _active(old), _active(new)) == ("listed", 1, 0)
 
 

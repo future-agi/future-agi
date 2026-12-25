@@ -103048,6 +103048,8 @@ export type OmegaHubV1ReviewEntriesRestoreCreateBody = {
   note: string;
   /** The time in the tombstone the maintainer read; 409 when the entry has changed since */
   removedAt?: string;
+  /** The versions that the tombstone named; they stay off the Hub, and it is 409 when there are others */
+  blockedVersions?: string[];
 };
 
 export type OmegaHubV1ReviewEntriesUnrankCreateBodyReason =

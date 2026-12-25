@@ -84709,6 +84709,12 @@ export const OmegaHubV1ReviewEntriesRestoreCreateBody = zod.object({
     .describe(
       "The time in the tombstone the maintainer read; 409 when the entry has changed since",
     ),
+  blockedVersions: zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "The versions that the tombstone named; they stay off the Hub, and it is 409 when there are others",
+    ),
 });
 
 export const OmegaHubV1ReviewEntriesUnrankCreateParams = zod.object({
