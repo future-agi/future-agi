@@ -32,6 +32,12 @@ no test is not listed here as a feature.
 
 ### The schema of an answer reaches every provider that takes one
 
+- **Wrong answers before, with the response cache on:** two requests of a Messages
+  client that differed only in the schema of the answer (`output_config.format`)
+  shared one cached answer, when the model is not a Claude model reached natively.
+  The second one got JSON in the shape of the first one's schema. The same held
+  for the `responseJsonSchema` of a Gemini client. The schema is now part of the
+  request that is sent and of the cache key.
 - A schema that a client asked its answer to follow was lost on the way to some
   providers, and the answer came back as free text or as JSON of any shape. Now
   it is sent:
@@ -51,8 +57,10 @@ no test is not listed here as a feature.
 - What to look for: a Messages or Gemini client that asks for a schema from a
   model without structured output now gets the refusal that a chat client gets,
   and so does one whose organization switched Response Schema off for the model.
-  The schema counts as input tokens. Two requests that differ only in the schema
-  no longer share a cached answer.
+  The schema counts as input tokens, also in the hold for a managed price.
+- The answer to a Messages client whose request is translated for another provider
+  now also names the request fields that have no place there, for example
+  `service_tier_unsupported`, `container_unsupported` or `mcp_servers_unsupported`.
 
 ### An event from a connected app waits while its receiver is away
 
