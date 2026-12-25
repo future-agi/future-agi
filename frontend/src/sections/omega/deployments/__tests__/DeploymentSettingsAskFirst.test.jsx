@@ -28,7 +28,9 @@ afterEach(() => {
 const deployment = detailView({
   name: "greeter",
   liveRevision: 2,
-  previousTokenExpiresAt: "2027-01-01T00:00:00Z",
+  url: "https://greeter.example.com",
+  urlReach: "network",
+  previousTokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
   privateRegistry: {
     scope: "@acme",
     host: "npm.example.com",
@@ -127,7 +129,13 @@ const reads = {
   getPreviewSettings: async () => ({ enabled: true, secrets: "none" }),
   listPreviews: async () => [],
   listAlerts: async () => [
-    { id: "al-1", metric: "error_rate", threshold: 0.05, windowMinutes: 5 },
+    {
+      id: "al-1",
+      metric: "error_rate",
+      threshold: 0.05,
+      windowMinutes: 5,
+      notificationSubscriptionId: "sub-1",
+    },
     { id: "al-2", kind: "event", events: ["failed"] },
   ],
   listAlertNotificationTargets: async () => [],
@@ -156,9 +164,9 @@ const BUTTONS = [
   ],
   [
     "access",
-    "legacy-token-stop-previous-btn",
+    "earlier-token-stop",
     "stopPreviousToken",
-    "Programs that still use it can no longer call greeter. The new token goes on working.",
+    "Programs that still use it can no longer call greeter. The current token goes on working.",
   ],
   [
     "access",
@@ -245,6 +253,12 @@ const BUTTONS = [
     "This alert tells nobody any more when it happens.",
   ],
   [
+    "health",
+    "alert-delete-al-2",
+    "deleteAlert",
+    "This alert sends no message. After this the page does not show it any more.",
+  ],
+  [
     "resources",
     "private-registry-clear",
     "updatePrivateRegistry",
@@ -304,7 +318,7 @@ describe("what the settings take away", () => {
     [
       "automation",
       "notification-delete-notif-4",
-      "Email to ada@example.com, acc-2: failed, rolled back.",
+      "Email to ada@example.com, a member who cannot get email: failed, rolled back.",
     ],
     ["access", "access-key-rotate-key-1", "a new secret for backend?"],
     ["automation", "deploy-hook-rotate-hook-1", "the deploy hook release?"],

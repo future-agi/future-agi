@@ -2,10 +2,10 @@ package cache
 
 import (
 	"log/slog"
-	"math"
 	"reflect"
 	"runtime/debug"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -13,10 +13,6 @@ const (
 	// entryOverhead is the memory an entry holds beside its reply and its
 	// strings: the entry, its place in the order and its slot in the index.
 	entryOverhead = 256
-
-	// minDefaultMaxBytes is the default limit when the process has no Go memory
-	// limit to take a share of, and the least that share may be.
-	minDefaultMaxBytes = 64 << 20
 
 	// suspectMaxBytes is where a configured limit is taken for a wrong unit: a
 	// number meant as MiB stays below it up to 1 TiB, one meant as KiB up to 1 GiB.
@@ -29,28 +25,8 @@ func storeLimit(setting string, configured int) int64 {
 		slog.Warn("the cache limit is in bytes and very small: replies larger than it are not stored",
 			"setting", setting, "value", configured)
 	}
-	return resolveMaxBytes(configured, goMemoryLimit())
+	return config.CacheMaxBytes(configured, debug.SetMemoryLimit(-1))
 }
-
-// resolveMaxBytes turns a max_size_bytes setting into a store's limit, where 0
-// is no limit. Unset (0) is a quarter of the Go memory limit, which the gateway
-// sets at start from its container's memory: a fixed default would be too much
-// for a small gateway or too little for a large one. Negative is no limit.
-func resolveMaxBytes(configured int, goMemLimit int64) int64 {
-	switch {
-	case configured > 0:
-		return int64(configured)
-	case configured < 0:
-		return 0
-	case goMemLimit == math.MaxInt64:
-		return minDefaultMaxBytes
-	default:
-		return max(goMemLimit/4, minDefaultMaxBytes)
-	}
-}
-
-// goMemoryLimit is the Go memory limit in force, math.MaxInt64 when there is none.
-func goMemoryLimit() int64 { return debug.SetMemoryLimit(-1) }
 
 // responseSize estimates the heap a stored reply holds. It reads lengths, never
 // contents, so its cost does not grow with the length of the texts.

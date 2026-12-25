@@ -651,6 +651,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 
 			chunk, err := state.parseStreamData(data)
+			if state.begun {
+				models.StreamStarted(ctx)
+			}
 			if err != nil {
 				var apiErr *models.APIError
 				if errors.As(err, &apiErr) {

@@ -149,7 +149,7 @@ func ErrRunStopped(scope, reason string) *models.APIError {
 	meta := runMeta(models.LimitSourceRunStop, remedyStartNewRun, scope)
 	meta.Reason = reason
 	return models.ErrPaymentRequired(models.ErrTypePaymentRequired, CodeRunStopped,
-		"This run was stopped ("+reason+"). An Owner or Admin can resume it in Gateway > MCP > Tool calls, or with POST "+RunResumePath(scope)+". "+
+		"This run was stopped ("+reason+"). An Owner or Admin can resume it in Connectors & MCP > Analytics & tool calls > Call log, or with POST "+RunResumePath(scope)+". "+
 			"Or start a new run in a new run scope: a new x-agentcc-budget-scope if the run sends one, "+
 			"else a new x-agentcc-run-id (a runtime token pins the scope, so it needs a new token with a new budget_scope).", meta)
 }

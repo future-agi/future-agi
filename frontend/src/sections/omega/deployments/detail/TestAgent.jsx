@@ -15,6 +15,7 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import Section from "src/components/section";
 
 import { useCanManageDeployments } from "../../code/manageRole";
+import { liveEntries } from "../lib/callExample";
 import {
   deriveDeploymentStatus,
   inMaintenance,
@@ -63,15 +64,6 @@ export function readInput(text, asText = false) {
   } catch (error) {
     return { problem: `This is not valid JSON: ${error.message}` };
   }
-}
-
-/** The entries of the revision that serves; a test runs one of them. */
-function liveEntries(deployment) {
-  const live = servingRevision(deployment);
-  const record = (deployment.revisions || []).find(
-    (item) => item.revision === live,
-  );
-  return (record?.entries || []).filter((entry) => entry?.name);
 }
 
 const showOutput = (output) =>

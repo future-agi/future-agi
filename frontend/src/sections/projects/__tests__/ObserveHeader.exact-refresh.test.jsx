@@ -80,6 +80,8 @@ vi.mock("src/utils/axios", () => ({
   endpoints: {
     project: {
       getTraceForObserveExport: "/tracer/trace/get_trace_export_data/",
+      getSpansForObserveExport:
+        "/tracer/observation-span/get_spans_export_data/",
       projectSessionListExport:
         "/tracer/trace-session/get_trace_session_export_data/",
     },
@@ -758,5 +760,73 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     expect(
       screen.getByRole("link", { name: /Agent:\s*Billing Bot/i }),
     ).toHaveAttribute("href", "/dashboard/agents/connected/agent-42");
+  });
+
+  it("exports spans from get_spans_export_data with span filters and _spans.csv filename on Spans tab", async () => {
+    axios.get.mockResolvedValueOnce({ data: "span_id,name\ns-1,llm\n" });
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:spans");
+    URL.revokeObjectURL = vi.fn();
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    const setAttrSpy = vi.spyOn(HTMLAnchorElement.prototype, "setAttribute");
+
+    try {
+      h.projectDetail = { id: "project-1", name: "billing-prod", source: "traces" };
+      render(
+        <ObserveHeader
+          text="LLM Tracing"
+          selectedTab="spans"
+          filterSpan={[
+            {
+              column_id: "observation_type",
+              filter_config: {
+                filter_type: "text",
+                filter_op: "equals",
+                filter_value: "llm",
+              },
+            },
+          ]}
+          refreshData={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Export CSV (bounded)" }),
+      );
+
+      await waitFor(() =>
+        expect(axios.get).toHaveBeenCalledWith(
+          "/tracer/observation-span/get_spans_export_data/",
+          expect.objectContaining({
+            responseType: "text",
+            params: {
+              project_id: "project-1",
+              filters: JSON.stringify([
+                {
+                  column_id: "observation_type",
+                  filter_config: {
+                    filter_type: "text",
+                    filter_op: "equals",
+                    filter_value: "llm",
+                  },
+                },
+              ]),
+            },
+          }),
+        ),
+      );
+      expect(setAttrSpy).toHaveBeenCalledWith(
+        "download",
+        "billing-prod_spans.csv",
+      );
+    } finally {
+      setAttrSpy.mockRestore();
+      clickSpy.mockRestore();
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+    }
   });
 });

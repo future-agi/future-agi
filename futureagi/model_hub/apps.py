@@ -159,6 +159,8 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "ledger_legacy_backfill_repair",
         "provision_billing_v2_stripe",
         "reconcile_usage_from_event_log",
+        # Ties month rows to their own Stripe invoice (shows only, without --apply).
+        "retie_month_invoices",
         "run_contract_invoicing",
         "start_usage_consumer",
         "sync_v2_retention",

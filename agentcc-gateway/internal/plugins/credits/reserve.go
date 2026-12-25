@@ -3,6 +3,7 @@ package credits
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -31,7 +32,7 @@ func (p *Plugin) reserve(rc *models.RequestContext) *models.APIError {
 	if !est.Priced {
 		return models.ErrForbidden("model pricing is not available for Future AGI credits")
 	}
-	refused, err := p.hold(rc, modelOf(rc), est, billing.ReserveNew)
+	refused, err := p.holdOutput(rc, rc.Provider, modelOf(rc), est, billing.ReserveNew)
 	if err != nil {
 		return ErrBillingUnavailable()
 	}
@@ -47,6 +48,7 @@ func (p *Plugin) ReserveAdd(rc *models.RequestContext, providerID, model string)
 	if rc.Flags.AdmissionDryRun != nil {
 		return true, nil
 	}
+	clearOutputLimit(rc) // also for a hop on the org's own key, which holds nothing
 	if err := p.SealOwned(rc); err != nil {
 		return false, err
 	}
@@ -63,7 +65,7 @@ func (p *Plugin) ReserveAdd(rc *models.RequestContext, providerID, model string)
 	if !est.Priced {
 		return false, nil
 	}
-	refused, err := p.hold(rc, model, est, billing.ReserveAdd)
+	refused, err := p.holdOutput(rc, providerID, model, est, billing.ReserveAdd)
 	if err != nil {
 		return false, err
 	}
@@ -86,11 +88,19 @@ func (p *Plugin) Void(rc *models.RequestContext, reason string) {
 // account returns the 503 account_state_missing and asks the drain to
 // re-push the account. err is the store's failure: managed billing fails
 // closed on it.
+//
+// An ended attempt needs no more than its estimate, unless it reported usage
+// (keepBilledHold). So an attempt's hold first uses what the earlier ones hold
+// above theirs (HoldExcessMicros). An owned hold does not: its ledger settles each
+// attempt at its own hold.
 func (p *Plugin) hold(rc *models.RequestContext, model string, est admission.Estimate, mode billing.ReserveMode) (refused *models.APIError, err error) {
 	if rc.Flags.AdmissionDryRun != nil {
 		return nil, nil
 	}
 	org, micros := orgIDOf(rc), est.Micros
+	if !rc.Billing.Reserved {
+		rc.Billing.HoldExcessMicros, rc.Billing.AttemptExcessMicros = 0, 0
+	}
 	// A changed price-card/source cannot bypass a previously quarantined listing.
 	// This check is also used for ordinary token-priced reservations. Inclusive
 	// reservations additionally confirm their provisional hold at the global fence.
@@ -130,15 +140,19 @@ func (p *Plugin) hold(rc *models.RequestContext, model string, est admission.Est
 			rc.Billing.OwnedAttemptID = attemptID
 		}
 	} else {
+		micros = max(micros-rc.Billing.HoldExcessMicros, 0)
 		res, err = p.orgLedger.Reserve(context.Background(), org, rc.RequestID, micros, p.settings.holdTTL(), mode)
 	}
 	if err != nil {
 		slog.Error("managed credits: reserve failed; refusing the managed request", "request_id", rc.RequestID, "org_id", org, "error", err)
+		if errors.Is(err, billing.ErrUnavailable) && !errors.Is(err, billing.ErrNotSent) {
+			p.unconfirmed(rc, org)
+		}
 		return nil, err
 	}
 	switch res.Status {
 	case billing.ReserveOK:
-		p.held(rc, org, est, res.Account)
+		p.held(rc, org, est, micros, res.Account)
 		return nil, nil
 	case billing.ReserveNoAccount:
 		if err := p.orgLedger.MarkNeedsPush(context.Background(), org); err != nil {
@@ -146,22 +160,40 @@ func (p *Plugin) hold(rc *models.RequestContext, model string, est admission.Est
 		}
 		return errAccountMissing(p.settings.retryAfterSec()), nil
 	default:
-		return refusal(res.Status, micros, res.Account, p.settings.GrantOnlyCredits), nil
+		return refusal(res.Status, est.Micros, res.Account, p.settings.GrantOnlyCredits), nil
 	}
 }
 
-// held records a hold on rc. The request's first hold registers the
-// finalizer that voids it on any exit path nothing settled it on.
-func (p *Plugin) held(rc *models.RequestContext, org string, est admission.Estimate, acct billing.Account) {
+// held records est's hold on rc, for which the ledger added micros. The
+// request's first hold registers the finalizer that voids it on any exit path
+// nothing settled it on.
+func (p *Plugin) held(rc *models.RequestContext, org string, est admission.Estimate, micros int64, acct billing.Account) {
 	first := !rc.Billing.Reserved
-	rc.Billing.Reserved = true
-	rc.Billing.HoldMicros += est.Micros
+	rc.Billing.Reserved, rc.Billing.HoldUnconfirmed = true, false
+	rc.Billing.HoldMicros += micros
+	rc.Billing.HoldExcessMicros += micros - est.Micros
 	rc.Billing.AttemptHoldMicros, rc.Billing.UnansweredMicros = est.Micros, est.UnansweredMicros
 	available := acct.AvailableMicros()
 	rc.Billing.CreditsRemainingMicros = &available
 	if first {
 		rc.AddFinalizer(func() { p.voidOnExit(rc, org) })
 	}
+}
+
+// unconfirmed voids, when the request ends, a hold that the ledger may have
+// taken without the gateway hearing of it. Not at once: a void closes the
+// request's id, and a fallback hop may still hold on it. Such a hop's hold ends
+// both. Reserved stays false: nothing here says that the org pays for the call.
+func (p *Plugin) unconfirmed(rc *models.RequestContext, org string) {
+	if rc.Billing.Reserved || rc.Billing.HoldUnconfirmed || p.orgLedger.Ledger() == nil {
+		return
+	}
+	rc.Billing.HoldUnconfirmed = true
+	rc.AddFinalizer(func() {
+		if rc.Billing.HoldUnconfirmed {
+			p.void(rc, org, "hold_unconfirmed")
+		}
+	})
 }
 
 // primaryEstimate is the request's hold: the highest card in its endpoint
@@ -214,15 +246,14 @@ func (p *Plugin) estimateAt(rc *models.RequestContext, providerID, model string,
 	return est
 }
 
-// defaultMaxOut is the output a request with no max_tokens is held for:
+// defaultMaxOut is the least output a request with no max_tokens is held for:
 // min(the model's max output, the org's default_max_tokens_estimate or
-// managed.reserve_default_output_tokens).
+// managed.reserve_default_output_tokens). holdOutput holds for more when the
+// balance allows it.
 func (p *Plugin) defaultMaxOut(rc *models.RequestContext, providerID, model string) int {
 	configured := p.settings.ReserveDefaultOutputTokens
-	if p.orgMaxTokens != nil {
-		if n := p.orgMaxTokens(orgIDOf(rc)); n > 0 {
-			configured = n
-		}
+	if n := p.orgEstimate(rc); n > 0 {
+		configured = n
 	}
 	modelMax := 0
 	if p.maxOutput != nil {

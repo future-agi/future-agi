@@ -71,13 +71,14 @@ func checkCatalogState(c *checker) (string, string) {
 // list of globs replaces the default.
 const ThoughtSignatureFromGeneration = 3
 
-// checkToolHistory is rule 10: Gemini 3+ models require a thought signature on
-// earlier assistant tool calls. Explicit native Gemini/Vertex routes whose
-// adapter supports Google's skip_thought_signature_validator fallback sentinel
-// are allowed even when client frameworks replay unsigned OpenAI-compatible
-// tool_call ids; Auto candidates (so auto-routing prefers natively compatible
-// models without synthetic fallback) and Aggregator (OpenRouter) routes still
-// require signed tool history.
+// checkToolHistory is rule 10: Gemini 3+ models require a thought signature in
+// every earlier assistant message that calls tools. Explicit native
+// Gemini/Vertex routes whose adapter supports Google's
+// skip_thought_signature_validator fallback sentinel are allowed even when
+// client frameworks replay unsigned OpenAI-compatible tool_call ids; Auto
+// candidates (so auto-routing prefers natively compatible models without
+// synthetic fallback) and Aggregator (OpenRouter) routes still require signed
+// tool history.
 func checkToolHistory(c *checker) (string, string) {
 	if !needsThoughtSignature(c.in.Model, c.in.ThoughtSignatureModels) {
 		return "", ""
@@ -88,7 +89,7 @@ func checkToolHistory(c *checker) (string, string) {
 	if !hasUnsignedToolCall(c.in.Request, c.in.Aggregator) {
 		return "", ""
 	}
-	return CodeToolHistoryIncompatible, "model " + c.in.Model + " needs a thought signature on every earlier tool call, and this transcript's tool calls have none"
+	return CodeToolHistoryIncompatible, "model " + c.in.Model + " needs a thought signature in every earlier assistant message that calls tools, and this transcript has a message without one"
 }
 
 // needsThoughtSignature reports whether model is in the thought-signature
@@ -146,24 +147,20 @@ func hasUnsignedToolCall(req *models.ChatCompletionRequest, aggregator bool) boo
 		if m.Role != "assistant" || len(m.ToolCalls) == 0 {
 			continue
 		}
-		if aggregator {
-			// Gemini signs a parallel-call group, not every sibling. Never
-			// carry that signature across separate assistant messages.
-			signed := hasOpenRouterGeminiReasoning(m.ReasoningDetails)
-			for _, tc := range m.ToolCalls {
+		// Gemini signs a parallel-call group, not every sibling. Never carry
+		// that signature across separate assistant messages. The native Gemini
+		// adapter restores it from the tool call id it signed, in either of its
+		// id forms. OpenRouter instead restores opaque extra_content or
+		// reasoning_details, never these ids.
+		signed := aggregator && hasOpenRouterGeminiReasoning(m.ReasoningDetails)
+		for _, tc := range m.ToolCalls {
+			if aggregator {
 				signed = signed || hasOpenRouterGeminiSignature(tc.ExtraContent)
+			} else {
+				signed = signed || gemini.IsSignedToolCallID(tc.ID)
 			}
-			if !signed {
-				return true
-			}
-			continue
 		}
-		// The native Gemini adapter restores the thought signature from the
-		// first tool call id it signed (matching Gemini's parallel-call group
-		// signing semantics, where only call 0 carries a thoughtSignature).
-		// OpenRouter instead restores opaque extra_content or reasoning_details,
-		// never these ids.
-		if !gemini.IsSignedToolCallID(m.ToolCalls[0].ID) {
+		if !signed {
 			return true
 		}
 	}

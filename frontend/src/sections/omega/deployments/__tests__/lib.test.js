@@ -300,6 +300,20 @@ describe("settings form", () => {
     expect(nameProblem("2fast")).toMatch(/starting with a letter/);
   });
 
+  // variable-names.ts and env/index.ts of the server.
+  it.each([
+    "OMEGA_SERVE_TOKEN",
+    "OMEGA_DEPLOY_PUBLIC_ORIGIN",
+    "OMEGA_PLATFORM_CREDENTIAL_DIGEST",
+    "OMEGA_REVISION_CONTROL_DIGEST",
+    "OMEGA_SERVE_RUN_SHARE",
+    "OMEGA_HOSTED_POSTGRES_CA_PATH",
+  ])("refuses %s, which the server sets itself", (key) => {
+    expect(envFromRows([{ key, value: "x" }]).problems[0]).toBe(
+      `${key} is set by the deployment itself.`,
+    );
+  });
+
   it("refuses reserved, repeated and doubly-declared variables", () => {
     const { env, problems } = envFromRows(
       [

@@ -46,7 +46,7 @@ func (v *View) ApplyChecks() error {
 			return err
 		}
 		edits = append(edits, callEdits...)
-		if bytes.Equal(msgs[i].Content, c.read[i]) {
+		if sameContent(msgs[i].Content, c.read[i]) {
 			continue
 		}
 		rewritten, ok := contentText(msgs[i].Content)
@@ -71,10 +71,12 @@ func (v *View) ApplyChecks() error {
 				// Said without the text or where it is: a label may hold
 				// the very text the check rewrote.
 				return fmt.Errorf("a check would change %s, which the gateway sends to the provider as it is: take that text out of it", t.fixed)
-			case !keep[j] && t.part == nil:
+			case !keep[j] && t.part != nil:
+				edits = append(edits, edit{at: t.part, drop: true})
+			case !keep[j] && !t.canEmpty:
 				return fmt.Errorf("message %d: the rewrite of %s cannot be written", i, t.at)
 			case !keep[j]:
-				edits = append(edits, edit{at: t.part, drop: true})
+				edits = append(edits, edit{at: t.at}) // an empty text: what else is in the part stays
 			case shares[j] != t.value:
 				edits = append(edits, edit{at: t.at, value: shares[j], json: t.json})
 			}
@@ -179,30 +181,30 @@ func sameText(got, want []models.Message) error {
 	return nil
 }
 
-// contentText is the text a check reads in a message's content, as
-// pii-detection reads it: a string itself, or the text of the content's text
-// parts, joined with a space.
+// sameContent says whether content is read, the content a message was built
+// with. The copy that an organization's check reads went through JSON, which
+// writes <, >, &, U+2028 and U+2029 as escapes: the same content in other
+// bytes, and no rewrite.
+func sameContent(content, read json.RawMessage) bool {
+	if bytes.Equal(content, read) {
+		return true
+	}
+	a, errA := json.Marshal(content)
+	b, errB := json.Marshal(read)
+	return errA == nil && errB == nil && bytes.Equal(a, b)
+}
+
+// contentText is the text a check reads in a message's content
+// (models.ContentText); ok is false when the content is neither a string nor a
+// list of parts.
 func contentText(raw json.RawMessage) (string, bool) {
 	if len(raw) == 0 {
 		return "", true
 	}
-	if s, ok := asString(raw); ok {
-		return s, true
+	if text, ok := models.ContentText(raw); ok {
+		return text, true
 	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if json.Unmarshal(raw, &parts) != nil {
-		return "", false
-	}
-	var texts []string
-	for _, p := range parts {
-		if p.Type == "text" && p.Text != "" {
-			texts = append(texts, p.Text)
-		}
-	}
-	return strings.Join(texts, " "), true
+	return "", first(raw) == '['
 }
 
 // split shares rewritten, a message's text after a check rewrote it, among

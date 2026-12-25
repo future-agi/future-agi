@@ -43,6 +43,7 @@ type Plugin struct {
 	mu                sync.RWMutex
 	tenantStore       *tenant.Store
 	modelDB           func() *modeldb.ModelDB
+	modelProviders    func(orgID, model string) []string
 	metrics           *metrics.Registry
 	operatorProviders map[string]tenant.RateLimitBucket
 
@@ -112,6 +113,24 @@ func (p *Plugin) SetModelDB(getter func() *modeldb.ModelDB) {
 	p.mu.Lock()
 	p.modelDB = getter
 	p.mu.Unlock()
+}
+
+// SetModelProviders wires the lookup of the providers that list a model under
+// the very name given, the organization's own and the gateway's.
+func (p *Plugin) SetModelProviders(listing func(orgID, model string) []string) {
+	p.mu.Lock()
+	p.modelProviders = listing
+	p.mu.Unlock()
+}
+
+func (p *Plugin) providersListing(orgID, model string) []string {
+	p.mu.RLock()
+	listing := p.modelProviders
+	p.mu.RUnlock()
+	if listing == nil {
+		return nil
+	}
+	return listing(orgID, model)
 }
 
 // SetMetrics wires the Prometheus metrics registry and registers the

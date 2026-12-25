@@ -180,17 +180,17 @@ func TestNativeGeminiThoughtSignatureFallback(t *testing.T) {
 		}
 	})
 
-	t.Run("native parallel tool calls with unsigned call 0 refused under auto", func(t *testing.T) {
+	t.Run("native parallel tool calls with no signed sibling refused under auto", func(t *testing.T) {
 		req := &models.ChatCompletionRequest{
 			Model: "google/gemini-3.8-flash",
 			Messages: []models.Message{
 				{Role: "user", Content: json.RawMessage(`"Check weather and time"`)},
 				{Role: "assistant", ToolCalls: []models.ToolCall{
-					{ID: "call_sibling_plain", Type: "function", Function: models.FunctionCall{Name: "weather", Arguments: `{}`}},
-					{ID: nativeSignedToolCallID, Type: "function", Function: models.FunctionCall{Name: "time", Arguments: `{}`}},
+					{ID: "call_sibling_plain_0", Type: "function", Function: models.FunctionCall{Name: "weather", Arguments: `{}`}},
+					{ID: "call_sibling_plain_1", Type: "function", Function: models.FunctionCall{Name: "time", Arguments: `{}`}},
 				}},
-				{Role: "tool", ToolCallID: "call_sibling_plain", Content: json.RawMessage(`"Sunny"`)},
-				{Role: "tool", ToolCallID: nativeSignedToolCallID, Content: json.RawMessage(`"12:00"`)},
+				{Role: "tool", ToolCallID: "call_sibling_plain_0", Content: json.RawMessage(`"Sunny"`)},
+				{Role: "tool", ToolCallID: "call_sibling_plain_1", Content: json.RawMessage(`"12:00"`)},
 			},
 		}
 		in := byokIn(nil)
@@ -200,7 +200,7 @@ func TestNativeGeminiThoughtSignatureFallback(t *testing.T) {
 		in.Aggregator = false
 		in.SupportsThoughtSignatureFallback = true
 		if got := Check(&in); got.OK || got.Code != CodeToolHistoryIncompatible {
-			t.Fatalf("parallel native turn with unsigned call 0 accepted under auto: %+v", got)
+			t.Fatalf("parallel native turn with no signed sibling accepted under auto: %+v", got)
 		}
 	})
 

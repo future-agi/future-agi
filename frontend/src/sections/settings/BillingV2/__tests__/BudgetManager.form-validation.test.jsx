@@ -107,6 +107,16 @@ describe("BudgetManager form validation and UX", () => {
 
     const createBtn = screen.getByRole("button", { name: "Create Budget" });
     expect(createBtn).not.toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText(/^Threshold/), {
+      target: { value: "1,5" },
+    });
+    expect(screen.getByText("Enter a positive number")).toBeInTheDocument();
+    expect(createBtn).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText(/^Threshold/), {
+      target: { value: " 1,000.50 " },
+    });
     fireEvent.click(createBtn);
 
     await waitFor(() =>
@@ -189,5 +199,48 @@ describe("BudgetManager form validation and UX", () => {
       await screen.findByRole("dialog", { name: "Edit Budget" }),
     ).toBeVisible();
     expect(screen.getByText(helperText)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["the name", /^Budget Name/, " Credits cap ", { name: "Credits cap" }],
+    ["the limit", /^Threshold/, "1,000", { threshold_value: "1000" }],
+    ["nothing", /^Threshold/, " 500 ", {}],
+  ])(
+    "sends only what was changed in an edit: %s",
+    async (_what, field, value, sent) => {
+      mount();
+      fireEvent.click(await screen.findByTitle("Edit budget"));
+      fireEvent.change(screen.getByLabelText(field), { target: { value } });
+      fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      await waitFor(() =>
+        expect(state.put).toHaveBeenCalledWith(
+          "/usage/v2/budgets/budget-1/",
+          sent,
+        ),
+      );
+    },
+  );
+
+  it("sends the old limit again when the answer to a new one was lost", async () => {
+    state.put.mockRejectedValueOnce(new Error("Network Error"));
+    mount();
+    fireEvent.click(await screen.findByTitle("Edit budget"));
+    const save = async (value, calls) => {
+      fireEvent.change(screen.getByLabelText(/^Threshold/), {
+        target: { value },
+      });
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Save Changes" }),
+        ).toBeEnabled(),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+      await waitFor(() => expect(state.put).toHaveBeenCalledTimes(calls));
+      return state.put.mock.calls[calls - 1][1];
+    };
+
+    expect(await save("1000", 1)).toEqual({ threshold_value: "1000" });
+    expect(await save("500", 2)).toEqual({ threshold_value: "500" });
   });
 });

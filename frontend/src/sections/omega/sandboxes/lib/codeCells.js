@@ -119,12 +119,21 @@ function addText(outputs, kind, text) {
   return add(outputs, { kind, text, box: last?.box ?? (last?.n ?? -1) + 1 });
 }
 
-/** A result in which there is nothing to see is left out. */
+const isOnlyNote = ({ image, table, text, page }) =>
+  !(image || table || text || page);
+
+/**
+ * A result in which there is nothing to see is left out. A chart that can't be
+ * shown comes in several pieces: they get one note.
+ */
 function addResult(outputs, result) {
   const shown = richResult(result);
-  return showsSomething(shown)
-    ? add(outputs, { kind: "result", result: shown })
-    : outputs;
+  if (!showsSomething(shown)) return outputs;
+  const before = lastOf(outputs)?.result;
+  const isSaid =
+    before?.note === shown.note && isOnlyNote(before) && isOnlyNote(shown);
+  if (isSaid) return outputs;
+  return add(outputs, { kind: "result", result: shown });
 }
 
 function addError(outputs, error) {
@@ -134,11 +143,23 @@ function addError(outputs, error) {
     : outputs;
 }
 
-/** The cell with these outputs, or with the newest of them. */
-const withOutputs = (cell, outputs) =>
-  outputs.length > OUTPUTS_KEPT
-    ? { ...cell, outputs: outputs.slice(-OUTPUTS_KEPT), cut: true }
-    : { ...cell, outputs };
+const isPrinted = ({ kind }) => kind === "stdout" || kind === "stderr";
+
+/**
+ * The cell with these outputs, or with what is kept of them: the oldest text
+ * goes first, so no chart, table or error is lost for the lines after it.
+ */
+function withOutputs(cell, outputs) {
+  let over = outputs.length - OUTPUTS_KEPT;
+  if (over <= 0) return { ...cell, outputs };
+  const newest = outputs.length - 1;
+  const kept = outputs.filter((output, at) => {
+    if (over === 0 || at === newest || !isPrinted(output)) return true;
+    over -= 1;
+    return false;
+  });
+  return { ...cell, outputs: kept.slice(over), cut: true };
+}
 
 /** The outputs as they are drawn: text that belongs together in one list. */
 export function boxesOf(outputs) {
@@ -362,7 +383,11 @@ export function cellNotes(cell) {
         : "Python did not confirm that the code has ended. If the next cell is refused because Python is busy, restart Python; that clears the variables.",
     );
   if (truncated)
-    notes.push("Output was truncated at the sandbox output limit.");
+    notes.push(
+      cell.kernel
+        ? "Output was truncated at the sandbox output limit. A chart or result that came after that is missing too: print less, or save it to a file and download it from Files."
+        : "Output was truncated at the sandbox output limit.",
+    );
   return notes;
 }
 

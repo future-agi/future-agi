@@ -9,7 +9,7 @@ export const DISTRIBUTION_CHART_TYPE = "distribution";
 export const DISTRIBUTION_QUERY_MODE = "distribution";
 
 const DISTRIBUTION_OUTPUT_TYPES = new Set(["SCORE", "NUMERIC"]);
-const DISTRIBUTION_SOURCES = new Set(["traces", "both", "all"]);
+export const TRACE_METRIC_SOURCES = new Set(["traces", "both", "all"]);
 
 export const isDistributionQuery = (queryConfig) =>
   queryConfig?.query_mode === DISTRIBUTION_QUERY_MODE;
@@ -22,7 +22,7 @@ export const isDistributionMetric = (metric) => {
   ).toUpperCase();
   return (
     ["eval_metric", "evalMetric"].includes(type) &&
-    DISTRIBUTION_SOURCES.has(metric?.source || "traces") &&
+    TRACE_METRIC_SOURCES.has(metric?.source || "traces") &&
     DISTRIBUTION_OUTPUT_TYPES.has(outputType)
   );
 };
@@ -1435,4 +1435,67 @@ export function buildHorizontalBarRows(chartSeries = [], { stacked = false } = {
     1,
   );
   return { rows, maxVal };
+}
+
+const UTC_MONTH_NAMES = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+function padTwo(n) {
+  return String(n).padStart(2, "0");
+}
+
+/**
+ * Format a UTC time-bucket timestamp (epoch ms, ISO string, or Date) using UTC
+ * calendar components so chart tooltips, tables, and exports match the
+ * backend's UTC bucket boundaries in every browser timezone.
+ */
+export function formatUtcBucketTimestamp(value, pattern) {
+  if (value == null || value === "") return "";
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+
+  const year = date.getUTCFullYear();
+  const monthIdx = date.getUTCMonth();
+  const monthName = UTC_MONTH_NAMES[monthIdx];
+  const day = date.getUTCDate();
+  const hours = padTwo(date.getUTCHours());
+  const minutes = padTwo(date.getUTCMinutes());
+
+  switch (pattern) {
+    case "HH:mm":
+      return `${hours}:${minutes}`;
+    case "MMM d, HH:mm":
+      return `${monthName} ${day}, ${hours}:${minutes}`;
+    case "MMM yyyy":
+      return `${monthName} ${year}`;
+    case "MMM d":
+      return `${monthName} ${day}`;
+    case "MMM dd, yyyy":
+      return `${monthName} ${padTwo(day)}, ${year}`;
+    case "yyyy-MM-dd":
+      return `${year}-${padTwo(monthIdx + 1)}-${padTwo(day)}`;
+    case "'W'w MMM d": {
+      const jan1 = Date.UTC(year, 0, 1);
+      const jan1Day = new Date(jan1).getUTCDay();
+      const dayOfYear = Math.floor(
+        (Date.UTC(year, monthIdx, day) - jan1) / 86400000,
+      );
+      const week = Math.floor((dayOfYear + jan1Day) / 7) + 1;
+      return `W${week} ${monthName} ${day}`;
+    }
+    default:
+      return `${monthName} ${day}`;
+  }
 }

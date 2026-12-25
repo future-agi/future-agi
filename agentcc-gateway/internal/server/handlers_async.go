@@ -134,6 +134,11 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 	// Async jobs always produce full stored responses; never replay HTTP
 	// conditional revalidation headers into the background worker.
 	stripEdgeRevalidation(jobMeta)
+	var jobRouting *models.RoutingOptions
+	if rc != nil && hasJobRoutingOptions(&rc.Routing) {
+		r := rc.Routing
+		jobRouting = &r
+	}
 	job := &async.Job{
 		ID:                 async.GenerateJobID(),
 		Status:             async.StatusQueued,
@@ -146,6 +151,7 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 		Request:            queuedReq,
 		Metadata:           jobMeta,
 		CallerMetadataKeys: slices.Clone(rc.CustomMetadataKeys),
+		Routing:            jobRouting,
 		Exec:               h.asyncExecutor(r.Context(), r.Header, rc, provider, orgCfg),
 		CreatedAt:          now,
 		TTL:                ttl,
@@ -351,27 +357,33 @@ func (h *Handlers) DeleteAsyncJob(w http.ResponseWriter, r *http.Request) {
 // asyncWorkerConfig reads the async: section of cfg. A job's org chooses
 // the provider instance it runs on, and the caller its timeout header, so
 // only the operator's config may bound how long a job holds a worker that
-// every org shares. An unset max_job_timeout is the longest timeout cfg gives
-// a request or a provider: server.default_request_timeout, any
-// routing.model_timeouts entry, any providers.*.default_timeout. A job that
-// ran on the gateway's providers before jobs ran on their org's (when the
-// provider's timeout bounded it) is not cut shorter than it was.
+// every org shares.
 func asyncWorkerConfig(cfg *config.Config) async.WorkerConfig {
-	maxJobTimeout := cfg.Async.MaxJobTimeout
-	if maxJobTimeout <= 0 {
-		maxJobTimeout = cfg.Server.DefaultRequestTimeout
-		for _, d := range cfg.Routing.ModelTimeouts {
-			maxJobTimeout = max(maxJobTimeout, d)
-		}
-		for _, p := range cfg.Providers {
-			maxJobTimeout = max(maxJobTimeout, p.DefaultTimeout)
-		}
-	}
 	return async.WorkerConfig{
 		MaxWorkers:       cfg.Async.MaxWorkers,
 		MaxWorkersPerOrg: cfg.Async.MaxWorkersPerOrg,
-		MaxJobTimeout:    maxJobTimeout,
+		MaxJobTimeout:    MaxAsyncJobTimeout(cfg),
 	}
+}
+
+// MaxAsyncJobTimeout is how long an async job may run. An unset max_job_timeout
+// is the longest timeout cfg gives a request or a provider:
+// server.default_request_timeout, any routing.model_timeouts entry, any
+// providers.*.default_timeout. A job that ran on the gateway's providers before
+// jobs ran on their org's (when the provider's timeout bounded it) is not cut
+// shorter than it was.
+func MaxAsyncJobTimeout(cfg *config.Config) time.Duration {
+	if cfg.Async.MaxJobTimeout > 0 {
+		return cfg.Async.MaxJobTimeout
+	}
+	longest := cfg.Server.DefaultRequestTimeout
+	for _, d := range cfg.Routing.ModelTimeouts {
+		longest = max(longest, d)
+	}
+	for _, p := range cfg.Providers {
+		longest = max(longest, p.DefaultTimeout)
+	}
+	return longest
 }
 
 // asyncCallerInfo identifies who submits or reads an async job.
@@ -510,4 +522,21 @@ func storeUnavailableAPIError(feature string, err error) *models.APIError {
 
 func writeStoreUnavailable(w http.ResponseWriter, feature string, err error) {
 	models.WriteError(w, storeUnavailableAPIError(feature, err))
+}
+
+func hasJobRoutingOptions(r *models.RoutingOptions) bool {
+	if r == nil {
+		return false
+	}
+	return r.Provider != nil ||
+		r.Gateway != nil ||
+		len(r.Models) > 0 ||
+		r.Route != "" ||
+		len(r.Plugins) > 0 ||
+		len(r.Transforms) > 0 ||
+		r.Preset != "" ||
+		len(r.Caching) > 0 ||
+		r.SessionID != "" ||
+		r.Effective.ZDR ||
+		r.Effective.DataCollection != ""
 }

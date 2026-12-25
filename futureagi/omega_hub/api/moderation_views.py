@@ -3,7 +3,6 @@ appeals, picks, publisher verification and suspension, and the audit log."""
 
 from __future__ import annotations
 
-from django.db.models import Q
 from rest_framework.response import Response
 
 from accounts.authentication import workspace_read_only
@@ -19,7 +18,14 @@ from omega_hub.models import (
     Publisher,
     Report,
 )
-from omega_hub.services import blocklist, community, moderation, moves, waiting
+from omega_hub.services import (
+    blocklist,
+    community,
+    find_publishers,
+    moderation,
+    moves,
+    waiting,
+)
 
 
 def _entry(handle, name) -> Entry:
@@ -90,11 +96,15 @@ class ReportResolveView(MaintainerView):
             reason=data.get("reason"),
             version=data.get("version"),
         )
+        entry = Entry.objects.select_related("publisher").get(pk=report.entry_id)
         return Response(
             {
                 "id": str(report.pk),
                 "status": report.status,
                 "resolution": report.resolution,
+                # A restore leaves an entry off the Hub that its publisher had unlisted.
+                "entryStatus": entry.status,
+                "publisherDeleted": entry.publisher.erased_at is not None,
             }
         )
 
@@ -111,7 +121,9 @@ class EntryActionView(MaintainerView):
                 user, entry, data.get("category"), data.get("note")
             )
         elif self.hub_action == "restore":
-            entry = moderation.restore_entry(user, entry, data.get("note"))
+            entry = moderation.restore_entry(
+                user, entry, data.get("note"), removed_at=data.get("removedAt")
+            )
         elif self.hub_action == "unrank":
             entry = moderation.unrank(user, entry, data.get("reason"), data.get("note"))
         elif self.hub_action == "rerank":
@@ -290,30 +302,34 @@ class ReviewPublishersView(MaintainerView):
         rows = Publisher.objects.all()
         if request.query_params.get("verification") == "requested":
             rows = rows.filter(verification_request__isnull=False)
-        words = (request.query_params.get("q") or "").replace("\x00", "").strip()
-        if words := words.removeprefix("@"):
-            rows = rows.filter(
-                Q(handle__icontains=words) | Q(display_name__icontains=words)
-            )
         limit = request.query_params.get("limit")
         if limit is not None:
             if not limit.isdecimal() or len(limit) > 9 or int(limit) < 1:
                 raise HubError(
                     "OMEGA_HUB_INVALID", 400, "limit is a whole number above 0"
                 )
-            rows = rows[: int(limit)]
+            limit = int(limit)
+        rows = find_publishers.find(rows, request.query_params.get("q") or "", limit)
+        if limit:
+            rows = rows[:limit]
         return Response([self._row(p) for p in rows])
 
     @staticmethod
     def _row(publisher) -> dict:
-        names = [entry.name for entry in moderation.removed_by_suspension(publisher)]
+        removed = moderation.removed_by_suspension(publisher)
+        blocked = blocklist.blocked_besides(removed)
+        names = [
+            (moderation.called(entry, publisher), entry.pk in blocked)
+            for entry in removed
+        ]
         gone = moderation.files_may_be_gone(publisher)
         return {
             **owned(publisher),
             "verificationRequest": publisher.verification_request,
             # What an unsuspend can bring back, and what it no longer can.
-            "removedBySuspension": [] if gone else names,
-            "tooLateToBringBack": names if gone else [],
+            "removedBySuspension": [n for n, off in names if not off and not gone],
+            "blockedFromComingBack": [n for n, off in names if off and not gone],
+            "tooLateToBringBack": [n for n, _ in names if gone],
         }
 
 

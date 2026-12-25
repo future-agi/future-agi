@@ -21,12 +21,15 @@ const LLMTracingSpanDetailDrawer = ({ refreshGrid }) => {
     refreshGridKeepingRows,
   );
   const [evalFocus, , removeEvalFocus] = useUrlState("evalFocus", false);
-  const { spanDetailDrawerOpen, setSpanDetailDrawerOpen, visibleTraces } =
-    useLLMTracingStoreShallow((state) => ({
-      spanDetailDrawerOpen: state.spanDetailDrawerOpen,
-      setSpanDetailDrawerOpen: state.setSpanDetailDrawerOpen,
-      visibleTraces: state.visibleTraces,
-    }));
+  const {
+    spanDetailDrawerOpen,
+    setSpanDetailDrawerOpen,
+    visibleSpanTraces: visibleTraces,
+  } = useLLMTracingStoreShallow((state) => ({
+    spanDetailDrawerOpen: state.spanDetailDrawerOpen,
+    setSpanDetailDrawerOpen: state.setSpanDetailDrawerOpen,
+    visibleSpanTraces: state.visibleSpanTraces,
+  }));
 
   const traceId = spanDetailDrawerOpen?.trace_id || null;
   const spanId = spanDetailDrawerOpen?.span_id || null;

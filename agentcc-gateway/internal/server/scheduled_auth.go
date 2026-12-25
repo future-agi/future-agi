@@ -459,8 +459,10 @@ func (s *Server) executeScheduled(job *scheduled.ScheduledJob) (json.RawMessage,
 
 	// Force a single response without projecting the messages into Go structs:
 	// chat's inspection boundary must still see unknown fields on the wire.
+	// A map has no order, so each field first gets the value that a chat call
+	// reads, the metadata also the one that counted when the job was submitted.
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(job.Request, &fields); err != nil || fields == nil {
+	if !json.Valid(job.Request) || json.Unmarshal(models.ChatOneKey(job.Request), &fields) != nil || fields == nil {
 		return nil, errors.New("invalid scheduled request")
 	}
 	for name := range fields {

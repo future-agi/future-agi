@@ -54,6 +54,11 @@ type AuthOverride struct {
 	Version   int
 	// Check fences each dispatch against invalidation on any replica.
 	Check func(context.Context) error
+	// Admit is set for a request that is sent outside MCP, whose own checks do not
+	// run. The override has no Header then: Admit lets the request in under the
+	// operator's limits on tool calls and gives the override with the caller's
+	// credential. done must be told whether the request was sent.
+	Admit func(context.Context) (admitted *AuthOverride, done func(sent bool), d *Denial)
 }
 
 // String names the override's headers and hides their values.
@@ -128,6 +133,8 @@ func (l *legacyClient) GetPrompt(ctx context.Context, name string, args json.Raw
 }
 
 func (l *legacyClient) Healthy() bool { return l.c.Healthy() }
+
+func (l *legacyClient) Fault() error { return l.c.Fault() }
 
 func (l *legacyClient) Close() error { return l.c.Close() }
 

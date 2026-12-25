@@ -16,6 +16,7 @@ vi.mock("../../context/useGatewayContext", () => ({
   useGatewayContext: () => ({ gatewayId: "default" }),
 }));
 vi.mock("../../providers/hooks/useGatewayConfig", () => ({
+  useGatewayConfig: () => ({ data: undefined }),
   useProviderHealth: () => ({
     data: {
       providers: [{ name: "openai", models: ["gpt-4o", "gpt-4o-mini"] }],

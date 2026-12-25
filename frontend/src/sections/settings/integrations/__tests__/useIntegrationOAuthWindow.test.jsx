@@ -3,6 +3,7 @@ import { act, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import useIntegrationOAuthWindow, {
   OAUTH_INSTALL_MESSAGE,
+  OAUTH_INSTALL_OUTCOME,
   OAUTH_INSTALL_PENDING,
   OAUTH_INSTALL_WINDOW,
   reportOAuthInstallOutcome,
@@ -317,5 +318,101 @@ describe("useIntegrationOAuthWindow", () => {
     expect(popup.close).toHaveBeenCalled();
     expect(result.current.status).toBe("error");
     expect(result.current.error).toContain("GitHub unavailable");
+  });
+
+  it("recovers the error outcome when the popup closes immediately and drops the BroadcastChannel message", async () => {
+    vi.stubGlobal("BroadcastChannel", function DroppingBroadcastChannel(name) {
+      return { name, onmessage: null, postMessage() {}, close() {} };
+    });
+
+    const popup = makeFakePopup();
+    openSpy.mockReturnValue(popup);
+    mockStartSlackInstall.mockImplementation((_payload, { onSuccess }) =>
+      onSuccess({
+        data: { result: { authorization_url: "https://slack.com/oauth/v2" } },
+      }),
+    );
+    const { result } = renderHook(() => useIntegrationOAuthWindow(), {
+      wrapper,
+    });
+
+    act(() => {
+      result.current.open("slack");
+    });
+    const popupToken = popup.sessionStorage.getItem(OAUTH_INSTALL_WINDOW);
+
+    window.sessionStorage.setItem(OAUTH_INSTALL_WINDOW, popupToken);
+    let handled = false;
+    act(() => {
+      handled = reportOAuthInstallOutcome({
+        platform: "slack",
+        outcome: "error",
+        message: "Could not connect Slack. Please try again.",
+      });
+    });
+    popup.closed = true;
+
+    expect(handled).toBe(true);
+    expect(closeSpy).toHaveBeenCalled();
+
+    await act(async () => {
+      vi.advanceTimersByTime(800);
+      await Promise.resolve();
+    });
+
+    expect(result.current.status).toBe("error");
+    expect(result.current.error).toBe(
+      "Could not connect Slack. Please try again.",
+    );
+    expect(window.localStorage.getItem(OAUTH_INSTALL_OUTCOME)).toBeNull();
+  });
+
+  it("recovers a late outcome after closed status even if BroadcastChannel drops it", async () => {
+    vi.stubGlobal("BroadcastChannel", function DroppingBroadcastChannel(name) {
+      return { name, onmessage: null, postMessage() {}, close() {} };
+    });
+
+    const popup = makeFakePopup();
+    openSpy.mockReturnValue(popup);
+    mockStartSlackInstall.mockImplementation((_payload, { onSuccess }) =>
+      onSuccess({
+        data: { result: { authorization_url: "https://slack.com/oauth/v2" } },
+      }),
+    );
+    const { result } = renderHook(() => useIntegrationOAuthWindow(), {
+      wrapper,
+    });
+
+    act(() => {
+      result.current.open("slack");
+    });
+    const popupToken = popup.sessionStorage.getItem(OAUTH_INSTALL_WINDOW);
+
+    popup.closed = true;
+    await act(async () => {
+      vi.advanceTimersByTime(800);
+      await Promise.resolve();
+    });
+    expect(result.current.status).toBe("closed");
+
+    window.sessionStorage.setItem(OAUTH_INSTALL_WINDOW, popupToken);
+    act(() => {
+      reportOAuthInstallOutcome({
+        platform: "slack",
+        outcome: "error",
+        message: "Could not connect Slack. Please try again.",
+      });
+    });
+
+    await act(async () => {
+      vi.advanceTimersByTime(800);
+      await Promise.resolve();
+    });
+
+    expect(result.current.status).toBe("error");
+    expect(result.current.error).toBe(
+      "Could not connect Slack. Please try again.",
+    );
+    expect(window.localStorage.getItem(OAUTH_INSTALL_OUTCOME)).toBeNull();
   });
 });

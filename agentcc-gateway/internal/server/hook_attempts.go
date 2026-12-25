@@ -174,12 +174,13 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 	}
 	orgCreds := orgCredentials(rc)
 	cred := h.attemptCredential(orgCreds, providerID, credType)
+	loggedKind, loggedReason := recordUnbuiltPrimary(rc, kind, reason)
 	a := rc.AddAttempt(models.Attempt{
 		FinancialID:       financialID,
 		InclusiveIdentity: rc.Billing.InclusiveIdentity,
 		UpstreamKeyID:     rc.Billing.UpstreamKeyID,
-		Kind:              kind,
-		Reason:            reason,
+		Kind:              loggedKind,
+		Reason:            loggedReason,
 		Provider:          providerID,
 		Model:             model,
 		CredentialType:    cred,
@@ -219,13 +220,13 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 				if release != nil {
 					defer release()
 				}
-				run := attemptRun{h: h, rc: rc, ctx: callCtx, id: id, kind: kind, reason: reason, started: started, providerID: providerID, model: model, orgCreds: orgCreds, cred: cred}
+				run := attemptRun{h: h, rc: rc, ctx: callCtx, id: id, kind: loggedKind, reason: loggedReason, started: started, providerID: providerID, model: model, orgCreds: orgCreds, cred: cred}
 				run.finish(resp, usage, err)
 			})
 		}, ""
 	}
 	return callCtx, func(resp any, usage *models.Usage, err error) {
-		run := attemptRun{h: h, rc: rc, ctx: callCtx, id: id, kind: kind, reason: reason, started: started,
+		run := attemptRun{h: h, rc: rc, ctx: callCtx, id: id, kind: loggedKind, reason: loggedReason, started: started,
 			providerID: providerID, model: model, stream: stream, orgCreds: orgCreds, cred: cred}
 		run.finish(resp, usage, err)
 		// After finish read the context's outcome. A stream runs on under
@@ -234,6 +235,38 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 			release()
 		}
 	}, ""
+}
+
+// recordUnbuiltPrimary returns the kind and reason to record the request's
+// first attempt with. When it is made in place of a provider the gateway could
+// not set up (rc.UnbuiltPrimary), it is the model fallback, and that provider
+// goes on the record ahead of it: the same two entries a provider that refuses
+// the connection leaves. Nothing was sent to it (NotSent), so it carries no
+// latency and no charge and does not feed the model's health.
+//
+// Only the record is told so, right before the attempt is added to it. What
+// decides whether the attempt may be sent, and what is held for it, sees the
+// request's first attempt, as it does without a record of the provider.
+func recordUnbuiltPrimary(rc *models.RequestContext, kind models.AttemptKind, reason string) (models.AttemptKind, string) {
+	if kind != models.AttemptPrimary || rc.UnbuiltPrimary == nil {
+		return kind, reason
+	}
+	u := rc.UnbuiltPrimary
+	rc.UnbuiltPrimary = nil
+	rc.AddAttempt(models.Attempt{
+		Kind:           models.AttemptPrimary,
+		Provider:       u.Provider,
+		Model:          u.Model,
+		CredentialType: models.CredentialBYOK,
+		StatusCode:     attemptStatusCode(u.Err),
+		Outcome:        models.OutcomeError,
+		ErrorClass:     u.Class,
+		ErrorOrigin:    u.Origin,
+		ErrorMessage:   routing.AttemptErrorMessage(u.Err),
+		StartedAt:      u.At,
+		NotSent:        true,
+	})
+	return fallbackKind(rc), u.Reason
 }
 
 // holdAttemptBudget holds the attempt's cost against the org's budgets in place
@@ -409,19 +442,33 @@ func (r *attemptRun) feedsHealth(outcome models.AttemptOutcome, class models.Err
 // against it, so a model timeout above the ceiling must read as the ceiling:
 // the request is cut there, and that cut is the node's own time.
 func (h *Handlers) nodeTimeout(model string) time.Duration {
-	return h.clampTimeout(h.nodeModelTimeout(model))
+	return h.clampTimeout(h.nodeModelTimeout(nil, model))
 }
 
 // nodeModelTimeout is nodeTimeout before the ceiling: the config.yaml model
 // timeout, else the server default. Only an async job, which writes no
-// synchronous response, runs to it unclamped (requestTimeout).
-func (h *Handlers) nodeModelTimeout(model string) time.Duration {
-	if mt := h.modelTimeouts.Load(); mt != nil {
-		if d, ok := (*mt)[model]; ok && d > 0 {
-			return d
-		}
+// synchronous response, runs to it unclamped (requestTimeout). orgCfg is the
+// request's org, nil for a call that no provider of the org serves.
+func (h *Handlers) nodeModelTimeout(orgCfg *tenant.OrgConfig, model string) time.Duration {
+	if d, ok := h.configModelTimeout(orgCfg, model); ok {
+		return d
 	}
 	return h.defaultTimeout
+}
+
+// configModelTimeout is the config.yaml timeout of model: of the id as the
+// request names it, else of the model without its provider
+// (orgModelTimeoutFor holds the same rule for an org).
+func (h *Handlers) configModelTimeout(orgCfg *tenant.OrgConfig, model string) (time.Duration, bool) {
+	mt := h.modelTimeouts.Load()
+	if mt == nil {
+		return 0, false
+	}
+	if d := (*mt)[model]; d > 0 {
+		return d, true
+	}
+	d := (*mt)[h.modelWithoutProvider(orgCfg, model)]
+	return d, d > 0
 }
 
 // debugLog logs the finished attempt at debug level, the one view of an
@@ -563,6 +610,7 @@ func (h *Handlers) logUnrecordable(rc *models.RequestContext, kind models.Attemp
 // not feed the model's health.
 func (h *Handlers) recordSkippedHop(rc *models.RequestContext, kind models.AttemptKind, reason, providerID, model string) {
 	class, origin := routing.ClassifyError(routing.SkipHop(nil, reason), 0)
+	kind, _ = recordUnbuiltPrimary(rc, kind, reason)
 	rc.AddAttempt(models.Attempt{
 		Kind:           kind,
 		Reason:         reason,

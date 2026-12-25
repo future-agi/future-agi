@@ -29,6 +29,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from django.conf import settings
 from django.core.cache import cache
 from django.dispatch import Signal
+from urllib3.exceptions import NewConnectionError
 
 from agentcc import mcp_features
 from agentcc.models.org_config import AgentccOrgConfig
@@ -47,6 +48,10 @@ DELIVERY_TTL_SECONDS = 7 * 24 * 3600
 INFLIGHT_LOCK_TTL_SECONDS = 30
 DISPATCH_TIMEOUT_SECONDS = 10.0
 MAX_AGENT_DELIVERIES_INDEX = 200
+# The agent server remembers a dispatch by its key for 24 hours from the first
+# one it got. A dispatch without an answer is not repeated after that, less a
+# margin: the run may have started, and it would start a second time.
+UNANSWERED_REPEAT_SECONDS = 24 * 3600 - 300
 
 logger = logging.getLogger(__name__)
 
@@ -64,10 +69,12 @@ connector_trigger_delivered = Signal()
 class TriggerDispatchError(Exception):
     """Raised when a verified delivery cannot be dispatched to start an agent run."""
 
-    def __init__(self, status: int, code: str) -> None:
+    def __init__(self, status: int, code: str, *, may_run: bool = False) -> None:
         super().__init__(code)
         self.status = status
         self.code = code
+        # The run may have started although this dispatch has no answer.
+        self.may_run = may_run
 
 
 def _omega_ee_base_url() -> str:
@@ -213,6 +220,49 @@ def _extract_dispatched_run_id(body: Any, fallback: str) -> str:
     return fallback
 
 
+def _never_sent(exc: requests.RequestException) -> bool:
+    """Whether no connection was made, so that nothing can have started."""
+    if isinstance(exc, requests.ConnectTimeout):
+        return True
+    reason = getattr(exc.args[0], "reason", None) if exc.args else None
+    return isinstance(reason, NewConnectionError)
+
+
+def _error_of(resp: requests.Response) -> Mapping:
+    try:
+        body = resp.json()
+    except ValueError:
+        return {}
+    error = body.get("error") if isinstance(body, Mapping) else None
+    return error if isinstance(error, Mapping) else {}
+
+
+def _still_in_progress(resp: requests.Response) -> bool:
+    """Whether an earlier dispatch of the same delivery is still being answered."""
+    return _error_of(resp).get("code") == "idempotency_key_in_progress"
+
+
+def _needs_somebody(resp: requests.Response) -> bool:
+    """Whether the agent server refuses the run until somebody changes something.
+
+    Such an event is not kept for a day. A limit that soon frees itself is not meant:
+    the server names a time to try again, too many runs are active, or the
+    messages of the day are used up.
+    """
+    if resp.status_code == 422:
+        return True
+    error = _error_of(resp)
+    if resp.status_code not in (402, 429) or not error or "Retry-After" in resp.headers:
+        return False
+    if error.get("code") == "chat_quota_exhausted":
+        return False
+    detail = error.get("detail")
+    detail = detail if isinstance(detail, Mapping) else {}
+    remedy = detail.get("remedy")
+    action = remedy.get("action") if isinstance(remedy, Mapping) else None
+    return detail.get("dimension") != "concurrentTasks" and action != "free_a_slot"
+
+
 def dispatch_delivery_to_omega_ee(delivery: ConnectorTriggerDelivery) -> str:
     """Start the subscribed agent run on Omega EE via POST /workspace/conversations.
 
@@ -295,7 +345,9 @@ def dispatch_delivery_to_omega_ee(delivery: ConnectorTriggerDelivery) -> str:
             delivery.delivery_id,
             type(exc).__name__,
         )
-        raise TriggerDispatchError(503, "dispatch_unavailable") from exc
+        raise TriggerDispatchError(
+            503, "dispatch_unavailable", may_run=not _never_sent(exc)
+        ) from exc
 
     if 200 <= resp.status_code < 300:
         try:
@@ -311,11 +363,19 @@ def dispatch_delivery_to_omega_ee(delivery: ConnectorTriggerDelivery) -> str:
         delivery.delivery_id,
         resp.status_code,
     )
+    if resp.status_code == 409 and _still_in_progress(resp):
+        raise TriggerDispatchError(503, "dispatch_in_progress", may_run=True)
     if resp.status_code in (400, 404, 409):
         raise TriggerDispatchError(resp.status_code, "dispatch_rejected")
     if resp.status_code in (401, 403):
         raise TriggerDispatchError(502, "dispatch_rejected")
-    raise TriggerDispatchError(503, "dispatch_unavailable")
+    if _needs_somebody(resp):
+        # The gateway knows this code, and gives the event up after 30 seconds.
+        raise TriggerDispatchError(503, "dispatch_refused")
+    # A proxy answers 502 and 504 for a request that the server may have got.
+    raise TriggerDispatchError(
+        503, "dispatch_unavailable", may_run=resp.status_code in (502, 504)
+    )
 
 
 @dataclass(frozen=True)
@@ -696,9 +756,17 @@ def verify_and_accept_delivery(
             sender=ConnectorTriggerDelivery
         )
         if ee_configured:
+            unanswered_key = f"{delivery_key}:unanswered"
+            first = cache.add(unanswered_key, now_unix, timeout=DELIVERY_TTL_SECONDS)
+            since = now_unix if first else cache.get(unanswered_key, now_unix)
+            if now_unix - since >= UNANSWERED_REPEAT_SECONDS:
+                return DeliveryOutcome(status=409, body={"error": "outcome_unknown"})
             try:
                 run_id = dispatch_delivery_to_omega_ee(delivery)
             except TriggerDispatchError as exc:
+                # Only this dispatch is known to have started nothing.
+                if first and not exc.may_run:
+                    cache.delete(unanswered_key)
                 return DeliveryOutcome(status=exc.status, body={"error": exc.code})
             delivery = replace(delivery, run_id=run_id)
             if has_signal_listeners:

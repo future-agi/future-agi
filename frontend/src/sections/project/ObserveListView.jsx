@@ -42,8 +42,6 @@ const EMPTY_MESSAGE = "No projects found";
 
 const SORT_FIELD_MAP = {
   name: "name",
-  issues: "issues",
-  last_active: "updated_at",
 };
 
 function getHealthColor(lastActive, theme) {
@@ -103,7 +101,7 @@ const ObserveListView = forwardRef(
     const [pageSize, setPageSize] = useState(
       OBSERVE_PROJECTS_DEFAULT_VIEW.pageSize,
     );
-    const [sorting, setSorting] = useState([{ id: "last_active", desc: true }]);
+    const [sorting, setSorting] = useState([]);
     const [rowSelection, setRowSelection] = useState({});
 
     useImperativeHandle(ref, () => ({
@@ -114,10 +112,15 @@ const ObserveListView = forwardRef(
     }));
 
     const debouncedSearch = useDebounce(searchQuery.trim(), 500);
-    const sortBy = sorting[0]
-      ? SORT_FIELD_MAP[sorting[0].id] || "updated_at"
-      : "updated_at";
-    const sortOrder = sorting[0]?.desc ? "desc" : "asc";
+    const activeSort = sorting[0];
+    const sortBy = activeSort
+      ? SORT_FIELD_MAP[activeSort.id] ?? OBSERVE_PROJECTS_DEFAULT_VIEW.sortBy
+      : OBSERVE_PROJECTS_DEFAULT_VIEW.sortBy;
+    const sortOrder = activeSort
+      ? activeSort.desc
+        ? "desc"
+        : "asc"
+      : OBSERVE_PROJECTS_DEFAULT_VIEW.sortOrder;
 
     const apiFilters = useMemo(
       () => buildProjectListApiFilters(filters),
@@ -299,10 +302,14 @@ const ObserveListView = forwardRef(
                 </Typography>
               );
             }
-            // Validity-aware fallback: an unparseable last_active must not win over a valid updated_at.
+            // Validity-aware fallback: only fall back to updated_at when the
+            // activity query was not confirmed complete (legacy payloads).
             const activityDate = toValidDate(getValue());
             const parsed =
-              activityDate ?? toValidDate(row.original?.updated_at);
+              activityDate ??
+              (row.original.activity_query_complete === true
+                ? null
+                : toValidDate(row.original?.updated_at));
             const color = getHealthColor(parsed, theme);
             if (!parsed) return null;
             return (

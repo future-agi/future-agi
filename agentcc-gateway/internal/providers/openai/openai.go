@@ -13,6 +13,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -55,6 +57,11 @@ type Provider struct {
 // the same wire format but not the same parameter contract.
 const officialAPIHost = "api.openai.com"
 
+// officialAPIRegions are the domain prefixes of the official API's regional hosts,
+// such as eu.api.openai.com: OpenAI's guide "Data residency", read on 25 December
+// 2026. Each one is named, so that no other host counts as the official API.
+var officialAPIRegions = []string{"us", "eu", "au", "ca", "jp", "in", "sg", "kr", "gb", "ae"}
+
 // Image-generation deltas carry whole base64 images rather than text-sized
 // tokens. Match the non-streaming response budget while retaining a hard per-
 // line bound (including the newline); the scanner still starts with only 64 KiB.
@@ -66,7 +73,15 @@ func isOfficialAPI(baseURL string) bool {
 	if err != nil {
 		return false
 	}
-	return strings.EqualFold(u.Hostname(), officialAPIHost)
+	return IsOfficialHost(u.Hostname())
+}
+
+// IsOfficialHost reports whether host is the official OpenAI API or one of its
+// regional hosts.
+func IsOfficialHost(host string) bool {
+	host = strings.ToLower(host)
+	region, regional := strings.CutSuffix(host, "."+officialAPIHost)
+	return host == officialAPIHost || regional && slices.Contains(officialAPIRegions, region)
 }
 
 // New creates a new OpenAI-compatible provider.
@@ -207,8 +222,10 @@ func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream 
 	reqCopy.Stream = stream
 	p.normalizeMaxTokens(&reqCopy)
 	if p.acceptsMessagePrefix() {
-		for i := range reqCopy.Messages {
-			reqCopy.Messages[i].Prefix = req.Messages[i].Prefix
+		for i := range req.Messages {
+			if req.Messages[i].Prefix { // so the copy has a list of its own
+				reqCopy.Messages[i].Prefix = true
+			}
 		}
 	}
 	if p.isChatOnlyCompat() {
@@ -452,7 +469,46 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing provider response: %v", err))
 	}
 
+	if len(result.Choices) == 0 {
+		if errStatus, ok := embeddedErrorStatus(result.Extra); ok {
+			return nil, p.chatProviderError(actualModel, errStatus, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+		}
+	}
+
 	return &result, nil
+}
+
+// embeddedErrorStatus reports whether an HTTP 200 chat response without choices
+// carries a top-level JSON "error" object, returning its HTTP error status code
+// (400-599) when present or 502 Bad Gateway otherwise.
+func embeddedErrorStatus(extra map[string]json.RawMessage) (int, bool) {
+	raw, ok := extra["error"]
+	if !ok {
+		return 0, false
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return 0, false
+	}
+	var env struct {
+		Code json.RawMessage `json:"code"`
+	}
+	if err := json.Unmarshal(trimmed, &env); err != nil {
+		return 0, false
+	}
+	if len(env.Code) > 0 {
+		var code int
+		if err := json.Unmarshal(env.Code, &code); err == nil && code >= 400 && code <= 599 {
+			return code, true
+		}
+		var codeStr string
+		if err := json.Unmarshal(env.Code, &codeStr); err == nil {
+			if n, err := strconv.Atoi(strings.TrimSpace(codeStr)); err == nil && n >= 400 && n <= 599 {
+				return n, true
+			}
+		}
+	}
+	return http.StatusBadGateway, true
 }
 
 // StreamChatCompletion sends a streaming chat completion request.

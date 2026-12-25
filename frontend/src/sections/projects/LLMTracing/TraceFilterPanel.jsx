@@ -238,7 +238,21 @@ const BASE_TRACE_FILTER_FIELDS = [
 // Users discover custom attributes through the trace catalog, but these row
 // fields belong to the Users registry. Keep their identity and input type
 // authoritative even when that shared catalog publishes a trace-system alias.
-const USER_FILTER_FIELDS = [
+// DateTime64(6) timestamps (activated_at / last_active) are never matched by
+// exact-microsecond "on"/"not on", so narrow them to range and null operators
+// (matching TIMESTAMP_FILTER_FIELD on Traces/Spans).
+export const USER_DATETIME_OPERATORS = [
+  "greater_than",
+  "less_than",
+  "greater_than_or_equal",
+  "less_than_or_equal",
+  "between",
+  "not_between",
+  "is_null",
+  "is_not_null",
+];
+
+export const USER_FILTER_FIELDS = [
   {
     value: "user_id",
     label: "User ID",
@@ -247,8 +261,18 @@ const USER_FILTER_FIELDS = [
   },
   { value: "user_id_type", label: "User ID Type", type: "string" },
   { value: "user_id_hash", label: "User ID Hash", type: "string" },
-  { value: "activated_at", label: "First Active", type: "datetime" },
-  { value: "last_active", label: "Last Active", type: "datetime" },
+  {
+    value: "activated_at",
+    label: "First Active",
+    type: "datetime",
+    operators: USER_DATETIME_OPERATORS,
+  },
+  {
+    value: "last_active",
+    label: "Last Active",
+    type: "datetime",
+    operators: USER_DATETIME_OPERATORS,
+  },
   { value: "num_active_days", label: "Active Days", type: "number" },
   { value: "total_cost", label: "Total Cost ($)", type: "number" },
   { value: "total_tokens", label: "Total Tokens", type: "number" },
@@ -1118,7 +1142,7 @@ const getOperators = (fieldType) => {
 const isNativeIdField = (id, colType) =>
   ID_ONLY_FIELDS.has(id) && isNativeColumnType(colType);
 
-const getOperatorsForFilter = (filter, property) => {
+export const getOperatorsForFilter = (filter, property) => {
   if (
     isNativeIdField(
       filter?.field,
@@ -4687,9 +4711,10 @@ function ValuePicker({
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebounce(search, FILTER_VALUE_SEARCH_DEBOUNCE_MS);
   const valueOptionsListRef = useRef(null);
-  const preserveValueWhitespace =
-    propertyCategory === "annotation" &&
-    ["categorical", "string"].includes(property?.type);
+  // Server-listed picker values are matched verbatim by the backend (no
+  // trimming), so preserve leading/trailing and whitespace-only values across
+  // all picker fields instead of trimming them to a non-matching string.
+  const preserveValueWhitespace = true;
 
   // A property that answers its own value search (the screen reads the
   // options from its own API): the settled search text goes to

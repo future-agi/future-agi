@@ -16,6 +16,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/futureagi/agentcc-gateway/internal/batch/batchtest"
+	"github.com/futureagi/agentcc-gateway/internal/connectortriggers"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/statedir"
 )
@@ -133,6 +134,69 @@ func TestRemoveStoredContentWithoutAFolder(t *testing.T) {
 			uploadedID(t, uploadFile(t, srv, replicaOwnerToken, []byte("again")))
 		})
 	}
+}
+
+// The connector triggers go with the rest, after the files and responses.
+func TestRemoveStoredContentTakesTheTriggers(t *testing.T) {
+	remove := func(t *testing.T, client *redisstate.Client, prefix string, service *connectortriggers.Service) (removedContentView, string) {
+		t.Helper()
+		srv, _ := newSharedStoreReplica(t, "http://127.0.0.1:1", client, prefix)
+		srv.SetConnectorTriggers(service, nil)
+		uploadedID(t, uploadFile(t, srv, replicaOwnerToken, []byte("mine")))
+		w := doReplicaHTTP(srv, http.MethodDelete, "/-/orgs/alpha/stored-content", replicaAdminToken, nil, nil)
+		var answer struct {
+			removedContentView
+			Error struct{ Code string }
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil || (w.Code == http.StatusOK) != (answer.Error.Code == "") {
+			t.Fatalf("%d %s: %v", w.Code, w.Body, err)
+		}
+		return answer.removedContentView, answer.Error.Code
+	}
+	t.Run("redis", func(t *testing.T) {
+		addr := os.Getenv("TEST_REDIS_ADDR")
+		if addr == "" {
+			t.Skip("TEST_REDIS_ADDR is not set")
+		}
+		client, prefix := batchtest.RedisNamespace(t, addr)
+		service := &connectortriggers.Service{Store: redisstate.NewConnectorTriggerStore(client, prefix)}
+		for _, org := range []string{"alpha", "beta"} {
+			if err := service.Update(t.Context(), org, func(state *connectortriggers.State) error {
+				state.Jobs["event-1"] = connectortriggers.Job{ID: "event-1", Org: org}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Cleanup(func() { _, _ = service.RemoveOrg(context.Background(), "beta") })
+		if view, code := remove(t, client, prefix, service); code != "" || view.TriggerEvents != 1 || view.Files != 1 {
+			t.Fatalf("%q %+v", code, view)
+		}
+		for org, want := range map[string]int{"alpha": 0, "beta": 1} {
+			if state, err := service.Snapshot(t.Context(), org); err != nil || len(state.Jobs) != want {
+				t.Errorf("%s: %+v %v, want %d events", org, state, err, want)
+			}
+		}
+	})
+	t.Run("a gateway without redis", func(t *testing.T) {
+		service := &connectortriggers.Service{Store: redisstate.NewConnectorTriggerStore(nil, "")}
+		if view, code := remove(t, nil, "test:stored-content:", service); code != "" || view.TriggerEvents != 0 || view.Files != 1 {
+			t.Fatalf("%q %+v", code, view)
+		}
+	})
+	t.Run("a store that fails", func(t *testing.T) {
+		if _, code := remove(t, nil, "test:stored-content:", &connectortriggers.Service{Store: failingTriggers{}}); code != codeStoredContentLeft {
+			t.Fatalf("code %q", code)
+		}
+	})
+}
+
+type failingTriggers struct {
+	connectortriggers.SnapshotStore
+}
+
+func (failingTriggers) RemoveOrg(context.Context, string, func([]byte) (jobs, endpoints []string, err error)) error {
+	return errors.New("synthetic store failure")
 }
 
 // failingRefusal is a Redis that does not take a refusal, or the end of one.

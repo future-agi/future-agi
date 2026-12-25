@@ -374,29 +374,12 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 			}
 		}
 
-		var holds []*budgetpkg.Reservation
-		result, hold := p.tracker.ReserveBudgetUsers(id.team, id.users, id.keyName, id.model, id.tags, est)
-		if hold != nil {
-			holds = append(holds, hold)
-		}
+		p.startTrackerHolds(rc)
 		// Through an alias, the model named is held to its own per-model
 		// budget too (OME-1005): both must pass.
+		result, hold := p.tracker.ReserveBudgetUsersRouted(ctx, id.team, id.users, id.keyName, rc.Model, id.model, id.tags, est)
 		if requested := rc.Model; requested != id.model && requested != "" {
-			if result.Allowed {
-				reqRes, reqHold := p.tracker.ReserveBudgetUsers(id.team, id.users, id.keyName, requested, id.tags, est)
-				if reqHold != nil {
-					holds = append(holds, reqHold)
-				}
-				result = mergeChecks(asRequested(result, id.model, requested), reqRes)
-			} else {
-				result = mergeChecks(asRequested(result, id.model, requested), p.tracker.CheckBudgetUsers(id.team, id.users, id.keyName, requested, id.tags))
-			}
-		}
-
-		releaseHolds := func() {
-			for _, h := range holds {
-				h.Release()
-			}
+			result = asRequested(result, id.model, requested)
 		}
 
 		if result.Remaining >= 0 {
@@ -408,12 +391,11 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		// A store outage is never reported as an exhausted budget. Ordinary
 		// requests were checked against local counters; video needs the ledger.
 		if result.StoreUnavailable && rc.EndpointType == "video" {
-			releaseHolds()
+			hold.Release()
 			return budgetStoreUnavailable()
 		}
 
 		if !result.Allowed {
-			releaseHolds()
 			rc.Metadata["budget_blocked_by"] = result.BlockedBy
 			if est > 0 {
 				budget := result.BlockedBy
@@ -430,11 +412,8 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 			return pipeline.ResultError(trackerBudgetBlock(trackerScope(result.BlockedBy), result.BlockMsg, result.BlockedPeriod, result.BlockedPeriodStart, p.clock()))
 		}
 
-		if len(holds) > 0 {
-			p.trackerHolds.Store(rc, holds)
-			rc.AddFinalizer(func() {
-				p.releaseTrackerHolds(rc)
-			})
+		if hold != nil {
+			p.addTrackerHold(rc, hold)
 		}
 	}
 
@@ -763,10 +742,11 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 // routed, never the routed target, as the other OME-1005 refusals do
 // (OME-1057). BlockedBy, read only by the audit log, keeps the routed name.
 func asRequested(r budgetpkg.CheckResult, routed, requested string) budgetpkg.CheckResult {
-	if r.Allowed || !strings.HasSuffix(r.BlockedBy, ":model:"+routed) {
+	name := budgetpkg.NodeModel(routed)
+	if r.Allowed || !strings.HasSuffix(r.BlockedBy, ":model:"+name) {
 		return r
 	}
-	r.BlockMsg = strings.ReplaceAll(r.BlockMsg, "'"+routed+"'", "'"+requested+"' as routed")
+	r.BlockMsg = strings.ReplaceAll(r.BlockMsg, "model '"+name+"'", "model '"+requested+"' as routed")
 	return r
 }
 
@@ -850,10 +830,41 @@ func (p *Plugin) getCounterSpend(bc *orgBudgetCounter, period string, now time.T
 	return bc.totalSpend, ms
 }
 
+// startTrackerHolds lets the request hold from here on; before, CheckHop only
+// reads. Until then the request may be handed to a copy (an async job), which
+// would count its hold as another call's. The holds of an earlier run of the
+// plugin go first.
+func (p *Plugin) startTrackerHolds(rc *models.RequestContext) {
+	p.releaseTrackerHolds(rc)
+	p.trackerHolds.Store(rc, []*budgetpkg.Reservation(nil))
+	rc.AddFinalizer(func() {
+		p.releaseTrackerHolds(rc)
+	})
+}
+
+// addTrackerHold keeps hold until the request ends. If it has ended already,
+// hold goes back at once.
+func (p *Plugin) addTrackerHold(rc *models.RequestContext, hold *budgetpkg.Reservation) {
+	holds, started := p.trackerHoldsOf(rc)
+	if !started {
+		hold.Release()
+		return
+	}
+	p.trackerHolds.Store(rc, append(holds, hold))
+}
+
+// trackerHoldsOf are the tracker's holds of the request, and whether it may
+// hold (startTrackerHolds).
+func (p *Plugin) trackerHoldsOf(rc *models.RequestContext) ([]*budgetpkg.Reservation, bool) {
+	v, started := p.trackerHolds.Load(rc)
+	holds, _ := v.([]*budgetpkg.Reservation)
+	return holds, started
+}
+
 func (p *Plugin) releaseTrackerHolds(rc *models.RequestContext) {
 	if v, ok := p.trackerHolds.LoadAndDelete(rc); ok {
-		for _, h := range v.([]*budgetpkg.Reservation) {
-			h.Release()
+		for _, hold := range v.([]*budgetpkg.Reservation) {
+			hold.Release()
 		}
 	}
 }
@@ -1353,10 +1364,16 @@ func extractIdentity(rc *models.RequestContext) identity {
 		keyName:   rc.Metadata["auth_key_name"],
 		keyID:     rc.Metadata["auth_key_id"],
 		keyPrefix: rc.Metadata["auth_key_prefix"],
-		// Per-model spend is booked, and checked, under the model sent: a
+		// Per-model spend is booked, and checked, under the model sent: the
+		// fallback model when a scheduled replay already chose one, otherwise a
 		// routing override's model when it renamed the request (OME-1005).
-		model: rc.SpendModel(),
-		tags:  extractTags(rc),
+		model: func() string {
+			if rc.FallbackModel != "" {
+				return budgetpkg.CanonicalModel(rc.FallbackModel)
+			}
+			return rc.SpendModel()
+		}(),
+		tags: extractTags(rc),
 	}
 	if id.team == "" {
 		id.team = rc.Metadata["rbac_team"]

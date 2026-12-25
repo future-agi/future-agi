@@ -176,16 +176,17 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 	// audio, an OCR document, a tool call's arguments nested deeper than
 	// MaxArgumentsDepth), is refused when a check on the request would
 	// block it, since that check could never read it, or would rewrite it
-	// (a remediation, in any mode), since its rewrite could never be
-	// applied.
+	// (a remediation, in any mode, or the action redact), since its rewrite
+	// could never be applied.
 	// The checks share what was read in the request's tool calls'
 	// arguments (ctx's argumentsCache): each is read once.
-	ctx, reason := p.unreadableRequest(ctx, rc)
+	redacting := p.redactingKeyChecks(ctx, rc)
+	ctx, reason := p.unreadableRequest(ctx, rc, len(redacting) > 0)
 	if reason != "" {
 		if blocking := p.blockingRequestChecks(rc, keyPolicy, reqPolicy); len(blocking) > 0 {
 			return pipeline.ResultError(p.refuseUnreadableRequest(rc, blocking[0], "checks the request", reason))
 		}
-		if rewriting := p.rewritingRequestChecks(rc, keyPolicy, reqPolicy); len(rewriting) > 0 {
+		if rewriting := append(p.rewritingRequestChecks(rc, keyPolicy, reqPolicy), redacting...); len(rewriting) > 0 {
 			return pipeline.ResultError(p.refuseUnreadableRequest(rc, rewriting[0], "rewrites the request", reason))
 		}
 	}
@@ -207,7 +208,7 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 	}
 
 	// 2. Run dynamic guardrails from org config (managed mode).
-	if result := p.runOrgGuardrails(ctx, rc, StagePre); result.Action != pipeline.Continue {
+	if result := p.runOrgGuardrails(ctx, rc, StagePre, nil); result.Action != pipeline.Continue {
 		return result
 	}
 
@@ -265,13 +266,13 @@ func (p *GuardrailPlugin) blockingRequestChecks(rc *models.RequestContext, keyPo
 }
 
 // rewritingRequestChecks names the checks on the request that would rewrite
-// it (RequestRewriter), whatever their action: the config file's pre-stage
-// rules that run under the key's and the request's policy, then,
-// sorted, the organization's enabled checks that read the request.
+// it (rewritesUnder their action): the config file's pre-stage rules that run
+// under the key's and the request's policy, then, sorted, the organization's
+// enabled checks that read the request.
 func (p *GuardrailPlugin) rewritingRequestChecks(rc *models.RequestContext, keyPolicy *policy.Policy, reqPolicy policy.RequestPolicy) []string {
 	var org []string
 	p.eachOrgCheck(rc, StagePre, func(name string, check *tenant.GuardrailCheck, g Guardrail) bool {
-		if rewritesRequest(g) {
+		if rewritesUnder(g, orgCheckAction(check, g)) {
 			org = append(org, name)
 		}
 		return true
@@ -357,14 +358,14 @@ func refuseUnappliedRewrite(rc *models.RequestContext, check, reason string) *mo
 func (p *GuardrailPlugin) rewritingCheck(rc *models.RequestContext) string {
 	if p.engine != nil {
 		for _, rule := range p.engine.preGuardrails {
-			if rewritesRequest(rule.guardrail) {
+			if rewritesUnder(rule.guardrail, rule.action) {
 				return rule.guardrail.Name()
 			}
 		}
 	}
 	var names []string
-	p.eachOrgCheck(rc, StagePre, func(name string, _ *tenant.GuardrailCheck, g Guardrail) bool {
-		if rewritesRequest(g) {
+	p.eachOrgCheck(rc, StagePre, func(name string, check *tenant.GuardrailCheck, g Guardrail) bool {
+		if rewritesUnder(g, orgCheckAction(check, g)) {
 			names = append(names, name)
 		}
 		return true
@@ -442,9 +443,10 @@ func noAnswerToWithhold(rc *models.RequestContext) bool {
 // short is unread. The arguments read here are kept for the checks (ctx's
 // argumentsCache). With rc.Request set too (native /v1/completions, whose
 // prompt the provider gets as sent), the body says whether that prompt can
-// be read: a prompt of token ids cannot.
-func (p *GuardrailPlugin) unreadableRequest(ctx context.Context, rc *models.RequestContext) (context.Context, string) {
-	if (rc.Request == nil && rc.PassThrough == nil) || !p.checksTheRequest(rc) {
+// be read: a prompt of token ids cannot. checked says that a check of the
+// key's policies needs the answer, whatever the other checks are.
+func (p *GuardrailPlugin) unreadableRequest(ctx context.Context, rc *models.RequestContext, checked bool) (context.Context, string) {
+	if (rc.Request == nil && rc.PassThrough == nil) || !checked && !p.checksTheRequest(rc) {
 		return ctx, ""
 	}
 	var reason string
@@ -569,8 +571,49 @@ func (p *GuardrailPlugin) eachOrgCheck(rc *models.RequestContext, stage Stage, f
 	}
 }
 
+// answerContext is the context of the checks on an answer: ctx with its values
+// and its deadline, but not ended by the client. As on a held stream, the
+// checks run to their end whether or not the client waits for them. The
+// gateway's own stop ends them (models.ServerStop).
+func answerContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	own, expire := context.WithoutCancel(ctx), context.CancelFunc(func() {})
+	if deadline, ok := ctx.Deadline(); ok {
+		own, expire = context.WithDeadline(own, deadline)
+	}
+	own, end := context.WithCancelCause(own)
+	release := func() bool { return true }
+	if stop := models.ServerStop(ctx); stop != nil {
+		release = context.AfterFunc(stop, func() { end(context.Cause(stop)) })
+	}
+	return own, func() {
+		release()
+		end(nil)
+		expire()
+	}
+}
+
 // ProcessResponse runs post-stage guardrails.
-func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
+func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.RequestContext) (out pipeline.PluginResult) {
+	ctx, cancel := answerContext(ctx)
+	defer cancel()
+	postStart := len(rc.GuardrailResults)
+	preWarnings, hadPreWarnings := rc.Metadata["guardrail_warnings"]
+	diagnostics := &postDiagnostics{}
+	defer func() {
+		out.FinalizeResponse = func(accepted bool) {
+			if !accepted {
+				for i := postStart; i < len(rc.GuardrailResults); i++ {
+					rc.GuardrailResults[i].Message = postDenialMessageFor(rc.GuardrailResults[i].Name, rc.GuardrailResults[i].Message)
+				}
+				if hadPreWarnings {
+					rc.Metadata["guardrail_warnings"] = preWarnings
+				} else {
+					delete(rc.Metadata, "guardrail_warnings")
+				}
+			}
+			diagnostics.finalize(accepted)
+		}
+	}()
 	// Declaration-only dispatch refusals already recorded their selected outcome.
 	// There is no response to inspect; the post seam is invoked only to finalize
 	// observers/accounting. Re-running checks here duplicates the refusal and can
@@ -585,6 +628,14 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 	// A request with no answer at all (a video submit) has nothing for a
 	// check on the answer to read: none runs, and none records a trigger.
 	if rc.Flags.NoAnswerToCheck {
+		return pipeline.ResultContinue()
+	}
+
+	// The streaming checker has refused this answer and recorded it
+	// (StreamCheckResult.StoreBlock): the answer is dropped like any other
+	// refused one, and no check reads it again.
+	if rc.Flags.StreamGuardrailBlocked {
+		dropAnswer(rc)
 		return pipeline.ResultContinue()
 	}
 
@@ -654,6 +705,7 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 			Response:           view.resp,
 			Metadata:           checkMetadata(rc),
 			CallerMetadataKeys: rc.CustomMetadataKeys,
+			postDiagnostics:    diagnostics,
 		}
 
 		var result *PipelineResult
@@ -665,6 +717,7 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 		sanitizePostDiagnostics(rc, result)
 
 		if result.Blocked {
+			result = postDenialDiagnostics(result)
 			rc.Flags.GuardrailTriggered = true
 			rc.Flags.GuardrailRefused = true
 			if len(result.Triggered) > 0 {
@@ -673,9 +726,10 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 				rc.Metadata["guardrail_action"] = "blocked"
 			}
 			storeGuardrailResults(rc, result)
-			blockErr := models.ErrGuardrailBlocked("content_blocked", p.buildBlockMessage(result))
+			message := p.buildBlockMessage(result)
+			blockErr := models.ErrGuardrailBlocked("content_blocked", message)
 			if result.Unavailable {
-				blockErr = failureReply(result.UnavailableErr, p.buildBlockMessage(result))
+				blockErr = failureReply(result.UnavailableErr, message)
 			}
 			withholdAnswer(rc, blockErr)
 			return pipeline.ResultError(blockErr)
@@ -685,13 +739,13 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 	}
 
 	// 2. Run dynamic guardrails from org config (managed mode).
-	if result := p.runOrgGuardrails(ctx, rc, StagePost); result.Action != pipeline.Continue || result.Error != nil {
+	if result := p.runOrgGuardrails(ctx, rc, StagePost, diagnostics); result.Action != pipeline.Continue || result.Error != nil {
 		return result
 	}
 
 	// 2a. Run per-key guardrail policies (selected-key StagePost).
 	refreshInspection(rc, StagePost, wasComplete)
-	if err := p.AdmitSelectedOutput(ctx, rc); err != nil {
+	if err := p.admitSelectedOutput(ctx, rc, diagnostics); err != nil {
 		withholdAnswer(rc, err)
 		return pipeline.ResultError(err)
 	}
@@ -733,7 +787,7 @@ type orgCheck struct {
 //     name order, the first block stopping the rest; any other stored value
 //     runs them concurrently and stops waiting as soon as one blocks. On the
 //     request, the checks that rewrite it run first, one at a time.
-func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.RequestContext, stage Stage) pipeline.PluginResult {
+func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.RequestContext, stage Stage, diagnostics *postDiagnostics) pipeline.PluginResult {
 	if p.tenantStore == nil {
 		return pipeline.ResultContinue()
 	}
@@ -782,7 +836,7 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 	// gets an input of its own (orgCheckInput).
 	metadata := checkMetadata(rc)
 	inputFor := func(g Guardrail) *CheckInput {
-		return orgCheckInput(ctx, rc, g, stage, metadata)
+		return orgCheckInput(ctx, rc, g, stage, metadata, diagnostics)
 	}
 
 	outcomes := make([]*CheckResult, len(checks))
@@ -852,13 +906,13 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 	// The blocking check goes first so block metadata and the error message
 	// name the check that actually blocked.
 	if blockIdx >= 0 {
-		p.recordOrgOutcome(result, orgID, rc, checks[blockIdx], outcomes[blockIdx])
+		p.recordOrgOutcome(result, orgID, rc, checks[blockIdx], outcomes[blockIdx], diagnostics)
 	}
 	for i, c := range checks {
 		if i == blockIdx {
 			continue
 		}
-		p.recordOrgOutcome(result, orgID, rc, c, outcomes[i])
+		p.recordOrgOutcome(result, orgID, rc, c, outcomes[i], diagnostics)
 	}
 	if stage == StagePost {
 		sanitizePostDiagnostics(rc, result)
@@ -867,6 +921,10 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 	if blockIdx >= 0 {
 		blocker := checks[blockIdx].name
 		result.Blocked = true
+		if stage == StagePost {
+			result = postDenialDiagnostics(result)
+		}
+		message := p.buildBlockMessage(result)
 		storeGuardrailResults(rc, result)
 		if len(result.Warnings) > 0 {
 			rc.Metadata["guardrail_warnings"] = strings.Join(result.Warnings, "; ")
@@ -875,9 +933,9 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 		rc.Flags.GuardrailRefused = true
 		rc.Metadata["guardrail_name"] = blocker
 		rc.Metadata["guardrail_action"] = "blocked"
-		blockErr := models.ErrGuardrailBlocked("content_blocked", p.buildBlockMessage(result))
+		blockErr := models.ErrGuardrailBlocked("content_blocked", message)
 		if outcomes[blockIdx].Err != nil {
-			blockErr = failureReply(outcomes[blockIdx].Err, p.buildBlockMessage(result))
+			blockErr = failureReply(outcomes[blockIdx].Err, message)
 		}
 		if stage == StagePost {
 			// Withhold the answer, as a static post-stage block does.
@@ -898,11 +956,12 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 // request (requestForChecks), and at the post stage the answer as the checks
 // read it (answerForChecks), shaped for g (answerInputFor: a check that
 // judges the answer's shape does not apply to a model's refusal).
-func orgCheckInput(ctx context.Context, rc *models.RequestContext, g Guardrail, stage Stage, metadata map[string]string) *CheckInput {
+func orgCheckInput(ctx context.Context, rc *models.RequestContext, g Guardrail, stage Stage, metadata map[string]string, diagnostics *postDiagnostics) *CheckInput {
 	input := &CheckInput{
 		Request:            requestForChecks(ctx, rc),
 		Metadata:           metadata,
 		CallerMetadataKeys: rc.CustomMetadataKeys,
+		postDiagnostics:    diagnostics,
 	}
 	if stage == StagePre {
 		input.InspectionRequest = rc.SelectedGuardrailRequest
@@ -964,14 +1023,19 @@ func (p *GuardrailPlugin) collectOrgChecks(snap *orgSnapshot, stage Stage) []org
 	return checks
 }
 
+// effectiveAction is the action the check takes when it triggers.
+func (c orgCheck) effectiveAction() Action {
+	if c.check != nil && c.check.Action != "" && c.action == ActionBlock {
+		return parseAction(c.check.Action)
+	}
+	return c.action
+}
+
 // orgCheckBlocks reports whether a check outcome blocks the request.
 func orgCheckBlocks(c orgCheck, cr *CheckResult) bool {
-	if remediatorFailureBlocks(c.g, cr) {
+	action := c.effectiveAction()
+	if remediatorFailureBlocks(c.g, action, cr) {
 		return true
-	}
-	action := c.action
-	if c.check != nil && c.check.Action != "" && action == ActionBlock && parseAction(c.check.Action) != ActionBlock {
-		action = parseAction(c.check.Action)
 	}
 	return cr != nil && !cr.FailureAdmitted && shouldTrigger(cr, c.check.ConfidenceThreshold) && action == ActionBlock
 }
@@ -1049,19 +1113,16 @@ func (p *GuardrailPlugin) runOrgChecksParallel(ctx context.Context, checks []org
 
 // recordOrgOutcome applies a check's threshold and action to the aggregate
 // result. Block decisions are made by the caller.
-func (p *GuardrailPlugin) recordOrgOutcome(result *PipelineResult, orgID string, rc *models.RequestContext, c orgCheck, cr *CheckResult) {
+func (p *GuardrailPlugin) recordOrgOutcome(result *PipelineResult, orgID string, rc *models.RequestContext, c orgCheck, cr *CheckResult, diagnostics *postDiagnostics) {
 	threshold := c.check.ConfidenceThreshold
-	if !remediatorFailureBlocks(c.g, cr) && !shouldTrigger(cr, threshold) {
+	action := c.effectiveAction()
+	failureBlocks := remediatorFailureBlocks(c.g, action, cr)
+	if !failureBlocks && !shouldTrigger(cr, threshold) {
 		return
-	}
-
-	action := c.action
-	if c.check != nil && c.check.Action != "" && action == ActionBlock && parseAction(c.check.Action) != ActionBlock {
-		action = parseAction(c.check.Action)
 	}
 	if cr.FailureAdmitted {
 		action = ActionLog
-	} else if remediatorFailureBlocks(c.g, cr) {
+	} else if failureBlocks {
 		action = ActionBlock
 	}
 	message, outcome := guardrailOutcome(rc, cr, action)
@@ -1081,7 +1142,7 @@ func (p *GuardrailPlugin) recordOrgOutcome(result *PipelineResult, orgID string,
 	case ActionWarn:
 		result.Warnings = append(result.Warnings, fmt.Sprintf("%s: %s", c.name, cr.Message))
 	case ActionRedact:
-		slog.Info("guardrail triggered (redact mode)",
+		logDiagnostic(&CheckInput{postDiagnostics: diagnostics}, slog.LevelInfo, "guardrail triggered (redact mode)",
 			"guardrail", c.name,
 			"org_id", orgID,
 			"score", cr.Score,
@@ -1092,7 +1153,7 @@ func (p *GuardrailPlugin) recordOrgOutcome(result *PipelineResult, orgID string,
 	case ActionLog, ActionMask:
 		// A mask rewrote what the check read (its Masked variant) and the
 		// request goes on, as in log mode.
-		slog.Info("guardrail triggered (log mode)",
+		logDiagnostic(&CheckInput{postDiagnostics: diagnostics}, slog.LevelInfo, "guardrail triggered (log mode)",
 			"guardrail", c.name,
 			"org_id", orgID,
 			"action", actionString(action),
@@ -1259,7 +1320,7 @@ func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, inp
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				slog.Error("dynamic guardrail panicked",
+				logDiagnostic(input, slog.LevelError, "dynamic guardrail panicked",
 					"guardrail", g.Name(),
 					"panic", r,
 				)
@@ -1278,13 +1339,13 @@ func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, inp
 	// A context-aware check can return a cancellation result at the same
 	// instant the deadline fires. Apply the same org policy in either case.
 	if checkCtx.Err() != nil {
-		if errors.Is(checkCtx.Err(), context.Canceled) && ctx.Err() != nil {
-			slog.Info("dynamic guardrail cancelled after short-circuit",
+		if errors.Is(checkCtx.Err(), context.Canceled) && ctx.Err() != nil && !errors.Is(context.Cause(ctx), models.ErrServerShutdown) {
+			logDiagnostic(input, slog.LevelInfo, "dynamic guardrail cancelled after short-circuit",
 				"guardrail", g.Name(),
 			)
 			return &CheckResult{Pass: true}
 		}
-		slog.Warn("dynamic guardrail timed out",
+		logDiagnostic(input, slog.LevelWarn, "dynamic guardrail timed out",
 			"guardrail", g.Name(),
 			"timeout", timeout,
 			"fail_open", failOpen,
@@ -1301,7 +1362,7 @@ func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, inp
 		res.err = checkResultError(res.cr)
 	}
 	if res.err != nil {
-		slog.Error("dynamic guardrail error",
+		logDiagnostic(input, slog.LevelError, "dynamic guardrail error",
 			"guardrail", g.Name(),
 			"error", loggedGuardrailError(ctx, res.err),
 			"fail_open", failOpen,
@@ -1576,12 +1637,20 @@ func withholdAnswer(rc *models.RequestContext, err *models.APIError) {
 	if rc.Response == nil {
 		return
 	}
+	dropAnswer(rc)
+	rc.AddError(err)
+}
+
+// dropAnswer drops a refused answer and keeps its usage (withholdAnswer).
+func dropAnswer(rc *models.RequestContext) {
+	if rc.Response == nil {
+		return
+	}
 	if !rc.Flags.CacheHit {
 		rc.WithheldUsage = rc.Response.Usage
 	}
 	rc.Response = nil
 	rc.Flags.AnswerRefused = true
-	rc.AddError(err)
 }
 
 // storeGuardrailResults copies triggered guardrail details to the RequestContext
@@ -1629,7 +1698,70 @@ func (p *GuardrailPlugin) buildBlockMessage(result *PipelineResult) string {
 	return "Request blocked by guardrail"
 }
 
-const maxGuardrailDiagnosticBytes = 512
+const (
+	maxGuardrailDiagnosticBytes = 512
+	postDenialMessage           = "Response blocked by safety policy"
+)
+
+// isBuiltInValidationMessage reports whether msg is a structural diagnostic
+// produced by the built-in input-validation rule (length bounds and configured
+// pattern rules, never response content).
+func isBuiltInValidationMessage(name, msg string) bool {
+	if name != "input-validation" {
+		return false
+	}
+	rest, ok := strings.CutPrefix(msg, "Validation failed: ")
+	if !ok || rest == "" {
+		return false
+	}
+	for _, part := range strings.Split(rest, "; ") {
+		switch {
+		case strings.HasPrefix(part, "message ") &&
+			(strings.Contains(part, " exceeds max length (") || strings.Contains(part, " below min length (")):
+		case strings.HasPrefix(part, "total length exceeds max ("):
+		case strings.HasPrefix(part, "matched deny pattern: "):
+		case strings.HasPrefix(part, "failed require pattern: "):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// postDenialMessageFor preserves only the gateway's closed-form execution
+// failure / config classifications and built-in input-validation structural
+// diagnostics while replacing all checker-supplied diagnostics with
+// postDenialMessage.
+func postDenialMessageFor(name, msg string) string {
+	switch msg {
+	case fmt.Sprintf("guardrail_unavailable: %q", name),
+		fmt.Sprintf("guardrail_misconfigured: %q", name),
+		"guardrail_unavailable: could not snapshot guardrail input",
+		fmt.Sprintf(`external guardrail %q: "judges" must be %q or %q`, name, JudgesSays, JudgesShape),
+		fmt.Sprintf(`futureagi guardrail %q: "judges" must be %q or %q`, name, JudgesSays, JudgesShape),
+		fmt.Sprintf(`webhook guardrail %q: "judges" must be %q or %q`, name, JudgesSays, JudgesShape):
+		return msg
+	default:
+		if isBuiltInValidationMessage(name, msg) {
+			return msg
+		}
+		return postDenialMessage
+	}
+}
+
+// postDenialDiagnostics replaces post-stage checker messages with a fixed
+// denial message and clears post-stage warnings while keeping guard identity,
+// closed-form execution-failure classifications, and numeric verdicts. It
+// returns a shallow copy without mutating result.
+func postDenialDiagnostics(result *PipelineResult) *PipelineResult {
+	safe := *result
+	safe.Triggered = append([]TriggeredGuardrail(nil), result.Triggered...)
+	for i := range safe.Triggered {
+		safe.Triggered[i].Message = postDenialMessageFor(safe.Triggered[i].Name, safe.Triggered[i].Message)
+	}
+	safe.Warnings = nil
+	return &safe
+}
 
 // sanitizePostDiagnostics scrubs secrets, control characters, and oversized raw
 // detail from post-stage guardrail messages and warnings before they are stored

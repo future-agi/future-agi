@@ -44,7 +44,8 @@ describe("LLMTracingSpanDetailDrawer project pin", () => {
         fromSpansView: true,
       },
       setSpanDetailDrawerOpen: vi.fn(),
-      visibleTraces: [{ traceId: "trace-1", projectId: "project-route" }],
+      visibleSpanTraces: [{ traceId: "trace-1", projectId: "project-route" }],
+      visibleTraces: [],
     };
   });
 
@@ -78,7 +79,7 @@ describe("LLMTracingSpanDetailDrawer project pin", () => {
       ...mocks.store.spanDetailDrawerOpen,
       project_id: "project-b",
     };
-    mocks.store.visibleTraces = [
+    mocks.store.visibleSpanTraces = [
       { traceId: "trace-1", projectId: "project-a" },
       { traceId: "trace-1", projectId: "project-b" },
       { traceId: "trace-2", projectId: "project-a" },
@@ -94,5 +95,19 @@ describe("LLMTracingSpanDetailDrawer project pin", () => {
         span_id: null,
       }),
     );
+  });
+
+  it("does not fall back to visibleTraces when visibleSpanTraces is empty", () => {
+    mocks.store.visibleSpanTraces = [];
+    mocks.store.visibleTraces = [
+      { traceId: "trace-0", projectId: "project-route" },
+      { traceId: "trace-1", projectId: "project-route" },
+      { traceId: "trace-2", projectId: "project-route" },
+    ];
+
+    render(<LLMTracingSpanDetailDrawer />);
+
+    expect(lastDrawerProps().hasPrev).toBe(false);
+    expect(lastDrawerProps().hasNext).toBe(false);
   });
 });

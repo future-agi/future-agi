@@ -4,6 +4,7 @@ import uuid
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, models
+from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import (
@@ -294,6 +295,10 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         denied = self._deny_change(request, link)
         if denied is not None:
             return denied
+        if link.revoked_at or not link.is_active:
+            return self._gm.bad_request(
+                "This link was revoked. Create a new link to share again."
+            )
         serializer = SharedLinkUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -316,7 +321,8 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         if denied is not None:
             return denied
         link.is_active = False
-        link.save(update_fields=["is_active"])
+        link.revoked_at = link.revoked_at or timezone.now()
+        link.save(update_fields=["is_active", "revoked_at"])
         return self._gm.success_response({"message": "Link revoked"})
 
     @action(detail=True, methods=["post"], url_path="reissue")

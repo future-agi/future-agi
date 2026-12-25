@@ -4871,3 +4871,264 @@ def test_process_and_store_logs_counts_malformed_and_export_failed(monkeypatch):
 def test_poll_state_not_a_dict_normalizes_to_empty():
     provider = SimpleNamespace(poll_state=["not", "a", "dict"])
     assert op._read_retell_state(provider) == {}
+
+
+@pytest.mark.parametrize(
+    "error_code",
+    ["missing_api_key", "provider_mismatch", "configuration_error"],
+)
+def test_other_provider_keeps_watermark_when_key_check_fails(
+    fake_table, monkeypatch, error_code
+):
+    pid = uuid.uuid4()
+    now = _dt(2026, 1, 3, 12, 0, 0)
+    wm = now - timedelta(days=2)
+    fake_table[pid] = _FakeRow(id=pid, last_fetched_at=wm)
+    provider = SimpleNamespace(
+        id=pid, provider=ProviderChoices.BLAND, last_fetched_at=wm
+    )
+    _freeze_now(monkeypatch, now)
+
+    def fake_get_call_logs(provider, **_kw):
+        provider.__dict__["_last_key_validation_error"] = error_code
+        return []
+
+    def fail_store(*_args, **_kw):
+        raise AssertionError("process_and_store_logs must not run on skipped listing")
+
+    monkeypatch.setattr(op.ObservabilityService, "get_call_logs", fake_get_call_logs)
+    monkeypatch.setattr(op, "process_and_store_logs", fail_store)
+
+    assert op._poll_other_provider(provider, start_time=None, end_time=None) is None
+    assert fake_table[pid].last_fetched_at == wm
+
+
+def test_bland_blank_key_drives_real_lister_into_gate(fake_table, monkeypatch):
+    from tracer.services import observability_providers as ops
+
+    pid = uuid.uuid4()
+    now = _dt(2026, 1, 3, 12, 0, 0)
+    wm = now - timedelta(days=2)
+    fake_table[pid] = _FakeRow(id=pid, last_fetched_at=wm)
+    agent = SimpleNamespace(provider="bland", api_key="", assistant_id="P1")
+    provider = SimpleNamespace(
+        id=pid,
+        provider=ProviderChoices.BLAND,
+        last_fetched_at=wm,
+        agent_definition=agent,
+    )
+    _freeze_now(monkeypatch, now)
+    monkeypatch.setattr(
+        ops.requests,
+        "get",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("HTTP unexpected")),
+    )
+    monkeypatch.setattr(
+        op,
+        "process_and_store_logs",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("store unexpected")),
+    )
+
+    assert op._poll_other_provider(provider, start_time=None, end_time=None) is None
+    assert fake_table[pid].last_fetched_at == wm
+    assert provider._last_key_validation_error == "missing_api_key"
+
+
+def test_twilio_no_colon_key_drives_real_lister_into_gate(fake_table, monkeypatch):
+    from tracer.services import observability_providers as ops
+
+    pid = uuid.uuid4()
+    now = _dt(2026, 1, 3, 12, 0, 0)
+    wm = now - timedelta(days=2)
+    fake_table[pid] = _FakeRow(id=pid, last_fetched_at=wm)
+    agent = SimpleNamespace(provider="twilio", api_key="ACxxxxnocolon", assistant_id="")
+    provider = SimpleNamespace(
+        id=pid,
+        provider=ProviderChoices.TWILIO,
+        last_fetched_at=wm,
+        agent_definition=agent,
+    )
+    _freeze_now(monkeypatch, now)
+    monkeypatch.setattr(
+        ops.requests,
+        "get",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("HTTP unexpected")),
+    )
+    monkeypatch.setattr(
+        op,
+        "process_and_store_logs",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("store unexpected")),
+    )
+
+    assert op._poll_other_provider(provider, start_time=None, end_time=None) is None
+    assert fake_table[pid].last_fetched_at == wm
+    assert provider._last_key_validation_error == "configuration_error"
+
+
+def test_other_provider_advances_watermark_on_valid_empty_listing(
+    fake_table, monkeypatch
+):
+    pid = uuid.uuid4()
+    now = _dt(2026, 1, 3, 12, 0, 0)
+    wm = now - timedelta(days=2)
+    fake_table[pid] = _FakeRow(id=pid, last_fetched_at=wm)
+    provider = SimpleNamespace(
+        id=pid, provider=ProviderChoices.BLAND, last_fetched_at=wm
+    )
+    _freeze_now(monkeypatch, now)
+    monkeypatch.setattr(op.ObservabilityService, "get_call_logs", lambda **_kw: [])
+    monkeypatch.setattr(
+        op, "process_and_store_logs", lambda *_a, **_kw: op.StoreOutcome(0, 0, 0)
+    )
+
+    outcome = op._poll_other_provider(provider, start_time=None, end_time=None)
+    assert outcome == op.StoreOutcome(0, 0, 0)
+    assert fake_table[pid].last_fetched_at == now
+
+
+def test_other_provider_truncated_poll_stores_and_advances_to_resume_point(
+    fake_table, monkeypatch
+):
+    from tracer.services.observability_providers import ProviderFetchTruncated
+
+    pid = uuid.uuid4()
+    now = _dt(2026, 1, 3, 12, 0, 0)
+    wm = now - timedelta(hours=1)
+    resume = wm + timedelta(minutes=10)
+    fake_table[pid] = _FakeRow(id=pid, last_fetched_at=wm)
+    provider = SimpleNamespace(
+        id=pid, provider=ProviderChoices.BLAND, last_fetched_at=wm
+    )
+    _freeze_now(monkeypatch, now)
+
+    def raise_truncated(**_kw):
+        raise ProviderFetchTruncated(
+            [{"call_id": "c1"}], resume_at=resume, reason="page_cap"
+        )
+
+    stored_logs: list[list[dict]] = []
+
+    def fake_store(logs, _provider, **_kw):
+        stored_logs.append(list(logs))
+        return op.StoreOutcome(len(logs), 0, 0)
+
+    monkeypatch.setattr(op.ObservabilityService, "get_call_logs", raise_truncated)
+    monkeypatch.setattr(op, "process_and_store_logs", fake_store)
+
+    with capture_logs() as cap:
+        outcome = op._poll_other_provider(provider, start_time=None, end_time=None)
+
+    assert outcome == op.StoreOutcome(1, 0, 0)
+    assert stored_logs == [[{"call_id": "c1"}]]
+    assert fake_table[pid].last_fetched_at == resume
+    events = [e for e in cap if e["event"] == "provider_poll_truncated"]
+    assert len(events) == 1
+    assert events[0]["log_level"] == "warning"
+    assert events[0]["reason"] == "page_cap"
+    assert events[0]["resume_at"] == resume.isoformat()
+
+
+def test_other_provider_truncated_poll_without_resume_point_keeps_watermark(
+    fake_table, monkeypatch
+):
+    from tracer.services.observability_providers import ProviderFetchTruncated
+
+    pid = uuid.uuid4()
+    now = _dt(2026, 1, 3, 12, 0, 0)
+    wm = now - timedelta(hours=1)
+    fake_table[pid] = _FakeRow(id=pid, last_fetched_at=wm)
+    provider = SimpleNamespace(
+        id=pid, provider=ProviderChoices.TWILIO, last_fetched_at=wm
+    )
+    _freeze_now(monkeypatch, now)
+
+    def raise_truncated(**_kw):
+        raise ProviderFetchTruncated(
+            [{"sid": "CA1"}], resume_at=None, reason="page_cap"
+        )
+
+    stored_logs: list[list[dict]] = []
+
+    def fake_store(logs, _provider, **_kw):
+        stored_logs.append(list(logs))
+        return op.StoreOutcome(len(logs), 0, 0)
+
+    monkeypatch.setattr(op.ObservabilityService, "get_call_logs", raise_truncated)
+    monkeypatch.setattr(op, "process_and_store_logs", fake_store)
+
+    with capture_logs() as cap:
+        outcome = op._poll_other_provider(provider, start_time=None, end_time=None)
+
+    assert outcome == op.StoreOutcome(1, 0, 0)
+    assert stored_logs == [[{"sid": "CA1"}]]
+    assert fake_table[pid].last_fetched_at == wm
+    events = [e for e in cap if e["event"] == "provider_poll_truncated"]
+    assert len(events) == 1
+    assert events[0]["log_level"] == "error"
+    assert events[0]["resume_at"] is None
+
+
+def test_other_provider_first_poll_is_bounded(fake_table, monkeypatch):
+    pid = uuid.uuid4()
+    now = _dt(2026, 1, 10, 12, 0, 0)
+    fake_table[pid] = _FakeRow(id=pid, last_fetched_at=None)
+    provider = SimpleNamespace(
+        id=pid, provider=ProviderChoices.BLAND, last_fetched_at=None
+    )
+    _freeze_now(monkeypatch, now)
+    seen: list[dict] = []
+
+    def fake_get_call_logs(**kw):
+        seen.append(kw)
+        return []
+
+    monkeypatch.setattr(op.ObservabilityService, "get_call_logs", fake_get_call_logs)
+    monkeypatch.setattr(
+        op, "process_and_store_logs", lambda *_a, **_kw: op.StoreOutcome(0, 0, 0)
+    )
+
+    op._poll_other_provider(provider, start_time=None, end_time=None)
+
+    assert len(seen) == 1
+    assert seen[0]["start_time"] == now - timedelta(days=7)
+    assert seen[0]["end_time"] == now
+
+
+def test_fetch_logs_for_provider_passes_deadline_to_other_providers(
+    fake_table, monkeypatch
+):
+    from tracer.services import collector_ingest
+
+    pid = uuid.uuid4()
+    now = _dt(2026, 1, 10, 12, 0, 0)
+    deadline = now + timedelta(minutes=30)
+    fake_table[pid] = _FakeRow(id=pid, last_fetched_at=now - timedelta(hours=1))
+    provider = SimpleNamespace(
+        id=pid,
+        provider=ProviderChoices.BLAND,
+        last_fetched_at=now - timedelta(hours=1),
+        poll_state={},
+        agent_definition=None,
+    )
+    _freeze_now(monkeypatch, now)
+    monkeypatch.setattr(collector_ingest, "provider_import_poll_enabled", lambda: True)
+    monkeypatch.setattr(op.ObservabilityProvider.objects, "get", lambda id: provider)
+    monkeypatch.setattr(op, "_record_provider_sync_success", lambda *_a, **_kw: None)
+    seen: list[dict] = []
+
+    def fake_get_call_logs(**kw):
+        seen.append(kw)
+        return []
+
+    monkeypatch.setattr(op.ObservabilityService, "get_call_logs", fake_get_call_logs)
+    monkeypatch.setattr(
+        op, "process_and_store_logs", lambda *_a, **_kw: op.StoreOutcome(0, 0, 0)
+    )
+
+    outcome = op.fetch_logs_for_provider(
+        pid, scheduled=True, start_time=None, end_time=None, deadline=deadline
+    )
+
+    assert outcome == op.StoreOutcome(0, 0, 0)
+    assert len(seen) == 1
+    assert seen[0]["deadline"] == deadline

@@ -15,6 +15,7 @@ from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
+from evaluations.usage_step import UsageStep, step_event_id, usage_event_id_kwargs
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation, StatusChoices
 from model_hub.tasks.user_evaluation import trigger_error_localization_for_standalone
@@ -339,6 +340,7 @@ def _run_composite_eval(
     *,
     organization=None,
     reference_id: str | None = None,
+    evaluation_id: str | None = None,
 ):
     """Execute a composite eval template via the shared synchronous composite runner.
 
@@ -394,6 +396,7 @@ def _run_composite_eval(
             model=model,
             source="standalone_v2",
             prepared_children=prepared_children,
+            usage_step=_stored_evaluation_step(evaluation_id, eval_template),
         )
     except (EvaluationDenied, StandaloneEvalRequestError):
         raise
@@ -443,6 +446,71 @@ def _run_composite_eval(
         "output": output_type,
         "value": value,
     }
+
+
+def _stored_evaluation_step(
+    evaluation_id: str | None, eval_template: Any
+) -> UsageStep | None:
+    """The step a stored evaluation's usage is keyed to: it is run once, so a
+    retry of its run is the same step. None for an evaluation that is not stored."""
+    if not evaluation_id:
+        return None
+    return {
+        "evaluated": evaluation_id,
+        "run": evaluation_id,
+        "evaluator": eval_template.id,
+    }
+
+
+def _keep_cost_row(evaluation_id: str | None, api_call_log_row: Any) -> None:
+    """Remember the cost row of a stored evaluation for a retry of its run. The
+    evaluation goes on without that."""
+    if not evaluation_id or api_call_log_row is None:
+        return
+    from django.db import transaction
+
+    from model_hub.models.evaluation import Evaluation
+
+    try:
+        with transaction.atomic():
+            row = (
+                Evaluation.no_workspace_objects.select_for_update()
+                .filter(id=evaluation_id)
+                .first()
+            )
+            if row is None:
+                return
+            meta = row.metadata if isinstance(row.metadata, dict) else {}
+            row.metadata = {**meta, "_cost_log_id": str(api_call_log_row.log_id)}
+            row.save(update_fields=["metadata"])
+    except Exception as e:  # noqa: BLE001 - only a retry would miss the row
+        logger.warning(
+            "standalone_eval_cost_row_not_kept",
+            evaluation_id=evaluation_id,
+            error_type=type(e).__name__,
+        )
+
+
+def _kept_cost_row(evaluation_id: str | None) -> Any:
+    """The cost row an earlier try of a stored evaluation made, or None. The
+    worker of that try may have ended before the evaluation did."""
+    if not evaluation_id:
+        return None
+    from model_hub.models.evaluation import Evaluation
+
+    try:
+        from ee.usage.models.usage import APICallLog
+    except ImportError:
+        return None
+    stored = (
+        Evaluation.no_workspace_objects.filter(id=evaluation_id)
+        .values_list("metadata", flat=True)
+        .first()
+    )
+    log_id = stored.get("_cost_log_id") if isinstance(stored, dict) else None
+    if not log_id:
+        return None
+    return APICallLog.no_workspace_objects.filter(log_id=log_id).first()
 
 
 def _claim_standalone_eval_charge(evaluation_id: str | None) -> bool:
@@ -607,6 +675,7 @@ def run_billed_eval(
             eval_config=eval_config,
             organization=organization,
             reference_id=reference_id,
+            evaluation_id=evaluation_id,
         )
         return composite_result
     if build_from_version_enabled():
@@ -730,8 +799,10 @@ def run_billed_eval(
             source=source,
         )
         if should_charge
-        else None
+        else _kept_cost_row(evaluation_id)
     )
+    if should_charge:
+        _keep_cost_row(evaluation_id, api_call_log_row)
 
     # --- Run eval via unified engine ---
     try:
@@ -858,7 +929,10 @@ def run_billed_eval(
         billing_config = None
         if BillingConfig is not None:
             billing_config = BillingConfig.get()
-        if billing_config is not None and should_charge:
+        # A retry sends the event too: the worker of the first try may have ended
+        # before it did. Both have the same id, and billing keeps one of them.
+        event_id = step_event_id(_stored_evaluation_step(evaluation_id, eval_template))
+        if billing_config is not None and (should_charge or event_id):
             eval_cost = result.cost or {}
             token_usage = result.token_usage or {}
             llm_cost = known_total_cost(eval_cost, model=model, source="standalone_v2")
@@ -888,7 +962,8 @@ def run_billed_eval(
                 and not _emit_jev_usage(
                     evaluator,
                     org_id=str(organization.id),
-                    run_id=(
+                    run_id=event_id
+                    or (
                         str(api_call_log_row.log_id)
                         if api_call_log_row
                         else str(uuid.uuid4())
@@ -919,15 +994,15 @@ def run_billed_eval(
                 event_props["raw_cost_usd"] = str(actual_cost)
                 if cost_unknown:
                     event_props["pricing_source"] = "unknown"
-                usage_event_kwargs: dict[str, Any] = {
-                    "org_id": str(organization.id),
-                    "event_type": event_type,
-                    "amount": credits,
-                    "properties": event_props,
-                }
-                if evaluation_id:
-                    usage_event_kwargs["event_id"] = f"standalone-eval:{evaluation_id}"
-                emit(UsageEvent(**usage_event_kwargs))
+                emit(
+                    UsageEvent(
+                        org_id=str(organization.id),
+                        event_type=event_type,
+                        amount=credits,
+                        properties=event_props,
+                        **usage_event_id_kwargs(event_id),
+                    )
+                )
 
     except Exception:
         pass  # Metering failure must not break the action

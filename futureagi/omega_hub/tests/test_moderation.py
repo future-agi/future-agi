@@ -13,6 +13,8 @@ from omega_hub.models import (
     DownloadDaily,
     Entry,
     Like,
+    Publisher,
+    Report,
     Submission,
     Version,
 )
@@ -420,11 +422,209 @@ def test_an_unlisted_entry_keeps_its_lower_rank(world):
     moderation.unlist_entry(world.carol.user, entry)
     assert _appeal(world.a, "entry", entry.pk) == (
         "unlisted",
-        "Rank the entry again on its page.",
+        "Rank the entry again on its page when it is public again.",
     )
     ranked = world.a.post(f"{page}/rerank", reason, format="json")
     assert ranked.status_code == 200, ranked.content
     assert _appeal(world.a, "entry", entry.pk) == ("unlisted", None)
+
+
+C_PAGE = "/omega-hub/v1/review/publishers/c-test"
+C_ENTRY = "/omega-hub/v1/review/entries/c-test/notes-plugin"
+WHY = {"note": "It sends mail.", "reason": "It sends mail."}
+
+
+def _done(client, path, **data):
+    response = client.post(path, {**WHY, **data}, format="json")
+    assert response.status_code == 200, response.content
+    return response.json()
+
+
+def test_a_restore_brings_back_what_was_there_before_the_removal(world):
+    """The publisher had unlisted it, so the restore must not make it public."""
+    publish(world, "notes-plugin", token=world.token_c, publisher="c-test")
+    public = "/omega-hub/v1/entries/c-test/notes-plugin"
+    publisher = Entry.objects.get().publisher_id
+    _done(world.c, f"{public}/unlist")
+    _done(world.b, f"{C_PAGE}/suspend")
+    _done(world.a, f"{C_PAGE}/unsuspend")
+    assert _appeal(world.a, "publisher", publisher)[1].endswith(": notes-plugin.")
+    assert _done(world.a, f"{C_ENTRY}/restore")["status"] == "unlisted"
+    assert world.c.get(public).status_code == 410
+    assert world.c.get("/omega-hub/v1/blocklist").json()["entries"] == []
+    assert _appeal(world.a, "publisher", publisher) == ("active", None)
+    # A restore of the unlisted entry still lists it.
+    assert _done(world.a, f"{C_ENTRY}/restore")["status"] == "listed"
+    assert world.c.get(public).status_code == 200
+    _done(world.b, f"{C_ENTRY}/remove", category="breaks Hub rules")
+    assert _done(world.a, f"{C_ENTRY}/restore")["status"] == "listed"
+
+
+def test_no_browser_keeps_the_answer_for_a_removed_or_a_moved_entry(world):
+    publish(world, "notes-plugin", token=world.token_c, publisher="c-test")
+    public = "/omega-hub/v1/entries/c-test/notes-plugin"
+    _done(world.b, f"{C_ENTRY}/remove", category="breaks Hub rules")
+    gone = world.c.get(public)
+    assert (gone.status_code, gone["Cache-Control"]) == (410, "no-store")
+    _done(world.a, f"{C_ENTRY}/restore")
+    _done(world.a, f"{C_ENTRY}/move", toPublisher="c-test", toName="notes-writer")
+    moved = world.c.get(public)
+    assert (moved.status_code, moved["Cache-Control"]) == (301, "no-store")
+
+
+def test_the_steps_for_a_version_whose_entry_is_not_public(world):
+    publish(world, "notes-plugin", token=world.token_c, publisher="c-test")
+    version = Version.objects.select_related("entry").get()
+    undo = "Undo the yank on the entry's page"
+    _done(world.b, "/omega-hub/v1/review/versions/c-test/notes-plugin/1.0.0/yank")
+    moderation.unlist_entry(world.carol.user, version.entry)
+    assert _appeal(world.a, "version", version.pk) == (
+        "yanked",
+        f"{undo} when it is public again.",
+    )
+    _done(world.a, f"{C_ENTRY}/restore")
+    _done(world.b, f"{C_ENTRY}/remove", category="breaks Hub rules")
+    assert _appeal(world.a, "version", version.pk) == (
+        "removed",
+        f"Restore the entry on its page. {undo}.",
+    )
+    # The restore lifts the block of the removal, not one with another reason.
+    block = BlockedDigest.objects.create(
+        digest=version.digest, category="security issue"
+    )
+    lift = "Lift its block on the Blocklist page."
+    assert _appeal(world.a, "version", version.pk)[1] == (
+        f"Restore the entry on its page. {lift} {undo}."
+    )
+    block.delete()
+    _done(world.a, f"{C_ENTRY}/restore")
+    # Off the Hub before the removal, so it is off after the restore too.
+    moderation.unlist_entry(world.carol.user, Entry.objects.get())
+    _done(world.b, f"{C_ENTRY}/remove", category="breaks Hub rules")
+    assert _appeal(world.a, "version", version.pk)[1] == (
+        f"Restore the entry on its page. {undo} when it is public again."
+    )
+    _done(world.a, f"{C_ENTRY}/restore")
+    _done(world.a, f"{C_ENTRY}/restore")
+    _done(world.b, f"{C_PAGE}/suspend")
+    first = "Unsuspend the publisher on the Publishers page"
+    assert _appeal(world.a, "version", version.pk) == (
+        "removed",
+        f"{first} and bring back the entries there. {undo}.",
+    )
+
+
+def test_the_step_for_a_rejected_upload_is_not_refused(world):
+    publish(world, "notes-plugin", token=world.token_c, publisher="c-test")
+    Submission.objects.update(status="rejected", decided_by=world.maint_b.user)
+    upload = Submission.objects.get()
+    taken = "upload it with a new version number, because this one is taken."
+    assert _appeal(world.a, "submission", upload.pk) == (
+        "rejected",
+        f"The publisher can {taken}",
+    )
+    _done(world.b, f"{C_PAGE}/suspend")
+    first = "Unsuspend the publisher on the Publishers page"
+    back = f"{first} and bring back the entries there. Then the publisher can"
+    assert _appeal(world.a, "submission", upload.pk)[1] == f"{back} {taken}"
+    Submission.objects.update(version="1.0.1")
+    again = "upload the version again."
+    assert _appeal(world.a, "submission", upload.pk)[1] == f"{back} {again}"
+    Submission.objects.update(name="another-plugin")
+    assert _appeal(world.a, "submission", upload.pk)[1] == (
+        f"{first}, then the publisher can {again}"
+    )
+
+
+def _uploads(world, name, version):
+    files = entry_files("notes-plugin", manifest={"id": name, "version": version})
+    return submit(
+        token_client(world.token_c), "c-test", files, name=name, version=version
+    )
+
+
+def test_the_step_for_a_rejected_upload_looks_at_its_entry(world):
+    """Each step is taken, and the upload it speaks of is not refused then."""
+    publish(world, "notes-plugin", token=world.token_c, publisher="c-test")
+    Submission.objects.update(
+        status="rejected", decided_by=world.maint_b.user, version="1.0.1"
+    )
+    upload = Submission.objects.get()
+
+    def step():
+        return _appeal(world.a, "submission", upload.pk)[1]
+
+    _done(world.b, f"{C_ENTRY}/remove", category="breaks Hub rules")
+    assert step() == (
+        "Restore the entry on its page. Then the publisher can upload the version again."
+    )
+    assert _uploads(world, "notes-plugin", "1.0.1").status_code == 410
+    _done(world.a, f"{C_ENTRY}/restore")
+    _done(world.a, f"{C_ENTRY}/move", toPublisher="c-test", toName="notes-writer")
+    assert step() == (
+        "The publisher can upload the version again as c-test/notes-writer."
+    )
+    assert _uploads(world, "notes-plugin", "1.0.1").status_code == 409
+    assert _uploads(world, "notes-writer", "1.0.1").status_code in (200, 201, 202)
+    Submission.objects.filter(pk=upload.pk).update(version="1.0.0")
+    assert step() == (
+        "The publisher can upload it as c-test/notes-writer with a new version number, "
+        "because this one is taken."
+    )
+    writer = "/omega-hub/v1/review/entries/c-test/notes-writer"
+    _done(world.a, f"{writer}/move", toPublisher="future-agi", toName="notes-writer")
+    assert step() == (
+        "The publisher can upload it under another name, because the entry belongs to "
+        "@future-agi now."
+    )
+    Publisher.objects.filter(handle="c-test").update(erased_at=timezone.now())
+    assert step() is None
+
+
+def _unlisted_then_removed(world):
+    publish(world, "notes-plugin", token=world.token_c, publisher="c-test")
+    public = "/omega-hub/v1/entries/c-test/notes-plugin"
+    _done(world.c, f"{public}/unlist")
+    _done(world.b, f"{C_ENTRY}/remove", category="breaks Hub rules")
+    return public
+
+
+def test_a_restore_decided_on_an_old_page_is_refused(world):
+    public = _unlisted_then_removed(world)
+    read = world.c.get(public).json()["tombstone"]["at"]
+    assert _done(world.a, f"{C_ENTRY}/restore", removedAt=read)["status"] == "unlisted"
+    late = world.b.post(f"{C_ENTRY}/restore", {**WHY, "removedAt": read}, format="json")
+    assert late.status_code == 409, late.content
+    assert "This entry has changed since you opened" in late.json()["error"]["message"]
+    assert Entry.objects.get().status == "unlisted"
+    read = world.c.get(public).json()["tombstone"]["at"]
+    assert _done(world.b, f"{C_ENTRY}/restore", removedAt=read)["status"] == "listed"
+
+
+def test_a_restore_keeps_when_and_by_whom_the_entry_was_unlisted(world):
+    public = _unlisted_then_removed(world)
+    for _ in range(2):
+        _done(world.a, f"{C_ENTRY}/restore")
+        stone = world.c.get(public).json()["tombstone"]
+        assert (stone["category"], stone["at"]) == (
+            "publisher's request",
+            AuditEvent.objects.get(action="entry.unlisted").at.isoformat(),
+        )
+        _done(world.b, f"{C_ENTRY}/remove", category="breaks Hub rules")
+    assert AuditEvent.objects.get(action="entry.unlisted").actor == world.carol.user
+
+
+def test_a_report_says_that_its_restore_left_the_entry_off(world):
+    publish(world, "notes-plugin", token=world.token_c, publisher="c-test")
+    report = Report.objects.create(
+        entry=Entry.objects.get(), reason="other", details="It sends mail to strangers."
+    )
+    _done(world.c, "/omega-hub/v1/entries/c-test/notes-plugin/unlist")
+    _done(world.b, f"{C_ENTRY}/remove", category="breaks Hub rules")
+    path = f"/omega-hub/v1/review/reports/{report.pk}/resolve"
+    answer = _done(world.a, path, action="restore")
+    assert (answer["status"], answer["entryStatus"]) == ("actioned", "unlisted")
+    assert answer["publisherDeleted"] is False
 
 
 def test_the_steps_for_a_version_and_an_upload(world):
@@ -455,7 +655,9 @@ def test_the_steps_for_a_version_and_an_upload(world):
     )
     assert undone.status_code == 200, undone.content
     assert _appeal(world.a, "version", version.pk) == ("approved", None)
-    Submission.objects.update(status="rejected", decided_by=world.maint_b.user)
+    Submission.objects.update(
+        status="rejected", decided_by=world.maint_b.user, version="1.0.1"
+    )
     assert _appeal(world.a, "submission", Submission.objects.get().pk) == (
         "rejected",
         "The publisher can upload the version again.",

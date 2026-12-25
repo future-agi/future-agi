@@ -2,7 +2,6 @@ package blocklist
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -167,6 +166,14 @@ func (g *BlocklistGuardrail) MutatesInput() bool { return g.remediation != Remed
 // Check scans messages for blocklisted words/phrases and custom regexes,
 // optionally remediating matched spans on input.
 func (g *BlocklistGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
+	if err := ctx.Err(); err != nil {
+		return &guardrails.CheckResult{
+			Pass:    false,
+			Score:   1.0,
+			Message: fmt.Sprintf("blocklist check interrupted: %v", err),
+			Err:     err,
+		}
+	}
 	if input == nil || len(g.patterns) == 0 {
 		return &guardrails.CheckResult{Pass: true}
 	}
@@ -175,10 +182,26 @@ func (g *BlocklistGuardrail) Check(ctx context.Context, input *guardrails.CheckI
 	// Post-stage checks inspect both sides without changing an already sent request.
 	if rem != RemediationBlock && input.Request != nil && input.Response == nil {
 		matched, spans := g.remediateRequestMessages(ctx, input.Request.Messages, rem)
+		if err := ctx.Err(); err != nil {
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: fmt.Sprintf("blocklist check interrupted: %v", err),
+				Err:     err,
+			}
+		}
 		return buildRedactedResult(matched, spans, g.maxMatches)
 	}
 
 	text := extractAllText(ctx, input)
+	if err := ctx.Err(); err != nil {
+		return &guardrails.CheckResult{
+			Pass:    false,
+			Score:   1.0,
+			Message: fmt.Sprintf("blocklist check interrupted: %v", err),
+			Err:     err,
+		}
+	}
 	if text == "" {
 		return &guardrails.CheckResult{Pass: true}
 	}
@@ -188,7 +211,12 @@ func (g *BlocklistGuardrail) Check(ctx context.Context, input *guardrails.CheckI
 	for _, p := range g.patterns {
 		select {
 		case <-ctx.Done():
-			return buildResult(matched, spans, g.maxMatches)
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: fmt.Sprintf("blocklist check interrupted: %v", ctx.Err()),
+				Err:     ctx.Err(),
+			}
 		default:
 		}
 		indices := p.regex.FindAllStringIndex(text, -1)
@@ -274,36 +302,10 @@ func extractAllText(ctx context.Context, input *guardrails.CheckInput) string {
 	}
 	if input.Response != nil {
 		for _, c := range input.Response.Choices {
-			if t, ok := extractContentText(c.Message.Content); ok {
+			if t, ok := guardrails.ContentText(c.Message.Content); ok {
 				parts = append(parts, t)
 			}
 		}
 	}
 	return strings.Join(parts, " ")
-}
-
-func extractContentText(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 {
-		return "", false
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s, true
-	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(raw, &parts); err == nil {
-		var texts []string
-		for _, p := range parts {
-			if p.Type == "text" && p.Text != "" {
-				texts = append(texts, p.Text)
-			}
-		}
-		if len(texts) > 0 {
-			return strings.Join(texts, " "), true
-		}
-	}
-	return "", false
 }

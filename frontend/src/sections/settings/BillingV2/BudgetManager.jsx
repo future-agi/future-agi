@@ -6,6 +6,11 @@
  * - warn: alert + in-app banner
  * - pause: block further usage
  *
+ * The budgets reply lists what a budget can watch on the organization's plan and
+ * says which saved budgets watch a name the plan counts nothing under. Those say
+ * that they are not compared with the usage, or, when they were reached earlier
+ * this month and still pause it, that they do and how to lift the pause.
+ *
  * Where the installed billing package does not act on a total-spend budget,
  * or sends no budget e-mails to a budget that lists no recipients of its own,
  * the budget says so. Where that cannot be checked, the section says so once
@@ -19,7 +24,7 @@
 
 import EmptyState from "src/components/empty-state";
 import PropTypes from "prop-types";
-import React, { useState, useCallback, useId } from "react";
+import React, { useState, useCallback, useId, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Box,
@@ -70,6 +75,8 @@ const ACTION_LABELS = {
 // this billing period's usage charges so far, the Usage charges figure on the
 // Usage summary page, which includes Credits usage and leaves out the
 // platform fee and AI Gateway model spend paid with Future AGI credits.
+// The reply's own list is used where it has one. This one is for a billing
+// package that sends none, and names saved budgets under an older name.
 const SCOPE_OPTIONS = [
   { value: "ai_credits", label: "Credits", unit: "credits" },
   { value: "storage", label: "Storage", unit: "GB" },
@@ -81,18 +88,25 @@ const SCOPE_OPTIONS = [
   { value: "total_spend", label: "Total Spend", unit: "USD" },
 ];
 
-const scopeOption = (scope) =>
-  SCOPE_OPTIONS.find((s) => s.value === scope) || { label: scope, unit: "" };
+const scopeOption = (scopes, scope) =>
+  scopes.find((s) => s.value === scope) ||
+  SCOPE_OPTIONS.find((s) => s.value === scope) || {
+    value: scope,
+    label: scope,
+    unit: "",
+  };
 
-// "500 credits" for a dimension, singular at exactly one ("1 credit"); total
-// spend in dollars written as Current Period writes its total, grouped and
-// with every digit kept ("$2,500.00").
-function thresholdText(scope, value) {
-  if (scope === "total_spend") {
+// A scope that lists its actions offers only those.
+const canPause = (scope) => !scope.actions || scope.actions.includes("pause");
+
+// "500 credits" for a dimension, singular at exactly one ("1 credit"); a limit
+// in dollars written as Current Period writes its total, grouped and with every
+// digit kept ("$2,500.00").
+function thresholdText({ unit }, value) {
+  if (unit === "USD") {
     return formatExactMoney(value, { grouping: true });
   }
   const amount = Number(value);
-  const { unit } = scopeOption(scope);
   const unitText = amount === 1 ? unit.replace(/s$/, "") : unit;
   return `${amount.toLocaleString()}${unitText ? ` ${unitText}` : ""}`;
 }
@@ -133,17 +147,19 @@ const THRESHOLD_TOO_MANY_DIGITS_TEXT = "Use 12 digits or fewer";
 const SCOPE_LOCKED_HELPER_TEXT =
   "Scope can't be changed. To use a different one, create a new budget.";
 
-// Normalize thousands-grouping commas and surrounding whitespace so inputs like
-// "1,000" or " 50 " validate and submit as plain numeric strings.
+const COMMA_GROUPED_NUMBER = /^\d{1,3}(,\d{3})+(\.\d*)?$/;
+
 function normalizeThresholdInput(raw) {
-  return String(raw ?? "")
-    .trim()
-    .replace(/,/g, "");
+  const trimmed = String(raw ?? "").trim();
+  return COMMA_GROUPED_NUMBER.test(trimmed)
+    ? trimmed.replaceAll(",", "")
+    : trimmed;
 }
 
+// No scope yet means the first one offered.
 const EMPTY_BUDGET = {
   name: "",
-  scope: "ai_credits",
+  scope: "",
   threshold_value: "",
   action: "notify",
 };
@@ -166,6 +182,24 @@ const ENFORCEMENT_NOT_CHECKED =
   "Couldn't check whether budgets are enforced. Reload the page.";
 // What a budget that is turned off says under its threshold line.
 const BUDGET_OFF = "This budget is off. Reaching it does nothing.";
+// What a budget says when the plan counts nothing under its name, as after a
+// plan change: the same usage may be counted under other names.
+const budgetNotCompared = (label) =>
+  `Your plan counts no usage under the name "${label}", so what you have used is not compared with this limit. Delete this budget and add one from the current list.`;
+// Such a budget that was reached earlier this month goes on pausing.
+const NOT_COMPARED_BUT_PAUSING =
+  "Reached this month: it pauses this usage until the month ends. Delete it to lift the pause, then add a budget from the current list.";
+const PAUSE_NOT_OFFERED = "Pause is not offered for this kind of usage.";
+// What a pause budget says that was saved before Pause was taken off its scope.
+// Where the pause does refuse something, that data is gone.
+const PAUSE_REFUSES = {
+  observe_ingest_gb: "new traces and recordings",
+  object_storage_gb_month: "new call recordings",
+};
+const pauseNotReliable = (scope) =>
+  PAUSE_REFUSES[scope]
+    ? `${PAUSE_NOT_OFFERED} While this budget is reached, ${PAUSE_REFUSES[scope]} are not stored. Change it to Notify or Warn to keep them.`
+    : `${PAUSE_NOT_OFFERED} Don't rely on this budget to stop it.`;
 // What a total-spend pause budget that fired in this billing period says
 // under its threshold line where the package acts on total-spend budgets:
 // every usage check for the organization is refused. Raising the budget above
@@ -173,15 +207,34 @@ const BUDGET_OFF = "This budget is off. Reaching it does nothing.";
 // Its second half is the refusal's own words (BUDGET_PAUSED).
 const TOTAL_SPEND_PAUSED =
   "Usage is paused for your organization because total spend reached this budget. Raise or remove the budget to continue.";
+// Said under Action when Pause is chosen. Usage is counted after the work, some
+// kinds minutes later. The step in flight finishes; the next one is refused.
+const PAUSE_IS_NOT_EXACT =
+  "A pause can take several minutes to start after the threshold is reached, so usage can end above it. Running work can stop partway.";
+// The Console asks before each of these, also in a sandbox that is running (a
+// snapshot is restored as a new sandbox). Simulations do not ask.
+const SANDBOX_PAUSE =
+  "A pause refuses new sandboxes in Omega Console, and new commands, snapshots, copies, size changes and wake-ups in the ones you have. It can take several minutes to start. Simulations can still use sandbox time, so usage can end above the threshold.";
 // What a total-spend budget counts, said under Threshold in the budget dialog
 // whatever the probe answers, and read out as the Threshold input's
 // description. AI Gateway → Budgets is the gateway's own Budgets page, as the
 // AI Gateway rail names it.
 const TOTAL_SPEND_COUNTS =
-  "Total spend is this billing period's usage charges so far, Credits usage included: the same figure as Usage charges (MTD) on the Usage summary page. Your platform fee and AI Gateway model spend paid with AI Gateway credits are not part of it; limit AI Gateway model spend in AI Gateway → Budgets.";
+  "Total spend is this billing period's usage charges so far, Credits usage included: the same figure as Usage charges for this month on the Usage & Billing page. Your platform fee and AI Gateway model spend paid with AI Gateway credits are not part of it; limit AI Gateway model spend in AI Gateway → Budgets.";
 
 const totalSpendNotEnforcedText = (action) =>
   action === "pause" ? TOTAL_SPEND_NOT_PAUSED : TOTAL_SPEND_NOT_RAISED;
+
+// A reached budget gets its time at once, and its month only when its e-mails
+// are handed over. Both are in UTC.
+const reachedIn = (budget, period) =>
+  budget.last_triggered_period === period ||
+  Boolean(budget.last_triggered_at?.startsWith(period));
+
+// Why the server refused a budget, where it says so.
+// The shared request code rejects with the body of the reply.
+const refusalText = (error, fallback) =>
+  typeof error?.result === "string" && error.result ? error.result : fallback;
 
 // A budget that lists recipients of its own is e-mailed to them; only one
 // that lists none relies on the package's own recipients.
@@ -217,18 +270,22 @@ export default function BudgetManager() {
   const describedBy = canEdit ? undefined : reasonId;
   const thresholdErrorId = useId();
   const totalSpendCountsId = useId();
+  const actionNoteId = useId();
+  const scopeLockedId = useId();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   // The Delete dialog keeps naming its budget while it fades out; the budget
   // is let go only once the dialog has gone (see its onExited).
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [newBudget, setNewBudget] = useState(EMPTY_BUDGET);
+  const [draft, setNewBudget] = useState(EMPTY_BUDGET);
+  // The budget as it was when its form was opened.
+  const [openedBudget, setOpenedBudget] = useState(EMPTY_BUDGET);
 
   const queryClient = useQueryClient();
 
   const {
-    data: budgets,
+    data: reply,
     isLoading,
     isError,
     refetch,
@@ -236,8 +293,14 @@ export default function BudgetManager() {
   } = useQuery({
     queryKey: ["v2-budgets"],
     queryFn: () => axios.get(endpoints.settings.v2.budgets),
-    select: (res) => res.data?.result?.budgets || [],
+    select: (res) => res.data?.result || {},
   });
+  const budgets = reply && (reply.budgets || []);
+  const scopes = reply?.scopes?.length ? reply.scopes : SCOPE_OPTIONS;
+  const newBudget = useMemo(
+    () => ({ ...draft, scope: draft.scope || scopes[0].value }),
+    [draft, scopes],
+  );
 
   // The probe useDeploymentMode reads also says whether the installed billing
   // package acts on total-spend budgets and sends budget e-mails. A budget
@@ -270,6 +333,7 @@ export default function BudgetManager() {
   // A saved budget can end a pause, which the page's notices name.
   const readAgain = () => {
     queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
+    queryClient.invalidateQueries({ queryKey: ["v2-spend-limit"] });
     queryClient.invalidateQueries({ queryKey: ["v2-notifications"] });
   };
 
@@ -281,12 +345,13 @@ export default function BudgetManager() {
     onSuccess: () => {
       readAgain();
       setDialogOpen(false);
-      setEditingId(null);
-      setNewBudget(EMPTY_BUDGET);
       enqueueSnackbar("Budget created", { variant: "success" });
     },
-    onError: () =>
-      enqueueSnackbar("Failed to create budget", { variant: "error" }),
+    onError: (error) =>
+      enqueueSnackbar(refusalText(error, "Failed to create budget"), {
+        variant: "error",
+      }),
+    meta: { errorHandled: true },
   });
 
   const updateMutation = useMutation({
@@ -297,12 +362,21 @@ export default function BudgetManager() {
     onSuccess: () => {
       readAgain();
       setDialogOpen(false);
-      setEditingId(null);
-      setNewBudget(EMPTY_BUDGET);
       enqueueSnackbar("Budget updated", { variant: "success" });
     },
-    onError: () =>
-      enqueueSnackbar("Failed to update budget", { variant: "error" }),
+    onError: (error, { data }) => {
+      // It may be stored although no answer came, so these fields count as
+      // changed from now on, also with the value the form was opened with.
+      setOpenedBudget((opened) => ({
+        ...opened,
+        ...Object.fromEntries(Object.keys(data).map((field) => [field, null])),
+      }));
+      readAgain();
+      enqueueSnackbar(refusalText(error, "Failed to update budget"), {
+        variant: "error",
+      });
+    },
+    meta: { errorHandled: true },
   });
 
   const deleteMutation = useMutation({
@@ -317,26 +391,30 @@ export default function BudgetManager() {
     },
   });
 
+  const handleOpenAdd = () => {
+    setEditingId(null);
+    setNewBudget(EMPTY_BUDGET);
+    setDialogOpen(true);
+  };
+
   const handleOpenEdit = useCallback(
     (budget) => {
       if (!canEdit) return;
-      setEditingId(budget.id);
-      setNewBudget({
+      const shown = {
         name: budget.name,
         scope: budget.scope,
         threshold_value: String(budget.threshold_value),
         action: budget.action,
-      });
+      };
+      setEditingId(budget.id);
+      setNewBudget(shown);
+      setOpenedBudget(shown);
       setDialogOpen(true);
     },
     [canEdit],
   );
 
-  const handleCloseDialog = useCallback(() => {
-    setDialogOpen(false);
-    setEditingId(null);
-    setNewBudget(EMPTY_BUDGET);
-  }, []);
+  const handleCloseDialog = () => setDialogOpen(false);
 
   // Threshold must be a positive decimal with at most 12 integer digits.
   // HTML `type="number"` accepts `e` / `E` as scientific-notation exponents
@@ -344,11 +422,15 @@ export default function BudgetManager() {
   // strip grouping commas and surrounding spaces, and validate explicitly.
   const trimmedName = newBudget.name.trim();
   const nameTooLong = newBudget.name.length > MAX_BUDGET_NAME_LENGTH;
-  const thresholdNormalized = normalizeThresholdInput(newBudget.threshold_value);
+  const thresholdNormalized = normalizeThresholdInput(
+    newBudget.threshold_value,
+  );
   const thresholdHasBasicFormat =
     /^\d+\.?\d*$/.test(thresholdNormalized) &&
     parseFloat(thresholdNormalized) > 0;
-  const thresholdIntegerDigits = thresholdNormalized.split(".")[0].length;
+  const thresholdIntegerDigits = thresholdNormalized
+    .split(".")[0]
+    .replace(/^0+/, "").length;
   const thresholdTooManyDigits =
     thresholdHasBasicFormat &&
     thresholdIntegerDigits > MAX_THRESHOLD_INTEGER_DIGITS;
@@ -366,6 +448,12 @@ export default function BudgetManager() {
     Boolean(thresholdNormalized) &&
     !thresholdIsInvalid;
 
+  const scope = scopeOption(scopes, newBudget.scope);
+  // A saved budget keeps its scope, also one that is not offered any more.
+  const scopeChoices = scopes.some((s) => s.value === scope.value)
+    ? scopes
+    : [...scopes, scope];
+
   const handleSave = useCallback(() => {
     if (!canEdit || !canSubmit) return;
     const payload = {
@@ -374,7 +462,14 @@ export default function BudgetManager() {
       threshold_value: thresholdNormalized,
     };
     if (editingId) {
-      updateMutation.mutate({ id: editingId, data: payload });
+      // Only what was changed here: somebody else may have changed the rest
+      // while this form was open.
+      const data = Object.fromEntries(
+        Object.entries(payload).filter(
+          ([field, value]) => value !== openedBudget[field],
+        ),
+      );
+      updateMutation.mutate({ id: editingId, data });
     } else {
       createMutation.mutate(payload);
     }
@@ -383,6 +478,7 @@ export default function BudgetManager() {
     canSubmit,
     editingId,
     newBudget,
+    openedBudget,
     trimmedName,
     thresholdNormalized,
     updateMutation,
@@ -392,6 +488,18 @@ export default function BudgetManager() {
   // a total-spend budget, by the line that says what total spend counts.
   // Any other valid or empty Threshold has no description.
   const isTotalSpend = newBudget.scope === "total_spend";
+  // Nothing is said about when a pause starts that may never come: on a kind
+  // the plan does not count, or where the billing package has not said so.
+  const pauseWillCome =
+    newBudget.action === "pause" &&
+    (isTotalSpend
+      ? totalSpendEnforced
+      : reply?.scopes?.some((s) => s.value === scope.value));
+  let actionNote;
+  if (!canPause(scope)) actionNote = PAUSE_NOT_OFFERED;
+  else if (pauseWillCome)
+    actionNote =
+      scope.value === "sandbox_vcpu_hours" ? SANDBOX_PAUSE : PAUSE_IS_NOT_EXACT;
   const thresholdDescribedBy =
     [thresholdIsInvalid && thresholdErrorId, isTotalSpend && totalSpendCountsId]
       .filter(Boolean)
@@ -430,7 +538,7 @@ export default function BudgetManager() {
             variant="outlined"
             size="small"
             startIcon={<Iconify icon="solar:add-linear" />}
-            onClick={() => setDialogOpen(true)}
+            onClick={handleOpenAdd}
             disabled={!canEdit}
             aria-describedby={describedBy}
             sx={{ flexShrink: 0 }}
@@ -457,7 +565,7 @@ export default function BudgetManager() {
                 variant="contained"
                 color="primary"
                 size="small"
-                onClick={() => setDialogOpen(true)}
+                onClick={handleOpenAdd}
                 disabled={!canEdit}
                 aria-describedby={describedBy}
               >
@@ -472,11 +580,23 @@ export default function BudgetManager() {
           {budgets.map((budget) => {
             const actionConfig =
               ACTION_LABELS[budget.action] || ACTION_LABELS.notify;
-            const scopeLabel = scopeOption(budget.scope).label;
+            const budgetScope = scopeOption(scopes, budget.scope);
             // A budget that is turned off does nothing when reached, so it
             // says so and none of the sentences below (they describe what
             // reaching it does). Its Triggered chip stays: that happened.
             const isOff = budget.is_active === false;
+            // Nor does one that is not compared with any usage, unless it was
+            // reached earlier this month: its pause holds until the month ends.
+            const notCompared = !isOff && budget.counted === false;
+            const stillPausing =
+              notCompared &&
+              budget.action === "pause" &&
+              reachedIn(budget, thisPeriod);
+            const pauseNotOffered =
+              !isOff &&
+              !notCompared &&
+              budget.action === "pause" &&
+              !canPause(budgetScope);
             const spendSentence =
               !isOff && budget.scope === "total_spend" && totalSpendNotEnforced
                 ? totalSpendNotEnforcedText(budget.action)
@@ -502,7 +622,10 @@ export default function BudgetManager() {
             // under the line that total spend is not enforced, or that usage
             // is paused, when shown).
             const notSent =
-              !isOff && noticesNotSent && !listsOwnRecipients(budget);
+              !isOff &&
+              !notCompared &&
+              noticesNotSent &&
+              !listsOwnRecipients(budget);
             const notSentUnderLine = notSent && budget.action === "pause";
             const triggeredShown =
               Boolean(budget.last_triggered_period) &&
@@ -537,14 +660,30 @@ export default function BudgetManager() {
                         {budget.name}
                       </Typography>
                       <Typography variant="caption" color="text.secondary">
-                        {`${scopeLabel}: ${thresholdText(
-                          budget.scope,
+                        {`${budgetScope.label}: ${thresholdText(
+                          budgetScope,
                           budget.threshold_value,
                         )} → ${actionConfig.label}`}
                       </Typography>
                       {isOff && (
                         <Box mt={0.5}>
                           <BudgetWarning>{BUDGET_OFF}</BudgetWarning>
+                        </Box>
+                      )}
+                      {notCompared && (
+                        <Box mt={0.5}>
+                          <BudgetWarning>
+                            {stillPausing
+                              ? NOT_COMPARED_BUT_PAUSING
+                              : budgetNotCompared(budgetScope.label)}
+                          </BudgetWarning>
+                        </Box>
+                      )}
+                      {pauseNotOffered && (
+                        <Box mt={0.5}>
+                          <BudgetWarning>
+                            {pauseNotReliable(budget.scope)}
+                          </BudgetWarning>
                         </Box>
                       )}
                       {spendSentence && (
@@ -654,26 +793,39 @@ export default function BudgetManager() {
                   ? `Use ${MAX_BUDGET_NAME_LENGTH} characters or fewer`
                   : undefined
               }
-              placeholder="e.g., Credits monthly cap"
+              placeholder="e.g., Monthly cap"
             />
             <FormControl fullWidth size="small">
               <InputLabel>Scope</InputLabel>
               <Select
+                SelectDisplayProps={{
+                  "aria-describedby": editingId ? scopeLockedId : undefined,
+                }}
                 value={newBudget.scope}
                 label="Scope"
-                onChange={(e) =>
-                  setNewBudget({ ...newBudget, scope: e.target.value })
-                }
+                onChange={(e) => {
+                  const next = scopeOption(scopes, e.target.value);
+                  setNewBudget({
+                    ...newBudget,
+                    scope: next.value,
+                    action:
+                      newBudget.action === "pause" && !canPause(next)
+                        ? EMPTY_BUDGET.action
+                        : newBudget.action,
+                  });
+                }}
                 disabled={!!editingId}
               >
-                {SCOPE_OPTIONS.map((opt) => (
+                {scopeChoices.map((opt) => (
                   <MenuItem key={opt.value} value={opt.value}>
                     {opt.label}
                   </MenuItem>
                 ))}
               </Select>
               {editingId && (
-                <FormHelperText>{SCOPE_LOCKED_HELPER_TEXT}</FormHelperText>
+                <FormHelperText id={scopeLockedId}>
+                  {SCOPE_LOCKED_HELPER_TEXT}
+                </FormHelperText>
               )}
             </FormControl>
             <Box>
@@ -693,11 +845,11 @@ export default function BudgetManager() {
                 }
                 placeholder="e.g., 5000"
                 InputProps={
-                  scopeOption(newBudget.scope).unit
+                  scope.unit
                     ? {
                         endAdornment: (
                           <InputAdornment position="end">
-                            {scopeOption(newBudget.scope).unit}
+                            {scope.unit}
                           </InputAdornment>
                         ),
                       }
@@ -736,6 +888,9 @@ export default function BudgetManager() {
               <Select
                 value={newBudget.action}
                 label="Action"
+                SelectDisplayProps={{
+                  "aria-describedby": actionNote ? actionNoteId : undefined,
+                }}
                 onChange={(e) =>
                   setNewBudget({ ...newBudget, action: e.target.value })
                 }
@@ -744,8 +899,13 @@ export default function BudgetManager() {
                   Notify — email/Slack alert only
                 </MenuItem>
                 <MenuItem value="warn">Warn — alert + in-app banner</MenuItem>
-                <MenuItem value="pause">Pause — block further usage</MenuItem>
+                {(canPause(scope) || newBudget.action === "pause") && (
+                  <MenuItem value="pause">Pause — block further usage</MenuItem>
+                )}
               </Select>
+              {actionNote && (
+                <FormHelperText id={actionNoteId}>{actionNote}</FormHelperText>
+              )}
             </FormControl>
           </Stack>
         </DialogContent>
@@ -755,9 +915,7 @@ export default function BudgetManager() {
             variant="contained"
             onClick={handleSave}
             disabled={
-              !canSubmit ||
-              createMutation.isPending ||
-              updateMutation.isPending
+              !canSubmit || createMutation.isPending || updateMutation.isPending
             }
           >
             {createMutation.isPending || updateMutation.isPending
@@ -786,7 +944,7 @@ export default function BudgetManager() {
         }}
         closeDisabled={deleteMutation.isPending}
         title="Delete Budget?"
-        content={`Delete "${deleteTarget?.name ?? ""}"? This will remove the budget rule and clear any pause flags.`}
+        content={`Delete "${deleteTarget?.name ?? ""}"? This will remove the budget rule. If it paused usage, usage continues unless another budget pauses it too.`}
         action={
           <LoadingButton
             size="small"

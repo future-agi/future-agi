@@ -17,8 +17,9 @@ import (
 // Chat requests carried over OpenAI's Responses API.
 //
 // Some OpenAI models take function tools on chat completions only with
-// reasoning off: gpt-5.6 answers 400 "Function tools with reasoning_effort are
-// not supported ... use /v1/responses or set reasoning_effort to 'none'".
+// reasoning off, and some never (toolRoutes): gpt-5.6 answers 400 "Function tools
+// with reasoning_effort are not supported ... use /v1/responses or set
+// reasoning_effort to 'none'".
 // The provider's own ChatCompletion and StreamChatCompletion send such a request
 // to /v1/responses instead and translate the answer back, so the model keeps
 // its tools and its reasoning. Deciding there, rather than in each caller,
@@ -26,10 +27,6 @@ import (
 // (with failover, model fallbacks and async jobs), /v1/messages and the GenAI
 // routes that translate into a chat request, scheduled completions, batches and
 // the traffic mirror.
-
-// responsesToolModels are the model families that take function tools on chat
-// completions only with reasoning off.
-var responsesToolModels = []string{"gpt-5.6"}
 
 // ChatNeedsResponses reports whether req must go to the Responses API: the
 // official API is the only upstream that serves both endpoints, and req is one
@@ -39,22 +36,25 @@ func (p *Provider) ChatNeedsResponses(req *models.ChatCompletionRequest) bool {
 }
 
 // NeedsResponses reports whether chat completions refuse req, whatever the
-// host: it carries function tools, for a model that takes them on chat
-// completions only without reasoning, and the caller has not turned reasoning
-// off. A caller who sends reasoning_effort "none" gets tools on chat completions
-// as asked, and a request whose tools are all of another type (custom tools,
-// say) is left on chat completions for the upstream to answer.
+// host: it carries function tools, and the model does not take them there with the
+// reasoning effort that the caller sent or left out (toolRouteOf). Where the model
+// takes them with reasoning_effort "none", a caller who sends that stays on chat
+// completions as asked. A request whose tools are all of another type (custom
+// tools, say) is left on chat completions for the upstream to answer.
 func NeedsResponses(req *models.ChatCompletionRequest) bool {
-	if req == nil || !hasFunctionTool(req.Tools) || reasoningOff(req) {
+	if req == nil || !hasFunctionTool(req.Tools) {
 		return false
 	}
-	model := resolveModelName(req.Model)
-	for _, family := range responsesToolModels {
-		if model == family || strings.HasPrefix(model, family+"-") {
-			return true
-		}
+	switch effort := reasoningEffort(req); toolRouteOf(resolveModelName(req.Model)) {
+	case toolsOnResponses:
+		return true
+	case toolsOnlyWithNone:
+		return effort != effortNone
+	case toolsWithoutEffort:
+		return effort != "" && effort != effortNone
+	default:
+		return false
 	}
-	return false
 }
 
 // hasFunctionTool reports whether tools has a plain function tool, the kind
@@ -74,14 +74,15 @@ func isFunctionTool(t models.Tool) bool {
 	return len(t.Raw) == 0 && (t.Type == "" || t.Type == "function")
 }
 
-// reasoningOff reports whether the caller set reasoning_effort to "none".
-func reasoningOff(req *models.ChatCompletionRequest) bool {
-	raw, ok := req.Extra["reasoning_effort"]
-	if !ok {
-		return false
-	}
+// effortNone is the reasoning effort of a caller who turned reasoning off.
+const effortNone = "none"
+
+// reasoningEffort is the caller's reasoning_effort, "" when it is not sent or not a
+// string.
+func reasoningEffort(req *models.ChatCompletionRequest) string {
 	var effort string
-	return json.Unmarshal(raw, &effort) == nil && effort == "none"
+	_ = json.Unmarshal(req.Extra["reasoning_effort"], &effort)
+	return effort
 }
 
 // ChatCompletionViaResponses serves a chat request on the Responses API.
@@ -182,6 +183,9 @@ func (p *Provider) StreamChatCompletionViaResponses(ctx context.Context, req *mo
 				slog.Warn("failed to parse responses stream event", models.ErrorTypeAttr(err), "provider", p.id)
 				continue
 			}
+			if common.ResponsesModelBegun(ev.Type) {
+				models.StreamStarted(ctx)
+			}
 			out, apiErr := conv.convert(&ev)
 			if apiErr != nil {
 				errs <- apiErr
@@ -226,9 +230,12 @@ type responsesRequest struct {
 	User              string              `json:"user,omitempty"`
 	ServiceTier       string              `json:"service_tier,omitempty"`
 	// Carried from chat fields of the same name.
-	PromptCacheKey   json.RawMessage `json:"prompt_cache_key,omitempty"`
-	SafetyIdentifier json.RawMessage `json:"safety_identifier,omitempty"`
-	Metadata         json.RawMessage `json:"metadata,omitempty"`
+	PromptCacheKey       json.RawMessage `json:"prompt_cache_key,omitempty"`
+	PromptCacheRetention json.RawMessage `json:"prompt_cache_retention,omitempty"`
+	PromptCacheOptions   json.RawMessage `json:"prompt_cache_options,omitempty"`
+	Moderation           json.RawMessage `json:"moderation,omitempty"`
+	SafetyIdentifier     json.RawMessage `json:"safety_identifier,omitempty"`
+	Metadata             json.RawMessage `json:"metadata,omitempty"`
 	// Store is the caller's store, false when not set: chat completions store
 	// nothing by default, and the Responses API stores unless told not to.
 	Store  bool `json:"store"`
@@ -273,6 +280,8 @@ type responsesContent struct {
 	FileID   string `json:"file_id,omitempty"`
 	Filename string `json:"filename,omitempty"`
 	Refusal  string `json:"refusal,omitempty"`
+	// CacheBreakpoint is the caller's prompt_cache_breakpoint on this part.
+	CacheBreakpoint *json.RawMessage `json:"prompt_cache_breakpoint,omitempty"`
 }
 
 type responsesFunctionCall struct {
@@ -309,7 +318,7 @@ func toResponsesRequest(req *models.ChatCompletionRequest, stream bool) (_ *resp
 	// request can set reasoning_effort.
 	defer func() {
 		if apiErr != nil && apiErr.Code == unsupportedCode {
-			apiErr.Message += overResponsesRemedy(req)
+			apiErr.Message = overResponsesReason(req) + apiErr.Message + overResponsesRemedy(req)
 		}
 	}()
 	out := &responsesRequest{
@@ -332,11 +341,8 @@ func toResponsesRequest(req *models.ChatCompletionRequest, stream bool) (_ *resp
 			out.ParallelToolCalls = &parallel
 		}
 	}
-	if raw, ok := req.Extra["reasoning_effort"]; ok {
-		var effort string
-		if json.Unmarshal(raw, &effort) == nil && effort != "" {
-			out.Reasoning = &responsesReasoning{Effort: effort}
-		}
+	if effort := reasoningEffort(req); effort != "" {
+		out.Reasoning = &responsesReasoning{Effort: effort}
 	}
 	if raw, ok := req.Extra["store"]; ok {
 		var store bool
@@ -346,6 +352,9 @@ func toResponsesRequest(req *models.ChatCompletionRequest, stream bool) (_ *resp
 	}
 
 	out.PromptCacheKey = req.Extra["prompt_cache_key"]
+	out.PromptCacheRetention = req.Extra["prompt_cache_retention"]
+	out.PromptCacheOptions = req.Extra["prompt_cache_options"]
+	out.Moderation = req.Extra["moderation"]
 	out.SafetyIdentifier = req.Extra["safety_identifier"]
 	out.Metadata = req.Extra["metadata"]
 
@@ -393,8 +402,7 @@ func logResponsesDrops(req *models.ChatCompletionRequest) {
 }
 
 // unsupportedOverResponses is the 400 for a request that must go over the
-// Responses API but carries something only chat completions can take. With
-// reasoning_effort "none" the request stays on chat completions as sent.
+// Responses API but carries something only chat completions can take.
 func unsupportedOverResponses(what string) *models.APIError {
 	return models.ErrBadRequest(unsupportedCode, unsupportedOverResponsesMessage(what))
 }
@@ -404,16 +412,29 @@ func unsupportedToolOverResponses(what string) *models.APIError {
 }
 
 func unsupportedOverResponsesMessage(what string) string {
-	return fmt.Sprintf(
-		"This request has function tools for a model that takes them only over the Responses API, which cannot carry %s.", what)
+	return fmt.Sprintf("only over the Responses API, which cannot carry %s.", what)
+}
+
+// overResponsesReason says why the request goes over the Responses API, in front of
+// unsupportedOverResponsesMessage.
+func overResponsesReason(req *models.ChatCompletionRequest) string {
+	reason := "This request has function tools for a model that takes them "
+	switch toolRouteOf(resolveModelName(req.Model)) {
+	case toolsWithoutEffort:
+		return reason + "beside a reasoning effort "
+	case toolsOnlyWithNone:
+		return reason + "with reasoning "
+	}
+	return reason
 }
 
 const unsupportedCode = "unsupported_over_responses"
 
 // overResponsesRemedy is the advice for a request the Responses route cannot
-// carry, for the route the caller used.
+// carry, for the route the caller used. With reasoning_effort "none" most models
+// keep the request on chat completions as sent.
 func overResponsesRemedy(req *models.ChatCompletionRequest) string {
-	if req.TranslatedFrom != "" {
+	if req.TranslatedFrom != "" || toolRouteOf(resolveModelName(req.Model)) == toolsOnResponses {
 		return " Remove it from the request, or send it without function tools."
 	}
 	return ` Remove it, or set reasoning_effort to "none" to keep the request on chat completions.`
@@ -535,6 +556,7 @@ type chatContentPart struct {
 		FileID   string `json:"file_id"`
 		Filename string `json:"filename"`
 	} `json:"file"`
+	CacheBreakpoint *json.RawMessage `json:"prompt_cache_breakpoint"`
 }
 
 // contentParts reads chat content: a string is one text part. ok is false for
@@ -586,20 +608,22 @@ func inputContent(raw json.RawMessage) ([]responsesContent, *models.APIError) {
 		switch {
 		case part.Type == "text":
 			if part.Text != "" {
-				out = append(out, responsesContent{Type: "input_text", Text: part.Text})
+				out = append(out, responsesContent{Type: "input_text", Text: part.Text, CacheBreakpoint: part.CacheBreakpoint})
 			}
 		case part.Type == "image_url" && part.ImageURL != nil:
 			detail := part.ImageURL.Detail
 			if detail == "" {
 				detail = "auto"
 			}
-			out = append(out, responsesContent{Type: "input_image", ImageURL: part.ImageURL.URL, Detail: detail})
+			out = append(out, responsesContent{Type: "input_image", ImageURL: part.ImageURL.URL, Detail: detail, CacheBreakpoint: part.CacheBreakpoint})
 		case part.Type == "file" && part.File != nil && (part.File.FileData != "" || part.File.FileID != ""):
 			out = append(out, responsesContent{
 				Type:     "input_file",
 				FileData: part.File.FileData,
 				FileID:   part.File.FileID,
 				Filename: part.File.Filename,
+
+				CacheBreakpoint: part.CacheBreakpoint,
 			})
 		default:
 			return nil, unsupportedOverResponses(fmt.Sprintf("a %q content part", part.Type))
@@ -767,6 +791,35 @@ type responsesResponse struct {
 	Output            []responsesOutputItem `json:"output"`
 	Usage             *responsesUsage       `json:"usage"`
 	Error             *responsesError       `json:"error"`
+	// Moderation is what the caller's moderation found.
+	Moderation *struct {
+		Input  json.RawMessage `json:"input"`
+		Output json.RawMessage `json:"output"`
+	} `json:"moderation"`
+}
+
+// chatExtra is the answer's fields that a chat completion has under the same name:
+// moderation, whose one result is a list there.
+func (r *responsesResponse) chatExtra() map[string]json.RawMessage {
+	if r.Moderation == nil {
+		return nil
+	}
+	asChat := func(raw json.RawMessage) json.RawMessage {
+		var found struct {
+			Type  string `json:"type"`
+			Model string `json:"model"`
+		}
+		if json.Unmarshal(raw, &found) != nil || found.Type != "moderation_result" {
+			return raw // an error has one shape on both
+		}
+		b, _ := json.Marshal(map[string]any{"type": "moderation_results", "model": found.Model, "results": []json.RawMessage{raw}})
+		return b
+	}
+	b, err := json.Marshal(map[string]json.RawMessage{"input": asChat(r.Moderation.Input), "output": asChat(r.Moderation.Output)})
+	if err != nil {
+		return nil
+	}
+	return map[string]json.RawMessage{"moderation": b}
 }
 
 type responsesIncomplete struct {
@@ -797,6 +850,8 @@ type responsesUsage struct {
 	TotalTokens        int `json:"total_tokens"`
 	InputTokensDetails *struct {
 		CachedTokens int `json:"cached_tokens"`
+		// CacheWriteTokens is nil for a model that does not report it.
+		CacheWriteTokens *int `json:"cache_write_tokens,omitempty"`
 	} `json:"input_tokens_details"`
 	OutputTokensDetails *struct {
 		ReasoningTokens int `json:"reasoning_tokens"`
@@ -840,6 +895,7 @@ func (r *responsesResponse) toChat() (*models.ChatCompletionResponse, error) {
 			FinishReason: r.finishReason(len(msg.ToolCalls) > 0),
 		}},
 		Usage: r.Usage.toChat(),
+		Extra: r.chatExtra(),
 	}, nil
 }
 
@@ -884,9 +940,13 @@ func (u *responsesUsage) toChat() *models.Usage {
 		TotalTokens:      total,
 	}
 	if u.InputTokensDetails != nil {
-		raw := json.RawMessage(fmt.Sprintf(`{"cached_tokens":%d}`, u.InputTokensDetails.CachedTokens))
+		b, _ := json.Marshal(u.InputTokensDetails)
+		raw := json.RawMessage(b)
 		usage.PromptTokensDetails = &raw
 		usage.PromptDetails.CachedTokens = u.InputTokensDetails.CachedTokens
+		if written := u.InputTokensDetails.CacheWriteTokens; written != nil {
+			usage.PromptDetails.CacheWriteTokens = *written
+		}
 	}
 	if u.OutputTokensDetails != nil {
 		raw := json.RawMessage(fmt.Sprintf(`{"reasoning_tokens":%d}`, u.OutputTokensDetails.ReasoningTokens))
@@ -1025,6 +1085,7 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 			Model:   c.model,
 			Choices: []models.StreamChoice{},
 			Usage:   resp.Usage.toChat(),
+			Extra:   resp.chatExtra(),
 		}
 		return append(out, final, usage), nil
 

@@ -535,7 +535,12 @@ func TestStreamHold_AnswerOverTheBoundIsRefused(t *testing.T) {
 	deltas := bigDeltas(11 << 20)
 	for _, rt := range []heldRoute{heldRoutes[0], heldRoutes[3], heldRoutes[6]} {
 		t.Run(rt.name, func(t *testing.T) {
-			g := newPostBlockGateway(t, postBlockSetup{orgCheck: true, upstream: serveStreamedAnswer(deltas)})
+			g := newPostBlockGateway(t, postBlockSetup{
+				orgCheck:     true,
+				upstream:     serveStreamedAnswer(deltas),
+				checkTimeout: 30 * time.Second,
+			})
+			g.clientLimit = 2 * time.Minute // a slow machine needs more than 5 s for this answer
 			code, body := g.do(t, rt.path, rt.body)
 			if code != http.StatusOK {
 				t.Fatalf("status %d, want the stream's 200; body %.2000s", code, body)

@@ -18,6 +18,7 @@ from agentcc.models.cap_activation import (
 )
 from agentcc.models.checkout_binding import AgentccCheckoutBinding
 from agentcc.models.console_run_signer_key import AgentccConsoleRunSignerKey
+from agentcc.models.counted_request import AgentccCountedRequest
 from agentcc.models.custom_property import AgentccCustomPropertySchema
 from agentcc.models.delegated_grant import AgentccDelegatedGrant
 from agentcc.models.deployment_grant import AgentccDeploymentGrant
@@ -136,6 +137,7 @@ __all__ = [
     "AgentccSession",
     "AgentccWebhook",
     "AgentccWebhookEvent",
+    "AgentccCountedRequest",
     "AgentccCustomPropertySchema",
     "AgentccRoutingPolicy",
     "AgentccSIEMDelivery",

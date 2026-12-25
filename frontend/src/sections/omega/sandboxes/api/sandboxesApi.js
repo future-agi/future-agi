@@ -22,6 +22,7 @@ import {
 
 import { sandboxMessageFacts } from "../lib/offStateCopy";
 import { isSandboxesOff, SANDBOXES_UNAVAILABLE } from "../lib/offerCopy";
+import { leftBefore, sayNotSent } from "../lib/notSent";
 import { onlyHere } from "../lib/requestPlace";
 
 /**
@@ -585,11 +586,31 @@ function onlyOver(file) {
  * @param {{ omegaJson?: Function, omegaFetch?: Function, openOmegaStream?: Function, prototypeBuild?: boolean }} [deps]
  */
 export function createSandboxesApi({
-  omegaJson = sharedOmegaJson,
+  omegaJson: request = sharedOmegaJson,
   omegaFetch = sharedOmegaFetch,
   openOmegaStream = sharedOpenOmegaStream,
   prototypeBuild = isPrototypeBuild(),
 } = {}) {
+  const omegaJson = async (path, init) => {
+    // The client sends a request with an Idempotency-Key again by itself. When
+    // it gets no sign-in key for that, the first send has left all the same.
+    let left = false;
+    const watched = init?.headers?.["Idempotency-Key"]
+      ? {
+          ...init,
+          onSend: () => {
+            init.onSend?.();
+            left = true;
+          },
+        }
+      : init;
+    try {
+      return await (watched ? request(path, watched) : request(path));
+    } catch (error) {
+      if ((init?.method ?? "GET") === "GET") throw error;
+      throw left ? leftBefore(error) : sayNotSent(error);
+    }
+  };
   // Creates, restores and snapshots carry an Idempotency-Key when the caller
   // gives one, so a retry after a lost reply replays EE's first answer
   // instead of starting a second container.
@@ -924,8 +945,11 @@ function attachAuthProxyMeta(body) {
       }).then((body) =>
         normalizeSandboxRecord(body.sandbox || body, prototypeBuild),
       ),
-    destroy: (id) =>
-      omegaJson(sandboxRoutes.one(id), { method: "DELETE" }).then((body) =>
+    destroy: (id, request) =>
+      omegaJson(sandboxRoutes.one(id), {
+        method: "DELETE",
+        ...request,
+      }).then((body) =>
         normalizeSandboxRecord(body.sandbox || body, prototypeBuild),
       ),
     hibernate: (id) =>

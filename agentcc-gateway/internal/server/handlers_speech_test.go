@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -203,6 +205,7 @@ func TestEphemeralVoiceKeySpeechModelAllowlist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("creating registry: %v", err)
 	}
+	t.Cleanup(func() { registry.Close() })
 	keyStore := auth.NewKeyStore(cfg.Auth)
 	engine := pipeline.NewEngine(authplugin.New(keyStore, true))
 	srv := New(cfg, "", registry, engine, keyStore, nil, nil, nil, testModelDBPtr(), nil, nil)
@@ -280,4 +283,64 @@ func TestEphemeralVoiceKeySpeechModelAllowlist(t *testing.T) {
 			t.Fatalf("expected ClosePolicyViolation for unlisted cartesia/sonic-2, got %v", err)
 		}
 	})
+}
+
+type speechDeadlineSpyPlugin struct {
+	mu          sync.Mutex
+	hasDeadline bool
+	remaining   time.Duration
+}
+
+func (p *speechDeadlineSpyPlugin) Name() string  { return "speech-deadline-spy" }
+func (p *speechDeadlineSpyPlugin) Priority() int { return 200 }
+func (p *speechDeadlineSpyPlugin) ProcessRequest(ctx context.Context, _ *models.RequestContext) pipeline.PluginResult {
+	p.mu.Lock()
+	if dl, ok := ctx.Deadline(); ok {
+		p.hasDeadline = true
+		p.remaining = time.Until(dl)
+	}
+	p.mu.Unlock()
+	return pipeline.ResultError(models.ErrForbidden("stop after deadline capture"))
+}
+func (p *speechDeadlineSpyPlugin) ProcessResponse(context.Context, *models.RequestContext) pipeline.PluginResult {
+	return pipeline.PluginResult{}
+}
+
+func TestSpeechRelayPluginContextUsesSessionDeadlineNotDialTimeout(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Auth.Enabled = true
+	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "internal", Key: "sk-internal", Owner: "svc", KeyType: "internal"}}
+	cfg.Providers["cartesia"] = config.ProviderConfig{
+		BaseURL: "http://127.0.0.1:1", APIKey: "k-cartesia", APIFormat: "cartesia",
+	}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("creating registry: %v", err)
+	}
+	t.Cleanup(func() { registry.Close() })
+	keyStore := auth.NewKeyStore(cfg.Auth)
+	spy := &speechDeadlineSpyPlugin{}
+	engine := pipeline.NewEngine(authplugin.New(keyStore, true), spy)
+	srv := New(cfg, "", registry, engine, keyStore, nil, nil, nil, testModelDBPtr(), nil, nil)
+	srv.ready.Store(true)
+	gateway := httptest.NewServer(srv.httpServer.Handler)
+	defer gateway.Close()
+
+	_, _, _ = websocket.DefaultDialer.Dial(
+		"ws"+strings.TrimPrefix(gateway.URL, "http")+"/cartesia/tts/websocket",
+		http.Header{"X-API-Key": {"sk-internal"}},
+	)
+
+	spy.mu.Lock()
+	hasDeadline, remaining := spy.hasDeadline, spy.remaining
+	spy.mu.Unlock()
+	if remaining < speechMaxSession {
+		t.Errorf("the checks end after %v, before a session of %v that starts after the dial", remaining, speechMaxSession)
+	}
+	if !hasDeadline {
+		t.Fatal("expected speech relay plugin context to carry speechMaxSession deadline")
+	}
+	if remaining < speechMaxSession-time.Minute {
+		t.Fatalf("speech relay plugin context remaining = %v, want near %v (not dial timeout %v)", remaining, speechMaxSession, speechDialTimeout)
+	}
 }

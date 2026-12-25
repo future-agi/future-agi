@@ -6,7 +6,19 @@ from datetime import datetime, timedelta
 import structlog
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Count, Exists, Max, Min, OuterRef, Q
+from django.db.models import (
+    Count,
+    Exists,
+    ExpressionWrapper,
+    FloatField,
+    IntegerField,
+    Max,
+    Min,
+    OuterRef,
+    Q,
+    Value,
+)
+from django.db.models.functions import Extract, Floor
 from django.http import Http404
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
@@ -488,48 +500,67 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             logger.info(f"Error occurred while updating Alert Monitor: {str(e)}")
             return self._gm.bad_request(get_error_message("FAILED_TO_UPDATE_ALERT"))
 
-    def _get_trend_data(self, monitor_obj, step=timedelta(days=1)):
-        """
-        Calculates trend data for a monitor using a dynamic time step.
-
-        This function fetches all relevant log timestamps and performs bucketing
-        in Python. This approach is conceptually simple and flexible.
-
-        Args:
-            monitor_obj: The UserAlertMonitor instance.
-            step: A timedelta object for the interval (e.g., timedelta(days=2)).
-        """
+    def _get_batch_trend_data(
+        self, monitor_objs, step: timedelta = timedelta(days=1)
+    ) -> dict:
+        """Compute 7-day trend buckets for all monitors on a page in one query."""
         end_date = timezone.now()
         start_date = end_date - timedelta(days=7)
-
-        timestamps = monitor_obj.useralertmonitorlog_set.filter(
-            created_at__gte=start_date,
-            deleted=False,
-        ).values_list("created_at", flat=True)
-
         num_buckets = int(math.ceil((end_date - start_date) / step))
+        monitor_ids = [m.id for m in monitor_objs]
+        if not monitor_ids or num_buckets <= 0:
+            return {mid: [] for mid in monitor_ids}
 
-        if num_buckets <= 0:
-            return []
-
-        buckets = [0] * num_buckets
-
-        for ts in timestamps:
-            if start_date <= ts < end_date:
-                time_since_start = ts - start_date
-                bucket_index = int(
-                    time_since_start.total_seconds() // step.total_seconds()
+        buckets_by_monitor = {mid: [0] * num_buckets for mid in monitor_ids}
+        start_epoch = start_date.timestamp()
+        step_seconds = step.total_seconds()
+        rows = (
+            UserAlertMonitorLog.objects.filter(
+                alert_id__in=monitor_ids,
+                created_at__gte=start_date,
+                created_at__lt=end_date,
+                deleted=False,
+            )
+            .annotate(
+                bucket_index=ExpressionWrapper(
+                    Floor(
+                        (
+                            Extract("created_at", "epoch", output_field=FloatField())
+                            - Value(start_epoch)
+                        )
+                        / Value(step_seconds)
+                    ),
+                    output_field=IntegerField(),
                 )
-                if 0 <= bucket_index < num_buckets:
-                    buckets[bucket_index] += 1
+            )
+            .order_by()
+            .values("alert_id", "bucket_index")
+            .annotate(count=Count("id"))
+        )
+        for row in rows:
+            idx = row["bucket_index"]
+            if idx is not None:
+                bucket_idx = int(idx)
+                if 0 <= bucket_idx < num_buckets:
+                    buckets_by_monitor[row["alert_id"]][bucket_idx] = row["count"]
 
-        trend_data = []
-        for i in range(num_buckets):
-            bucket_start_time = start_date + (i * step)
-            midpoint = bucket_start_time + (step / 2)
-            trend_data.append({"timestamp": midpoint.isoformat(), "count": buckets[i]})
+        midpoints = [
+            (start_date + (i * step) + (step / 2)).isoformat()
+            for i in range(num_buckets)
+        ]
+        return {
+            mid: [
+                {"timestamp": midpoints[i], "count": counts[i]}
+                for i in range(num_buckets)
+            ]
+            for mid, counts in buckets_by_monitor.items()
+        }
 
-        return trend_data
+    def _get_trend_data(self, monitor_obj, step: timedelta = timedelta(days=1)):
+        """Calculate trend data for a monitor over the last 7 days."""
+        return self._get_batch_trend_data([monitor_obj], step=step).get(
+            monitor_obj.id, []
+        )
 
     @validated_request(request_serializer=UserAlertMonitorBulkMuteRequestSerializer)
     @action(detail=False, methods=["post"], url_path="bulk-mute")
@@ -625,9 +656,10 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         page_size = request.validated_query_data["page_size"]
         try:
             queryset, total_records = self.get_queryset()
-            queryset = queryset.prefetch_related("useralertmonitorlog_set")
-            serializer = self.get_serializer(queryset, many=True)
+            monitor_objs = list(queryset)
+            serializer = self.get_serializer(monitor_objs, many=True)
             monitors = serializer.data
+            trends_by_id = self._get_batch_trend_data(monitor_objs)
             response = {}
             column_config = [
                 {"id": "name", "name": "Alert Name", "is_visible": True},
@@ -647,8 +679,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             response["column_config"] = column_config
             table_data = []
 
-            for monitor_obj, monitor_dict in zip(queryset, monitors, strict=False):
-                trend_data = self._get_trend_data(monitor_obj)
+            for monitor_obj, monitor_dict in zip(monitor_objs, monitors, strict=False):
+                trend_data = trends_by_id.get(monitor_obj.id, [])
                 result = {
                     "id": monitor_dict["id"],
                     "name": monitor_dict["name"],

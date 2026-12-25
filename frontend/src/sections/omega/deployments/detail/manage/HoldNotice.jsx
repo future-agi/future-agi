@@ -6,13 +6,16 @@ import Button from "@mui/material/Button";
 
 import { useCanManageDeployments } from "src/sections/omega/code/manageRole";
 
-import { relativeTime } from "../../lib/format";
+import { isBusy, relativeTime } from "../../lib/format";
 import {
   deleteFailureOf,
+  hasRunSince,
   holdFailureOf,
   holdOf,
-  isDown,
+  restsAtZero,
+  runsWhileStopped,
   startWaitOf,
+  startWaitWords,
 } from "../../lib/holdState";
 import { isHostOnly } from "../../lib/reach";
 import { manageAction } from "./manageActions";
@@ -26,12 +29,23 @@ const ASK = {
 
 const sentences = (...parts) => parts.filter(Boolean).join(" ");
 
+const RESTART_SHOWS = "A restart shows whether it can still run.";
+
 /** What the agent does after a delete that failed, and what may be missing. */
 function leftOf(hold, deployment) {
   if (hold?.kind === "undeleted")
-    return "It answers no calls, and part of it may be gone already.";
-  if (hold?.kind === "paused")
+    return sentences(
+      "It answers no calls, and part of it may be gone already.",
+      Number.isSafeInteger(deployment.liveRevision) && RESTART_SHOWS,
+    );
+  if (hold?.kind === "paused" && !hasRunSince(deployment))
     return "Part of it may be gone already, so it may not start again.";
+  const isResting =
+    !hold && restsAtZero(deployment) && !isBusy(deployment.status);
+  if ((isResting || hold?.kind === "paused") && hasRunSince(deployment))
+    return "It has run since then, but part of what belongs to it may be gone already.";
+  if (isResting)
+    return `It is asleep, and part of it may be gone already, so the next call may not start it. ${RESTART_SHOWS}`;
   return !hold && deployment.health?.status === "ok"
     ? "The agent still runs, but part of what belongs to it may be gone already."
     : "Part of it may be gone already.";
@@ -44,14 +58,22 @@ function wordsOf(hold, deployment) {
     ? ""
     : "Its settings, revisions and stored runs are kept.";
   const failed = holdFailureOf(deployment);
-  const waits = startWaitOf(deployment);
-  if (waits)
+  const waits = startWaitWords(deployment);
+  if (waits) {
+    // Whoever asked for a pause must know that the server will start it.
+    const unpaused = failed?.kind === "pause";
     return {
       title: `${name} is down`,
       // The server's own words say what it does about it.
-      text: `${waits} Until it runs, it answers no calls.`,
+      text: sentences(
+        waits,
+        unpaused && "The last pause failed.",
+        unpaused && failed.reason && `Reason at that time: ${failed.reason}`,
+      ),
+      action: unpaused ? "pause" : undefined,
       severity: "warning",
     };
+  }
   if (!hold) {
     if (failed?.kind !== "pause") return null;
     return {
@@ -92,12 +114,22 @@ function wordsOf(hold, deployment) {
         text: "It answers calls as soon as it is ready, usually in under a minute.",
       };
     case "stopped":
+      if (deployment.stopped?.closing === true)
+        return {
+          title: `${name} is being stopped`,
+          text: sentences(
+            "It was stopped through the API and may still answer for a moment.",
+            kept,
+          ),
+          reason: hold.reason,
+          action: "resume",
+        };
       return {
         title: `${name} is stopped`,
-        // A stop holds calls at the public address. An agent without one keeps
-        // running, and its own address still answers.
+        // A stop holds calls at the public address. An agent without one that
+        // keeps running still answers at its own address.
         text:
-          isHostOnly(deployment) && !deployment.suspended && !isDown(deployment)
+          isHostOnly(deployment) && runsWhileStopped(deployment)
             ? `It was stopped${since} through the API: its schedules do not run and it cannot be changed. Programs on the machine it runs on can still call it. To shut it down, pause it.`
             : sentences(
                 `It was stopped${since} through the API: it answers no calls and its schedules do not run.`,

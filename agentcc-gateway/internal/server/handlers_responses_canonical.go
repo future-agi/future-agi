@@ -261,7 +261,7 @@ func (h *Handlers) handleResponseStreamViaCanonical(
 			return
 		}
 		settled = true
-		if !callerStoppedStream(ctx, clientWriteFailed) {
+		if !callerStoppedStream(ctx, clientWriteFailed) && !isServerShutdown(ctx) {
 			opened.lease.Complete(ctx, upstreamErr)
 			h.recordProviderOutcome(ctx, opened.provider, opened.firstChunkLatency, upstreamErr)
 		} else {
@@ -275,7 +275,7 @@ func (h *Handlers) handleResponseStreamViaCanonical(
 		settle()
 		drainUsage()
 		markStreamCallEnd(rc, upstreamEnded || translatorEnded || (stopRead && isServerShutdown(ctx)), ctx, opened.ctx, clientWriteFailed, streamFailure)
-		applyCanonicalStreamUsageOf(rc, usageCh, streamAttemptID, !upstreamEnded && !callerStoppedStream(ctx, clientWriteFailed))
+		applyCanonicalStreamUsageOf(rc, usageCh, streamAttemptID, streamCutShouldBillHold(ctx, upstreamEnded, clientWriteFailed))
 		applyStreamFailureEvidence(rc, streamAttemptID, terminalEvidence)
 		giveChecksTheStreamedAnswer(rc, capture)
 		held.beforeChecks(rc, capture.complete())

@@ -7,6 +7,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/openai"
 )
 
 // Credential types (capabilities-v1 credential_type, the attempt's enum).
@@ -86,10 +87,10 @@ func UpstreamOf(providerType, baseURL string) string {
 	if err != nil {
 		return ""
 	}
-	switch strings.ToLower(u.Hostname()) {
-	case "api.openai.com":
+	switch host := strings.ToLower(u.Hostname()); {
+	case openai.IsOfficialHost(host):
 		return "openai"
-	case "api.mistral.ai":
+	case host == "api.mistral.ai":
 		return "mistral"
 	}
 	return ""

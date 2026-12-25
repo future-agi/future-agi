@@ -2,7 +2,9 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"sort"
 	"sync"
@@ -15,13 +17,19 @@ import (
 )
 
 // ToolLimits enforces explicitly configured, non-dollar virtual-server limits.
-// No configured limits means no Redis access. Configured limits fail closed
-// without shared state; there is deliberately no process-local fallback.
+// No configured limits means no access to the counts. Configured limits fail
+// closed when the counts cannot be read. The counts are shared over Redis; only
+// a gateway configured as the only one may count in its own memory.
 type ToolLimits struct {
-	store *redisstate.ToolCallBudgetStore
+	store redisstate.ToolCallCounts
 }
 
-func NewToolLimits(store *redisstate.ToolCallBudgetStore) *ToolLimits { return &ToolLimits{store} }
+func NewToolLimits(store redisstate.ToolCallCounts) *ToolLimits {
+	if store == nil {
+		store = (*redisstate.ToolCallBudgetStore)(nil) // Answers every read with ErrToolCallsNeedRedis.
+	}
+	return &ToolLimits{store}
+}
 
 func callLimits(cc *CallContext) tenant.MCPVirtualServerBudgets {
 	if v := callViewOf(cc); v != nil {
@@ -50,6 +58,22 @@ func matchingLimits(cc *CallContext, cfg tenant.MCPVirtualServerBudgets) []strin
 }
 func limitUnavailable() *Denial {
 	return &Denial{Type: models.ErrTypeServer, Code: "policy_unavailable", Message: "Tool limits could not be checked. No tool call was sent."}
+}
+
+// limitsNeedRedis tells the operator what to set: a retry cannot succeed on a
+// gateway that has nothing to count on.
+const limitsNeedRedis = "This gateway has a tool-call limit to check and no Redis to count on. No tool call was sent. " +
+	"The gateway's operator can set AGENTCC_REDIS_ADDRESS or, when this is the only gateway, AGENTCC_MCP_LOCAL_LIMITS=true."
+
+// limitCheckFailed is the refusal for counts that could not be read.
+func limitCheckFailed(cc *CallContext, err error) *Denial {
+	slog.Warn("mcp tool limits: the counts could not be read; tool call refused",
+		"request_id", cc.RequestID, "org_id", cc.Principal.OrgID, "error", err)
+	d := limitUnavailable()
+	if errors.Is(err, redisstate.ErrToolCallsNeedRedis) {
+		d.Message = limitsNeedRedis
+	}
+	return d
 }
 
 // limitBlocked refuses a call whose rate limit is configured as zero. Zero is
@@ -83,10 +107,11 @@ func limitDigest(parts ...string) string {
 	}
 	return approvalHash([]byte(text))
 }
-func (l *ToolLimits) Admit(cc *CallContext) (func(), *Denial) {
+
+// rateLimits are the limits a minute that hold for the call, with the scope a
+// refusal names and the rule each comes from.
+func rateLimits(cc *CallContext) (limits []redisstate.ToolCallLimit, scopes, rules []string) {
 	cfg := callLimits(cc)
-	limits := []redisstate.ToolCallLimit{}
-	scopes, rules := []string{}, []string{}
 	prefix := "mrl:{" + cc.Principal.OrgID + "}:"
 	if cfg.RPMPerKey != nil {
 		who := cc.Principal.KeyID
@@ -102,6 +127,13 @@ func (l *ToolLimits) Admit(cc *CallContext) (func(), *Denial) {
 			scopes, rules = append(scopes, "tool:"+cc.Upstream.ServerID+"/"+cc.Tool.UpstreamName), append(rules, "budgets.per_tool."+p+".rpm")
 		}
 	}
+	return limits, scopes, rules
+}
+
+// Admit counts the call in the minute of its limits. What it returns takes the count
+// back when the call reached no tool.
+func (l *ToolLimits) Admit(cc *CallContext) (func(), *Denial) {
+	limits, scopes, rules := rateLimits(cc)
 	if len(limits) == 0 {
 		return func() {}, nil
 	}
@@ -113,17 +145,34 @@ func (l *ToolLimits) Admit(cc *CallContext) (func(), *Denial) {
 			return nil, limitBlocked(cc, rules[i])
 		}
 	}
+	if isTestRun(cc) {
+		return func() {}, nil
+	}
 	if !validApprovalPrincipal(cc.Principal) || cc.VirtualServer == "" {
+		logUnchecked(cc, "limits", missingIdentity(cc))
 		return nil, limitUnavailable()
 	}
 	index, retry, err := l.store.Rate(cc.Context(), limits)
 	if err != nil {
-		return nil, limitUnavailable()
+		return nil, limitCheckFailed(cc, err)
 	}
 	if index >= 0 {
 		return nil, &Denial{Type: models.ErrTypeRateLimit, Code: "tool_rate_limited", Message: fmt.Sprintf("Tool rate limit reached. Try again in ~%ds", retry), Metadata: map[string]any{"scope": scopes[index], "limit": limits[index].Limit, "window_s": 60, "retry_after_s": retry}}
 	}
-	return func() {}, nil
+	return func() {
+		if !cc.reachedTool() {
+			l.giveBack(cc, limits)
+		}
+	}, nil
+}
+
+// giveBack takes back what Admit counted, in the minute it was counted in. A count
+// that cannot be reached stays, and ends with its minute. A caller that hung up
+// gets its count back too: neither store asks whether the caller is still there.
+func (l *ToolLimits) giveBack(cc *CallContext, limits []redisstate.ToolCallLimit) {
+	if err := l.store.GiveBack(cc.Context(), limits); err != nil {
+		slog.Debug("mcp tool limits: a call that reached no tool stays counted", "request_id", cc.RequestID, "error", err)
+	}
 }
 
 var toolCallID = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,256}$`)
@@ -134,6 +183,9 @@ func (l *ToolLimits) Hold(cc *CallContext, _ int64) (BudgetHold, *Denial) {
 	limited := cfg.MaxToolCallsPerRun != nil
 	for _, pattern := range patterns {
 		limited = limited || cfg.PerTool[pattern].MaxCallsPerRun != nil
+	}
+	if isTestRun(cc) {
+		return testRunHold(cfg, patterns)
 	}
 	// Once this virtual server has any run ceiling, unmatched tools in a
 	// named run are activity too. An unmatched call outside a run still has
@@ -150,6 +202,7 @@ func (l *ToolLimits) Hold(cc *CallContext, _ int64) (BudgetHold, *Denial) {
 		return noHold{}, nil
 	}
 	if !validApprovalPrincipal(cc.Principal) || !models.ValidAgentID(scope) || !toolCallID.MatchString(cc.ToolCallID) || cc.VirtualServer == "" {
+		logUnchecked(cc, "limits", missingIdentity(cc))
 		return nil, limitUnavailable()
 	}
 	cc.Budget.Scope = scope
@@ -180,7 +233,10 @@ func (l *ToolLimits) Hold(cc *CallContext, _ int64) (BudgetHold, *Denial) {
 	hold := run + ":hold:" + limitDigest(cc.ToolCallID)
 	ttl := scopeTTL(cc)
 	index, remaining, err := l.store.Reserve(cc.Context(), hold, limits, ttl)
-	if err != nil || index == -2 {
+	if err != nil {
+		return nil, limitCheckFailed(cc, err)
+	}
+	if index == -2 {
 		return nil, limitUnavailable()
 	}
 	meta := map[string]any{"scope": scope}
@@ -196,6 +252,31 @@ func (l *ToolLimits) Hold(cc *CallContext, _ int64) (BudgetHold, *Denial) {
 	return &toolCountHold{store: l.store, id: hold, limits: limits, ttl: ttl}, nil
 }
 
+// testRunHold is Hold for a test run, which is in no agent run: nothing is
+// counted, and only a limit of 0 on the called tool, or one that cannot be
+// read, refuses it.
+func testRunHold(cfg tenant.MCPVirtualServerBudgets, patterns []string) (BudgetHold, *Denial) {
+	ceilings, rules := []*int{cfg.MaxToolCallsPerRun}, []string{"budgets.max_tool_calls_per_run"}
+	for _, p := range patterns {
+		ceilings, rules = append(ceilings, cfg.PerTool[p].MaxCallsPerRun), append(rules, "budgets.per_tool."+p+".max_calls_per_run")
+	}
+	for i, ceiling := range ceilings {
+		switch {
+		case ceiling == nil:
+		case *ceiling < 0:
+			return nil, limitUnavailable()
+		case *ceiling == 0:
+			d := toolBudgetExhausted("")
+			if meta, ok := d.Metadata.(map[string]any); ok {
+				delete(meta, "scope") // there is no run to name
+				meta["rule"] = rules[i]
+			}
+			return nil, d
+		}
+	}
+	return noHold{}, nil
+}
+
 // toolBudgetExhausted is the refusal of a run that has used its tool-call
 // count. The count has no window and no reset, so it is answered in band.
 func toolBudgetExhausted(scope string) *Denial {
@@ -203,7 +284,7 @@ func toolBudgetExhausted(scope string) *Denial {
 }
 
 type toolCountHold struct {
-	store  *redisstate.ToolCallBudgetStore
+	store  redisstate.ToolCallCounts
 	id     string
 	limits []redisstate.ToolCallLimit
 	ttl    time.Duration

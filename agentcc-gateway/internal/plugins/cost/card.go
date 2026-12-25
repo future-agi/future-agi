@@ -325,6 +325,10 @@ func orgCardModels(rc *models.RequestContext, a *models.Attempt) []string {
 		for _, m := range modelCandidates(rc, a.Model) {
 			add(m)
 		}
+		if alias := rc.Metadata["model_alias"]; alias != "" {
+			add(alias)
+			add(otherModelForm(a.Provider, alias))
+		}
 	}
 	return out
 }

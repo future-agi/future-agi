@@ -109,73 +109,25 @@ func (g *SecretsGuardrail) remediateRequestMessages(ctx context.Context, message
 		if mutated {
 			messages[i].Content = updated
 		}
+		guardrails.RewriteCallArguments(ctx, &messages[i], func(text string, again bool) string {
+			found := g.detectSpans(ctx, text, rem)
+			if !again {
+				all = append(all, found...)
+			}
+			return applySpanReplacements(text, found)
+		})
 	}
 	return all
 }
 
 func (g *SecretsGuardrail) remediateMessageContent(ctx context.Context, raw json.RawMessage, rem Remediation) (json.RawMessage, []secretMatch, bool) {
-	if len(raw) == 0 {
-		return raw, nil, false
-	}
-
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		if s == "" {
-			return raw, nil, false
-		}
-		ms := g.detectSpans(ctx, s, rem)
-		if len(ms) == 0 {
-			return raw, nil, false
-		}
-		replaced := applySpanReplacements(s, ms)
-		if replaced == s {
-			return raw, ms, false
-		}
-		updated, err := json.Marshal(replaced)
-		if err != nil {
-			return raw, ms, false
-		}
-		return updated, ms, true
-	}
-
-	var parts []map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &parts); err == nil {
-		var all []secretMatch
-		mutated := false
-		for i, part := range parts {
-			var kind string
-			if json.Unmarshal(part["type"], &kind) != nil || kind != "text" {
-				continue
-			}
-			var partText string
-			if json.Unmarshal(part["text"], &partText) != nil || partText == "" {
-				continue
-			}
-			ms := g.detectSpans(ctx, partText, rem)
-			if len(ms) == 0 {
-				continue
-			}
-			all = append(all, ms...)
-			replaced := applySpanReplacements(partText, ms)
-			if replaced == partText {
-				continue
-			}
-			if updatedText, err := json.Marshal(replaced); err == nil {
-				parts[i]["text"] = updatedText
-				mutated = true
-			}
-		}
-		if !mutated {
-			return raw, all, false
-		}
-		updated, err := json.Marshal(parts)
-		if err != nil {
-			return raw, all, false
-		}
-		return updated, all, true
-	}
-
-	return raw, nil, false
+	var all []secretMatch
+	updated, mutated := models.RewriteContent(raw, func(text string) string {
+		found := g.detectSpans(ctx, text, rem)
+		all = append(all, found...)
+		return applySpanReplacements(text, found)
+	})
+	return updated, all, mutated
 }
 
 // applySpanReplacements replaces all matched byte spans in text in a single

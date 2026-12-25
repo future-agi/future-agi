@@ -86,10 +86,12 @@ const ApiKeysLandingPage = () => {
         const pageNumber = Math.floor(request.startRow / pageSize);
 
         try {
+          const { colId, sort } = request?.sortModel?.[0] ?? {};
           const apiParams = {
             search: debouncedSearchQuery?.length ? debouncedSearchQuery : null,
             current_page_index: pageNumber,
             page_size: pageSize,
+            ...(colId && sort ? { sort_field: colId, sort_order: sort } : {}),
           };
 
           const { data } = await axios.get(endpoints.keys.getKeys, {
@@ -132,6 +134,7 @@ const ApiKeysLandingPage = () => {
         field: "api_key",
         flex: 1,
         minWidth: MIN_KEY_HINT_WIDTH,
+        sortable: false,
         cellRenderer: (params) => <SecretKeyRenderer value={params.value} />,
       },
       {
@@ -139,6 +142,7 @@ const ApiKeysLandingPage = () => {
         field: "secret_key",
         flex: 1,
         minWidth: MIN_KEY_HINT_WIDTH,
+        sortable: false,
         cellRenderer: (params) => <SecretKeyRenderer value={params.value} />,
       },
       {
@@ -164,8 +168,7 @@ const ApiKeysLandingPage = () => {
         headerName: "Expires",
         field: "expires_at",
         flex: 1,
-        // The data source sends no sort order, so a sort arrow here would
-        // not reorder the keys.
+        // Expiry sorting is not enabled in this grid.
         sortable: false,
         cellRenderer: CellRenderer,
       },
@@ -309,6 +312,7 @@ const ApiKeysLandingPage = () => {
             cacheBlockSize={10}
             maxBlocksInCache={10}
             suppressRowClickSelection={true}
+            suppressMultiSort={true}
             rowModelType="serverSide"
             serverSideDatasource={dataSource}
             onModelUpdated={resizeNameColumn}
