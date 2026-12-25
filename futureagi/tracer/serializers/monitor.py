@@ -187,15 +187,41 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                 return "Invalid Eval"
         return obj.get_metric_type_display()
 
+    def _secret_source(self) -> UserAlertMonitor | None:
+        """Row a masked or blank secret resolves from: the edited row, or a duplicate's source."""
+        return self.instance or self.context.get("secret_source")
+
+    def _reject_masked_on_create(self, value):
+        if self.instance is None and isinstance(value, str) and "****" in value:
+            raise serializers.ValidationError(
+                "Enter the full value. A masked value cannot be saved."
+            )
+        return value
+
+    def _same_dynatrace_environment(self, source: UserAlertMonitor) -> bool:
+        raw = getattr(self, "initial_data", None)
+        if not isinstance(raw, dict):
+            return False
+
+        def normalise(url) -> str:
+            return str(url or "").strip().rstrip("/")
+
+        stored = normalise(source.dynatrace_environment_url)
+        return (
+            bool(stored) and normalise(raw.get("dynatrace_environment_url")) == stored
+        )
+
     def validate_webhook_url(self, value):
         if value:
+            source = self._secret_source()
             if (
-                self.instance is not None
+                source is not None
                 and isinstance(value, str)
                 and "****" in value
-                and value == mask_delivery_credential(self.instance.webhook_url)
+                and value == mask_delivery_credential(source.webhook_url)
             ):
-                return self.instance.webhook_url
+                return source.webhook_url
+            self._reject_masked_on_create(value)
             try:
                 validate_webhook_url(value)
             except SsrfBlocked as error:
@@ -222,6 +248,13 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         for other in other_channels:
             if other == field_name:
                 continue
+            # A duplicate keeping Dynatrace sends the token's own URL with it.
+            if (
+                self.instance is None
+                and field_name == "dynatrace_api_token"
+                and other == "dynatrace_environment_url"
+            ):
+                continue
             other_val = raw.get(other)
             if isinstance(other_val, list) and len(other_val) > 0:
                 return True
@@ -232,9 +265,17 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
     def _preserve_existing_secret_on_masked_or_blank_patch(
         self, field_name: str, value
     ):
-        if self.instance is None:
+        source = self._secret_source()
+        if source is None:
             return value
-        stored = getattr(self.instance, field_name, None)
+        # A token belongs to its environment: a copy aimed elsewhere must send its own.
+        if (
+            self.instance is None
+            and field_name == "dynatrace_api_token"
+            and not self._same_dynatrace_environment(source)
+        ):
+            return value
+        stored = getattr(source, field_name, None)
         if not stored:
             return value
         if (
@@ -255,6 +296,7 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                 and not raw_initial.strip()
             ):
                 return stored
+        if self.partial or self.instance is None:
             if (
                 field_name in ("pagerduty_routing_key", "dynatrace_api_token")
                 and value == ""
@@ -265,13 +307,15 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
 
     def validate_slack_webhook_url(self, value):
         if value:
+            source = self._secret_source()
             if (
-                self.instance is not None
+                source is not None
                 and isinstance(value, str)
                 and "****" in value
-                and value == mask_delivery_credential(self.instance.slack_webhook_url)
+                and value == mask_delivery_credential(source.slack_webhook_url)
             ):
-                return self.instance.slack_webhook_url
+                return source.slack_webhook_url
+            self._reject_masked_on_create(value)
             try:
                 validate_webhook_url(value)
             except SsrfBlocked as error:
@@ -279,13 +323,17 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         return value
 
     def validate_pagerduty_routing_key(self, value):
-        return self._preserve_existing_secret_on_masked_or_blank_patch(
-            "pagerduty_routing_key", value
+        return self._reject_masked_on_create(
+            self._preserve_existing_secret_on_masked_or_blank_patch(
+                "pagerduty_routing_key", value
+            )
         )
 
     def validate_dynatrace_api_token(self, value):
-        return self._preserve_existing_secret_on_masked_or_blank_patch(
-            "dynatrace_api_token", value
+        return self._reject_masked_on_create(
+            self._preserve_existing_secret_on_masked_or_blank_patch(
+                "dynatrace_api_token", value
+            )
         )
 
     def get_slack_configured(self, obj) -> bool:
@@ -523,6 +571,20 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                 full_data["organization"] = self.instance.organization
         else:
             full_data = validated_data
+            # The Slack value may come from a duplicate's source row; check what
+            # is saved here so a bad one is a 400, not a failed save.
+            try:
+                validate_slack_webhook_url(full_data.get("slack_webhook_url"))
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError(
+                    {"slack_webhook_url": exc.messages}
+                ) from None
+            if full_data.get("dynatrace_environment_url") and not full_data.get(
+                "dynatrace_api_token"
+            ):
+                raise serializers.ValidationError(
+                    {"dynatrace_api_token": "Dynatrace API token is required."}
+                )
 
         # Enabling a muted row can reuse a destination saved before validation.
         if self.instance and self.instance.is_mute and data.get("is_mute") is False:
@@ -857,6 +919,10 @@ class UserAlertMonitorLogResolveResponseSerializer(serializers.Serializer):
 class UserAlertMonitorDuplicateSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField(max_length=255)
+    # The edited alert to save; masked or blank secrets resolve from the source.
+    definition = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
 
 
 class UserAlertMonitorDuplicateResultSerializer(serializers.Serializer):

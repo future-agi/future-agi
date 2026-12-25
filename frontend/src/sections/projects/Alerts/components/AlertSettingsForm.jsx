@@ -456,6 +456,7 @@ export default function AlertSettingsForm({
       metricType,
       reset: () => reset(getDefaultAlertConfigValues()),
       handleClose: handleCloseCreateAlert,
+      duplicateId: duplicateAlertName ? alertRuleDetails?.id : undefined,
       onSuccessCallback: () => {
         setSubmitError(null);
         trackEvent(Events.alertHomepageLoaded, {
