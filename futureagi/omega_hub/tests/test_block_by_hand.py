@@ -7,6 +7,7 @@ from rest_framework.test import APIClient
 
 from omega_hub.models import AuditEvent, EmailOutbox, Entry, Version
 from omega_hub.tests.flows import publish
+from omega_hub.tests.helpers import saved
 
 pytestmark = pytest.mark.django_db
 
@@ -31,7 +32,10 @@ def _block(world, **files) -> dict:
 
 
 def _lift(world, block: dict) -> None:
-    answer = world.b.post(f"{REVIEW}/blocklist/{block['id']}/lift", {}, format="json")
+    with saved():
+        answer = world.b.post(
+            f"{REVIEW}/blocklist/{block['id']}/lift", {}, format="json"
+        )
     assert answer.status_code == 200, answer.content
 
 
@@ -58,6 +62,8 @@ def test_the_newest_version_comes_off_and_the_one_before_takes_its_place(
     assert _latest() == "1.0.0"
     gone = APIClient().get(f"{ENTRY}/versions/1.1.0").json()["tombstone"]
     assert gone["category"] == "security issue"
+    said = APIClient().get(f"{ENTRY}/versions/1.1.0").json()["error"]["message"]
+    assert said == "This version is off the Hub: security issue."
     _lift(world, block)
     assert _downloads() == {"1.0.0": 200, "1.1.0": 200}
     assert _latest() == "1.1.0"

@@ -456,7 +456,7 @@ export default function HubEntryPage() {
           compact
           title={
             pinned.error?.status === 410
-              ? "This version was removed"
+              ? `Version ${wanted} is not on offer`
               : pinned.error?.status === 404
                 ? "This version isn't available"
                 : `Version ${wanted} did not load`

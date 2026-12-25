@@ -14,6 +14,7 @@ from omega_hub.models import (
     Version,
 )
 from omega_hub.tests.flows import publish
+from omega_hub.tests.helpers import saved
 
 pytestmark = pytest.mark.django_db
 
@@ -24,7 +25,8 @@ NOTE = {"note": "The appeal was granted."}
 
 
 def _post(world, path, **data):
-    return world.b.post(path, {**NOTE, **data}, format="json")
+    with saved():
+        return world.b.post(path, {**NOTE, **data}, format="json")
 
 
 def _done(world, path, **data):

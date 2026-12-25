@@ -11,8 +11,9 @@ omega_hub/seeds/official-disclosures.json, written by hand from the entry's code
 confirms or rewrites that draft in review. An entry with no seed, or whose code changed since its
 seed was written, is refused, and then nothing is imported: there is no placeholder text.
 
-It can run again for a newer commit. A version that is on the Hub already is left out, and so is an
-entry that was removed or moved there, each with one line that names it.
+It can run again. A version that is on the Hub already is left out, and so are an entry that was
+removed or moved there and an upload of the same commit that waits for its review, each with one
+line that names it. An upload of another commit takes the place of the one that waits.
 """
 
 import io
@@ -27,7 +28,8 @@ from django.core.management.base import BaseCommand, CommandError
 from omega_hub import official_seed
 from omega_hub.errors import HubError, error_body
 from omega_hub.models import Publisher
-from omega_hub.services import intake
+from omega_hub.services import intake, names
+from omega_hub.services.states import OPEN
 
 SOURCE = re.compile(r"^[a-z][a-z0-9-]{1,39}$")
 SKIP = {"node_modules", ".git", "dist"}
@@ -148,6 +150,12 @@ class Command(BaseCommand):
                     refused.append(f"{name}: {why}")
                 else:
                     left_out.append(f"{name} {version} left out: {why}")
+                continue
+            waiting = names.submissions(publisher, str(name), str(version or ""))
+            if waiting.filter(github_commit=commit, status__in=OPEN).exists():
+                left_out.append(
+                    f"{name} {version} left out: the upload of this commit waits already"
+                )
                 continue
             if fill_missing and "disclosure" not in manifest:
                 try:

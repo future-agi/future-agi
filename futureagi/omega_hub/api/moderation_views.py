@@ -386,6 +386,8 @@ class AuditView(MaintainerView):
     def get(self, request):
         rows = AuditEvent.objects.select_related("actor").all()
         params = request.query_params
+        if any("\x00" in value for value in params.values()):
+            raise HubError("OMEGA_HUB_INVALID", 400, "a filter has a zero character")
         for param, field in (
             ("targetType", "target_type"),
             ("targetId", "target_id"),

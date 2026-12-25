@@ -455,6 +455,9 @@ def test_blocked_files_of_a_yanked_version_do_not_keep_the_entry_away(world):
     states = dict(Version.objects.values_list("version", "status"))
     assert states == {"1.0.0": "removed", "1.1.0": "approved"}
     assert (_status("first-agent"), _active(old), _active(new)) == ("listed", 1, 0)
+    mail = EmailOutbox.objects.get(template="unsuspended").body
+    assert mail.index("back as they were") < mail.index("their files are blocked:")
+    assert "- c-test/first-agent@1.0.0\n" in mail
 
 
 def test_an_entry_that_stays_removed_leaves_no_block_on_one_that_comes_back(world):
