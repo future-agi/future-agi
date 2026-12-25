@@ -98,7 +98,19 @@ func TestEveryChatFieldHasASpellingRule(t *testing.T) {
 
 // The lookup of an indexed shape gives the answer of the loop over its fields.
 func TestIndexedShapeFindsTheSameFields(t *testing.T) {
-	for _, shape := range []*KeyShape{chatShape, contentPartShape, {Fields: []string{"stream", "background", "metadata", "session_id", "tools", "k"}}} {
+	for _, shape := range []*KeyShape{
+		chatShape, contentPartShape,
+		// The shapes of the Responses API, in package requestview.
+		{Fields: []string{"instructions", "input", "prompt", "tools", "stream", "background", "metadata", "session_id"}},
+		{Fields: []string{
+			"type", "role", "name", "content", "output", "outputs", "error", "input", "arguments", "code",
+			"action", "operation", "text", "title", "stdout", "stderr", "logs", "lines",
+		}},
+		{Fields: []string{
+			"type", "text", "refusal", "title", "output", "content", "stdout", "stderr", "logs", "lines", "image_url",
+		}},
+		{Fields: []string{"type", "name", "description", "server_label", "function"}},
+	} {
 		loop, index := &KeyShape{Fields: shape.Fields}, indexed(&KeyShape{Fields: shape.Fields})
 		found := 0
 		same := func(name string) {
