@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/blocklist"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/pii"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -99,23 +100,31 @@ func maskPolicyGateway(t *testing.T, name string, check tenant.GuardrailCheck, g
 // request on every route, whatever else the request holds, and leaves the rest.
 func TestKeyPolicyRemediation_MasksWhateverTheRequestHolds(t *testing.T) {
 	const ssn = "123-45-6789"
+	checks := []struct{ name, remediation, mask string }{
+		{"pii-detection", "mask", "***"}, {"pii-detection", "redact", "[REDACTED:ssn]"}, {"pii-detection", "hash", "[SHA:"},
+		{"keyword-blocklist", "mask", ""},
+	}
 	for _, r := range maskRoutes {
-		for remediation, mask := range map[string]string{"mask": "***", "redact": "[REDACTED:ssn]", "hash": "[SHA:"} {
+		for _, c := range checks {
 			for _, action := range []string{"log", "warn", "redact", "mask"} {
 				for _, part := range maskRouteParts {
 					for _, stream := range []bool{false, true} {
-						name := strings.Join([]string{r.name, remediation, action, part, map[bool]string{true: "streamed", false: "whole"}[stream]}, " / ")
+						name := strings.Join([]string{r.name, c.name, c.remediation, action, part, map[bool]string{true: "streamed", false: "whole"}[stream]}, " / ")
 						t.Run(name, func(t *testing.T) {
-							cfg := map[string]any{"remediation": remediation, "keep_non_text_parts": true}
-							g := maskPolicyGateway(t, "pii-detection", tenant.GuardrailCheck{Action: action, Config: cfg}, pii.New(cfg), postBlockSetup{})
+							cfg := map[string]any{"remediation": c.remediation, "keep_non_text_parts": true, "words": []any{ssn}}
+							var check guardrails.Guardrail = pii.New(cfg)
+							if c.name == "keyword-blocklist" {
+								check = blocklist.New(cfg)
+							}
+							g := maskPolicyGateway(t, c.name, tenant.GuardrailCheck{Action: action, Config: cfg}, check, postBlockSetup{})
 							sf, keeps := r.request(part, "my number is "+ssn, stream)
 							code, body := g.send(t, postBlockKey, sf, "", nil)
 							if code != http.StatusOK || g.providerCalls() != 1 {
 								t.Fatalf("status %d, provider calls %d, want 200 and 1: %s", code, g.providerCalls(), body)
 							}
 							sent := g.calls.bodies[0]
-							if strings.Contains(sent, ssn) || !strings.Contains(sent, "my number is "+mask) || !strings.Contains(sent, keeps) {
-								t.Errorf("sent %s, want the number as %s and %q kept", sent, mask, keeps)
+							if strings.Contains(sent, ssn) || !strings.Contains(sent, "my number is "+c.mask) || !strings.Contains(sent, keeps) {
+								t.Errorf("sent %s, want the number as %s and %q kept", sent, c.mask, keeps)
 							}
 						})
 					}
@@ -172,18 +181,27 @@ func TestKeyPolicyRemediation_FailureIsTheSameWhateverTheRequestHolds(t *testing
 	}
 }
 
-// With the action block the request is refused, whatever it holds.
+// With the action block, a request with a match is refused, and so is one that
+// holds more than text, before the provider is called.
 func TestKeyPolicyRemediation_BlockRefuses(t *testing.T) {
-	cfg := map[string]any{"remediation": "mask"}
-	for _, r := range maskRoutes {
-		for _, part := range maskRouteParts {
-			t.Run(r.name+" / "+part, func(t *testing.T) {
-				g := maskPolicyGateway(t, "pii-detection", tenant.GuardrailCheck{Action: "block", Config: cfg}, pii.New(cfg), postBlockSetup{})
-				sf, _ := r.request(part, "my number is 123-45-6789", false)
-				if code, body := g.send(t, postBlockKey, sf, "", nil); code != http.StatusForbidden || g.providerCalls() != 0 {
-					t.Errorf("status %d, provider calls %d, want 403 and 0: %s", code, g.providerCalls(), body)
+	const ssn = "123-45-6789"
+	cfg := map[string]any{"remediation": "mask", "words": []any{ssn}}
+	for name, g := range map[string]guardrails.Guardrail{"pii-detection": pii.New(cfg), "keyword-blocklist": blocklist.New(cfg)} {
+		for _, r := range maskRoutes {
+			for _, part := range maskRouteParts {
+				for _, text := range []string{"my number is " + ssn, "hello"} {
+					if part == "text only" && text == "hello" {
+						continue // nothing to refuse
+					}
+					t.Run(strings.Join([]string{name, r.name, part, text}, " / "), func(t *testing.T) {
+						gw := maskPolicyGateway(t, name, tenant.GuardrailCheck{Action: "block", Config: cfg}, g, postBlockSetup{})
+						sf, _ := r.request(part, text, false)
+						if code, body := gw.send(t, postBlockKey, sf, "", nil); code != http.StatusForbidden || gw.providerCalls() != 0 {
+							t.Errorf("status %d, provider calls %d, want 403 and 0: %s", code, gw.providerCalls(), body)
+						}
+					})
 				}
-			})
+			}
 		}
 	}
 }

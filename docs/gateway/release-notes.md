@@ -888,12 +888,12 @@ stop a request.
 ### A check of a key policy that masks does so on every chat request
 
 - A check of a key policy that masks now does so on every chat request. This is for
-  `pii-detection` with a `remediation` of its own (`mask`, `redact` or `hash`) and an
-  action other than `block`.
+  `pii-detection`, `keyword-blocklist` and `secret-detection` with a `remediation` of
+  their own and an action other than `block`.
 - When such a check fails or times out, `fail_open` decides, as on other chat
   requests: off, the request gets 503 `guardrail_unavailable`; on, it goes on and the
   log records the failure.
-- As in an organization check, an image or a file beside a text that is masked stays
+- As in an organization check, an image, audio or a file beside a text that is masked stays
   in a chat message only with `keep_non_text_parts` on.
 
 Proof: `TestKeyPolicyRemediation_MasksWhateverTheRequestHolds`,

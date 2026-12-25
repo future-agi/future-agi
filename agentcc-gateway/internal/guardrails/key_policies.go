@@ -64,10 +64,11 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			if !monitor && writtenToWire(c) {
 				rewriters = append(rewriters, wireRewriter{orgCheck: c, at: len(checks)})
 			}
-			rewrites := !monitor && stage == StagePre && writtenToWire(c)
-			redacts := rewrites && followsFailOpen(c)
-			masks := rewrites && parseAction(c.check.Action) != ActionBlock // by its own remediation or the action
-			if !redacts && !masks || rc.Request == nil {
+			// A check that rewrites the request, by a remediation of its own or
+			// because its action is redact, and does not block it.
+			masks := !monitor && stage == StagePre && writtenToWire(c) && parseAction(c.check.Action) != ActionBlock
+			redacts := masks && followsFailOpen(c)
+			if !masks || rc.Request == nil {
 				c = keyPolicyRouteCheck(rc, c)
 			} // else it rewrites what it reads of a chat request, as an organization's check does
 			refuses := parseAction(c.check.Action) == ActionBlock || redacts && rc.PassThrough == nil
