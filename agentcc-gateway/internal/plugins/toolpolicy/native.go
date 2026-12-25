@@ -7,6 +7,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/toolview"
+	"slices"
 	"sort"
 	"strconv"
 )
@@ -49,6 +50,19 @@ func (p *Plugin) effective(rc *models.RequestContext) effectivePolicy {
 }
 func (p *Plugin) denied(e effectivePolicy, ref toolRef) bool {
 	return (p.enabled && p.deny.has(ref)) || e.orgDeny.has(ref) || e.keyDeny.has(ref) || (p.enabled && !p.allow.empty() && !p.allow.has(ref)) || (!e.orgAllow.empty() && !e.orgAllow.has(ref)) || (!e.keyAllow.empty() && !e.keyAllow.has(ref))
+}
+
+// namedDenied is denied for a tool on an MCP server that the request names. Only a list
+// of denied tools names one: a list of allowed tools names the server. It is true for
+// a name that the gateway cannot see when there is such a list.
+func (p *Plugin) namedDenied(e effectivePolicy, name string) bool {
+	lists := []policyNames{e.orgDeny, e.keyDeny}
+	if p.enabled {
+		lists = append(lists, p.deny)
+	}
+	return slices.ContainsFunc(lists, func(deny policyNames) bool {
+		return deny.exact[name] || (name == "" && !deny.empty())
+	})
 }
 func policyList(p policyNames) []string {
 	out := make([]string, 0, len(p.exact))
@@ -181,6 +195,15 @@ func (p *Plugin) PrepareNative(ctx context.Context, rc *models.RequestContext) *
 			}
 			keep = append(keep, d.ID())
 		}
+		for _, n := range snapshot.Named() {
+			if e.enabled && p.namedDenied(e, n.Name()) {
+				if n.Name() != "" && (e.action == "reject" || required.Required) {
+					return models.ErrForbidden("native tool is not allowed by policy")
+				}
+				continue
+			}
+			keep = append(keep, n.ID())
+		}
 		if view.ApplyToolFilter(ctx, snapshot, keep) != nil {
 			if apiErr := nativeContextError(ctx, rc); apiErr != nil {
 				return apiErr
@@ -199,6 +222,9 @@ func (p *Plugin) PrepareNative(ctx context.Context, rc *models.RequestContext) *
 		for i := 0; i < prepared.Len(); i++ {
 			d, _ := prepared.Tool(i)
 			state.keep = append(state.keep, d.ID())
+		}
+		for _, n := range prepared.Named() {
+			state.keep = append(state.keep, n.ID())
 		}
 		rc.Metadata["tools_requested"] = strconv.Itoa(snapshot.Len())
 		if removed := snapshot.Len() - prepared.Len(); removed > 0 {

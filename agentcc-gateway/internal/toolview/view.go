@@ -30,6 +30,7 @@ type Snapshot struct {
 	generation   uint64
 	tools        []Descriptor
 	declarations []*nativeNode
+	named        []Named
 	root         *nativeNode
 }
 type NativeToolRequest interface {
@@ -163,12 +164,12 @@ func (r *NativeRequest) ApplyToolFilter(ctx context.Context, s Snapshot, keep []
 	}
 	wanted := make(map[ToolID]bool, len(keep))
 	for _, id := range keep {
-		if id == 0 || int(id) > len(s.tools) || wanted[id] {
+		if id == 0 || int(id) > len(s.tools)+len(s.named) || wanted[id] {
 			return errNative
 		}
 		wanted[id] = true
 	}
-	if len(wanted) == len(s.tools) {
+	if len(wanted) == len(s.tools)+len(s.named) {
 		return nil
 	}
 	// Without the accepted schema's reference semantics a required declaration
@@ -177,6 +178,9 @@ func (r *NativeRequest) ApplyToolFilter(ctx context.Context, s Snapshot, keep []
 		return errNative
 	}
 	removed := map[*nativeNode]bool{}
+	if !s.withoutNames(wanted, removed) {
+		return errNative
+	}
 	stays := retained{functions: map[string]bool{}, builtins: map[string]bool{}, removed: map[string]bool{}}
 	for i, d := range s.tools {
 		if !wanted[d.id] {
@@ -188,7 +192,8 @@ func (r *NativeRequest) ApplyToolFilter(ctx context.Context, s Snapshot, keep []
 			stays.builtins[d.policyName] = true
 		}
 	}
-	if nativeReferences(r.protocol, s.root, stays, r.stored) {
+	// A name that a server's entry loses is no declaration that something refers to.
+	if len(stays.removed) > 0 && nativeReferences(r.protocol, s.root, stays, r.stored) {
 		return errNative
 	}
 	body := r.view.Body()

@@ -188,6 +188,12 @@ func (r *NativeRequest) describe(s *Snapshot) error {
 			}
 		}
 	}
+	if r.protocol == models.NativeResponses {
+		if !s.nameOffered() {
+			return errNative
+		}
+		r.nameChosen(s)
+	}
 	if r.protocol == models.NativeMessages {
 		if mcpServers := s.root.field("mcp_servers"); mcpServers != nil && mcpServers.kind != 'n' {
 			servers, ok := nativeList(mcpServers, false)

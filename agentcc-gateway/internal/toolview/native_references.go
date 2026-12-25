@@ -23,7 +23,7 @@ func nativeReferences(protocol models.NativeProtocol, root *nativeNode, stays re
 	}
 	switch protocol {
 	case models.NativeMessages, models.NativeResponses:
-		calls := map[string]bool{} // the ids of the calls so far, each to a tool that stays
+		calls := map[string]bool{} // the ids of the calls and questions so far, each to a tool that stays
 		if root.field("toolChoice") != nil || root.field("toolConfig") != nil || root.field("tool_config") != nil {
 			return true
 		}
@@ -194,6 +194,16 @@ func rememberNativeCall(calls map[string]bool, id *nativeNode) {
 	}
 }
 
+// nativeQuestion stands before the id of a question whether a server may be called, to
+// tell it from the id of a call.
+const nativeQuestion = "mcp_approval_request\x00"
+
+func rememberNativeQuestion(calls map[string]bool, id *nativeNode) {
+	if nativeCallID(id) {
+		calls[nativeQuestion+id.text] = true
+	}
+}
+
 // nativeSet reports whether n is there and not null.
 func nativeSet(n *nativeNode) bool { return n != nil && n.kind != 'n' }
 
@@ -216,7 +226,7 @@ func nativeStoredCalls(previous *nativeNode, stays retained, calls map[string]bo
 			}
 		case "mcp_approval_request":
 			if !stays.removed["mcp:"+item.field("server_label").str()] {
-				rememberNativeCall(calls, item.field("id"))
+				rememberNativeQuestion(calls, item.field("id"))
 			}
 		}
 		return false

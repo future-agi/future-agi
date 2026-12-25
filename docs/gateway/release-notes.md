@@ -1129,18 +1129,34 @@ Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
 - With a tool policy, a request over `/v1/responses` that offered a custom tool (such as
   `apply_patch` of a coding agent) or an MCP server was refused as a whole. Both are
   read now, with their calls, the questions whether a server may be called, and the
-  compaction items. A list names a custom tool by its own name or all of them by
-  `custom`, and a server by `mcp:<server_label>` or all of them by `mcp`.
+  compaction items. On this route a list names a custom tool by its own name or all of
+  them by `custom`, and a server by `mcp:<server_label>` or all of them by `mcp`. On
+  chat, a custom tool and an MCP server go by `custom` and `mcp` only. On
+  `/v1/messages`, a server goes by `mcp:<name>` only.
+- The label of a server is what the caller writes, and the gateway does not look at the
+  address. So `mcp` in the list of denied tools keeps servers out, and
+  `mcp:<server_label>` keeps out only one that is called so.
+- The provider calls the tools of a server on its own. A denied name that the request
+  gives does not reach it: `reject` refuses the request with 403. `strip` takes the name
+  out of `allowed_tools`, and the whole entry when no name is left. The choice of such a
+  tool, and a yes to a call of it, are refused. An entry without `allowed_tools` names no
+  tools: then the policy does not know what the server offers, and a denied name does not
+  hold for it.
 - The calls of a provider's tool or an MCP server that the request no longer offers are
-  no reason to refuse it.
-- These are still refused, as before: a `conversation`, which only the provider knows; a
-  tool of another type, or a version of a provider's tool, that the gateway does not
-  know; and a background response that was not read yet. **What to do** there: leave the
-  forbidden tool out of the request.
+  no reason to refuse it. The calls of a tool that is taken out are, unless another tool
+  that stays makes such calls too, as with two web search tools.
+- These are still refused, as before, when a tool is taken out: a `conversation`, which
+  only the provider knows; an `item_reference`; a `tool_choice` of the type
+  `allowed_tools`; a `tool_choice` `required` when only a server or a tool of the
+  provider's is left; the call of a function that the request no longer offers; and a
+  background response that was not read yet. A tool of another type, or a version of a
+  provider's tool, that the gateway does not know is refused with any tool policy.
+  **What to do** there: leave the forbidden tool out of the request.
 
-**Who notices:** organizations with a tool policy that takes tools out. **What
-to do:** nothing. With a list of allowed tools, name the custom tools and MCP servers of
-your agents in it; the others are taken out.
+**Who notices:** organizations with a tool policy. **What to do:** with a list of denied
+tools only, custom tools and MCP servers on `/v1/responses` now reach the provider. Add
+`custom` or `mcp` to the list to keep them out as before. With a list of allowed tools,
+name the custom tools and MCP servers of your agents in it; the others are taken out.
 
 Proof: `TestNativeStripReadsTheResultsOfAnsweredCalls`,
 `TestNativeStripReadsTheCallsOfTheProvidersOwnTools`,
@@ -1148,7 +1164,10 @@ Proof: `TestNativeStripReadsTheResultsOfAnsweredCalls`,
 `TestNativeStripTakesEveryDocumentedFieldOfAResult`,
 `TestNativePolicyContinuesAStoredResponse`, `TestNativePolicyWaitsForAnAnswerOnItsWay`,
 `TestNativeStripReadsWhatACodingAgentKeeps`,
-`TestPolicyNamesCustomToolsAndMCPServersOfResponses`.
+`TestNativeStripKeepsTheCallsThatAToolThatStaysMakes`,
+`TestPolicyNamesCustomToolsAndMCPServersOfResponses`,
+`TestPolicyDeniesAToolThatTheRequestNamesOnAServer`,
+`TestNativePolicyKeepsADeniedToolOfAServerFromTheProvider`.
 
 ### The action `redact` applies on every route
 

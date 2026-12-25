@@ -160,6 +160,9 @@ func assertStripped(t *testing.T, r *NativeRequest, goes, want string, refuse bo
 	if len(keep) != snapshot.Len()-1 {
 		t.Fatalf("%q is not one of the tools", goes)
 	}
+	for _, named := range snapshot.Named() {
+		keep = append(keep, named.ID())
+	}
 	err = r.ApplyToolFilter(context.Background(), snapshot, keep)
 	if refuse {
 		want = before
@@ -281,6 +284,9 @@ func TestNativeStripReadsWhatACodingAgentKeeps(t *testing.T) {
 		{"an MCP server, chosen", server, `"tool_choice":{"type":"mcp","server_label":"files","name":"drop"},`, list, fn, "drop", false},
 		{"a question and its answer", server, "", question + `,` + answer, fn, "drop", false},
 		{"an answer without its question", server, "", answer, fn, "drop", true},
+		{"an answer with the id of a call", patch + `,` + server, "", call + `,{"type":"mcp_approval_response","approval_request_id":"c1","approve":true}`, fn, "drop", true},
+		{"a call of a server without a label", server, "", `{"type":"mcp_call","id":"m1","name":"x","arguments":"{}"}`, fn, "drop", true},
+		{"the tools of a server whose label is no text", server, "", `{"type":"mcp_list_tools","id":"l1","server_label":7,"tools":[]}`, fn, "drop", true},
 		{"an MCP server that is offered no more", patch, "", list + `,` + mcpCall + `,` + question + `,` + answer, fn, "drop", false},
 		{"an MCP server goes", patch, "", call + `,` + output, server, "mcp:files", false},
 		{"a call of the MCP server that goes", patch, "", mcpCall, server, "mcp:files", true},
@@ -321,5 +327,29 @@ func TestNativeStripReadsWhatACodingAgentKeeps(t *testing.T) {
 				t.Errorf("%s was read", tool)
 			}
 		}
+	})
+}
+
+// Two tools of a request can make the same kind of call. While one of them stays, the
+// calls in the history are no reason to refuse the request.
+func TestNativeStripKeepsTheCallsThatAToolThatStaysMakes(t *testing.T) {
+	const searched = `{"type":"web_search_call","id":"w1","status":"completed"}`
+	const fn, search, preview = `{"type":"function","name":"web_search"}`, `{"type":"web_search"}`, `{"type":"web_search_preview"}`
+	for _, tc := range []struct{ stays, goes, name string }{
+		{preview, fn, "web_search"}, // a function of the caller's own
+		{preview, search, "web_search"},
+		{search, preview, "web_search_preview"},
+		{`{"type":"web_search_2025_08_26"}`, search, "web_search"},
+	} {
+		t.Run(tc.goes+" beside "+tc.stays, func(t *testing.T) {
+			body := `{"input":[{"role":"user","content":"hi"},` + searched + `],"tools":[` + tc.stays + `,` + tc.goes + `]}`
+			assertStripped(t, Responses([]byte(body)), tc.name, strings.Replace(body, `,`+tc.goes, "", 1), false)
+		})
+	}
+	const code = `{"type":"server_tool_use","id":"s1","name":"code_execution","input":{"code":"1"}},{"type":"code_execution_tool_result","tool_use_id":"s1","content":{"type":"code_execution_result","stdout":"1"}}`
+	const older, newer = `{"type":"code_execution_20250522","name":"code_execution"}`, `{"type":"code_execution_20250825","name":"code_execution"}`
+	t.Run("two versions on Messages", func(t *testing.T) {
+		body := `{"messages":[{"role":"assistant","content":[` + code + `]}],"tools":[` + newer + `,` + older + `]}`
+		assertStripped(t, Anthropic([]byte(body)), "code_execution_20250522", strings.Replace(body, `,`+older, "", 1), false)
 	})
 }

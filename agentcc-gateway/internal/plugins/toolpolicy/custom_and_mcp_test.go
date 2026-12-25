@@ -62,3 +62,124 @@ func TestPolicyNamesCustomToolsAndMCPServersOfResponses(t *testing.T) {
 		}
 	}
 }
+
+// A server's entry can name tools of the server, and so can a choice and the answer to a
+// question. The provider calls such a tool on its own, so a list that denies the name
+// holds there as for a function: reject refuses the request, and strip takes the name
+// out of the entry, or the entry with its last name. What cannot be taken out is refused.
+func TestPolicyDeniesAToolThatTheRequestNamesOnAServer(t *testing.T) {
+	const (
+		read     = `{"type":"function","name":"read"}`
+		question = `{"type":"mcp_approval_request","id":"a1","server_label":"files","name":"drop","arguments":"{}"}`
+		yes      = `{"type":"mcp_approval_response","approval_request_id":"a1","approve":true}`
+		no       = `{"type":"mcp_approval_response","approval_request_id":"a1","approve":false}`
+		refused  = "refused"
+	)
+	entry := func(fields string) string {
+		return `{"type":"mcp","server_label":"files","server_url":"https://example.invalid"` + fields + `}`
+	}
+	body := func(tools, more, input string) string {
+		return `{"model":"m",` + more + `"input":[{"role":"user","content":"hi"}` + input + `],"tools":[` + tools + `]}`
+	}
+	stored := func(id string) []byte {
+		if id != "resp_1" {
+			return nil
+		}
+		return []byte(`{"id":"resp_1","output":[` + question + `]}`)
+	}
+	whole := func(tools string) string { return body(tools, "", "") }
+	for _, tc := range []struct {
+		name, body string
+		want       string // of strip: the body, or refused
+	}{
+		{"among others", whole(read + `,` + entry(`,"allowed_tools":["list","drop"]`)), whole(read + `,` + entry(`,"allowed_tools":["list"]`))},
+		{"alone", whole(read + `,` + entry(`,"allowed_tools":["drop"]`)), whole(read)},
+		{"beside a history that nobody can read", body(entry(`,"allowed_tools":["list","drop"]`), "", `,{"type":"item_reference","id":"r1"}`), body(entry(`,"allowed_tools":["list"]`), "", `,{"type":"item_reference","id":"r1"}`)},
+		{"twice", whole(read + `,` + entry(`,"allowed_tools":["drop","drop"]`)), whole(read)},
+		{"with escapes", whole(read + `,` + entry(`,"allowed_tools":["dr\u006fp"]`)), whole(read)},
+		{"in an object", whole(read + `,` + entry(`,"allowed_tools":{"read_only":true,"tool_names":["drop","list"]}`)), whole(read + `,` + entry(`,"allowed_tools":{"read_only":true,"tool_names":["list"]}`))},
+		{"alone in an object", whole(read + `,` + entry(`,"allowed_tools":{"tool_names":["drop"],"read_only":true}`)), whole(read)},
+		{"on two servers", whole(entry(`,"allowed_tools":["drop"]`) + `,{"type":"mcp","server_label":"mail","allowed_tools":["drop","send"]}`), whole(`{"type":"mcp","server_label":"mail","allowed_tools":["send"]}`)},
+		{"called without a question, of all tools", whole(read + `,` + entry(`,"require_approval":{"never":{"tool_names":["drop"]}}`)), whole(read)},
+		{"called with a question, of all tools", whole(read + `,` + entry(`,"require_approval":{"always":{"tool_names":["drop"]}}`)), whole(read)},
+		{"called without a question, of some", whole(entry(`,"allowed_tools":["list","drop"],"require_approval":{"never":{"tool_names":["list","drop"]}}`)), whole(entry(`,"allowed_tools":["list"],"require_approval":{"never":{"tool_names":["list"]}}`))},
+		{"chosen", body(read+`,`+entry(""), `"tool_choice":{"type":"mcp","server_label":"files","name":"drop"},`, ""), refused},
+		{"one of the chosen", body(read+`,`+entry(""), `"tool_choice":{"type":"allowed_tools","mode":"auto","tools":[{"type":"mcp","server_label":"files","name":"drop"}]},`, ""), refused},
+		{"a call with a yes", body(entry(""), "", `,`+question+`,`+yes), refused},
+		{"a call with a yes, asked in the stored response", body(entry(""), `"previous_response_id":"resp_1",`, `,`+yes), refused},
+		{"a yes to a call that the gateway cannot see", body(entry(""), `"previous_response_id":"resp_2",`, `,`+yes), "unknown"},
+	} {
+		for _, list := range []string{"deny", "deny of the key"} {
+			for _, action := range []string{"strip", "reject"} {
+				t.Run(tc.name+"/"+list+"/"+action, func(t *testing.T) {
+					cfg := config.ToolPolicyConfig{Enabled: true, Deny: []string{"drop"}, DefaultAction: action}
+					rc := models.AcquireRequestContext()
+					defer rc.Release()
+					if list != "deny" {
+						cfg.Deny = nil
+						rc.Metadata["auth_denied_tools"] = "drop"
+					}
+					view := toolview.Responses([]byte(tc.body))
+					view.ContinuesStored(stored)
+					rc.PassThrough = view
+					p := New(cfg, nil)
+					res := p.ProcessRequest(context.Background(), rc)
+					if res.Error == nil { // the policy looks once more, after the price is known
+						res = p.ProcessRequest(context.Background(), rc)
+					}
+					want, status := tc.want, 0
+					switch {
+					case want == "unknown" || action == "strip" && want == refused:
+						want, status = tc.body, 400
+					case action == "reject":
+						want, status = tc.body, 403
+					}
+					if got := string(view.Body()); got != want {
+						t.Errorf("the provider gets\n%s\nwant\n%s", got, want)
+					}
+					if (res.Error == nil) != (status == 0) || res.Error != nil && res.Error.Status != status {
+						t.Errorf("error %v, want the status %d", res.Error, status)
+					}
+				})
+			}
+		}
+	}
+	// None of these names a tool that is denied.
+	for name, tc := range map[string]struct {
+		body        string
+		allow, deny []string
+	}{
+		"other names":                      {whole(entry(`,"allowed_tools":["list"]`)), nil, []string{"drop"}},
+		"no names":                         {whole(entry(`,"allowed_tools":null,"require_approval":"never"`)), nil, []string{"drop"}},
+		"a list that allows the server":    {whole(entry(`,"allowed_tools":["drop"]`)), []string{"mcp:files"}, nil},
+		"a call with a no":                 {body(entry(""), "", `,`+question+`,`+no), nil, []string{"drop"}},
+		"a yes and a choice without a server": {body(read, `"tool_choice":{"type":"mcp","server_label":"files","name":"drop"},`, `,`+question+`,`+yes), nil, []string{"drop"}},
+		"a call that was made before":      {body(entry(""), "", `,{"type":"mcp_call","id":"m1","server_label":"files","name":"drop","arguments":"{}","output":"x"}`), nil, []string{"drop"}},
+		"a yes that no list has a say in":  {body(entry(""), `"previous_response_id":"resp_2",`, `,`+yes), []string{"mcp"}, nil},
+		"a yes to a call of another tool":  {body(entry(""), "", `,{"type":"mcp_approval_request","id":"a1","server_label":"files","name":"list"},`+yes), nil, []string{"drop"}},
+		"the maximum counts entries alone": {whole(entry(`,"allowed_tools":["a","b","c"]`)), nil, []string{"drop"}},
+	} {
+		for _, action := range []string{"strip", "reject"} {
+			t.Run(name+"/"+action, func(t *testing.T) {
+				p := New(config.ToolPolicyConfig{Enabled: true, Allow: tc.allow, Deny: tc.deny, DefaultAction: action, MaxToolsPerRequest: 1}, nil)
+				view := toolview.Responses([]byte(tc.body))
+				view.ContinuesStored(stored)
+				rc := models.AcquireRequestContext()
+				defer rc.Release()
+				rc.PassThrough = view
+				if res := p.ProcessRequest(context.Background(), rc); res.Error != nil || string(view.Body()) != tc.body {
+					t.Errorf("error %v, the provider gets\n%s\nwant\n%s", res.Error, view.Body(), tc.body)
+				}
+			})
+		}
+	}
+	for _, unreadable := range []string{`"drop"`, `7`, `["list",7]`, `{"tool_names":"drop"}`, `[""]`} {
+		view := toolview.Responses([]byte(whole(entry(`,"allowed_tools":` + unreadable))))
+		rc := models.AcquireRequestContext()
+		rc.PassThrough = view
+		if res := New(config.ToolPolicyConfig{Enabled: true, Deny: []string{"other"}}, nil).ProcessRequest(context.Background(), rc); res.Error == nil || res.Error.Status != 400 {
+			t.Errorf("allowed_tools %s: error %v, want 400", unreadable, res.Error)
+		}
+		rc.Release()
+	}
+}

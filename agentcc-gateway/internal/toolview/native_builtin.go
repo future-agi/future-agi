@@ -92,19 +92,23 @@ var responsesProviderItems = map[string][]string{
 	"image_generation_call": {"image_generation"},
 }
 
-// makesItem reports whether a tool of OpenAI's own that goes makes the item typ.
+// makesItem reports whether a tool of OpenAI's own that goes makes the item typ, and
+// none that stays does.
 func (r retained) makesItem(typ string) bool {
-	return slices.ContainsFunc(responsesProviderItems[typ], func(tool string) bool { return r.removed[tool] })
+	makers := responsesProviderItems[typ]
+	return slices.ContainsFunc(makers, func(tool string) bool { return r.removed[tool] }) &&
+		!slices.ContainsFunc(makers, func(tool string) bool { return r.builtins[tool] })
 }
 
-// makesCall reports whether a tool of Anthropic's own that goes makes calls named name.
+// makesCall is makesItem for a call named name of a tool of Anthropic's own.
 func (r retained) makesCall(name string) bool {
+	goes, stays := false, false
 	for tool, calls := range messagesProviderCalls {
-		if r.removed[tool] && slices.Contains(calls, name) {
-			return true
+		if slices.Contains(calls, name) {
+			goes, stays = goes || r.removed[tool], stays || r.builtins[tool]
 		}
 	}
-	return false
+	return goes && !stays
 }
 
 // providerItem says of an item of the Responses API whether it is one of a tool that
@@ -113,16 +117,16 @@ func (r retained) makesCall(name string) bool {
 // more is no reason to refuse. An answer to a question whether a server may be called
 // needs the question.
 func (r retained) providerItem(item *nativeNode, calls map[string]bool) (known, ok bool) {
-	server := "mcp:" + item.field("server_label").str()
+	server := item.field("server_label").str()
 	switch typ := item.field("type").str(); typ {
 	case "mcp_list_tools", "mcp_call":
-		return true, !r.removed[server]
+		return server != "", !r.removed["mcp:"+server]
 	case "mcp_approval_request":
-		rememberNativeCall(calls, item.field("id"))
-		return true, !r.removed[server]
+		rememberNativeQuestion(calls, item.field("id"))
+		return server != "", !r.removed["mcp:"+server]
 	case "mcp_approval_response":
 		id := item.field("approval_request_id")
-		return true, nativeCallID(id) && calls[id.text]
+		return true, nativeCallID(id) && calls[nativeQuestion+id.text]
 	case "compaction", "compaction_trigger": // what was said before, sealed by the provider
 		return true, true
 	default:
