@@ -6,7 +6,10 @@ import { render, screen } from "src/utils/test-utils";
 import AutoReloadForm from "../AutoReloadForm";
 
 const save = vi.hoisted(() => ({ mutate: vi.fn(), isPending: false }));
-vi.mock("../api", () => ({ useSaveCreditSettings: () => save }));
+vi.mock("../api", () => ({
+  useSaveCreditSettings: () => save,
+  useSummaryInStep: () => {},
+}));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 // What cloud billing answers: the card and the daily limits of the next save.
 // It is asked only where auto-reload can be turned on.

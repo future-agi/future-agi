@@ -19,6 +19,7 @@ type streamState struct {
 	sawPart           bool                  // any usable candidate part emitted so far in this stream
 	pendingThoughtSig string                // signature seen on a preceding non-call part
 	media             *models.MediaEvidence // of every chunk so far
+	begun             bool                  // the model has begun, if only to think, which can give no chunk
 }
 
 func newStreamState(model string) *streamState {
@@ -87,10 +88,10 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 		hasReasoning := false
 		for _, part := range candidate.Content.Parts {
 			if part.hasData() {
-				s.sawPart = true
+				s.sawPart, s.begun = true, true
 			}
 			if part.FunctionCall == nil && strings.TrimSpace(part.ThoughtSignature) != "" {
-				s.pendingThoughtSig = part.ThoughtSignature
+				s.pendingThoughtSig, s.begun = part.ThoughtSignature, true
 			}
 			if part.Text != "" {
 				// Thought summaries (includeThoughts) ride as reasoning_content

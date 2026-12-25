@@ -57,7 +57,7 @@ export function useCancellable(fallbackMessage, retryMessage) {
       setState({ status: "busy", startedAt: Date.now() });
       try {
         const data = await task(own.signal);
-        if (controller.current !== own) return undefined;
+        if (controller.current !== own || own.signal.aborted) return undefined;
         controller.current = null;
         setState({ status: "done", data });
         return data;
@@ -82,7 +82,13 @@ export function useCancellable(fallbackMessage, retryMessage) {
     setState({ status: "idle" });
   }, []);
 
-  useEffect(() => () => controller.current?.abort(), []);
+  useEffect(
+    () => () => {
+      controller.current?.abort();
+      controller.current = null;
+    },
+    [],
+  );
 
   return { state, run, cancel, reset };
 }

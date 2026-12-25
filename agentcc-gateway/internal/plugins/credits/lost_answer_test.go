@@ -29,6 +29,8 @@ const (
 	breakConnection               // Redis runs the command, then the connection ends: go-redis sends it again
 	refuseWrite                   // Redis does not run the command and answers that it is full
 	breakThenLoading              // breakConnection, and then Redis answers that it is loading
+	loading                       // Redis does not run the command and answers that it is loading
+	away                          // Redis does not run the command, and the connection ends
 )
 
 // lossyRedis is a TCP proxy in front of a real Redis.
@@ -88,10 +90,14 @@ func (l *lossyRedis) serve(client net.Conn, addr string) {
 				return
 			}
 			if f, ok := l.picks(string(buf[:n])); ok {
-				if f == refuseWrite || f == breakThenLoading {
+				if f == away {
+					l.hit()
+					return
+				}
+				if f == refuseWrite || f == breakThenLoading || f == loading {
 					l.hit()
 					reply := "-OOM command not allowed when used memory > 'maxmemory'.\r\n"
-					if f == breakThenLoading {
+					if f != refuseWrite {
 						reply = "-LOADING Redis is loading the dataset in memory\r\n"
 					}
 					client.Write([]byte(reply))
@@ -506,7 +512,7 @@ type cancelOnSettle struct {
 	cancel context.CancelFunc
 }
 
-func (c cancelOnSettle) SettleKeyHold(keyID, holdID string, micros int64) (int64, bool) {
+func (c cancelOnSettle) SettleKeyHold(keyID, holdID string, micros int64) (int64, bool, bool) {
 	c.cancel()
 	return c.drainTestTTLRedis.SettleKeyHold(keyID, holdID, micros)
 }

@@ -73,6 +73,20 @@ export const chargedCardGone = (settings) =>
   settings?.enabled === false &&
   settings.last_failure_reason === "payment_method_removed";
 
+/**
+ * A reload from before the settings of the gateway credits is on: these settings
+ * (`savedOn`) say off, and it was agreed to for no card that they name.
+ */
+export const earlierReloadOn = (settings, savedOn) =>
+  !savedOn && settings?.enabled === true && !settings.reload_payment_method;
+
+/** The two answers differ, and neither a removed card nor an earlier reload explains it. */
+export const answersDiffer = (settings, savedOn) =>
+  !!settings &&
+  !!settings.enabled !== savedOn &&
+  !chargedCardGone(settings) &&
+  !earlierReloadOn(settings, savedOn);
+
 /** The card the next save agrees to: {id, last4?}, or null without a card. */
 export function nextCard(settings) {
   if (!settings) return null;

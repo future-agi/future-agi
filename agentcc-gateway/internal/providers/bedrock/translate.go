@@ -81,6 +81,15 @@ func messageContentHasToolResult(content json.RawMessage) bool {
 	return false
 }
 
+// encodeBlocks is content, a JSON list of content blocks, encoded anew.
+func encodeBlocks(content json.RawMessage) (json.RawMessage, error) {
+	blocks := []bedrockContentBlock{}
+	if err := json.Unmarshal(content, &blocks); err != nil || blocks == nil {
+		return json.RawMessage("[]"), err
+	}
+	return json.Marshal(blocks)
+}
+
 type bedrockContentBlock struct {
 	Type      string          `json:"type"`
 	Text      string          `json:"text,omitempty"`
@@ -183,6 +192,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 
 	// Extract system messages and convert remaining messages.
 	var systemParts []string
+	merged := false // the last message holds several, and its Content is ours to extend
 	for _, msg := range req.Messages {
 		if msg.Role == "system" {
 			text := extractTextContent(msg.Content)
@@ -201,18 +211,20 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 		// turns, nor a real user follow-up into a prior tool result: those
 		// silently rewrite caller intent. Bedrock will surface a clear
 		// alternation error in those cases.
-		shouldMerge := len(br.Messages) > 0 &&
-			bm.Role == br.Messages[len(br.Messages)-1].Role &&
+		last := len(br.Messages) - 1
+		shouldMerge := last >= 0 &&
+			bm.Role == br.Messages[last].Role &&
 			msg.Role == "tool" &&
-			messageContentHasToolResult(br.Messages[len(br.Messages)-1].Content)
+			(merged || messageContentHasToolResult(br.Messages[last].Content))
 		if !shouldMerge {
-			br.Messages = append(br.Messages, bm)
+			br.Messages, merged = append(br.Messages, bm), false
 			continue
 		}
-		prev := &br.Messages[len(br.Messages)-1]
-		var existing, additional []bedrockContentBlock
-		errExisting := json.Unmarshal(prev.Content, &existing)
-		errAdditional := json.Unmarshal(bm.Content, &additional)
+		existing, errExisting := br.Messages[last].Content, error(nil)
+		if !merged {
+			existing, errExisting = encodeBlocks(existing)
+		}
+		additional, errAdditional := encodeBlocks(bm.Content)
 		if errExisting != nil || errAdditional != nil {
 			// If either side's Content can't be parsed as a content-block
 			// array (e.g. legacy pass-through where Content is a JSON
@@ -223,25 +235,17 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 				"role", bm.Role,
 				"existing_err", errExisting,
 				"additional_err", errAdditional)
-			br.Messages = append(br.Messages, bm)
+			br.Messages, merged = append(br.Messages, bm), false
 			continue
 		}
-		merged, err := json.Marshal(append(existing, additional...))
-		if err != nil {
-			slog.Warn("bedrock: same-role merge failed to marshal — appending separately",
-				"role", bm.Role, "err", err)
-			br.Messages = append(br.Messages, bm)
-			continue
+		if len(additional) > len("[]") {
+			existing = append(append(existing[:len(existing)-1], ','), additional[1:]...)
 		}
-		prev.Content = merged
+		br.Messages[last].Content, merged = existing, true
 	}
 
 	if len(systemParts) > 0 {
-		system := systemParts[0]
-		for i := 1; i < len(systemParts); i++ {
-			system += "\n\n" + systemParts[i]
-		}
-		br.System = system
+		br.System = strings.Join(systemParts, "\n\n")
 	}
 
 	// Translate tools.
@@ -268,10 +272,15 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 	}
 
 	if req.ParallelToolCalls != nil && !*req.ParallelToolCalls && len(br.Tools) > 0 {
-		if br.ToolChoice == nil {
-			br.ToolChoice = &bedrockToolChoice{Type: "auto"}
+		// A tool_choice of none is not sent, and it must not be turned into auto
+		// here just to carry the parallel setting.
+		choiceMode, _, _ := classifyToolChoice(req.ToolChoice)
+		if choiceMode != "none" && (br.ToolChoice == nil || br.ToolChoice.Type != "none") {
+			if br.ToolChoice == nil {
+				br.ToolChoice = &bedrockToolChoice{Type: "auto"}
+			}
+			br.ToolChoice.DisableParallelToolUse = true
 		}
-		br.ToolChoice.DisableParallelToolUse = true
 	}
 
 	if schema := extractResponseFormatSchema(req.ResponseFormat); len(schema) > 0 {

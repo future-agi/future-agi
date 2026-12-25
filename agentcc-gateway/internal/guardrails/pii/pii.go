@@ -242,7 +242,7 @@ func (g *PIIGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) 
 // checkContent adds the matches in msg's content to detections and, with a
 // remediation other than block, rewrites them in it.
 func (g *PIIGuardrail) checkContent(msg *models.Message, detections []Detection, rem Remediation) []Detection {
-	text, ok := extractContentText(msg.Content)
+	text, ok := guardrails.ContentText(msg.Content)
 	if !ok || text == "" {
 		return detections
 	}
@@ -433,39 +433,6 @@ func (g *PIIGuardrail) buildResult(detections []Detection, rem Remediation) *gua
 	}
 }
 
-// extractContentText extracts plain text from a Message's Content field.
-// Content can be a JSON string or an array of content parts.
-func extractContentText(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 {
-		return "", false
-	}
-
-	// Try string first.
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s, true
-	}
-
-	// Try array of content parts.
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(raw, &parts); err == nil {
-		var texts []string
-		for _, p := range parts {
-			if p.Type == "text" && p.Text != "" {
-				texts = append(texts, p.Text)
-			}
-		}
-		if len(texts) > 0 {
-			return strings.Join(texts, " "), true
-		}
-	}
-
-	return "", false
-}
-
 func marshalContentString(s string) json.RawMessage {
 	b, _ := json.Marshal(s)
 	return b
@@ -546,17 +513,16 @@ func normalizeDetections(detections []Detection) []Detection {
 // Detections that span across adjacent text parts are replaced in the first
 // overlapping part and stripped from subsequent parts.
 //
-// Parts are classified with the same case-insensitive struct decoding that
-// guardrails.ExtractContentText uses, so a part keyed "Text" or "Type" is
-// remediated exactly like the detector scanned it. If the text parts found
-// here do not rebuild scannedText exactly, it returns false and the caller
-// falls back to collapsing the message into one remediated string, so a
+// Parts are read with models.TextParts, as the detector reads them. If the text
+// parts found here do not rebuild scannedText exactly, it returns false and the
+// caller falls back to collapsing the message into one remediated string, so a
 // mismatch can never let detected PII through.
 func remediateMultipartContent(raw json.RawMessage, scannedText string, detections []Detection, rem Remediation, keepNonTextParts bool) (json.RawMessage, bool) {
 	var rawParts []json.RawMessage
 	if err := json.Unmarshal(raw, &rawParts); err != nil {
 		return nil, false
 	}
+	read, _ := models.TextParts(raw)
 
 	type textPartInfo struct {
 		partIdx int
@@ -571,20 +537,11 @@ func remediateMultipartContent(raw json.RawMessage, scannedText string, detectio
 	var textParts []textPartInfo
 	offset := 0
 	for i, rp := range rawParts {
-		// Same decoding rules as guardrails.ExtractContentText: struct field
-		// matching is case-insensitive and the last duplicate key wins.
-		var part struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		}
-		if err := json.Unmarshal(rp, &part); err != nil {
-			continue
-		}
-		if part.Type != "text" {
+		partText := read[i].Text
+		if read[i].Type != "text" && (!read[i].IsText() || partText == "") {
 			continue
 		}
 		isTextPart[i] = true
-		partText := part.Text
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(rp, &fields); err != nil || fields == nil {
 			return nil, false
@@ -613,7 +570,7 @@ func remediateMultipartContent(raw json.RawMessage, scannedText string, detectio
 			continue
 		}
 		if len(textParts) > 0 {
-			offset++ // single space separator matching guardrails.ExtractContentText
+			offset++ // single space separator matching guardrails.ContentText
 		}
 		textParts = append(textParts, textPartInfo{
 			partIdx: i,

@@ -313,6 +313,27 @@ func (rc *RequestContext) CanRecordAttempt() bool {
 	return len(rc.attempts) < MaxAttempts || rc.reclaimableLocked() >= 0
 }
 
+// BilledByUsage reports whether a is on Future AGI credits and reported usage or
+// a charge.
+func (a *Attempt) BilledByUsage() bool {
+	return a.CredentialType == CredentialManaged &&
+		(a.PromptTokens+a.CompletionTokens > 0 || (a.Usage != nil && a.Usage.Cost != nil && *a.Usage.Cost > 0))
+}
+
+// UsageAttemptCount is the number of attempts that are BilledByUsage. Such an
+// attempt keeps its slot, so the number never falls.
+func (rc *RequestContext) UsageAttemptCount() int {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	n := 0
+	for i := range rc.attempts {
+		if rc.attempts[i].BilledByUsage() {
+			n++
+		}
+	}
+	return n
+}
+
 // reclaimable reports whether a recorded attempt may give its slot to an
 // attempt that was sent: one never sent (skipped), or one that failed and
 // carries no charge. An attempt that served, one still in flight, one whose

@@ -4,11 +4,16 @@
 // with an explicit not-installed result (older builds used 501). Other 503
 // failures also use that code; the summary caller must distinguish them.
 
+import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import axios, { endpoints } from "src/utils/axios";
 
-import { RELOAD_SETTINGS_KEY, withSavedReload } from "../reloadSettings";
+import {
+  answersDiffer,
+  RELOAD_SETTINGS_KEY,
+  withSavedReload,
+} from "../reloadSettings";
 
 const gw = endpoints.gateway;
 
@@ -35,6 +40,22 @@ export function useGatewayCreditSummary({ enabled = true } = {}) {
     // nor a confirmed missing ledger should also raise an app-wide toast.
     meta: { errorHandled: true },
   });
+}
+
+/**
+ * Reads the summary again when the answer about reload says otherwise: that one
+ * is read more often, and somebody else may have changed the reload meanwhile.
+ */
+export function useSummaryInStep(summary, reload) {
+  const queryClient = useQueryClient();
+  const differ = answersDiffer(reload, !!summary.auto_reload?.enabled);
+  useEffect(() => {
+    if (!differ) return;
+    queryClient.invalidateQueries(
+      { queryKey: creditKeys.summary },
+      { cancelRefetch: false },
+    );
+  }, [differ, queryClient]);
 }
 
 export async function fetchCreditEntries({ kind, cursor, limit = 50 }) {
@@ -70,12 +91,14 @@ export function useSaveCreditSettings() {
       queryClient.setQueryData(RELOAD_SETTINGS_KEY, (kept) =>
         withSavedReload(kept, body.auto_reload),
       );
+      // The other form on the Billing page shows the same reload. Now, not after
+      // the summary: a read that began before this save would put its old answer
+      // back. Not returned: the answer to this save must not wait for that read.
+      queryClient.invalidateQueries({ queryKey: RELOAD_SETTINGS_KEY });
       return queryClient.invalidateQueries({ queryKey: creditKeys.all });
     },
-    // The other form on the Billing page shows the same reload. Also after a
-    // refusal: the default card may be another one by now. Not returned: the
-    // answer to this save must not wait for that read.
-    onSettled: () => {
+    // After a refusal the default card may be another one by now.
+    onError: () => {
       queryClient.invalidateQueries({ queryKey: RELOAD_SETTINGS_KEY });
     },
   });

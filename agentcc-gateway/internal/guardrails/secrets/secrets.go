@@ -332,21 +332,22 @@ func appendContentText(parts *[]string, raw json.RawMessage) {
 		appendTextOrJSONStrings(parts, s)
 		return
 	}
-	var contentParts []map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &contentParts); err != nil {
+	read, ok := models.TextParts(raw)
+	if !ok {
 		return
 	}
-	for _, p := range contentParts {
-		var partType string
-		_ = json.Unmarshal(p["type"], &partType)
-		switch partType {
-		case "text":
-			var text string
-			if err := json.Unmarshal(p["text"], &text); err == nil && text != "" {
-				appendTextOrJSONStrings(parts, text)
+	var contentParts []struct {
+		ImageURL json.RawMessage `json:"image_url"`
+	}
+	_ = json.Unmarshal(raw, &contentParts) // a part of another shape has no image
+	for i, p := range read {
+		switch {
+		case p.IsText():
+			if p.Text != "" {
+				appendTextOrJSONStrings(parts, p.Text)
 			}
-		case "image_url":
-			rawURL := p["image_url"]
+		case p.Type == "image_url":
+			rawURL := contentParts[i].ImageURL
 			if len(rawURL) == 0 {
 				continue
 			}

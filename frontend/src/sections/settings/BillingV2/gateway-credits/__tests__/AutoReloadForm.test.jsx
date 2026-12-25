@@ -6,7 +6,10 @@ import { render, screen, within } from "src/utils/test-utils";
 import AutoReloadForm from "../AutoReloadForm";
 
 const save = vi.hoisted(() => ({ mutate: vi.fn(), isPending: false }));
-vi.mock("../api", () => ({ useSaveCreditSettings: () => save }));
+vi.mock("../api", () => ({
+  useSaveCreditSettings: () => save,
+  useSummaryInStep: () => {},
+}));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 // What cloud billing answers: the card and the daily limits of the next save.
 // It is asked only where auto-reload can be turned on.
@@ -477,6 +480,22 @@ describe("AutoReloadForm and the card it agrees to", () => {
       expect(autoReload()).not.toBeChecked();
     },
   );
+
+  it("says that an earlier reload is on and that saving here ends it", () => {
+    const EARLIER = /set up earlier is still on\. Saving this form ends it/;
+    reload.data = { ...RELOAD, reload_payment_method: null };
+    const { rerender } = render(<AutoReloadForm summary={SUMMARY} canBuy />);
+    expect(autoReload()).not.toBeChecked();
+    expect(screen.getByText(EARLIER)).toBeInTheDocument();
+
+    // The reload of this form: agreed to for a card, or on in the summary.
+    reload.data = RELOAD;
+    rerender(<AutoReloadForm summary={{ ...SUMMARY }} canBuy />);
+    expect(screen.queryByText(EARLIER)).toBeNull();
+    reload.data = { ...RELOAD, reload_payment_method: null };
+    rerender(<AutoReloadForm summary={ENABLED} canBuy />);
+    expect(screen.queryByText(EARLIER)).toBeNull();
+  });
 
   it("gives no reason of an earlier reload beside a switch that is off", () => {
     reload.data = { ...RELOAD, idle_reason: "auto_reload_consent_required" };

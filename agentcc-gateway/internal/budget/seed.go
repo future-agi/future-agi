@@ -23,7 +23,7 @@ func (t *Tracker) SeedHeldLevel(team string, users []string, keyName string, mod
 			return true
 		}
 		for _, m := range models {
-			if m != "" && lb.perModel[m] > 0 {
+			if m != "" && lb.perModel[NodeModel(m)] > 0 {
 				return true
 			}
 		}
@@ -107,6 +107,7 @@ func (t *Tracker) SeedSpendAt(level, key, period string, at time.Time, totalSpen
 	if lb == nil || RefusalPeriod(lb.period) != RefusalPeriod(period) {
 		return
 	}
+	modelSpend = byNodeModel(modelSpend)
 
 	lb.counter.mu.Lock()
 	start := PeriodStart(period, at.UTC())

@@ -109,6 +109,16 @@ def k2_apps_enabled() -> bool:
     return feature_enabled(K2_APPS)
 
 
+def tool_call_explorer_enabled() -> bool:
+    """Whether the Call log's page and API are on: on unless switched off."""
+    return feature_enabled(TOOL_CALL_EXPLORER)
+
+
+def tool_call_download_enabled() -> bool:
+    """Whether the Call log can be exported as a file."""
+    return tool_call_explorer_enabled() and feature_enabled(TOOL_CALL_DOWNLOAD)
+
+
 def oauth_feature_flags() -> dict[str, bool]:
     """Return the effective state of the three connector/MCP OAuth flags."""
     return {
@@ -139,9 +149,8 @@ def capabilities() -> dict[str, bool]:
         "client_oauth": enabled(CLIENT_OAUTH),
         "k2_apps": enabled(K2_APPS),
         "client_installs": enabled(CLIENT_INSTALLS),
-        "tool_call_explorer": enabled(TOOL_CALL_EXPLORER),
-        "tool_call_download": enabled(TOOL_CALL_EXPLORER)
-        and enabled(TOOL_CALL_DOWNLOAD),
+        "tool_call_explorer": tool_call_explorer_enabled(),
+        "tool_call_download": tool_call_download_enabled(),
         "siem_export": export_enabled(),
         "approvals": True,
     }

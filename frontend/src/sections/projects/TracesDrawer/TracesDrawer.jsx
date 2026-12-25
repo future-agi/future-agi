@@ -30,6 +30,7 @@ import { formatMs } from "src/utils/utils";
 import InlineAnnotator from "src/components/InlineAnnotator";
 import { CaptureCoverageNotice } from "src/components/traceDetail/TraceDetailPanel";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 import { formatCost } from "../LLMTracing/formatters";
 
 function a11yProps(index) {
@@ -66,6 +67,7 @@ const TracesDrawer = ({
 
   const activeSessionId = currentSessionId || sessionId;
   const { currentWorkspaceId } = useWorkspace();
+  const { canEdit } = useObserveProjectPermissions();
   const hasListContext = navigationContext !== undefined;
   const contextInScope =
     !hasListContext ||
@@ -538,6 +540,7 @@ const TracesDrawer = ({
                 sourceType="trace_session"
                 sourceId={activeSessionId}
                 projectId={projectIdToUse}
+                canEdit={canEdit}
                 compact
               />
             </Box>

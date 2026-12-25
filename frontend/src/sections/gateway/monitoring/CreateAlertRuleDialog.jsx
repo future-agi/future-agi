@@ -300,7 +300,7 @@ const CreateAlertRuleDialog = ({
               helperText={
                 cooldownInvalid
                   ? "Not a duration: use e.g. 30s, 15m or 1h."
-                  : `After it fires, the rule waits this long before it can fire again. Empty: ${DEFAULT_ALERT_COOLDOWN}; 0s fires on every request past the threshold.`
+                  : `After it fires, the rule waits this long before it can fire again. Empty: ${DEFAULT_ALERT_COOLDOWN}; 0s fires on every request past the threshold. A rule for too little traffic also fires while there is none, at most once per window; on a gateway with Redis, only when traffic is back.`
               }
             />
           </Stack>

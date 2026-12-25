@@ -7,6 +7,7 @@ import { act, render, screen, waitFor, within } from "src/utils/test-utils";
 import AutoReloadSettingsCard from "../AutoReloadSettingsCard";
 import AutoReloadForm from "../gateway-credits/AutoReloadForm";
 import { useGatewayCreditSummary } from "../gateway-credits/api";
+import { RELOAD_SETTINGS_KEY } from "../reloadSettings";
 
 // One account on the server, two forms on the page.
 const server = vi.hoisted(() => ({ enabled: false, card: null }));
@@ -18,6 +19,8 @@ const NEW_SERVER = {
   wait: 0,
   fails: false,
   saves: 0,
+  summaryWait: 0,
+  earlier: false,
 };
 const FIRST = { id: "pm_unit_4242", brand: "visa", last4: "4242" };
 const SECOND = { id: "pm_unit_5555", brand: "visa", last4: "5555" };
@@ -38,7 +41,7 @@ const summary = () => ({
 });
 const reload = () => ({
   available: true,
-  enabled: server.enabled && !server.gone,
+  enabled: server.earlier || (server.enabled && !server.gone),
   threshold_usd: 5,
   amount_usd: 30,
   has_payment_method: true,
@@ -59,13 +62,18 @@ vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("src/utils/axios", () => ({
   default: {
     get: async (url) => {
-      if (url === "/credits/") return { data: { result: summary() } };
-      await new Promise((resolve) => setTimeout(resolve, server.wait));
-      if (server.fails) throw new Error("no answer");
-      return { data: { result: reload() } };
+      // As the server answers it now, however long the way takes.
+      const { wait, fails, summaryWait } = server;
+      const result = url === "/credits/" ? summary() : reload();
+      await new Promise((resolve) =>
+        setTimeout(resolve, url === "/credits/" ? summaryWait : wait),
+      );
+      if (url !== "/credits/" && fails) throw new Error("no answer");
+      return { data: { result } };
     },
     put: async (url, body) => {
       server.saves += 1;
+      server.earlier = false;
       server.enabled = (body.auto_reload ?? body).enabled;
       if (server.enabled) Object.assign(server, { card: state.default, gone: false });
       return { data: { result: url === "/reload/" ? reload() : {} } };
@@ -223,6 +231,56 @@ describe("the two forms of automatic reload on one page", () => {
         "Charges your card ending in 5555. At most 3 reloads and $90.00 a day.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("is not turned back by a read of the card that began before the save", async () => {
+    const user = userEvent.setup();
+    await user.click(reloadSwitch());
+    await agreeAndSave(user);
+    await card().findByText("Enabled");
+    await loseTheCard();
+
+    await user.click(reloadSwitch());
+    const box = await form().findByRole("checkbox", { name: /^I agree/ });
+    await waitFor(() => expect(box).toBeEnabled());
+    await user.click(box);
+    // The read under way still says that the card was removed. It arrives after
+    // the save and before the summary, and no later read gets an answer.
+    server.wait = 300;
+    act(() => void client.invalidateQueries({ queryKey: RELOAD_SETTINGS_KEY }));
+    Object.assign(server, { fails: true, summaryWait: 600 });
+    await user.click(form().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(server.saves).toBe(2));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 1200)));
+    expect(screen.queryByText(/the card it charged was removed/)).toBeNull();
+    expect(reloadSwitch()).toBeChecked();
+  });
+
+  it("follows somebody else's change when only the card is read again", async () => {
+    const readTheCard = () =>
+      act(() => client.invalidateQueries({ queryKey: RELOAD_SETTINGS_KEY }));
+    Object.assign(server, { enabled: true, card: FIRST });
+    await readTheCard();
+    await waitFor(() => expect(reloadSwitch()).toBeChecked());
+
+    Object.assign(server, { enabled: false, reason: "card_declined" });
+    await readTheCard();
+    await waitFor(() => expect(reloadSwitch()).not.toBeChecked());
+  });
+
+  it("names an earlier reload until a save here has ended it", async () => {
+    const user = userEvent.setup();
+    server.earlier = true;
+    await act(() => client.invalidateQueries());
+    expect(await form().findByText(/set up earlier is still on/)).toBeVisible();
+    expect(card().getByText("Enabled")).toBeInTheDocument();
+    expect(reloadSwitch()).not.toBeChecked();
+
+    await user.click(form().getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(form().queryByText(/set up earlier is still on/)).toBeNull(),
+    );
+    expect(card().queryByText("Enabled")).toBeNull();
   });
 
   it("shows in the credits form what was turned off on the card", async () => {

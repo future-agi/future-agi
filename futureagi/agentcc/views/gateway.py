@@ -41,7 +41,11 @@ from agentcc.guardrail_settings import (
     normalize_saved_guardrail_settings,
     without_client_policy_refs,
 )
-from agentcc.mcp_features import client_oauth_enabled
+from agentcc.mcp_features import (
+    client_oauth_enabled,
+    tool_call_download_enabled,
+    tool_call_explorer_enabled,
+)
 from agentcc.mcp_release_gates import route_unavailable
 from agentcc.mcp_settings import (
     MCP_CREDENTIAL_PLACEHOLDER,
@@ -118,6 +122,7 @@ from agentcc.serializers.org_config import (
     futureagi_checks,
     ip_acl_error,
     mcp_server_id_error,
+    mcp_with_virtual_server_ids,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
     privacy_patterns_error,
@@ -1727,6 +1732,15 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         reason = None
                     if reason:
                         raise SettingsRefused(reason)
+                    if field == "mcp":
+                        try:
+                            value = mcp_with_virtual_server_ids(value, existing)
+                        except DRFValidationError as e:
+                            # Worded from the virtual server's name and the rule.
+                            detail = e.detail
+                            raise SettingsRefused(
+                                str(detail[0] if isinstance(detail, list) else detail)
+                            ) from None
                     if field == "guardrails":
                         # The key policies the request sends, checked as the
                         # key-policy API checks them. After the merged
@@ -3504,6 +3518,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED", True
                 ),
                 "client_oauth": client_oauth_enabled(),
+                # The switch the tool-call API checks, so the console opens the
+                # Call log exactly when the API answers it.
+                "tool_call_explorer": tool_call_explorer_enabled(),
+                "tool_call_download": tool_call_download_enabled(),
                 "siem_export": export_enabled(),
             },
         }
