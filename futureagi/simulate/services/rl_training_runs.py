@@ -231,8 +231,8 @@ def training_run_of(
     qs = qs.order_by("-created_at")
     # A session's environment first: the run finish found there before is still found.
     run: RlTrainingRun | None = None
-    for key in target_keys or [None]:
-        run = (qs.filter(target_key=key) if key else qs).first()
+    for scoped in [qs.filter(target_key=key) for key in target_keys] or [qs]:
+        run = scoped.first()
         if run is not None:
             break
     if run is None:
