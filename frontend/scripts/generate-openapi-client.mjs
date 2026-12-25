@@ -360,6 +360,8 @@ const RL_UI_NULLABLE_REFS = {
 // Existing definitions where only the listed fields should become nullable,
 // keeping the rest of each definition's schema unchanged.
 const NULLABLE_FIELDS_ONLY = {
+  // No latency when none of the requests reached the provider.
+  GatewayProviderStatus: ["avg_latency"],
   RunExecution: ["cost"],
   HarnessJobRead: ["cost"],
   HarnessRunCreate: ["max_credits"],

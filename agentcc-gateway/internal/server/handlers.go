@@ -434,8 +434,11 @@ func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.
 			if rc.Request == nil {
 				return nil, "", nil, primaryErr
 			}
-			p, upstream, err := h.resolveProviderFor(withOrgBuildError(ctx, primaryErr), rc, orgCfg, orgCfg, model)
-			return p, upstream, nil, err
+			p, upstream, fbErr := h.resolveProviderFor(withOrgBuildError(ctx, primaryErr), rc, orgCfg, orgCfg, model)
+			if fbErr == nil {
+				rc.UnbuiltPrimary = unbuiltProvider(orgCfg, providerID, model, err, primaryErr)
+			}
+			return p, upstream, nil, fbErr
 		}
 		if deniedCount > 0 && h.orgProvidersOnly(ctx, rc) {
 			return nil, "", nil, keyOrgProvidersDeniedError(deniedCount, firstDeniedID)
@@ -458,6 +461,26 @@ func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.
 		}
 	}
 	return p, upstream, resting, err
+}
+
+// unbuiltProvider describes the org's provider providerID, which cause kept the
+// gateway from setting up for model, for the request's log. answer is the error
+// the caller gets when nothing takes its place. A host that does not resolve is
+// a network failure, as a refused connection is; the gateway cannot tell what
+// the other causes are, and answer says it.
+func unbuiltProvider(orgCfg *tenant.OrgConfig, providerID, model string, cause, answer error) *models.UnbuiltProvider {
+	u := &models.UnbuiltProvider{Provider: providerID, Model: model, Err: answer,
+		Class: models.ErrClassUnknown, Origin: models.OriginGateway, At: time.Now()}
+	if pcfg := orgCfg.Providers[providerID]; pcfg != nil {
+		if listed, ok := orgProviderListing(pcfg, providerID, model); ok {
+			u.Model = listed
+		}
+	}
+	var urlErr *providers.BaseURLError
+	if errors.As(cause, &urlErr) && urlErr.Reason == providers.BaseURLUnresolvable {
+		u.Class, u.Origin, u.Reason = models.ErrClassNetwork, models.OriginUpstream, models.ReasonNetwork
+	}
+	return u
 }
 
 func keyOrgProvidersDeniedError(deniedCount int, firstDeniedID string) *models.APIError {
@@ -1305,14 +1328,14 @@ func (h *Handlers) applyOrgModelMapOverrides(orgCfg *tenant.OrgConfig, rc *model
 	}
 }
 
-// orgModelTimeout returns the timeout the request's org set for rc.Model in
-// its stored config. Handlers resolve the timeout before they apply org
-// overrides, so this reads the org from the request's key instead of from
-// rc, and writes nothing. Delegation comes only from the verified in-process
-// context, never from an org header or user-controlled request metadata.
-func (h *Handlers) orgModelTimeout(rc *models.RequestContext, r *http.Request) (time.Duration, bool) {
+// requestOrgConfig is the stored config of the request's org, nil when there is
+// none. Handlers resolve the timeout before they apply org overrides, so this
+// reads the org from the request's key instead of from rc, and writes nothing.
+// Delegation comes only from the verified in-process context, never from an org
+// header or user-controlled request metadata.
+func (h *Handlers) requestOrgConfig(rc *models.RequestContext, r *http.Request) *tenant.OrgConfig {
 	if h.tenantStore == nil {
-		return 0, false
+		return nil
 	}
 	apiKey := authpkg.DelegatedPrincipal(r.Context())
 	if apiKey == nil && h.keyStore != nil {
@@ -1326,31 +1349,64 @@ func (h *Handlers) orgModelTimeout(rc *models.RequestContext, r *http.Request) (
 		apiKey = h.lookupRequestKey(rc)
 	}
 	if apiKey == nil {
-		return 0, false
+		return nil
 	}
-	return orgModelTimeoutFor(h.tenantStore.Get(apiKey.Metadata["org_id"]), rc.Model)
+	return h.tenantStore.Get(apiKey.Metadata["org_id"])
 }
 
 // orgModelTimeoutFor returns the timeout orgCfg sets for model: the
 // effective org config on chat (call-order step 4 may have chosen a rollout
-// candidate).
-func orgModelTimeoutFor(orgCfg *tenant.OrgConfig, model string) (time.Duration, bool) {
-	if orgCfg == nil || orgCfg.Routing == nil {
+// candidate). A timeout saved for "gpt-4o" also covers "openai/gpt-4o", the
+// same model named with its provider; one saved for the whole id wins.
+func (h *Handlers) orgModelTimeoutFor(orgCfg *tenant.OrgConfig, model string) (time.Duration, bool) {
+	if orgCfg == nil || orgCfg.Routing == nil || len(orgCfg.Routing.ModelTimeouts) == 0 {
 		return 0, false
 	}
-	raw, ok := orgCfg.Routing.ModelTimeouts[model]
-	if !ok {
-		return 0, false
-	}
-	d, err := time.ParseDuration(raw)
-	if err != nil || d <= 0 {
+	for _, name := range [2]string{model, h.modelWithoutProvider(orgCfg, model)} {
+		raw, ok := orgCfg.Routing.ModelTimeouts[name]
+		if !ok || name == "" {
+			continue
+		}
+		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+			return d, true
+		}
 		slog.Warn("org model timeout is not a positive duration, ignoring it",
-			"model", model,
+			"model", name,
 			"value", raw,
 		)
-		return 0, false
 	}
-	return d, true
+	return 0, false
+}
+
+// modelWithoutProvider is the "<model>" of a "<provider>/<model>" id, and "" for
+// any other id. The first segment counts as a provider only when it names the
+// one that serves the id, in the order that routes it (orgRouteFor, then the
+// gateway's registry). In "openai/gpt-4o" on an org's OpenRouter it is part of
+// the model's own name, also when the gateway has a provider "openai".
+func (h *Handlers) modelWithoutProvider(orgCfg *tenant.OrgConfig, model string) string {
+	provider, bare, ok := strings.Cut(model, "/")
+	if !ok || provider == "" {
+		return ""
+	}
+	if orgCfg != nil {
+		serving, _, mapped := orgMappedRoute(orgCfg, model)
+		if !mapped {
+			serving, _ = orgPrefixProvider(orgCfg, model)
+		}
+		if serving == "" {
+			serving, _ = nextOrgProviderListing(orgCfg, model, "", false)
+		}
+		switch {
+		case strings.EqualFold(serving, provider):
+			return bare
+		case serving != "":
+			return ""
+		}
+	}
+	if h.registry != nil && h.registry.ServedByPrefix(model) {
+		return bare
+	}
+	return ""
 }
 
 // appliedTimeoutMs narrows the resolved timeout to the one that really bounded
@@ -1453,19 +1509,15 @@ func (h *Handlers) servingProvider(rc *models.RequestContext) (providers.Provide
 // resolveTimeout holds it at server.max_request_timeout; an async job runs to
 // it (AsyncMiddleware).
 func (h *Handlers) requestTimeout(rc *models.RequestContext, r *http.Request) time.Duration {
-	own, ok := h.orgModelTimeout(rc, r)
-	if !ok {
-		own = h.nodeModelTimeout(rc.Model)
-	}
-	return headerTimeoutOr(r, own)
+	return h.requestTimeoutFor(rc, r, h.requestOrgConfig(rc, r))
 }
 
 // requestTimeoutFor is requestTimeout under orgCfg, the org config the
 // request is routed by: the effective one on chat.
 func (h *Handlers) requestTimeoutFor(rc *models.RequestContext, r *http.Request, orgCfg *tenant.OrgConfig) time.Duration {
-	own, ok := orgModelTimeoutFor(orgCfg, rc.Model)
+	own, ok := h.orgModelTimeoutFor(orgCfg, rc.Model)
 	if !ok {
-		own = h.nodeModelTimeout(rc.Model)
+		own = h.nodeModelTimeout(orgCfg, rc.Model)
 	}
 	return headerTimeoutOr(r, own)
 }
@@ -1998,7 +2050,7 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 				setChainMode(rc, models.CredentialBYOK)
 			}
 			refusedProviders := make(map[string]bool)
-			for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
+			for _, fbModel := range h.effectiveFallbackPlan(rc, h.provisionalFallbackRoute(rc, model)) {
 				for ctx.Err() == nil {
 					before := saveHopRouting(rc)
 					fbP, fbProviderID, upstreamModel, routed, ok := h.resolveFallbackProviderWithExclusion(ctx, orgID, orgCfg, rc, fbModel, refusedProviders)
@@ -2127,7 +2179,7 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 			if refusal := h.scheduledRequestedModelRefusal(ctx, rc); refusal != nil {
 				return nil, "", refusal
 			}
-			for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
+			for _, fbModel := range h.effectiveFallbackPlan(rc, h.provisionalFallbackRoute(rc, model)) {
 				if h.keyModelAllowed(rc, fbModel) != nil {
 					continue
 				}
@@ -2194,7 +2246,7 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 		// request for it gets, not the resolution error.
 		var refused *models.APIError
 		refusedProviders := make(map[string]bool)
-		for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
+		for _, fbModel := range h.effectiveFallbackPlan(rc, h.provisionalFallbackRoute(rc, model)) {
 			modelExcluded := make(map[string]bool, len(refusedProviders))
 			for id := range refusedProviders {
 				modelExcluded[id] = true

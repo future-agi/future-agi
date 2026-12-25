@@ -23,6 +23,17 @@ type KeyShape struct {
 	// OnlyFields leaves the members that Fields does not name as they came,
 	// for an object whose other keys have a reader of their own.
 	OnlyFields bool
+
+	index map[string]int8 // the number of each field by its name in lower case (indexed)
+}
+
+// indexed is for a shape with many fields: field finds a name by one lookup.
+func indexed(s *KeyShape) *KeyShape {
+	s.index = make(map[string]int8, len(s.Fields))
+	for i, field := range s.Fields {
+		s.index[strings.ToLower(field)] = int8(i)
+	}
+	return s
 }
 
 // contentPartShape is a part of a chat message's content.
@@ -30,6 +41,30 @@ var contentPartShape = &KeyShape{
 	Fields: []string{"type", "text", "image_url"},
 	In:     map[string]*KeyShape{"image_url": {Fields: []string{"url"}}},
 }
+
+// chatShape has the fields of a chat body that are read under another spelling
+// too: those of ChatCompletionRequest, and those that the gateway or a provider's
+// translation reads from its Extra. The other fields of the request (model,
+// messages, stream, background, session_id) are read by their exact name only.
+var chatShape = indexed(&KeyShape{
+	Fields: []string{
+		"temperature", "top_p", "n", "stream_options", "stop", "max_tokens", "max_completion_tokens",
+		"presence_penalty", "frequency_penalty", "logit_bias", "logprobs", "top_logprobs", "user", "seed",
+		"tools", "tool_choice", "parallel_tool_calls", "response_format", "service_tier", "modalities", "audio",
+
+		"metadata", "functions", "function_call", "web_search_options", "search_parameters",
+		"reasoning", "reasoning_effort", "thinking", "thinking_budget", "output_config", "verbosity",
+		"usage", "store", "prompt_cache_key", "safety_identifier", "top_k", "repetition_penalty",
+
+		"extra_body", "provider", "providerOptions", "models", "fallbacks", "route", "plugins",
+		"transforms", "preset", "caching",
+	},
+	OnlyFields: true,
+})
+
+// ChatOneKey returns a chat body, or an extra_body, with each field of chatShape
+// once and under its exact name (OneKeyPerField).
+func ChatOneKey(body []byte) []byte { return OneKeyPerField(body, chatShape) }
 
 // OneKeyPerField returns data, one valid JSON value, with no key repeated in any
 // object (see OnlyFields): of each key the last value stays. In data itself, or
@@ -45,6 +80,29 @@ func OneKeyPerField(data []byte, shape *KeyShape) []byte {
 		return data
 	}
 	return w.apply(data[:end], 0)
+}
+
+// FieldValue is the value of field in data, one valid JSON value: the one that
+// OneKeyPerField keeps of it. It is a part of data, nil when data is no object or
+// has no such field.
+func FieldValue(data []byte, field string) json.RawMessage {
+	pos := skipJSONWS(data, 0)
+	if pos >= len(data) || data[pos] != '{' {
+		return nil
+	}
+	shape := KeyShape{Fields: []string{field}}
+	var value json.RawMessage
+	spelled := false
+	for pos = skipJSONWS(data, pos+1); pos < len(data) && data[pos] != '}'; pos = nextJSONMember(data, pos) {
+		keyEnd := skipJSONString(data, pos)
+		n, plain := shape.field(jsonKeyName(data[pos:keyEnd]))
+		start := jsonMemberValue(data, keyEnd)
+		pos = skipJSONValue(data, start)
+		if n == 0 && (plain || !spelled) {
+			value, spelled = data[start:pos], plain
+		}
+	}
+	return value
 }
 
 // keyWalk walks a JSON value once and collects what OneKeyPerField changes.
@@ -90,7 +148,7 @@ func (w *keyWalk) value(data []byte, pos int, s *KeyShape) int {
 }
 
 const (
-	maxFields = 32 // the most that a KeyShape may name
+	maxFields = 64 // the most that a KeyShape may name
 	manyKeys  = 16 // how many other keys of one object are compared one by one
 )
 
@@ -99,7 +157,7 @@ var keySeed = maphash.MakeSeed()
 func (w *keyWalk) object(data []byte, pos int, s *KeyShape) int {
 	first := len(w.members)
 	changed := false
-	var fields uint32         // the fields seen
+	var fields uint64         // the fields seen
 	var kept [maxFields]int32 // the member that is kept of each, counted from first
 	var others keyTable       // the last member of each other key, when there are many
 	for pos = skipJSONWS(data, pos+1); pos < len(data) && data[pos] != '}'; pos = nextJSONMember(data, pos) {
@@ -254,6 +312,22 @@ func (w *keyWalk) apply(data []byte, pos int) []byte {
 func (s *KeyShape) field(name []byte) (int8, bool) {
 	if s == nil {
 		return -1, false
+	}
+	var lower [64]byte
+	if s.index != nil && len(name) <= len(lower) {
+		n := 0
+		for ; n < len(name) && name[n] < utf8.RuneSelf; n++ {
+			lower[n] = name[n]
+			if 'A' <= name[n] && name[n] <= 'Z' {
+				lower[n] += 'a' - 'A'
+			}
+		}
+		if n == len(name) { // other letters fold in more ways
+			if i, ok := s.index[string(lower[:n])]; ok {
+				return i, string(name) == s.Fields[i]
+			}
+			return -1, false
+		}
 	}
 	for i, field := range s.Fields {
 		if string(name) == field {

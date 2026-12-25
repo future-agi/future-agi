@@ -251,23 +251,28 @@ def remove_entry(
 
 
 @transaction.atomic
-def restore_entry(user, entry: Entry, note) -> Entry:
+def restore_entry(user, entry: Entry, note, *, removed_at: str | None = None) -> Entry:
     """Undo a removal: the entry is again what it was. One that its publisher had unlisted before
-    stays unlisted, and only a second restore, of the unlisted entry, makes it public."""
+    stays unlisted, and only a second restore, of the unlisted entry, makes it public. `removed_at`
+    is the time on the page the maintainer decided on, so nobody takes that second step unseen."""
     note = text(note, "note")
     entry = locked_entry(entry)
     if entry.status == Entry.Status.LISTED:
-        raise HubError("OMEGA_HUB_BAD_STATE", 409, "the entry is listed")
+        raise HubError("OMEGA_HUB_BAD_STATE", 409, "This entry is on the Hub already.")
+    if removed_at and (
+        entry.removed_at is None or removed_at != entry.removed_at.isoformat()
+    ):
+        raise HubError(
+            "OMEGA_HUB_BAD_STATE",
+            409,
+            "This entry has changed since you opened its page. "
+            "Look at what the page says now before you restore it.",
+        )
     if entry.publisher.suspended_at is not None:
         raise HubError(
             "OMEGA_HUB_PUBLISHER_SUSPENDED", 409, "unsuspend the publisher first"
         )
-    removal = _last_removals([entry]).get(str(entry.pk))
-    unlisted = (
-        entry.status == Entry.Status.REMOVED
-        and removal is not None
-        and _was_unlisted(entry, removal)
-    )
+    unlisted = unlisted_before(entry)
     for version in entry.versions.all():
         version.status = (
             Version.Status.YANKED if version.yanked_at else Version.Status.APPROVED
@@ -278,17 +283,21 @@ def restore_entry(user, entry: Entry, note) -> Entry:
     entry.removed_at = None
     entry.save()
     refresh_entry(entry)
+    if unlisted:
+        entry.status = Entry.Status.UNLISTED
+        entry.removed_category = "publisher's request"
+        entry.removed_at = _unlisted_at(entry)
+        entry.save()
+        cache_keys.invalidate_listing()
     audit.record(
         "entry.restored",
         target_type="entry",
         target_id=entry.pk,
         actor=user,
         publisher=entry.publisher,
-        data={"ref": entry.ref},
+        data={"ref": entry.ref, "status": str(entry.status)},
     )
     blocklist.lift_entry(entry, user)
-    if unlisted:
-        entry = unlist_entry(user, entry, "unlisted before the removal")
     return entry
 
 
@@ -401,6 +410,25 @@ def left_by_suspension(publisher: Publisher) -> list[Entry]:
         if (removal := removals.get(str(entry.pk)))
         and (removal.data or {}).get("suspended") == str(publisher.pk)
     ]
+
+
+def unlisted_before(entry: Entry) -> bool:
+    """Whether a removed entry was off the Hub already, because its publisher wanted that."""
+    if entry.status != Entry.Status.REMOVED:
+        return False
+    removal = _last_removals([entry]).get(str(entry.pk))
+    return removal is not None and _was_unlisted(entry, removal)
+
+
+def _unlisted_at(entry: Entry) -> datetime:
+    """When the publisher took the entry off the Hub. Until now a restore wrote such a row as well,
+    with one of these notes and in the name of the maintainer."""
+    again = ("unlisted before the removal", "unlisted before the suspension")
+    rows = AuditEvent.objects.filter(
+        target_type="entry", target_id=str(entry.pk), action="entry.unlisted"
+    ).exclude(data__note__in=again)
+    row = rows.order_by("-at").first()
+    return row.at if row is not None else timezone.now()
 
 
 def _was_unlisted(entry: Entry, removal: AuditEvent) -> bool:
