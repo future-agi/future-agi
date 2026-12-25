@@ -1975,6 +1975,13 @@ paths:
         - name: action
           in: query
           required: false
+          description: An action or a part of one, such as review.approved or removed
+          schema:
+            type: string
+        - name: about
+          in: query
+          required: false
+          description: An entry (publisher/name), a version (publisher/name@1.0.0), a publisher, a person's email or an id
           schema:
             type: string
         - $ref: "#/components/parameters/page"
