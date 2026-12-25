@@ -73,6 +73,16 @@ func (f *Fields) ChatRequest(context.Context) (*models.ChatCompletionRequest, st
 			f.reason = "the gateway cannot read this request: " + reason
 		}
 		req := &models.ChatCompletionRequest{Model: f.model}
+		n := 0
+		for i := range fields {
+			if fields[i].Text != "" {
+				n++
+			}
+		}
+		if n > 0 { // the lists get their size: one that grows exists twice
+			req.Messages = make([]models.Message, 0, n)
+			f.owner, f.sent = make([]int, 0, n), make([]json.RawMessage, 0, n)
+		}
 		for i, fl := range fields {
 			if fl.Text == "" {
 				continue // nothing to read, and nothing a check could rewrite

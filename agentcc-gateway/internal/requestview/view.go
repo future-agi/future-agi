@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -251,6 +252,14 @@ type builder struct {
 
 func newBuilder(d *doc) *builder {
 	return &builder{c: chat{req: &models.ChatCompletionRequest{}}, d: d}
+}
+
+// grow makes room for n more messages at once: a list that grows exists twice.
+func (b *builder) grow(n int) {
+	c := &b.c
+	c.req.Messages = slices.Grow(c.req.Messages, n)
+	c.texts, c.seps = slices.Grow(c.texts, n), slices.Grow(c.seps, n)
+	c.read, c.calls = slices.Grow(c.read, n), slices.Grow(c.calls, n)
 }
 
 // add finishes m and appends it, unless it holds nothing: no text, no image
