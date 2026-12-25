@@ -12,17 +12,9 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
-)
-
-const (
-	// keyHoldGrace is how long a hold outlives its call's deadline: the time the
-	// call has to settle.
-	keyHoldGrace = 30 * time.Second
-	// defaultMaxCallTime bounds a call with no deadline when SetMaxCallTime was
-	// not called.
-	defaultMaxCallTime = 5 * time.Minute
 )
 
 // RedisCreditBackend is an optional interface for Redis-backed managed-key
@@ -134,23 +126,16 @@ func (p *Plugin) setKeyBalance(key *auth.APIKey, state *keyHoldState, bal int64)
 }
 
 // keyHoldTTLFor is how long the Redis hold of the call under ctx lives when it is
-// neither settled nor released: past the end of the call, or a long call would run
-// without one.
+// neither settled nor released.
 func (p *Plugin) keyHoldTTLFor(ctx context.Context) time.Duration {
 	if p.keyHoldTTL > 0 {
 		return p.keyHoldTTL
 	}
-	if deadline, ok := ctx.Deadline(); ok {
-		return max(time.Until(deadline), 0) + keyHoldGrace
-	}
-	if p.maxCallTime > 0 {
-		return p.maxCallTime + keyHoldGrace
-	}
-	return defaultMaxCallTime + keyHoldGrace
+	return budget.HoldTTL(ctx, p.maxCallTime)
 }
 
-// SetMaxCallTime gives the plugin the longest that a call may run; set it before the
-// gateway serves.
+// SetMaxCallTime gives the plugin the longest that a call may run, for the holds of
+// calls without a deadline; set it before the gateway serves.
 func (p *Plugin) SetMaxCallTime(d time.Duration) { p.maxCallTime = d }
 
 // SetKeyHoldTTL overrides the TTL applied to Redis managed-key holds.

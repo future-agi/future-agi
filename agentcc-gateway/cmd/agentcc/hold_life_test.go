@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
@@ -13,14 +14,15 @@ import (
 )
 
 // What a call holds in Redis stays held for as long as the settings let a call run,
-// as a request or as an async job.
+// as a request or as an async job, and never for less than budget.MinHoldTTL.
 func TestHoldsInRedisLiveAsLongAsACallMayRun(t *testing.T) {
 	for name, tc := range map[string]struct {
 		set  func(*config.Config)
 		want time.Duration
 	}{
-		"a request":    {func(c *config.Config) { c.Server.MaxRequestTimeout = 20 * time.Minute }, 20 * time.Minute},
-		"an async job": {func(c *config.Config) { c.Async.MaxJobTimeout = time.Hour }, time.Hour},
+		"a request":        {func(c *config.Config) { c.Server.MaxRequestTimeout = 20 * time.Minute }, 20 * time.Minute},
+		"an async job":     {func(c *config.Config) { c.Async.MaxJobTimeout = time.Hour }, time.Hour},
+		"short calls only": {func(c *config.Config) { c.Server.MaxRequestTimeout = time.Minute }, budget.MinHoldTTL - time.Minute},
 	} {
 		t.Run(name, func(t *testing.T) {
 			client, prefix := seedRedis(t)

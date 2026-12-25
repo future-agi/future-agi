@@ -1078,7 +1078,7 @@ func buildBudgetPlugin(cfg *config.Config, tenantStore *tenant.Store, redisBudge
 	var tracker *budgetpkg.Tracker
 	if cfg.Budgets.Enabled {
 		tracker = budgetpkg.NewTracker(cfg.Budgets)
-		tracker.SetHoldTTL(longestCall(cfg) + sharedHoldGrace)
+		tracker.SetMaxCallTime(longestCall(cfg))
 	}
 	pricing := budgetplugin.NewPricingLookup(cfg.CostTracking.CustomPricing)
 	p := budgetplugin.New(tracker, pricing, cfg.Budgets.Enabled, tenantStore)
@@ -1103,10 +1103,6 @@ func buildBudgetPlugin(cfg *config.Config, tenantStore *tenant.Store, redisBudge
 	}
 	return p, tracker
 }
-
-// sharedHoldGrace is how long a shared hold of a config-file budget outlives the
-// longest call: the time that call has to settle.
-const sharedHoldGrace = 30 * time.Second
 
 // longestCall is how long a call may run: a request or an async job.
 func longestCall(cfg *config.Config) time.Duration {
