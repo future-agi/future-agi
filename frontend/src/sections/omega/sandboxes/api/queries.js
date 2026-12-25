@@ -23,6 +23,7 @@ import {
   sizeRank,
   validateForm,
 } from "../lib/createForm";
+import { NO_POLICY } from "../lib/networkPolicy";
 import { SANDBOXES_UNAVAILABLE, isSandboxMachineDown } from "../lib/offerCopy";
 import { runningLimitOf } from "../lib/runningLimit";
 import {
@@ -299,16 +300,33 @@ export function useSandboxServices(id, enabled = true) {
   });
 }
 
-export function useSandboxNetworkPolicy(id, enabled = true) {
+/**
+ * The policy the server keeps for a sandbox. A 404 is an answer (NO_POLICY),
+ * not a failure: this server keeps none. `poll`: read as often as the sandbox.
+ * `anew`: ask the server on opening, however lately another part of the page did.
+ */
+export function useSandboxNetworkPolicy(
+  id,
+  enabled = true,
+  { poll = false, anew = false } = {},
+) {
   const api = useSandboxesApi();
   const scope = useScope();
   return useQuery({
     queryKey: sandboxKeys.sub(scope, id, "network-policy"),
-    queryFn: ({ signal }) => api.networkPolicy(id, { signal }),
+    queryFn: ({ signal }) =>
+      api.networkPolicy(id, { signal }).catch((error) => {
+        if (error?.status === 404) return NO_POLICY;
+        throw error;
+      }),
+    refetchInterval: poll
+      ? pollIntervalUnlessGatewayRefused(DETAIL_POLL_MS)
+      : false,
     enabled:
       Boolean(id) &&
       Boolean(enabled) &&
       typeof api.networkPolicy === "function",
+    ...(anew ? { refetchOnMount: "always" } : {}),
     retry: false,
   });
 }

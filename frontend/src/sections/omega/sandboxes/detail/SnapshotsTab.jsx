@@ -22,11 +22,7 @@ import {
   snapshotTaken,
   useMakeOnce,
 } from "../api/makeOnce";
-import {
-  useSandboxMutation,
-  useSandboxNetworkPolicy,
-  useSnapshots,
-} from "../api/queries";
+import { useSandboxMutation, useSnapshots } from "../api/queries";
 import useLinkNotice from "../components/useLinkNotice";
 import SandboxErrorState from "../components/SandboxErrorState";
 import SandboxIcon from "../components/SandboxIcon";
@@ -34,15 +30,11 @@ import { LoadingRows } from "../components/SessionGate";
 import StatePanel from "../components/StatePanel";
 import { formatDateTime, formatDuration, shortId, timeAgo } from "../lib/format";
 import { sandboxPath } from "../lib/links";
-import {
-  carriedPolicy,
-  networkRefusalText,
-  policyText,
-} from "../lib/networkPolicy";
+import { networkRefusalText } from "../lib/networkPolicy";
 import { sandboxErrorText } from "../lib/offerCopy";
 import { deletedLine, deleteEach, lateLine } from "../lib/oldSnapshots";
-import { isRouteRefusedByGateway } from "../lib/routeCapabilities";
 import DeleteOldSnapshots from "./DeleteOldSnapshots";
+import RestoreNetwork, { useRestoreNetwork } from "./RestoreNetwork";
 import SnapshotTimelineSpine from "./SnapshotTimelineSpine";
 import useStartOnce from "./useStartOnce";
 
@@ -70,7 +62,7 @@ function retentionLine(snapshot) {
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
-function RestoreDialog({ sandbox, snapshot, onClose }) {
+function RestoreDialog({ sandbox, caps, snapshot, onClose }) {
   const navigate = useNavigate();
   const [name, setName] = useState(`${sandbox.name} (restored)`.slice(0, 120));
   const notify = useLinkNotice();
@@ -91,22 +83,11 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
       },
     },
   );
-  // The server gives a restored sandbox its own default network, so what this
-  // one may reach is sent along. A server without network policies has no list
-  // to lose; any other failed read holds the restore, or a list would be lost
-  // without a word.
-  const network = useSandboxNetworkPolicy(
-    sandbox.id,
-    sandbox.network === "full",
-  );
-  const noPolicies =
-    network.error?.status === 404 || isRouteRefusedByGateway(network.error);
-  const unread = network.isError && !noPolicies;
-  const reaches = policyText(network.data);
+  const network = useRestoreNetwork({ sandbox, caps, error: restore.error });
   const submit = () =>
     restore.press({
       ...(name.trim() ? { name: name.trim() } : {}),
-      ...carriedPolicy(network.data),
+      ...network.body,
     });
   return (
     <ClosableDialog
@@ -124,34 +105,7 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
           &apos;s image and its limits.
           {` ${snapshot.statement}`}
         </Typography>
-        {reaches && (
-          <Typography
-            typography="s1"
-            color="text.secondary"
-            data-testid="restore-network"
-          >
-            Network: {reaches}
-          </Typography>
-        )}
-        {unread && (
-          <Typography
-            typography="s2"
-            color="error.main"
-            data-testid="restore-network-unread"
-          >
-            Which addresses {sandbox.name} may reach could not be read, so the
-            new sandbox can&apos;t be given the same.{" "}
-            <Button
-              size="small"
-              onClick={() => network.refetch()}
-              disabled={network.isFetching}
-              sx={{ minWidth: 0, p: 0 }}
-              data-testid="restore-network-again"
-            >
-              Try again
-            </Button>
-          </Typography>
-        )}
+        <RestoreNetwork {...network} name={sandbox.name} />
         <TextField
           size="small"
           label="Name"
@@ -180,7 +134,7 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
         <LoadingButton
           variant="contained"
           loading={restore.isPending}
-          disabled={network.isLoading || unread}
+          disabled={!network.ready}
           onClick={submit}
           data-testid="restore-confirm"
         >
@@ -193,6 +147,7 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
 
 RestoreDialog.propTypes = {
   sandbox: PropTypes.object.isRequired,
+  caps: PropTypes.object,
   snapshot: PropTypes.object.isRequired,
   onClose: PropTypes.func.isRequired,
 };
@@ -278,7 +233,7 @@ DeleteSnapshotDialog.propTypes = {
   onDeleted: PropTypes.func,
 };
 
-export default function SnapshotsTab({ sandbox }) {
+export default function SnapshotsTab({ sandbox, caps }) {
   const { enqueueSnackbar } = useSnackbar();
   const snapshots = useSnapshots(sandbox.id, !sandbox.readOnly);
   const [restoring, setRestoring] = useState(null);
@@ -498,6 +453,7 @@ export default function SnapshotsTab({ sandbox }) {
       {restoring && (
         <RestoreDialog
           sandbox={sandbox}
+          caps={caps}
           snapshot={restoring}
           onClose={() => setRestoring(null)}
         />
@@ -514,4 +470,7 @@ export default function SnapshotsTab({ sandbox }) {
   );
 }
 
-SnapshotsTab.propTypes = { sandbox: PropTypes.object.isRequired };
+SnapshotsTab.propTypes = {
+  sandbox: PropTypes.object.isRequired,
+  caps: PropTypes.object,
+};

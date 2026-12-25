@@ -7,6 +7,17 @@
 
 export const ALL_PUBLIC = "full";
 export const ONLY_LISTED = "allowlist";
+/** Only when a snapshot is restored: the way to its files that is always open. */
+export const WITHOUT = "none";
+
+export const NETWORK_MODE_LABELS = {
+  [ONLY_LISTED]: "Only listed addresses",
+  [ALL_PUBLIC]: "All public addresses",
+  [WITHOUT]: "Without a network",
+};
+
+export const LIST_HELP =
+  "IPv4 addresses or ranges, with a comma or a space between them. A name such as example.com works only when its own address is listed, and those of the name servers that sandboxes use here.";
 
 const MODE_ON_SERVER = {
   [ALL_PUBLIC]: "allow-all-public",
@@ -152,9 +163,11 @@ export function networkPolicyBody(form, caps) {
 export function networkSummary(form) {
   if (form.network !== "full") return "network off";
   if (form.networkPolicyMode !== ONLY_LISTED) return "all public addresses";
-  const count = parseRanges(form.networkAllowlistCidrs).ranges.length;
-  if (count === 0) return "only listed addresses";
-  return `only ${count} listed ${count === 1 ? "address" : "addresses"}`;
+  const { ranges } = parseRanges(form.networkAllowlistCidrs);
+  if (ranges.length === 0) return "only listed addresses";
+  return ranges.length === 1
+    ? `only ${ruleText({ cidr: ranges[0] })}`
+    : `only ${ranges.length} listed addresses or ranges`;
 }
 
 function ruleText({ cidr, protocol, ports }) {
@@ -180,6 +193,104 @@ export function policyText(policy) {
     return "On, but no address is allowed";
   }
   return null;
+}
+
+/** What the read of a sandbox's policy gives where the server has none for it (useSandboxNetworkPolicy). */
+export const NO_POLICY = Object.freeze({ missing: true });
+
+/**
+ * A sandbox from before the server kept policies has none until it runs again.
+ * Asked while it sleeps, the server fills in "off", although the sandbox gets
+ * the usual network of the server when it wakes. A server that says whether
+ * anything is stored (`stored`) is believed; for an older one that answer is
+ * known by its look, and a stored "off" that looks the same is not known either.
+ */
+function nothingStored({
+  stored,
+  desired,
+  desiredRevision,
+  appliedRevision,
+  reason,
+}) {
+  if (typeof stored === "boolean") return !stored;
+  return (
+    desired?.mode === "off" &&
+    desiredRevision === 0 &&
+    (appliedRevision ?? null) === null &&
+    reason === "sandbox_not_running"
+  );
+}
+
+/**
+ * What the page knows about a sandbox with the network on -> { state, policy }:
+ * "reading", "known" (with the policy), "not_started" (nothing stored yet),
+ * "no_policies" (this server keeps none: every public address), or "unread".
+ * The page must never say that a sandbox reaches less than it does.
+ */
+export function keptNetwork(query, caps) {
+  const { data } = query;
+  const failed =
+    query.isError || (data === undefined && query.errorUpdateCount > 0);
+  if (failed) return { state: "unread" };
+  if (data === undefined) return { state: "reading" };
+  if (data?.missing) {
+    // A server that names modes keeps policies, so this answer is about something else.
+    return { state: namedModes(caps) === null ? "no_policies" : "unread" };
+  }
+  if (!data?.desired) return { state: "unread" };
+  return nothingStored(data)
+    ? { state: "not_started" }
+    : { state: "known", policy: data };
+}
+
+const offersNetwork = (caps) =>
+  !Array.isArray(caps?.networkModes) || caps.networkModes.includes("full");
+
+/** What a person may choose for a restored sandbox. */
+export function restoreChoices(caps) {
+  const offered = offersNetwork(caps)
+    ? networkChoices(caps).filter((choice) => choice.offered)
+    : [];
+  return [...offered.map(({ mode }) => mode), WITHOUT];
+}
+
+/** Whether a restored sandbox can still be given what the server keeps for its source. */
+export function stillAllowed({ state, policy }, caps) {
+  if (!offersNetwork(caps)) return false;
+  const named = namedModes(caps);
+  return (
+    state !== "known" || named === null || named.includes(policy.desired.mode)
+  );
+}
+
+/** What a sandbox gets here when nothing is sent, as the limits say it; null when they don't. */
+export function usualNetworkText(caps) {
+  const reason = caps?.egressAllowList?.reason;
+  if (typeof reason !== "string") return null;
+  if (/default to public internet egress/.test(reason))
+    return "every public address";
+  return /default to denied egress/.test(reason) ? "no address" : null;
+}
+
+/** The part of the restore body for what a person chose. */
+export function chosenNetwork(mode, list, caps) {
+  if (mode === WITHOUT) return { network: "none" };
+  return networkPolicyBody(
+    { network: "full", networkPolicyMode: mode, networkAllowlistCidrs: list },
+    caps,
+  );
+}
+
+/** The server refused because of the network, so another choice can help. */
+export function isNetworkRefusal(error) {
+  const field = error?.detail?.field;
+  return (
+    field === "network" ||
+    field === "networkPolicy" ||
+    [error?.code, error?.reason, error?.detail?.reason].some((word) =>
+      /^network_policy_/.test(word ?? ""),
+    )
+  );
 }
 
 /** The same policy, for a new sandbox made from this one: it begins at revision zero. */

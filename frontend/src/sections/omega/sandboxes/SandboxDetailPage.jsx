@@ -252,7 +252,7 @@ function DetailBody({ id, tab }) {
     overview: <OverviewTab sandbox={sandbox} caps={caps} />,
     files: <FilesTab sandbox={sandbox} />,
     run: <RunTab sandbox={sandbox} />,
-    snapshots: <SnapshotsTab sandbox={sandbox} />,
+    snapshots: <SnapshotsTab sandbox={sandbox} caps={caps} />,
     activity: <ActivityTab sandbox={sandbox} />,
   };
 

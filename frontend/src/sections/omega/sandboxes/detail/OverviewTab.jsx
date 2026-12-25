@@ -32,7 +32,7 @@ import {
   timeAgo,
 } from "../lib/format";
 import { agentHref, runHref, sandboxPath } from "../lib/links";
-import { policyText } from "../lib/networkPolicy";
+import { keptNetwork, policyText } from "../lib/networkPolicy";
 import { sandboxLabels } from "../list/listView";
 import { timeLimits } from "../lib/runOptions";
 import useNow from "../lib/useNow";
@@ -56,24 +56,31 @@ function sizeLabel(caps, id) {
 }
 
 /** What the sandbox may reach, as the server keeps it: never more than that is said. */
-function NetworkFact({ sandbox }) {
+function NetworkFact({ sandbox, caps }) {
   const on = sandbox.network === "full";
-  const policy = useSandboxNetworkPolicy(sandbox.id, on);
+  const read = useSandboxNetworkPolicy(sandbox.id, on, { poll: true });
   if (!on) return networkLabel(sandbox.network);
-  const text = policyText(policy.data);
-  if (text) {
-    return (
-      <Box component="span" sx={{ overflowWrap: "anywhere" }}>
-        {text}
-      </Box>
-    );
+  const { state, policy } = keptNetwork(read, caps);
+  switch (state) {
+    case "not_started":
+      return "Not known until it runs";
+    case "no_policies":
+      return "All public addresses";
+    case "unread":
+      return "On. Which addresses it may reach could not be read.";
+    default:
+      return (
+        <Box component="span" sx={{ overflowWrap: "anywhere" }}>
+          {policyText(policy) ?? networkLabel(sandbox.network)}
+        </Box>
+      );
   }
-  return policy.isError
-    ? "On. Which addresses it may reach could not be read."
-    : networkLabel(sandbox.network);
 }
 
-NetworkFact.propTypes = { sandbox: PropTypes.object.isRequired };
+NetworkFact.propTypes = {
+  sandbox: PropTypes.object.isRequired,
+  caps: PropTypes.object,
+};
 
 function IdleTimeout({ sandbox, caps }) {
   const [editing, setEditing] = useState(false);
@@ -339,7 +346,7 @@ export default function OverviewTab({ sandbox, caps }) {
               },
               {
                 label: "Network",
-                value: <NetworkFact sandbox={sandbox} />,
+                value: <NetworkFact sandbox={sandbox} caps={caps} />,
                 testId: "overview-network",
               },
               ...(timeLimits(caps)

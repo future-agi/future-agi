@@ -31,7 +31,13 @@ import {
   ttlOptions,
 } from "../lib/createForm";
 import { SANDBOX_SETTINGS_PATH } from "../lib/links";
-import { ALL_PUBLIC, ONLY_LISTED, networkChoices } from "../lib/networkPolicy";
+import {
+  ALL_PUBLIC,
+  LIST_HELP,
+  NETWORK_MODE_LABELS,
+  ONLY_LISTED,
+  networkChoices,
+} from "../lib/networkPolicy";
 import { WORKSPACE_NETWORK_DISABLED, networkOffText } from "../lib/offerCopy";
 import {
   isSandboxRouteEnabled,
@@ -356,10 +362,6 @@ function suggestedSize(caps, form) {
   return findTemplate(caps, form.template)?.sizeHint || null;
 }
 
-const NETWORK_MODE_LABELS = {
-  [ONLY_LISTED]: "Only listed addresses",
-  [ALL_PUBLIC]: "All public addresses",
-};
 const NETWORK_ON_TEXT = {
   [ONLY_LISTED]:
     "Programs in the sandbox can reach only the addresses you list. Everything else is blocked.",
@@ -555,10 +557,7 @@ export default function CreateSandboxForm({
                 value={form.networkAllowlistCidrs || ""}
                 onChange={set("networkAllowlistCidrs")}
                 error={Boolean(errors.networkAllowlistCidrs)}
-                helperText={
-                  errors.networkAllowlistCidrs ||
-                  "IPv4 addresses or ranges, with a comma or a space between them. Names such as example.com can only be used when the address of a name server is listed too."
-                }
+                helperText={errors.networkAllowlistCidrs || LIST_HELP}
                 inputProps={{ "data-testid": "create-network-cidrs" }}
               />
             )}
