@@ -15,5 +15,8 @@ func (u *cohereUsage) toUsage() *models.Usage {
 			completion = u.BilledUnits.OutputTokens
 		}
 	}
-	return models.NewUsage(prompt, completion)
+	usage := models.NewUsage(prompt, completion)
+	usage.PromptDetails.CachedTokens = min(max(0, int(u.CachedTokens)), usage.PromptTokens)
+	usage.MergeDetails()
+	return usage
 }
