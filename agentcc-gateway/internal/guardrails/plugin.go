@@ -844,7 +844,8 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 			afterReq, _ := json.Marshal(in.Request.Messages)
 			cr.InputRewritten = cr.InputRewritten || !bytes.Equal(beforeReq, afterReq)
 		}
-		if cr != nil && cr.InputRewritten && in != nil && !in.InspectionOnly && rc.Request != nil && !rc.GuardrailInspectionOnly && in.Request == rc.Request {
+		if cr != nil && cr.InputRewritten && in != nil && !in.InspectionOnly && wireBackedRequest(rc) &&
+			((rc.Request != nil && in.Request == rc.Request) || (rc.Request == nil && in.Request != nil)) {
 			cr.WireRewritten = true
 		}
 		outcomes[i] = cr
@@ -1555,7 +1556,7 @@ func (p *GuardrailPlugin) processResult(rc *models.RequestContext, result *Pipel
 		))
 	}
 
-	if rc.Request == nil || rc.GuardrailInspectionOnly {
+	if !wireBackedRequest(rc) {
 		for i := range result.Triggered {
 			if result.Triggered[i].Outcome == "redacted" {
 				result.Triggered[i].Outcome = "logged"

@@ -746,13 +746,24 @@ func (p *GuardrailPlugin) getKeyPolicyGuardrail(orgID, name, cacheKey string, ch
 	return validateSelectedKeyPolicyCheck(name, p.registry[name], check)
 }
 
+// wireBackedRequest reports whether rewrites to the request returned by
+// requestForChecks reach the wire payload sent upstream: either rc.Request
+// directly, or rc.PassThrough when not shadowed by rc.GuardrailRequest,
+// provided the route is not marked GuardrailInspectionOnly.
+func wireBackedRequest(rc *models.RequestContext) bool {
+	if rc == nil || rc.GuardrailInspectionOnly {
+		return false
+	}
+	return rc.Request != nil || (rc.GuardrailRequest == nil && rc.PassThrough != nil)
+}
+
 func guardrailOutcome(rc *models.RequestContext, cr *CheckResult, action Action) (string, string) {
 	message := cr.Message
 	if action == ActionBlock {
 		return message, "blocked"
 	}
 	if cr.InputRewritten {
-		if cr.WireRewritten && rc != nil && rc.Request != nil && !rc.GuardrailInspectionOnly {
+		if cr.WireRewritten && wireBackedRequest(rc) {
 			return message, "redacted"
 		}
 		return message + passThroughNote, "logged"
