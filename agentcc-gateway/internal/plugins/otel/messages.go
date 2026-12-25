@@ -3,6 +3,7 @@ package otel
 import (
 	"encoding/json"
 	"strconv"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	otelpkg "github.com/futureagi/agentcc-gateway/internal/otel"
@@ -142,19 +143,19 @@ func maskOversizedParts(parts []messagePart) (string, bool) {
 		return "", false
 	}
 
-	summary := ""
+	var summary strings.Builder
 	for _, part := range parts {
-		if summary != "" {
-			summary += " "
+		if summary.Len() > 0 {
+			summary.WriteByte(' ')
 		}
 		switch {
 		case part.Text != "":
-			summary += part.Text
+			summary.WriteString(part.Text)
 		case part.ImageURL != nil:
-			summary += "[image: " + describeImageURL(part.ImageURL.URL) + "]"
+			summary.WriteString("[image: " + describeImageURL(part.ImageURL.URL) + "]")
 		}
 	}
-	return summary, true
+	return summary.String(), true
 }
 
 // describeImageURL names an image that is not being carried, so the trace says
