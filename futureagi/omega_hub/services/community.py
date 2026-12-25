@@ -307,7 +307,8 @@ def _version_step(version: Version) -> str:
 
 def _entries_to_restore(publisher: Publisher) -> str | None:
     """A suspension can end without bringing back the entries it removed."""
-    names = [entry.name for entry in moderation.left_by_suspension(publisher)]
+    left = moderation.left_by_suspension(publisher)
+    names = [moderation.called(entry, publisher) for entry in left]
     if not names:
         return None
     more = f" and {len(names) - NAMED} more" if len(names) > NAMED else ""
