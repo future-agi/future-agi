@@ -5,51 +5,120 @@ import (
 	"strings"
 )
 
-// ResponsesOmittedParams names the chat parameters set on req that the
-// Responses route omits: stop, seed, logprobs, top_logprobs, the penalties,
-// logit_bias, n > 1, prediction, web_search_options, and Azure's data_sources and
-// user_security_context. A value that changes nothing (a zero penalty, logprobs
-// false, an empty stop, a logit_bias of zeros, n of 1) is not counted. It is
-// the one support table for the provider's dispatch warning and for notes a
-// response-cache hit reports about the request it answers.
-func ResponsesOmittedParams(req *ChatCompletionRequest) []string {
-	if req == nil {
+// chatParam is a setting of a chat request that not every provider has a field
+// for. set reports whether it asks for something: a value that changes nothing
+// (a zero penalty, logprobs false, an empty stop, n of 1) does not.
+type chatParam struct {
+	name string
+	set  func(*ChatCompletionRequest) bool
+}
+
+// chatParams holds these settings in the order in which they are reported.
+var chatParams = []chatParam{
+	{"stop", func(r *ChatCompletionRequest) bool { return responsesStopSet(r.Stop) }},
+	{"seed", func(r *ChatCompletionRequest) bool { return r.Seed != nil }},
+	{"logprobs", func(r *ChatCompletionRequest) bool { return r.Logprobs != nil && *r.Logprobs }},
+	{"top_logprobs", func(r *ChatCompletionRequest) bool { return r.TopLogprobs != nil && *r.TopLogprobs > 0 }},
+	{"frequency_penalty", func(r *ChatCompletionRequest) bool { return r.FrequencyPenalty != nil && *r.FrequencyPenalty != 0 }},
+	{"presence_penalty", func(r *ChatCompletionRequest) bool { return r.PresencePenalty != nil && *r.PresencePenalty != 0 }},
+	{"logit_bias", func(r *ChatCompletionRequest) bool {
+		for _, bias := range r.LogitBias {
+			if bias != 0 {
+				return true
+			}
+		}
+		return false
+	}},
+	{"n", func(r *ChatCompletionRequest) bool { return r.N != nil && *r.N > 1 }},
+	{"prediction", extraSet("prediction")},
+	{"web_search_options", extraSet("web_search_options")},
+	{"data_sources", extraSet("data_sources")},                   // Azure's
+	{"user_security_context", extraSet("user_security_context")}, // Azure's
+	{"response_format", func(r *ChatCompletionRequest) bool {
+		return r.ResponseFormat != nil && r.ResponseFormat.Type == "json_object"
+	}},
+	{"json_schema", func(r *ChatCompletionRequest) bool {
+		return r.ResponseFormat != nil && r.ResponseFormat.Type == "json_schema"
+	}},
+	{"reasoning_effort", extraSet("reasoning_effort")},
+	{"thinking", extraSet("thinking")},
+	{"thinking_budget", extraSet("thinking_budget")},
+	{"verbosity", extraSet("verbosity")},
+	{"top_k", extraNumber("top_k", 0)},
+	{"min_p", extraNumber("min_p", 0)},
+	{"repetition_penalty", extraNumber("repetition_penalty", 1)},
+	{"reasoning", extraSet("reasoning")},
+	{"service_tier", func(r *ChatCompletionRequest) bool {
+		return r.ServiceTier != "" && r.ServiceTier != "auto" && r.ServiceTier != "default"
+	}},
+	{"parallel_tool_calls", func(r *ChatCompletionRequest) bool {
+		return r.ParallelToolCalls != nil && !*r.ParallelToolCalls && len(r.Tools) > 0 && !toolChoiceIsNone(r.ToolChoice)
+	}},
+}
+
+func extraSet(name string) func(*ChatCompletionRequest) bool {
+	return func(r *ChatCompletionRequest) bool {
+		raw := r.Extra[name]
+		return len(raw) > 0 && string(raw) != "null" && string(raw) != `""`
+	}
+}
+
+// extraNumber is extraSet for a number that does nothing when it is neutral.
+func extraNumber(name string, neutral float64) func(*ChatCompletionRequest) bool {
+	set := extraSet(name)
+	return func(r *ChatCompletionRequest) bool {
+		var value float64
+		return set(r) && (json.Unmarshal(r.Extra[name], &value) != nil || value != neutral)
+	}
+}
+
+// omittedParams is the one support table: for each route, the settings its
+// translation has no place for. It serves the notes of a dispatch and those of
+// a response-cache hit, which reports about the request it answers.
+var omittedParams = map[ChatRoute]map[string]bool{
+	RouteResponses: names("stop", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias", "n",
+		"prediction", "web_search_options", "data_sources", "user_security_context"),
+	RouteMessages: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier"),
+	RouteMiniMax: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier"),
+	RouteBedrock: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier"),
+	RouteGemini: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+		"prediction", "web_search_options", "thinking", "verbosity", "service_tier"),
+	RouteCohere: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+		"prediction", "web_search_options", "json_schema", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier",
+		"parallel_tool_calls"),
+}
+
+func names(list ...string) map[string]bool {
+	set := make(map[string]bool, len(list))
+	for _, name := range list {
+		set[name] = true
+	}
+	return set
+}
+
+// OmittedParams names the settings of req that route has no place for. It
+// returns names from the table only, never a caller's text.
+func OmittedParams(route ChatRoute, req *ChatCompletionRequest) []string {
+	omitted := omittedParams[route]
+	if req == nil || omitted == nil {
 		return nil
 	}
 	var params []string
-	if responsesStopSet(req.Stop) {
-		params = append(params, "stop")
-	}
-	if req.Seed != nil {
-		params = append(params, "seed")
-	}
-	if req.Logprobs != nil && *req.Logprobs {
-		params = append(params, "logprobs")
-	}
-	if req.TopLogprobs != nil && *req.TopLogprobs > 0 {
-		params = append(params, "top_logprobs")
-	}
-	if req.FrequencyPenalty != nil && *req.FrequencyPenalty != 0 {
-		params = append(params, "frequency_penalty")
-	}
-	if req.PresencePenalty != nil && *req.PresencePenalty != 0 {
-		params = append(params, "presence_penalty")
-	}
-	for _, bias := range req.LogitBias {
-		if bias != 0 {
-			params = append(params, "logit_bias")
-			break
-		}
-	}
-	if req.N != nil && *req.N > 1 {
-		params = append(params, "n")
-	}
-	for _, name := range []string{"prediction", "web_search_options", "data_sources", "user_security_context"} {
-		if raw := req.Extra[name]; len(raw) > 0 && string(raw) != "null" {
-			params = append(params, name)
+	for _, param := range chatParams {
+		if omitted[param.name] && param.set(req) {
+			params = append(params, param.name)
 		}
 	}
 	return params
+}
+
+// ResponsesOmittedParams names the chat parameters set on req that the
+// Responses route omits.
+func ResponsesOmittedParams(req *ChatCompletionRequest) []string {
+	return OmittedParams(RouteResponses, req)
 }
 
 // ChatRoute identifies a translation whose omitted parameters must also be
@@ -59,6 +128,12 @@ type ChatRoute string
 const (
 	RouteResponses ChatRoute = "responses"
 	RouteGemini    ChatRoute = "gemini"
+	// RouteMessages is Anthropic's Messages API; RouteMiniMax the same API at
+	// MiniMax, which is sent the caller's thinking settings.
+	RouteMessages ChatRoute = "messages"
+	RouteMiniMax  ChatRoute = "minimax"
+	RouteBedrock  ChatRoute = "bedrock"
+	RouteCohere   ChatRoute = "cohere"
 )
 
 // HasNonDirectCallerPolicy distinguishes an absent or direct-only setting
@@ -67,10 +142,11 @@ func (t Tool) HasNonDirectCallerPolicy() bool {
 	return t.AllowedCallers != nil && (len(t.AllowedCallers) != 1 || t.AllowedCallers[0] != "direct")
 }
 
-// GeminiOmittedParams names unenforceable restrictions, never caller values.
+// GeminiOmittedParams names unenforceable restrictions on the tools and the
+// settings that the translation leaves out, never caller values.
 func GeminiOmittedParams(req *ChatCompletionRequest) []string {
 	params, _ := GeminiToolPolicyWarning(req)
-	return params
+	return append(params, OmittedParams(RouteGemini, req)...)
 }
 
 // GeminiToolPolicyWarning returns only setting keys and affected function names,

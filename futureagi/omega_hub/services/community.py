@@ -54,6 +54,15 @@ AFTER_AN_APPEAL = {
 NAMED = 8
 
 
+def listed_entries(publisher: Publisher):
+    """What a visitor of the publisher's page finds."""
+    return Entry.objects.filter(
+        publisher=publisher,
+        status=Entry.Status.LISTED,
+        latest_version__isnull=False,
+    )
+
+
 def _listed(entry: Entry) -> Entry:
     if entry.status != Entry.Status.LISTED:
         raise HubError("OMEGA_HUB_GONE", 410)
@@ -402,6 +411,12 @@ def add_pick(user, entry: Entry, *, week, why) -> Pick:
     _listed(entry)
     if not entry.ranked:
         raise HubError("OMEGA_HUB_BAD_STATE", 409, "an unranked entry cannot be a pick")
+    if entry.latest_version_id is None:
+        raise HubError(
+            "OMEGA_HUB_BAD_STATE",
+            409,
+            "Every version of this entry is yanked, so nobody could use the pick.",
+        )
     try:
         week_date = date.fromisoformat(str(week)) if week else monday()
     except ValueError as exc:

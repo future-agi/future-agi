@@ -1,5 +1,6 @@
 import React from "react";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import CardActionArea from "@mui/material/CardActionArea";
 import Pagination from "@mui/material/Pagination";
 import Typography from "@mui/material/Typography";
@@ -84,6 +85,20 @@ export default function HubPublishersPage() {
         <HubError
           error={publishers.error}
           onRetry={() => publishers.refetch()}
+        />
+      ) : rows.length === 0 && tier ? (
+        <HubEmpty
+          title={
+            TIERS[tier]
+              ? `No publisher is “${TIERS[tier].label}”`
+              : "No publisher fits this filter"
+          }
+          description="The Hub may have others."
+          action={
+            <Button size="small" variant="outlined" onClick={() => setTier("")}>
+              Show all publishers
+            </Button>
+          }
         />
       ) : rows.length === 0 ? (
         <HubEmpty

@@ -834,7 +834,7 @@ func TestAFallbackIsCheckedUnderTheNameThatIsSent(t *testing.T) {
 		for _, tc := range []struct{ name, to, sent string }{
 			{"a name with its maker", "maker/spare", "maker/spare"},
 			{"an alias", "gpt-unlisted", "gpt-dear"},
-			{"a name with its provider", "openai/gpt-dear", "openai/gpt-dear"},
+			{"a name with its provider", "openai/gpt-dear", "gpt-dear"}, // the provider lists it so
 		} {
 			for _, by := range []struct {
 				name    string

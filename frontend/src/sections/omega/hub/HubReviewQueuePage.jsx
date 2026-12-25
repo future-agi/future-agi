@@ -1,5 +1,6 @@
 import React, { useRef } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Link from "@mui/material/Link";
@@ -14,7 +15,7 @@ import TableSortLabel from "@mui/material/TableSortLabel";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 import { RouterLink } from "src/routes/components";
 import { OMEGA_PART } from "src/sections/omega/shell/rollout";
@@ -448,6 +449,14 @@ function visibleFilters(cliReleased) {
   );
 }
 
+// What the review page hands over after a decision, so the reviewer reads that
+// it went through.
+const DECIDED = {
+  approve: "Approved and published:",
+  request_changes: "Changes requested:",
+  reject: "Rejected:",
+};
+
 // The review queue (SPEC §5.2): in_review, oldest first, with the filters
 // of the spec. Each filter shows what it holds, and a narrowed one reads as
 // "Kind: Agents" with Clear all beside the row. The queue is a table sorted
@@ -456,6 +465,7 @@ function visibleFilters(cliReleased) {
 // summary under it. A value the URL names that is not an offered option falls
 // back to the default.
 export default function HubReviewQueuePage() {
+  const { decided, decision } = useLocation().state || {};
   const [search, setSearch] = useSearchParams();
   const navigate = useNavigate();
   const firstFilter = useRef(null);
@@ -517,6 +527,11 @@ export default function HubReviewQueuePage() {
       description="Submissions that passed the automated checks, oldest first. Nothing is listed until one of you approves it."
       testId="hub-review-queue"
     >
+      {decided && (
+        <Alert severity="success" data-testid="hub-review-decided">
+          {`${DECIDED[decision] || "Decided:"} ${decided}.`}
+        </Alert>
+      )}
       <Box
         role="group"
         aria-label="Filter the queue"

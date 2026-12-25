@@ -20,7 +20,7 @@ import { omegaDashboardRoutes, omegaStandaloneRoutes } from "../omega";
 // the server admits the org and workspace. B (nothing admitted) and A2 (the
 // product denied for its workspace) get Future AGI's standard 404 at every
 // product URL, exactly like an unknown URL; A gets the page; a paused product
-// shows the paused copy, never a 404; nothing renders while the answer loads
+// shows the paused copy, never a 404 (the Hub: its pages); nothing renders while the answer loads
 // or when it cannot be read.
 
 vi.mock("src/auth/guard", () => ({ AuthGuard: ({ children }) => children }));
@@ -156,24 +156,36 @@ describe("Omega product routes behind the rollout gate", () => {
     },
   );
 
-  // The Hub is checked on its own, against ProductGate's paused copy as it
-  // reads today ("This product is paused. Try again later.").
-  it("A with hub paused sees the paused copy at /dashboard/hub, never a 404", async () => {
-    const location = renderAt(
-      "/dashboard/hub",
-      rolloutQueryClient({ paused: ["hub"] }),
-    );
+  // A paused Hub still serves reads and take-downs, so its pages stay, under a
+  // notice that says what waits (hub/components/HubPausedNotice.jsx).
+  it.each(["/dashboard/hub", "/dashboard/hub/publishers"])(
+    "A with hub paused keeps the page at %s, under a notice",
+    async (url) => {
+      vi.spyOn(axios, "get").mockResolvedValue({
+        data: { count: 0, results: [] },
+      });
+      const location = renderAt(url, rolloutQueryClient({ paused: ["hub"] }));
+      expect(
+        await screen.findByTestId("hub-paused-notice", {}, { timeout: 10_000 }),
+      ).toHaveTextContent("Hub is paused");
+      expect(screen.getByTestId("hub-nav-main")).toBeInTheDocument();
+      expect(
+        screen.queryByText("This product is paused. Try again later."),
+      ).not.toBeInTheDocument();
+      expect(location.pathname).toBe(url);
+      expect(screen.queryByTestId("fa-404")).not.toBeInTheDocument();
+    },
+  );
+
+  it("A (admitted, not paused) sees no pause notice on the Hub", async () => {
+    vi.spyOn(axios, "get").mockResolvedValue({
+      data: { count: 0, results: [] },
+    });
+    renderAt("/dashboard/hub/publishers", rolloutQueryClient());
     expect(
-      await screen.findByRole("heading", { name: "Hub is paused" }),
+      await screen.findByTestId("hub-nav-main", {}, { timeout: 10_000 }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText("This product is paused. Try again later."),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText("Not available in this deployment"),
-    ).not.toBeInTheDocument();
-    expect(location.pathname).toBe("/dashboard/hub");
-    expect(screen.queryByTestId("fa-404")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("hub-paused-notice")).not.toBeInTheDocument();
   });
 
   it("renders nothing of the product while the answer is loading", async () => {
