@@ -3639,6 +3639,20 @@ the organization that lists the model, or that is for the account's own provider
 is still used before the account. **What to do:** wait for the time in
 `Retry-After`, then send the request again.
 
+### Providers shows the same numbers in every workspace
+
+The gateway stores its request logs without a workspace. The Logs page shows them to an
+Owner or Admin in every workspace, but the Providers page counted them in the default
+workspace only. In any other workspace each provider had 0 requests and "Too few
+requests", also one that failed every time. An Owner or Admin sees the numbers in every
+workspace now, and a provider that belongs to one workspace has its own there. Members
+see what they saw before.
+
+Proof: `test_an_owner_sees_the_same_numbers_in_every_workspace`.
+
+**Who notices:** Owners and Admins of an organization with several workspaces. **What to
+do:** nothing.
+
 ### Connected accounts and the organization's rules
 
 A caller's request goes to a connected account only when the organization's
