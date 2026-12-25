@@ -2823,11 +2823,29 @@ def test_workspace_runs_cost_a_fixed_number_of_queries_however_many_environments
 
     # A newer result still running heads the run's row. The row pays for its summary, and
     # the finished one under it is still read once, for the reward versions it names.
+    trial = _make_session(
+        lock,
+        api_key=finished.api_key,
+        training_run=finished.training_run,
+        split="test",
+        test_evaluation=finished,
+    )
+    RlSession.no_workspace_objects.filter(id=trial.id).update(
+        grading={**(trial.grading or {}), "reward_definition": "futureagi.reward.v3"}
+    )
     finished.pk = None
     finished.state = RlEvaluation.State.RUNNING
     finished.request_digest = "held-out-running"
     finished.save(force_insert=True)
     assert queries() == one + per_running
+    # The versions are the finished result's, not the running one's (it names none yet).
+    row = next(
+        row["run"]
+        for row in signed_in_client.get(WORKSPACE_RUNS).json()["results"]
+        if row["run"] and row["run"]["name"] == finished.training_run.name
+    )
+    assert row["held_out"]["state"] == "running"
+    assert row["reward_versions"] == ["futureagi.reward.v3"]
 
 
 def test_runs_name_their_lock_filter_by_lock_and_list_earlier_locks(
