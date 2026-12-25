@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import DeploymentNewPage from "../DeploymentNewPage";
+import { buildStepsOf } from "../lib/bundle";
 import { TRACES_NOT_SENT } from "../lib/observeState";
 import SourceStep from "../new/SourceStep";
 import { ID, detailView, fakeApi, renderDeployments } from "./helpers";
@@ -54,12 +55,15 @@ describe("traces on a server that sends none", () => {
       await screen.findByTestId("preflight-tracing-not-sent"),
     ).toHaveTextContent(TRACES_NOT_SENT);
     expect(box).toBeDisabled();
+    expect(box).toHaveAccessibleDescription(TRACES_NOT_SENT);
     const toggle = await toSettings();
     expect(toggle).toBeDisabled();
     expect(toggle).not.toBeChecked();
     const field = screen.getByTestId("tracing-field");
     expect(field).toHaveTextContent(TRACES_NOT_SENT);
     expect(field).not.toHaveTextContent(PROMISE);
+    // The reason belongs to the switch, for a person who hears the page.
+    expect(toggle).toHaveAccessibleDescription(TRACES_NOT_SENT);
   });
 
   it.each([
@@ -111,13 +115,78 @@ describe("a project with packages where none are installed", () => {
   });
 });
 
+describe("a project with build steps of its own where none are run", () => {
+  const file = (value) => new TextEncoder().encode(JSON.stringify(value));
+  const steps = (files) => buildStepsOf((name) => files[name]);
+
+  it("is known by what its project files ask for", () => {
+    expect(
+      steps({
+        "omega.studio.json": file({
+          entries: [{ id: "order" }],
+          build: {
+            node: 22,
+            systemPackages: ["jq"],
+            dockerfileLines: ["RUN true"],
+            command: ["npm", "run", "build"],
+          },
+        }),
+      }),
+    ).toEqual([
+      "build.systemPackages in omega.studio.json",
+      "build.dockerfileLines in omega.studio.json",
+      "build.command in omega.studio.json",
+    ]);
+    expect(
+      steps({ "langgraph.json": file({ dockerfile_lines: ["RUN true"] }) }),
+    ).toEqual(["dockerfile_lines in langgraph.json"]);
+    for (const build of [
+      undefined,
+      null,
+      "x",
+      { node: 22 },
+      { systemPackages: [], command: "npm" },
+    ])
+      expect(steps({ "omega.studio.json": file({ build }) })).toEqual([]);
+    expect(
+      steps({ "omega.studio.json": new TextEncoder().encode("{") }),
+    ).toEqual([]);
+    expect(steps({})).toEqual([]);
+  });
+
+  it("is told so with the project", () => {
+    const bundle = {
+      source: "archive",
+      manifest: { name: "desk", entries: [{ id: "order" }] },
+      files: [{ path: "omega.studio.json", size: 1 }],
+      excluded: [],
+      size: 1,
+      sha256: "a".repeat(64),
+      packages: [],
+      buildSteps: ["build.systemPackages in omega.studio.json"],
+    };
+    renderDeployments(
+      <SourceStep
+        bundle={bundle}
+        onBundle={() => {}}
+        installsPackages={false}
+      />,
+      { route: "/dashboard/deployments/new" },
+    );
+    expect(screen.getByTestId("source-needs-build-steps")).toHaveTextContent(
+      "This server runs no build steps of a project, and this one asks for build.systemPackages in omega.studio.json. A deploy of it will be refused.",
+    );
+    expect(screen.queryByTestId("source-needs-packages")).toBeNull();
+  });
+});
+
 describe("a person who may not deploy", () => {
   it("reads it on every step, not only as a grey button at the end", async () => {
     auth.role = "Member";
     await openNew({});
     const said = () => screen.getByTestId("deploy-needs-admin");
     expect(said()).toHaveTextContent(
-      "Only workspace owners and admins can deploy. Ask one of them to deploy this project.",
+      "Only owners and admins of the organization can deploy. Ask one of them to deploy this project.",
     );
     await toSettings();
     expect(said()).toBeVisible();
@@ -160,6 +229,12 @@ describe("a version of a deployment whose traces go nowhere", () => {
     expect(screen.getByTestId("tracing-field")).toHaveTextContent(
       TRACES_NOT_SENT,
     );
+    // Turned off by a slip: the deployment has it on, so it can be put back.
+    await userEvent.click(toggle);
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toBeEnabled();
+    await userEvent.click(toggle);
+    expect(toggle).toBeChecked();
     await userEvent.click(screen.getByTestId("wizard-continue"));
     const review = await screen.findByTestId("deploy-review");
     expect(review).toHaveTextContent(

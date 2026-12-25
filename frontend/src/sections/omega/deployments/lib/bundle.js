@@ -246,6 +246,31 @@ function projectSummary(read, name) {
 }
 
 /**
+ * The build steps of its own that a project asks for, as `read(name)` gives its
+ * root files: system packages, extra image lines and a build command (EE
+ * builds/build-network.ts). In the words of the file, for the person who wrote it.
+ */
+export function buildStepsOf(read) {
+  const json = (name) => {
+    try {
+      return JSON.parse(new TextDecoder().decode(read(name)));
+    } catch {
+      return undefined;
+    }
+  };
+  const filled = (list) => Array.isArray(list) && list.length > 0;
+  const build = json(PROJECT_MANIFEST)?.build;
+  return [
+    ...["systemPackages", "dockerfileLines", "command"]
+      .filter((field) => filled(build?.[field]))
+      .map((field) => `build.${field} in ${PROJECT_MANIFEST}`),
+    ...(filled(json(LANGGRAPH_PROJECT_FILE)?.dockerfile_lines)
+      ? [`dockerfile_lines in ${LANGGRAPH_PROJECT_FILE}`]
+      : []),
+  ];
+}
+
+/**
  * The packages that a deploy would install: what package.json needs to run,
  * without those the server brings along (EE builds/oss/deps/package-manifest.ts).
  * Empty where there is none or it cannot be read: the server says that better.
@@ -378,6 +403,9 @@ export async function bundleFolder(picked) {
     packages: packagesToInstall(
       entries.find((entry) => entry.path === PACKAGE_FILE)?.data,
     ),
+    buildSteps: buildStepsOf(
+      (name) => entries.find((entry) => entry.path === name)?.data,
+    ),
     source: "folder",
   });
 }
@@ -466,6 +494,9 @@ export async function readBundleArchive(file) {
     manifest,
     packages: packagesToInstall(
       members.find((m) => m.path === PACKAGE_FILE)?.data,
+    ),
+    buildSteps: buildStepsOf(
+      (name) => members.find((m) => m.path === name)?.data,
     ),
     source: "archive",
   });
