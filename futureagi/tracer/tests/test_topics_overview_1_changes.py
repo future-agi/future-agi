@@ -532,7 +532,7 @@ def test_the_silent_card_thresholds(observe_project):
     result = by_topic(cards(observe_project))
     card = result[str(quiet.id)]
     assert card["kind"] == "silent"
-    assert card["title"] == "Order status: no errors logged"
+    assert card["title"] == "Order status: users struggle, no error logged"
     assert card["chip"] == "no_errors"
     assert "of users asked again" in card["tooltip"]
     assert card["tooltip"].endswith("Error Feed shows nothing.")
