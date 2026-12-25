@@ -205,6 +205,9 @@ func TestDelegatedConsoleRunRefusesItsOwnFallbacks(t *testing.T) {
 		{"Models[] in another case", `{"model":"gpt-4o-mini","Models":["gpt-4o"],"messages":[{"role":"user","content":"hi"}]}`, ""},
 		{"models[] with a long s", `{"model":"gpt-4o-mini","model\u017f":["gpt-4o"],"messages":[{"role":"user","content":"hi"}]}`, ""},
 		{"fallbacks", `{"model":"gpt-4o-mini","fallbacks":["gpt-4o"],"messages":[{"role":"user","content":"hi"}]}`, ""},
+		{"FALLBACKS", `{"model":"gpt-4o-mini","FALLBACKS":["gpt-4o"],"messages":[{"role":"user","content":"hi"}]}`, ""},
+		{"fallbacks with a Kelvin sign and a long s", `{"model":"gpt-4o-mini","fallbac\u212a\u017f":["gpt-4o"],"messages":[{"role":"user","content":"hi"}]}`, ""},
+		{"ProviderOptions with a long s", `{"model":"gpt-4o-mini","ProviderOption\u017f":{"gateway":{"models":["gpt-4o"]}},"messages":[{"role":"user","content":"hi"}]}`, ""},
 		{"provider options", `{"model":"gpt-4o-mini","providerOptions":{"gateway":{"models":["gpt-4o"]}},"messages":[{"role":"user","content":"hi"}]}`, ""},
 		{"x-agentcc-config", `{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}]}`, `{"fallback":{"models":["gpt-4o"]}}`},
 	} {

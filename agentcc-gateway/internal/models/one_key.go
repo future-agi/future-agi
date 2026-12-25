@@ -23,6 +23,17 @@ type KeyShape struct {
 	// OnlyFields leaves the members that Fields does not name as they came,
 	// for an object whose other keys have a reader of their own.
 	OnlyFields bool
+
+	index map[string]int8 // the number of each field by its name in lower case (indexed)
+}
+
+// indexed is for a shape with many fields: field finds a name by one lookup.
+func indexed(s *KeyShape) *KeyShape {
+	s.index = make(map[string]int8, len(s.Fields))
+	for i, field := range s.Fields {
+		s.index[strings.ToLower(field)] = int8(i)
+	}
+	return s
 }
 
 // contentPartShape is a part of a chat message's content.
@@ -35,7 +46,7 @@ var contentPartShape = &KeyShape{
 // too: those of ChatCompletionRequest, and those that the gateway or a provider's
 // translation reads from its Extra. The other fields of the request (model,
 // messages, stream, background, session_id) are read by their exact name only.
-var chatShape = &KeyShape{
+var chatShape = indexed(&KeyShape{
 	Fields: []string{
 		"temperature", "top_p", "n", "stream_options", "stop", "max_tokens", "max_completion_tokens",
 		"presence_penalty", "frequency_penalty", "logit_bias", "logprobs", "top_logprobs", "user", "seed",
@@ -49,7 +60,7 @@ var chatShape = &KeyShape{
 		"transforms", "preset", "caching",
 	},
 	OnlyFields: true,
-}
+})
 
 // ChatOneKey returns a chat body, or an extra_body, with each field of chatShape
 // once and under its exact name (OneKeyPerField).
@@ -301,6 +312,22 @@ func (w *keyWalk) apply(data []byte, pos int) []byte {
 func (s *KeyShape) field(name []byte) (int8, bool) {
 	if s == nil {
 		return -1, false
+	}
+	var lower [64]byte
+	if s.index != nil && len(name) <= len(lower) {
+		n := 0
+		for ; n < len(name) && name[n] < utf8.RuneSelf; n++ {
+			lower[n] = name[n]
+			if 'A' <= name[n] && name[n] <= 'Z' {
+				lower[n] += 'a' - 'A'
+			}
+		}
+		if n == len(name) { // other letters fold in more ways
+			if i, ok := s.index[string(lower[:n])]; ok {
+				return i, string(name) == s.Fields[i]
+			}
+			return -1, false
+		}
 	}
 	for i, field := range s.Fields {
 		if string(name) == field {

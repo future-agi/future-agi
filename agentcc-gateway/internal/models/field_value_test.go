@@ -96,6 +96,44 @@ func TestEveryChatFieldHasASpellingRule(t *testing.T) {
 	}
 }
 
+// The lookup of an indexed shape gives the answer of the loop over its fields.
+func TestIndexedShapeFindsTheSameFields(t *testing.T) {
+	for _, shape := range []*KeyShape{chatShape, contentPartShape, {Fields: []string{"stream", "background", "metadata", "session_id", "tools", "k"}}} {
+		loop, index := &KeyShape{Fields: shape.Fields}, indexed(&KeyShape{Fields: shape.Fields})
+		found := 0
+		same := func(name string) {
+			wantN, wantPlain := loop.field([]byte(name))
+			if n, plain := index.field([]byte(name)); n != wantN || plain != wantPlain {
+				t.Errorf("%q: %d %v, want %d %v", name, n, plain, wantN, wantPlain)
+			}
+			if wantN >= 0 {
+				found++
+			}
+		}
+		for _, field := range shape.Fields {
+			letters := []string{"", "a", "A", "s", "S", "\u017f", "k", "K", "\u212a", "_", "-", "\x00", "\x80", "\xff", "\u0130", "\u00e9", "@", "[", "`", "{"}
+			for at := range len(field) + 1 {
+				for _, letter := range letters {
+					same(field[:at] + letter + field[at:])
+					if at < len(field) {
+						same(field[:at] + letter + field[at+1:])
+						same(strings.ToUpper(field[:at]) + letter + field[at+1:])
+						same(field[:at] + letter + strings.ToUpper(field[at+1:]))
+					}
+				}
+				same(strings.ToUpper(field[:at]) + field[at:])
+				same(field[:at] + strings.ToUpper(field[at:]))
+			}
+			same(strings.NewReplacer("s", "\u017f", "k", "\u212a").Replace(field))
+			same(strings.Repeat(field, 5))
+			same(string(jsonKeyName([]byte(fmt.Sprintf(`"\u%04x%s"`, field[0]-32, field[1:])))))
+		}
+		if found < 4*len(shape.Fields) {
+			t.Errorf("only %d names were fields", found)
+		}
+	}
+}
+
 // After one pass no field has another spelling, so the decoder reads a body at
 // most twice.
 func TestChatBodyIsRewrittenOnce(t *testing.T) {
