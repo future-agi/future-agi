@@ -1146,10 +1146,12 @@ def list_workspace_runs(
     Cost: a fixed number of queries however many environments the workspace has, plus the
     held-out summary of each shown run that has one (two queries for a finished policy-only
     result: its trials and its exposure count) and, once for the page, the reward versions
-    of its held-out trials (see _held_out_versions). The runs of every ever-locked environment are
-    read together, one query per kind, then grouped, sorted and paged in memory; a
-    never-locked one has no run, since a run needs a lock. Only the page's runs become rows,
-    so only they summarise a held-out result."""
+    of its held-out trials (see _held_out_versions). A shown run whose latest result is not
+    finished and rated also pays the summary of each older finished one, newest first, until
+    a rated one is found: that one's trials name the versions. The runs of every ever-locked
+    environment are read together, one query per kind, then grouped, sorted and paged in
+    memory; a never-locked one has no run, since a run needs a lock. Only the page's runs
+    become rows, so only they summarise a held-out result."""
     org, workspace = (
         rl_sessions.request_organization(request),
         _request_workspace(request),
@@ -1218,13 +1220,11 @@ def list_workspace_runs(
     paged = paginate_items(
         [(shown, entry) for _, shown, entry in dated_rows], page, page_size
     )
-    rows = iter(
-        _run_rows([entry for _, entry in paged["results"] if entry is not None])
-    )
-    paged["results"] = [
-        {**shown, "run": next(rows) if entry is not None else None}
-        for shown, entry in paged["results"]
-    ]
+    runs = _run_rows([entry for _, entry in paged["results"] if entry is not None])
+    results = []
+    for shown, entry in paged["results"]:
+        results.append({**shown, "run": runs.pop(0) if entry is not None else None})
+    paged["results"] = results
     return paged
 
 
