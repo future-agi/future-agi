@@ -1410,6 +1410,11 @@ paths:
                 removedAt:
                   type: string
                   description: The time in the tombstone the maintainer read; 409 when the entry has changed since
+                blockedVersions:
+                  type: array
+                  description: The versions that the tombstone named; they stay off the Hub, and it is 409 when there are others
+                  items:
+                    type: string
               required:
                 - note
   /omega-hub/v1/review/entries/{publisher}/{name}/unrank:
@@ -2269,6 +2274,14 @@ components:
                     type:
                       - string
                       - "null"
+                  blockedVersions:
+                    type: array
+                    description: For a maintainer, the versions that a restore leaves off the Hub because their files are blocked
+                    items:
+                      type: string
+                  allBlocked:
+                    type: boolean
+                    description: For a maintainer, whether no version is left to restore
   schemas:
     Error:
       type: object

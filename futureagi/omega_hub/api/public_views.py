@@ -46,7 +46,7 @@ class EntriesView(PublicView):
 
 class EntryView(PublicView):
     def get(self, request, publisher, name):
-        entry = live_entry(publisher, name)
+        entry = live_entry(publisher, name, request)
         return Response(card_shapes.entry_detail(entry, viewer(request)))
 
 

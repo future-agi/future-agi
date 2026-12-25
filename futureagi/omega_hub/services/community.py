@@ -44,6 +44,7 @@ MAX_PICKS = 6
 # How to undo a decision that still stands. The outcome of an appeal is only recorded.
 UNSUSPEND = "Unsuspend the publisher on the Publishers page"
 UNDO_YANK = "Undo the yank on the entry's page"
+LIFT_ITS_BLOCK = "Lift its block on the Blocklist page."
 RANK_LATER = "Rank the entry again on its page when it is public again."
 AFTER_AN_APPEAL = {
     ("entry", "removed"): "Restore the entry on its page.",
@@ -314,7 +315,7 @@ def _and_blocked(names: list[str]) -> str:
         return ""
     return (
         f" The files of {_named(names)} are on the blocklist for another reason. Lift the block "
-        "if it is wrong, or yank the blocked version after the restore."
+        "if it is wrong. Otherwise a restore leaves the blocked version off the Hub."
     )
 
 
@@ -333,6 +334,9 @@ def _version_step(version: Version) -> str:
     """A version is removed with its entry; one that was yanked before is yanked again then."""
     entry = version.entry
     removed = entry.status == Entry.Status.REMOVED
+    if version.status == Version.Status.REMOVED and not removed:
+        # A restore left it off the Hub, and the lift of the block brings it back.
+        return f"{LIFT_ITS_BLOCK} {UNDO_YANK}." if version.yanked_at else LIFT_ITS_BLOCK
     restore = f"{_restore_step(entry)} " if removed else ""
     if restore and not version.yanked_at:
         return restore.strip()
@@ -341,7 +345,7 @@ def _version_step(version: Version) -> str:
     blocked = blocklist.is_blocked(
         version.digest, version.bundle_sha256, besides=entry if removed else None
     )
-    lift = "Lift its block on the Blocklist page. " if blocked else ""
+    lift = f"{LIFT_ITS_BLOCK} " if blocked else ""
     off = entry.status == Entry.Status.UNLISTED or moderation.unlisted_before(entry)
     later = " when it is public again" if off else ""
     return f"{restore}{lift}{UNDO_YANK}{later}."

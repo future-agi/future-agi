@@ -121,8 +121,13 @@ class EntryActionView(MaintainerView):
                 user, entry, data.get("category"), data.get("note")
             )
         elif self.hub_action == "restore":
+            named = data.get("blockedVersions")
             entry = moderation.restore_entry(
-                user, entry, data.get("note"), removed_at=data.get("removedAt")
+                user,
+                entry,
+                data.get("note"),
+                removed_at=data.get("removedAt"),
+                blocked_versions=named if isinstance(named, list) else None,
             )
         elif self.hub_action == "unrank":
             entry = moderation.unrank(user, entry, data.get("reason"), data.get("note"))
@@ -209,7 +214,7 @@ class ReviewBlocklistView(MaintainerView):
 @workspace_read_only
 class BlocklistLiftView(MaintainerView):
     def post(self, request, block_id):
-        return Response(_block_row(blocklist.lift(request.user, block_id)))
+        return Response(_block_row(moderation.lift_block(request.user, block_id)))
 
 
 @workspace_read_only
@@ -331,7 +336,7 @@ class ReviewPublishersView(MaintainerView):
             "removedBySuspension": [n for n, off in names if not off and not gone],
             "blockedFromComingBack": [n for n, off in names if off and not gone],
             "tooLateToBringBack": [n for n, _ in names if gone],
-            # What else a maintainer has to know before the end: yanked versions that come back
+            # What else a maintainer has to know before the end: yanked versions that stay off
             # with blocked files, and entries elsewhere that only waited for this suspension.
             "blockedYankedVersions": [
                 f"{called[v.entry_id]} {v.version}" for v in yanked

@@ -292,11 +292,13 @@ export default function HubEntryPage() {
   const version = wanted && wanted !== latest ? pinned.data : data?.latest;
 
   // A moved entry: the browser follows the 301, so the answer names another
-  // reference; a client that does not follow gets {movedTo}.
+  // reference; a client that does not follow gets {movedTo}. The answer for a
+  // removed entry names it too.
+  const named = data?.ref || entry.error?.tombstone?.ref;
   const movedTo =
     entry.error?.movedTo ||
     data?.movedTo ||
-    (data?.ref && data.ref !== `${publisher}/${name}` ? data.ref : null);
+    (named && named !== ref ? named : null);
   useEffect(() => {
     if (!movedTo) return;
     const next = splitRef(movedTo);
@@ -336,6 +338,8 @@ export default function HubEntryPage() {
               entry.error.tombstone.category === "publisher's request"
             }
             removedAt={entry.error.tombstone.at || undefined}
+            blockedVersions={entry.error.tombstone.blockedVersions}
+            allBlocked={entry.error.tombstone.allBlocked}
             note={note}
             onNote={(text) => keepRestoring({ note: text })}
             refused={refused}

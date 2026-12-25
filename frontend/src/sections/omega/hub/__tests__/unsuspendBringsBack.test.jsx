@@ -74,7 +74,7 @@ describe("Unsuspend", () => {
       await pressUnsuspend(names, [], blocked);
       const box = await screen.findByRole("dialog");
       expect(box).toHaveTextContent(
-        "One entry stays removed, because its files are on the blocklist: notes-plugin. Look at the block on the Blocklist page and lift it only when it is wrong. Otherwise restore the entry on its page later and yank the blocked version there.",
+        "One entry stays removed, because its files are on the blocklist: notes-plugin. Look at the block on the Blocklist page and lift it only when it is wrong. Otherwise restore the entry on its page later: a blocked version stays off the Hub then.",
       );
       expect(within(box).queryAllByRole("checkbox")).toHaveLength(names.length);
       fireEvent.click(within(box).getByRole("button", { name: /Unsuspend/ }));
@@ -127,7 +127,7 @@ describe("Unsuspend", () => {
     });
     const box = await screen.findByRole("dialog");
     const yanked =
-      "Yanked version with files on the blocklist: first-agent 1.0.0. It can be downloaded by number again.";
+      "Yanked version with files on the blocklist: first-agent 1.0.0. It stays off the Hub until the block is lifted.";
     const free =
       "One entry with the same files stayed removed only because of this suspension: d-test/first-agent. After this, restore it on its page.";
     expect(box).toHaveTextContent(yanked);
