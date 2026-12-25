@@ -107,6 +107,9 @@ func (inputGuardrailUnsupportedPlugin) ProcessRequest(context.Context, *models.R
 		Message: "Input guardrail cannot inspect referenced prior response history",
 	})
 }
+func (inputGuardrailUnsupportedPlugin) ProcessResponse(context.Context, *models.RequestContext) pipeline.PluginResult {
+	return pipeline.ResultContinue()
+}
 
 func TestCreateResponse_PrePluginGuardrailRefusalPrecedesContinuationLookup(t *testing.T) {
 	store := responses.NewStore(time.Hour)
