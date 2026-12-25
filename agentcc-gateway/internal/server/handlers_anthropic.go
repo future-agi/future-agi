@@ -177,7 +177,14 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	if nativePassThrough {
 		// A per-call cost limit cannot be fitted to bytes sent as written:
 		// refuse it before dispatch rather than serve past it.
-		if refusal := h.messagesCallCap(ctx, r, rc, body, orgCfg, true); refusal != nil {
+		refusal := h.messagesCallCap(ctx, r, rc, body, orgCfg, true)
+		if refusal == nil && passedChain && orgCfg.ManagedPolicy().MaxCallCostUSD != nil {
+			// The translated road keeps the organization's own maximum.
+			refusal = capbudget.CapUnenforceable("Your organization sets a maximum cost for a call (managed_models.max_call_cost_usd). " +
+				"It cannot be enforced on this request, which goes out as it is written because of its beta headers or native fields. " +
+				"Send a plain Messages request, or use /v1/chat/completions.")
+		}
+		if refusal != nil {
 			writeAnthropicErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
 			return
 		}
@@ -559,7 +566,11 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 		h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, err)
 		// An error quoting a credential goes out with the fixed message (see
 		// withheldProviderError), named for its provider as any other.
-		writeAnthropicErrorFromError(w, providerFailure(rc, withheldProviderError(rc, 0, chain.answered(err))))
+		failure := withheldProviderError(rc, 0, chain.answered(err))
+		if chain != nil {
+			failure = h.attemptLimitError(w, rc, failure)
+		}
+		writeAnthropicErrorFromError(w, providerFailure(rc, failure))
 		return
 	}
 

@@ -6,12 +6,15 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 
+	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	anthropicprov "github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -57,6 +60,19 @@ func messagesChainFrom(ctx context.Context) *messagesChain {
 func (c *messagesChain) takes(rc *models.RequestContext, p providers.Provider) bool {
 	_, native := p.(providers.AnthropicNativeProvider)
 	return native && credentialType(rc) != models.CredentialManaged
+}
+
+// passesOver is the error by which a failover run leaves p out when it chooses its
+// target, so that p takes none of its attempts; nil for a target that can be sent the
+// request, and for a run of another request. takes looks once more at the attempt.
+func passesOver(ctx context.Context, p providers.Provider, model string) error {
+	if messagesChainFrom(ctx) == nil {
+		return nil
+	}
+	if _, native := p.(providers.AnthropicNativeProvider); native {
+		return nil
+	}
+	return routing.ExcludeTarget(routing.ProvidersUnavailableError("the providers of model \"" + model + "\" that speak the Messages API are unavailable"))
 }
 
 // carrying runs loop with rc.Request holding the request in the chat shape. The
@@ -105,15 +121,32 @@ func (c *messagesChain) body(ctx context.Context, rc *models.RequestContext, p p
 	if refusal != nil {
 		return nil, nil, nil, refusal
 	}
-	if namer, ok := p.(providers.UpstreamModelNamer); ok {
-		model = namer.UpstreamModelName(model)
-	}
-	body, err := rewriteRequestModel(body, model)
+	body, err := rewriteRequestModel(body, c.sentModel(rc, p, model))
 	if err != nil {
 		c.h.endNativeAttempt(attempt, capbudget.NativeAborted)
 		return nil, nil, nil, err
 	}
 	return callCtx, body, attempt, nil
+}
+
+// sentModel is the name of model at p's host: the id that p lists, which can have a
+// slash of its own (anthropic/claude-haiku-4.5 at a router), or model without p's own
+// name in front.
+func (c *messagesChain) sentModel(rc *models.RequestContext, p providers.Provider, model string) string {
+	id := strings.TrimSuffix(p.ID(), "_org_"+rc.Metadata["org_id"]) // of an organization's own instance
+	if own := c.orgCfg != nil && c.h.isOrgOwnedProvider(rc, id, p); own {
+		if entry := c.orgCfg.Providers[id]; entry != nil {
+			if host, listed := orgProviderListing(entry, id, model); listed {
+				return host
+			}
+		}
+	} else if c.h.registry != nil && containsFold(c.h.registry.ProvidersFor(model), id) {
+		return model
+	}
+	if prefix, rest, ok := strings.Cut(model, "/"); ok && strings.EqualFold(prefix, id) {
+		return rest
+	}
+	return model
 }
 
 // refused is a provider's answer with a status that is no success, for the loop to
@@ -155,7 +188,9 @@ func (c *messagesChain) call(ctx context.Context, rc *models.RequestContext, p p
 	}
 	resp, err := anthropicprov.AnswerFromNative(answer)
 	if err != nil {
-		return nil, models.ErrUpstreamProvider(http.StatusBadGateway, "upstream provider returned an answer that is not a message")
+		// The provider has run the call and is paid for it, so this is the answer, as of a
+		// single call. The checks after it learn that it cannot be read (readAnswer).
+		resp = &models.ChatCompletionResponse{Model: model, Usage: anthropicfmt.ExtractUsageEvidence(answer)}
 	}
 	if refusal := c.h.endNativeAttempt(attempt, capbudget.NativeCompleted); refusal != nil {
 		return nil, refusal

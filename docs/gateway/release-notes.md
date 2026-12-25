@@ -778,16 +778,21 @@ Proof: `TestTranslateRequest_MergesManyToolMessages`,
   the failover and the fallback chain run around it. Every provider it is tried
   at gets it unchanged but for the model's name, with that provider's own key. The
   answer goes back as it came.
-- It is tried only at providers that speak the Messages API. A model of another
-  provider in the chain is passed over, because the request would lose what makes
-  it special. A plain request is translated as before and can go to any provider.
+- It is tried only at providers that speak the Messages API. Another provider is left
+  out when the target is chosen, and takes none of the attempts, because the request
+  would lose what makes it special. A plain request is translated as before and can go
+  to any provider.
 - When no provider answers, the caller gets the provider's error with its own
-  status, such as 529.
+  status, such as 529. The `error.details.error_code` of Anthropic's API is passed on,
+  also without these settings. The tool runner of Anthropic's SDKs reads it: when a turn
+  goes to an account that does not know the conversation, it sends all of it.
+- An answer with status 200 that the gateway cannot read goes to the caller as it came.
+  It has been run and is paid for, so the call is not sent again.
 - Holds, limits and access rules apply to every hop as on chat, and only the call
   that was answered is charged. Checks that mask text do so before the first try.
-  An organization's own maximum for a call (`managed_models.max_call_cost_usd`)
-  is not applied to it, as to every request that goes out as written. A request
-  with a maximum of its own is refused, also as before.
+  A maximum for the call, the caller's or the organization's own
+  (`managed_models.max_call_cost_usd`), cannot be kept for a request that goes out as
+  written: with one of these settings it is refused with 402 before anything is sent.
 
 **Who notices:** people who use Claude Code, or another client of Anthropic's API,
 in an organization with one of these settings. **What to do:** nothing. For a
@@ -798,7 +803,12 @@ Proof: `TestClaudeCodeRequestsFailOverAsWritten`,
 `TestClaudeCodeRequestGetsTheErrorWhenAllFail`,
 `TestClaudeCodeRequestIsChargedForTheCallThatAnswered`,
 `TestClaudeCodeRequestIsSentAsAMaskingCheckLeftIt`,
-`TestClaudeCodeStreamThatItsCallerLeftIsNoFaultOfTheProvider`.
+`TestClaudeCodeStreamThatItsCallerLeftIsNoFaultOfTheProvider`,
+`TestClaudeCodeRequestsAmongProvidersOfMixedAPIs`,
+`TestClaudeCodeRequestSendsTheRegisteredName`,
+`TestAnAnswerThatCannotBeReadIsNotAskedForAgain`,
+`TestTheProvidersErrorCodeReachesTheClient`,
+`TestClaudeCodeRequestsToTheGatewaysOwnProviders`.
 
 ### Failover and fallback models follow the provider's own status
 
@@ -923,7 +933,10 @@ Proof: `TestOwnKeyPrefixedModelReachesTheHostAsItsOwnID`, `TestGenAISlashNameIsH
   provider's error and no other model was tried.
 - The provider in a chain's name counts in any letter case, as in a request: a
   chain saved for `OpenAI/gpt-4o` runs for `openai/gpt-4o`. The model's name
-  counts as it is written.
+  counts as it is written. Before, a chain in another letter case was ignored. It
+  counts now with all that follows: the next model answers when the first one fails, and
+  a plain request over `/v1/messages` is translated, so the provider's request and the
+  answer are no longer byte for byte those of a call that passes through.
 - A chain saved for the whole id still wins. `deepseek/deepseek-r1` on OpenRouter
   is a name of its own, as for model timeouts above.
 - `POST /v1/messages` to an Anthropic provider of your own is different: a call
@@ -940,7 +953,9 @@ Proof: `TestFallbackChainCoversTheModelNamedWithItsProvider`,
 **Who notices:** an organization with a chain that calls the model as
 `provider/model`: when that provider fails, the next model answers and its
 price applies. That holds for a request with `provider.allow_fallbacks: false`
-too: it limits the providers of a model, not the chain. **What to do:** nothing.
+too: it limits the providers of a model, not the chain. **What to do:** look for chains
+that were saved with the provider in another letter case and never ran; delete those
+that you do not want.
 To send a chat request without a fallback, add the header
 `x-agentcc-config: {"fallback": {"enabled": false}}`.
 

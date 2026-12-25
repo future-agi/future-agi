@@ -249,8 +249,295 @@ func TestClaudeCodeRequestWithAMaximumIsRefusedBeforeItGoesOut(t *testing.T) {
 	}
 }
 
-func chainGateway(t *testing.T, alpha, beta *messagesHost, other *r7Upstream, routing string) *Server {
+// An organization's own maximum for a call holds on this road as on the translated one:
+// what cannot be kept is refused before anything is sent. Without a chain such a call
+// passes through, as before.
+func TestClaudeCodeRequestUnderTheOrganizationsMaximumIsRefused(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		for routing, want := range map[string]int{`"model_fallbacks":{"org-model":["org-model-2"]}`: http.StatusPaymentRequired, ``: http.StatusOK} {
+			t.Run(fmt.Sprintf("stream=%v/routing=%q", stream, routing), func(t *testing.T) {
+				host := startMessagesHost(t, func(sent string, _ int, stream bool) (int, string) { return http.StatusOK, chainAnswer(sent, stream) })
+				srv := chainGateway(t, host, host, r7StartUpstream(t, nil), routing+`},"managed_models":{"max_call_cost_usd":0.0001`)
+				w := chainCall(srv, fmt.Sprintf(claudeCodeBody, "org-model", stream))
+				bodies, _, _, _ := host.calls()
+				if w.Code != want || len(bodies) != map[int]int{http.StatusOK: 1}[want] {
+					t.Fatalf("-> %d after %d calls, want %d: %s", w.Code, len(bodies), want, w.Body)
+				}
+			})
+		}
+	}
+}
+
+// A provider that cannot be sent the request is left out when the target is chosen: with
+// two Claude accounts and a router of another API for one model, every call is answered,
+// and a passed-over provider takes none of the failover's attempts.
+func TestClaudeCodeRequestsAmongProvidersOfMixedAPIs(t *testing.T) {
+	for _, tc := range []struct {
+		name, routing string
+		alphaDown     bool
+	}{
+		{"a strategy", `"strategy":"round_robin"`, false},
+		{"a strategy and a failover", `"strategy":"round_robin","failover":{"enabled":true,"max_attempts":2,"on_status_codes":[529]}`, true},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/stream=%v", tc.name, stream), func(t *testing.T) {
+				serve := func(sent string, _ int, stream bool) (int, string) { return http.StatusOK, chainAnswer(sent, stream) }
+				alphaServe := serve
+				if tc.alphaDown {
+					alphaServe = func(string, int, bool) (int, string) { return 529, chainOverloaded }
+				}
+				alpha, beta, other := startMessagesHost(t, alphaServe), startMessagesHost(t, serve), r7StartUpstream(t, nil)
+				srv := chainGateway(t, alpha, beta, other, tc.routing, `"org-model","gpt-other"`)
+				for call := 1; call <= 8; call++ {
+					if w := chainCall(srv, fmt.Sprintf(claudeCodeBody, "org-model", stream)); w.Code != http.StatusOK || w.Body.String() != chainAnswer("org-model", stream) {
+						t.Errorf("call %d -> %d %s", call, w.Code, w.Body)
+					}
+				}
+				if n := other.count(); n != 0 {
+					t.Errorf("the provider of another API was called %d times", n)
+				}
+				if _, models, _, _ := beta.calls(); len(models) == 0 {
+					t.Error("the second Claude account was never asked")
+				}
+			})
+		}
+	}
+}
+
+// A model whose own name has a slash is sent as the provider lists it, asked with and
+// without the provider in front.
+func TestClaudeCodeRequestSendsTheRegisteredName(t *testing.T) {
+	const first, second = "anthropic/claude-haiku-4.5", "anthropic/claude-sonnet-4.5"
+	for _, id := range []string{"router", "anthropic"} { // the second one is the first part of its models' names, too
+		for _, retry := range []string{``, `"retry":{"enabled":true,"max_retries":1,"initial_delay":"1ms","max_delay":"2ms","multiplier":1,"on_status_codes":[500]},`} {
+			routing := retry + `"model_fallbacks":{"` + first + `":["` + second + `"],"` + id + `/` + first + `":["` + id + `/` + second + `"]}`
+			for _, asked := range []string{first, id + "/" + first} {
+				for _, stream := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%s/%s/stream=%v/retry=%v", id, asked, stream, retry != ""), func(t *testing.T) {
+						host := startMessagesHost(t, func(sent string, _ int, stream bool) (int, string) {
+							switch sent {
+							case first:
+								return 529, chainOverloaded
+							case second:
+								return http.StatusOK, chainAnswer(sent, stream)
+							}
+							return http.StatusNotFound, `{"type":"error","error":{"type":"not_found_error","message":"no such model"}}`
+						})
+						srv := r7Gateway(t, map[string]r7Op{id: {&r7Upstream{Server: host.Server}, []string{first, second}}}, func(cfg *config.Config) {
+							p := cfg.Providers[id]
+							p.APIFormat = "anthropic"
+							cfg.Providers[id] = p
+						})
+						r7Push(t, srv, r7OrgA, `{"providers":{"`+id+`":{"api_key":"k","api_format":"anthropic","models":["`+first+`","`+second+`"],"enabled":true}},"routing":{`+routing+`}}`)
+						w := chainCall(srv, fmt.Sprintf(claudeCodeBody, asked, stream))
+						if _, models, _, _ := host.calls(); w.Code != http.StatusOK || fmt.Sprint(models) != fmt.Sprint([]string{first, second}) {
+							t.Fatalf("-> %d after %q: %s", w.Code, models, w.Body)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// The same two rules for the gateway's own providers: one that cannot be sent the request
+// is left out when the target is chosen, also with a single attempt, and a name is sent as
+// the provider lists it.
+func TestClaudeCodeRequestsToTheGatewaysOwnProviders(t *testing.T) {
+	ask := func(t *testing.T, gateway *httptest.Server, model string, stream bool) (int, string) {
+		t.Helper()
+		resp, err := gateway.Client().Post(gateway.URL+"/v1/messages", "application/json", strings.NewReader(fmt.Sprintf(claudeCodeBody, model, stream)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+	serve := func(sent string, _ int, stream bool) (int, string) { return http.StatusOK, chainAnswer(sent, stream) }
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("mixed APIs/stream=%v", stream), func(t *testing.T) {
+			alpha, beta, other := startMessagesHost(t, serve), startMessagesHost(t, serve), startMessagesHost(t, serve)
+			cfg := config.DefaultConfig()
+			var targets []config.RoutingTargetConfig
+			for id, host := range map[string]*messagesHost{"alpha": alpha, "beta": beta, "other": other} {
+				format := "anthropic"
+				if id == "other" {
+					format = "openai"
+				}
+				cfg.Providers[id] = config.ProviderConfig{BaseURL: host.URL, APIKey: "k", APIFormat: format, Models: []string{"m"}}
+				targets = append(targets, config.RoutingTargetConfig{Provider: id, Weight: 1})
+			}
+			cfg.Routing.DefaultStrategy = "round-robin"
+			cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"m": targets}
+			cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 1}
+			_, gateway := adaptiveServer(t, cfg)
+			passed := 0
+			for call := 1; call <= 9; call++ {
+				if status, body := ask(t, gateway, "m", stream); status == http.StatusOK && body == chainAnswer("m", stream) {
+					passed++
+				} else if status != http.StatusNotImplemented && status != http.StatusBadRequest { // the route itself chose the other API: translated or refused, not this road
+					t.Errorf("call %d -> %d %s", call, status, body)
+				}
+			}
+			if passed < 6 {
+				t.Errorf("%d of 9 calls were answered as written, want the 6 that began at a Claude account at least", passed)
+			}
+		})
+		t.Run(fmt.Sprintf("a fallback with the provider in front/stream=%v", stream), func(t *testing.T) {
+			host := startMessagesHost(t, func(sent string, _ int, stream bool) (int, string) {
+				if sent == "claude-a" {
+					return http.StatusServiceUnavailable, chainOverloaded
+				}
+				return http.StatusOK, chainAnswer(sent, stream)
+			})
+			cfg := config.DefaultConfig()
+			cfg.Providers["anthropic"] = config.ProviderConfig{BaseURL: host.URL, APIKey: "k", APIFormat: "anthropic", Models: []string{"claude-a", "claude-c"}}
+			cfg.Routing.ModelFallbacks = map[string][]string{"claude-a": {"anthropic/claude-c"}}
+			cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"another": {{Provider: "anthropic", Weight: 1}}}
+			cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 2} // says when a fallback follows
+			_, gateway := adaptiveServer(t, cfg)
+			status, body := ask(t, gateway, "claude-a", stream)
+			if _, models, _, _ := host.calls(); status != http.StatusOK || fmt.Sprint(models) != "[claude-a claude-c]" {
+				t.Fatalf("-> %d after %q: %s", status, models, body)
+			}
+		})
+		for asked, sent := range map[string]string{"anthropic/claude-a": "claude-a", "claude-a": "claude-a", "anthropic/claude-b": "anthropic/claude-b"} {
+			t.Run(fmt.Sprintf("%s/stream=%v", asked, stream), func(t *testing.T) {
+				host := startMessagesHost(t, serve)
+				cfg := config.DefaultConfig()
+				cfg.Providers["anthropic"] = config.ProviderConfig{BaseURL: host.URL, APIKey: "k", APIFormat: "anthropic", Models: []string{"claude-a", "anthropic/claude-b"}}
+				cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"another": {{Provider: "anthropic", Weight: 1}}}
+				cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 2} // with it the chain runs
+				_, gateway := adaptiveServer(t, cfg)
+				status, body := ask(t, gateway, asked, stream)
+				if _, models, _, _ := host.calls(); status != http.StatusOK || fmt.Sprint(models) != "["+sent+"]" {
+					t.Fatalf("-> %d after %q: %s", status, models, body)
+				}
+			})
+		}
+	}
+}
+
+// A name that the organization maps to its provider, which does not list it, goes out
+// without the provider in front.
+func TestClaudeCodeRequestUnderAMappedName(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
+			host := startMessagesHost(t, func(sent string, _ int, stream bool) (int, string) { return http.StatusOK, chainAnswer(sent, stream) })
+			srv := chainGateway(t, host, host, r7StartUpstream(t, nil), `"strategy":"round_robin"},"model_map":{"alpha/later-model":"alpha"`)
+			w := chainCall(srv, fmt.Sprintf(claudeCodeBody, "alpha/later-model", stream))
+			if _, models, _, _ := host.calls(); w.Code != http.StatusOK || fmt.Sprint(models) != "[later-model]" {
+				t.Fatalf("-> %d after %q: %s", w.Code, models, w.Body)
+			}
+		})
+	}
+}
+
+// An answer with 200 that the gateway cannot read has been run and is paid for. It goes
+// to the caller as it came, as without a chain, and the call is not sent again.
+func TestAnAnswerThatCannotBeReadIsNotAskedForAgain(t *testing.T) {
+	for name, answer := range map[string]string{
+		"a block of a later kind": `{"id":"m","type":"message","role":"assistant","model":"org-model","content":[{"type":"later","source":"x","name":7}],"stop_reason":"end_turn","usage":{"input_tokens":30,"output_tokens":7}}`,
+		"no JSON":                 `<html>ok</html>`,
+		"nothing":                 ``,
+	} {
+		t.Run(name, func(t *testing.T) {
+			host := startMessagesHost(t, func(string, int, bool) (int, string) { return http.StatusOK, answer })
+			srv := chainGateway(t, host, host, r7StartUpstream(t, nil), `"retry":{"enabled":true,"max_retries":2,"initial_delay":"1ms","max_delay":"2ms","multiplier":1,"on_status_codes":[502]},"model_fallbacks":{"org-model":["org-model-2"]}`)
+			w := chainCall(srv, fmt.Sprintf(claudeCodeBody, "org-model", false))
+			if bodies, _, _, _ := host.calls(); w.Code != http.StatusOK || w.Body.String() != answer || len(bodies) != 1 {
+				t.Fatalf("-> %d %q after %d calls", w.Code, w.Body, len(bodies))
+			}
+		})
+	}
+	t.Run("its tokens count", func(t *testing.T) {
+		host := startMessagesHost(t, func(string, int, bool) (int, string) {
+			return http.StatusOK, `{"id":"m","type":"message","role":"assistant","model":"claude-haiku-4-5","content":[{"type":"later","source":"x"}],"usage":{"input_tokens":3000,"output_tokens":700}}`
+		})
+		const model = "anthropic/claude-haiku-4-5"
+		g := newOKGateway(t, func(cfg *config.Config, org *tenant.OrgConfig) {
+			p := cfg.Providers["anthropic"]
+			p.BaseURL = host.URL
+			cfg.Providers["anthropic"] = p
+			org.Routing = &tenant.RoutingConfig{FallbackEnabled: true, ModelFallbacks: map[string][]string{model: {"myrouter/anthropic/claude-sonnet-4"}}}
+		})
+		w := g.send(t, "/v1/messages", "application/json", []byte(fmt.Sprintf(claudeCodeBody, model, false)))
+		used, row := g.probe.usage, g.logged(t)
+		if w.Code != http.StatusOK || used == nil || used.PromptTokens != 3000 || used.CompletionTokens != 700 || fmt.Sprint(row["prompt_tokens"], row["completion_tokens"]) != "3000 700" {
+			t.Errorf("-> %d, the attempt used %+v, the log says %v and %v", w.Code, used, row["prompt_tokens"], row["completion_tokens"])
+		}
+	})
+}
+
+// Anthropic's SDKs look for error.details.error_code: when a thread is not known, their
+// tool runner sends the whole conversation. The code goes through, with a chain and
+// without, and nothing else of the details does.
+func TestTheProvidersErrorCodeReachesTheClient(t *testing.T) {
+	for _, tc := range []struct{ details, want string }{
+		{`{"error_code":"thread_not_found","hint":"synthetic"}`, `"details":{"error_code":"thread_not_found"}`},
+		{`{"error_code":"see https://user:pw@example.invalid"}`, ""},
+		{`["thread_not_found"]`, ""},
+		{`null`, ""},
+	} {
+		for _, routing := range []string{``, `"strategy":"round_robin"`} {
+			for _, stream := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%q/stream=%v", tc.details, routing, stream), func(t *testing.T) {
+					host := startMessagesHost(t, func(string, int, bool) (int, string) {
+						return http.StatusNotFound, `{"type":"error","error":{"type":"not_found_error","message":"synthetic: no such thread","details":` + tc.details + `}}`
+					})
+					srv := chainGateway(t, host, host, r7StartUpstream(t, nil), routing)
+					w := chainCall(srv, fmt.Sprintf(`{"model":"org-model","max_tokens":32,"stream":%v,"thread":{"type":"continue","previous_message_id":"msg_1"},"messages":[{"role":"user","content":"and?"}]}`, stream))
+					got := w.Body.String()
+					if w.Code != http.StatusNotFound || !strings.Contains(got, "no such thread") {
+						t.Fatalf("-> %d %s", w.Code, got)
+					}
+					if tc.want == "" && strings.Contains(got, `"details"`) || !strings.Contains(got, tc.want) || strings.Contains(got, "hint") {
+						t.Errorf("the client got %s, want %q", got, tc.want)
+					}
+				})
+			}
+		}
+	}
+}
+
+// A run that could make no attempt says so, whole and streamed alike.
+func TestAClaudeCodeRequestThatNobodyCanTakeSaysSo(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
+			host := startMessagesHost(t, func(sent string, _ int, stream bool) (int, string) { return http.StatusOK, chainAnswer(sent, stream) })
+			h := chainGateway(t, host, host, r7StartUpstream(t, nil), `"strategy":"round_robin"`).handlers
+			native, _ := h.registry.GetProvider("alpha")
+			other, ok := h.registry.GetProvider("other")
+			if !ok {
+				t.Fatal("no provider other")
+			}
+			rc := models.AcquireRequestContext()
+			defer rc.Release()
+			rc.Model, rc.Provider, rc.EndpointType, rc.IsStream = "gpt-other", "other", "messages", stream
+			rc.Metadata["authorization"] = "Bearer " + r7CustA
+			body := toolview.Anthropic([]byte(fmt.Sprintf(claudeCodeBody, "gpt-other", stream)))
+			rc.PassThrough = body
+			chain := &messagesChain{h: h, provider: other, model: "gpt-other", req: body}
+			w := httptest.NewRecorder()
+			if stream {
+				h.handleAnthropicStream(t.Context(), w, rc, native.(providers.AnthropicNativeProvider), body, nil, chain)
+			} else {
+				h.handleAnthropicNonStream(t.Context(), w, rc, native.(providers.AnthropicNativeProvider), body, nil, chain)
+			}
+			if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "No upstream attempt could be made") {
+				t.Errorf("-> %d %s", w.Code, w.Body)
+			}
+		})
+	}
+}
+
+func chainGateway(t *testing.T, alpha, beta *messagesHost, other *r7Upstream, routing string, otherModels ...string) *Server {
 	t.Helper()
+	ofOther := `"gpt-other"`
+	if len(otherModels) > 0 {
+		ofOther = otherModels[0]
+	}
 	srv := r7Gateway(t, map[string]r7Op{
 		"alpha": {&r7Upstream{Server: alpha.Server}, []string{"org-model", "org-model-2"}},
 		"beta":  {&r7Upstream{Server: beta.Server}, []string{"org-model"}},
@@ -265,7 +552,7 @@ func chainGateway(t *testing.T, alpha, beta *messagesHost, other *r7Upstream, ro
 	r7Push(t, srv, r7OrgA, `{"providers":{`+
 		`"alpha":{"api_key":"org-alpha-key","api_format":"anthropic","models":["org-model","org-model-2"],"enabled":true},`+
 		`"beta":{"api_key":"org-beta-key","api_format":"anthropic","models":["org-model"],"enabled":true},`+
-		`"other":{"api_key":"org-other-key","api_format":"openai","models":["gpt-other"],"enabled":true}},"routing":{`+routing+`}}`)
+		`"other":{"api_key":"org-other-key","api_format":"openai","models":[`+ofOther+`],"enabled":true}},"routing":{`+routing+`}}`)
 	return srv
 }
 
@@ -447,6 +734,8 @@ type slowMessagesHost struct {
 	*io.PipeReader
 	closed chan struct{}
 }
+
+func (*slowMessagesHost) ID() string { return "slow" }
 
 func (s *slowMessagesHost) StreamAnthropicMessage(context.Context, []byte, map[string]string) (io.ReadCloser, int, error) {
 	return s, http.StatusOK, nil
