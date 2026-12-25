@@ -423,10 +423,14 @@ export function createRefusalText(refusal) {
  * at least that, so "at its limit" holds for a member who sees only their own.
  * `limit` is of runningLimit.js: a plan counts more than this workspace.
  */
-export const capReason = (limit) =>
+export const capReason = (limit, { own, others = 0 } = {}) =>
   limitReached(
     limit,
-    "Hibernate or delete one to start another; hibernated and paused sandboxes don't count.",
+    others === 0
+      ? "Hibernate or delete one to start another; hibernated and paused sandboxes don't count."
+      : own > 0
+        ? "Hibernate or delete one of yours, or ask an owner or admin to stop another."
+        : "None of them is yours: ask an owner or admin to stop one.",
   );
 
 /** The code EE answers with when sandboxes can't run on this deployment. */
