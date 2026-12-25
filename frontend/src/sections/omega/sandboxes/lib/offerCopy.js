@@ -422,16 +422,49 @@ export function createRefusalText(refusal) {
  * when the sandboxes it can see reach the limit; the workspace's own count is
  * at least that, so "at its limit" holds for a member who sees only their own.
  * `limit` is of runningLimit.js: a plan counts more than this workspace.
+ * `own` can be seen here, `others` run too; `roleText` is why the reader's role
+ * changes nothing here, when it does not.
  */
-export const capReason = (limit, { own, others = 0 } = {}) =>
-  limitReached(
+export function capReason(
+  limit,
+  { own, others = 0, isAdmin = false, roleText = "" } = {},
+) {
+  // Whoever may only look can stop nothing, whatever the number.
+  if (roleText) return limitReached(limit, roleText);
+  if (others > 0 && limit.by === "plan")
+    return planReached(limit, own, isAdmin);
+  // An owner or admin sees every sandbox of the workspace.
+  if (others === 0 || isAdmin)
+    return limitReached(
+      limit,
+      "Hibernate or delete one to start another; hibernated and paused sandboxes don't count.",
+    );
+  return limitReached(
     limit,
-    others === 0
-      ? "Hibernate or delete one to start another; hibernated and paused sandboxes don't count."
-      : own > 0
-        ? "Hibernate or delete one of yours, or ask an owner or admin to stop another."
-        : "None of them is yours: ask an owner or admin to stop one.",
+    own > 0
+      ? "Hibernate or delete one of yours, or ask an owner or admin to stop another."
+      : "None of them is yours: ask an owner or admin to stop one.",
   );
+}
+
+/**
+ * A plan counts the whole organization. Those that can't be seen here run in
+ * another workspace, where they can be the reader's own; for a member they can
+ * also be a colleague's in this one.
+ */
+function planReached(limit, own, isAdmin) {
+  if (!isAdmin)
+    return limitReached(
+      limit,
+      "Some of them can run in other workspaces of your organization. Hibernate or delete one there or here, or ask an owner or admin to stop one.",
+    );
+  return limitReached(
+    limit,
+    own > 0
+      ? "Some of them run in other workspaces of your organization. Hibernate or delete one there or here."
+      : "They run in other workspaces of your organization. Hibernate or delete one there.",
+  );
+}
 
 /** The code EE answers with when sandboxes can't run on this deployment. */
 export const SANDBOXES_UNAVAILABLE = "sandboxes_unavailable";
