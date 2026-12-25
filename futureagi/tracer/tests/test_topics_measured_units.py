@@ -254,7 +254,10 @@ def test_a_cheaper_model_is_known_by_thirty_costs(observe_project):
 def test_the_cost_card_needs_thirty_known_costs(observe_project, known, shown):
     live(observe_project)
     status = topic(observe_project, "Order status", first_seen_at=OLD)
-    sessions(status, 100, [{"metrics": {"cost_usd": 0.1}}] * known)
+    # The model it would run on, whose cost is known for that many.
+    for model, cost, n in (("big", 0.1, 40), ("small", 0.04, known)):
+        costs = [{"metrics": {"cost_usd": cost}}] * n
+        sessions(status, 50, costs, attrs={"model": model})
     found = changes.cards(
         observe_project,
         "want",

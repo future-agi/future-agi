@@ -509,17 +509,15 @@ def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
     return best
 
 
-def _route_chip(row: dict, cheaper: dict | None) -> str:
+def _route_chip(row: dict) -> str:
     """The cheaper-route card's chip. "costs_most" only on the row the topic
     list marks Costs the most (its chips, read from the same rows: the top
     spend holding COSTS_MOST_SHARE of it), so one page never names two
     topics, or a topic the list does not mark. Else "cheaper" (Could run
-    cheaper) only when a cheaper model already serves the topic, as its tip
-    says; else "worth_a_look". The overview shows no chip on a cost card (its
-    title says it); the chip is for the API's other readers."""
-    if "costs_most" in (row.get("chips") or []):
-        return "costs_most"
-    return "cheaper" if cheaper else "worth_a_look"
+    cheaper): the card is there only when a cheaper model already serves the
+    topic. The overview shows no chip on a cost card (its title says it); the
+    chip is for the API's other readers."""
+    return "costs_most" if "costs_most" in (row.get("chips") or []) else "cheaper"
 
 
 def cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
@@ -873,6 +871,7 @@ def _cards_body(
     lookup reads, so a copy can look their links up again. ``stamp`` shares
     the grouped reads with the Topics list (``analytics.shared_read``)."""
     from tracer.models.topics import Topic, TopicConfig
+    from tracer.services.topics.topic_detail import ROUTE_MIN_SAVING
 
     measure_id = measures.parse_id(measure_id)
     config = TopicConfig.objects.filter(project=project).first()
@@ -1296,34 +1295,37 @@ def _cards_body(
         if best is not None:
             tid, row, resolution = best
             per = row["cost"]["per_session_usd"]
-            cheaper = _cheaper_model(
-                project, lens, tid, window, unit_ids, resolution, per
+            cheaper = (
+                _cheaper_model(project, lens, tid, window, unit_ids, resolution, per)
+                if per
+                else None
             )
-            title = f"Same answers for less: {row['name']} on a cheaper route"
-            before = None
-            if cheaper and per:
-                saving = 1 - cheaper["cost"] / per
-                title += f" (estimated {_pct(saving)} lower cost)"
-                before = cheaper["cost"]
-            add(
-                "cost",
-                tid,
-                row["cost"]["total_usd"],
-                # "Costs the most" only where the topic list says it.
-                chip=_route_chip(row, cheaper),
-                title=title,
-                tooltip=(
-                    f"{_pct(resolution)} resolved and {_pct(row['share'])} of "
-                    f"{words['many']}: the biggest spend that a cheaper model could serve."
-                ),
-                value={
-                    "now": per,
-                    "before": before,
-                    "unit": measures.USD,
-                    "delta": None,
-                },
-                volume=False,
-            )
+            # No card without a model that serves it for clearly less: the
+            # saving the topic's own page asks of a route.
+            saving = 1 - cheaper["cost"] / per if cheaper else 0.0
+            if cheaper and saving >= ROUTE_MIN_SAVING:
+                add(
+                    "cost",
+                    tid,
+                    row["cost"]["total_usd"],
+                    # "Costs the most" only where the topic list says it.
+                    chip=_route_chip(row),
+                    title=(
+                        f"Same answers for less: {row['name']} on a cheaper route "
+                        f"(estimated {_pct(saving)} lower cost)"
+                    ),
+                    tooltip=(
+                        f"{_pct(resolution)} resolved and {_pct(row['share'])} of "
+                        f"{words['many']}: the biggest spend that a cheaper model could serve."
+                    ),
+                    value={
+                        "now": per,
+                        "before": cheaper["cost"],
+                        "unit": measures.USD,
+                        "delta": None,
+                    },
+                    volume=False,
+                )
 
     # Volume: the biggest change in units, of the topics that grew or are
     # fading and whose own count went that way (the card's title says it). A

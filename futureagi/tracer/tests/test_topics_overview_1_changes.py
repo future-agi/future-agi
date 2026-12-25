@@ -548,25 +548,24 @@ def test_the_silent_card_thresholds(observe_project):
     assert str(noisy.id) not in result or result[str(noisy.id)]["kind"] != "silent"
 
 
+def two_models(project, owner):
+    """200 sessions this week, all resolved: half on a model that costs $0.10
+    a session, half on one that costs $0.04, 43% under the two together."""
+    for model, cost in (("big", 0.1), ("small", 0.04)):
+        many(
+            project,
+            owner,
+            100,
+            100,
+            metrics={"cost_usd": cost},
+            attrs={"model": model},
+        )
+
+
 def test_the_cost_card_with_a_cheaper_model(observe_project):
     live(observe_project)
     status = topic(observe_project, "Order status")
-    many(
-        observe_project,
-        status,
-        100,
-        100,
-        metrics={"cost_usd": 0.1},
-        attrs={"model": "big"},
-    )
-    many(
-        observe_project,
-        status,
-        100,
-        100,
-        metrics={"cost_usd": 0.04},
-        attrs={"model": "small"},
-    )
+    two_models(observe_project, status)
     card = by_topic(cards(observe_project))[str(status.id)]
     assert card["kind"] == "cost"
     assert card["title"] == (
@@ -578,20 +577,24 @@ def test_the_cost_card_with_a_cheaper_model(observe_project):
     assert card["value"]["unit"] == "usd"
 
 
-def test_the_cost_card_without_a_cheaper_model_has_no_estimate(observe_project):
+@pytest.mark.parametrize("small", [None, 0.0999, 0.08])
+def test_no_cost_card_without_a_real_saving(observe_project, small):
+    # No other model, one that costs the same ("estimated 0% lower cost"),
+    # and one 11% under the topic's own: less than its page asks of a route.
     live(observe_project)
     status = topic(observe_project, "Order status")
-    many(
-        observe_project,
-        status,
-        100,
-        100,
-        metrics={"cost_usd": 0.1},
-        attrs={"model": "big"},
-    )
-    card = by_topic(cards(observe_project))[str(status.id)]
-    assert card["title"] == "Same answers for less: Order status on a cheaper route"
-    assert card["value"]["before"] is None
+    for model, cost in (("big", 0.1), ("small", small)):
+        if cost is None:
+            continue
+        many(
+            observe_project,
+            status,
+            50,
+            50,
+            metrics={"cost_usd": cost},
+            attrs={"model": model},
+        )
+    assert "cost" not in [card["kind"] for card in cards(observe_project)["cards"]]
 
 
 def test_the_cost_card_says_costs_the_most_only_on_the_biggest_spend(
@@ -601,14 +604,14 @@ def test_the_cost_card_says_costs_the_most_only_on_the_biggest_spend(
     # the cheaper-route card gave the same chip to Explain this code.
     live(observe_project)
     status = topic(observe_project, "Order status")
-    many(observe_project, status, 100, 100, metrics={"cost_usd": 0.1})
+    two_models(observe_project, status)
     refactor = topic(observe_project, "Refactor a module")
     many(observe_project, refactor, 100, 30, metrics={"cost_usd": 0.5})
-    card = by_topic(cards(observe_project))[str(status.id)]
+    result = cards(observe_project)
+    card = by_topic(result)[str(status.id)]
     assert card["kind"] == "cost"
-    # Not the list's biggest spend, and no cheaper model serves it: neither
-    # "Costs the most" nor "Could run cheaper" (whose tip names one).
-    assert card["chip"] == "worth_a_look"
+    # Not the list's biggest spend.
+    assert "costs_most" not in [card["chip"] for card in result["cards"]]
 
 
 def test_the_cost_card_says_could_run_cheaper_where_a_cheaper_model_serves_it(
@@ -677,14 +680,7 @@ def test_the_cheaper_route_comes_before_worst_on_cards(observe_project, monkeypa
         many(observe_project, worse, 100, resolved, started_at=LAST_WEEK)
     status = topic(observe_project, "Order status")
     weeks_ago(observe_project, status)
-    many(
-        observe_project,
-        status,
-        200,
-        200,
-        metrics={"cost_usd": 0.1},
-        attrs={"model": "big"},
-    )
+    two_models(observe_project, status)
     monkeypatch.setattr(
         split,
         "suggest",
@@ -726,14 +722,7 @@ def test_the_coding_overview_reads_a_drop_a_new_topic_and_the_cost_card(
         many(observe_project, worse, 100, resolved, started_at=LAST_WEEK)
     explain = topic(observe_project, "Explain this code")
     weeks_ago(observe_project, explain)
-    many(
-        observe_project,
-        explain,
-        200,
-        200,
-        metrics={"cost_usd": 0.1},
-        attrs={"model": "big"},
-    )
+    two_models(observe_project, explain)
     monkeypatch.setattr(
         split,
         "suggest",
