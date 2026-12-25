@@ -880,6 +880,7 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "credits",
         "credits_partial",
         "held_out",
+        "reward_versions",
         "started_at",
         "ended_at",
     }
@@ -1291,6 +1292,22 @@ def test_compare_names_the_reward_versions_each_run_was_scored_with(
         ["futureagi.reward.v3"],
         [],
     ]
+
+    # Both run lists name each run's versions as Compare does.
+    listed = {
+        row["name"]: row["reward_versions"]
+        for row in signed_in_client.get(_ui_url(env.id, "runs/")).json()["results"]
+    }
+    in_workspace = {
+        row["run"]["name"]: row["run"]["reward_versions"]
+        for row in signed_in_client.get(WORKSPACE_RUNS).json()["results"]
+        if row["run"]
+    }
+    assert listed == in_workspace
+    assert listed["versions-v1"] == ["futureagi.reward.v1"]
+    assert listed["versions-same"] == ["futureagi.reward.v2"]
+    assert listed["versions-held-v3"] == ["futureagi.reward.v2", "futureagi.reward.v3"]
+    assert listed["versions-unscored"] == listed["versions-old"] == []
 
 
 def test_test_evaluation_sessions_excluded_from_all_endpoints(
@@ -2333,6 +2350,13 @@ def test_hosted_run_pass_rate_sparkline_and_auto_held_out_linkage(
     )
     # Its held-out evaluation, played as a hosted run, is counted.
     assert versions() == [[scored_under], [scored_under]]
+    # The runs list names them too, read from the hosted held-out run.
+    listed = {
+        row["run_ref"]: row["reward_versions"]
+        for row in signed_in_client.get(_ui_url(env.id, "runs/")).json()["results"]
+    }
+    assert listed[f"hr_{hr_job.id}"] == [scored_under]
+    assert listed[f"tr_{tr_ev.training_run_id}"] == [scored_under]
 
     tr_ex = receipt(tr_job, "futureagi.reward.v2")
     attempt = signed_in_client.get(
