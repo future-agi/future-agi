@@ -68,12 +68,20 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 	if input == nil {
 		return &CheckInput{}, nil
 	}
-	data, err := json.Marshal(input)
+	rest := *input
+	rest.Request, rest.InspectionRequest = nil, nil
+	data, err := json.Marshal(&rest)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
 	}
 	var owned CheckInput
 	if err := json.Unmarshal(data, &owned); err != nil {
+		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
+	}
+	if owned.Request, err = input.Request.Clone(); err != nil {
+		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
+	}
+	if owned.InspectionRequest, err = input.InspectionRequest.Clone(); err != nil {
 		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
 	}
 	owned.Action = input.Action

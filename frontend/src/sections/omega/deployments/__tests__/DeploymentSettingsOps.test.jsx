@@ -433,6 +433,35 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
     expect(await screen.findByText(words)).toBeInTheDocument();
   });
 
+  it.each([
+    [0, 0, 40, "Tokens: not reported"],
+    [1500, 1, 3, "Tokens: 1,500 (not reported by 3 of 4 runs)"],
+    [1500, 4, 0, "Tokens: 1,500"],
+    // No run at all used none.
+    [0, 0, 0, "Tokens: 0"],
+  ])(
+    "shows %i tokens of %i runs that reported theirs and %i that did not as %s",
+    async (totalTokens, runsReporting, runsReportingNone, words) => {
+      const total = runsReporting + runsReportingNone;
+      const api = opsFakeApi({
+        getUsage: vi.fn(async () => ({
+          runs: { total, succeeded: total, failed: 0 },
+          reported: { totalTokens, runsReporting, runsReportingNone },
+        })),
+      });
+      renderDeployments(
+        <DeploymentEnvSecretsPane
+          deployment={detailView({ liveRevision: 2 })}
+        />,
+        {
+          api,
+          route: `/dashboard/deployments/${ID}/settings?section=activity`,
+        },
+      );
+      expect(await screen.findByText(words)).toBeInTheDocument();
+    },
+  );
+
   it("manages cron jobs (create, run now, history), deploy hooks, run webhooks, and notifications", async () => {
     const dep = detailView({ liveRevision: 2 });
     const api = opsFakeApi();

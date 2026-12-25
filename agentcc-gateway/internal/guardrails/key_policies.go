@@ -64,8 +64,16 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			if !monitor && writtenToWire(c) {
 				rewriters = append(rewriters, wireRewriter{orgCheck: c, at: len(checks)})
 			}
-			redacts := !monitor && stage == StagePre && followsFailOpen(c)
-			if !redacts || rc.Request == nil {
+			// A check that rewrites the request, by a remediation of its own or
+			// because its action is redact, and does not block it.
+			masks := !monitor && stage == StagePre && writtenToWire(c) && parseAction(c.check.Action) != ActionBlock
+			redacts := masks && followsFailOpen(c)
+			if masks {
+				if reason := UnreadableArguments(ctx, requestForChecks(ctx, rc)); reason != "" {
+					return p.refuseKeyPolicyRequest(rc, pol, c, "request_unavailable", "it rewrites the request, and "+reason)
+				}
+			}
+			if !masks || rc.Request == nil {
 				c = keyPolicyRouteCheck(rc, c)
 			} // else it rewrites what it reads of a chat request, as an organization's check does
 			refuses := parseAction(c.check.Action) == ActionBlock || redacts && rc.PassThrough == nil
@@ -698,7 +706,14 @@ func removedTextRemains(ctx context.Context, body []byte, before, after []string
 // remediation_unavailable, before the provider is called, rather than send
 // the client's body unrewritten.
 func (p *GuardrailPlugin) refuseKeyPolicyRewrite(rc *models.RequestContext, pol *tenant.KeyGuardrailPolicy, c orgCheck, err error) pipeline.PluginResult {
-	message := "remediation_unavailable: it rewrites the request, and the gateway cannot write the rewrite into the request it passes through to the provider: " + err.Error()
+	return p.refuseKeyPolicyRequest(rc, pol, c, "remediation_unavailable",
+		"it rewrites the request, and the gateway cannot write the rewrite into the request it passes through to the provider: "+err.Error())
+}
+
+// refuseKeyPolicyRequest refuses a request, 403 code, for check c of pol before
+// the provider is called. message says why, never with request content.
+func (p *GuardrailPlugin) refuseKeyPolicyRequest(rc *models.RequestContext, pol *tenant.KeyGuardrailPolicy, c orgCheck, code, message string) pipeline.PluginResult {
+	message = code + ": " + message
 	threshold := 0.0
 	if c.check != nil {
 		threshold = c.check.ConfidenceThreshold
@@ -713,7 +728,7 @@ func (p *GuardrailPlugin) refuseKeyPolicyRewrite(rc *models.RequestContext, pol 
 	rc.Flags.GuardrailRefused = true
 	rc.Metadata["guardrail_name"] = c.name
 	rc.Metadata["guardrail_action"] = "blocked"
-	return pipeline.ResultError(models.ErrGuardrailBlocked("remediation_unavailable", message))
+	return pipeline.ResultError(models.ErrGuardrailBlocked(code, message))
 }
 
 // getKeyPolicyGuardrail resolves a key-policy check from that policy's own

@@ -8,11 +8,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -252,16 +254,21 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	cleanedHeaders := cleanHeaders(in.Headers)
 
-	// Before the certificate, which can be used once: a call that a limit refuses
-	// can be sent again with it.
-	sent := false
+	// Before the certificate is used: a call that a limit refuses can be sent again
+	// with it, unless it has run out or a later one was used since.
+	var sent atomic.Bool
 	if auth != nil && auth.Admit != nil {
-		done, refusal := auth.Admit(r.Context())
-		if refusal != nil {
+		admitted, done, refusal := auth.Admit(r.Context())
+		switch {
+		case refusal != nil && refusal.HTTPStatus != 0: // no credential to send it with
+			answer(w, refusal.HTTPStatus, refusal.Code)
+			return
+		case refusal != nil:
 			answerLimited(w, refusal)
 			return
 		}
-		defer func() { done(sent) }()
+		defer func() { done(sent.Load()) }()
+		auth = admitted
 	}
 
 	// Server-side effectClassifier is strictly authoritative. Untrusted client
@@ -414,7 +421,10 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id string) {
 		answer(w, 409, "connector_not_connected")
 		return
 	}
-	upstream, err := http.NewRequestWithContext(ctx, in.Method, u.String(), strings.NewReader(string(in.Body)))
+	// Sent from the headers on: a vendor can act on them and answer before it has the
+	// body, and WroteRequest comes only after the whole of it.
+	sending := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }})
+	upstream, err := http.NewRequestWithContext(sending, in.Method, u.String(), strings.NewReader(string(in.Body)))
 	if err != nil {
 		answer(w, 400, "proxy_invalid_request")
 		return
@@ -429,7 +439,6 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id string) {
 		answer(w, 409, "connector_not_connected")
 		return
 	}
-	sent = true
 	resp, err := client.Do(upstream)
 	if err != nil {
 		answer(w, 502, "proxy_upstream_failed")

@@ -48,9 +48,9 @@ func TestToolCallCountsAgree(t *testing.T) {
 			reserve("c", two, 0, 0)
 			finish("a", two, false) // never sent: its place is free again
 			finish("a", two, false) // and is given back once
-			reserve("a", two, -2, 0)
 			reserve("d", two, -1, 0)
 			finish("b", two, true) // sent: it stays counted
+			reserve("b", two, -2, 0)
 			reserve("e", two, 0, 0)
 
 			run := key("tools")
@@ -96,6 +96,56 @@ func TestToolCallCountsAgree(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A caller can keep asking and be refused by a later check each time. Its run's
+// state does not grow by the calls that were never sent.
+func TestToolCallsThatWereNotSentLeaveNothingInTheRun(t *testing.T) {
+	ctx, limits := context.Background(), func(key string) []ToolCallLimit {
+		return []ToolCallLimit{{Key: key, Limit: 2}, {Key: key + ":tool:x", Limit: 2}}
+	}
+	refuse := func(t *testing.T, s ToolCallCounts, key string) {
+		t.Helper()
+		if index, _, err := s.Reserve(ctx, "sent", limits(key), time.Hour); err != nil || index != -1 {
+			t.Fatal(index, err)
+		}
+		if err := s.Finish(ctx, "sent", limits(key), true, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		for n := range 50 {
+			hold := fmt.Sprintf("refused-%d", n)
+			if index, _, err := s.Reserve(ctx, hold, limits(key), time.Hour); err != nil || index != -1 {
+				t.Fatalf("call %d = %d, %v, want a place in the run", n, index, err)
+			}
+			if err := s.Finish(ctx, hold, limits(key), false, time.Hour); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	t.Run("memory", func(t *testing.T) {
+		s := NewMemoryToolCallCounts()
+		refuse(t, s, "{org}:run:calls")
+		if n := len(s.runs["{org}:run:calls"].Value.(*memoryRun).holds); n != 1 {
+			t.Errorf("the run keeps %d calls, want the 1 that was sent", n)
+		}
+	})
+	t.Run("redis", func(t *testing.T) {
+		client, prefix := r7Client(t)
+		key := prefix + "{org}:run:calls"
+		refuse(t, NewToolCallBudgetStore(client), key)
+		state, err := client.Redis().HGetAll(ctx, toolScopeKeys(key)[2]).Result()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for field, value := range state {
+			if value == "void" || value == "held" {
+				t.Errorf("the run keeps %s = %s", field, value)
+			}
+		}
+		if len(state) > 4 {
+			t.Errorf("the run's state has %d fields: %v", len(state), state)
+		}
+	})
 }
 
 // A call can be counted in one minute and refused in the next. Its count goes back

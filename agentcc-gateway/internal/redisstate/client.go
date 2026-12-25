@@ -199,6 +199,17 @@ func (c *Client) Do(fn func(rdb redis.UniversalClient) error) error {
 	return err
 }
 
+// DoAside is Do for a command whose failure is no reason to refuse calls, such as a
+// count that is given back. Nothing of it is recorded in the circuit breaker, which
+// the limits, the credits and the key checks share. While the breaker is open nothing
+// is sent.
+func (c *Client) DoAside(fn func(rdb redis.UniversalClient) error) error {
+	if !c.Available() {
+		return ErrCircuitOpen
+	}
+	return fn(c.rdb)
+}
+
 // askRedis finishes a probe whose caller ended it: the breaker sends one PING
 // on the client's own timeout, and its result counts like that of any command.
 // It does not count once the breaker has closed or opened again since. A
