@@ -194,6 +194,7 @@ func TestScheduledJobIsSubmittedAsItRuns(t *testing.T) {
 		{request("request", `,"metadata":`+ok+`,"Metadata":`+wrong), http.StatusCreated},
 		{request("request", `,"metadata":`+ok) + "," + request("Request", `,"metadata":`+wrong), http.StatusCreated},
 		{request("request", `,"Metadata":`+wrong+`,"METADATA":`+ok), http.StatusCreated},
+		{request("request", `,"metadata":`+ok+`,"Temperature":"hot","TEMPERATURE":0.5`), http.StatusCreated},
 		{request("request", `,"METADATA":`+ok+`,"Metadata":`+wrong), http.StatusBadRequest},
 		{request("request", `,"metadata":`+wrong+`,"Metadata":`+ok), http.StatusBadRequest},
 		{request("Request", `,"metadata":`+ok) + "," + request("request", `,"metadata":`+wrong), http.StatusBadRequest},

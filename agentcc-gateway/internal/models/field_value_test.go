@@ -2,7 +2,10 @@ package models
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -45,6 +48,12 @@ func TestChatFieldsHaveOneSpelling(t *testing.T) {
 		{`"stream":true,"Stream":false`, `"stream":true`},
 		{`"Stream":true,"Background":true,"\u017fession_id":"s","bac\u212aground":true`, ``},
 		{`"Other":1,"other":2`, `"Other":1,"other":2`},
+		{`"Max_Tokens":10,"TEMPERATURE":0.5`, `"max_tokens":10,"temperature":0.5`},
+		{`"max_tokens":10,"Max_Tokens":20,"Other":1`, `"max_tokens":10,"Other":1`},
+		{`"Max_Tokens":20,"max_tokens":10`, `"max_tokens":10`},
+		{`"Model":"other","MODEL":"another"`, ``},
+		{`"stream":true,"Top_K":3,"Stream":false,"top_\u212a":4`, `"stream":true,"top_k":4`},
+		{`"providerOptions":{"Order":1},"provideroptions":{}`, `"providerOptions":{"Order":1}`},
 	} {
 		var req ChatCompletionRequest
 		if err := json.Unmarshal([]byte(`{"model":"m","messages":[],`+tc.in+`}`), &req); err != nil {
@@ -68,6 +77,56 @@ func TestChatFieldsHaveOneSpelling(t *testing.T) {
 	var req ChatCompletionRequest
 	if err := json.Unmarshal([]byte(`{"model":"m","messages":[],"Stream":"yes"}`), &req); err == nil {
 		t.Error("a stream that is not a boolean is refused in every spelling")
+	}
+}
+
+// Each field of the request is read in every spelling, or is known to be read by
+// its exact name only.
+func TestEveryChatFieldHasASpellingRule(t *testing.T) {
+	exactOnly := []string{"model", "messages", "stream"}
+	request := reflect.TypeFor[ChatCompletionRequest]()
+	for i := range request.NumField() {
+		name, _, _ := strings.Cut(request.Field(i).Tag.Get("json"), ",")
+		if n, _ := chatShape.field([]byte(name)); name != "-" && (n >= 0) == slices.Contains(exactOnly, name) {
+			t.Errorf("%s: in chatShape %v, want it there or in exactOnly", name, n >= 0)
+		}
+	}
+	if len(chatShape.Fields) > maxFields {
+		t.Errorf("%d fields, at most %d", len(chatShape.Fields), maxFields)
+	}
+}
+
+// After one pass no field has another spelling, so the decoder reads a body at
+// most twice.
+func TestChatBodyIsRewrittenOnce(t *testing.T) {
+	for _, field := range chatShape.Fields {
+		title := strings.ToUpper(field[:1]) + field[1:]
+		escaped := fmt.Sprintf(`\u%04x%s`, field[0], field[1:])
+		for _, other := range []string{
+			strings.ToUpper(field), title, strings.Replace(field, "s", "\u017f", 1), strings.Replace(field, "k", "\u212a", 1),
+			fmt.Sprintf(`\u%04x%s`, title[0], field[1:]), escaped,
+		} {
+			body := []byte(`{"` + other + `":1,"x":{"` + other + `":2},"` + other + `":3}`)
+			once := ChatOneKey(body)
+			name := field
+			if other == escaped {
+				name = escaped // it is the exact name, and stays as it came
+			}
+			if want := `{"x":{"` + other + `":2},"` + name + `":3}`; string(once) != want {
+				t.Errorf("%s: %s, want %s", body, once, want)
+			}
+			for pos := skipJSONWS(once, 1); once[pos] != '}'; pos = nextJSONMember(once, pos) {
+				keyEnd := skipJSONString(once, pos)
+				var key string
+				if err := json.Unmarshal(once[pos:keyEnd], &key); err != nil {
+					t.Fatal(err)
+				}
+				if n, plain := chatShape.field([]byte(key)); n >= 0 && !plain {
+					t.Errorf("%s: %s still has another spelling", body, once)
+				}
+				pos = skipJSONValue(once, jsonMemberValue(once, keyEnd))
+			}
+		}
 	}
 }
 

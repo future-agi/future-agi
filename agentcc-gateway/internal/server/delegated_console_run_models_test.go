@@ -203,6 +203,7 @@ func TestDelegatedConsoleRunRefusesItsOwnFallbacks(t *testing.T) {
 	}{
 		{"models[]", `{"model":"gpt-4o-mini","models":["gpt-4o"],"messages":[{"role":"user","content":"hi"}]}`, ""},
 		{"Models[] in another case", `{"model":"gpt-4o-mini","Models":["gpt-4o"],"messages":[{"role":"user","content":"hi"}]}`, ""},
+		{"models[] with a long s", `{"model":"gpt-4o-mini","model\u017f":["gpt-4o"],"messages":[{"role":"user","content":"hi"}]}`, ""},
 		{"fallbacks", `{"model":"gpt-4o-mini","fallbacks":["gpt-4o"],"messages":[{"role":"user","content":"hi"}]}`, ""},
 		{"provider options", `{"model":"gpt-4o-mini","providerOptions":{"gateway":{"models":["gpt-4o"]}},"messages":[{"role":"user","content":"hi"}]}`, ""},
 		{"x-agentcc-config", `{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}]}`, `{"fallback":{"models":["gpt-4o"]}}`},

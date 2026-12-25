@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"reflect"
 	"sort"
-	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -35,7 +34,7 @@ func hoistExtraBody(req *models.ChatCompletionRequest) *models.APIError {
 		return nil
 	}
 	var extra map[string]json.RawMessage
-	if !isJSONObject(raw) || json.Unmarshal(raw, &extra) != nil {
+	if !isJSONObject(raw) || json.Unmarshal(models.ChatOneKey(raw), &extra) != nil {
 		return fieldError(CodeInvalidExtraBody, extraBodyKey, "extra_body must be a JSON object")
 	}
 	if _, nested := extra[extraBodyKey]; nested {
@@ -52,9 +51,6 @@ func hoistExtraBody(req *models.ChatCompletionRequest) *models.APIError {
 	}
 	sort.Strings(keys) // the first conflict reported is stable
 	for _, k := range keys {
-		if k != "metadata" && strings.EqualFold(k, "metadata") {
-			continue // it would be read as metadata, which the gateway has already acted on
-		}
 		v := extra[k]
 		cur, set := top[k]
 		switch {

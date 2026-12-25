@@ -31,6 +31,30 @@ var contentPartShape = &KeyShape{
 	In:     map[string]*KeyShape{"image_url": {Fields: []string{"url"}}},
 }
 
+// chatShape has the fields of a chat body that are read under another spelling
+// too: those of ChatCompletionRequest, and those that the gateway or a provider's
+// translation reads from its Extra. The other fields of the request (model,
+// messages, stream, background, session_id) are read by their exact name only.
+var chatShape = &KeyShape{
+	Fields: []string{
+		"temperature", "top_p", "n", "stream_options", "stop", "max_tokens", "max_completion_tokens",
+		"presence_penalty", "frequency_penalty", "logit_bias", "logprobs", "top_logprobs", "user", "seed",
+		"tools", "tool_choice", "parallel_tool_calls", "response_format", "service_tier", "modalities", "audio",
+
+		"metadata", "functions", "function_call", "web_search_options", "search_parameters",
+		"reasoning", "reasoning_effort", "thinking", "thinking_budget", "output_config", "verbosity",
+		"usage", "store", "prompt_cache_key", "safety_identifier", "top_k", "repetition_penalty",
+
+		"extra_body", "provider", "providerOptions", "models", "fallbacks", "route", "plugins",
+		"transforms", "preset", "caching",
+	},
+	OnlyFields: true,
+}
+
+// ChatOneKey returns a chat body, or an extra_body, with each field of chatShape
+// once and under its exact name (OneKeyPerField).
+func ChatOneKey(body []byte) []byte { return OneKeyPerField(body, chatShape) }
+
 // OneKeyPerField returns data, one valid JSON value, with no key repeated in any
 // object (see OnlyFields): of each key the last value stays. In data itself, or
 // in the objects of the list that it is, a field of shape also stays once
@@ -113,7 +137,7 @@ func (w *keyWalk) value(data []byte, pos int, s *KeyShape) int {
 }
 
 const (
-	maxFields = 32 // the most that a KeyShape may name
+	maxFields = 64 // the most that a KeyShape may name
 	manyKeys  = 16 // how many other keys of one object are compared one by one
 )
 
@@ -122,7 +146,7 @@ var keySeed = maphash.MakeSeed()
 func (w *keyWalk) object(data []byte, pos int, s *KeyShape) int {
 	first := len(w.members)
 	changed := false
-	var fields uint32         // the fields seen
+	var fields uint64         // the fields seen
 	var kept [maxFields]int32 // the member that is kept of each, counted from first
 	var others keyTable       // the last member of each other key, when there are many
 	for pos = skipJSONWS(data, pos+1); pos < len(data) && data[pos] != '}'; pos = nextJSONMember(data, pos) {
