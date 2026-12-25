@@ -780,7 +780,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	// stream cut before message_delta reported its output_tokens.
 	output := responsesStreamOutput{blocks: true}
 	// The text the stream sends, for an output check that reads the answer.
-	answer := newSSEAnswer(rc.Flags.AnswerReaders != 0, anthropicStreamDelta)
+	answer := newSSEAnswer(rc.Flags.AnswerReaders != 0, anthropicStreamDecoder())
 	// A stream that a blocking check on the answer reads is held until the
 	// checks have passed the whole answer (heldStream).
 	var held *heldStream

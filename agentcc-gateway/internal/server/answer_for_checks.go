@@ -74,9 +74,9 @@ func giveChecksTheAnswer(rc *models.RequestContext, answer *models.ChatCompletio
 
 // giveChecksTheStreamedAnswer puts the answer a stream sent, as capture
 // assembled it, on rc.Response, after the handler set the stream's usage
-// there. A stream that sent no text leaves rc as it is.
+// there. A stream that sent nothing that a check reads leaves rc as it is.
 func giveChecksTheStreamedAnswer(rc *models.RequestContext, capture *streamCapture) {
-	if !capture.hasText() {
+	if !capture.hasText() && !capture.hasMoreThanText() {
 		return
 	}
 	if rc.Response == nil {
@@ -96,8 +96,8 @@ const maxSSELineBytes = 4 << 20
 
 // sseAnswer assembles the answer of a server-sent-event stream the gateway
 // relays as the provider sent it. Each data line goes through decode, which
-// turns the event into a canonical chunk (its text, or its finish reason),
-// and the chunks go to a streamCapture, under its bound. It is nil when no
+// turns the event into a canonical chunk (its text, a part of a call, or its finish
+// reason), and the chunks go to a streamCapture, under its bound. It is nil when no
 // check reads the answer, and its methods are safe on nil.
 type sseAnswer struct {
 	capture *streamCapture
@@ -185,101 +185,174 @@ func textChunk(index int, text string) models.StreamChunk {
 	return models.StreamChunk{Choices: []models.StreamChoice{{Index: index, Delta: models.Delta{Content: &text}}}}
 }
 
+// callsChunk is parts of the calls that choice 0 makes. The index of a part tells the
+// calls of an answer apart.
+func callsChunk(parts ...models.ToolCallDelta) models.StreamChunk {
+	return models.StreamChunk{Choices: []models.StreamChoice{{Delta: models.Delta{ToolCalls: parts}}}}
+}
+
+// argumentsPart is more of the arguments of the call at index. When the start of that
+// call was never sent, the call has no name, and the checks refuse it as one that
+// cannot be read.
+func argumentsPart(index int, arguments string) models.ToolCallDelta {
+	return models.ToolCallDelta{Index: index, Function: &models.FunctionCallDelta{Arguments: arguments}}
+}
+
 func finishChunk(index int, finish string) models.StreamChunk {
 	return models.StreamChunk{Choices: []models.StreamChoice{{Index: index, FinishReason: &finish}}}
 }
 
-// anthropicStreamDelta decodes one event of a Messages API stream: a text
-// delta, or the message's stop reason. Tool input and thinking deltas are not
-// assembled, as on a chat stream.
-func anthropicStreamDelta(data []byte) (models.StreamChunk, bool) {
-	var ev struct {
-		Type  string `json:"type"`
-		Delta struct {
-			Type       string `json:"type"`
-			Text       string `json:"text"`
-			StopReason string `json:"stop_reason"`
-		} `json:"delta"`
-	}
-	if json.Unmarshal(data, &ev) != nil {
+// anthropicStreamDecoder decodes the events of one Messages API stream: each text
+// delta, the start and the parts of each tool call, and the message's stop reason.
+// Thinking deltas are not assembled, as on a chat stream, nor are the tools that the
+// provider runs itself, as in an answer that is not streamed.
+func anthropicStreamDecoder() func(data []byte) (models.StreamChunk, bool) {
+	runsItself := map[int]bool{} // blocks that are no call of the caller's tool
+	return func(data []byte) (models.StreamChunk, bool) {
+		var ev struct {
+			Type         string `json:"type"`
+			Index        int    `json:"index"`
+			ContentBlock struct {
+				Type  string          `json:"type"`
+				ID    string          `json:"id"`
+				Name  string          `json:"name"`
+				Input json.RawMessage `json:"input"`
+			} `json:"content_block"`
+			Delta struct {
+				Type        string `json:"type"`
+				Text        string `json:"text"`
+				PartialJSON string `json:"partial_json"`
+				StopReason  string `json:"stop_reason"`
+			} `json:"delta"`
+		}
+		if json.Unmarshal(data, &ev) != nil {
+			return models.StreamChunk{}, false
+		}
+		switch {
+		case ev.Type == "content_block_start" && ev.ContentBlock.Type == "tool_use":
+			input := string(ev.ContentBlock.Input)
+			if input == "{}" {
+				input = "" // its parts follow
+			}
+			return callsChunk(models.ToolCallDelta{Index: ev.Index, ID: ev.ContentBlock.ID, Type: "function",
+				Function: &models.FunctionCallDelta{Name: ev.ContentBlock.Name, Arguments: input}}), true
+		case ev.Type == "content_block_start":
+			runsItself[ev.Index] = true
+		case ev.Type == "content_block_delta" && ev.Delta.Type == "input_json_delta" && ev.Delta.PartialJSON != "" && !runsItself[ev.Index]:
+			return callsChunk(argumentsPart(ev.Index, ev.Delta.PartialJSON)), true
+		case ev.Type == "content_block_delta" && ev.Delta.Type == "text_delta" && ev.Delta.Text != "":
+			return textChunk(0, ev.Delta.Text), true
+		case ev.Type == "message_delta" && ev.Delta.StopReason != "":
+			return finishChunk(0, anthropicprov.FinishReason(ev.Delta.StopReason)), true
+		}
 		return models.StreamChunk{}, false
 	}
-	switch {
-	case ev.Type == "content_block_delta" && ev.Delta.Type == "text_delta" && ev.Delta.Text != "":
-		return textChunk(0, ev.Delta.Text), true
-	case ev.Type == "message_delta" && ev.Delta.StopReason != "":
-		return finishChunk(0, anthropicprov.FinishReason(ev.Delta.StopReason)), true
-	}
-	return models.StreamChunk{}, false
 }
 
-// genaiStreamDelta decodes one event of a streamGenerateContent stream: each
-// candidate's text, at the candidate's own index, and its finish reason.
-// Thought summaries are kept out of the text, as a chat answer keeps them out
-// of its content.
-func genaiStreamDelta(data []byte) (models.StreamChunk, bool) {
-	var ev struct {
-		Candidates []struct {
-			Index   *int `json:"index"`
-			Content struct {
-				Parts []struct {
-					Text    string `json:"text"`
-					Thought bool   `json:"thought"`
-				} `json:"parts"`
-			} `json:"content"`
-			FinishReason string `json:"finishReason"`
-		} `json:"candidates"`
-	}
-	if json.Unmarshal(data, &ev) != nil || len(ev.Candidates) == 0 {
-		return models.StreamChunk{}, false
-	}
-	var chunk models.StreamChunk
-	for i, candidate := range ev.Candidates {
-		choice := models.StreamChoice{Index: i}
-		if candidate.Index != nil {
-			choice.Index = *candidate.Index
+// genaiStreamDecoder decodes the events of one streamGenerateContent stream: each
+// candidate's text and calls, at the candidate's own index, and its finish reason.
+// Gemini sends a call whole, in one part. Thought summaries are kept out of the text,
+// as a chat answer keeps them out of its content.
+func genaiStreamDecoder() func(data []byte) (models.StreamChunk, bool) {
+	calls := map[int]int{} // how many each candidate has made
+	return func(data []byte) (models.StreamChunk, bool) {
+		var ev struct {
+			Candidates []struct {
+				Index   *int `json:"index"`
+				Content struct {
+					Parts []struct {
+						Text         string `json:"text"`
+						Thought      bool   `json:"thought"`
+						FunctionCall *struct {
+							ID   string          `json:"id"`
+							Name string          `json:"name"`
+							Args json.RawMessage `json:"args"`
+						} `json:"functionCall"`
+					} `json:"parts"`
+				} `json:"content"`
+				FinishReason string `json:"finishReason"`
+			} `json:"candidates"`
 		}
-		var text strings.Builder
-		for _, part := range candidate.Content.Parts {
-			if !part.Thought {
-				text.WriteString(part.Text)
+		if json.Unmarshal(data, &ev) != nil || len(ev.Candidates) == 0 {
+			return models.StreamChunk{}, false
+		}
+		var chunk models.StreamChunk
+		for i, candidate := range ev.Candidates {
+			choice := models.StreamChoice{Index: i}
+			if candidate.Index != nil {
+				choice.Index = *candidate.Index
 			}
+			var text strings.Builder
+			for _, part := range candidate.Content.Parts {
+				if !part.Thought {
+					text.WriteString(part.Text)
+				}
+				if call := part.FunctionCall; call != nil {
+					choice.Delta.ToolCalls = append(choice.Delta.ToolCalls, models.ToolCallDelta{Index: calls[choice.Index], ID: call.ID, Type: "function",
+						Function: &models.FunctionCallDelta{Name: call.Name, Arguments: string(call.Args)}})
+					calls[choice.Index]++
+				}
+			}
+			if text.Len() > 0 {
+				content := text.String()
+				choice.Delta.Content = &content
+			}
+			if candidate.FinishReason != "" {
+				finish := geminiprov.FinishReason(candidate.FinishReason)
+				choice.FinishReason = &finish
+			}
+			chunk.Choices = append(chunk.Choices, choice)
 		}
-		if text.Len() > 0 {
-			content := text.String()
-			choice.Delta.Content = &content
-		}
-		if candidate.FinishReason != "" {
-			finish := geminiprov.FinishReason(candidate.FinishReason)
-			choice.FinishReason = &finish
-		}
-		chunk.Choices = append(chunk.Choices, choice)
+		return chunk, true
 	}
-	return chunk, true
 }
 
 // responsesStreamDecoder decodes the events of one Responses API stream: each
-// output_text delta, and the finish at response.completed (or
-// response.incomplete), with the completed response's text when the stream
-// sent no delta. Refusal and reasoning deltas are not assembled.
+// output_text delta, the start and the parts of each call, and the finish at
+// response.completed (or response.incomplete), with what the completed response has and
+// the stream did not send: its text, or a call. Refusal and reasoning deltas are not
+// assembled, nor are the tools that the provider runs itself.
 func responsesStreamDecoder() func(data []byte) (models.StreamChunk, bool) {
 	sawText := false
+	calls := map[string]int{} // the index of each call, by the id of its item
+	start := func(call openai.ResponsesCall) models.ToolCallDelta {
+		index := len(calls)
+		calls[call.ItemID] = index
+		return models.ToolCallDelta{Index: index, ID: call.ID, Type: call.Type,
+			Function: &models.FunctionCallDelta{Name: call.Function.Name, Arguments: call.Function.Arguments}}
+	}
 	return func(data []byte) (models.StreamChunk, bool) {
 		var ev struct {
 			Type     string          `json:"type"`
-			Delta    string          `json:"delta"`
+			Delta    json.RawMessage `json:"delta"`
+			ItemID   string          `json:"item_id"`
+			Item     json.RawMessage `json:"item"`
 			Response json.RawMessage `json:"response"`
 		}
 		if json.Unmarshal(data, &ev) != nil {
 			return models.StreamChunk{}, false
 		}
+		var delta string
+		_ = json.Unmarshal(ev.Delta, &delta) // no text in the events that are not read
 		switch ev.Type {
 		case "response.output_text.delta":
-			if ev.Delta == "" {
+			if delta == "" {
 				return models.StreamChunk{}, false
 			}
 			sawText = true
-			return textChunk(0, ev.Delta), true
+			return textChunk(0, delta), true
+		case "response.output_item.added":
+			if call, ok := openai.ResponsesCallOf(ev.Item); ok {
+				return callsChunk(start(call)), true
+			}
+		case "response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
+			if delta != "" {
+				index, announced := calls[ev.ItemID]
+				if !announced {
+					index = len(calls)
+				}
+				return callsChunk(argumentsPart(index, delta)), true
+			}
 		case "response.completed", "response.incomplete":
 			finish := "stop"
 			if ev.Type == "response.incomplete" {
@@ -289,6 +362,11 @@ func responsesStreamDecoder() func(data []byte) (models.StreamChunk, bool) {
 			if !sawText {
 				if text := openai.ResponsesStreamAnswerText(ev.Response); text != "" {
 					chunk.Choices[0].Delta.Content = &text
+				}
+			}
+			for _, call := range openai.ResponsesCallsOf(ev.Response) {
+				if _, seen := calls[call.ItemID]; !seen {
+					chunk.Choices[0].Delta.ToolCalls = append(chunk.Choices[0].Delta.ToolCalls, start(call))
 				}
 			}
 			return chunk, true

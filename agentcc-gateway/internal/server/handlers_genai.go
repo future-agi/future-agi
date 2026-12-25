@@ -562,7 +562,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	var usage genaifmt.StreamUsageScanner
 	var outputChars int
 	// The text the stream sends, for an output check that reads the answer.
-	answer := newSSEAnswer(rc.Flags.AnswerReaders != 0, genaiStreamDelta)
+	answer := newSSEAnswer(rc.Flags.AnswerReaders != 0, genaiStreamDecoder())
 	// A stream that a blocking check on the answer reads is held until the
 	// checks have passed the whole answer (heldStream).
 	var held *heldStream
