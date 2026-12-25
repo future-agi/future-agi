@@ -42,12 +42,19 @@ no test is not listed here as a feature.
   client's tool message to Claude, Bedrock, Gemini and Cohere. Both lost the
   picture without a word. A chat client's request to an OpenAI-compatible
   provider goes on as it was sent.
+- A request that was answered without its picture before is not refused for the
+  picture now. Where the picture was lost until now, it is sent only to a model
+  that the model catalogue knows to take pictures, or that the organization
+  marked with Vision in its Model Database, in a format that the provider takes
+  (PNG, JPEG and WebP, and GIF except to Gemini), up to 5 MB, and carried in the
+  request itself. Otherwise the request goes out as before and the answer names
+  `image_unsupported` or `image`.
 - `is_error` of a tool result, and `error` in a `functionResponse`, now reach the
   providers that have a field for it: Claude, Claude and Nova on Bedrock, and
   Gemini. For the others the answer names `is_error` in
   `x-agentcc-translation-drops`.
-- Cohere gets the pictures of a user message. It was sent only the text before; a
-  Cohere model that takes no pictures now refuses the request.
+- Cohere's models with vision get the pictures of a user message. They were sent
+  only the text before. For Cohere's other models the answer names the loss.
 - A document, audio or video in a tool result is refused as before.
 - A picture counts as input, also in the hold for a managed price.
 

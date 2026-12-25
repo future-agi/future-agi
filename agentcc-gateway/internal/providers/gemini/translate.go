@@ -501,7 +501,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	// tool_call_id), yet Gemini still needs functionResponse.Name to match the
 	// originating functionCall.Name. Hence the established id->name fallback.
 	toolCallNames := make(map[string]string)
-	messages := req.Messages
+	messages, _ := models.PicturesFor(models.RouteGemini, req)
 	if !takesResultMedia(model) {
 		messages = common.PicturesAfterToolResults(messages)
 	}

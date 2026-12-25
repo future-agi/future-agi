@@ -84,15 +84,24 @@ func TestToolResultsKeepTheirPicturesAndErrors(t *testing.T) {
 			`{"toolResult":{"toolUseId":"call_2","content":[{"text":"no such file"}],"status":"error"}}`}, ""},
 		{"Messages to another model on Converse", "us.meta.llama-test-v1:0", amazon(converseAnswer), "/v1/messages", messages, []string{
 			`{"toolResult":{"toolUseId":"call_2","content":[{"text":"no such file"}]}}`}, "is_error"},
-		{"Messages to Cohere", "command-test", command, "/v1/messages", messages, []string{
+		{"Messages to Cohere", "command-a-vision-test", command, "/v1/messages", messages, []string{
 			`{"role":"user","content":[{"type":"text","text":"From the result of tool call call_1:"},` + imageURL + `,{"type":"text","text":"and now?"}]}`}, "is_error"},
-		{"GenAI to Claude", "claude-test", claude, "/v1beta/models/MODEL:generateContent", genai, []string{
+		{"GenAI to Claude", "claude-haiku-4-5", claude, "/v1beta/models/MODEL:generateContent", genai, []string{
 			`"content":[{"type":"text","text":"{\"output\":\"done\"}"},{"type":"image",` + source + `}]}`,
 			`"content":[{"type":"text","text":"{\"error\":\"no such file\"}"}],"is_error":true}`}, ""},
-		{"GenAI to OpenAI", "other-model", openai, "/v1beta/models/MODEL:generateContent", genai, []string{`{"image_url":{"url":"data:image/png;base64,` + pixel + `"},"type":"image_url"}]}]`}, "is_error"},
+		{"GenAI to OpenAI", "gpt-4o", openai, "/v1beta/models/MODEL:generateContent", genai, []string{`{"image_url":{"url":"data:image/png;base64,` + pixel + `"},"type":"image_url"}]}]`}, "is_error"},
 		{"chat to Claude", "claude-test", claude, "/v1/chat/completions", chat, []string{
 			`{"type":"tool_result","tool_use_id":"call_1","content":[{"type":"text","text":"done"},{"type":"image",` + source + `}]}`}, ""},
 		{"chat to Gemini 3", "gemini-3.8-flash", google, "/v1/chat/completions", chat, []string{`"parts":[{"inlineData":{"mimeType":"image/png","data":"` + pixel + `"}}]`}, ""},
+		// These were answered before, without the picture. They still are where the
+		// provider would refuse it, and the answer names it.
+		{"Messages to a Cohere model for text", "command-r-test", command, "/v1/messages", messages, []string{`{"role":"user","content":"and now?"}`}, "is_error,image"},
+		{"chat to a Cohere model for text", "command-r-test", command, "/v1/chat/completions", chat, []string{`{"role":"tool","content":"done","tool_call_id":"call_1"}`}, "image_unsupported"},
+		{"GenAI to a model that nobody knows", "other-model", openai, "/v1beta/models/MODEL:generateContent", genai, []string{`{"role":"tool","content":[{"text":"{\"output\":\"done\"}","type":"text"}]`}, "image_unsupported,is_error"},
+		{"GenAI to another model on Converse", "us.meta.llama-test-v1:0", amazon(converseAnswer), "/v1beta/models/MODEL:generateContent", genai, []string{`"content":[{"text":"{\"output\":\"done\"}"}]`}, "image_unsupported,is_error"},
+		{"chat to Claude, a picture type that it has not", "claude-test", claude, "/v1/chat/completions", strings.Replace(chat, "image/png", "image/tiff", 1), []string{`"content":[{"type":"text","text":"done"}]`}, "image_unsupported"},
+		{"chat to Claude, a picture behind an address", "claude-test", claude, "/v1/chat/completions", strings.Replace(chat, "data:image/png;base64,"+pixel, "https://example.invalid/a.png", 1), []string{`"content":[{"type":"text","text":"done"}]`}, "image_unsupported"},
+		{"chat to Gemini, a picture type that it has not", "gemini-2.5-flash", google, "/v1/chat/completions", strings.Replace(chat, "image/png", "image/gif", 1), []string{`"response":{"result":"done"}}}]`}, "image_unsupported"},
 		{"chat to OpenAI is sent as it is", "other-model", openai, "/v1/chat/completions", chat, []string{
 			`{"role":"tool","content":[{"type":"text","text":"done"},` + imageURL + `],"tool_call_id":"call_1"}]`}, ""},
 	} {
@@ -121,6 +130,9 @@ func TestToolResultsKeepTheirPicturesAndErrors(t *testing.T) {
 					if !strings.Contains(sent, want) {
 						t.Errorf("sent %s\nwant %s", sent, want)
 					}
+				}
+				if strings.Contains(tc.drops, "image") && (strings.Contains(sent, pixel) || strings.Contains(sent, "example.invalid")) {
+					t.Errorf("sent the picture that it names: %s", sent)
 				}
 				if strings.Contains(sent, `"is_error"`) != (strings.Contains(strings.Join(tc.want, ""), `"is_error"`)) {
 					t.Errorf("is_error in %s", sent)

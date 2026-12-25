@@ -171,7 +171,8 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 	}
 	cr.InferenceConfig = cfg
 
-	for _, msg := range req.Messages {
+	messages, _ := models.PicturesFor(models.RouteBedrock, req)
+	for _, msg := range messages {
 		if msg.Role == "system" {
 			if text := extractTextContent(msg.Content); text != "" {
 				cr.System = append(cr.System, converseSystemMsg{Text: text})

@@ -8,25 +8,36 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb/orgdb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/cohere"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 // leaveOutWhatTheModelLacks keeps a request that was translated from another API
-// answerable. The translation carries the schema that the answer should follow.
-// A model that is not known to take one, or not such a one, would refuse the
-// whole request for it. Then the request goes without the schema, and the answer
-// names it. An organization can say that its model takes one, in its Model
-// Database. A chat client's own request is never changed here.
+// answerable. The translation carries the schema that the answer should follow,
+// and a Gemini client's pictures in function responses. A model that is not
+// known to take them, or not such a schema, would refuse the whole request for
+// it. Then the request goes without, and the answer names what was left out. An
+// organization can say what its model takes, in its Model Database. A chat
+// client's own request is never changed here.
 func (h *Handlers) leaveOutWhatTheModelLacks(rc *models.RequestContext, req *models.ChatCompletionRequest, orgCfg *tenant.OrgConfig) {
 	if req == nil || req.TranslatedFrom == "" {
 		return
+	}
+	info := h.modelOf(rc, req, orgCfg)
+	if req.TranslatedFrom == "google" && !(info != nil && info.Capabilities.Vision) && !(info == nil && models.KnownForPictures(req.Model)) {
+		var left bool
+		if req.Messages, left = models.WithoutResultPictures(req.Messages); left {
+			h.nameLeftOut(rc, "image_unsupported")
+		}
 	}
 	schema := models.AnswerSchema(req.ResponseFormat)
 	if schema == nil {
 		return
 	}
-	info := h.modelOf(rc, req, orgCfg)
-	if info != nil && info.Capabilities.ResponseSchema && schemaRootFits(schema, req.Model) && !h.apiWithoutSchemas(rc) {
+	provider, _ := h.servingProvider(rc)
+	_, isCohere := provider.(*cohere.Provider) // its translation knows what Cohere takes
+	if takes := info != nil && info.Capabilities.ResponseSchema || info == nil && isCohere; takes && schemaRootFits(schema, req.Model) && !apiWithoutSchemas(provider) {
 		return
 	}
 	req.ResponseFormat = nil
@@ -34,16 +45,18 @@ func (h *Handlers) leaveOutWhatTheModelLacks(rc *models.RequestContext, req *mod
 		// The client asked for JSON besides, which a model without schemas can do.
 		req.ResponseFormat = &models.ResponseFormat{Type: "json_object"}
 	}
-	rc.TranslationDrops = append(slices.Clone(rc.TranslationDrops), "response_schema_unsupported")
+	h.nameLeftOut(rc, "response_schema_unsupported")
+}
+
+func (h *Handlers) nameLeftOut(rc *models.RequestContext, name string) {
+	rc.TranslationDrops = append(slices.Clone(rc.TranslationDrops), name)
 	rc.SetRouteDrops(nil) // into the metadata, from where a cached answer reads them
 }
 
-// apiWithoutSchemas reports whether the request goes to an API that has JSON
-// mode only, whatever its models can do elsewhere:
+// apiWithoutSchemas reports whether the provider's API has JSON mode only, whatever its models can do elsewhere:
 // https://api-docs.deepseek.com/api/create-chat-completion
 // https://docs.z.ai/api-reference/llm/chat-completion
-func (h *Handlers) apiWithoutSchemas(rc *models.RequestContext) bool {
-	provider, _ := h.servingProvider(rc)
+func apiWithoutSchemas(provider providers.Provider) bool {
 	if typed, ok := provider.(interface{ ConfiguredType() string }); ok {
 		switch strings.ToLower(typed.ConfiguredType()) {
 		case "deepseek", "zai":

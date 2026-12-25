@@ -54,6 +54,7 @@ var chatParams = []chatParam{
 	}},
 	{"input_audio", hasPart("input_audio")},
 	{"file", hasPart("file")},
+	{"image", hasPart("image_url")},
 }
 
 // BedrockTakesResultStatus reports whether the model takes the status of a tool
@@ -83,19 +84,19 @@ func extraSet(name string) func(*ChatCompletionRequest) bool {
 // a response-cache hit, which reports about the request it answers.
 var omittedParams = map[ChatRoute]map[string]bool{
 	RouteResponses: names("stop", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias", "n",
-		"prediction", "web_search_options", "is_error"),
-	RouteChat: names("is_error"),
+		"prediction", "web_search_options", "is_error", "image"),
+	RouteChat: names("is_error", "image"),
 	RouteMessages: names("json_schema", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio"),
+		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "image"),
 	RouteMiniMax: names("json_schema", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier", "input_audio"),
+		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier", "input_audio", "image"),
 	RouteBedrock: names("json_schema", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error"),
+		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image"),
 	RouteGemini: names("seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "thinking", "verbosity", "service_tier"),
+		"prediction", "web_search_options", "thinking", "verbosity", "service_tier", "image"),
 	RouteCohere: names("seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "json_schema", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier",
-		"parallel_tool_calls", "is_error", "input_audio", "file"),
+		"parallel_tool_calls", "is_error", "input_audio", "file", "image"),
 }
 
 // someSent holds the settings on a route's list of which the provider takes some
@@ -129,6 +130,11 @@ func OmittedParams(route ChatRoute, req *ChatCompletionRequest) []string {
 	for _, param := range chatParams {
 		if sent := someSent[route][param.name]; sent != nil && sent(req) {
 			continue
+		}
+		if param.name == "image" { // which one goes depends on the route
+			if _, left := PicturesFor(route, req); !left {
+				continue
+			}
 		}
 		if omitted[param.name] && param.set(req) {
 			params = append(params, param.name)

@@ -195,7 +195,8 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 	// Extract system messages and convert remaining messages.
 	var systemParts []string
 	merged := false // the last message holds several, and its Content is ours to extend
-	for _, msg := range req.Messages {
+	messages, _ := models.PicturesFor(models.RouteBedrock, req)
+	for _, msg := range messages {
 		if msg.Role == "system" {
 			text := extractTextContent(msg.Content)
 			if text != "" {
