@@ -27,9 +27,8 @@ import {
   noLiveTerminalText,
 } from "../lib/routeCapabilities";
 import {
-  folderLookup,
-  folderMissing,
   formatSeconds,
+  isFolderGone,
   timeLimits,
   timeoutChoices,
   WORKSPACE_ROOT,
@@ -381,10 +380,10 @@ export default function InteractiveTerminal({
             }
           } else if (exit.exitCode === 126 && folder) {
             // Nothing can start in a folder that was deleted meanwhile.
-            const gone = await api
-              .listFiles(sandbox.id, folderLookup(folder).parent)
-              .then((listing) => folderMissing(folder, listing))
-              .catch((error) => error?.status === 404);
+            const gone = await isFolderGone(
+              (at) => api.listFiles(sandbox.id, at),
+              folder,
+            ).catch(() => false);
             if (gone) {
               appendLine(
                 "system",
