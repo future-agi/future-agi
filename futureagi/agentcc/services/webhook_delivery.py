@@ -70,16 +70,19 @@ MAX_OPEN_POSTS_PER_ORG = 4
 # A POST that fails after at least this long is a slow failure: it held its place
 # for up to TOTAL_POST_SECONDS and brought nothing.
 SLOW_POST_SECONDS = 5
-# The most POSTs that are open to the webhooks with this many slow failures in a
-# row or more, and to those of one organization. Among all of them, one since
-# SLOW_LATELY_SECONDS or less counts as one in a row, whatever came after it. So URLs
-# that never answer leave room for those that fail now and then, and both leave room
-# for the others. An organization keeps its places for its own that work again.
+# The most POSTs that are open to the slow webhooks, and to those with this many slow
+# failures in a row or more. So the webhooks that work keep half of the places, and
+# URLs that never answer leave some of the other half to those that work again.
+# In one organization the row alone decides, from the first failure on.
 SLOW_LIMITS = (
     # in a row, open, open for one organization
-    (1, 9, 3),
-    (5, 6, 2),
+    (1, 6, 3),
+    (5, 4, 2),
 )
+# A slow webhook is one with a slow failure in SLOW_LATELY_SECONDS and one in
+# SLOW_ONE_IN or more among its last SLOW_LOOKS_BACK POSTs.
+SLOW_LOOKS_BACK = 16
+SLOW_ONE_IN = 4
 SLOW_LATELY_SECONDS = 10 * 60
 # The slow failures of a webhook that gets no event for this long are forgotten.
 # They are only kept in the cache: without it a run knows those it saw itself.
@@ -95,6 +98,9 @@ MAX_EVENTS_PER_LOOK_AND_WEBHOOK = 20
 STORE_AGAIN_SECONDS = 10
 
 
+REQUEST_TIMEOUT_ERROR = "webhook_request_timeout"
+
+
 def fixed_webhook_error(exc: Exception) -> str:
     """Map a webhook delivery or validation exception to a fixed error code.
 
@@ -102,7 +108,7 @@ def fixed_webhook_error(exc: Exception) -> str:
     string, credentials, or upstream response details.
     """
     if isinstance(exc, (http_requests.Timeout, TimeoutError)):
-        return "webhook_request_timeout"
+        return REQUEST_TIMEOUT_ERROR
     if isinstance(exc, http_requests.exceptions.SSLError):
         return "webhook_tls_error"
     if isinstance(exc, http_requests.TooManyRedirects):
@@ -343,44 +349,60 @@ def _slow_key(webhook_id):
 
 
 class _SlowFailures:
-    """How many of each webhook's last POSTs in a row were slow failures, and when
-    the last one was. An accepted event or a fast failure ends the row, and leaves
-    the time: a URL that answers only some of its requests is slow in between too.
+    """Which of each webhook's last SLOW_LOOKS_BACK POSTs were slow failures, and
+    when the last one was.
 
-    The runs share them in the cache. They only decide who goes first: after an
-    error of the cache a run goes on with those it saw, and asks no more."""
+    A webhook that ends one request late now and then is not a slow one, however
+    often it gets events: a quarter of its last POSTs have to be. The runs share this
+    in the cache. It only decides who goes first: after an error of the cache a run
+    goes on with what it saw and asks no more."""
+
+    _SLOW, _OTHER = "x", "."
 
     def __init__(self):
-        # By webhook: how many in a row, and when the last one ended.
-        self._known: dict[Any, tuple[int, float]] = {}
+        # By webhook: a letter for each POST, the newest last, and when the last
+        # slow failure ended.
+        self._known: dict[Any, tuple[str, float]] = {}
         self._changed: set[Any] = set()
-        self._cache_is_away = False
+        self.cache_is_away = False
 
     def in_a_row(self, webhook_id):
-        return self._known.get(webhook_id, (0, 0))[0]
+        posts, _ = self._known.get(webhook_id, ("", 0))
+        return len(posts) - len(posts.rstrip(self._SLOW))
 
     def of(self, webhook_id):
-        """Those in a row, and at least one for a while after the last."""
-        in_a_row, last = self._known.get(webhook_id, (0, 0))
+        """Those in a row when they are many, else 1 for a slow webhook and 0 for
+        any other."""
+        in_a_row = self.in_a_row(webhook_id)
+        if in_a_row >= SLOW_LIMITS[-1][0]:
+            return in_a_row
+        posts, last = self._known.get(webhook_id, ("", 0))
+        often = 0 < len(posts) <= posts.count(self._SLOW) * SLOW_ONE_IN
         lately = timezone.now().timestamp() - last < SLOW_LATELY_SECONDS
-        return max(in_a_row, int(lately))
+        return int(often and lately)
 
     def count(self, webhook_id, slow_failure):
-        in_a_row, last = self._known.get(webhook_id, (0, 0))
+        known = posts, last = self._known.get(webhook_id, ("", 0))
+        posts += self._SLOW if slow_failure else self._OTHER
         if slow_failure:
-            self._known[webhook_id] = in_a_row + 1, timezone.now().timestamp()
-        elif in_a_row:
-            self._known[webhook_id] = 0, last
-        else:
-            return
-        self._changed.add(webhook_id)
+            last = timezone.now().timestamp()
+        self._known[webhook_id] = posts[-SLOW_LOOKS_BACK:], last
+        # So one that always works is written to the cache a few times only.
+        if self._known[webhook_id] != known:
+            self._changed.add(webhook_id)
 
     def read(self, webhook_ids):
         keys = {pk: _slow_key(pk) for pk in webhook_ids}
         kept = self._ask("get_many", keys.values())
         if kept is not None:
             for pk, key in keys.items():
-                self._known[pk] = tuple(kept.get(key, (0, 0)))
+                self._known[pk] = tuple(kept.get(key, ("", 0)))
+
+    def assume(self, webhook_ids):
+        """Take webhooks of which nothing is known for slow ones."""
+        for pk in webhook_ids:
+            if pk not in self._known:
+                self._known[pk] = self._SLOW, timezone.now().timestamp()
 
     def keep(self):
         changed = {_slow_key(pk): self._known[pk] for pk in self._changed}
@@ -389,12 +411,12 @@ class _SlowFailures:
             self._ask("set_many", changed, SLOW_FOR_SECONDS)
 
     def _ask(self, call, *args):
-        if self._cache_is_away:
+        if self.cache_is_away:
             return None
         try:
             return getattr(cache, call)(*args)
         except Exception as exc:  # noqa: BLE001 - it only decides who goes first
-            self._cache_is_away = True
+            self.cache_is_away = True
             logger.warning("webhook_slow_failures_unavailable", error=str(exc))
             return None
 
@@ -465,6 +487,16 @@ class _Senders:
             self._looked_at = now
             self._read(due.exclude(webhook_id__in=self._busy()))
             self._slow_failures.read(self._waiting)
+            if self._slow_failures.cache_is_away:
+                self._slow_failures.assume(
+                    self._queryset.filter(
+                        webhook_id__in=list(self._waiting),
+                        last_error=REQUEST_TIMEOUT_ERROR,
+                    )
+                    .order_by()
+                    .values_list("webhook_id", flat=True)
+                    .distinct()
+                )
         return bool(self._waiting)
 
     def _read(self, due):
@@ -479,39 +511,45 @@ class _Senders:
 
     def start(self):
         """Open a POST for every waiting webhook that may have one now."""
+        may_open = self._who_may_open()
         for webhook_id in list(self._waiting):
             if len(self._open) >= MAX_OPEN_POSTS:
                 return
-            if not self._may_open(webhook_id):
+            if not may_open(webhook_id):
                 continue
             events = self._waiting.pop(webhook_id)
             while events and webhook_id not in self._unreachable:
                 if self._open_post(events.popleft()):
+                    may_open = self._who_may_open()
                     break
             if events and webhook_id not in self._unreachable:
                 self._waiting[webhook_id] = events
 
-    def _may_open(self, webhook_id):
-        org_id = self._waiting[webhook_id][0].organization_id
-        open_events = [event for event, _ in self._open.values()]
-        if any(event.webhook_id == webhook_id for event in open_events):
-            return False
-        of_org = [event for event in open_events if event.organization_id == org_id]
-        if len(of_org) >= MAX_OPEN_POSTS_PER_ORG:
-            return False
+    def _who_may_open(self):
+        """Says of a waiting webhook whether it may have a POST beside those that are
+        open now. They are counted once: many webhooks can wait."""
         of, in_a_row = self._slow_failures.of, self._slow_failures.in_a_row
+        open_ids, of_org, slow, slow_of_org = set(), Counter(), Counter(), Counter()
+        for event, _ in self._open.values():
+            pk, org_id = event.webhook_id, event.organization_id
+            open_ids.add(pk)
+            of_org[org_id] += 1
+            for at_least, _limit, _limit_of_org in SLOW_LIMITS:
+                slow[at_least] += of(pk) >= at_least
+                slow_of_org[org_id, at_least] += in_a_row(pk) >= at_least
 
-        def room(events, slow_failures, at_least, limit):
-            if slow_failures(webhook_id) < at_least:
-                return True
-            slow = [slow_failures(event.webhook_id) >= at_least for event in events]
-            return sum(slow) < limit
+        def may_open(webhook_id):
+            org_id = self._waiting[webhook_id][0].organization_id
+            if webhook_id in open_ids or of_org[org_id] >= MAX_OPEN_POSTS_PER_ORG:
+                return False
+            many, row = of(webhook_id), in_a_row(webhook_id)
+            return all(
+                (many < at_least or slow[at_least] < limit)
+                and (row < at_least or slow_of_org[org_id, at_least] < limit_of_org)
+                for at_least, limit, limit_of_org in SLOW_LIMITS
+            )
 
-        return all(
-            room(open_events, of, at_least, limit)
-            and room(of_org, in_a_row, at_least, limit_of_org)
-            for at_least, limit, limit_of_org in SLOW_LIMITS
-        )
+        return may_open
 
     def _open_post(self, event):
         """Claim ``event`` and open its POST. False when it gets none."""
@@ -696,7 +734,7 @@ WEBHOOK_TLS_FAILED = "Could not make a secure (TLS) connection to the webhook UR
 # The words for each code that fixed_webhook_error saves; every other code of
 # it reads as WEBHOOK_FAILED.
 _CODE_MESSAGES = {
-    "webhook_request_timeout": WEBHOOK_TIMEOUT,
+    REQUEST_TIMEOUT_ERROR: WEBHOOK_TIMEOUT,
     "webhook_connection_error": WEBHOOK_UNREACHABLE,
     "webhook_tls_error": WEBHOOK_TLS_FAILED,
     "webhook_too_many_redirects": WEBHOOK_REDIRECTED,
