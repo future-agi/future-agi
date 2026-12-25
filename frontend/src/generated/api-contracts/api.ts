@@ -31985,6 +31985,12 @@ GET /agentcc/spend-summary/?period=monthly
 With page_size=N an answer has at most N organizations, and next_cursor:
 send it as cursor to get the next page, until it is empty. Every
 organization is on one page. With org_id=ID it has that organization only.
+
+With since=T, until=T or both it counts the requests of the period that
+started in [since, until), and names both. What is known by the day only
+counts in the window that the day begins in. The answers for windows that
+cover the period add up to the one for all of it, so a caller can read a
+period that is too long for one answer in pieces.
  */
 export const agentccSpendSummaryList = async (
   params?: AgentccSpendSummaryListParams,

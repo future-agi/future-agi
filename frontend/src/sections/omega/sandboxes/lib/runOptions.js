@@ -198,6 +198,24 @@ export function folderMissing(cwd, listing) {
   return !listing.entries.some((entry) => entry.name === lookup.name);
 }
 
+/**
+ * Whether the sandbox says that this folder is not there. When its parent is
+ * not there either, the parent's listing answers 404, as everything does for a
+ * sandbox that is gone: the top folder's listing tells the two apart. Throws
+ * when it can't be told.
+ */
+export async function isFolderGone(listFolder, cwd) {
+  const lookup = folderLookup(cwd);
+  if (!lookup) return false;
+  try {
+    return folderMissing(cwd, await listFolder(lookup.parent));
+  } catch (error) {
+    if (error?.status !== 404 || !lookup.parent) throw error;
+    await listFolder("");
+    return true;
+  }
+}
+
 /** "/workspace" or "/workspace/src/app". */
 export function workdirLabel(cwd) {
   const relative = normalizeCwd(cwd);

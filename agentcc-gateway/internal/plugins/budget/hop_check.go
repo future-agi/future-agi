@@ -47,9 +47,10 @@ func (p *Plugin) CheckHop(ctx context.Context, rc *models.RequestContext, provid
 		longPrompt := false
 		if p.estimate != nil && isChat(rc) && rc.Request != nil {
 			// A provider can have a price for the name that is sent, and none for
-			// the one without its first part: openai/gpt-4o at a router.
+			// the one without its first part: openai/gpt-4o at a router. The first
+			// name with a price counts, also when it is 0: the model is free there.
 			for _, name := range []string{sent, model} {
-				if e := p.estimate(ctx, rc, Attempt{Provider: providerID, Model: name, FullOutput: true}); e.State == Estimated && e.USD > 0 {
+				if e := p.estimate(ctx, rc, Attempt{Provider: providerID, Model: name, FullOutput: true}); e.State == Estimated {
 					est, longPrompt = e.USD, e.LongPrompt
 					break
 				}

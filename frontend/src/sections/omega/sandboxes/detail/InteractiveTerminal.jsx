@@ -20,16 +20,16 @@ import SandboxIcon from "../components/SandboxIcon";
 import { TERMINAL_FIELD_ID, TERMINAL_ID } from "../lib/terminalPlace";
 import { openSandboxPtySession } from "../lib/channelClient";
 import { END_WAIT_MS, GAVE_UP } from "../lib/execOutput";
+import { sandboxErrorText } from "../lib/offerCopy";
 import {
   gatewayRefusalCopy,
   isRouteRefusedByGateway,
   isSandboxRouteEnabled,
-  UNSUPPORTED_CAPABILITY_COPY,
+  noLiveTerminalText,
 } from "../lib/routeCapabilities";
 import {
-  folderLookup,
-  folderMissing,
   formatSeconds,
+  isFolderGone,
   timeLimits,
   timeoutChoices,
   WORKSPACE_ROOT,
@@ -189,7 +189,7 @@ export default function InteractiveTerminal({
     setPtyStatus("connecting");
     appendLine(
       "system",
-      `Opening WebSocket PTY (omega.channel.v1 · ${geometry.cols}×${geometry.rows})...`,
+      `Opening a live session (${geometry.cols}×${geometry.rows})...`,
     );
     try {
       const controller = await openSandboxPtySession({
@@ -206,16 +206,16 @@ export default function InteractiveTerminal({
             setTransport("sse");
           }
         },
-        onStarted: ({ execId }) => {
+        onStarted: () => {
           appendLine(
             "system",
-            `Live PTY ready (${execId || "omega.channel.v1"} · ${geometry.cols}×${geometry.rows}).`,
+            "Live session open: one shell for all lines, until you close it or leave this page.",
           );
         },
         onExit: ({ exitCode }) => {
           appendLine(
             "system",
-            `PTY session exited (code ${exitCode ?? 0}). Each line runs as a command of its own again.`,
+            `The live session has ended (exit ${exitCode ?? 0}). Each line runs as a command of its own again.`,
           );
         },
         onError: (msg) => {
@@ -233,7 +233,7 @@ export default function InteractiveTerminal({
         setPtyRefused(true);
         appendLine(
           "system",
-          `${gatewayRefusalCopy("Interactive PTY")} Each line still runs as a command of its own.`,
+          `${gatewayRefusalCopy("A live session")} Each line still runs as a command of its own.`,
         );
       } else {
         appendLine(
@@ -259,7 +259,7 @@ export default function InteractiveTerminal({
       ptyRef.current.sendResize(nextPreset.cols, nextPreset.rows);
       appendLine(
         "system",
-        `Resized PTY to ${nextPreset.cols}×${nextPreset.rows} (TIOCSWINSZ 0x06).`,
+        `The session is ${nextPreset.cols}×${nextPreset.rows} now.`,
       );
     }
   };
@@ -352,7 +352,7 @@ export default function InteractiveTerminal({
         .then(async (result) => {
           // A connection that breaks after the end changes nothing.
           if (result?.ok === false && !exit) {
-            appendLine("stderr", result.message);
+            appendLine("stderr", sandboxErrorText(result));
             return;
           }
           if (!exit) {
@@ -381,10 +381,10 @@ export default function InteractiveTerminal({
             }
           } else if (exit.exitCode === 126 && folder) {
             // Nothing can start in a folder that was deleted meanwhile.
-            const gone = await api
-              .listFiles(sandbox.id, folderLookup(folder).parent)
-              .then((listing) => folderMissing(folder, listing))
-              .catch((error) => error?.status === 404);
+            const gone = await isFolderGone(
+              (at) => api.listFiles(sandbox.id, at),
+              folder,
+            ).catch(() => false);
             if (gone) {
               appendLine(
                 "system",
@@ -421,29 +421,35 @@ export default function InteractiveTerminal({
     ],
   );
 
+  const remember = (cmd) =>
+    setHistory((prev) =>
+      [cmd, ...prev.filter((item) => item !== cmd)].slice(0, 50),
+    );
   const sendCommand = useCallback(
     (rawCmd) => {
+      // What is typed into a live session belongs to whatever runs there: an
+      // empty line may be an answer, and the session shows it itself.
+      if (transport === "pty" && ptyRef.current && !off) {
+        ptyRef.current.sendInput(`${rawCmd}\n`);
+        if (rawCmd.trim()) remember(rawCmd.trim());
+        setHistoryIndex(-1);
+        setInput("");
+        return;
+      }
       const cmd = rawCmd.trim();
-      if (!cmd || off || (running && transport !== "pty")) return;
+      if (!cmd || off || running) return;
       onUse?.();
-      setHistory((prev) => [cmd, ...prev.filter((item) => item !== cmd)].slice(0, 50));
+      remember(cmd);
       setHistoryIndex(-1);
       setInput("");
-
-      if (transport === "pty" && ptyRef.current) {
-        appendLine("prompt", `$ ${cmd}`);
-        ptyRef.current.sendInput(`${cmd}\n`);
-      } else {
-        runSseCommand(cmd);
-      }
+      runSseCommand(cmd);
     },
-    [running, transport, off, onUse, appendLine, runSseCommand],
+    [running, transport, off, onUse, runSseCommand],
   );
 
   const handleInterrupt = () => {
     if (transport === "pty" && ptyRef.current) {
       ptyRef.current.sendInput("\x03");
-      appendLine("system", "^C sent to PTY");
       return;
     }
     if (!running || typeof api.cancelExec !== "function") return;
@@ -544,7 +550,7 @@ export default function InteractiveTerminal({
             data-testid="terminal-transport-badge"
             label={
               transport === "pty"
-                ? `Live PTY · omega.channel.v1 · ${geometry.cols}×${geometry.rows}`
+                ? `Live session · ${geometry.cols}×${geometry.rows}`
                 : "One command at a time"
             }
             sx={{ fontFamily: monoFont }}
@@ -582,7 +588,7 @@ export default function InteractiveTerminal({
               color="text.secondary"
               data-testid="terminal-pty-unavailable"
             >
-              {UNSUPPORTED_CAPABILITY_COPY.pty}
+              {noLiveTerminalText(caps)}
             </Typography>
           )}
           {canConnectPty &&
@@ -594,7 +600,7 @@ export default function InteractiveTerminal({
                 onClick={disconnectPty}
                 data-testid="terminal-pty-disconnect"
               >
-                Disconnect PTY
+                Close live session
               </Button>
             ) : (
               <Button
@@ -605,7 +611,7 @@ export default function InteractiveTerminal({
                 onClick={connectPty}
                 data-testid="terminal-pty-connect"
               >
-                {ptyStatus === "connecting" ? "Connecting PTY..." : "Connect Live PTY"}
+                {ptyStatus === "connecting" ? "Opening..." : "Open live session"}
               </Button>
             ))}
           {limits && transport !== "pty" && (
@@ -743,7 +749,8 @@ export default function InteractiveTerminal({
             userSelect: "none",
           }}
         >
-          {cwd} $
+          {/* A live session keeps its own folder and shows it itself. */}
+          {transport === "pty" ? "$" : `${cwd} $`}
         </Typography>
         <Box
           component="textarea"
