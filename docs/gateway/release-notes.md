@@ -219,6 +219,34 @@ Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
 **Who notices:** a client that matches the old status or code. **What to do:**
 match the new ones.
 
+### Vertex AI serves Claude, Mistral and open models
+
+- A provider for Vertex AI (`api_format: gemini` with a Vertex AI `base_url`)
+  now also serves the models of its project that are not Gemini: Claude, Mistral,
+  and the open models and Grok that Vertex AI offers as a service
+  (`meta/llama-4-scout-17b-16e-instruct-maas`, `openai/gpt-oss-120b-maas`,
+  `xai/grok-4.7`). Before, every call for one of them went to the address of
+  Google's own models and was answered 404.
+- Name them as Vertex AI does: Claude and Mistral by their name, with a version
+  behind an `@` or without (`claude-haiku-4-5@20251001`), the others with their
+  publisher in front. Nothing has to be set: they use the provider's project,
+  location, login, limits and prices. The model has to be enabled in the project
+  and offered in the location.
+- Chat completions, `/v1/messages` and Google's `generateContent` reach them,
+  streamed or not, with tools. A request in the form of `/v1/messages` or
+  `generateContent` is translated.
+- A refusal by Vertex AI keeps its status (404 for a model that is not enabled, 429
+  for a used-up quota). The text of a refused login is not shown, as for Gemini.
+- A provider without a project and location cannot serve them: another provider of
+  the model is asked, if failover is on, or else the answer is 400
+  `vertex_project_missing`.
+- A model without a price for Vertex AI (`claude-sonnet-5-6` and `claude-opus-5-6`
+  today) is recorded as `unpriced`, without a cost, as everywhere. Its price can be
+  set in `model_database.overrides`.
+- Left out for now: more than one choice (`n` above 1) on Claude, which answers with
+  one; `thinking`, `reasoning_effort` and `cache_control` on a message on
+  `/v1/messages`; `count_tokens`; the Responses API; and AI21's models.
+
 ### With the default limit, a full gateway keeps places for the other organizations
 
 An organization with a slow or failing provider could hold every place under

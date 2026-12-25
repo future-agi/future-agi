@@ -233,7 +233,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	// embedContent and countTokens are native-only (no canonical equivalent).
 	// Route them to the native provider, or 501 if not available.
 	if action == "embedContent" || action == "countTokens" {
-		gp, ok := provider.(providers.GenAINativeProvider)
+		gp, ok := genAINative(provider, model)
 		if !ok {
 			if action == "embedContent" {
 				genaifmt.WriteError(w, http.StatusNotFound, "NOT_FOUND",
@@ -276,7 +276,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	// checks on the request read the body the provider gets, in the chat
 	// shape, from rc.PassThrough, and a check's rewrite of it (a
 	// remediation) is written into the body sent.
-	if gp, ok := provider.(providers.GenAINativeProvider); ok {
+	if gp, ok := genAINative(provider, model); ok {
 		grReq, grErr := geminitrans.NativeInspectionRequest(body)
 		if grErr != nil {
 			msg := grErr.Error()
@@ -356,6 +356,17 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // ─── Native pass-through helpers ─────────────────────────────────────────────
+
+// genAINative is provider as one that answers model in Google's own GenAI form,
+// or false. A Vertex AI provider also serves models that do not speak it
+// (Claude, Mistral, the open models): a request for one of them is translated.
+func genAINative(provider providers.Provider, model string) (providers.GenAINativeProvider, bool) {
+	if p, ok := provider.(interface{ ServesNativeGenAI(model string) bool }); ok && !p.ServesNativeGenAI(model) {
+		return nil, false
+	}
+	gp, ok := provider.(providers.GenAINativeProvider)
+	return gp, ok
+}
 
 func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, gp providers.GenAINativeProvider, model string, req models.NativeBody, headers map[string]string) {
 	prepareTextInspection(ctx, rc, "genai.generate_content")
