@@ -30,10 +30,12 @@ export default function RedeployDialog({ deployment, onClose }) {
     },
   });
   const switchover = useSwitchover(deployment, revision, action.isPending);
-  const { noteSent, isOvertaken } = useUnansweredSwitch(deployment, {
+  const question = useUnansweredSwitch(deployment, {
     // The server records it as a restart: the same revision starts again.
     action: "restart",
     revision,
+    expected: revision,
+    isPending: action.isPending,
     error: action.error,
     onStarted: (operation) => {
       const [text, variant] = switchNews(operation, {
@@ -45,8 +47,10 @@ export default function RedeployDialog({ deployment, onClose }) {
     },
   });
 
+  const error = question.isOver ? null : action.error;
+
   const submit = () => {
-    noteSent();
+    question.noteSent();
     withSecondCopy.current = switchover.keep;
     action.start({
       revisionId: revision,
@@ -84,9 +88,9 @@ export default function RedeployDialog({ deployment, onClose }) {
             }}
           />
         )}
-        {action.error && (
+        {(error || question.isOvertaken) && (
           <ActionError
-            error={isOvertaken ? OVERTAKEN : action.error}
+            error={question.isOvertaken ? OVERTAKEN : error}
             kind="redeploy"
             withSecondCopy={withSecondCopy.current}
             canSwitchOff={switchover.offered}
@@ -113,7 +117,7 @@ export default function RedeployDialog({ deployment, onClose }) {
           variant="contained"
           color="primary"
           onClick={submit}
-          disabled={action.isPending}
+          disabled={action.isPending || question.isStale}
           data-testid="confirm-redeploy"
         >
           {!action.isPending && `Redeploy revision ${revision}`}

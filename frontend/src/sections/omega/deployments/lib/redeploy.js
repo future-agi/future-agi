@@ -9,6 +9,7 @@
 
 import { observeSettingOf } from "../api/deploymentsApi";
 import { liveRevisionOf } from "./format";
+import { isHostOnly } from "./reach";
 import {
   DEFAULT_TRACING,
   defaultScalingFor,
@@ -42,6 +43,7 @@ export function redeployBase(detail) {
     observe: detail.observe,
     limits: detail.limits,
     replicaFiles: detail.replicaFiles,
+    hostOnly: isHostOnly(detail),
   };
 }
 

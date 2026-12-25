@@ -157,7 +157,10 @@ describe("Keep answering calls during a switch", () => {
       says("It counts as usage while it runs");
       says("it can stay on for some time after the switch");
       says(
-        "Messages in conversations that are already open, and calls to the agent's store, can fail for a short time.",
+        "Messages in conversations that are already open can fail for a short time.",
+      );
+      says(
+        "Calls of LangGraph clients, A2A, MCP and your own routes, and calls to the agent's store, wait while the first copy is replaced, and fail after 30 seconds.",
       );
     },
   );
@@ -286,6 +289,9 @@ describe("Keep answering calls during a switch", () => {
     expect(q.choice()).toBeNull();
     expect(q.note()).toHaveTextContent(
       "New conversations and runs keep getting answers: more than one copy is running",
+    );
+    expect(q.note()).toHaveTextContent(
+      "Calls of LangGraph clients, A2A, MCP and your own routes wait while the first one is replaced.",
     );
   });
 
@@ -534,56 +540,133 @@ describe("Keep answering calls during a switch", () => {
     expect(q.box.queryByTestId("action-error")).toBeNull();
   });
 
-  // Another revision goes live while the question is open: the server refuses
-  // the press then, because the question names the revision of before.
+  const ofThree = (live, overrides) =>
+    offered({
+      liveRevision: live,
+      revisions: [3, 2, 1].map((n) =>
+        revisionView(n, { status: n === live ? "live" : "superseded" }),
+      ),
+      ...overrides,
+    });
+  /** The change that the server shows after another request of anybody. */
+  const nextLive = (live, name = "greeter-moved") => ({
+    ...ofThree(live, { name }),
+    ...began("rollback", live, "live"),
+  });
+
+  // Another revision goes live while the question is open: the server would
+  // refuse the press, because the question names the revision of before.
   it.each([
-    [
-      "rollback",
-      3,
-      2,
-      "Roll back to revision 2?",
-      { expectedRevision: 3, revision: 2 },
-    ],
-    [
-      "redeploy",
-      3,
-      2,
-      "Redeploy revision 3?",
-      { revisionId: 3, expectedRevision: 3 },
-    ],
+    ["rollback", 1, "Roll back to revision 2?"],
+    ["redeploy", 2, "Redeploy revision 3?"],
   ])(
-    "%s asks about the same revision until it is answered",
-    async (kind, before, after, title, sends) => {
-      const revisions = (live) =>
-        [3, 2, 1].map((n) =>
-          revisionView(n, { status: n === live ? "live" : "superseded" }),
+    "%s asks about the same revision, and says so when another one went live",
+    async (kind, after, title) => {
+      const q = await open(kind, ofThree(3));
+      expect(q.box.getByRole("heading")).toHaveTextContent(title);
+      q.change(nextLive(after));
+      expect(await q.box.findByTestId("action-error")).toHaveTextContent(
+        CONFLICT_COPY,
+      );
+      expect(q.box.getByRole("heading")).toHaveTextContent(title);
+      expect(q.box.getByTestId(`confirm-${kind}`)).toBeDisabled();
+      if (kind === "rollback") {
+        expect(screen.getByRole("dialog")).toHaveTextContent(
+          "Revision 3 is no longer live.",
         );
-      const q = await open(
-        kind,
-        offered({ liveRevision: before, revisions: revisions(before) }),
-        [eeError(409, "revision_conflict", "Revision 2 is live.")],
-      );
-      q.api.rollback = vi.fn(q.api.rollback);
-      expect(q.box.getByRole("heading")).toHaveTextContent(title);
-      q.change(
-        offered({
-          name: "greeter-moved",
-          liveRevision: after,
-          revisions: revisions(after),
-        }),
-      );
-      await screen.findAllByText("greeter-moved");
-      expect(q.box.getByRole("heading")).toHaveTextContent(title);
-      expect(q.box.getByTestId(`confirm-${kind}`)).toHaveTextContent(
-        title.replace("?", ""),
-      );
-      await q.confirm();
-      await q.box.findByText(CONFLICT_COPY);
-      const { revision, ...body } = sends;
-      expect(q.sent[0].body).toEqual(body);
-      if (revision) expect(q.api.rollback.mock.calls[0][1]).toBe(revision);
+        expect(screen.getByRole("dialog")).toHaveTextContent(
+          "Changes from live revision 3 to revision 2",
+        );
+      }
+      await userEvent.click(q.box.getByRole("button", { name: "Refresh" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(q.sent).toHaveLength(0);
     },
   );
+
+  it("a roll back question closes when somebody else has done it", async () => {
+    const q = await open("rollback", ofThree(3));
+    q.change(nextLive(2));
+    expect(
+      await screen.findByText("Revision 2 is live already"),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(q.sent).toHaveLength(0);
+  });
+
+  // A new decision takes the message away. The change goes on all the same.
+  it.each([
+    ["the choice of a redeploy", "redeploy", "restart", 2],
+    ["the choice of a roll back", "rollback", "rollback", 1],
+    ["the reason of a roll back", "rollback", "rollback", 1],
+  ])(
+    "goes on watching after another decision about %s",
+    async (what, kind, action, revision) => {
+      const q = await open(kind, offered(), [TIMED_OUT]);
+      await q.toggle();
+      await q.confirm();
+      await q.box.findByText(/needs more time to start/);
+      if (what.includes("reason"))
+        await userEvent.type(q.box.getByRole("textbox"), "x");
+      else await q.toggle();
+      expect(q.box.queryByTestId("action-error")).toBeNull();
+      q.change(offered(began(action, revision)));
+      await screen.findByText(
+        kind === "redeploy"
+          ? "Redeploying revision 2"
+          : "Rolling back to revision 1",
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(q.sent).toHaveLength(1);
+    },
+  );
+
+  it("still knows the first request when the second one never left", async () => {
+    const q = await open("redeploy", offered(), [TIMED_OUT]);
+    await q.toggle();
+    await q.confirm();
+    await q.box.findByText(/needs more time to start/);
+    q.exchange.fails = { statusCode: 504 };
+    await q.confirm();
+    await q.box.findByText(/This request was not sent/);
+    q.change(offered(began("restart", 2)));
+    await screen.findByText("Redeploying revision 2");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("does not take the change of another revision for its own", async () => {
+    const q = await open("rollback", ofThree(3), [TIMED_OUT]);
+    await q.toggle();
+    await q.confirm();
+    await q.box.findByText(/needs more time to start/);
+    q.change({ ...ofThree(3), ...began("rollback", 1) });
+    await q.box.findByText(CONFLICT_COPY);
+    expect(screen.queryByText("Rolling back to revision 2")).toBeNull();
+    expect(screen.getByRole("dialog")).toBeVisible();
+  });
+
+  it("shows a change that failed as an error", async () => {
+    const q = await open("rollback", offered(), [TIMED_OUT]);
+    await q.toggle();
+    await q.confirm();
+    await q.box.findByText(/needs more time to start/);
+    q.change(offered(began("rollback", 1, "failed")));
+    const news = await screen.findByText("Rolling back to revision 1 failed");
+    expect(news.closest(".notistack-MuiContent-error")).not.toBeNull();
+  });
+
+  it("no longer says that another change runs once that one has ended", async () => {
+    const q = await open("redeploy", offered(), [BUSY]);
+    await q.confirm();
+    await q.box.findByTestId("action-error");
+    q.change(offered(began("pause", 2)));
+    expect(q.box.getByTestId("action-error")).toBeVisible();
+    q.change(offered(began("pause", 2, "live")));
+    await waitFor(() =>
+      expect(q.box.queryByTestId("action-error")).toBeNull(),
+    );
+    expect(q.box.getByTestId("confirm-redeploy")).toBeEnabled();
+  });
 
   it("a lost answer is not sent again by itself, because the switch may be under way", async () => {
     const q = await open("rollback", offered(), ["lost"]);

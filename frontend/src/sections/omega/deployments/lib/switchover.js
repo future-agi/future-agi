@@ -50,6 +50,13 @@ const isUnanswered = ({ code, status }) =>
     ? code === "network_error" || code === "omega_remote_unreachable"
     : !status || status === 502 || status === 504;
 
+/** The server may have taken a request that failed so, or holds an earlier one. */
+export const leavesOpen = (error) =>
+  Boolean(error) &&
+  (error.code === "deployment_busy" ||
+    error.code === "omega_remote_timeout" ||
+    (!NOT_SENT.has(error.code) && isUnanswered(error)));
+
 /**
  * What became of a request that has no good answer: "asked" when the
  * deployment now shows the change that was asked for, "other" when another one
@@ -57,17 +64,13 @@ const isUnanswered = ({ code, status }) =>
  * change when the request was sent.
  */
 export function startedSwitch(deployment, { action, revision, error, before }) {
-  const isBusy = error?.code === "deployment_busy";
-  const isOpen =
-    isBusy ||
-    error?.code === "omega_remote_timeout" ||
-    (Boolean(error) && !NOT_SENT.has(error.code) && isUnanswered(error));
   const operation = deployment?.operation;
-  if (!isOpen || before === null || !(operation?.seq > before)) return "";
+  if (!leavesOpen(error) || before === null || !(operation?.seq > before))
+    return "";
   if (operation.action === action && operation.revision === revision)
     return "asked";
   // Refused because of that other change: the refusal says so already.
-  return isBusy ? "" : "other";
+  return error.code === "deployment_busy" ? "" : "other";
 }
 
 /**

@@ -40,12 +40,15 @@ export default function RollbackDialog({
   const scope = currentWorkspaceId ?? "none";
   const [reason, setReason] = useState("");
   const bodyId = useId();
-  const resolvedLive =
-    liveRevisionRecord ??
-    (deployment.revisions || []).find(
-      (r) => r.revision === deployment.liveRevision,
-    ) ??
-    null;
+  // What was live when the question was drawn, as the words above it say.
+  const [resolvedLive] = useState(
+    () =>
+      liveRevisionRecord ??
+      (deployment.revisions || []).find(
+        (r) => r.revision === deployment.liveRevision,
+      ) ??
+      null,
+  );
   const diff = computeRevisionDiff(resolvedLive, target);
   // One key per decision: a retried send replays EE's first answer, and an
   // edited reason is a new decision with a new key.
@@ -82,10 +85,18 @@ export default function RollbackDialog({
     target.revision,
     rollback.isPending,
   );
-  const { noteSent, isOvertaken } = useUnansweredSwitch(deployment, {
+  const question = useUnansweredSwitch(deployment, {
     action: "rollback",
     revision: target.revision,
+    expected: expected.current,
+    isPending: rollback.isPending,
     error: rollback.error,
+    onDone: () => {
+      enqueueSnackbar(`Revision ${target.revision} is live already`, {
+        variant: "info",
+      });
+      onClose();
+    },
     onStarted: (operation) => {
       const [text, variant] = switchNews(operation, {
         going: `Rolling back to revision ${target.revision}`,
@@ -95,8 +106,11 @@ export default function RollbackDialog({
       onClose();
     },
   });
+  const error = question.isOver ? null : rollback.error;
+  const nowIs = startWaitOf(deployment) ? "down now" : "live now";
+  const live = question.isStale ? "no longer live" : nowIs;
   const submit = () => {
-    noteSent();
+    question.noteSent();
     const text = reason.trim();
     key.current = newIdempotencyKey("rollback");
     sent.current = {
@@ -122,9 +136,8 @@ export default function RollbackDialog({
       >
         <Typography id={bodyId} typography="s1" color="text.secondary">
           Revision {expected.current} is{" "}
-          {startWaitOf(deployment) ? "down" : "live"} now. Revision{" "}
-          {target.revision} starts again with the bundle and settings it was
-          deployed with.{" "}
+          {live}. Revision {target.revision} starts again with the bundle and
+          settings it was deployed with.{" "}
           <span data-testid="switchover-note">{switchover.sentence}</span> If
           anything changed since you opened this, nothing happens.
         </Typography>
@@ -152,9 +165,9 @@ export default function RollbackDialog({
             disabled={rollback.isPending}
           />
         </Box>
-        {rollback.error && (
+        {(error || question.isOvertaken) && (
           <ActionError
-            error={isOvertaken ? OVERTAKEN : rollback.error}
+            error={question.isOvertaken ? OVERTAKEN : error}
             kind="rollback"
             withSecondCopy={Boolean(sent.current.keepTraffic)}
             canSwitchOff={switchover.offered}
@@ -181,7 +194,7 @@ export default function RollbackDialog({
           variant="contained"
           color="error"
           onClick={submit}
-          disabled={rollback.isPending}
+          disabled={rollback.isPending || question.isStale}
           data-testid="confirm-rollback"
         >
           {rollback.isPending

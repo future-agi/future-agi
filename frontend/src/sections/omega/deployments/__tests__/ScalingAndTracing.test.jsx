@@ -170,7 +170,7 @@ describe("Scaling & Concurrency + Observe Tracing model", () => {
 
 describe("Which calls several replicas help", () => {
   const SAYS =
-    "Several replicas help calls of Studio's API (/studio/v1) only. LangGraph clients, A2A, MCP, hooks, channels and your own routes always use the first replica, because it keeps their threads and sessions.";
+    "Several replicas help new threads and runs of Studio's API (/studio/v1) only. LangGraph clients, A2A, MCP, hooks, channels and your own routes always use the first replica, because it keeps their threads and sessions.";
 
   it.each([
     ["a running deployment", { savedMinReplicas: 1 }],
@@ -191,6 +191,20 @@ describe("Which calls several replicas help", () => {
         note.compareDocumentPosition(screen.getByTestId(box)) &
           Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
+  });
+
+  it("is not said where nothing spreads the calls", () => {
+    renderDeployments(
+      <ScalingControlsSection
+        value={{ minReplicas: 1, maxReplicas: 1 }}
+        onChange={() => {}}
+        limit={3}
+        hostOnly
+      />,
+      { api: fakeApi() },
+    );
+    expect(screen.getByTestId("scaling-max-replicas")).toBeVisible();
+    expect(screen.queryByText(SAYS)).toBeNull();
   });
 
   it("is not said on a server without scaling", () => {

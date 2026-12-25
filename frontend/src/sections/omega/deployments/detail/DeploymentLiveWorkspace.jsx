@@ -31,6 +31,7 @@ import DeploymentSettingsSections from "./settings/DeploymentSettingsSections";
 import { ConfirmDangerDialog } from "./settings/SettingsPrimitives";
 import { deploymentPath } from "../lib/links";
 import { TRACING, tracingStateOf } from "../lib/observeState";
+import { isHostOnly } from "../lib/reach";
 import {
   cannotBeAsked,
   holdsConversations,
@@ -490,6 +491,7 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
             scaleContract ? savedScaling.minReplicas : undefined
           }
           replicaFiles={effectiveDeployment.replicaFiles}
+          hostOnly={isHostOnly(effectiveDeployment)}
           onChange={setScalingDraft}
           onSave={handleSaveScaling}
           saving={scalingSaving}
