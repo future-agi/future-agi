@@ -111,7 +111,7 @@ func (p *Pricer) tokenCost(
 			lookupCtx = withHiddenModelName(ctx)
 		}
 		// An org's own price for the exact name beats the prefix fallbacks.
-		if c, ok := p.custom.Cost(lookupCtx, orgID, workspaceID, model, promptTokens, completionTokens, perMillion); ok {
+		if c, ok := p.custom.Cost(lookupCtx, orgID, workspaceID, model, promptTokens, completionTokens, perMillion, at); ok {
 			return c, true
 		}
 	}
