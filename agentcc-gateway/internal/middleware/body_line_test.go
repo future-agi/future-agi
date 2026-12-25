@@ -464,8 +464,8 @@ func TestBodyLinePipelineLetsTheNextIn(t *testing.T) {
 	models.LeaveBodyLine(t.Context())
 }
 
-func TestNewBodyLineWaitsInAQuarterOfTheRequests(t *testing.T) {
-	for _, tc := range []struct{ waiting, inFlight, want int }{{128, 0, 128}, {128, 1024, 128}, {128, 100, 25}, {8, 100, 8}, {128, 2, 1}} {
+func TestNewBodyLineLeavesAThirdOfTheRequestsFree(t *testing.T) {
+	for _, tc := range []struct{ waiting, inFlight, want int }{{512, 0, 512}, {512, 768, 512}, {512, 90, 60}, {8, 90, 8}, {512, 1, 1}} {
 		if got := NewBodyLine(1, tc.waiting, tc.inFlight).maxWaiting; got != tc.want {
 			t.Errorf("%d waiting of %d requests: %d wait, want %d", tc.waiting, tc.inFlight, got, tc.want)
 		}

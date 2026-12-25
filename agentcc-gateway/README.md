@@ -1301,14 +1301,14 @@ Give the gateway more memory if it refuses bodies that you need, and raise `GOME
 
 ### Large request bodies take turns
 
-To decode a large body is work for the CPU. Many at once slow each other down, and with them the short checks of every other call, such as the check of its key. So the gateway decodes only a few large bodies at once: one fewer than it has CPUs, and at least one. The others wait for their turn (`server.max_waiting_bodies`).
+To decode a large body is work for the CPU. The gateway decodes only a few at once: one fewer than it has CPUs, and at least one. The others wait for their turn (`server.max_waiting_bodies`). So the short checks that every call needs, such as the check of its key, stay fast.
 
-- This is for bodies over 16 KiB of chat completions, completions, responses, messages and embeddings. A smaller body never waits. Other routes, such as rerank, images, audio, MCP and the native Google API, have no turns.
-- The next turn goes to the organization whose bodies were the smallest in total so far. So one that sends many or large bodies waits longer than one that sends a few. After a pause, an organization starts level with the others.
+- This is for bodies over 16 KiB of chat completions, completions, responses, messages and embeddings. A smaller body never waits.
+- The next turn goes to the organization whose bodies cost least so far. A body costs its size, or its time when it was slow. So one that sends many or large bodies waits longer than one that sends a few. After a pause, an organization starts level with the others.
 - A body waits up to 10 seconds. Then it gets `503` `server_overloaded` with `Retry-After: 1`, and the caller can send it again. The wait counts toward `server.max_request_timeout` and `x-agentcc-timeout`.
-- At most 128 bodies wait, and at most a quarter of `server.max_in_flight`. When all these places are taken, a body of an organization with fewer waiting bodies takes the place of the newest one of the organization with the most. That one, or the new body when nobody has two more, gets the `503` at once.
-- The turn is over when the body is decoded, before the guardrails and the provider call. A body that takes longer than one second lets the next one in.
-- An item of a batch waits until `server.max_request_timeout` and takes none of the 128 places. The platform's own calls keep up to half of them.
+- At most 512 bodies wait. A third of the requests that the gateway takes at once (`server.max_in_flight`) stays free for other calls. When all these places are taken, a body of an organization with fewer waiting bodies takes the place of the newest one of the organization with the most. That one, or the new body when nobody has two more, gets the `503` at once.
+- The turn is over when the body is decoded, before the guardrails and the provider call. A body that takes longer than a quarter of a second lets the next one in.
+- An item of a batch waits until `server.max_request_timeout` and takes none of these places. The platform's own calls keep up to half of them.
 - Each gateway has its own line. When a gateway stops, the bodies that wait still get their turn within `server.shutdown_timeout`.
 
 `server.max_waiting_bodies: 0`, or a negative value, turns this off. The environment variable `AGENTCC_MAX_WAITING_BODIES` overrides the config file.

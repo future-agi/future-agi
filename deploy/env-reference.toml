@@ -2257,9 +2257,9 @@ executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` 
 
     [[part.section.row]]
     keys = ["AGENTCC_MAX_WAITING_BODIES"]
-    default = "`128`"
+    default = "`512`"
     setups = ["S", "D", "H"]
-    text = "How many request bodies over 16 KiB of model calls wait on the gateway until it is their turn to be decoded, and at most a quarter of `AGENTCC_MAX_IN_FLIGHT`. The gateway decodes one fewer than it has CPU cores at once, at least one, so that the checks of all other calls stay fast. The turn goes to the organization whose bodies were the smallest in total so far. A body waits up to 10 seconds, then it gets `503` `server_overloaded` with `Retry-After: 1`. `0` or a negative value turns this off: every body is decoded at once. The name in the gateway config is `server.max_waiting_bodies`. Helm: `agentccGateway.config.server` or `agentccGateway.extraEnv`."
+    text = "How many request bodies over 16 KiB of model calls wait on the gateway until it is their turn to be decoded, and at most two thirds of the requests that it takes at once (`AGENTCC_MAX_IN_FLIGHT`). The gateway decodes one fewer than it has CPU cores at once, at least one, so that the checks of all other calls stay fast. The turn goes to the organization whose bodies cost least so far, by their size or their time. A body waits up to 10 seconds, then it gets `503` `server_overloaded` with `Retry-After: 1`. `0` or a negative value turns this off: every body is decoded at once. The name in the gateway config is `server.max_waiting_bodies`. Helm: `agentccGateway.config.server` or `agentccGateway.extraEnv`."
 
     [[part.section.row]]
     keys = ["AGENTCC_CACHE_MAX_SIZE_BYTES", "AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES"]

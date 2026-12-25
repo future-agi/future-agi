@@ -27,7 +27,7 @@ func newBodyLine(cfg config.ServerConfig) *middleware.BodyLine {
 	}
 	places := max(runtime.GOMAXPROCS(0)-1, 1)
 	slog.Info("large request bodies wait for their turn", "decoded_at_once", places, "max_waiting", cfg.MaxWaitingBodies)
-	return middleware.NewBodyLine(places, cfg.MaxWaitingBodies, cfg.MaxInFlight)
+	return middleware.NewBodyLine(places, cfg.MaxWaitingBodies, cfg.MaxInFlightCeiling())
 }
 
 // waitToDecode reads the body of a model call and holds it until its turn in line
