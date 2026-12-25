@@ -199964,6 +199964,7 @@ export const TracerTopicsOrgOverviewListResponse = zod.object({
         sessions: zod.number(),
         sessions_all: zod.number(),
         previous_sessions: zod.number(),
+        coverage_rate: zod.number(),
         daily: zod.array(zod.number()),
         outcomes: zod.object({
           resolved: zod.number(),

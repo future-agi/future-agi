@@ -316,27 +316,33 @@ function unreadCount(config) {
 // What the status counts: the sessions of the period the page read, the
 // same total its table counts ("182k sessions"; before that read, the
 // sessions sorted in the last 7 days), and beside it how many of that week
-// are not read, which no count on the page holds ("· 2 not read"). Filters
-// count how many of them match ("Filtered · 0 of 184k sessions") once the page
-// has read them, and say they are being counted until then. Another period
-// still unread says the 7-day count is one.
+// are not read, which no count on the page holds ("· 2 not read"). A project
+// that reads a share of its sessions says the share there ("· 70% read"): its
+// counts and costs are of those. Filters count how many of them match
+// ("Filtered · 0 of 184k sessions") once the page has read them, and say they
+// are being counted until then. Another period still unread says the 7-day
+// count is one.
 function countText(config, view) {
   const words = unitWords(config);
   const units = (n) => `${compactCount(n)} ${n === 1 ? words.one : words.many}`;
   const { sessions_sorted: sorted } = config.coverage ?? {};
   const week = Number.isFinite(sorted) ? units(sorted) : null;
   const { all, matched } = view ?? {};
+  const share = sampled(config)
+    ? ` · ${formatPercent(config.coverage_rate)} read`
+    : "";
   if (defaultScope(view)) {
     const read = Number.isFinite(all) ? units(all) : week;
     const unread = resortProgress(config) == null ? unreadCount(config) : 0;
-    return read && unread ? `${read} · ${compactCount(unread)} not read` : read;
+    if (read && unread) return `${read} · ${compactCount(unread)} not read`;
+    return read && `${read}${share}`;
   }
   // Both counts compact ("Filtered · 1.3k of 184k sessions"), as the
   // design's count line reads; the filters in words sit in the tooltip.
   if (view.filtered && Number.isFinite(matched) && Number.isFinite(all))
     return `Filtered · ${compactCount(matched)} of ${units(all)}`;
   if (view.filtered && view.pending) return "Filtered · Counting…";
-  if (!view.filtered && Number.isFinite(all)) return units(all);
+  if (!view.filtered && Number.isFinite(all)) return `${units(all)}${share}`;
   return week && `${week} · last 7 days`;
 }
 

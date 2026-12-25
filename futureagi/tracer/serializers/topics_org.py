@@ -94,6 +94,9 @@ class OrgProjectRowSerializer(serializers.Serializer):
     sessions = serializers.IntegerField(allow_null=True)
     sessions_all = serializers.IntegerField(allow_null=True)
     previous_sessions = serializers.IntegerField(allow_null=True)
+    # The share of the project's units Topics reads, by its setting: the counts
+    # are of those.
+    coverage_rate = serializers.FloatField(allow_null=True)
     # Units per UTC day, the last 7 days of the window.
     daily = serializers.ListField(child=serializers.IntegerField(), allow_null=True)
     outcomes = OrgOutcomesSerializer(allow_null=True)

@@ -772,7 +772,8 @@ describe("the status line", () => {
     },
   );
 
-  // Read by choice: the rest are not waiting to be read.
+  // Read by choice: the rest are not waiting to be read, and the count says
+  // that it is of a share.
   it("does not call the sessions a chosen share leaves out unread", async () => {
     const week = overviewOf([REFUNDS], { sessions: 1024 });
     serve({ overview: () => ok(week) });
@@ -783,7 +784,7 @@ describe("the status line", () => {
       },
     });
     await table();
-    expect(status()).toHaveTextContent(/^1k sessions$/);
+    expect(status()).toHaveTextContent(/^1k sessions · 10% read$/);
     expect(status()).toHaveAccessibleDescription(
       /^Live: 1,024 of 10,240 sessions this week counted\..* 10% coverage$/,
     );

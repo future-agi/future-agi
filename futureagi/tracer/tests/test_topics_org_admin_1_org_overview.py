@@ -328,6 +328,15 @@ def test_outcomes_use_the_api_buckets(auth_client, observe_project, fake):
     }
 
 
+def test_a_row_says_the_share_its_counts_are_of(auth_client, observe_project, fake):
+    live(observe_project)
+    TopicConfig.objects.filter(project=observe_project).update(coverage_rate=0.7)
+
+    [row] = _result(auth_client.get(URL, query()))["projects"]
+
+    assert row["coverage_rate"] == 0.7
+
+
 def test_the_last_seven_days_are_zero_filled(auth_client, observe_project, fake):
     live(observe_project)
     _fact(observe_project, "today-1", END - timedelta(hours=1))

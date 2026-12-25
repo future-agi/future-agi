@@ -650,6 +650,7 @@ def _blank_row(project, config) -> dict:
         "sessions": None,
         "sessions_all": None,
         "previous_sessions": None,
+        "coverage_rate": getattr(config, "coverage_rate", None),
         "daily": None,
         "outcomes": None,
         "measure": None,

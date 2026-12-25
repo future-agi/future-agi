@@ -396825,6 +396825,7 @@
                 "sessions",
                 "sessions_all",
                 "previous_sessions",
+                "coverage_rate",
                 "daily",
                 "outcomes",
                 "measure",
@@ -396888,6 +396889,11 @@
                 "previous_sessions": {
                     "title": "Previous sessions",
                     "type": "integer",
+                    "x-nullable": true
+                },
+                "coverage_rate": {
+                    "title": "Coverage rate",
+                    "type": "number",
                     "x-nullable": true
                 },
                 "daily": {

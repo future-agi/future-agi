@@ -86675,6 +86675,7 @@ export interface OrgProjectRowApi {
   sessions: number;
   sessions_all: number;
   previous_sessions: number;
+  coverage_rate: number;
   daily: number[];
   outcomes: OrgOutcomesApi;
   measure: OrgMeasureApi;

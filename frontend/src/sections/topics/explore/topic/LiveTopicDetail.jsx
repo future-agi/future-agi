@@ -1854,6 +1854,7 @@ function ScopedTopic({
       <TopicFacts
         topic={topic}
         configStatus={config.data?.status}
+        coverageRate={config.data?.coverage_rate}
         units={units}
         chips={chips}
         onAlert={alertable ? () => setAlertView(true) : undefined}

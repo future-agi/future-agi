@@ -18,6 +18,23 @@ describe("the facts row", () => {
     );
     expect(screen.getByText("Live")).toBeInTheDocument();
     expect(screen.getByText("12 runs")).toBeInTheDocument();
+    expect(screen.queryByText(/read$/)).not.toBeInTheDocument();
+  });
+
+  // Its count is of the sessions Topics read, a share the project chose.
+  it("says that the counts are of a share", async () => {
+    render(
+      <TopicFacts
+        topic={{ chips: [], sessions: 90, share: 0.11 }}
+        configStatus="live"
+        coverageRate={0.7}
+      />,
+    );
+    fireEvent.mouseOver(screen.getByText("90 sessions · 11% of traffic"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Share of the sessions Topics read in this time range",
+    );
+    expect(screen.getByText("70% of sessions read")).toBeInTheDocument();
   });
 
   // Its Couldn't sort is a state chip (headerChips), as an added topic's

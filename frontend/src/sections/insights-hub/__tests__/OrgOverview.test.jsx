@@ -57,6 +57,7 @@ const DATA = {
       matched: true,
       sessions: 1200,
       previous_sessions: 1000,
+      coverage_rate: 0.7,
       daily: [100, 150, 200, 180, 170, 200, 200],
       outcomes: mix(900, 300),
       measure: {
@@ -89,6 +90,7 @@ const DATA = {
       matched: true,
       sessions: 300,
       previous_sessions: 300,
+      coverage_rate: 1,
       daily: [40, 40, 40, 40, 40, 50, 50],
       outcomes: mix(200, 100),
       measure: null,
@@ -191,6 +193,8 @@ describe("All projects", () => {
     });
     expect(row).toHaveTextContent("1.2k");
     expect(row).toHaveTextContent("+20% vs last week");
+    // Its counts are of the share of its sessions Topics reads.
+    expect(row).toHaveTextContent("70% of sessions read");
     expect(row).toHaveTextContent("75%");
     expect(row).toHaveTextContent("▲ 3 pts");
     expect(row).toHaveTextContent("Refund status got worse");
@@ -199,6 +203,7 @@ describe("All projects", () => {
       name: "Open Topics for voice-clinic",
     });
     expect(quiet).toHaveTextContent("Same as last week");
+    expect(quiet).not.toHaveTextContent("calls read");
     expect(quiet).toHaveTextContent("Nothing new");
   });
 
