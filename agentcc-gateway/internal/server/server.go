@@ -917,7 +917,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		{Operation: "embedContent", Reason: "native embedding input and response shape are not completely inspected"},
 	}}
 	router.handleInspected("POST", "/v1beta/models/{model_action}", "", handlers.GenAIHandler, genaiInspection)
-	router.handleInspected("POST", "/v1beta/models/{provider}/{model_action}", "", handlers.GenAIHandler, genaiInspection)
+	// A provider's own model names can hold slashes (groq/openai/gpt-oss-120b),
+	// so everything behind the provider is the model and its action.
+	router.handleInspected("POST", "/v1beta/models/{provider}/{model_action...}", "", handlers.GenAIHandler, genaiInspection)
 
 	// Search API.
 	router.Handle("POST", "/v1/search", handlers.Search)

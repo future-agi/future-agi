@@ -639,8 +639,8 @@ Migration and release commit footer: [migration notes](docs/video-generation/mig
 </tr>
 <tr>
 <td><b>Provider format native (Gemini)</b></td>
-<td><code>POST /v1beta/models/{action}</code></td>
-<td>Google-native endpoints for apps wired to the Gemini SDK</td>
+<td><code>POST /v1beta/models/{model}:{action}</code></td>
+<td>Google-native endpoints for apps wired to the Gemini SDK · <code>{model}</code> can be a name with its provider in front (<code>groq/openai/gpt-oss-120b</code>)</td>
 </tr>
 <tr>
 <td><b>Health</b></td>
