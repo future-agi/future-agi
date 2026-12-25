@@ -86,10 +86,12 @@ no test is not listed here as a feature.
   for its schema now. The schema is sent to a model that the model database knows
   to take one. For any other model, for one where the organization switched
   Response Schema off, for a schema that is not an object at the top (except to
-  Gemini), and for one with something that Claude refuses, such as `minimum` or
-  `maxLength`, the request goes out as before and the answer names
-  `response_schema_unsupported` or `json_schema`. For a model of your own that
-  takes schemas, switch Response Schema on in the Model Database.
+  Gemini), and for one with something that Claude refuses, such as `minimum`,
+  `maxLength` or a definition that uses itself, the request goes out as before and
+  the answer names `response_schema_unsupported` or `json_schema`. Amazon Nova and
+  the Claude models before 4.5 take no schema, whatever a model catalog says of
+  them. Bedrock takes at most 12 optional fields, Anthropic 24. For a model of
+  your own that takes schemas, switch Response Schema on in the Model Database.
 - Claude wants every object closed. The gateway adds `additionalProperties: false`
   to the schema of a Gemini client where it is missing.
 - The schema counts as input tokens, also in the hold for a managed price.

@@ -86,6 +86,11 @@ func (h *Handlers) modelOf(rc *models.RequestContext, req *models.ChatCompletion
 			}
 		}
 	}
+	if info != nil && info.Capabilities.ResponseSchema && models.LacksAnswerSchemas(id) {
+		corrected := *info
+		corrected.Capabilities.ResponseSchema = false
+		info = &corrected
+	}
 	if own := orgdb.Override(orgCfg, rc.Provider, rc.Model); own != nil {
 		return orgdb.Apply(info, id, own)
 	}

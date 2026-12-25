@@ -104,7 +104,7 @@ var omittedParams = map[ChatRoute]map[string]bool{
 var someSent = map[ChatRoute]map[string]func(*ChatCompletionRequest) bool{
 	RouteMessages: {"json_schema": claudeTakesSchema},
 	RouteMiniMax:  {"json_schema": claudeTakesSchema},
-	RouteBedrock: {"json_schema": claudeTakesSchema,
+	RouteBedrock: {"json_schema": func(r *ChatCompletionRequest) bool { return BedrockAnswerSchema(r) != nil },
 		"is_error": func(r *ChatCompletionRequest) bool { return BedrockTakesResultStatus(r.Model) }},
 	RouteCohere: {"json_schema": func(r *ChatCompletionRequest) bool { return CohereAnswerSchema(r) != nil }},
 }
