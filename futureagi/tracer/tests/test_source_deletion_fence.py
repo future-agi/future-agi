@@ -325,6 +325,40 @@ def test_buffered_reconcile_cannot_write_after_retirement(
     assert_retired(source)
 
 
+@pytest.mark.parametrize("edge", ["trace", "version"])
+@pytest.mark.parametrize("ended", ["by-this-delete", "before-it"])
+def test_a_delete_takes_what_an_ended_ask_run_stored_on_the_trace(source, edge, ended):
+    """Ending the run marks its eval task deleted. Its result on the trace is
+    still found by that task when the eval is of another project; what that
+    project's own task stored under the same trace id stays."""
+    other = Project.objects.create(
+        name="Another project",
+        organization=source.project.organization,
+        workspace=source.project.workspace,
+        model_type=source.project.model_type,
+        trace_type=source.project.trace_type,
+    )
+    config = source.config.__class__.objects.create(
+        name="Another project's eval",
+        project=other,
+        eval_template=source.config.eval_template,
+    )
+    theirs, _, _ = instant(other, timezone.now())
+    entry = _failing_eval(config, source.span, str(source.task.id))
+    kept = _failing_eval(config, source.span, str(theirs.id))
+    if ended == "before-it":
+        retention._retire_instant_task(
+            source.task.id, organization_id=source.project.organization_id
+        )
+
+    delete_source(source, edge)
+
+    for obj in (source.task, entry, theirs, kept):
+        obj.refresh_from_db()
+    assert source.task.deleted and entry.deleted
+    assert not theirs.deleted and not kept.deleted
+
+
 @pytest.fixture
 def delete_collector_trace(source, monkeypatch):
     """The delete of a trace known only by its id: a collector's trace has no
