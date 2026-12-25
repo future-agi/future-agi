@@ -266,7 +266,12 @@ export default function DetailActions({ sandbox, onLeaving }) {
           <Typography
             typography="s2"
             color="text.secondary"
-            sx={{ maxWidth: 320 }}
+            // On a narrow window a row of its own, below the buttons.
+            sx={{
+              order: { xs: 1, md: 0 },
+              flexBasis: { xs: "100%", md: "auto" },
+              maxWidth: { md: 320 },
+            }}
             data-testid="sandbox-pause-unavailable"
           >
             {PAUSE_UNAVAILABLE_TEXT}
