@@ -24,8 +24,10 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
+const store = vi.hoisted(() => ({ missing: false }));
 vi.mock("../../mcp/hooks/useMCPReleaseFeatures", () => ({
   useMCPReleaseFeatures: () => ({
+    approvalStoreMissing: store.missing,
     catalog: true,
     credentialVault: true,
     virtualServers: true,
@@ -460,5 +462,43 @@ describe("ToolRouterDrawer write-approval preview", () => {
     expect(
       screen.getByTestId("bundle-approval-preview-reads").textContent,
     ).not.toContain("docs/search_docs");
+  });
+
+  it("does not offer approval, and does not send it, where the gateway has no store for it", async () => {
+    store.missing = true;
+    try {
+      axios.post.mockResolvedValue({
+        data: { result: { slug: "docs-bundle", gateway_synced: true } },
+      });
+      renderMcp(
+        <ToolRouterDrawer
+          open
+          onClose={() => {}}
+          gatewayId="default"
+          apps={[
+            { id: "docs", name: "Docs", servers: [{ server_id: "docs" }] },
+          ]}
+        />,
+      );
+      fireEvent.click(screen.getByRole("tab", { name: /Virtual MCP/i }));
+
+      const ask = await screen.findByLabelText(
+        "Require human approval for write and destructive tools",
+      );
+      expect(ask).toBeDisabled();
+      expect(ask).not.toBeChecked();
+      expect(screen.getByTestId("approval-store-missing")).toHaveTextContent(
+        /Approvals can't be turned on until/,
+      );
+      expect(screen.queryByTestId("bundle-approval-preview")).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: /save/i }));
+      await waitFor(() => expect(axios.post).toHaveBeenCalled());
+      expect(axios.post.mock.calls[0][1]).toMatchObject({
+        require_approval_for_write: false,
+      });
+    } finally {
+      store.missing = false;
+    }
   });
 });

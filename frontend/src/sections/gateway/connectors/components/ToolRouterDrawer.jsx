@@ -19,6 +19,8 @@ import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { GatewayDetailDrawer } from "../../components/frame";
 import { useMCPTools } from "../../mcp/hooks/useMCPConfig";
+import ApprovalStoreNotice from "../../mcp/approvals/ApprovalStoreNotice";
+import { NO_APPROVAL_STORE } from "../../mcp/approvals/approvalStore";
 import { classifyToolApproval } from "../../mcp/virtual/approvalPolicy";
 import { useMCPReleaseFeatures } from "../../mcp/hooks/useMCPReleaseFeatures";
 import { GATEWAY_CONFIG_QUERY_KEY } from "../../providers/hooks/gatewayConfigCache";
@@ -125,7 +127,10 @@ export default function ToolRouterDrawer({
   const [readOnlyOnly, setReadOnlyOnly] = useState(false);
   const [bundleName, setBundleName] = useState("enterprise-agent-bundle");
   const [bundleMode, setBundleMode] = useState("router");
-  const [requireWriteApproval, setRequireWriteApproval] = useState(true);
+  const [askWriteApproval, setAskWriteApproval] = useState(true);
+  // Not offered where the gateway has nowhere to keep approvals.
+  const { approvalStoreMissing } = releaseFeatures;
+  const requireWriteApproval = askWriteApproval && !approvalStoreMissing;
   const [selectedApps, setSelectedApps] = useState(initialSelectedApps);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(null);
@@ -615,13 +620,18 @@ export default function ToolRouterDrawer({
                   <Switch
                     size="small"
                     checked={requireWriteApproval}
+                    disabled={approvalStoreMissing}
                     onChange={(event) =>
-                      setRequireWriteApproval(event.target.checked)
+                      setAskWriteApproval(event.target.checked)
                     }
                   />
                 }
                 label="Require human approval for write and destructive tools"
               />
+            )}
+
+            {!virtualServersDisabled && approvalStoreMissing && (
+              <ApprovalStoreNotice>{NO_APPROVAL_STORE}</ApprovalStoreNotice>
             )}
 
             {!virtualServersDisabled && bundleApprovalPreview && (

@@ -9506,6 +9506,12 @@ export const AgentccGatewaysMcpStatusResponse = zod.object({
     features: zod
       .object({
         approvals: zod.boolean().optional(),
+        approval_store: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Whether the gateway has a store for tool approvals. False: every call that needs approval is refused, and an approval rule cannot be switched on. Left out when the gateway does not say.",
+          ),
         virtual_servers: zod
           .boolean()
           .describe(

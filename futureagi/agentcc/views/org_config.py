@@ -56,6 +56,11 @@ from agentcc.serializers.org_config import (
     validate_guardrail_credentials,
     validate_inline_key_policies,
 )
+from agentcc.services.approval_store import (
+    NO_STORE_CODE,
+    NO_STORE_MESSAGE,
+    refused_switch_on,
+)
 from agentcc.services.config_licence import require_licence_to_turn_on
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
@@ -304,6 +309,10 @@ class AgentccOrgConfigViewSet(
                 return self._gm.bad_request(write_serializer.errors)
 
             data = write_serializer.validated_data
+            if refused_switch_on(org, data.get("mcp")):
+                return self._gm.custom_error_response(
+                    status.HTTP_409_CONFLICT, NO_STORE_MESSAGE, code=NO_STORE_CODE
+                )
 
             # All that a self-hosted install without a licence is refused.
             sent_on = {

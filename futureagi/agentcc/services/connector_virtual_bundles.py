@@ -22,6 +22,11 @@ from agentcc.org_config_defaults import (
     normalize_cost_tracking_config,
 )
 from agentcc.permissions import may_change_gateway
+from agentcc.services.approval_store import (
+    NO_STORE_CODE,
+    NO_STORE_MESSAGE,
+    refused_switch_on,
+)
 from agentcc.services.config_push import (
     OrgConfigRejected,
     lock_org_payload,
@@ -81,6 +86,10 @@ class VirtualBundleInvalidError(VirtualBundleError):
 
 class VirtualBundleConflictError(VirtualBundleError):
     status_code = 409
+
+
+class ApprovalStoreMissingError(VirtualBundleConflictError):
+    code = NO_STORE_CODE
 
 
 def virtual_servers_enabled() -> bool:
@@ -580,6 +589,12 @@ def save_virtual_bundle(
         f"({len(members)} connectors, mode={clean_mode}, "
         f"write_approval={bool(require_approval_for_write)})"
     )
+    # Only what the caller asks for. A rule a member brings along (its listed
+    # tools, below) is kept, so no tool loses its protection in a bundle.
+    if require_approval_for_write and refused_switch_on(
+        org, {"virtual_servers": {clean_slug: {"approval": {"require": "write"}}}}
+    ):
+        raise ApprovalStoreMissingError(NO_STORE_MESSAGE)
 
     with transaction.atomic():
         # In the order of the other saves that take more than one of these.
