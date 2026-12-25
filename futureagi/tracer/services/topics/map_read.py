@@ -752,7 +752,9 @@ def _quiet_failures(project, clusters, window, resolve) -> dict | None:
     so, and the request most of them came with (``LINK_LENS``) with its share
     of them; no name where most came with none of the topics. None without
     such a group. A group gets that region from a part of its units, so its
-    size counts the ones that went well too."""
+    size counts the ones that went well too. One given it when it was named
+    ("Said done while it said pending") is of that failure: every unit in it
+    that fell short counts."""
     from django.db.models import FilteredRelation
 
     from tracer.models.topics import Topic
@@ -776,18 +778,27 @@ def _quiet_failures(project, clusters, window, resolve) -> dict | None:
             ),
         )
 
+    named_so = {
+        resolve(str(pk))
+        for pk in Topic.no_workspace_objects.filter(
+            project=project, lens="did", origin_ref__region=QUIET
+        ).values_list("pk", flat=True)
+    }
+    fell_short = Q(silent_failure=True) | Q(failure_present=True)
     rows = (
         store.facts(project, window=window)
-        .filter(silent_failure=True)
+        .filter(fell_short)
         .annotate(did=sorted_in("did"), asked=sorted_in(LINK_LENS["did"]))
         .filter(did__topic_id__isnull=False)
         .order_by()
         .values_list("did__topic_id", "asked__topic_id")
-        .annotate(n=Count("id"))
+        .annotate(short=Count("id"), silent=Count("id", filter=Q(silent_failure=True)))
     )
     asked: Counter = Counter()
-    for did_topic, asked_topic, n in rows:
-        if resolve(str(did_topic)) in groups:
+    for did_topic, asked_topic, short, silent in rows:
+        group = resolve(str(did_topic))
+        n = short if group in named_so else silent
+        if group in groups and n:
             asked[str(asked_topic) if asked_topic else OTHER] += n
     found: dict[str, Any] = {"n": sum(asked.values()), "name": None, "share": 0.0}
     if not found["n"]:

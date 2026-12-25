@@ -933,6 +933,42 @@ def test_failed_quietly_counts_the_sessions_that_did(live_project):
 
 
 @pytest.mark.django_db
+def test_a_group_named_for_failing_quietly_counts_all_that_fell_short(live_project):
+    """Its name says how its sessions failed, so each that did counts, also
+    one merged into it; the ones that went well do not."""
+    from tracer.tests._topics import topic
+
+    refunds = topic(live_project, "Refund status")
+    said = topic(
+        live_project,
+        "Said done while it said pending",
+        lens="did",
+        origin_ref={"region": "failed_quietly"},
+    )
+    merged = topic(
+        live_project,
+        "Said refunded",
+        lens="did",
+        status="merged",
+        merged_into=said,
+    )
+    layout(live_project, "did")
+    for held, n, prefix, outcome in (
+        (said, 9, "s-short", "unresolved"),
+        (merged, 2, "m-short", "unresolved"),
+        (said, 4, "s-fine", "resolved"),
+    ):
+        for f in group(
+            live_project, "did", held, n, prefix=prefix, outcomes=(outcome,)
+        ):
+            assign(live_project, "want", f, refunds)
+
+    told = model_for(live_project, "did")["meta"]["answer"]
+
+    assert told["text"] == "Failed quietly · 11 sessions · 100% Refund status"
+
+
+@pytest.mark.django_db
 def test_suggestions_are_carved_out_of_other(live_project, no_map_lobes):
     from tracer.models.topics import TopicReviewItem
     from tracer.tests._topics import topic
