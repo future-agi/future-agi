@@ -29,6 +29,7 @@ import SandboxIcon from "../components/SandboxIcon";
 import { LoadingRows } from "../components/SessionGate";
 import StatePanel from "../components/StatePanel";
 import { formatDateTime, formatDuration, shortId, timeAgo } from "../lib/format";
+import { isAgentComputer } from "../lib/agentComputer";
 import { sandboxPath } from "../lib/links";
 import { sandboxErrorText } from "../lib/offerCopy";
 import { deletedLine, deleteEach, lateLine } from "../lib/oldSnapshots";
@@ -253,6 +254,9 @@ export default function SnapshotsTab({ sandbox }) {
       ),
   });
   const statement = sandbox.provider?.snapshotStatement;
+  // The server refuses one then.
+  const noneWhileItRuns =
+    sandbox.state === "active" && isAgentComputer(sandbox);
   const list = useMemo(
     () =>
       Array.isArray(snapshots.data)
@@ -314,7 +318,9 @@ export default function SnapshotsTab({ sandbox }) {
         <Tooltip
           title={
             sandbox.state === "active"
-              ? ""
+              ? noneWhileItRuns
+                ? "The computer of an agent can't be saved as a snapshot while it runs"
+                : ""
               : sandbox.state === "destroyed"
                 ? "A deleted sandbox can't take snapshots. Retained snapshots can be restored as a new sandbox only before the original sandbox's lifetime expires."
                 : "Resume the sandbox to take a snapshot"
@@ -326,7 +332,7 @@ export default function SnapshotsTab({ sandbox }) {
               variant="outlined"
               color="inherit"
               loading={take.isPending}
-              disabled={sandbox.state !== "active"}
+              disabled={sandbox.state !== "active" || noneWhileItRuns}
               onClick={() => {
                 takeOne();
               }}

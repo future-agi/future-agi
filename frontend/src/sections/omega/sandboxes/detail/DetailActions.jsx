@@ -227,8 +227,12 @@ export default function DetailActions({ sandbox, onLeaving }) {
   const canFork =
     ["active", "hibernated"].includes(sandboxState(sandbox)) &&
     typeof api.fork === "function";
+  // The server saves no snapshot of an agent's computer while it runs.
   const canSnapshot =
-    sandbox.state === "active" && !paused && typeof api.snapshot === "function";
+    sandbox.state === "active" &&
+    !paused &&
+    !isAgentComputer(sandbox) &&
+    typeof api.snapshot === "function";
 
   return (
     <>
