@@ -1142,9 +1142,14 @@ restarts. **What to do:** connect again after `server_shutdown`.
   `reasoning_content` back keeps it.
 - A turn with tool calls and no text is sent to DeepSeek with `"content": null`,
   which it requires.
+- This holds for the address of DeepSeek, for an entry of type `deepseek`, and for a
+  provider with the id `deepseek` behind another address. The space is not added when
+  the request turns thinking off (`thinking` of type `disabled`, or
+  `reasoning_effort` `none`).
 
 **Who notices:** agents that use tools with a DeepSeek model. **What to do:**
-nothing.
+nothing. If a provider with that type or id is another vendor's that refuses the
+field `reasoning_content`, give it another type or id.
 
 Proof: `TestDeepSeekGetsTheReasoningOfEveryTurn`.
 

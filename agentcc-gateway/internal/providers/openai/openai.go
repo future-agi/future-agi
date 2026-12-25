@@ -216,9 +216,21 @@ func (p *Provider) acceptsMessagePrefix() bool {
 
 // wantsReasoningBack reports whether the upstream refuses a request with tools
 // in which an earlier assistant turn comes without its reasoning_content:
-// DeepSeek does while it thinks, and it thinks unless a request says otherwise.
+// DeepSeek does while it thinks, and it thinks unless a request says otherwise. An
+// organization's own entry has no type, so one behind another address is known by its
+// id.
 func (p *Provider) wantsReasoningBack() bool {
-	return p.baseURLHost == "api.deepseek.com" || strings.EqualFold(strings.TrimSpace(p.configType), "deepseek")
+	return p.baseURLHost == "api.deepseek.com" || strings.EqualFold(strings.TrimSpace(p.configType), "deepseek") ||
+		strings.EqualFold(p.id, "deepseek")
+}
+
+// thinkingIsOff reports whether req asks DeepSeek not to think.
+func thinkingIsOff(req *models.ChatCompletionRequest) bool {
+	var thinking struct {
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(req.Extra["thinking"], &thinking)
+	return thinking.Type == "disabled" || reasoningEffort(req) == "none"
 }
 
 // missingReasoning stands where a turn's reasoning is not known. DeepSeek asks
@@ -238,13 +250,14 @@ func fillReasoning(req *models.ChatCompletionRequest) {
 	if !tools {
 		return
 	}
+	thinks := !thinkingIsOff(req)
 	messages := slices.Clone(req.Messages) // the caller's list may be sent elsewhere too
 	for i := range messages {
 		m := &messages[i]
 		if m.Role != "assistant" || m.Prefix {
 			continue
 		}
-		if m.ReasoningContent == "" {
+		if thinks && m.ReasoningContent == "" {
 			m.ReasoningContent = missingReasoning
 		}
 		if len(m.Content) == 0 && m.HasCalls() {
