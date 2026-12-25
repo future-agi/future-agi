@@ -764,6 +764,61 @@ too: it limits the providers of a model, not the chain. **What to do:** nothing.
 To send a chat request without a fallback, add the header
 `x-agentcc-config: {"fallback": {"enabled": false}}`.
 
+### The maximum price of a call holds for its retries and fallbacks
+
+- A maximum (`x-agentcc-max-cost-usd`, `x-agentcc-budget-remaining-usd`, a run
+  budget, or the organization's `max_call_cost_usd` for calls on credits) was
+  compared with an estimate, and what earlier attempts can have cost did not
+  count. It is now checked before every attempt, against the most that the
+  attempt can cost. A dearer fallback gets a lower output limit, or is skipped.
+- Files, audio, video and images without a published size count as the model's
+  whole context. A model that may not keep `max_tokens` counts with its longest
+  answer: Claude and reasoning models on credits, and an own key at another
+  address than OpenAI, Azure OpenAI, Anthropic and Google.
+- Long text counts as one token for each byte. For English that is about four to
+  five times its usual number of tokens, so a call with a long prompt needs a
+  larger maximum than before.
+- `402 call_cap_unenforceable` says what is not known: the price, the maximum
+  output or the context of the model.
+- A run with a budget holds the most that each call can cost while it runs.
+- An async call with a maximum, and a scheduled call with one in a header, are
+  refused. Before, the maximum had no effect there. A scheduled call takes it in
+  `metadata.agent` of its request. The async refusal concerns internal
+  keys only: keys of an organization cannot make async calls.
+- An async call in a run with a budget was accepted, and the budget had no effect.
+  It now returns `402 run_budget_unenforceable`. Send the call without
+  `x-agentcc-async`, or take it out of the run. This concerns internal keys only:
+  keys of an organization cannot make async calls.
+- On an own key, a call with a maximum or a run budget returns
+  `402 call_cap_unenforceable` when `service_tier` or `speed` asks for more than
+  the standard tier: the price of the other tiers is not known.
+- On an own key, a call with `x-agentcc-max-cost-usd`,
+  `metadata.agent.max_cost_usd`, or `x-agentcc-budget-usd` without a run returns
+  the same 402 when the provider runs a tool for it, for example a web search.
+  In a run with a budget it is sent, and the fee counts after the call.
+- A prompt that Claude caches for one hour counts at the price of that cache.
+- When the connection to a provider breaks before an answer starts, the gateway
+  can send the call once more. The maximum counts it once.
+- A call without a maximum is sent and held as before.
+- A call that the provider took and dropped without an answer counts as sent.
+
+Proof: `TestDenseTextIsNotBilledAboveTheMaximum`,
+`TestAFallbackStaysUnderTheMaximum`,
+`TestARetryCountsAnAttemptWithoutAnAnswer`,
+`TestParallelCallsStayUnderTheLimitOfTheirRun`,
+`TestTheRunHasRoomForTheCallButNotForItsAttempt`,
+`TestAMaximumSaysWhatIsNotKnown`, `TestAScheduledCallKeepsItsMaximum`,
+`TestAnAsyncCallWithAMaximumIsRefused`,
+`TestAFieldThatRaisesThePriceIsRefusedUnderAMaximum`,
+`TestAToolThatTheProviderRunsIsRefusedUnderAMaximum`,
+`TestAnHourInTheCacheStaysUnderTheMaximum`,
+`TestACallWithoutAMaximumIsUnchanged`.
+
+**Who notices:** callers and organizations that set a maximum close to what a
+call usually costs: some calls get a shorter answer or a 402. **What to do:** raise
+the maximum. For a Claude or reasoning model on credits, or an own key at
+another address, set it above the price of the model's longest answer.
+
 ### Provider failover: a key's access groups apply on Responses, and a refused target uses no attempt
 
 - `/v1/responses` failover checks the key's access groups on the model of each
@@ -3052,8 +3107,7 @@ check the stop time of the container.
   `owner_lost` after the restart, and has the results of the items that had
   finished. The gateway does not run the others again, but those it was running
   at that moment may have run to their end, and have been charged. The answer
-  says so in `error`, and the console shows it. Before, such a batch answered
-  404.
+  says so in `error`, and the console shows it. Before, such a batch answered 404.
 - While the gateway is stopping, a new batch answers 503. Before, it was
   accepted and lost.
 - Batches may take a tenth of `AGENTCC_STATE_DIR_MAX_MB`, and one organization's,
