@@ -1362,13 +1362,14 @@ keep it at least the preStop wait plus `server.shutdown_timeout` plus 45 s.
 
 ### PII detection takes time in proportion to the text
 
-- The time that PII detection needs grows in proportion to the length of the
-  text, for each type of data, in a message and in the arguments of a tool call.
-  It finds and masks the same data as before.
+- The time that PII detection needs for a text grows in proportion to the length
+  of the text, in a message and in the arguments of a tool call. It finds and
+  masks the same data as before.
 - When the time limit of the check is over, it stops before the next type of
   data.
 
-Proof: `TestLongTextTakesTimeInProportion`, `TestDetectStopsWhenTheCheckIsOver`.
+Proof: `TestLongTextTakesTimeInProportion`,
+`TestManyReplacementsTakeTimeInProportion`, `TestDetectStopsWhenTheCheckIsOver`.
 
 **Who notices:** organizations with PII detection on long texts.
 **What to do:** nothing.
