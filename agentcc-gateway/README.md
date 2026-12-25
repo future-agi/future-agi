@@ -788,7 +788,7 @@ Each provider block names its `api_format`; the gateway speaks that format to th
 
 | `api_format`                | Providers                                                                                                                                                                                                                                                   | Notes                                                                                                                                                                                         |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `openai`                    | OpenAI · Groq · Together · Fireworks · OpenRouter · Perplexity (`api_path_prefix: ""`, as in config.example.yaml) · Mistral · DeepInfra · Cerebras · xAI · Hugging Face · self-hosted vLLM · LM Studio · Ollama · TGI · any other OpenAI-compatible service | streaming, logprobs, tool calling, structured output, vision, JSON mode                                                                                                                       |
+| `openai`                    | OpenAI · Groq · Together · Fireworks · OpenRouter · Perplexity · Mistral · DeepInfra · Cerebras · xAI · Hugging Face · self-hosted vLLM · LM Studio · Ollama · TGI · any other OpenAI-compatible service | streaming, logprobs, tool calling, structured output, vision, JSON mode                                                                                                                       |
 | `azure`                     | Azure OpenAI                                                                                                                                                                                                                                                | deployment names, the `api-version` header, api-key or Azure AD bearer auth (`auth-type: bearer`)                                                                                             |
 | `anthropic`                 | Anthropic                                                                                                                                                                                                                                                   | native `/messages` round-trip, `cache_control` blocks                                                                                                                                         |
 | `gemini` (or `google`)      | Google AI Studio; Vertex AI, with a service-account `credentials_file` or a bearer token                                                                                                                                                                    | `/v1beta/models/{action}` native routing                                                                                                                                                      |
@@ -841,8 +841,10 @@ and the missing field.
 
 These are the existing preset values, not new endpoint mappings or a guarantee
 that every upstream exposes every gateway API. Keep endpoint-specific overrides:
-Perplexity Sonar uses `api_path_prefix: ""`; DeepInfra's OpenAI-compatible endpoint
-uses `api_path_prefix: /v1/openai`. Type does not fill credentials, models,
+DeepInfra's OpenAI-compatible endpoint uses `api_path_prefix: /v1/openai`. On
+`api.perplexity.ai` no prefix counts: chat completions have no version segment there,
+and the other APIs have `/v1`. It counts as usual when the `base_url` has a path of its
+own there. Type does not fill credentials, models,
 `managed`, or any tenant policy. Organization overrides keep their existing
 precedence: an org's own upstream is independent of the config.yaml provider,
 and an org inheriting that provider's endpoint uses its own key and may override
