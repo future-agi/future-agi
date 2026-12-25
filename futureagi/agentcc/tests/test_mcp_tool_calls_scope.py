@@ -72,7 +72,7 @@ def test_call_log_scope_matches_analytics_and_rejects_unknown(settings):
         force_authenticate(an_req, user=admin)
         an_resp = analytics_view(an_req)
         assert an_resp.status_code == 200
-        assert an_resp.data["result"]["summary"]["total_calls"] == len(
+        assert an_resp.data["summary"]["total_calls"] == len(
             list_resp.data["results"]
         )
 

@@ -397,11 +397,15 @@ def filter_tool_calls_by_scope(queryset, org, scope: str):
         Lower(_trim_text(KeyTextTransform("credential_scope", "evidence"))),
         output_field=TextField(),
     )
-    return queryset.annotate(
-        _ev_scope_raw=ev_scope_raw,
-        _cred_src=Lower(_trim_text("credential_source")),
-        _server_trimmed=_trim_text("server_id"),
-    ).annotate(eff_scope=_scope_case(personal_server_ids)).filter(eff_scope=normalized)
+    return (
+        queryset.annotate(
+            _ev_scope_raw=ev_scope_raw,
+            _cred_src=Lower(_trim_text("credential_source")),
+            _server_trimmed=_trim_text("server_id"),
+        )
+        .annotate(eff_scope=_scope_case(personal_server_ids))
+        .filter(eff_scope=normalized)
+    )
 
 
 def _annotate_analytics_fields(qs, personal_server_ids: set[str]):
