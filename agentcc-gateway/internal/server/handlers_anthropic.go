@@ -220,6 +220,14 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The provider of a message thread keeps the conversation, and a later turn
+	// brings only its new messages. No other API than Anthropic's own does that.
+	if messagesThreaded(body) {
+		anthropicfmt.WriteThreadUnsupported(w, fmt.Sprintf(
+			"thread: the model %q is not served over the Anthropic Messages API here, so there is no thread for it. Send the full conversation without `thread`.", rc.Model))
+		return
+	}
+
 	// Every canonical route extracts only text from nested tool results. Refuse
 	// incompatible content before translation, pipeline credit holds or attempts,
 	// regardless of the primary provider, funding source or fallback config.
@@ -1823,4 +1831,13 @@ func setUsageResponse(rc *models.RequestContext, usage *models.Usage) {
 		model = rc.Model
 	}
 	rc.Response = &models.ChatCompletionResponse{Model: model, Usage: usage}
+}
+
+// messagesThreaded reports whether a Messages request asks for a message thread,
+// a new one or one to continue.
+func messagesThreaded(body []byte) bool {
+	var top struct {
+		Thread json.RawMessage `json:"thread"`
+	}
+	return json.Unmarshal(body, &top) == nil && len(top.Thread) > 0 && string(top.Thread) != "null"
 }
