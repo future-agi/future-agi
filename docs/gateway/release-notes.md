@@ -759,12 +759,13 @@ the text of `error.message`. **What to do:** match `upstream_status` instead.
 
 - A check on an answer runs to its end, within its own time limit, also when the
   client closes the connection. The log, stored responses and the cache get the
-  answer as the check left it.
+  answer as the check left it. A stop of the gateway still ends the check.
 
 Proof: `TestAnswerChecksRunToTheirEndWhenTheClientLeaves`,
 `TestAnswerChecksEndWithTheRequestsDeadline`,
 `TestAnswerChecks_AClientThatLeavesMakesNoDifference`,
-`TestAnswerChecks_ClientsThatLeaveKeepTheirPlace`.
+`TestAnswerChecks_ClientsThatLeaveKeepTheirPlace`,
+`TestAnswerChecks_EndWithTheGatewaysStop`.
 
 **Who notices:** nobody who waits for the answer. **What to do:** nothing.
 

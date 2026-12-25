@@ -15,6 +15,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 // leaveKey holds the function by which a test's client leaves.
@@ -24,6 +25,7 @@ type leaveKey struct{}
 type slowAnswerCheck struct {
 	result           guardrails.CheckResult
 	hangs            bool
+	whileRunning     func()
 	running, ran     atomic.Int32
 	ended, most, cut atomic.Int32
 }
@@ -38,6 +40,9 @@ func (c *slowAnswerCheck) Check(ctx context.Context, _ *guardrails.CheckInput) *
 	}
 	if leave, ok := ctx.Value(leaveKey{}).(context.CancelFunc); ok {
 		leave()
+	}
+	if c.whileRunning != nil {
+		c.whileRunning()
 	}
 	wait := 30 * time.Millisecond
 	if c.hangs {
@@ -154,5 +159,38 @@ func TestAnswerChecks_ClientsThatLeaveKeepTheirPlace(t *testing.T) {
 	}
 	if costs != int(check.ran.Load()) {
 		t.Errorf("%d calls with a cost in the log, want one for each of the %d that a provider answered", costs, check.ran.Load())
+	}
+}
+
+// A stop of the gateway ends the checks on an answer, whether or not the client
+// still waits, and the call has its record. A check that a stop ended did not
+// pass.
+func TestAnswerChecks_EndWithTheGatewaysStop(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup postBlockSetup
+	}{
+		{"rule", postBlockSetup{staticRule: "slow-answer"}},
+		{"organization", postBlockSetup{orgChecks: map[string]*tenant.GuardrailCheck{"slow-answer": {Enabled: true, Action: "block"}}}},
+	} {
+		for _, leaves := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, leaves %v", tc.name, leaves), func(t *testing.T) {
+				check := &slowAnswerCheck{hangs: true}
+				store := cache.NewStore(10)
+				setup := tc.setup
+				setup.checks = map[string]guardrails.Guardrail{"slow-answer": check}
+				setup.capture, setup.priced, setup.cache, setup.checkTimeout = true, true, store, 30*time.Second
+				g := newPostBlockGateway(t, setup)
+				check.whileRunning = func() { g.srv.cancelRequests(errServerShutdown) }
+				start := time.Now()
+				g.chatAndLeave(leaves)
+				if d := time.Since(start); d > 10*time.Second || check.cut.Load() != 1 {
+					t.Errorf("took %s with %d checks ended by the stop, want one at once", d, check.cut.Load())
+				}
+				if body := fmt.Sprint(g.entry(t)["response_body"]); strings.Contains(body, postBlockLeak) || store.Len() != 0 {
+					t.Errorf("an answer whose check did not finish is kept: log %s, cache %d", body, store.Len())
+				}
+			})
+		}
 	}
 }

@@ -569,16 +569,25 @@ func (p *GuardrailPlugin) eachOrgCheck(rc *models.RequestContext, stage Stage, f
 	}
 }
 
-// answerContext is ctx without its cancellation, but with its values and its
-// deadline. A client that leaves while a check reads the answer ends ctx. The
-// check must still run to its end, as on a held stream: what it blocks or masks
-// also decides what is logged, stored and cached.
+// answerContext is the context of the checks on an answer: ctx with its values
+// and its deadline, but not ended by the client. As on a held stream, the
+// checks run to their end whether or not the client waits for them. The
+// gateway's own stop ends them (models.ServerStop).
 func answerContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	own := context.WithoutCancel(ctx)
+	own, expire := context.WithoutCancel(ctx), context.CancelFunc(func() {})
 	if deadline, ok := ctx.Deadline(); ok {
-		return context.WithDeadline(own, deadline)
+		own, expire = context.WithDeadline(own, deadline)
 	}
-	return context.WithCancel(own)
+	own, end := context.WithCancelCause(own)
+	release := func() bool { return true }
+	if stop := models.ServerStop(ctx); stop != nil {
+		release = context.AfterFunc(stop, func() { end(context.Cause(stop)) })
+	}
+	return own, func() {
+		release()
+		end(nil)
+		expire()
+	}
 }
 
 // ProcessResponse runs post-stage guardrails.
@@ -1326,7 +1335,7 @@ func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, inp
 	// A context-aware check can return a cancellation result at the same
 	// instant the deadline fires. Apply the same org policy in either case.
 	if checkCtx.Err() != nil {
-		if errors.Is(checkCtx.Err(), context.Canceled) && ctx.Err() != nil {
+		if errors.Is(checkCtx.Err(), context.Canceled) && ctx.Err() != nil && !errors.Is(context.Cause(ctx), models.ErrServerShutdown) {
 			logDiagnostic(input, slog.LevelInfo, "dynamic guardrail cancelled after short-circuit",
 				"guardrail", g.Name(),
 			)

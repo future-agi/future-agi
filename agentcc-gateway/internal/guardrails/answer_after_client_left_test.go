@@ -59,10 +59,8 @@ func (a *answerSeen) ProcessResponse(_ context.Context, rc *models.RequestContex
 	return pipeline.ResultContinue()
 }
 
-// A client that leaves while a check reads the answer does not make the check
-// pass: the answer that is logged, and the one that a cache would serve, is
-// what the check left of it. fail_open changes nothing, as the check does not
-// fail.
+// The checks on an answer run to their end also when the client does not wait:
+// what is logged and cached is the answer as they left it.
 func TestAnswerChecksRunToTheirEndWhenTheClientLeaves(t *testing.T) {
 	const number = "123-45-6789"
 	for _, tc := range []struct {
