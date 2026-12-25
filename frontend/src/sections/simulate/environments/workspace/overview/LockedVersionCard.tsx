@@ -624,7 +624,7 @@ export default function LockedVersionCard({
                 >
                   {showAllEarlier
                     ? LOCK_COPY.showFewer
-                    : LOCK_COPY.showAll(earlier.length, earlierStillLocked)}
+                    : LOCK_COPY.showMore(earlierStillLocked)}
                 </TextLink>
               </Box>
             </>
