@@ -704,7 +704,7 @@ pyotp==2.9.0
     # via core-backend
 pyparsing==3.3.2
     # via httplib2
-pypdf==6.21.4
+pypdf==7.4.2
     # via core-backend
 pypdfium2==5.14.0
     # via pdfplumber
