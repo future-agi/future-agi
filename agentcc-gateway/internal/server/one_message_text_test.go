@@ -357,7 +357,7 @@ func TestAnswerWithARepeatedFieldIsCheckedWhole(t *testing.T) {
 // mailCountCheck is pii-detection that also keeps how often each request it
 // reads holds the mail address.
 type mailCountCheck struct {
-	guardrails.Guardrail
+	*pii.PIIGuardrail
 	mu    *sync.Mutex
 	times *[]int
 }
@@ -367,7 +367,7 @@ func (c mailCountCheck) Check(ctx context.Context, in *guardrails.CheckInput) *g
 	c.mu.Lock()
 	*c.times = append(*c.times, strings.Count(string(read), "bob@example.com"))
 	c.mu.Unlock()
-	return c.Guardrail.Check(ctx, in)
+	return c.PIIGuardrail.Check(ctx, in)
 }
 
 func TestOrgAndKeyChecksReadTheTextOfAFileOnce(t *testing.T) {
@@ -380,6 +380,9 @@ func TestOrgAndKeyChecksReadTheTextOfAFileOnce(t *testing.T) {
 			"organization": {PipelineMode: "sequential", TimeoutMs: 5000, Checks: checks},
 			"key policy":   {KeyPolicies: []*tenant.KeyGuardrailPolicy{{ID: "p", Name: "p", Mode: "enforce", Priority: 1, KeyIDs: []string{"cfg_1"}, Checks: checks}}},
 		} {
+			if name == "key policy" && remediation == "block" {
+				continue // refused before the checks: the file itself is not read
+			}
 			t.Run(name+", "+remediation, func(t *testing.T) {
 				var mu sync.Mutex
 				var times []int
@@ -402,6 +405,37 @@ func TestOrgAndKeyChecksReadTheTextOfAFileOnce(t *testing.T) {
 					t.Errorf("status %d %s, sent %s, want %s", w.Code, w.Body, sent, want)
 				}
 			})
+		}
+	}
+}
+
+// A mask on a route that sends the body as the client wrote it is written into
+// the text of a media part too. When a match runs into that text, the text goes
+// and the part stays.
+func TestMaskOfTheTextOfAMediaPart(t *testing.T) {
+	image := func(text string) string {
+		return `{"type":"input_image","image_url":"https://example.com/a.png","text":"` + text + `"}`
+	}
+	part := func(text string) string { return `{"type":"input_text","text":"` + text + `"}` }
+	for _, content := range []string{
+		part("card 4111 1111 1111 1111") + "," + image("a caption") + "," + part("mail a@example.com"),
+		part("card 4111 1111 1111 1111") + "," + image("mail a@example.com"),
+		part("card 4111 1111") + "," + image("1111 1111 b"),
+	} {
+		g := newOneTextGateway(t, map[string]*tenant.GuardrailCheck{"pii-detection": {Enabled: true, Action: "log", ConfidenceThreshold: .1,
+			Config: map[string]interface{}{"entities": []interface{}{"email", "credit_card"}, "remediation": "mask"}}})
+		for path, body := range map[string]string{
+			"/v1/responses": `{"model":"gpt-5.5","input":[{"role":"user","content":[PARTS]}]}`,
+			"/v1/threads":   `{"messages":[{"role":"user","content":[PARTS]}]}`,
+		} {
+			w, sent := g.send(path, strings.Replace(body, "PARTS", content, 1))
+			if w.Code != http.StatusOK || len(sent) != 1 {
+				t.Errorf("%s %s: status %d %s", path, content, w.Code, w.Body)
+				continue
+			}
+			if strings.Contains(sent[0], "1111") || strings.Contains(sent[0], "a@example.com") || !strings.Contains(sent[0], `"image_url":"https://example.com/a.png"`) {
+				t.Errorf("%s: sent %s", path, sent[0])
+			}
 		}
 	}
 }

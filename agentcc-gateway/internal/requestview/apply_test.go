@@ -3,9 +3,14 @@ package requestview
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"math/rand"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // split shares a rewritten text among the texts it was read from: texts the
@@ -133,6 +138,10 @@ func TestApplyChecks_WritesTheRewriteIntoTheBody(t *testing.T) {
 			Responses([]byte(`{"input":[{"role":"user","content":[{"type":"new","refusal":"ssn 1","value":"ssn 1","text":{"value":"ssn 2","url":"ssn 2","type":"n"}}]}]}`)),
 			map[int]string{0: "ssn ***\nssn ***"},
 			`{"input":[{"role":"user","content":[{"type":"new","refusal":"ssn ***","value":"ssn 1","text":{"value":"ssn ***","url":"ssn 2","type":"n"}}]}]}`},
+		{"a match that runs into the text of an image",
+			Responses([]byte(`{"input":[{"role":"user","content":[{"type":"input_text","text":"ssn 1"},{"type":"input_image","image_url":"https://x/1","text":"2 a"},{"type":"input_text","text":"b"}]}]}`)),
+			map[int]string{0: "ssn *** a b"},
+			`{"input":[{"role":"user","content":[{"type":"input_text","text":"ssn *** a"},{"type":"input_image","image_url":"https://x/1","text":""},{"type":"input_text","text":"b"}]}]}`},
 		{"no rewrite",
 			Anthropic([]byte(`{"messages":[{"role":"user","content":"as sent"}]}`)),
 			nil,
@@ -197,4 +206,41 @@ func TestApplyChecks_RefusesWhatItCannotWrite(t *testing.T) {
 			t.Errorf("ApplyChecks: %v", err)
 		}
 	})
+}
+
+// A mask of a message's parts can be written whatever the parts are and wherever
+// the matches run.
+func TestApplyChecks_WritesAMaskOfAnyParts(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	match := regexp.MustCompile(`ssn[ \n]\d+`)
+	words := []string{"a", "ssn", "ssn 1", "2", "3 b", "ssn 4 c", "d ssn"}
+	parts := []string{
+		`{"type":"text","text":"T"}`, `{"type":"input_image","image_url":"https://x/1","text":"T"}`,
+		`{"type":"image_url","image_url":{"url":"https://x/1"},"text":"T"}`, `{"type":"image_file","image_file":{"file_id":"f"},"text":["T","T"]}`,
+		`{"type":"input_file","file_id":"f","text":{"value":"T"}}`, `{"type":"new","title":"T","refusal":"T"}`,
+	}
+	for range 5000 {
+		var content []string
+		for range 1 + rng.Intn(4) {
+			part := parts[rng.Intn(len(parts))]
+			for strings.Contains(part, `"T"`) {
+				part = strings.Replace(part, `"T"`, `"`+words[rng.Intn(len(words))]+`"`, 1)
+			}
+			content = append(content, part)
+		}
+		message := fmt.Sprintf(`[{"role":"user","content":[%s]}]`, strings.Join(content, ","))
+		for name, v := range map[string]*View{
+			"responses": Responses([]byte(`{"input":` + message + `}`)), "thread": Thread([]byte(`{"messages":` + message + `}`)),
+		} {
+			req := readOK(t, v)
+			text, _ := models.ContentText(req.Messages[0].Content)
+			req.Messages[0].Content = marshalString(match.ReplaceAllString(text, "***"))
+			if err := v.ApplyChecks(); err != nil {
+				t.Fatalf("%s %s: %v", name, message, err)
+			}
+			if got, _ := models.ContentText(readOK(t, v).Messages[0].Content); match.MatchString(got) {
+				t.Fatalf("%s %s: left %s", name, message, v.Body())
+			}
+		}
+	}
 }

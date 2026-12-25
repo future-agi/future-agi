@@ -200,6 +200,9 @@ type text struct {
 	// part is the array element that holds this text and nothing else the
 	// checks read (a text block or part), nil when there is none.
 	part path
+	// canEmpty: with no part, the text can be left empty where it is (one that
+	// walk reads).
+	canEmpty bool
 	// fixed, when set, says what the text is: a label the body keeps as it
 	// is (a decision question's id, name or type), which the checks read
 	// but whose rewrite cannot be written (ApplyChecks refuses it).
@@ -581,14 +584,14 @@ func (w *walk) member(k string, v json.RawMessage, depth int) {
 	w.inText = within
 	if field != "" {
 		if s, ok := asString(v); ok {
-			w.m.addText(text{at: w.at(), value: s})
+			w.m.addText(text{at: w.at(), value: s, canEmpty: true})
 			return
 		}
 		if first(v) == '[' && depth < MaxDepth {
 			if list, ok := w.d.array(v); ok {
 				for j, e := range list {
 					if s, ok := asString(e); ok {
-						w.m.addText(text{at: w.at(j), value: s})
+						w.m.addText(text{at: w.at(j), value: s, canEmpty: true})
 						continue
 					}
 					w.steps = append(w.steps, step{index: j})
