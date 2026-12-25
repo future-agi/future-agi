@@ -72,9 +72,7 @@ def test_call_log_scope_matches_analytics_and_rejects_unknown(settings):
         force_authenticate(an_req, user=admin)
         an_resp = analytics_view(an_req)
         assert an_resp.status_code == 200
-        assert an_resp.data["summary"]["total_calls"] == len(
-            list_resp.data["results"]
-        )
+        assert an_resp.data["summary"]["total_calls"] == len(list_resp.data["results"])
 
     bad_req = factory.get("/agentcc/mcp/tool-calls/", {"scope": "bogus"})
     force_authenticate(bad_req, user=admin)
