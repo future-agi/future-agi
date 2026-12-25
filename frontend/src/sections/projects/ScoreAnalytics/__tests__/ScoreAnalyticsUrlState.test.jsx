@@ -135,7 +135,7 @@ describe("ScoreAnalyticsView URL persistence", () => {
       `/dashboard/observe/p1/score-analytics?score=a&scoreDateFilter=${stalePreset}`,
     );
 
-    const freshWindow = toApiWindow(observePresetDateFilter("30D").dateFilter);
+    const freshWindow = toApiWindow(observePresetDateFilter("30D"));
     expect(lastParams().start_date).toBe(freshWindow.start_date);
     expect(lastParams().end_date).toBe(freshWindow.end_date);
   });
