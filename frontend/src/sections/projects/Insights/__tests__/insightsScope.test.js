@@ -9,6 +9,7 @@ vi.mock("src/utils/axios", () => ({
 import {
   FIXED_PRESET,
   LEGACY_DAY,
+  SAMPLE_SIZES,
   askSeed,
   buildRerunPayload,
   buildRunPayload,
@@ -21,6 +22,7 @@ import {
   reanchorScope,
   sampleSentence,
   sampleShareTip,
+  sampleSizeOptions,
   savedDateOption,
   scopeDateLabel,
   scopeHeadline,
@@ -591,5 +593,12 @@ describe("shownScopeLabel", () => {
     // All of the data: nothing to name, the caller says "All".
     expect(shownScopeLabel({})).toBe("");
     expect(shownScopeLabel({ filters: [] })).toBe("");
+  });
+
+  it("includes a custom saved sample size in sampleSizeOptions in sorted order", () => {
+    expect(sampleSizeOptions(200)).toEqual([50, 100, 200, 300, 500, 1000]);
+    expect(sampleSizeOptions(300)).toEqual(SAMPLE_SIZES);
+    expect(sampleSizeOptions(null)).toEqual(SAMPLE_SIZES);
+    expect(sampleSizeOptions(undefined)).toEqual(SAMPLE_SIZES);
   });
 });
