@@ -164,7 +164,12 @@ class PicksView(PublicView):
             raise HubError("OMEGA_HUB_INVALID", 400, "week is YYYY-MM-DD") from exc
         week_picks = Pick.objects.select_related(
             "entry__publisher", "entry__latest_version"
-        ).filter(week=monday(week), entry__status="listed", entry__ranked=True)
+        ).filter(
+            week=monday(week),
+            entry__status="listed",
+            entry__ranked=True,
+            entry__latest_version__isnull=False,
+        )
         picks = list(week_picks[:MAX_PICKS])
         shapes = card_shapes.cards([pick.entry for pick in picks], viewer(request))
         # Only a pick card carries the demo excerpt (the entries list stays without it):

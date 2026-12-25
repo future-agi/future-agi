@@ -219,6 +219,34 @@ Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
 **Who notices:** a client that matches the old status or code. **What to do:**
 match the new ones.
 
+### Vertex AI serves Claude, Mistral and open models
+
+- A provider for Vertex AI (`api_format: gemini` with a Vertex AI `base_url`)
+  now also serves the models of its project that are not Gemini: Claude, Mistral,
+  and the open models and Grok that Vertex AI offers as a service
+  (`meta/llama-4-scout-17b-16e-instruct-maas`, `openai/gpt-oss-120b-maas`,
+  `xai/grok-4.7`). Before, every call for one of them went to the address of
+  Google's own models and was answered 404.
+- Name them as Vertex AI does: Claude and Mistral by their name, with a version
+  behind an `@` or without (`claude-haiku-4-5@20251001`), the others with their
+  publisher in front. Nothing has to be set: they use the provider's project,
+  location, login, limits and prices. The model has to be enabled in the project
+  and offered in the location.
+- Chat completions, `/v1/messages` and Google's `generateContent` reach them,
+  streamed or not, with tools. A request in the form of `/v1/messages` or
+  `generateContent` is translated.
+- A refusal by Vertex AI keeps its status (404 for a model that is not enabled, 429
+  for a used-up quota). The text of a refused login is not shown, as for Gemini.
+- A provider without a project and location cannot serve them: another provider of
+  the model is asked, if failover is on, or else the answer is 400
+  `vertex_project_missing`.
+- A model without a price for Vertex AI (`claude-sonnet-5-6` and `claude-opus-5-6`
+  today) is recorded as `unpriced`, without a cost, as everywhere. Its price can be
+  set in `model_database.overrides`.
+- Left out for now: more than one choice (`n` above 1) on Claude, which answers with
+  one; `thinking`, `reasoning_effort` and `cache_control` on a message on
+  `/v1/messages`; `count_tokens`; the Responses API; and AI21's models.
+
 ### With the default limit, a full gateway keeps places for the other organizations
 
 An organization with a slow or failing provider could hold every place under
@@ -701,6 +729,28 @@ Proof: `TestDecodedListsHaveTheirOwnSize`, `TestResponsesViewHasTheSizeOfItsInpu
 **Who notices:** a gateway with many requests with long lists at the same time.
 **What to do:** nothing.
 
+### Bedrock: models of every family work without a region in front
+
+- A Bedrock model that is not Claude's is asked through the Converse API,
+  whatever its id begins with: `amazon.nova-pro-v1:0`, `apac.amazon.nova-pro-v1:0`,
+  `meta.llama3-3-70b-instruct-v1:0`, `mistral.mistral-large-2407-v1:0`,
+  `openai.gpt-oss-120b-1:0`. Before, only ids that began with `us.`, `eu.`,
+  `ap.` or `global.` and ARNs were. The others got a request in Claude's form,
+  which Bedrock refuses.
+- Claude models are asked as before, and so is a name that an organization gives its
+  model itself, such as `my.model` or `prod.claude-sonnet-4-5`: only the makers that
+  Bedrock has count.
+- An ARN is asked for as it stands when the request names it without `bedrock/`
+  in front. Before, only its last part was sent. An ARN that names a Claude, a
+  model (`foundation-model/anthropic.…`) or an inference profile
+  (`inference-profile/apac.anthropic.…`), is asked for as before.
+
+**Who notices:** callers of Nova, Llama, Mistral, gpt-oss and other models at
+Bedrock. **What to do:** nothing.
+
+Proof: `TestEveryFamilyButClaudeUsesConverse`,
+`TestModelsOfOtherFamiliesAreAskedInConversesForm`.
+
 ### Calls to Bedrock with many tool results in a row are prepared faster
 
 - The gateway puts the tool results that follow each other into one message for
@@ -1035,12 +1085,27 @@ Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
   result was refused with 400 `native_tool_policy_unavailable`, so an agent stopped
   after its first call. The gateway now finds the call that a result belongs to in
   the same request and takes the tools out as in the first one.
-- A result whose call is not in the request is refused, as before.
+- The same holds for these histories, which were refused too: a request with
+  `previous_response_id` that brings only the results (the gateway looks the call up
+  in the response that it keeps), calls and results of a tool that the provider runs
+  and the policy allows (a search, a page, code, an MCP server), the names of tools
+  that a tool search found, and reasoning with empty fields sent as `null`.
+- A result is refused, as before, when its call is neither in the request nor in that
+  response, and so is the result of a call of a tool that the policy takes out.
+- These are still refused, as before: a `conversation`, which only the provider knows;
+  the calls of custom tools and MCP tools and the compaction items of the Responses API;
+  a version of a provider's tool that the gateway does not know; the calls of a
+  provider's tool that the request no longer offers; and a background response that was
+  not read yet. **What to do** there: leave the forbidden tool out of the request.
 
 **Who notices:** organizations with a tool policy that takes tools out. **What
 to do:** nothing.
 
-Proof: `TestNativeStripReadsTheResultsOfAnsweredCalls`.
+Proof: `TestNativeStripReadsTheResultsOfAnsweredCalls`,
+`TestNativeStripReadsTheCallsOfTheProvidersOwnTools`,
+`TestNativeStripReadsTheCallsOfTheStoredResponse`,
+`TestNativeStripTakesEveryDocumentedFieldOfAResult`,
+`TestNativePolicyContinuesAStoredResponse`, `TestNativePolicyWaitsForAnAnswerOnItsWay`.
 
 ### The action `redact` applies on every route
 
@@ -1110,6 +1175,30 @@ Proof: `TestMessagePartHasOneTypeAndOneText`, `TestTextFieldsAreSentOnce`,
 
 **Who notices:** nobody with requests in the documented form.
 **What to do:** nothing.
+
+### The answer names the settings that a provider is not sent
+
+- Not every provider has a field for every setting of a chat request. Before,
+  Claude, Bedrock, Cohere and Gemini models answered as if a setting that they
+  have no place for had been used. Now `x-agentcc-translation-drops` names each
+  one that was set and left out, for example
+  `seed_unsupported,reasoning_effort_unsupported`. Requests that come in through
+  the Messages or GenAI routes get the names without `_unsupported`.
+- It covers `seed`, `logprobs`, `top_logprobs`, the penalties, `logit_bias`,
+  `prediction`, `web_search_options`, `verbosity`, `top_k`, `min_p`,
+  `repetition_penalty`, `reasoning`, `n` above 1, `service_tier` other than `auto`
+  or `default`, and where the provider does not take them also
+  `reasoning_effort`, `thinking`, `thinking_budget`, a `response_format` of
+  `json_object`, the schema of `json_schema` (Cohere gets plain JSON mode) and
+  `parallel_tool_calls: false`.
+- The names also come with a streamed answer and with one from the response cache,
+  and they are in the request log. A value that asks for nothing, such as a
+  penalty of 0, is not named.
+- A Gemini client whose request is translated for another provider now also sees
+  the fields that the translation has no place for, for example
+  `thinking_config_unsupported`, `seed_unsupported` or
+  `response_json_schema_unsupported`.
+- What is sent to the providers does not change.
 
 ### A field that is named twice in different spellings counts once
 

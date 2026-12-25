@@ -730,10 +730,10 @@ export default function HubReviewPage() {
             onRetryDiff={() => diff.refetch()}
             onLocked={() => review.refetch()}
             onOpenFile={openFile}
-            onDecided={() =>
+            onDecided={(_, decision) =>
               navigate(hubPaths.review, {
                 replace: true,
-                state: { decided: ref },
+                state: { decided: ref, decision },
               })
             }
             layout={({ flags, confirm, side, bar }) => (

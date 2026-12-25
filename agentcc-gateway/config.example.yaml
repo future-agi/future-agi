@@ -162,7 +162,9 @@ providers:
   #     - gemini-2.0-pro
   #     - gemini-1.5-pro
 
-  # Google Vertex AI (same api_format as gemini, different base URL + Bearer auth):
+  # Google Vertex AI (same api_format as gemini, different base URL + Bearer auth).
+  # It also serves the project's Claude, Mistral and open models, by the names of
+  # Vertex AI (claude-sonnet-5-6, meta/llama-4-scout-17b-16e-instruct-maas):
   # vertex:
   #   base_url: "https://us-central1-aiplatform.googleapis.com"
   #   api_key: "${GOOGLE_ACCESS_TOKEN}"        # Bearer token from gcloud/service account

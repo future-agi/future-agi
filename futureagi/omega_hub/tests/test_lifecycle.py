@@ -115,6 +115,31 @@ def test_every_pre_approval_state_is_invisible(world):
     assert_not_public(world.c)
 
 
+@pytest.mark.parametrize("answer", ["checks_failed", "changes_requested"])
+def test_an_upload_that_is_given_up_can_be_put_away(world, answer):
+    """Only a new upload answers it, and nobody has to make one."""
+    created = submit(
+        token_client(world.token_a), "future-agi", entry_files("first-agent")
+    )
+    page = f"/omega-hub/v1/submissions/{created.json()['id']}"
+    failed = (
+        {"blocks": [("scan-deadbeef", "eval")]} if answer == "checks_failed" else {}
+    )
+    run_checks(entry_files("first-agent"), **failed)
+    if answer == "changes_requested":
+        decision = {
+            "decision": "request_changes",
+            "rulesVersion": 1,
+            "reason": "Please disclose the child process use.",
+        }
+        review = f"/omega-hub/v1/review/submissions/{created.json()['id']}/decision"
+        assert world.b.post(review, decision, format="json").status_code == 200
+    assert world.a.get(page).json()["status"] == answer
+    assert world.c.post(f"{page}/withdraw").status_code == 404
+    assert world.a.post(f"{page}/withdraw").json()["status"] == "withdrawn"
+    assert world.a.post(f"{page}/withdraw").status_code == 409
+
+
 def test_checks_failed_is_invisible_and_cannot_be_approved(world):
     files = entry_files("first-agent")
     created = submit(
