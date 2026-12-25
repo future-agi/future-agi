@@ -29,6 +29,7 @@ BILLING_V2_OPERATOR_COMMANDS = frozenset(
         "ledger_legacy_backfill_repair",
         "provision_billing_v2_stripe",
         "reconcile_usage_from_event_log",
+        "retake_refused_usage",
         "retie_month_invoices",
         "run_contract_invoicing",
         "start_usage_consumer",
