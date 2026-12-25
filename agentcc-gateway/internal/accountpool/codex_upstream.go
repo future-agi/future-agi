@@ -1074,9 +1074,9 @@ func codexIncompleteFinishReason(resp *codexResponseBody) string {
 }
 
 type codexUsage struct {
-	InputTokens        int `json:"input_tokens"`
-	OutputTokens       int `json:"output_tokens"`
-	TotalTokens        int `json:"total_tokens"`
+	InputTokens        *int `json:"input_tokens"`
+	OutputTokens       *int `json:"output_tokens"`
+	TotalTokens        int  `json:"total_tokens"`
 	InputTokensDetails *struct {
 		CachedTokens int `json:"cached_tokens"`
 	} `json:"input_tokens_details,omitempty"`
@@ -1086,14 +1086,9 @@ func codexUsageToModelUsage(u *codexUsage) *models.Usage {
 	if u == nil {
 		return nil
 	}
-	total := u.TotalTokens
-	if total == 0 {
-		total = u.InputTokens + u.OutputTokens
-	}
-	out := &models.Usage{
-		PromptTokens:     u.InputTokens,
-		CompletionTokens: u.OutputTokens,
-		TotalTokens:      total,
+	out := models.NewUsage(u.InputTokens, u.OutputTokens) // counts that were reported, not estimated
+	if u.TotalTokens != 0 {
+		out.TotalTokens = u.TotalTokens
 	}
 	if u.InputTokensDetails != nil && u.InputTokensDetails.CachedTokens > 0 {
 		out.PromptDetails.CachedTokens = u.InputTokensDetails.CachedTokens

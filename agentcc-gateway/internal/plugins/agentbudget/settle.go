@@ -27,6 +27,11 @@ func (p *Plugin) finish(rc *models.RequestContext, st *runState) {
 		cost = st.estMicros
 		rc.Billing.UsageEstimated = true
 		rc.Metadata["usage_estimated"] = "true"
+	} else if more := answerWithoutCost(rc); st.strict == nil && cost > 0 && !isManaged(rc) && served(rc) && more > 0 {
+		// Only the attempts that were lost before it have a cost.
+		cost += more
+		rc.Billing.UsageEstimated = true
+		rc.Metadata["usage_estimated"] = "true"
 	}
 	ctx := context.Background()
 	var res redisstate.AgentBudgetState
@@ -69,6 +74,11 @@ func (p *Plugin) finish(rc *models.RequestContext, st *runState) {
 			"request_id", rc.RequestID, "org_id", st.org, "scope", st.scope, "cost_micros", cost, "error", err)
 		return
 	}
+	for _, id := range st.moreHolds { // after the cost is counted, so that no other call takes it first
+		if after, err := p.runScopes().Void(ctx, st.org, st.scope, id, st.pol.scopeTTL); err == nil {
+			res = after
+		}
+	}
 	if res.HasLimit() {
 		recordRemaining(rc, res.RemainingMicros())
 	}
@@ -79,7 +89,9 @@ func (p *Plugin) finish(rc *models.RequestContext, st *runState) {
 // upstream cost for a BYOK one, else, when it recorded no attempt that was
 // sent (none at all, or only skipped ones), the request's own billed
 // (managed) or upstream (BYOK) cost, which the cost plugin then priced as
-// the one attempt the request made. A cache hit costs nothing.
+// the one attempt the request made. An unanswered attempt on an own key counts
+// at the most that it can have cost, when that is more than what was recorded. A
+// cache hit costs nothing.
 func callCost(rc *models.RequestContext) int64 {
 	if rc.Flags.CacheHit {
 		return 0
@@ -95,14 +107,41 @@ func callCost(rc *models.RequestContext) int64 {
 	for i := range attempts {
 		a := &attempts[i]
 		switch {
+		case a.Unanswered && a.CredentialType != models.CredentialManaged:
+			sum += max(a.MostMicros(), recordedMicros(a))
 		case !a.Billable:
 		case a.CredentialType == models.CredentialManaged:
 			sum += max(a.BilledCostMicros, 0)
 		default:
-			sum += max(a.UpstreamCostMicros, 0)
+			sum += recordedMicros(a)
 		}
 	}
 	return sum
+}
+
+// answerWithoutCost is the most that the attempt that answered can have cost, when it
+// ran on an own key and has neither a usage nor a recorded cost; else 0.
+func answerWithoutCost(rc *models.RequestContext) int64 {
+	attempts := rc.AttemptsSnapshot()
+	for i := len(attempts) - 1; i >= 0; i-- {
+		a := &attempts[i]
+		if a.Outcome != models.OutcomeSuccess {
+			continue
+		}
+		if a.Unanswered || a.CredentialType == models.CredentialManaged || a.PromptTokens+a.CompletionTokens > 0 || a.UpstreamCostMicros > 0 {
+			return 0
+		}
+		return a.MostMicros()
+	}
+	return 0
+}
+
+// recordedMicros is the recorded cost of an attempt on an own key, 0 when it has none.
+func recordedMicros(a *models.Attempt) int64 {
+	if !a.Billable {
+		return 0
+	}
+	return max(a.UpstreamCostMicros, 0)
 }
 
 // anySent reports whether any of attempts was sent: a skipped attempt and one

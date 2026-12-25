@@ -302,15 +302,36 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 // sees every HTTP request they make for it.
 type dispatchTrace struct {
 	written, reused, answered atomic.Bool
+	wroteAt                   atomic.Pointer[time.Time] // of the latest send, once it is written
+	earlier                   atomic.Bool               // a send before the latest was at the upstream
+}
+
+// closedConnFails is the time in which a send on a connection that the upstream
+// had already closed fails. One that fails later was at the upstream.
+const closedConnFails = time.Second
+
+// atUpstream reports whether the latest send was taken by the upstream: it was
+// written on a fresh connection, or on a reused one that did not fail at once.
+func (d *dispatchTrace) atUpstream() bool {
+	at := d.wroteAt.Load()
+	return at != nil && (!d.reused.Load() || time.Since(*at) > closedConnFails)
 }
 
 // trace returns ctx observed by d.
 func (d *dispatchTrace) trace(ctx context.Context) context.Context {
 	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GetConn: func(string) { // the first send, or an adapter sends again
+			if d.atUpstream() {
+				d.earlier.Store(true)
+			}
+			d.wroteAt.Store(nil)
+		},
 		GotConn: func(info httptrace.GotConnInfo) { d.reused.Store(info.Reused) },
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			if info.Err == nil {
 				d.written.Store(true)
+				now := time.Now()
+				d.wroteAt.Store(&now)
 			}
 		},
 		GotFirstResponseByte: func() { d.answered.Store(true) },
@@ -320,14 +341,15 @@ func (d *dispatchTrace) trace(ctx context.Context) context.Context {
 // unanswered reports whether a call that ended with err on ctx (its attempt's
 // context, read before the attempt's finish releases it) was sent and ended
 // without an answer from the upstream, so what it used is unknown: the caller
-// left or a timeout cut it, or the transport failed after the send (once the
-// upstream began answering, or on a fresh connection: a reused idle one the
-// upstream had closed fails the same way without having taken the request).
+// left or a timeout cut it, or the transport failed after a send that was at the
+// upstream (atUpstream; a reused idle connection the upstream had closed fails
+// at once, without the upstream having taken the request). An answer that began
+// counts as sent: the connection can break before WroteRequest is seen.
 // An upstream status (a refusal, a 5xx, its own 408 or 504) is an answer, and
 // a call never written (a wait for an upstream slot, a refused dial) was never
 // dispatched.
 func (d *dispatchTrace) unanswered(ctx context.Context, err error) bool {
-	if err == nil || !d.written.Load() {
+	if err == nil || !d.written.Load() && !d.answered.Load() {
 		return false
 	}
 	outcome, class, origin := routing.AttemptResult(ctx, err)
@@ -337,7 +359,7 @@ func (d *dispatchTrace) unanswered(ctx context.Context, err error) bool {
 	case outcome == models.OutcomeTimeout:
 		return origin == models.OriginGateway
 	case class == models.ErrClassNetwork, class == models.ErrClassUnknown:
-		return d.answered.Load() || !d.reused.Load()
+		return d.answered.Load() || d.earlier.Load() || d.atUpstream()
 	}
 	return false
 }
@@ -347,10 +369,11 @@ func (d *dispatchTrace) unanswered(ctx context.Context, err error) bool {
 // (credits chargeAtHold) rather than voiding it or billing a visible-text
 // estimate, whatever the request's later attempts do
 // (Attempt.DispatchedWithoutUsage), and marks the request, whose latest
-// attempt it is (usage_unreadable). An attempt or a request on the caller's
-// own credentials is never marked.
+// attempt it is (usage_unreadable). On the caller's own credentials only the
+// attempt is marked (Attempt.Unanswered), for the call's maximum and its run.
 func markDispatchedWithoutUsage(rc *models.RequestContext, attemptID string) {
 	rc.UpdateAttempt(attemptID, func(a *models.Attempt) {
+		a.Unanswered = true
 		if a.CredentialType == models.CredentialManaged {
 			a.DispatchedWithoutUsage = true
 		}

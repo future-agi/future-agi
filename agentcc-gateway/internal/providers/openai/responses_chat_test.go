@@ -38,6 +38,30 @@ func TestResponsesPromptCacheCostMatchesChatBridge(t *testing.T) {
 	}
 }
 
+// The counts of the answer are the provider's, and a count that it left out is not one.
+func TestResponsesUsageKeepsWhatWasReported(t *testing.T) {
+	for raw, want := range map[string]struct {
+		prompt, completion    bool
+		in, out, total, think int
+	}{
+		`{"input_tokens":1200,"output_tokens":400,"output_tokens_details":{"reasoning_tokens":398},"total_tokens":1600}`: {true, true, 1200, 400, 1600, 398},
+		`{"input_tokens":1200,"output_tokens":400}`:                   {true, true, 1200, 400, 1600, 0},
+		`{"input_tokens":1200,"output_tokens":0,"total_tokens":1200}`: {true, true, 1200, 0, 1200, 0},
+		`{"input_tokens":1200,"total_tokens":1600}`:                   {true, false, 1200, 0, 1600, 0},
+		`{"total_tokens":1600}`:                                       {false, false, 0, 0, 1600, 0},
+	} {
+		var u responsesUsage
+		if err := json.Unmarshal([]byte(raw), &u); err != nil {
+			t.Fatal(err)
+		}
+		got := u.toChat()
+		if got.HasPromptTokens() != want.prompt || got.HasCompletionTokens() != want.completion || got.PromptTokens != want.in ||
+			got.CompletionTokens != want.out || got.TotalTokens != want.total || got.CompletionDetails.ReasoningTokens != want.think {
+			t.Errorf("%s: %+v, reported %v and %v", raw, got, got.HasPromptTokens(), got.HasCompletionTokens())
+		}
+	}
+}
+
 // A tool-using request as the /v1/messages translator builds it: a system
 // prompt, a user turn with an image, an assistant tool call, its result, and a
 // follow-up.

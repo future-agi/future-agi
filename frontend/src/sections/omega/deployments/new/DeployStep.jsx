@@ -68,7 +68,13 @@ const contentWords = ({ captureContent }) =>
   captureContent ? "with inputs and outputs" : "without inputs and outputs";
 
 /** What will be sent, before it is sent. */
-export function DeployReview({ bundle, settings, checks, replicaFiles }) {
+export function DeployReview({
+  bundle,
+  settings,
+  checks,
+  replicaFiles,
+  tracesSent,
+}) {
   const changes = redeployChanges(settings, checks);
   const before = changes?.scaling.before;
   const scaling = normalizeScaling(settings.scaling);
@@ -146,6 +152,8 @@ export function DeployReview({ bundle, settings, checks, replicaFiles }) {
       <Row label="Observe tracing">
         {unreported(changes?.tracing) ? (
           "Stays as it is"
+        ) : tracing.enabled && tracesSent === false ? (
+          "On, but this server does not send deployment traces to Observe"
         ) : tracing.enabled ? (
           <>
             {"On → "}
@@ -183,6 +191,8 @@ DeployReview.propTypes = {
   checks: PropTypes.object.isRequired,
   /** What the server says about files (lib/replicaFiles.js). */
   replicaFiles: PropTypes.object,
+  /** Whether traces can reach Observe (lib/observeState.js). */
+  tracesSent: PropTypes.bool,
 };
 
 /** The revision this wizard started, as EE reports it now. */

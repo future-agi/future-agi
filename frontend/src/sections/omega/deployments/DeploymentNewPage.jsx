@@ -38,6 +38,7 @@ import { ConfirmDangerDialog } from "./detail/settings/SettingsPrimitives";
 import { deploymentNameFrom } from "./lib/bundle";
 import { deploymentPath, deploymentsPath } from "./lib/links";
 import { lowerMaximumQuestion } from "./lib/lowerMaximum";
+import { tracesAreSent } from "./lib/observeState";
 import {
   deployInput,
   formSettings,
@@ -169,6 +170,7 @@ function Wizard({ linked = null, initialBundle = null }) {
   );
   const [key, renewKey] = useRequestKey(input);
   const replicaFiles = base?.replicaFiles ?? newLimits.replicaFiles;
+  const tracesSent = tracesAreSent(newLimits, base?.observe);
 
   const create = useDeploymentMutation(
     (api) => api.create(input, { idempotencyKey: key }),
@@ -264,6 +266,12 @@ function Wizard({ linked = null, initialBundle = null }) {
           </Step>
         ))}
       </Stepper>
+      {!canManage && (
+        <Alert severity="info" data-testid="deploy-needs-admin">
+          Only owners and admins of the organization can deploy. Ask one of them
+          to deploy this project.
+        </Alert>
+      )}
       <Box data-testid={`wizard-step-${STEPS[step].toLowerCase()}`}>
         {step === 0 && (
           <>
@@ -272,7 +280,10 @@ function Wizard({ linked = null, initialBundle = null }) {
               bundle={bundle}
               onBundle={chooseBundle}
               tracingEnabled={Boolean(settings.tracing?.enabled)}
+              tracingSavedOn={base?.observe?.enabled === true}
               onToggleTracing={togglePreflightTracing}
+              tracesSent={tracesSent}
+              installsPackages={newLimits.installsPackages}
             />
           </>
         )}
@@ -284,6 +295,7 @@ function Wizard({ linked = null, initialBundle = null }) {
             replicaLimit={replicaLimit}
             grandfatheredMaxReplicas={existingMaxReplicas}
             replicaFiles={replicaFiles}
+            tracesSent={tracesSent}
             hostOnly={base?.hostOnly}
             nameLocked={Boolean(linked)}
             existing={existing}
@@ -311,6 +323,7 @@ function Wizard({ linked = null, initialBundle = null }) {
                 settings={settings}
                 checks={checks}
                 replicaFiles={replicaFiles}
+                tracesSent={tracesSent}
               />
               {outdated && (
                 <Alert severity="warning" data-testid="review-outdated">
@@ -381,7 +394,7 @@ function Wizard({ linked = null, initialBundle = null }) {
           blockedText={
             canManage
               ? "Choose a project and valid settings to see the request Deploy would send."
-              : "Only workspace owners and admins can deploy, so there is no request to show. Ask one of them to deploy this project."
+              : "Only owners and admins of the organization can deploy, so there is no request to show. Ask one of them to deploy this project."
           }
           testId="deploy-show-as-code"
         />

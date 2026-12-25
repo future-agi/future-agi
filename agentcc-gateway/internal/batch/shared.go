@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 )
 
 // ErrNotFound is the answer for a batch that does not exist and for another
@@ -113,7 +115,10 @@ func WithOwnerLease(lease, renew time.Duration) Option {
 }
 
 // Shared reports whether the processor keeps its batches in a shared store.
-func (p *Processor) Shared() bool { return p != nil && (p.shared != nil || p.replicated != nil) }
+// A DiskStore is not one: only this gateway reads it.
+func (p *Processor) Shared() bool {
+	return p != nil && (p.replicated != nil || (p.shared != nil && p.disk == nil))
+}
 
 func randomOwner() string {
 	b := make([]byte, 6)
@@ -153,6 +158,8 @@ type sharedRecord struct {
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 	Counts      Counts     `json:"counts"`
 	Owner       string     `json:"owner"`
+	RequestHash string     `json:"request_hash,omitempty"`
+	KeyPrint    string     `json:"key_print,omitempty"` // see submittedBy
 }
 
 // decodeRecord reads a stored record; one without an id or with a negative
@@ -182,7 +189,7 @@ func (rec *sharedRecord) observed(leaseHeld bool) (status, code string) {
 // write is b's record for the shared store, as Status and as Lost.
 func (b *Batch) write(owner string, ttl time.Duration) (Write, error) {
 	b.mu.Lock()
-	rec := sharedRecord{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, ExpiresAt: b.ExpiresAt, Owner: owner}
+	rec := sharedRecord{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, ExpiresAt: b.ExpiresAt, Owner: owner, RequestHash: b.requestHash, KeyPrint: b.keyPrint}
 	b.mu.Unlock()
 	ends := time.Now().Add(ttl).UTC()
 	if rec.Status != "processing" && rec.ExpiresAt == nil {
@@ -219,22 +226,30 @@ func (b *Batch) encodeResults() (map[int][]byte, error) {
 }
 
 // settled reports that every replica reads b's status as this replica holds
-// it: b is processing, or its status is the one last stored. b.mu is held.
+// it: b is processing, or its status is the one last stored, or no store has
+// it. b.mu is held.
 func (b *Batch) settled() bool {
-	return b.Status == "processing" || b.Status == b.storedStatus
+	return b.unstored || b.Status == "processing" || b.Status == b.storedStatus
 }
 
 // settledView is a copy of b, taken in the same locked read that finds b
 // settled; ok is false when it is not. The copy never changes, so an answer
 // built from it holds no outcome the shared store has not taken, even when
-// b's run ends while the answer is written.
-func (b *Batch) settledView() (view *Batch, ok bool) {
+// b's run ends while the answer is written. With a DiskStore it waits until b
+// is settled: the write is this process's own, and has begun.
+func (p *Processor) settledView(b *Batch) (view *Batch, ok bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	for p.disk != nil && !b.settled() {
+		if b.written.L == nil {
+			b.written.L = &b.mu
+		}
+		b.written.Wait()
+	}
 	if !b.settled() {
 		return nil, false
 	}
-	view = &Batch{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, Results: append([]*Result(nil), b.Results...), MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, ExpiresAt: b.ExpiresAt, cancel: func() {}}
+	view = &Batch{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, Results: append([]*Result(nil), b.Results...), MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, ExpiresAt: b.ExpiresAt, keyPrint: b.keyPrint, cancel: func() {}}
 	view.completed.Store(b.completed.Load())
 	view.failed.Store(b.failed.Load())
 	view.cancelled.Store(b.cancelled.Load())
@@ -252,6 +267,7 @@ func (b *Batch) stored(status string) {
 	b.mu.Lock()
 	b.storedStatus = status
 	b.mu.Unlock()
+	b.written.Broadcast()
 }
 
 // lose ends b as failed (OwnerLost), whatever this replica had decided, once
@@ -275,7 +291,7 @@ func sharedView(stored StoredBatch, orgID string) (*Batch, error) {
 	if rec.OrgID != orgID {
 		return nil, ErrNotFound
 	}
-	b := &Batch{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, MaxConc: rec.MaxConc, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt, ExpiresAt: rec.ExpiresAt, Results: make([]*Result, rec.Total), cancel: func() {}}
+	b := &Batch{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, MaxConc: rec.MaxConc, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt, ExpiresAt: rec.ExpiresAt, Results: make([]*Result, rec.Total), requestHash: rec.RequestHash, keyPrint: rec.KeyPrint, cancel: func() {}}
 	b.Status, b.ErrorCode = rec.observed(stored.LeaseHeld)
 	for i := range b.Results {
 		b.Results[i] = &Result{Index: i, Status: "pending"}
@@ -303,7 +319,7 @@ func listRowOf(stored StoredBatch, keep func(orgID string) bool) (ListRow, bool,
 	if err != nil || !keep(rec.OrgID) {
 		return ListRow{}, false, err
 	}
-	row := ListRow{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, Counts: rec.Counts, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt, ExpiresAt: rec.ExpiresAt}
+	row := ListRow{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, Counts: rec.Counts, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt, ExpiresAt: rec.ExpiresAt, keyPrint: rec.KeyPrint}
 	row.Status, row.ErrorCode = rec.observed(stored.LeaseHeld)
 	return row, true, nil
 }
@@ -348,7 +364,7 @@ func (p *Processor) GetFor(batchID, orgID string) (*Batch, error) {
 		if p.shared == nil {
 			return b, nil
 		}
-		if view, ok := b.settledView(); ok {
+		if view, ok := p.settledView(b); ok {
 			return view, nil
 		}
 	} else if p.shared == nil {
@@ -437,21 +453,21 @@ func (p *Processor) ListFor(orgID string) ([]ListRow, error) {
 	})
 }
 
-// GetForKey returns a batch only when it belongs to both orgID and keyID.
+// GetForKey returns a batch only when key submitted it, in the key's org.
 // Batches belonging to another org or another key return ErrNotFound.
-func (p *Processor) GetForKey(batchID, orgID, keyID string) (*Batch, error) {
-	if keyID == "" {
+func (p *Processor) GetForKey(batchID string, key auth.Identity) (*Batch, error) {
+	if key.KeyID == "" {
 		return nil, ErrNotFound
 	}
-	b, err := p.GetFor(batchID, orgID)
-	if orgID == "" && errors.Is(err, ErrNotFound) {
+	b, err := p.GetFor(batchID, key.OrgID)
+	if key.OrgID == "" && errors.Is(err, ErrNotFound) {
 		// SubmitWithKeyAs owns the batch of a key with no org by the key's id.
-		b, err = p.GetFor(batchID, keyID)
+		b, err = p.GetFor(batchID, key.KeyID)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if b.KeyID != keyID {
+	if !submittedBy(key, b.KeyID, b.keyPrint) {
 		return nil, ErrNotFound
 	}
 	return b, nil
@@ -466,10 +482,11 @@ func keyOwner(orgID, keyID string) string {
 	return keyID
 }
 
-// CancelForKey cancels a batch only when it belongs to both orgID and keyID.
+// CancelForKey cancels a batch only when GetForKey finds it for key.
 // Ownership is verified before stopping a local batch or posting a shared
 // cancel request, so another key's batch keeps running untouched.
-func (p *Processor) CancelForKey(batchID, orgID, keyID string) (*Batch, error) {
+func (p *Processor) CancelForKey(batchID string, key auth.Identity) (*Batch, error) {
+	orgID, keyID := key.OrgID, key.KeyID
 	if keyID == "" {
 		return nil, ErrNotFound
 	}
@@ -479,7 +496,7 @@ func (p *Processor) CancelForKey(batchID, orgID, keyID string) (*Batch, error) {
 		owner := keyOwner(orgID, keyID)
 		b, err := p.Lookup(context.Background(), owner, batchID)
 		switch {
-		case err == nil && b.KeyID != keyID:
+		case err == nil && !submittedBy(key, b.KeyID, b.keyPrint):
 			return nil, ErrNotFound
 		case err == nil:
 			return p.CancelByID(context.Background(), owner, batchID)
@@ -491,13 +508,13 @@ func (p *Processor) CancelForKey(batchID, orgID, keyID string) (*Batch, error) {
 		return nil, ErrNotFound
 	}
 	if b, ok := p.Get(batchID); ok {
-		if (b.OrgID != orgID && b.OrgID != keyOwner(orgID, keyID)) || b.KeyID != keyID {
+		if (b.OrgID != orgID && b.OrgID != keyOwner(orgID, keyID)) || !submittedBy(key, b.KeyID, b.keyPrint) {
 			return nil, ErrNotFound
 		}
 		p.stop(b, "cancelled", "")
-		return p.GetForKey(batchID, orgID, keyID)
+		return p.GetForKey(batchID, key)
 	}
-	b, err := p.GetForKey(batchID, orgID, keyID)
+	b, err := p.GetForKey(batchID, key)
 	if err != nil || b.GetStatus() != "processing" {
 		return b, err
 	}
@@ -510,9 +527,10 @@ func (p *Processor) CancelForKey(batchID, orgID, keyID string) (*Batch, error) {
 	return p.awaitOwner(b, orgID)
 }
 
-// ListForKey returns metadata rows for batches submitted by keyID within orgID
-// (including orgID == "" for standalone non-org keys), sorted by batch id.
-func (p *Processor) ListForKey(orgID, keyID string) ([]ListRow, error) {
+// ListForKey returns metadata rows for the batches that key submitted within its
+// org (including none, for standalone keys), sorted by batch id.
+func (p *Processor) ListForKey(key auth.Identity) ([]ListRow, error) {
+	orgID, keyID := key.OrgID, key.KeyID
 	if keyID == "" {
 		return []ListRow{}, nil
 	}
@@ -534,7 +552,7 @@ func (p *Processor) ListForKey(orgID, keyID string) ([]ListRow, error) {
 	}
 	filtered := make([]ListRow, 0, len(rows))
 	for _, row := range rows {
-		if row.KeyID == keyID {
+		if submittedBy(key, row.KeyID, row.keyPrint) {
 			filtered = append(filtered, row)
 		}
 	}
@@ -626,10 +644,21 @@ func (p *Processor) createShared(b *Batch) error {
 // time per batch, and nothing once its final write has been stored; a final
 // write takes every result and ends this replica's lease. When the store
 // keeps another outcome because the lease is gone, b takes it: failed
-// (OwnerLost).
+// (OwnerLost). A DiskStore that does not take a new status or the end is not
+// asked again: memory keeps that batch.
 func (p *Processor) publish(b *Batch, results map[int][]byte, final bool) error {
 	b.publishMu.Lock()
 	defer b.publishMu.Unlock()
+	err := p.write(b, results, final)
+	if err != nil && p.disk != nil && (final || results == nil) {
+		p.keepInMemory(b, err)
+		return nil
+	}
+	return err
+}
+
+// write is publish with b.publishMu held.
+func (p *Processor) write(b *Batch, results map[int][]byte, final bool) error {
 	if b.finalStored {
 		return nil
 	}
@@ -660,7 +689,7 @@ func (p *Processor) publish(b *Batch, results map[int][]byte, final bool) error 
 
 // publishProgress writes b's record after a change, with result when an
 // item ran. A write that fails is logged: the final write carries
-// everything.
+// everything. For a DiskStore without room, settle logs it once.
 func (p *Processor) publishProgress(b *Batch, result *Result) {
 	if b.finished == nil {
 		return
@@ -674,19 +703,9 @@ func (p *Processor) publishProgress(b *Batch, result *Result) {
 		}
 		results = map[int][]byte{result.Index: raw}
 	}
-	if err := p.publish(b, results, false); err != nil {
+	if err := p.publish(b, results, false); err != nil && p.disk == nil {
 		slog.Warn("batch progress not stored", "batch_id", b.ID, "error", err)
 	}
-}
-
-// storeFinal writes b's final record and ends this replica's lease on it;
-// false when the store did not take it.
-func (p *Processor) storeFinal(b *Batch) bool {
-	if err := p.publish(b, nil, true); err != nil {
-		slog.Warn("batch final state not stored", "batch_id", b.ID, "error", err)
-		return false
-	}
-	return true
 }
 
 // ownBatch holds this replica's lease on b while b runs, from leased (when
@@ -705,15 +724,20 @@ func (p *Processor) ownBatch(b *Batch, leased time.Time) {
 		select {
 		case <-p.stopCh:
 			p.stop(b, "failed", OwnerLost)
-			p.storeFinal(b)
+			if p.disk != nil {
+				// Nobody else runs b or waits for it: it takes the results of
+				// the items that were running with it.
+				<-b.finished
+			}
+			p.settle(b)
 			return
 		case <-finished:
 			finished = nil
-			if p.storeFinal(b) {
+			if p.settle(b) {
 				return
 			}
 		case <-ticks:
-			if finished == nil && p.storeFinal(b) {
+			if finished == nil && p.settle(b) {
 				return
 			}
 			if p.clock.Now().Sub(renewed) >= p.lease-2*p.renewEvery {
