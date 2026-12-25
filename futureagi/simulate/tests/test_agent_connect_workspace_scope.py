@@ -18,6 +18,7 @@ from accounts.models.workspace import WorkspaceMembership
 from accounts.no_workspace_access import NO_WORKSPACE_ACCESS_CODE
 from accounts.tests.test_rbac_regressions import _make_workspace_user
 from simulate.models import AgentDefinition, AgentScan
+from simulate.services.harness_agent_changes import HeadResult
 from simulate.services.harness_agent_versions import agent_version_secret_ref
 from simulate.services.harness_github import GitHubResponse
 from simulate.tests.test_agent_definition_api import _connect_vapi
@@ -49,6 +50,9 @@ CONNECT_SOURCE = {
     "commit_sha": "a" * 40,
 }
 GITHUB_LOOKUP = "simulate.services.harness_agent_changes.github_repository"
+GITHUB_HEAD = "simulate.services.harness_agent_changes.github_head"
+GITHUB_GET = "simulate.services.harness_github.github_get"
+GITHUB_REQUESTS_GET = "simulate.services.harness_github.requests.get"
 UPLOADED_FINGERPRINT = "simulate.services.agent_connect.uploaded_fingerprint"
 SCHEDULE_SCAN = "simulate.tasks.agent_scans.schedule_agent_scan"
 
@@ -59,8 +63,23 @@ def _clean_workspace_and_flags(settings):
     settings.HARNESS_AGENT_READING_ENABLED = True
     settings.HARNESS_SOURCE_SUBFOLDER_ENABLED = False
     clear_workspace_context()
-    yield
+    unexpected_github_calls: list[str] = []
+
+    def _forbid_github_call(target, *args, **kwargs):
+        msg = (
+            f"Unexpected live GitHub network call ({target!r}); "
+            "stub the GitHub helper instead of calling api.github.com."
+        )
+        unexpected_github_calls.append(msg)
+        raise AssertionError(msg)
+
+    with (
+        patch(GITHUB_GET, side_effect=_forbid_github_call),
+        patch(GITHUB_REQUESTS_GET, side_effect=_forbid_github_call),
+    ):
+        yield
     clear_workspace_context()
+    assert not unexpected_github_calls, "\n".join(unexpected_github_calls)
 
 
 @pytest.fixture
@@ -77,8 +96,10 @@ def other_workspace(organization, user):
 @pytest.fixture
 def github_source_stub():
     public = GitHubResponse("ok", {"id": 7, "private": False})
+    head = HeadResult("ok", "a" * 40)
     with (
         patch(GITHUB_LOOKUP, return_value=public),
+        patch(GITHUB_HEAD, return_value=head),
         patch(UPLOADED_FINGERPRINT, return_value=None),
         patch(SCHEDULE_SCAN),
     ):

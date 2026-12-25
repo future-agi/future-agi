@@ -159,7 +159,7 @@ func (c *Catalogue) recordFailure(err error) {
 
 // rebuild must run with c.mu held.
 func (c *Catalogue) rebuild() {
-	db := newWithZero(withManaged(c.models, c.managed), c.overrides, c.zero)
+	db := newManagedDB(c.models, c.managed, c.overrides, c.zero)
 	c.info.Entries = db.Count()
 	c.target.Store(db)
 }

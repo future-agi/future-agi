@@ -1,8 +1,8 @@
 import math
 from collections import deque
 from contextlib import contextmanager, nullcontext
+from datetime import UTC, timedelta
 from datetime import datetime as dt_datetime
-from datetime import timedelta
 from typing import Any
 
 import structlog
@@ -132,10 +132,42 @@ def _format_ch_time_series(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
+_STATUS_RANK = {"insufficient_data": 0, "healthy": 1, "warning": 2, "critical": 3}
+
+
+def _parse_point_timestamp(value: Any) -> dt_datetime:
+    if isinstance(value, dt_datetime):
+        ts = value
+    else:
+        ts = dt_datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    return _as_aware(ts)
+
+
+def _display_bucket_key(timestamp: Any, display_seconds: int) -> int:
+    return int(_parse_point_timestamp(timestamp).timestamp()) // display_seconds
+
+
+def _peak_per_display_bucket(
+    points: list[dict[str, Any]], display_seconds: int, operator: str
+) -> list[int]:
+    """Index of the worst evaluation window (max for greater_than, min for
+    less_than) in each display bucket, in time order."""
+    take_min = operator == ComparisonOperatorChoices.LESS_THAN
+    best_by_bucket: dict[int, tuple[int, float]] = {}
+    for idx, point in enumerate(points):
+        bucket_key = _display_bucket_key(point["timestamp"], display_seconds)
+        val = point["value"] if point["value"] is not None else 0
+        prev = best_by_bucket.get(bucket_key)
+        if prev is None or (val < prev[1] if take_min else val > prev[1]):
+            best_by_bucket[bucket_key] = (idx, val)
+    return [best_by_bucket[key][0] for key in sorted(best_by_bucket)]
+
+
 # Visualization-only bucket adaptation. Alert evaluation continues to use the
-# monitor's configured alert_frequency via _get_frequency_seconds. Only metrics
-# that average (rates, latency, eval scores) adapt; additive metrics keep one
-# bucket per evaluation window (see _ADDITIVE_GRAPH_METRICS).
+# monitor's configured alert_frequency via _get_frequency_seconds. Averaged
+# metrics (rates, latency, eval scores) query at the adapted display bucket;
+# additive metrics query per evaluation window and fold into display buckets
+# using each bucket's worst window (see _ADDITIVE_GRAPH_METRICS).
 MONITOR_GRAPH_MAX_BUCKETS = 96
 MONITOR_GRAPH_BUCKET_STEPS: tuple[int, ...] = (
     5 * 60,  # 5m
@@ -185,27 +217,19 @@ def _get_frequency_seconds(monitor: UserAlertMonitor) -> int:
     return frequency_seconds
 
 
-def _get_graph_bucket_seconds(
+def _get_display_bucket_seconds(
     monitor: UserAlertMonitor,
     start: dt_datetime,
     end: dt_datetime,
     requested_bucket_seconds: int | None = None,
 ) -> int:
-    """Choose a range-appropriate visualization bucket size without altering
-    the monitor's evaluation frequency. Never shrinks below the monitor's base
+    """Choose a range-appropriate display bucket size without altering the
+    monitor's evaluation frequency. Never shrinks below the monitor's base
     frequency, and scales up cleanly for Today (24h), 7D, 30D, and longer views.
-
-    Additive metrics (counts, token and cost sums) always use the base
-    frequency, whatever the range or ``requested_bucket_seconds``, so each
-    point is one evaluation window's value (the alert window, or the trailing
-    day/month for DAILY/MONTHLY metrics), comparable with the monitor's
-    thresholds and with the evaluator's percentage-change band.
     """
     base_frequency = _get_frequency_seconds(monitor)
     if not base_frequency:
         return 0
-    if monitor.metric_type in _ADDITIVE_GRAPH_METRICS:
-        return base_frequency
 
     # The views pass bounds as parsed (naive or aware) next to timezone.now().
     span_seconds = max(0, int((_as_aware(end) - _as_aware(start)).total_seconds()))
@@ -230,6 +254,33 @@ def _get_graph_bucket_seconds(
         adapted = max(adapted, min(requested_bucket_seconds, max_step))
 
     return adapted
+
+
+def _get_graph_bucket_seconds(
+    monitor: UserAlertMonitor,
+    start: dt_datetime,
+    end: dt_datetime,
+    requested_bucket_seconds: int | None = None,
+) -> int:
+    """Choose the ClickHouse query bucket size without altering the monitor's
+    evaluation frequency.
+
+    Additive metrics (counts, token and cost sums) always query at the base
+    frequency so each queried row is one evaluation window comparable with the
+    monitor's thresholds; longer ranges fold those windows into display
+    buckets using each bucket's worst window.
+    """
+    base_frequency = _get_frequency_seconds(monitor)
+    if not base_frequency:
+        return 0
+    if monitor.metric_type in _ADDITIVE_GRAPH_METRICS:
+        return base_frequency
+    return _get_display_bucket_seconds(
+        monitor,
+        start,
+        end,
+        requested_bucket_seconds=requested_bucket_seconds,
+    )
 
 
 def get_graph_data(
@@ -291,6 +342,12 @@ def get_static_metric_graph_data(
     )
     if not frequency_seconds:
         return []
+    display_seconds = _get_display_bucket_seconds(
+        monitor,
+        effective_start,
+        effective_end,
+        requested_bucket_seconds=bucket_seconds,
+    )
     analytics = AnalyticsQueryService()
 
     try:
@@ -315,6 +372,19 @@ def get_static_metric_graph_data(
         if hasattr(builder, "validate_result"):
             builder.validate_result()
         graph_data = _format_ch_time_series(result.data)
+        if display_seconds > frequency_seconds and graph_data:
+            kept_indices = _peak_per_display_bucket(
+                graph_data, display_seconds, monitor.threshold_operator
+            )
+            folded = []
+            for idx in kept_indices:
+                point = graph_data[idx]
+                bucket_key = _display_bucket_key(point["timestamp"], display_seconds)
+                bucket_start = dt_datetime.fromtimestamp(
+                    bucket_key * display_seconds, tz=UTC
+                ).isoformat()
+                folded.append({"timestamp": bucket_start, "value": point["value"]})
+            graph_data = folded
         deadline.remaining_ms(floor_ms=1)
         return graph_data
     except MonitorGraphUnavailable:
@@ -459,6 +529,12 @@ def get_percentage_change_metric_graph_data(
     )
     if not frequency_seconds:
         return {"graph_data": [], "alert_bar_data": []}
+    display_seconds = _get_display_bucket_seconds(
+        monitor,
+        display_start,
+        effective_end,
+        requested_bucket_seconds=bucket_seconds,
+    )
     analytics = AnalyticsQueryService()
 
     extended_start = None
@@ -521,6 +597,39 @@ def get_percentage_change_metric_graph_data(
             auto_threshold_time_window,
             eval_band=eval_band,
         )
+        if display_seconds > frequency_seconds and graph_data["graph_data"]:
+            points = graph_data["graph_data"]
+            bars = graph_data["alert_bar_data"]
+            kept_indices = _peak_per_display_bucket(
+                points, display_seconds, monitor.threshold_operator
+            )
+            worst_status: dict[int, str] = {}
+            for point, bar in zip(points, bars, strict=True):
+                bucket_key = _display_bucket_key(point["timestamp"], display_seconds)
+                status = bar["status"]
+                prev_status = worst_status.get(bucket_key)
+                rank = _STATUS_RANK.get(status, 0)
+                if prev_status is None or rank > _STATUS_RANK.get(prev_status, 0):
+                    worst_status[bucket_key] = status
+            folded_points = []
+            folded_bars = []
+            display_delta = timedelta(seconds=display_seconds)
+            for idx in kept_indices:
+                point = points[idx]
+                bucket_key = _display_bucket_key(point["timestamp"], display_seconds)
+                bucket_start = dt_datetime.fromtimestamp(
+                    bucket_key * display_seconds, tz=UTC
+                )
+                start_iso = bucket_start.isoformat()
+                folded_points.append({"timestamp": start_iso, "value": point["value"]})
+                folded_bars.append(
+                    {
+                        "start_timestamp": start_iso,
+                        "end_timestamp": (bucket_start + display_delta).isoformat(),
+                        "status": worst_status[bucket_key],
+                    }
+                )
+            graph_data = {"graph_data": folded_points, "alert_bar_data": folded_bars}
         deadline.remaining_ms(floor_ms=1)
         return graph_data
     except MonitorGraphUnavailable:

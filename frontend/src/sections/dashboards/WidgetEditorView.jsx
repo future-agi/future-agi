@@ -47,6 +47,9 @@ import { alpha } from "@mui/material/styles";
 import ReactApexChart from "react-apexcharts";
 import ChartLegend from "./ChartLegend";
 import WidgetPieCharts from "./WidgetPieCharts";
+import WidgetGroupByControl, {
+  buildWidgetGroupBy,
+} from "./WidgetGroupByControl";
 import WidgetScoreDistribution from "./WidgetScoreDistribution";
 import DashboardSkillValuePicker, {
   FilterValuePickerFrame,
@@ -103,6 +106,7 @@ import {
 } from "src/sections/projects/LLMTracing/useCursorAttributeInventory";
 import useCanEditDashboard from "./hooks/useCanEditDashboard";
 import WIDGET_TEMPLATES from "./widgetTemplates";
+import { buildSimAgentObsMap } from "./simAgentObsMap";
 import useClampedChartTooltips from "./hooks/useClampedChartTooltips";
 import { seriesColors } from "src/theme/data-colors";
 import {
@@ -2684,19 +2688,10 @@ function WidgetEditorBody() {
   const [previewFailed, setPreviewFailed] = useState(false);
 
   // Build a map: agent_definition_id → observability project for cross-source correlation
-  const simAgentObsMap = useMemo(() => {
-    const map = {};
-    simulationAgents.forEach((a) => {
-      if (a.observabilityProjectId) {
-        map[a.id] = {
-          projectId: a.observabilityProjectId,
-          projectName: a.observabilityProjectName,
-          agentName: a.name,
-        };
-      }
-    });
-    return map;
-  }, [simulationAgents]);
+  const simAgentObsMap = useMemo(
+    () => buildSimAgentObsMap(simulationAgents),
+    [simulationAgents],
+  );
 
   // Form state
   const [chartName, setChartName] = useState("");
@@ -2747,6 +2742,15 @@ function WidgetEditorBody() {
   // The widget's saved project bounds (query_config.project_ids).
   const [widgetProjectIds, setWidgetProjectIds] = useState([]);
   const [breakdowns, setBreakdowns] = useState([]);
+  const [groupByLimit, setGroupByLimit] = useState(null);
+  const supportsTopValues =
+    chartType !== DISTRIBUTION_CHART_TYPE &&
+    metrics.length > 0 &&
+    metrics.every(
+      (metric) =>
+        ["system", "system_metric", "custom_attribute"].includes(metric.type) &&
+        (!metric.source || metric.source === "traces"),
+    );
   const [rightTab, setRightTab] = useState(0);
   // Shared picker state: used for metric, filter, and breakdown pickers
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -3364,10 +3368,25 @@ function WidgetEditorBody() {
         setFilters(restoreSavedFilters(qc.filters));
         // Restore breakdowns — saved format uses "name" as the key,
         // but the frontend picker/filter logic expects "id".
-        const savedBreakdowns = (qc.breakdowns || []).map((b) =>
+        const rawBreakdowns = qc.breakdowns?.length
+          ? qc.breakdowns
+          : qc.group_by
+            ? [
+                {
+                  name: qc.group_by.key,
+                  type:
+                    qc.group_by.type === "attribute"
+                      ? "custom_attribute"
+                      : "system_metric",
+                  source: "traces",
+                },
+              ]
+            : [];
+        const savedBreakdowns = rawBreakdowns.map((b) =>
           restoreWidgetQueryItem(b, fallbackSource, "string"),
         );
         setBreakdowns(savedBreakdowns);
+        setGroupByLimit(qc.group_by ? (qc.group_by.limit ?? 5) : null);
         setInitialized(true);
       }
     }
@@ -3584,7 +3603,11 @@ function WidgetEditorBody() {
 
   const buildQueryConfig = useCallback(() => {
     const timeRange = buildTimeRangePayload(timePreset, customDateRange);
+    const groupBy = supportsTopValues
+      ? buildWidgetGroupBy(breakdowns, groupByLimit)
+      : undefined;
     const queryConfig = {
+      ...(groupBy && { group_by: groupBy }),
       project_ids: widgetProjectIds,
       time_range: timeRange,
       granularity,
@@ -3608,6 +3631,8 @@ function WidgetEditorBody() {
     metrics,
     filters,
     breakdowns,
+    groupByLimit,
+    supportsTopValues,
     isDistributionChart,
   ]);
 
@@ -8462,6 +8487,16 @@ function WidgetEditorBody() {
                         )}
                     </Box>
                   ))}
+                  <Box sx={{ mt: 1 }}>
+                    <WidgetGroupByControl
+                      breakdowns={breakdowns}
+                      limit={groupByLimit}
+                      supported={supportsTopValues}
+                      selectAriaLabel="Add breakdown"
+                      onSelect={(event) => openPicker(event, "breakdown")}
+                      onChange={setGroupByLimit}
+                    />
+                  </Box>
                   {hasBreakdown &&
                     !queryMutation.isPending &&
                     hasCombinedTotalSeriesData &&

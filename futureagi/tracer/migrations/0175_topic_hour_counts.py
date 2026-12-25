@@ -383,115 +383,131 @@ def _put_back(apps, schema_editor):
         logger.exception("topic_hour_marks_not_put_back")
 
 
-COUNTS = (
-    "no_tool",
-    "silent",
-    "errored",
-    "hit_error",
-    "cost_n",
-    "o_resolved",
-    "o_partial",
-    "o_escalated",
-    "o_unresolved",
-    "o_unclear",
-    "f_satisfied",
-    "f_neutral",
-    "f_confused",
-    "f_frustrated",
-    "s_reasked",
-    "s_corrected",
-    "s_left_mid",
-    "s_asked_human",
-    "model_read",
-    "erroring",
-    "no_problem",
-    "odd",
-)
-
-
-def _project():
-    return models.ForeignKey(
-        db_constraint=False,
-        db_index=False,
-        on_delete=models.deletion.CASCADE,
-        related_name="+",
-        to="tracer.project",
-    )
-
-
-# The new tables, made by ``install`` (which leaves alone one an earlier run
-# made, as CreateModel would not).
-MODELS = [
-    migrations.CreateModel(
-        name="TopicHourCount",
-        fields=[
-            ("id", models.BigAutoField(primary_key=True, serialize=False)),
-            ("lens", models.CharField(blank=True, default="", max_length=64)),
-            ("hour", models.DateTimeField()),
-            ("unit", models.CharField(max_length=16)),
-            ("topic_id", models.UUIDField(default=uuid.UUID(int=0))),
-            ("sub_topic_id", models.UUIDField(default=uuid.UUID(int=0))),
-            ("n", models.BigIntegerField(default=0)),
-            ("cost_sum", models.FloatField(default=0)),
-            *((name, models.BigIntegerField(default=0)) for name in COUNTS),
-            ("project", _project()),
-        ],
-        options={"db_table": "tracer_topic_hour_count"},
-    ),
-    migrations.AddConstraint(
-        model_name="topichourcount",
-        constraint=models.UniqueConstraint(
-            fields=("project", "lens", "hour", "unit", "topic_id", "sub_topic_id"),
-            name="topic_hour_count_key",
-        ),
-    ),
-    migrations.CreateModel(
-        name="TopicHourMark",
-        fields=[
-            ("id", models.BigAutoField(primary_key=True, serialize=False)),
-            ("lens", models.CharField(blank=True, default="", max_length=64)),
-            ("hour", models.DateTimeField()),
-            ("txid", models.BigIntegerField()),
-            ("marked_at", models.DateTimeField()),
-            ("project", _project()),
-        ],
-        options={"db_table": "tracer_topic_hour_mark"},
-    ),
-    migrations.AddConstraint(
-        model_name="topichourmark",
-        constraint=models.UniqueConstraint(
-            fields=("project", "lens", "hour", "txid", "marked_at"),
-            name="topic_hour_mark_key",
-        ),
-    ),
-    migrations.CreateModel(
-        name="TopicHourCountState",
-        fields=[
-            (
-                "project",
-                models.OneToOneField(
-                    db_constraint=False,
-                    on_delete=models.deletion.CASCADE,
-                    primary_key=True,
-                    related_name="+",
-                    serialize=False,
-                    to="tracer.project",
-                ),
-            ),
-            ("marked_at", models.DateTimeField(blank=True, null=True)),
-            ("rolled_at", models.DateTimeField(blank=True, null=True)),
-        ],
-        options={"db_table": "tracer_topic_hour_count_state"},
-    ),
-]
-
-
 class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [("tracer", "0174_spannotes_organization_project")]
 
     operations = [
-        migrations.SeparateDatabaseAndState(state_operations=MODELS),
+        # The new tables, made by ``install`` (which leaves alone one an
+        # earlier run made, as CreateModel would not). Every field is written
+        # out: the update tools read migrations as text, without running them.
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.CreateModel(
+                    name="TopicHourCount",
+                    fields=[
+                        ("id", models.BigAutoField(primary_key=True, serialize=False)),
+                        (
+                            "lens",
+                            models.CharField(blank=True, default="", max_length=64),
+                        ),
+                        ("hour", models.DateTimeField()),
+                        ("unit", models.CharField(max_length=16)),
+                        ("topic_id", models.UUIDField(default=uuid.UUID(int=0))),
+                        ("sub_topic_id", models.UUIDField(default=uuid.UUID(int=0))),
+                        ("n", models.BigIntegerField(default=0)),
+                        ("cost_sum", models.FloatField(default=0)),
+                        ("no_tool", models.BigIntegerField(default=0)),
+                        ("silent", models.BigIntegerField(default=0)),
+                        ("errored", models.BigIntegerField(default=0)),
+                        ("hit_error", models.BigIntegerField(default=0)),
+                        ("cost_n", models.BigIntegerField(default=0)),
+                        ("o_resolved", models.BigIntegerField(default=0)),
+                        ("o_partial", models.BigIntegerField(default=0)),
+                        ("o_escalated", models.BigIntegerField(default=0)),
+                        ("o_unresolved", models.BigIntegerField(default=0)),
+                        ("o_unclear", models.BigIntegerField(default=0)),
+                        ("f_satisfied", models.BigIntegerField(default=0)),
+                        ("f_neutral", models.BigIntegerField(default=0)),
+                        ("f_confused", models.BigIntegerField(default=0)),
+                        ("f_frustrated", models.BigIntegerField(default=0)),
+                        ("s_reasked", models.BigIntegerField(default=0)),
+                        ("s_corrected", models.BigIntegerField(default=0)),
+                        ("s_left_mid", models.BigIntegerField(default=0)),
+                        ("s_asked_human", models.BigIntegerField(default=0)),
+                        ("model_read", models.BigIntegerField(default=0)),
+                        ("erroring", models.BigIntegerField(default=0)),
+                        ("no_problem", models.BigIntegerField(default=0)),
+                        ("odd", models.BigIntegerField(default=0)),
+                        (
+                            "project",
+                            models.ForeignKey(
+                                db_constraint=False,
+                                db_index=False,
+                                on_delete=models.deletion.CASCADE,
+                                related_name="+",
+                                to="tracer.project",
+                            ),
+                        ),
+                    ],
+                    options={"db_table": "tracer_topic_hour_count"},
+                ),
+                migrations.AddConstraint(
+                    model_name="topichourcount",
+                    constraint=models.UniqueConstraint(
+                        fields=(
+                            "project",
+                            "lens",
+                            "hour",
+                            "unit",
+                            "topic_id",
+                            "sub_topic_id",
+                        ),
+                        name="topic_hour_count_key",
+                    ),
+                ),
+                migrations.CreateModel(
+                    name="TopicHourMark",
+                    fields=[
+                        ("id", models.BigAutoField(primary_key=True, serialize=False)),
+                        (
+                            "lens",
+                            models.CharField(blank=True, default="", max_length=64),
+                        ),
+                        ("hour", models.DateTimeField()),
+                        ("txid", models.BigIntegerField()),
+                        ("marked_at", models.DateTimeField()),
+                        (
+                            "project",
+                            models.ForeignKey(
+                                db_constraint=False,
+                                db_index=False,
+                                on_delete=models.deletion.CASCADE,
+                                related_name="+",
+                                to="tracer.project",
+                            ),
+                        ),
+                    ],
+                    options={"db_table": "tracer_topic_hour_mark"},
+                ),
+                migrations.AddConstraint(
+                    model_name="topichourmark",
+                    constraint=models.UniqueConstraint(
+                        fields=("project", "lens", "hour", "txid", "marked_at"),
+                        name="topic_hour_mark_key",
+                    ),
+                ),
+                migrations.CreateModel(
+                    name="TopicHourCountState",
+                    fields=[
+                        (
+                            "project",
+                            models.OneToOneField(
+                                db_constraint=False,
+                                on_delete=models.deletion.CASCADE,
+                                primary_key=True,
+                                related_name="+",
+                                serialize=False,
+                                to="tracer.project",
+                            ),
+                        ),
+                        ("marked_at", models.DateTimeField(blank=True, null=True)),
+                        ("rolled_at", models.DateTimeField(blank=True, null=True)),
+                    ],
+                    options={"db_table": "tracer_topic_hour_count_state"},
+                ),
+            ],
+        ),
         migrations.RunPython(install, uninstall),
     ]

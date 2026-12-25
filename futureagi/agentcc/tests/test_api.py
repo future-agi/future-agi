@@ -369,7 +369,7 @@ class TestAgentccGatewayAPI:
             format="json",
         )
         assert no_mcp.status_code == status.HTTP_400_BAD_REQUEST
-        mock_client.mcp_test_tool.assert_not_called()
+        assert no_mcp.json()["code"] == "mcp_off_for_organization"
 
     @patch("agentcc.views.gateway.get_gateway_client")
     def test_gateway_batch_submit_requires_an_organization(

@@ -121,6 +121,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "simulate.services.ask_engine",
     # voice tasks
     "ee.voice.tasks.call_log_tasks",
+    # Low credit balance emails
+    "ee.usage.services.low_balance_alerts",
     # integration tasks
     "integrations.temporal.activities",
     "integrations.services.langfuse_service",
@@ -138,6 +140,10 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tfc.temporal.schedules.agentcc_key_rotation",
     # org retention enforcement (gateway logs, eval results, simulation recordings)
     "tfc.temporal.schedules.agentcc_mcp_approvals",
+    # agentcc shared MCP credentials: removals the gateway has not confirmed
+    "tfc.temporal.schedules.agentcc_mcp_credentials",
+    # agentcc MCP tool revisions: held tool changes and first pins
+    "tfc.temporal.schedules.agentcc_mcp_revisions",
     "tfc.temporal.schedules.agentcc_retention",
     "tfc.temporal.schedules.agentcc_webhooks",
     "tfc.temporal.schedules.data_retention",
@@ -673,6 +679,12 @@ def _ensure_workflows_registered() -> None:
         from simulate.temporal.workflows.agent_version_workflow import (
             AgentVersionWorkflow,
         )
+        from simulate.temporal.workflows.certification_case_workflow import (
+            CertificationCaseWorkflow,
+        )
+        from simulate.temporal.workflows.certification_workflow import (
+            ProductionCertificationWorkflow,
+        )
         from simulate.temporal.workflows.evidence_reproduce_workflow import (
             EvidenceReproduceWorkflow,
         )
@@ -693,6 +705,8 @@ def _ensure_workflows_registered() -> None:
                 SimulationRunnerWorkflow,
                 HostedHarnessGatewayWorkflow,
                 DeferredHostedHarnessCancelWorkflow,
+                ProductionCertificationWorkflow,
+                CertificationCaseWorkflow,
                 AgentFixWorkflow,
                 AgentFixVerifyWorkflow,
                 AgentFixIssueWorkflow,
@@ -1051,6 +1065,18 @@ def _ensure_activities_registered() -> None:
             snapshot_agent_version,
             supersede_agent_versions,
         )
+        from simulate.temporal.activities.certification import (
+            certification_advance_case,
+            certification_cancel_case,
+            certification_deliver_notifications,
+            certification_finalize_campaign,
+            certification_load_cases,
+            certification_poll_case,
+            certification_reconcile_case,
+            certification_record_case_result,
+            certification_submit_case,
+            certification_submit_run,
+        )
         from simulate.temporal.activities.evidence_reproduce import (
             advance_evidence_reproduce,
         )
@@ -1112,6 +1138,16 @@ def _ensure_activities_registered() -> None:
             fail_agent_version,
             advance_evidence_reproduce,
             sweep_orphan_remote_browser_sessions,
+            certification_load_cases,
+            certification_submit_case,
+            certification_advance_case,
+            certification_submit_run,
+            certification_poll_case,
+            certification_reconcile_case,
+            certification_record_case_result,
+            certification_deliver_notifications,
+            certification_cancel_case,
+            certification_finalize_campaign,
         ]
         register_for_queues(
             queues=[QUEUE_RUNNER],

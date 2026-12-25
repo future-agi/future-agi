@@ -1,4 +1,9 @@
-import { isBusy } from "./format";
+import { isCustomerSafe } from "src/sections/omega/shared/customerSafe";
+
+import { UNDELETED, isBusy } from "./format";
+
+/** The server's own words where a customer can read them, else null. */
+const serverWords = (text) => (isCustomerSafe(text) ? text.trim() : null);
 
 /**
  * What keeps a deployment from answering calls although its last change
@@ -12,6 +17,9 @@ import { isBusy } from "./format";
  *   `paused` until the agent is live again.
  * - `stopped` (`stopped`): a hold on calls, set through the API.
  * - `deleting`: on its way out; the list hides it.
+ * - `undeleted`: a delete failed and the agent does not run. EE does not say
+ *   how far the delete came. It takes the previews and domains away first, so
+ *   an agent can also run on after a failed delete: that one is not held.
  */
 export function holdOf(deployment) {
   if (!deployment) return null;
@@ -26,7 +34,11 @@ export function holdOf(deployment) {
       reason: stopped?.reason || null,
     };
   }
-  if (!suspended) return null;
+  if (!suspended) {
+    return deleteFailureOf(deployment) && !isBusy(status) && isDown(deployment)
+      ? { kind: UNDELETED, since: deletion.completedAt ?? null }
+      : null;
+  }
   const changing = isBusy(status) ? operation?.action : null;
   return {
     kind:
@@ -39,6 +51,28 @@ export function holdOf(deployment) {
   };
 }
 
+// EE's last sentence about an agent that is down. It has no field of its own.
+const START_WAIT = new RegExp(
+  `(?:^| )(${[
+    "Revision \\d+ waits for its turn to start again on this server\\.",
+    "Revision \\d+ ended soon after it started\\. The server starts it again after a wait, longer each time\\.",
+    "Revision \\d+ is down\\. The server keeps trying to start it again\\.",
+    "This server keeps trying to start it\\.",
+  ].join("|")})$`,
+);
+
+/**
+ * EE's own words about an agent that is down and that EE starts again by
+ * itself, or null. The record goes on naming the live revision, or says that
+ * the last change failed: neither tells that the agent comes back alone. It is
+ * no hold: a rollback, a restart and a new version are possible.
+ */
+export function startWaitOf(deployment) {
+  if (!deployment || holdOf(deployment) || isBusy(deployment.status))
+    return null;
+  return START_WAIT.exec(deployment.message ?? "")?.[1] ?? null;
+}
+
 /**
  * The last pause or start again when it failed, with the server's reason, or
  * null. A failed start leaves the agent paused, a failed pause leaves it
@@ -48,11 +82,80 @@ export function holdFailureOf(deployment) {
   const operation = deployment?.operation;
   if (operation?.status !== "failed") return null;
   const failed = { suspend: "pause", unsuspend: "start" }[operation.action];
-  return failed ? { kind: failed, reason: operation.message || null } : null;
+  return failed
+    ? { kind: failed, reason: serverWords(operation.message) }
+    : null;
 }
 
-/** Why the last delete did not finish, or null. The deployment is still there. */
-export function deleteFailureOf(deployment) {
-  if (deployment?.deletion?.status !== "failed") return null;
-  return deployment.deletion.error || "Something could not be removed.";
+/** A replica that EE has shut down to rest, or is about to. */
+const RESTING_STATES = new Set(["stopped", "draining"]);
+
+const isResting = ({ state, status }) =>
+  RESTING_STATES.has(
+    String(state || status || "")
+      .trim()
+      .toLowerCase(),
+  );
+
+/** Scaled to zero: every replica rests, and the next call starts one. */
+export const restsAtZero = ({ replicas, scale }) =>
+  scale?.min === 0 &&
+  Array.isArray(replicas) &&
+  replicas.length > 0 &&
+  replicas.every(isResting);
+
+/**
+ * What callers notice while the agent waits to be started again. EE's sentence
+ * is about the first copy only: another one can still answer.
+ */
+export const othersMayAnswer = ({ replicas, scale }) =>
+  scale?.min > 1 ||
+  (Array.isArray(replicas) &&
+    replicas.filter((replica) => !isResting(replica)).length > 1);
+
+/** EE's sentence and what it means for callers; null while nothing waits. */
+export function startWaitWords(deployment) {
+  const waits = startWaitOf(deployment);
+  if (!waits) return null;
+  return othersMayAnswer(deployment)
+    ? `${waits} Until it runs, calls may fail.`
+    : `${waits} Until it runs, it answers no calls.`;
 }
+
+/**
+ * Nothing of it runs: no revision is live, or the live one does not answer
+ * EE's own check although it is not asleep.
+ */
+export const isDown = (deployment) =>
+  deployment.liveRevision === null ||
+  (deployment.health?.status === "unreachable" && !restsAtZero(deployment));
+
+/**
+ * Why the last delete did not finish, or null. EE keeps that delete on the
+ * record until the next one, also when somebody deploys the agent again. It is
+ * over once a new version went live after it, whatever failed since then. A
+ * restart, a rollback or a start again shows only that the agent itself is
+ * still there, so the note stays. EE's list has no revisions, so the page reads
+ * them (api/queries.js, useRowsAfterDelete).
+ */
+export function deleteFailureOf(deployment) {
+  const { deletion, revisions } = deployment ?? {};
+  if (deletion?.status !== "failed") return null;
+  const failedAt = Date.parse(deletion.completedAt);
+  if (
+    revisions?.some(
+      ({ createdAt, liveAt }) => liveAt && Date.parse(createdAt) > failedAt,
+    )
+  )
+    return null;
+  return serverWords(deletion.error) || "Something could not be removed.";
+}
+
+/**
+ * After a delete that failed, an agent that nothing shows to be running: it
+ * does not answer, or it sleeps, and what the next call would start may be
+ * gone. EE goes on naming its live revision.
+ */
+export const mayBeGone = (deployment) =>
+  Boolean(deleteFailureOf(deployment)) &&
+  (isDown(deployment) || restsAtZero(deployment));

@@ -166,6 +166,8 @@ type estimate struct {
 	priced    bool
 	markupBps int
 	maxOut    int
+	// longPrompt reports that a price for long prompts raises micros.
+	longPrompt bool
 }
 
 // estimate is the call's worst-case cost on the route it was given, by the credits plugin's
@@ -186,22 +188,25 @@ func (p *Plugin) estimate(rc *models.RequestContext, st *runState) estimate {
 		return estimate{priced: true}
 	}
 	e := estimate{maxOut: p.defaultMaxOut(rc, st)}
+	listed := p.deps.Prices
 	if isManaged(rc) {
 		e.markupBps = p.deps.Settings.markupBps()
+	} else if p.deps.OwnKeyPrices != nil {
+		listed = p.deps.OwnKeyPrices
 	}
-	prices := p.deps.Prices
+	prices := listed
 	if prices != nil {
 		// The shared estimator intentionally does not pin model-lookup token
 		// cards. Retain that same lookup's card for token-only clamping, without
 		// a second read of a potentially refreshed price catalogue.
 		prices = func(providerID, model, endpointID string) (models.PriceCard, bool) {
-			card, ok := p.deps.Prices(providerID, model, endpointID)
+			card, ok := listed(providerID, model, endpointID)
 			e.card = card
 			return card, ok
 		}
 	}
 	bound := admission.WorstCase(rc, rc.Provider, modelOf(rc), prices, e.markupBps, e.maxOut)
-	e.micros, e.priced = bound.Micros, bound.Priced
+	e.micros, e.priced, e.longPrompt = bound.Micros, bound.Priced, bound.LongPrompt
 	if bound.Card != nil {
 		e.card = *bound.Card
 	}
@@ -251,10 +256,35 @@ func (p *Plugin) fit(rc *models.RequestContext, st *runState, e *estimate) *mode
 		e.micros = micros
 		return nil
 	}
-	if st.capFromBudget {
-		return ErrBudgetExhausted(st.scope, e.micros, st.capMicros)
+	return e.overCap(rc, st)
+}
+
+// overCap is the refusal of a call whose estimate e is over its cap.
+func (e *estimate) overCap(rc *models.RequestContext, st *runState) *models.APIError {
+	var refusal *models.APIError
+	switch {
+	case !st.capFromBudget:
+		refusal = ErrCallCapExceeded(st.scope, e.micros, st.capMicros, e.lowerTokensFit(rc, st.capMicros))
+	case st.scope == "":
+		refusal = errCallBudgetExhausted(e.micros, st.capMicros, e.lowerTokensFit(rc, st.capMicros))
+	default:
+		refusal = st.budgetExhausted(e.micros, st.capMicros, st.capRunLimit)
 	}
-	return ErrCallCapExceeded(st.scope, e.micros, st.capMicros)
+	return e.explain(refusal, st.capMicros)
+}
+
+// lowerTokensFit reports whether the call fits capMicros with one output
+// token. It is true for a call that cannot be priced here.
+func (e *estimate) lowerTokensFit(rc *models.RequestContext, capMicros int64) bool {
+	if rc.Request == nil {
+		return true
+	}
+	one := 1
+	probe := *rc.Request
+	probe.MaxTokens, probe.MaxCompletionTokens = &one, nil
+	card := func(string, string, string) (models.PriceCard, bool) { return e.card, true }
+	least := admission.WorstCaseOf(rc, &probe, rc.Provider, modelOf(rc), card, e.markupBps, e.maxOut)
+	return !least.Priced || least.Micros <= capMicros
 }
 
 // clampOutput is the largest max_tokens, at least 256 and below the call's
@@ -267,11 +297,14 @@ func clampOutput(req *models.ChatCompletionRequest, e *estimate, capMicros int64
 		return 0, 0, false
 	}
 	current := billing.OutputCap(req, e.maxOut)
-	room := float64(capMicros)/1e6*10000/float64(10000+max(e.markupBps, 0)) -
-		float64(billing.EstimateInputTokens(req))*e.card.Prompt - e.card.Request
+	capUSD := float64(capMicros) / 1e6 * 10000 / float64(10000+max(e.markupBps, 0))
+	in := float64(billing.EstimateInputTokens(req))
 	guess := current - 1
-	if g := math.Floor(room / e.card.Completion); g < float64(guess) {
-		guess = int(g)
+	for _, card := range billing.Reachable(req)(e.card) {
+		room := capUSD - in*card.Prompt - card.Request
+		if g := math.Floor(room / card.DearestOutput()); g < float64(guess) {
+			guess = int(g)
+		}
 	}
 	for out = min(guess+1, current-1); out >= guess-2 && out >= minClampTokens; out-- {
 		probe := *req

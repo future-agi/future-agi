@@ -97,7 +97,7 @@ describe("managed-credit endpoints in real axios.js", () => {
   });
 
   it("shows non-outage error copy on non-5xx checkout failure and outage copy on 5xx", async () => {
-    vi.spyOn(axios, "post").mockRejectedValueOnce({ status: 400 });
+    vi.spyOn(axios, "post").mockRejectedValueOnce({ statusCode: 400 });
 
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -113,7 +113,7 @@ describe("managed-credit endpoints in real axios.js", () => {
       await screen.findByText("Could not start checkout. Nothing was charged."),
     ).toBeInTheDocument();
 
-    vi.spyOn(axios, "post").mockRejectedValueOnce({ status: 503 });
+    vi.spyOn(axios, "post").mockRejectedValueOnce({ statusCode: 503 });
     fireEvent.click(screen.getByRole("button", { name: /continue to payment/i }));
     expect(
       await screen.findByText(
