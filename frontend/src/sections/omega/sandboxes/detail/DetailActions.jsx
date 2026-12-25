@@ -11,6 +11,7 @@ import { useSnackbar } from "notistack";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { ClosableDialog } from "src/components/custom-dialog";
+import ConfirmDialog from "src/sections/common/ux/ConfirmDialog";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import {
@@ -26,6 +27,7 @@ import {
 import { useDeleteSandbox, useSandboxMutation } from "../api/queries";
 import useLinkNotice from "../components/useLinkNotice";
 import SandboxIcon from "../components/SandboxIcon";
+import { AGENT_AT_WORK, isAgentComputer } from "../lib/agentComputer";
 import { useFileDrafts } from "../lib/fileDrafts";
 import { sandboxPath, sandboxesPath } from "../lib/links";
 import {
@@ -58,6 +60,7 @@ export default function DetailActions({ sandbox, onLeaving }) {
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
   const [confirming, setConfirming] = useState(false);
+  const [asking, setAsking] = useState(false);
   const notifyLink = useLinkNotice();
   const planPath = usePlanPath();
   /** Out of credit: with the way to more, for who may take it. */
@@ -262,7 +265,9 @@ export default function DetailActions({ sandbox, onLeaving }) {
           color="inherit"
           loading={hibernate.isPending}
           disabled={busy}
-          onClick={() => hibernate.mutate()}
+          onClick={() =>
+            isAgentComputer(sandbox) ? setAsking(true) : hibernate.mutate()
+          }
           startIcon={<SandboxIcon name="stop" size={14} />}
           data-testid="sandbox-hibernate"
         >
@@ -345,6 +350,17 @@ export default function DetailActions({ sandbox, onLeaving }) {
       >
         Delete
       </Button>
+      <ConfirmDialog
+        open={asking}
+        title="Hibernate the computer of an agent?"
+        body={`${AGENT_AT_WORK} Its files are kept, and it wakes when the agent needs it again.`}
+        confirmLabel="Hibernate"
+        onClose={() => setAsking(false)}
+        onConfirm={() => {
+          setAsking(false);
+          hibernate.mutate();
+        }}
+      />
       <ClosableDialog
         open={confirming}
         onClose={cancelDeleting}
@@ -355,6 +371,16 @@ export default function DetailActions({ sandbox, onLeaving }) {
           Delete {sandbox.name}?
         </DialogTitle>
         <DialogContent>
+          {isAgentComputer(sandbox) && (
+            <Typography
+              typography="s1"
+              color="text.primary"
+              sx={{ mb: 1 }}
+              data-testid="sandbox-delete-agent"
+            >
+              {AGENT_AT_WORK}
+            </Typography>
+          )}
           <Typography typography="s1" color="text.secondary">
             Its container stops and its files are removed. Restore a snapshot as
             a new sandbox first if you need its files later.
