@@ -43,7 +43,6 @@ type Plugin struct {
 	capStates    sync.Map
 	trackerHolds sync.Map // *models.RequestContext -> []*budgetpkg.Reservation
 	orgHolds     sync.Map // *models.RequestContext -> *orgBudgetReservation
-	orgHoldSeq   atomic.Uint64
 	tracker      *budgetpkg.Tracker
 	pricing      *PricingLookup
 	enabled      bool

@@ -321,7 +321,13 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 // whether that connection was reused, and whether the upstream began to
 // answer. Adapters build their requests on the call's context, so the trace
 // sees every HTTP request they make for it.
-type dispatchTrace struct {
+//
+// An adapter can send a second request after one that ran nothing
+// (models.NextRequest). The marks are the last one's: those of a refused request
+// can still come when the next one is under way.
+type dispatchTrace struct{ last atomic.Pointer[dispatchMarks] }
+
+type dispatchMarks struct {
 	written, reused, answered atomic.Bool
 	wroteAt                   atomic.Pointer[time.Time] // of the latest send, once it is written
 	earlier                   atomic.Bool               // a send before the latest was at the upstream
@@ -333,30 +339,46 @@ const closedConnFails = time.Second
 
 // atUpstream reports whether the latest send was taken by the upstream: it was
 // written on a fresh connection, or on a reused one that did not fail at once.
-func (d *dispatchTrace) atUpstream() bool {
-	at := d.wroteAt.Load()
-	return at != nil && (!d.reused.Load() || time.Since(*at) > closedConnFails)
+func (m *dispatchMarks) atUpstream() bool {
+	at := m.wroteAt.Load()
+	return at != nil && (!m.reused.Load() || time.Since(*at) > closedConnFails)
 }
 
 // trace returns ctx observed by d.
 func (d *dispatchTrace) trace(ctx context.Context) context.Context {
+	return d.next(models.WithNextRequest(ctx, d.next))
+}
+
+func (d *dispatchTrace) next(ctx context.Context) context.Context {
+	m := &dispatchMarks{}
+	// The refused request ran nothing. A send that was lost before it can have run.
+	if refused := d.last.Load(); refused != nil && refused.earlier.Load() {
+		m.earlier.Store(true)
+	}
+	d.last.Store(m)
 	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GetConn: func(string) { // the first send, or an adapter sends again
-			if d.atUpstream() {
-				d.earlier.Store(true)
+			if m.atUpstream() {
+				m.earlier.Store(true)
 			}
-			d.wroteAt.Store(nil)
+			m.wroteAt.Store(nil)
 		},
-		GotConn: func(info httptrace.GotConnInfo) { d.reused.Store(info.Reused) },
+		GotConn: func(info httptrace.GotConnInfo) { m.reused.Store(info.Reused) },
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			if info.Err == nil {
-				d.written.Store(true)
+				m.written.Store(true)
 				now := time.Now()
-				d.wroteAt.Store(&now)
+				m.wroteAt.Store(&now)
 			}
 		},
-		GotFirstResponseByte: func() { d.answered.Store(true) },
+		GotFirstResponseByte: func() { m.answered.Store(true) },
 	})
+}
+
+// sent reports whether a request was written, other than one that ran nothing.
+func (d *dispatchTrace) sent() bool {
+	m := d.last.Load()
+	return m != nil && (m.written.Load() || m.earlier.Load())
 }
 
 // unanswered reports whether a call that ended with err on ctx (its attempt's
@@ -370,7 +392,8 @@ func (d *dispatchTrace) trace(ctx context.Context) context.Context {
 // a call never written (a wait for an upstream slot, a refused dial) was never
 // dispatched.
 func (d *dispatchTrace) unanswered(ctx context.Context, err error) bool {
-	if err == nil || !d.written.Load() && !d.answered.Load() {
+	m := d.last.Load()
+	if err == nil || m == nil || !d.sent() && !m.answered.Load() {
 		return false
 	}
 	outcome, class, origin := routing.AttemptResult(ctx, err)
@@ -380,7 +403,7 @@ func (d *dispatchTrace) unanswered(ctx context.Context, err error) bool {
 	case outcome == models.OutcomeTimeout:
 		return origin == models.OriginGateway
 	case class == models.ErrClassNetwork, class == models.ErrClassUnknown:
-		return d.answered.Load() || d.earlier.Load() || d.atUpstream()
+		return m.answered.Load() || m.earlier.Load() || m.atUpstream()
 	}
 	return false
 }
