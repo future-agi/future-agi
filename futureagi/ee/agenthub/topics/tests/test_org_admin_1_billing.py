@@ -383,6 +383,27 @@ def test_a_paused_project_resumes_once_the_cap_is_raised(cloud, organization, pr
     assert (config.status, config.paused_reason) == (TopicConfigStatus.LIVE, "")
 
 
+def test_a_paused_first_sort_ends_when_the_project_resumes(
+    cloud, organization, project
+):
+    """Topics tells what the first sort found from what came later by when it
+    ended. A project that was live before keeps its date."""
+    config = _config(project)
+    billing.pause_for_credits(config)
+    config.refresh_from_db()
+    assert config.enabled_at is None
+    assert billing.resume_if_allowed(config) is True
+    config.refresh_from_db()
+    ended = config.enabled_at
+    assert ended is not None
+
+    billing.pause_for_credits(config)
+    config.refresh_from_db()
+    assert billing.resume_if_allowed(config) is True
+    config.refresh_from_db()
+    assert config.enabled_at == ended
+
+
 def test_a_new_month_lets_a_paused_project_go_on(cloud, organization, project):
     config = _config(project, credit_cap=100.0)
     last_month = datetime.now(UTC).replace(day=1) - timedelta(days=1)

@@ -21,6 +21,7 @@ from datetime import UTC, datetime, timedelta
 import structlog
 from django.db import transaction
 from django.db.models import Sum
+from django.db.models.functions import Coalesce
 
 from ee.agenthub.insights import billing as insights_billing
 from ee.agenthub.insights.llm import FAST, THINKING
@@ -288,7 +289,8 @@ def pause_for_credits(config) -> None:
 def resume_if_allowed(config) -> bool:
     """Resumes a project paused for credits once the caps allow a batch
     again (a raised cap, a new month). Stays paused when billing can't
-    answer. Returns whether it resumed."""
+    answer. A first sort that was paused does not go on, so it ends here
+    (``enabled_at``). Returns whether it resumed."""
     if getattr(config, "status", None) != PAUSED:
         return False
     if getattr(config, "paused_reason", "") != CREDITS:
@@ -307,8 +309,12 @@ def resume_if_allowed(config) -> bool:
             "topics_resume_credit_check_unavailable", project_id=str(project.id)
         )
         return False
+    now = _now()
     resumed = TopicConfig._base_manager.filter(pk=config.pk, status=PAUSED).update(
-        status=LIVE, paused_reason="", updated_at=_now()
+        status=LIVE,
+        paused_reason="",
+        enabled_at=Coalesce("enabled_at", now),
+        updated_at=now,
     )
     if resumed:
         logger.info("topics_resumed_after_credits", project_id=str(project.id))
