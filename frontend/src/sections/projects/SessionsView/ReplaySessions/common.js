@@ -3,13 +3,20 @@ import { SCENARIO_STATUS } from "src/pages/dashboard/scenarios/common";
 import { z } from "zod";
 export const replaySessionsFormSchema = z
   .object({
-    agentDefinition: z.object({
-      id: z.string().nullable().optional(),
-      name: z.string().min(1, "Agent name is required"),
-      version: z.string().min(1, "Agent version is required"),
-      versionId: z.string().nullable().optional(),
-      prompt: z.string().min(1, "Agent prompt is required"),
-    }),
+    agentDefinition: z
+      .object({
+        id: z.string().nullable().optional(),
+        name: z.string().min(1, "Agent name is required"),
+        version: z.string().min(1, "Agent version is required"),
+        versionId: z.string().nullable().optional(),
+        prompt: z.string(),
+        // False when replay reuses a linked agent unchanged (no prompt needed).
+        editable: z.boolean(),
+      })
+      .refine((agent) => !agent.editable || agent.prompt.length > 0, {
+        message: "Agent prompt is required",
+        path: ["prompt"],
+      }),
     scenarioName: z.string().min(1, "Scenario name is required"),
     numOfScenarios: z.coerce
       .number({
@@ -98,6 +105,7 @@ export const getReplaySessionsFormDefaultValues = (createdReplay) => {
       version: createdReplay?.suggestions?.version_name ?? "v1",
       versionId: "",
       prompt: createdReplay?.suggestions?.agent_description ?? "",
+      editable: createdReplay?.suggestions?.agent_editable === true,
     },
     scenarioName: createdReplay?.suggestions?.scenario_name ?? "",
     numOfScenarios: createdReplay?.numOfScenarios ?? 10,
