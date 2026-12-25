@@ -252,6 +252,12 @@ def remove_entry(
 
 @transaction.atomic
 def restore_entry(user, entry: Entry, note, *, removed_at: str | None = None) -> Entry:
+    entry = _restore(user, entry, note, removed_at)
+    blocklist.lift_entries([entry], user)
+    return entry
+
+
+def _restore(user, entry: Entry, note, removed_at: str | None = None) -> Entry:
     """Undo a removal: the entry is again what it was. One that its publisher had unlisted before
     stays unlisted, and only a second restore, of the unlisted entry, makes it public. `removed_at`
     is the time on the page the maintainer decided on, so nobody takes that second step unseen."""
@@ -297,7 +303,6 @@ def restore_entry(user, entry: Entry, note, *, removed_at: str | None = None) ->
         publisher=entry.publisher,
         data={"ref": entry.ref, "status": str(entry.status)},
     )
-    blocklist.lift_entry(entry, user)
     return entry
 
 
@@ -369,7 +374,7 @@ def removed_by_suspension(publisher: Publisher) -> list[Entry]:
     if publisher.suspended_at is None:
         return []
     entries = list(_removed_since(publisher, publisher.suspended_at))
-    removals = audit.last_removals(entry.pk for entry in entries)
+    removals = audit.latest("entry.removed", (entry.pk for entry in entries))
 
     def ours(entry: Entry) -> bool:
         removal = removals.get(str(entry.pk))
@@ -393,7 +398,7 @@ def left_by_suspension(publisher: Publisher) -> list[Entry]:
     still kept."""
     since = timezone.now() - timedelta(days=REMOVED_DAYS)
     entries = list(_removed_since(publisher, since))
-    removals = audit.last_removals(entry.pk for entry in entries)
+    removals = audit.latest("entry.removed", (entry.pk for entry in entries))
     return [
         entry
         for entry in entries
@@ -406,7 +411,7 @@ def unlisted_before(entry: Entry) -> bool:
     """Whether a removed entry was off the Hub already, because its publisher wanted that."""
     if entry.status != Entry.Status.REMOVED:
         return False
-    removal = audit.last_removals([entry.pk]).get(str(entry.pk))
+    removal = audit.latest("entry.removed", [entry.pk]).get(str(entry.pk))
     return removal is not None and _was_unlisted(entry, removal)
 
 
@@ -484,12 +489,24 @@ def unsuspend_publisher(
             "handle": publisher.handle,
             "entriesRemoved": len(entries),
             "entriesRestored": len(back),
-            # Their blocks count on, also against the same files of another entry.
-            "leftOnPurpose": bool(can) and not restore_entries,
+            "leftOnPurpose": len(can) - len(back),
         },
     )
-    for entry in back:
-        restore_entry(user, entry, note)
+    if not restore_entries:
+        # Decided for each of these, so their blocks go on counting, also against the same files of
+        # another entry. The ones that could not come back were not decided about.
+        for entry in can:
+            audit.record(
+                "entry.left_removed",
+                target_type="entry",
+                target_id=entry.pk,
+                actor=user,
+                publisher=entry.publisher,
+                data={"ref": entry.ref, "suspended": str(publisher.pk)},
+            )
+    if back:
+        back = [_restore(user, entry, note) for entry in back]
+        blocklist.lift_entries(back, user)
     # The email is about the publisher's own entries, not about one that belongs to another now.
     own = [entry for entry in entries if entry.publisher_id == publisher.pk]
     restored = [entry.ref for entry in own if entry in back]

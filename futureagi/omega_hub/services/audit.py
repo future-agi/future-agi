@@ -37,11 +37,11 @@ def record(
     )
 
 
-def last_removals(entry_ids: Iterable) -> dict[str, AuditEvent]:
-    """The row of the latest removal of each entry, by the entry's key."""
+def latest(action: str, entry_ids: Iterable) -> dict[str, AuditEvent]:
+    """The newest row with this action of each entry, by the entry's key."""
     rows = AuditEvent.objects.filter(
         target_type="entry",
-        action="entry.removed",
+        action=action,
         target_id__in=[str(key) for key in entry_ids],
     ).order_by("at")
     return {row.target_id: row for row in rows}

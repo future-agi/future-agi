@@ -12,7 +12,7 @@ from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from omega_hub.errors import HubError
-from omega_hub.models import BlockedDigest, Entry, Version
+from omega_hub.models import AuditEvent, BlockedDigest, Entry, Version
 from omega_hub.services import audit, cache_keys
 
 SCHEMA = "omega-hub-blocklist/v1"
@@ -78,46 +78,97 @@ def _active_on(files: Iterable[tuple]) -> QuerySet[BlockedDigest]:
 def _forgotten(rows: list[BlockedDigest]) -> list[BlockedDigest]:
     """Those of the blocks that say nothing against the files any more: a suspension made them, it
     has ended, and the entry only stayed removed because it could not come back then. One that a
-    maintainer left on purpose still counts, and so does one where nobody wrote that down."""
-    removals = audit.last_removals({row.entry_id for row in rows if row.entry_id})
-    suspended = {
-        entry: str(removal.data["suspended"])
-        for entry, removal in removals.items()
+    maintainer left on purpose still counts, one where nobody wrote that down, and every block on an
+    entry whose publisher is suspended now, whoever had it before."""
+    free = Entry.objects.filter(
+        pk__in={row.entry_id for row in rows if row.entry_id},
+        publisher__suspended_at__isnull=True,
+    )
+    removals = {
+        entry: removal
+        for entry, removal in audit.latest(
+            "entry.removed", free.values_list("pk", flat=True)
+        ).items()
         if (removal.data or {}).get("suspended")
     }
-    ends = audit.ends_of_suspensions(set(suspended.values()))
+    left = audit.latest("entry.left_removed", removals)
+    ends = audit.ends_of_suspensions(
+        {str(removal.data["suspended"]) for removal in removals.values()}
+    )
 
-    def forgotten(entry: str) -> bool:
-        since = removals[entry].at
-        after = (row for row in ends.get(suspended[entry], []) if row.at >= since)
-        end = next(after, None)
-        return end is not None and (end.data or {}).get("leftOnPurpose") is False
+    def forgotten(entry: str, removal: AuditEvent) -> bool:
+        if entry in left and left[entry].at >= removal.at:
+            return False
+        after = ends.get(str(removal.data["suspended"]), [])
+        end = next((row for row in after if row.at >= removal.at), None)
+        return end is not None and "leftOnPurpose" in (end.data or {})
 
-    entries = {entry for entry in suspended if forgotten(entry)}
+    entries = {
+        entry for entry, removal in removals.items() if forgotten(entry, removal)
+    }
     return [row for row in rows if str(row.entry_id) in entries]
 
 
-def lift_entry(entry: Entry, user) -> int:
-    """Lift what the removal of this entry put on the blocklist, and what was forgotten there on the
-    same files with another entry."""
-    rows = list(BlockedDigest.objects.filter(entry=entry, lifted_at__isnull=True))
-    files = entry.versions.values_list("digest", "bundle_sha256")
-    rows += _forgotten(list(_active_on(files).exclude(entry=entry)))
-    now = timezone.now()
+def _others_with_the_files_of(entries: list[Entry]) -> list[BlockedDigest]:
+    """The forgotten blocks on the files of these entries, each left with another entry."""
+    files = Version.objects.filter(entry__in=entries).values_list(
+        "digest", "bundle_sha256"
+    )
+    return _forgotten(list(_active_on(files).exclude(entry__in=entries)))
+
+
+def freed_by(entries: list[Entry]) -> list[str]:
+    """The removed entries that nothing holds back any more once these are restored."""
+    rows = _others_with_the_files_of(entries)
+    keys = {row.entry_id for row in rows}
+    found = Entry.objects.select_related("publisher").filter(pk__in=keys)
+    return sorted(entry.ref for entry in found)
+
+
+def lift_entries(entries: list[Entry], user) -> None:
+    """Lift what the removals of these entries put on the blocklist, and what was forgotten there on
+    the same files with another entry. The rows are locked by key, so that two restores which need
+    the same ones wait for each other."""
+    own = BlockedDigest.objects.filter(entry__in=entries, lifted_at__isnull=True)
+    keys = {row.pk for row in (*own, *_others_with_the_files_of(entries))}
+    rows = list(
+        BlockedDigest.objects.select_for_update(of=("self",))
+        .select_related("entry__publisher")
+        .filter(pk__in=keys, lifted_at__isnull=True)
+        .order_by("pk")
+    )
+    if not rows:
+        return
+    BlockedDigest.objects.filter(pk__in=[row.pk for row in rows]).update(
+        lifted_at=timezone.now(), lifted_by=user
+    )
+    restored = {entry.pk: entry.ref for entry in entries}
+    because = {
+        value: restored[entry]
+        for entry, *values in Version.objects.filter(entry__in=entries).values_list(
+            "entry_id", "digest", "bundle_sha256"
+        )
+        for value in values
+        if value
+    }
+    lifted: dict[Entry, list[BlockedDigest]] = {}
     for row in rows:
-        row.lifted_at, row.lifted_by = now, user
-        row.save(update_fields=["lifted_at", "lifted_by"])
-    if rows:
+        if row.entry is not None:
+            lifted.setdefault(row.entry, []).append(row)
+    for entry, its in lifted.items():
+        data: dict[str, object] = {"ref": entry.ref, "rows": len(its)}
+        if entry.pk not in restored:
+            cause = because.get(its[0].digest) or because.get(its[0].bundle_sha256)
+            data["restored"] = cause
         audit.record(
             "blocklist.lifted",
             target_type="entry",
             target_id=entry.pk,
             actor=user,
             publisher=entry.publisher,
-            data={"ref": entry.ref, "rows": len(rows)},
+            data=data,
         )
-        cache_keys.invalidate_blocklist()
-    return len(rows)
+    cache_keys.invalidate_blocklist()
 
 
 @transaction.atomic
@@ -183,17 +234,14 @@ def is_blocked(
     )
 
 
-def blocked_besides(entries: list[Entry]) -> set:
-    """The keys of the entries with files on the blocklist for another reason than the removal of
-    one of `entries`: a restore of them all would leave these public with blocked files. A version
-    that was yanked stays off the Hub, so its files do not count."""
-    files = list(
-        Version.objects.filter(entry__in=entries, yanked_at__isnull=True).values_list(
-            "entry_id", "digest", "bundle_sha256"
-        )
+def blocked_versions(entries: list[Entry]) -> list[Version]:
+    """The versions with files on the blocklist for another reason than the removal of one of
+    `entries`: a restore of them all would make these files public."""
+    versions = list(
+        Version.objects.filter(entry__in=entries).order_by("entry_id", "semver_key")
     )
-    pairs = [(digest, bundle) for _, digest, bundle in files]
-    active = list(_active_on(pairs).exclude(entry__in=entries))
+    files = [(version.digest, version.bundle_sha256) for version in versions]
+    active = list(_active_on(files).exclude(entry__in=entries))
     forgotten = set(_forgotten(active))
     blocked = {
         value
@@ -202,7 +250,21 @@ def blocked_besides(entries: list[Entry]) -> set:
         for value in (row.digest, row.bundle_sha256)
         if value
     }
-    return {entry for entry, *values in files if blocked.intersection(values)}
+    return [
+        version
+        for version in versions
+        if blocked.intersection((version.digest, version.bundle_sha256))
+    ]
+
+
+def blocked_besides(entries: list[Entry]) -> set:
+    """The keys of the entries that the end of a suspension leaves removed because of their files.
+    A yanked version does not keep its entry away: nobody gets it by default, only by its number."""
+    return {
+        version.entry_id
+        for version in blocked_versions(entries)
+        if version.yanked_at is None
+    }
 
 
 def build_document() -> dict:

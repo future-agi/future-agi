@@ -319,7 +319,7 @@ def _give_the_files_of(version: Version, other: str) -> None:
 
 
 def _the_same_files_at_two_publishers(world, *more) -> Version:
-    """first-agent of c-test and notes-plugin of d-test, and both publishers are suspended."""
+    """first-agent of c-test and notes-plugin of d-test."""
     for name in ("first-agent", "notes-plugin", *more):
         publish(world, name, token=world.token_c, publisher="c-test")
     files = Version.objects.get(entry__name="first-agent")
@@ -328,28 +328,67 @@ def _the_same_files_at_two_publishers(world, *more) -> Version:
         handle="d-test", kind="user", owner_user=make_person("dora").user
     )
     Entry.objects.filter(name="notes-plugin").update(publisher=other)
+    return files
+
+
+def _suspend_both(world) -> None:
     for handle in ("c-test", "d-test"):
         _act(world, "suspend", handle=handle)
-    return files
 
 
 @pytest.mark.parametrize("first", ["c-test", "d-test"])
 def test_the_same_files_at_two_suspended_publishers(world, first):
     """The block of the other suspension counts while that one lasts, and not after it."""
     files = _the_same_files_at_two_publishers(world)
+    _suspend_both(world)
     names = {"c-test": "first-agent", "d-test": "notes-plugin"}
     second = next(handle for handle in names if handle != first)
     assert _row(world, first)["blockedFromComingBack"] == [names[first]]
     # Nothing can come back, so the page has no box to tick and sends no choice.
     _act(world, "unsuspend", handle=first)
     assert _status(names[first]) == "removed"
-    assert _row(world, second)["removedBySuspension"] == [names[second]]
+    row = _row(world, second)
+    assert row["removedBySuspension"] == [names[second]]
+    assert row["freeAfterThis"] == [f"{first}/{names[first]}"]
     _act(world, "unsuspend", handle=second, restoreEntries=True)
     assert (_status(names[first]), _status(names[second])) == ("removed", "listed")
     assert _active(files) == 0
+    # Each of the two entries has its own line in the audit list.
+    lifted = {
+        row.data["ref"]: row.data.get("restored")
+        for row in AuditEvent.objects.filter(action="blocklist.lifted")
+    }
+    ref = f"{second}/{names[second]}"
+    assert lifted == {ref: None, f"{first}/{names[first]}": ref}
     page = f"/omega-hub/v1/review/entries/{first}/{names[first]}/restore"
     assert world.b.post(page, NOTE, format="json").status_code == 200
     assert _status(names[first]) == "listed"
+
+
+@pytest.mark.parametrize("how", ["suspended again", "moved to a suspended publisher"])
+def test_nothing_of_a_suspended_publisher_is_freed(world, how):
+    """Its suspension from before has ended. The one that lasts now counts."""
+    files = _the_same_files_at_two_publishers(world)
+    _suspend_both(world)
+    if how == "suspended again":
+        _act(world, "unsuspend")
+        _act(world, "suspend")
+    else:
+        Publisher.objects.create(
+            handle="e-test", kind="organization", owner_org=world.maint_org
+        )
+        move = "/omega-hub/v1/review/entries/c-test/first-agent/move"
+        moved = world.b.post(move, {"toPublisher": "e-test", **NOTE}, format="json")
+        assert moved.status_code == 200, moved.content
+        _act(world, "suspend", handle="e-test")
+        _act(world, "unsuspend")
+    row = _row(world, "d-test")
+    assert (row["blockedFromComingBack"], row["freeAfterThis"]) == (
+        ["notes-plugin"],
+        [],
+    )
+    _act(world, "unsuspend", handle="d-test", restoreEntries=True)
+    assert (_status("notes-plugin"), _active(files)) == ("removed", 2)
 
 
 @pytest.mark.parametrize("written_down", [True, False])
@@ -357,23 +396,41 @@ def test_a_block_that_was_left_on_purpose_still_counts(
     world, monkeypatch, written_down
 ):
     """The maintainer cleared the box; also when the suspension ended before that was kept."""
-    files = _the_same_files_at_two_publishers(world, "engineering-team")
+    files = _the_same_files_at_two_publishers(world)
     record = moderation.audit.record
 
     def before(action, **fields):
+        if action == "entry.left_removed":
+            return None
         (fields.get("data") or {}).pop("leftOnPurpose", None)
         return record(action, **fields)
 
-    assert _row(world)["removedBySuspension"] == ["engineering-team"]
+    _act(world, "suspend")
+    assert _row(world)["removedBySuspension"] == ["first-agent"]
     with monkeypatch.context() as patch:
         if not written_down:
             patch.setattr(moderation.audit, "record", before)
         _act(world, "unsuspend", restoreEntries=False)
     end = AuditEvent.objects.get(action="publisher.unsuspended")
-    assert end.data.get("leftOnPurpose") is (True if written_down else None)
+    assert end.data.get("leftOnPurpose") == (1 if written_down else None)
+    _act(world, "suspend", handle="d-test")
     assert _row(world, "d-test")["blockedFromComingBack"] == ["notes-plugin"]
     _act(world, "unsuspend", handle="d-test")
     assert (_status("notes-plugin"), _active(files)) == ("removed", 2)
+
+
+def test_only_what_could_come_back_is_left_on_purpose(world):
+    """The box was cleared for engineering-team. first-agent was only named as blocked."""
+    files = _the_same_files_at_two_publishers(world, "engineering-team")
+    _suspend_both(world)
+    row = _row(world)
+    assert row["removedBySuspension"] == ["engineering-team"]
+    assert row["blockedFromComingBack"] == ["first-agent"]
+    _act(world, "unsuspend", restoreEntries=False)
+    left = AuditEvent.objects.filter(action="entry.left_removed")
+    assert [row.data["ref"] for row in left] == ["c-test/engineering-team"]
+    _act(world, "unsuspend", handle="d-test", restoreEntries=True)
+    assert (_status("notes-plugin"), _active(files)) == ("listed", 0)
 
 
 def _two_versions(world) -> tuple[Version, Version]:
@@ -391,7 +448,9 @@ def test_blocked_files_of_a_yanked_version_do_not_keep_the_entry_away(world):
     assert world.b.post(yank, {"reason": "It leaks."}, format="json").status_code == 200
     BlockedDigest.objects.create(digest=old.digest, category="security issue")
     _act(world, "suspend")
-    assert _row(world)["removedBySuspension"] == ["first-agent"]
+    row = _row(world)
+    assert row["removedBySuspension"] == ["first-agent"]
+    assert row["blockedYankedVersions"] == ["first-agent 1.0.0"]
     _act(world, "unsuspend", restoreEntries=True)
     states = dict(Version.objects.values_list("version", "status"))
     assert states == {"1.0.0": "yanked", "1.1.0": "approved"}
