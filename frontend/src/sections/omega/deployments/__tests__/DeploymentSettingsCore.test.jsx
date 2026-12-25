@@ -463,6 +463,16 @@ describe("Deployment settings core sections (General, Environment & Groups, Doma
       );
     });
 
+    it("does not say that it keeps running while a stop shuts it down", async () => {
+      openWith({
+        stopped: { at: "2026-09-01T10:00:00Z", closing: true },
+        health: { status: "ok", httpStatus: 200 },
+      });
+      expect(
+        await screen.findByTestId("settings-general-serving"),
+      ).toHaveTextContent("Live revision: None (Stopping, revision 3 is kept)");
+    });
+
     it("says how to go on while calls are held", async () => {
       openWith({ stopped: { at: "2026-09-01T10:00:00Z" } });
       const card = await screen.findByTestId("settings-general-serving");

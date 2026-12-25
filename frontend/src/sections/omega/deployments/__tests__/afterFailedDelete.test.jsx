@@ -119,25 +119,28 @@ describe("An agent that sleeps after a delete that failed", () => {
     expect(screen.getByTestId("deployment-test-endpoint-btn")).toBeDisabled();
   });
 
-  it.each([
-    [
-      "it was restarted well since",
-      {
-        revisions: [
-          revisionView(2, { status: "live", liveAt: ago(10) }),
-          revisionView(1),
-        ],
-      },
-    ],
-    [
-      "a call woke it since, and it went to rest again",
-      { replicas: [{ index: 0, state: "stopped", since: ago(5) }] },
-    ],
-  ])("is only asleep when %s", async (_, over) => {
-    expect(await openPage(asleep(over))).toHaveTextContent(/^Asleep$/);
+  it("still may not start when only its copy says that it rests since then", async () => {
+    // The server gives this time also to a copy whose start it refused.
+    const replicas = [{ index: 0, state: "stopped", since: ago(5) }];
+    expect(await openPage(asleep({ replicas }))).toHaveTextContent(
+      /^Asleep, may not start$/,
+    );
+    expect(screen.getByTestId("delete-failed-notice")).toHaveTextContent(
+      "A restart shows whether it can still run.",
+    );
+  });
+
+  it("is only asleep when it was restarted well since", async () => {
+    const revisions = [
+      revisionView(2, { status: "live", liveAt: ago(10) }),
+      revisionView(1),
+    ];
+    expect(await openPage(asleep({ revisions }))).toHaveTextContent(/^Asleep$/);
     expect(screen.getByTestId("deployment-test-endpoint-btn")).toBeEnabled();
     // The delete is not finished all the same.
-    expect(screen.getByTestId("delete-failed-notice")).toBeInTheDocument();
+    const note = screen.getByTestId("delete-failed-notice");
+    expect(note).toHaveTextContent("It has run since then");
+    expect(note).not.toHaveTextContent(/may not start it|A restart shows/);
   });
 
   it("is only asleep in the list until its revisions are read", async () => {
@@ -193,6 +196,36 @@ describe("An agent that sleeps after a delete that failed", () => {
     ).toHaveTextContent(/^Asleep · Restarting$/);
   });
 
+  it.each([
+    ["restart", "Restarting", {}],
+    [
+      "restart",
+      "Restarting",
+      { revisions: [revisionView(2, { status: "live", liveAt: ago(10) })] },
+    ],
+    ["rollback", "Rolling back", { liveRevision: null }],
+  ])(
+    "is not called asleep during a %s when it always runs",
+    async (action, says, over) => {
+      const detail = asleep({
+        status: "deploying",
+        scale: { min: 1, max: 3 },
+        replicas: [{ index: 0, state: "starting", since: ago(1) }],
+        operation: running(action, { status: "deploying" }),
+        ...over,
+      });
+      const only = new RegExp(`^${says}$`);
+      expect(await openPage(detail)).toHaveTextContent(only);
+      cleanup();
+      renderDeployments(<DeploymentsListPage />, { api: apiFor(detail) });
+      await waitFor(() =>
+        expect(screen.getByTestId("deployment-status")).not.toHaveTextContent(
+          "Asleep",
+        ),
+      );
+    },
+  );
+
   it("still says that calls from outside are refused in maintenance mode", async () => {
     expect(
       await openPage(asleep({ maintenance: { enabled: true } })),
@@ -210,6 +243,20 @@ describe("An agent that sleeps after a delete that failed", () => {
     await openPage(asleep(over), "/logs");
     expect(await screen.findByText(new RegExp(says))).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent("why the last start failed");
+  });
+
+  // No call and no restart starts it before it is started again or resumed.
+  it.each([
+    ["paused", { suspended: { at: ago(5) } }],
+    ["paused", { suspended: { at: ago(5) }, scale: { min: 1, max: 1 } }],
+    ["stopped", { stopped: { at: ago(5) } }],
+  ])("says in its log that it is %s", async (word, over) => {
+    await openPage(asleep(over), "/logs");
+    expect(
+      await screen.findByText(
+        `This deployment is ${word}, so there is no output to read.`,
+      ),
+    ).toBeInTheDocument();
   });
 
   it("is not promised in the settings to be kept by a pause", async () => {

@@ -41,7 +41,7 @@ const toldBy = (rule, targets) => {
   if (target) return `to ${target.name}`;
   // The list has the reader's own, and only those that can be sent to.
   return targets
-    ? "to a webhook subscription that is not among yours"
+    ? "to a webhook subscription that is not in your list: a colleague's, or one that is switched off"
     : "to a webhook subscription";
 };
 

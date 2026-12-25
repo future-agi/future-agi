@@ -415,7 +415,13 @@ function idleStatus(deployment, rawStatus, normalizedStatus) {
     const doing =
       BUSY_LABELS[normalizedStatus] &&
       RUNNING_OPERATIONS[deployment.operation?.action];
-    if (doing) return { label: `Asleep · ${doing}`, role: "info" };
+    // The server's check also finds nothing while an agent that always runs
+    // is replaced.
+    if (doing)
+      return {
+        label: restsAtZero(deployment) ? `Asleep · ${doing}` : doing,
+        role: "info",
+      };
     if (!BUSY_LABELS[normalizedStatus])
       return {
         label: `Asleep, may not start${inMaintenance(deployment) ? " · Maintenance mode" : ""}`,

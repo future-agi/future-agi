@@ -11,7 +11,11 @@ import Typography from "@mui/material/Typography";
 
 import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
 import { newIdempotencyKey } from "../../api/idempotency";
-import { HOLD_LABELS, servingRevision } from "../../lib/deploymentStatus";
+import {
+  HOLD_LABELS,
+  isClosing,
+  servingRevision,
+} from "../../lib/deploymentStatus";
 import { liveRevisionOf } from "../../lib/format";
 import {
   deleteFailureOf,
@@ -279,6 +283,7 @@ function ServingCard({ deployment, canManage, onUpdated }) {
   const kept = isKept ? deployment.liveRevision : null;
   // A stop holds the calls; the agent itself may run on.
   const keptWords = runsWhileStopped(deployment) ? "keeps running" : "is kept";
+  const holdLabel = HOLD_LABELS[isClosing(deployment) ? "closing" : hold];
   // A new revision needs what a restart needs, so the reason is the same.
   const studioOff = manageAction(deployment, "restart").reason;
   const showsReason = Boolean(live && canManage && studioOff);
@@ -323,7 +328,7 @@ function ServingCard({ deployment, canManage, onUpdated }) {
           <Box component="span" sx={{ fontFamily: MONO_FONT, color: "text.primary" }}>
             {runs ?? "None"}
           </Box>
-          {hold ? ` (${HOLD_LABELS[hold]}${kept ? `, revision ${kept} ${keptWords}` : ""})` : ""}
+          {hold ? ` (${holdLabel}${kept ? `, revision ${kept} ${keptWords}` : ""})` : ""}
         </Typography>
         {deployment.region ? (
           <Typography typography="s2" color="text.secondary">

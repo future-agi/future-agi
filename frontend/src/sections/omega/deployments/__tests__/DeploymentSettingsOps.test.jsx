@@ -298,7 +298,7 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
       );
       // Somebody else's, or switched off: this list cannot tell.
       expect(screen.getByTestId("alert-row-al-3")).toHaveTextContent(
-        "to a webhook subscription that is not among yours",
+        "to a webhook subscription that is not in your list: a colleague's, or one that is switched off",
       );
       const target = await within(card).findByRole("combobox", {
         name: "Notification target",
@@ -357,7 +357,7 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
       });
       const row = await screen.findByTestId("alert-row-al-1");
       expect(row).toHaveTextContent("to a webhook subscription");
-      expect(row).not.toHaveTextContent("among yours");
+      expect(row).not.toHaveTextContent("your list");
     });
 
     it.each([

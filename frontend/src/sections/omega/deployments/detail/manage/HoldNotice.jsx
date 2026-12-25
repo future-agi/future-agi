@@ -11,6 +11,7 @@ import {
   deleteFailureOf,
   holdFailureOf,
   holdOf,
+  mayBeGone,
   restsAtZero,
   runsWhileStopped,
   startWaitOf,
@@ -40,7 +41,9 @@ function leftOf(hold, deployment) {
   if (hold?.kind === "paused")
     return "Part of it may be gone already, so it may not start again.";
   if (!hold && restsAtZero(deployment) && !isBusy(deployment.status))
-    return `It is asleep, and part of it may be gone already, so the next call may not start it. ${RESTART_SHOWS}`;
+    return mayBeGone(deployment)
+      ? `It is asleep, and part of it may be gone already, so the next call may not start it. ${RESTART_SHOWS}`
+      : "It has run since then, but part of what belongs to it may be gone already.";
   return !hold && deployment.health?.status === "ok"
     ? "The agent still runs, but part of what belongs to it may be gone already."
     : "Part of it may be gone already.";
