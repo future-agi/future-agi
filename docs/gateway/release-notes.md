@@ -3843,6 +3843,19 @@ Proof: `TestAKeysHoldOutlivesItsCall`,
 `TestAConfigBudgetsHoldLastsAsLongAsItsCall`,
 `TestHoldsInRedisLiveAsLongAsACallMayRun`.
 
+### A limit for one model also holds for a fallback at a router
+
+A budget in `config.yaml` can limit a single model (`per_model`). A call that falls
+back to that model holds its estimated cost there until it ends. Where the provider
+lists the model with its maker, such as `openai/gpt-4o` at a router, that cost was
+not found and nothing was held: any number of such calls could run at the same
+moment. The gateway now asks for the price of the name that it sends.
+
+**Who notices:** an operator with `per_model` limits in `config.yaml` and a fallback
+to a router. **What to do:** nothing.
+
+Proof: `TestAFallbackIsPricedUnderTheNameThatIsSent`.
+
 ### A charge on a prepaid key counts once
 
 A prepaid key is a managed key with its own balance in Redis. When Redis booked
