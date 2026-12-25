@@ -172,6 +172,32 @@ func skipJSONValue(data []byte, pos int) int {
 	}
 }
 
+// countJSONItems returns how many items the list in data has, and 0 for any
+// other value. json.Valid has already confirmed data.
+func countJSONItems(data []byte) int {
+	pos := skipJSONWS(data, 0)
+	if pos >= len(data) || data[pos] != '[' {
+		return 0
+	}
+	items := 0
+	for pos = skipJSONWS(data, pos+1); pos < len(data) && data[pos] != ']'; items++ {
+		pos = skipJSONWS(data, skipJSONValue(data, pos))
+		if pos < len(data) && data[pos] == ',' {
+			pos = skipJSONWS(data, pos+1)
+		}
+	}
+	return items
+}
+
+// unmarshalList is json.Unmarshal into a list that gets its size first. A list
+// that grows while it is read exists twice each time it grows.
+func unmarshalList[T any](data []byte, list *[]T) error {
+	if n := countJSONItems(data); n > 0 && *list == nil {
+		*list = make([]T, 0, n)
+	}
+	return json.Unmarshal(data, list)
+}
+
 func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 	if err := checkJSONDepth(data, maxJSONNestingDepth); err != nil {
 		return err
@@ -253,7 +279,7 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 		case "seed":
 			err = json.Unmarshal(v, &r.Seed)
 		case "tools":
-			err = json.Unmarshal(v, &r.Tools)
+			err = unmarshalList(v, &r.Tools)
 		case "tool_choice":
 			err = json.Unmarshal(v, &r.ToolChoice)
 		case "parallel_tool_calls":
@@ -326,7 +352,7 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 		return nil, false, json.Unmarshal(trimmed, &msgs)
 	}
 
-	msgs := make([]Message, 0)
+	msgs := make([]Message, 0, countJSONItems(trimmed))
 	var walk keyWalk
 	hasUnknown := false
 	pos := skipJSONWS(trimmed, 1)
@@ -372,7 +398,7 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 				case "name":
 					err = json.Unmarshal(val, &msg.Name)
 				case "tool_calls":
-					err = json.Unmarshal(val, &msg.ToolCalls)
+					err = unmarshalList(val, &msg.ToolCalls)
 				case "function_call":
 					err = json.Unmarshal(val, &msg.FunctionCall)
 				case "tool_call_id":

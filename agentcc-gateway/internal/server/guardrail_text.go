@@ -82,6 +82,9 @@ func responsesTextView(req *models.ResponsesRequest, selected bool) *models.Chat
 	if json.Unmarshal(req.Input, &rawItems) != nil {
 		return out
 	}
+	if selected { // most items give one message, also when it is empty
+		out.Messages = append(make([]models.Message, 0, len(out.Messages)+len(rawItems)), out.Messages...)
+	}
 	type responsesItem struct {
 		Type      string          `json:"type"`
 		Role      json.RawMessage `json:"role"`
@@ -150,6 +153,9 @@ func responsesTextView(req *models.ResponsesRequest, selected bool) *models.Chat
 		if text != "" || (selected && (item.Type == "" || item.Type == "message")) {
 			out.Messages = append(out.Messages, textMessage(role, text))
 		}
+	}
+	if len(out.Messages) == 0 {
+		out.Messages = nil // the checks see null, not an empty list
 	}
 	return out
 }
