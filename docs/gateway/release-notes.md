@@ -3005,16 +3005,19 @@ Proof: `TestAzureEntryServesTheResponsesAPI`,
   credits, and in the budget of a gateway key when they were streamed, also on an
   organization's own provider key. A budget did not stop them in time.
 - The reported counts are used now, streamed or not. The same holds for calls that run
-  on a subscription account and for runs of the Assistants API.
+  on a connected subscription account.
+- The limit of tokens per minute of a gateway key counts such calls in full too.
 
 Proof: `TestCallOverTheResponsesAPICostsTheTokensItReports`,
 `TestCallOverTheResponsesAPICountsInTheKeysBudget`,
 `TestReportedCountsAreNoPlainUsage`.
 
-**Who notices:** since version 1.68.0, callers that use tools with GPT-5.4 and later:
-the cost, the credits and the budgets show what these calls use. Nothing is charged
-afterwards for calls of the past. **What to do:** look at the budgets of keys that make
-such calls; they are used up faster than before.
+**Who notices:** callers that use function tools with GPT-5.6, whose calls were counted
+too low since version 1.68.0, and with GPT-5.4, 5.5 and 6, which go over the Responses API
+with this version. Also streamed calls on a connected subscription account, with tools or
+without. The cost, the credits, the budgets and the limits show what these calls use.
+Nothing is charged afterwards for calls of the past. **What to do:** look at the budgets
+and the limits of keys that make such calls; they are used up faster than before.
 
 ### A limit refusal says which limit it is, also with a guardrail
 
@@ -4580,6 +4583,36 @@ it sends. A model that is free under that name holds nothing.
 to a router. **What to do:** nothing.
 
 Proof: `TestAFallbackIsPricedUnderTheNameThatIsSent`, `TestAFreeFallbackHoldsNothing`.
+
+### More of what a provider reports about a call is used
+
+- A streamed chat or `/v1/messages` call that goes over the Responses API can end with an
+  error after a part of the answer. The provider then says how many tokens it used, and
+  the call costs that now, on managed credits and in the recorded cost on an
+  organization's own provider key. Before, managed credits were charged an amount for a
+  call of which nothing is known. So a short answer, or one with a high output limit,
+  costs less than before, and a long answer without a limit costs more. On an own
+  provider key the gateway estimated the tokens from the visible text, so the recorded
+  cost rises, and with it the use of the key's budget. A call that fails before a part of
+  the answer went out costs nothing, as before.
+- A run of the Assistants API: the part of the prompt that came from the provider's cache
+  has its lower price. A run that reports no total has a cost.
+- Tokens that a call writes to the prompt cache have their own price also in a streamed
+  chat on an organization's own provider key, and in a call on a connected subscription
+  account. They were taken for ordinary input there. The recorded cost of such a call can
+  rise by this part.
+- A count that is written as `1200.0` or `"1200"` is read. It cost the whole answer of a
+  call over the Responses API.
+
+Proof: `TestFailedStreamOverTheResponsesAPICostsTheTokensItReports`,
+`TestCacheWritesCostTheSameStreamedOrNot`, `TestARunIsPricedAtItsCacheCounts`,
+`TestAccountUsageKeepsTheCacheCounts`, `TestReportedCountReadsWhatProvidersWrite`.
+
+**Who notices:** when a provider fails in the middle of an answer, organizations on
+managed credits, and gateway keys with a budget on an own provider key: the budget is used
+up faster by such calls. Also budgets of keys with streamed calls to GPT-5.6 and GPT-6
+that write long prompts to the cache. They all show the true cost. **What to do:**
+nothing.
 
 ### A charge on a prepaid key counts once
 
