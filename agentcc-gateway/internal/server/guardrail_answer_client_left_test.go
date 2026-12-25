@@ -60,7 +60,7 @@ func (c *slowAnswerCheck) Check(ctx context.Context, _ *guardrails.CheckInput) *
 
 // chatAndLeave sends a chat request whose client leaves when the check on the
 // answer runs, or stays.
-func (g *postBlockGateway) chatAndLeave(leaves bool) int {
+func (g *postBlockGateway) chatAndLeave(leaves bool) (int, string) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}]}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+postBlockKey)
@@ -71,7 +71,7 @@ func (g *postBlockGateway) chatAndLeave(leaves bool) int {
 	}
 	w := httptest.NewRecorder()
 	g.srv.httpServer.Handler.ServeHTTP(w, req.WithContext(ctx))
-	return w.Code
+	return w.Code, w.Body.String()
 }
 
 // What the log and the cache keep of an answer does not depend on whether the
@@ -137,7 +137,10 @@ func TestAnswerChecks_ClientsThatLeaveKeepTheirPlace(t *testing.T) {
 	var wg sync.WaitGroup
 	for range clients {
 		wg.Go(func() {
-			for g.chatAndLeave(true) == http.StatusServiceUnavailable && check.ran.Load() < clients/2 {
+			for {
+				if code, _ := g.chatAndLeave(true); code != http.StatusServiceUnavailable || check.ran.Load() >= clients/2 {
+					return
+				}
 				time.Sleep(5 * time.Millisecond)
 			}
 		})
@@ -188,7 +191,10 @@ func TestAnswerChecks_EndWithTheGatewaysStop(t *testing.T) {
 				g := newPostBlockGateway(t, setup)
 				check.whileRunning = func() { g.srv.cancelRequests(errServerShutdown) }
 				start := time.Now()
-				g.chatAndLeave(leaves)
+				code, answer := g.chatAndLeave(leaves)
+				if !leaves && (code != http.StatusServiceUnavailable || strings.Contains(answer, postBlockLeak)) {
+					t.Errorf("a client that waits got %d %s, want 503 without the answer", code, answer)
+				}
 				if d := time.Since(start); d > 30*time.Second || check.ran.Load() != 1 || check.ended.Load() != 0 {
 					t.Errorf("took %s, %d checks ran and %d to their end, want one that the stop ended", d, check.ran.Load(), check.ended.Load())
 				}

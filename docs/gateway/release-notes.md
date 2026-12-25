@@ -841,8 +841,8 @@ the text of `error.message`. **What to do:** match `upstream_status` instead.
 ### Checks on an answer run to their end
 
 - A check on an answer runs to its end, within its own time limit, also when the
-  client closes the connection. The log, stored responses and the cache get the
-  answer as the check left it. A stop of the gateway still ends the check.
+  client closes the connection. A stop of the gateway ends the check, and it then
+  counts as failed.
 
 Proof: `TestAnswerChecksRunToTheirEndWhenTheClientLeaves`,
 `TestAnswerChecksEndWithTheRequestsDeadline`,
@@ -850,7 +850,8 @@ Proof: `TestAnswerChecksRunToTheirEndWhenTheClientLeaves`,
 `TestAnswerChecks_ClientsThatLeaveKeepTheirPlace`,
 `TestAnswerChecks_EndWithTheGatewaysStop`.
 
-**Who notices:** nobody who waits for the answer. **What to do:** nothing.
+**Who notices:** a client that still waits when the gateway stops gets 503
+`guardrail_unavailable` if a check did not finish. **What to do:** nothing.
 
 ### The action `redact` applies on every route
 
