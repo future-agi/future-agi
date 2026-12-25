@@ -723,19 +723,23 @@ keys.
   a shorter one of the plain name still ended a chat call or a fallback.
 - `deepseek/deepseek-r1` on OpenRouter is a name of its own. The first part counts
   as a provider only when that provider serves the call.
+- On `/v1/messages` the timeout of the first model ends its attempt only, and the
+  chain runs after it, as on chat. Before, it ended the whole request with 504.
+  A call that goes to an Anthropic provider as written has no chain and ends with
+  it.
 - The shortest limit still ends a call: the provider's own timeout and
   `server.max_request_timeout` stand above a model timeout. Both pages now name
   the shorter one, and do not add a time the gateway cannot read, such as `60`.
 
 Proof: `TestModelTimeoutCoversTheModelNamedWithItsProvider`,
 `TestAttemptRunsToTheTimeoutOfTheModelItWasAskedFor`,
-`TestChatCompletion_OrgModelTimeoutApplies`
+`TestChatCompletion_OrgModelTimeoutApplies`,
+`TestMessagesFallbackFollowsTheModelsOwnTimeout`
 
 **Who notices:** an organization that set a timeout under a model's plain name
 and calls it as `provider/model`: a longer one now gives the call its time, and
 a shorter one ends it sooner, with its retries and a stream that is silent for
-that long. On `/v1/messages` such a timeout ends the whole call, so no fallback
-follows it. **What to do:** nothing, or save another timeout for the whole id.
+that long. **What to do:** nothing, or save another timeout for the whole id.
 
 ### A fallback chain covers the model named with its provider
 
@@ -744,6 +748,9 @@ follows it. **What to do:** nothing, or save another timeout for the whole id.
   the exact name counted. The Fallbacks page offers the plain names and the
   model pages show the ids with the provider, so such a request got the
   provider's error and no other model was tried.
+- The provider in a chain's name counts in any letter case, as in a request: a
+  chain saved for `OpenAI/gpt-4o` runs for `openai/gpt-4o`. The model's name
+  counts as it is written.
 - A chain saved for the whole id still wins. `deepseek/deepseek-r1` on OpenRouter
   is a name of its own, as for model timeouts above.
 - `POST /v1/messages` to an Anthropic provider of your own is different: a call

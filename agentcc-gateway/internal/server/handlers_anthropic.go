@@ -123,7 +123,8 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if reqCfg := models.RequestConfigFromContext(r.Context()); reqCfg != nil && reqCfg.Retry != nil {
-		ctx = routing.WithRetryOverrides(ctx, mergeConfigRetryOverrides(r.Context(), retryOverrides, orgCfg))
+		retryOverrides = mergeConfigRetryOverrides(r.Context(), retryOverrides, orgCfg)
+		ctx = routing.WithRetryOverrides(ctx, retryOverrides)
 	}
 	upstreamModel := rc.Request.Model
 
@@ -144,6 +145,14 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	ap, native := provider.(providers.AnthropicNativeProvider)
 	nativePassThrough := native && !managed && !h.messagesRoutingChain(rc, orgCfg)
 	if !nativePassThrough {
+		// As on chat, a short timeout of the first model ends its attempt only
+		// (withModelAttemptTimeout), and the request keeps time for the models
+		// after it. Pass-through makes one call and keeps the short one.
+		if outer, _ := h.resolveOuterRequestTimeout(rc, r); outer > timeout && h.hasOuterFallbackPlan(rc) {
+			var cancelOuter context.CancelFunc
+			ctx, cancelOuter = withRequestTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), r, outer, isStream)
+			defer cancelOuter()
+		}
 		if rc.Routing.ComputerUse.Required {
 			writeAnthropicErrorFromError(w, computerUseUnavailable())
 			return
