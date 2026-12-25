@@ -28,17 +28,18 @@ func AnswerSchema(rf *ResponseFormat) json.RawMessage {
 // and nil is the answer for one with something that Claude does not take.
 // https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules
 func ClaudeAnswerSchema(req *ChatCompletionRequest) json.RawMessage {
-	return claudeAnswerSchema(req, 24)
+	return claudeAnswerSchema(req, claudeSchema{mostOptional: 24})
 }
 
 // BedrockAnswerSchema is ClaudeAnswerSchema for a model on Bedrock, Claude or
-// not. The rules are the same, but for half as many optional fields:
+// not. It takes half as many optional fields, and no limit on a text's length,
+// which Anthropic accepts and does not enforce:
 // https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html
 func BedrockAnswerSchema(req *ChatCompletionRequest) json.RawMessage {
-	return claudeAnswerSchema(req, 12)
+	return claudeAnswerSchema(req, claudeSchema{mostOptional: 12, noLengths: true})
 }
 
-func claudeAnswerSchema(req *ChatCompletionRequest, optional int) json.RawMessage {
+func claudeAnswerSchema(req *ChatCompletionRequest, read claudeSchema) json.RawMessage {
 	if req == nil {
 		return nil
 	}
@@ -46,14 +47,14 @@ func claudeAnswerSchema(req *ChatCompletionRequest, optional int) json.RawMessag
 	if schema == nil || req.TranslatedFrom == "" {
 		return schema
 	}
-	read := claudeSchema{uses: map[string][]string{"": nil}}
+	read.uses = map[string][]string{"": nil}
 	closed, ok := read.read(schema, 0)
 	if !ok || !read.resolved() {
 		return nil
 	}
 	// The models after 5.5 have no such limits.
 	_, version := claudeVersion(req.Model)
-	if version <= 505 && (read.optional > optional || read.unions > 16) {
+	if version <= 505 && (read.optional > read.mostOptional || read.unions > 16) {
 		return nil
 	}
 	return closed
@@ -75,6 +76,8 @@ func LacksAnswerSchemas(model string) bool {
 // optional, how many are choices, and which definitions the schema itself ("")
 // and each definition use.
 type claudeSchema struct {
+	mostOptional     int
+	noLengths        bool
 	optional, unions int
 	uses             map[string][]string
 	within           string
@@ -177,6 +180,8 @@ func (l *claudeSchema) read(raw json.RawMessage, depth int) (json.RawMessage, bo
 		case "additionalProperties":
 			closed = string(field.Value) == "false"
 			ok = closed
+		case "minLength", "maxLength":
+			ok = !l.noLengths
 		case "minItems":
 			ok = string(field.Value) == "0" || string(field.Value) == "1"
 		case "format":

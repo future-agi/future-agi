@@ -323,7 +323,7 @@ async function walkScene(browser, where) {
         where,
         "the drawer's request is a create",
         before.includes("-X POST") &&
-          before.includes("Idempotency-Key: fa-sbx-"),
+          before.includes("Idempotency-Key: $(date +%s)"),
         null,
       );
       await drawer.getByLabel(/name/i).first().fill("walk-sandbox");
@@ -356,7 +356,7 @@ async function walkScene(browser, where) {
         "a member sees who can deploy, not a request",
         (await blocked.isVisible()) &&
           (await blocked.textContent()).startsWith(
-            "Only workspace owners and admins can deploy",
+            "Only owners and admins of the organization can deploy",
           ) &&
           (await page.getByTestId("code-snippet").count()) === 0,
         null,

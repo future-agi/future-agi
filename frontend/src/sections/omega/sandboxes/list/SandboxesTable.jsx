@@ -17,6 +17,7 @@ import { useNavigate } from "react-router-dom";
 import CopyIdButton from "../components/CopyIdButton";
 import RelativeTime from "../components/RelativeTime";
 import { RuntimeChip, StateChip, QuietTag } from "../components/SandboxStatus";
+import { AGENT_COMPUTER_TAG, isAgentComputer } from "../lib/agentComputer";
 import {
   EMPTY,
   formatExactTime,
@@ -138,6 +139,7 @@ function NameCell({ sandbox, copy = true }) {
           {sandbox.name}
         </Typography>
         {sandbox.origin === "agent_run" && <QuietTag>Agent run</QuietTag>}
+        {isAgentComputer(sandbox) && <QuietTag>{AGENT_COMPUTER_TAG}</QuietTag>}
         {sandbox.origin === "restored" && <QuietTag>Restored</QuietTag>}
       </Box>
       <Box

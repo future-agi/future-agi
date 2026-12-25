@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -62,9 +64,9 @@ func batch(t *testing.T, entries ...json.RawMessage) *Batch {
 	return b
 }
 
-func spendOf(t *testing.T, s *Store, period string) *Spend {
+func spendOf(t *testing.T, s Spool, period string) *Spend {
 	t.Helper()
-	raw, err := s.Snapshot(context.Background(), testKey)
+	raw, err := s.Snapshot(context.Background(), nil, testKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +128,7 @@ func TestSpendOfARequestAndItsLateCostIsCountedOnce(t *testing.T) {
 	} {
 		s, _ := testStore(t, "monthly", 1<<20)
 		for _, b := range spooled {
-			if _, _, err := s.Put(context.Background(), b); err != nil {
+			if _, err := s.Put(context.Background(), b); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -168,12 +170,12 @@ func TestSizeEvictionKeepsTheEvictedSpend(t *testing.T) {
 	first := batch(t, entry("org-a", "req-1", 1.5, time.Now()))
 	raw, _ := json.Marshal(first)
 	s, _ := testStore(t, "monthly", int64(len(raw))+64)
-	if nb, nr, err := s.Put(ctx, first); err != nil || nb != 0 || nr != 0 {
-		t.Fatalf("first Put = (%d, %d), %v", nb, nr, err)
+	if gone, err := s.Put(ctx, first); err != nil || gone.Batches != 0 || gone.Records != 0 {
+		t.Fatalf("first Put = %+v, %v", gone, err)
 	}
 	second := batch(t, entry("org-a", "req-2", 2.0, time.Now()))
-	if nb, nr, err := s.Put(ctx, second); err != nil || nb != 1 || nr != 1 {
-		t.Fatalf("second Put evicted (%d batches, %d records, %v), want (1, 1)", nb, nr, err)
+	if gone, err := s.Put(ctx, second); err != nil || gone.Batches != 1 || gone.Records != 1 {
+		t.Fatalf("second Put evicted %+v, %v; want one batch with one record", gone, err)
 	}
 	stats, _ := s.Stats(ctx)
 	if stats.Pending != 1 {
@@ -196,15 +198,15 @@ func TestSizeEvictionEvictsOtherBatchOnSameMillisecondTie(t *testing.T) {
 	first.Seal(testKey)
 	raw, _ := json.Marshal(first)
 	s, _ := testStore(t, "monthly", int64(len(raw))+64)
-	if nb, nr, err := s.Put(ctx, first); err != nil || nb != 0 || nr != 0 {
-		t.Fatalf("first Put = (%d, %d), %v", nb, nr, err)
+	if gone, err := s.Put(ctx, first); err != nil || gone.Batches != 0 || gone.Records != 0 {
+		t.Fatalf("first Put = %+v, %v", gone, err)
 	}
 	second := batch(t, entry("org-a", "req-2", 2.0, now))
 	second.ID = "aaaa-second"
 	second.SpooledAt = now
 	second.Seal(testKey)
-	if nb, nr, err := s.Put(ctx, second); err != nil || nb != 1 || nr != 1 {
-		t.Fatalf("second Put evicted (%d batches, %d records, %v), want (1, 1)", nb, nr, err)
+	if gone, err := s.Put(ctx, second); err != nil || gone.Batches != 1 || gone.Records != 1 {
+		t.Fatalf("second Put evicted %+v, %v; want one batch with one record", gone, err)
 	}
 	if got := total(spendOf(t, s, "monthly"), "org-a"); got != 3.5 {
 		t.Fatalf("spool spend = %v, want 3.5", got)
@@ -218,7 +220,7 @@ func TestDeliveredIsMarkedEvenWhenTheRemovalCannotRun(t *testing.T) {
 	ctx := context.Background()
 	s, rdb := testStore(t, "monthly", 0)
 	b := batch(t, entry("org-a", "req-1", 2.5, time.Now()))
-	if _, _, err := s.Put(ctx, b); err != nil {
+	if _, err := s.Put(ctx, b); err != nil {
 		t.Fatal(err)
 	}
 	lease, err := s.Acquire(ctx)
@@ -250,7 +252,7 @@ func TestTheLeaseIsTokenFenced(t *testing.T) {
 	ctx := context.Background()
 	s, rdb := testStore(t, "monthly", 0)
 	b := batch(t, entry("org-a", "req-1", 1, time.Now()))
-	if _, _, err := s.Put(ctx, b); err != nil {
+	if _, err := s.Put(ctx, b); err != nil {
 		t.Fatal(err)
 	}
 	first, _ := s.Acquire(ctx)
@@ -285,12 +287,12 @@ func TestSnapshotFiltersThePeriodDedupesAndSkipsTamperedBatches(t *testing.T) {
 		batch(t, entry("org-a", "req-1", 1, now), entry("org-a", "req-old", 5, lastMonth)),
 		batch(t, entry("org-a", "req-1", 1, now)), // the same request, delivered again
 	} {
-		if _, _, err := s.Put(ctx, b); err != nil {
+		if _, err := s.Put(ctx, b); err != nil {
 			t.Fatal(err)
 		}
 	}
 	tampered := batch(t, entry("org-a", "req-forged", 100, now))
-	if _, _, err := s.Put(ctx, tampered); err != nil {
+	if _, err := s.Put(ctx, tampered); err != nil {
 		t.Fatal(err)
 	}
 	tampered.Spend[0].Cost = 1000
@@ -307,8 +309,8 @@ func TestMergeAddsWhatOnlyTheSpoolKnows(t *testing.T) {
 		"org-a": {TotalSpend: 10, PerKey: map[string]float64{"key-1": 4}, PerUser: map[string]float64{}, PerModel: map[string]float64{"m-1": 10}},
 	}}
 	x := &Spend{}
-	x.add("org-a", "key-1", "user-1", "m-1", 2)
-	x.add("org-b", "key-9", "", "m-2", 3)
+	x.add(SpendLine{Org: "org-a", KeyID: "key-1", UserID: "user-1", Model: "m-1", Cost: 2})
+	x.add(SpendLine{Org: "org-b", KeyID: "key-9", Model: "m-2", Cost: 3})
 	got := Merge(s, x, "monthly", PeriodStart("monthly", time.Now()))
 	a, b := got.Orgs["org-a"], got.Orgs["org-b"]
 	if a.TotalSpend != 12 || a.PerKey["key-1"] != 6 || a.PerUser["user-1"] != 2 || a.PerModel["m-1"] != 12 {
@@ -339,7 +341,7 @@ func TestKeyNamesHoldNoIDs(t *testing.T) {
 	if err != nil || len(keys) == 0 {
 		t.Fatalf("keys = %v, %v", keys, err)
 	}
-	fixed := regexp.MustCompile(`^` + regexp.QuoteMeta(s.prefix) + `(b|t|d|s|bytes|lease|tomb:(\d+|total))$`)
+	fixed := regexp.MustCompile(`^` + regexp.QuoteMeta(s.prefix) + `(b|t|d|s|k|bytes|lease|tomb:(\d+|total|ids|lost))$`)
 	for _, k := range keys {
 		if !fixed.MatchString(k) {
 			t.Errorf("key %q is not a fixed name", k)
@@ -387,13 +389,11 @@ func TestPutReturnsEvictedBatchesAndRecords(t *testing.T) {
 	}
 	s, _ := testStore(t, "monthly", maxBytes)
 
-	nb, nr, err := s.Put(ctx, first)
-	if err != nil || nb != 0 || nr != 0 {
-		t.Fatalf("first Put = (%d, %d, %v), want (0, 0, nil)", nb, nr, err)
+	if gone, err := s.Put(ctx, first); err != nil || gone.Batches != 0 || gone.Records != 0 {
+		t.Fatalf("first Put = %+v, %v; want nothing evicted", gone, err)
 	}
-	nb, nr, err = s.Put(ctx, second)
-	if err != nil || nb != 1 || nr != 3 {
-		t.Fatalf("second Put = (%d batches, %d records, %v), want (1, 3, nil)", nb, nr, err)
+	if gone, err := s.Put(ctx, second); err != nil || gone.Batches != 1 || gone.Records != 3 {
+		t.Fatalf("second Put = %+v, %v; want one batch with 3 records evicted", gone, err)
 	}
 
 	// An events-only batch has 0 log entries: evicting it returns 1 batch, 0 records.
@@ -403,11 +403,109 @@ func TestPutReturnsEvictedBatchesAndRecords(t *testing.T) {
 	}
 	rawEvents, _ := json.Marshal(eventsOnly)
 	s2, _ := testStore(t, "monthly", int64(len(rawSecond))+int64(len(rawEvents))-1)
-	if _, _, err := s2.Put(ctx, eventsOnly); err != nil {
+	if _, err := s2.Put(ctx, eventsOnly); err != nil {
 		t.Fatalf("Put(eventsOnly): %v", err)
 	}
-	nb, nr, err = s2.Put(ctx, second)
-	if err != nil || nb != 1 || nr != 0 {
-		t.Fatalf("evicting events-only batch = (%d batches, %d records, %v), want (1, 0, nil)", nb, nr, err)
+	if gone, err := s2.Put(ctx, second); err != nil || gone.Batches != 1 || gone.Records != 0 {
+		t.Fatalf("evicting events-only batch = %+v, %v; want one batch without records", gone, err)
+	}
+}
+
+// putAsBefore stores a batch with the commands of a gateway of the version before the
+// one that notes which batches the webhook does not have.
+func putAsBefore(t *testing.T, s *Store, b *Batch) {
+	t.Helper()
+	raw, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := json.Marshal(metaOf(s.period, b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, rdb := context.Background(), s.client.Redis()
+	for _, err := range []error{
+		rdb.HSet(ctx, s.bKey(), b.ID, raw).Err(),
+		rdb.HSet(ctx, s.sKey(), b.ID, m).Err(),
+		rdb.ZAdd(ctx, s.tKey(), redis.Z{Score: float64(b.SpooledAt.UnixMilli()), Member: b.ID}).Err(),
+		rdb.IncrBy(ctx, s.bytesKey(), int64(len(raw))).Err(),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Nobody says of a batch from an older gateway whether the webhook has it, so it is in
+// doubt until a gateway of this version has sent it in vain.
+func TestABatchThatAnOlderGatewayStoredIsInDoubt(t *testing.T) {
+	s, rdb := testStore(t, "monthly", DefaultMaxBytes)
+	ctx := context.Background()
+	older, own := batch(t, entry("org-a", "older", 3, time.Now())), batch(t, entry("org-a", "own", 1, time.Now()))
+	putAsBefore(t, s, older)
+	putBatch(t, s, own)
+	want := func(when string, sure, inDoubt float64, ids ...string) {
+		t.Helper()
+		if got, err := s.Unsure(ctx); err != nil || !slices.Equal(got, ids) {
+			t.Errorf("%s: %v are in doubt (%v), want %v", when, got, err, ids)
+		}
+		raw, err := s.Snapshot(ctx, nil, testKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x, doubt := raw.Parts("org-a", "monthly", PeriodStart("monthly", time.Now()))
+		if total(x, "org-a") != sure || total(doubt, "org-a") != inDoubt {
+			t.Errorf("%s: %v is spent for sure and %v in doubt, want %v and %v", when, total(x, "org-a"), total(doubt, "org-a"), sure, inDoubt)
+		}
+	}
+	want("at first", 1, 3, older.ID)
+	read, err := s.Read(ctx, []string{older.ID, own.ID})
+	if err != nil || len(read) != 2 || !read[0].Batch.Unsure || read[1].Batch.Unsure {
+		t.Fatalf("read as %+v, %v", read, err)
+	}
+
+	l := lease(t, s)
+	older.Attempts, older.Unsure = 1, false
+	older.Seal(testKey)
+	if err := l.Update(ctx, older); err != nil {
+		t.Fatal(err)
+	}
+	want("sent in vain", 4, 0)
+
+	// An older gateway delivers batches and leaves their ids in the set.
+	rdb.SAdd(ctx, s.kKey(), "gone-1", "gone-2", "gone-3")
+	last := batch(t, entry("org-a", "last", 1, time.Now()))
+	putBatch(t, s, last)
+	if ids, _ := rdb.SMembers(ctx, s.kKey()).Result(); len(ids) != 3 || slices.Contains(ids, "gone-1") {
+		t.Errorf("the set has %v, want the three batches that wait", ids)
+	}
+}
+
+// A long outage leaves thousands of small batches. A start reads them a few at a time,
+// and calls wait for it. The set of notes names them all, so it is not read each time.
+func TestAStartReadsThousandsOfNotedBatchesInTime(t *testing.T) {
+	const batches = 5000
+	s, rdb := testStore(t, "monthly", DefaultMaxBytes)
+	for i := range batches {
+		putBatch(t, s, batch(t, entry("org-a", fmt.Sprint("req-", i), 1, time.Now())))
+	}
+	all := 0
+	rdb.AddHook(redisHook(func(cmd redis.Cmder) {
+		if cmd.Name() == "smembers" && cmd.Args()[1] == s.kKey() {
+			all++
+		}
+	}))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	raw, err := s.Snapshot(ctx, nil, testKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, doubt := raw.Parts("org-a", "monthly", PeriodStart("monthly", time.Now()))
+	if total(x, "org-a") != batches || !doubt.Empty() {
+		t.Errorf("%v is spent for sure and %v in doubt, want %d and nothing", total(x, "org-a"), total(doubt, "org-a"), batches)
+	}
+	if all != 2 {
+		t.Errorf("the notes of all batches were read %d times, want once before and once after the batches", all)
 	}
 }

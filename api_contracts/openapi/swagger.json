@@ -342346,6 +342346,7 @@
                 "credits",
                 "credits_partial",
                 "held_out",
+                "reward_versions",
                 "started_at",
                 "ended_at"
             ],
@@ -342428,6 +342429,14 @@
                 },
                 "held_out": {
                     "$ref": "#/definitions/RlUiHeldOutSummary"
+                },
+                "reward_versions": {
+                    "description": "The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 },
                 "started_at": {
                     "title": "Started at",

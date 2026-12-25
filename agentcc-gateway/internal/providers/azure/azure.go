@@ -704,3 +704,8 @@ func mapProviderStatus(status int) int {
 		return http.StatusBadGateway
 	}
 }
+
+// OutputLimitVendor implements providers.OutputLimitVendor.
+func (p *Provider) OutputLimitVendor() string {
+	return common.VendorAt(p.baseURL, "openai", ".openai.azure.com", ".cognitiveservices.azure.com", ".services.ai.azure.com")
+}

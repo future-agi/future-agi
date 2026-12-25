@@ -1,5 +1,5 @@
 import hashlib
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 
 import structlog
@@ -7,6 +7,7 @@ from django.db.models import (
     DecimalField,
     Exists,
     OuterRef,
+    Q,
     Subquery,
     Sum,
     TextField,
@@ -152,6 +153,17 @@ def _period_start(period):
     return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
 
+def _days_before(moment):
+    """The ledger rows of the UTC days that began before ``moment``.
+
+    A row has the spend of a whole day. It counts in the window that the day
+    begins in, so windows that together are the period count it once."""
+    moment = moment.astimezone(UTC)
+    if moment.time() == time.min:
+        return Q(spend_date__lt=moment.date())
+    return Q(spend_date__lte=moment.date())
+
+
 class SpendSummaryView(APIView):
     """
     Returns aggregated spend data so the gateway can seed budget counters
@@ -162,6 +174,12 @@ class SpendSummaryView(APIView):
     With page_size=N an answer has at most N organizations, and next_cursor:
     send it as cursor to get the next page, until it is empty. Every
     organization is on one page. With org_id=ID it has that organization only.
+
+    With since=T, until=T or both it counts the requests of the period that
+    started in [since, until), and names both. What is known by the day only
+    counts in the window that the day begins in. The answers for windows that
+    cover the period add up to the one for all of it, so a caller can read a
+    period that is too long for one answer in pieces.
 
     Response:
     {
@@ -211,6 +229,17 @@ class SpendSummaryView(APIView):
             ledger = AgentccSpendLedger.no_workspace_objects.filter(deleted=False)
             if period != "total":
                 ledger = ledger.filter(spend_date__gte=start.date())
+            window = {}
+            if since := request.validated_query_data.get("since"):
+                logs = logs.filter(started_at__gte=since)
+                buckets = buckets.filter(bucket_start__gte=since)
+                ledger = ledger.exclude(_days_before(since))
+                window["since"] = since.isoformat()
+            if until := request.validated_query_data.get("until"):
+                logs = logs.filter(started_at__lt=until)
+                buckets = buckets.filter(bucket_start__lt=until)
+                ledger = ledger.filter(_days_before(until))
+                window["until"] = until.isoformat()
             if only_org := request.validated_query_data.get("org_id"):
                 logs = logs.filter(organization_id=only_org)
                 buckets = buckets.filter(organization_id=only_org)
@@ -431,6 +460,7 @@ class SpendSummaryView(APIView):
                 {
                     "period": period,
                     "period_start": start.isoformat(),
+                    **window,
                     "orgs": result,
                     **paging,
                 }

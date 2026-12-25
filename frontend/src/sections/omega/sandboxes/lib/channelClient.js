@@ -318,7 +318,7 @@ export async function openSandboxPtySession({
     });
 
     ws.addEventListener("error", () => {
-      failEarly("WebSocket PTY connection failed.");
+      failEarly("There was no connection to the server's own address.");
     });
 
     ws.addEventListener("close", (event) => {

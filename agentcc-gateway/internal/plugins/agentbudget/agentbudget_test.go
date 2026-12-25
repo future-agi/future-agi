@@ -1,6 +1,7 @@
 package agentbudget
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"sync"
@@ -137,9 +138,20 @@ func TestAgentBudgetLowerLimitWins(t *testing.T) {
 	}
 }
 
+// afterALostAttempt records an attempt that can have cost 200 micros and had no answer,
+// and then one that ended as answer and can have cost 300.
+func afterALostAttempt(answer models.Attempt) func(rc *models.RequestContext) {
+	return func(rc *models.RequestContext) {
+		rc.AddAttempt(models.Attempt{CredentialType: models.CredentialBYOK, Outcome: models.OutcomeError, Unanswered: true, Pricing: &models.AttemptPricing{MostMicros: 200}})
+		answer.CredentialType = cmp.Or(answer.CredentialType, models.CredentialBYOK)
+		answer.Outcome, answer.Pricing = models.OutcomeSuccess, &models.AttemptPricing{MostMicros: 300}
+		rc.AddAttempt(answer)
+	}
+}
+
 // A managed call settles at what it was billed, a BYOK call at its upstream
 // cost (each attempt by its own credential), and a BYOK call with no upstream
-// cost at its catalog worst case, marked estimated.
+// cost at what it held, marked estimated.
 func TestAgentBudgetSettlesAtBilledOrUpstreamCost(t *testing.T) {
 	store, _, _ := testStore(t)
 	p := testPlugin(store, cardTokens, nil)
@@ -159,7 +171,18 @@ func TestAgentBudgetSettlesAtBilledOrUpstreamCost(t *testing.T) {
 			rc.AddAttempt(models.Attempt{CredentialType: models.CredentialManaged, Billable: true, UpstreamCostMicros: 600, BilledCostMicros: 630})
 			rc.AddAttempt(models.Attempt{CredentialType: models.CredentialManaged, UpstreamCostMicros: 900})
 		}, want: 1130},
-		{name: "byok with no upstream cost", setup: func(*models.RequestContext) {}, want: 10_008, estimated: true},
+		{name: "byok lost, then an answer without a usage", setup: afterALostAttempt(models.Attempt{Billable: true}), want: 500, estimated: true},
+		{name: "byok lost, then a refused target after that answer", setup: func(rc *models.RequestContext) {
+			afterALostAttempt(models.Attempt{Billable: true})(rc)
+			rc.AddAttempt(models.Attempt{CredentialType: models.CredentialBYOK, Outcome: models.OutcomeSkipped})
+			rc.Billing.Maximum.AttemptMicros = 0
+		}, want: 500, estimated: true},
+		{name: "byok lost, then a usage at a price of 0", setup: afterALostAttempt(models.Attempt{Billable: true, PromptTokens: 9}), want: 200},
+		{name: "byok lost, then only output at a price of 0", setup: afterALostAttempt(models.Attempt{Billable: true, CompletionTokens: 9}), want: 200},
+		{name: "byok lost, then a cost without a usage", setup: afterALostAttempt(models.Attempt{Billable: true, UpstreamCostMicros: 70}), want: 270},
+		{name: "byok lost, then one that is lost too", setup: afterALostAttempt(models.Attempt{Unanswered: true}), want: 500},
+		{name: "byok lost, then an answer on credits", setup: afterALostAttempt(models.Attempt{CredentialType: models.CredentialManaged}), want: 200},
+		{name: "byok with no upstream cost", setup: func(*models.RequestContext) {}, want: 10_590, estimated: true},
 		{name: "byok failed", setup: func(rc *models.RequestContext) { rc.AddError(fmt.Errorf("upstream 503")) }, want: 0},
 		{name: "cache hit", setup: func(rc *models.RequestContext) { rc.Flags.CacheHit, rc.Billing.UpstreamMicros = true, 999 }, want: 0},
 	} {
@@ -230,7 +253,7 @@ func TestAgentBudgetUnscopedCallCap(t *testing.T) {
 		wantClamp       int    // 0 unchanged
 	}{
 		{"max-cost over the worst case", usd(1), nil, nil, "", 0},
-		{"max-cost clamps max_tokens", usd(0.005), nil, nil, "", 499},
+		{"max-cost clamps max_tokens", usd(0.005), nil, nil, "", 441},
 		{"max-cost below 256 output tokens", usd(0.000001), nil, nil, CodeCallCapExceeded, 0},
 		{"budget-remaining 0", nil, usd(0), nil, CodeCallCapExceeded, 0},
 		{"budget-usd covers the call", nil, nil, usd(1), "", 0},
