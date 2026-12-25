@@ -422,12 +422,49 @@ export function createRefusalText(refusal) {
  * when the sandboxes it can see reach the limit; the workspace's own count is
  * at least that, so "at its limit" holds for a member who sees only their own.
  * `limit` is of runningLimit.js: a plan counts more than this workspace.
+ * `own` can be seen here, `others` run too; `roleText` is why the reader's role
+ * changes nothing here, when it does not.
  */
-export const capReason = (limit) =>
-  limitReached(
+export function capReason(
+  limit,
+  { own, others = 0, isAdmin = false, roleText = "" } = {},
+) {
+  // Whoever may only look can stop nothing, whatever the number.
+  if (roleText) return limitReached(limit, roleText);
+  if (others > 0 && limit.by === "plan")
+    return planReached(limit, own, isAdmin);
+  // An owner or admin sees every sandbox of the workspace.
+  if (others === 0 || isAdmin)
+    return limitReached(
+      limit,
+      "Hibernate or delete one to start another; hibernated and paused sandboxes don't count.",
+    );
+  return limitReached(
     limit,
-    "Hibernate or delete one to start another; hibernated and paused sandboxes don't count.",
+    own > 0
+      ? "Hibernate or delete one of yours, or ask an owner or admin to stop another."
+      : "None of them is yours: ask an owner or admin to stop one.",
   );
+}
+
+/**
+ * A plan counts the whole organization. Those that can't be seen here run in
+ * another workspace, where they can be the reader's own; for a member they can
+ * also be a colleague's in this one.
+ */
+function planReached(limit, own, isAdmin) {
+  if (!isAdmin)
+    return limitReached(
+      limit,
+      "Some of them can run in other workspaces of your organization. Hibernate or delete one there or here, or ask an owner or admin to stop one.",
+    );
+  return limitReached(
+    limit,
+    own > 0
+      ? "Some of them run in other workspaces of your organization. Hibernate or delete one there or here."
+      : "They run in other workspaces of your organization. Hibernate or delete one there.",
+  );
+}
 
 /** The code EE answers with when sandboxes can't run on this deployment. */
 export const SANDBOXES_UNAVAILABLE = "sandboxes_unavailable";
@@ -503,9 +540,44 @@ export function isSandboxesOff(error) {
   );
 }
 
+/**
+ * 402: billing lets no sandbox start. The server's sentence says why; an older
+ * server sends only a code word, as `reason` or as the message itself.
+ */
+export const isRefusedByBilling = (error) => error?.status === 402;
+const billingWord = (error) =>
+  [error.reason, error.message].find((text) =>
+    /^[a-z][a-z0-9_]*$/.test(text || ""),
+  );
+const CREDIT_USED_UP = "insufficient_credits";
+const PLAN_WITHOUT_SANDBOXES = "sandbox_concurrency_zero";
+// What the server says when it has no sentence for its reason.
+const SAYS_NO_CREDIT = /\binsufficient\b.*\bcredit/i;
+
+function billingText(error) {
+  const word = billingWord(error);
+  if (/\s/.test(error.message || "")) {
+    const isWrong =
+      word && word !== CREDIT_USED_UP && SAYS_NO_CREDIT.test(error.message);
+    if (!isWrong) return error.message;
+  }
+  return word === CREDIT_USED_UP
+    ? "Your organization has no credit left, so nothing was started. An owner can add credit or choose a plan."
+    : "Nothing was started: billing does not allow it at the moment. An owner can look under Billing.";
+}
+
+/** Whether another plan or more credit helps; an account on hold needs Billing. */
+export function isForPlans(error) {
+  const word = billingWord(error);
+  return word
+    ? [CREDIT_USED_UP, PLAN_WITHOUT_SANDBOXES].includes(word)
+    : SAYS_NO_CREDIT.test(error.message || "");
+}
+
 /** The message for a failed create, resume or restore, in words that fit it. */
 export function sandboxErrorText(error) {
   if (!error) return null;
+  if (isRefusedByBilling(error)) return billingText(error);
   if (
     error.code === SANDBOXES_UNAVAILABLE &&
     NETWORK_ON_REASONS.has(error.reason)
@@ -528,7 +600,11 @@ export const PAUSE_HELPER =
  * next step.
  */
 export const PAUSE_UNAVAILABLE_TEXT =
-  "Pausing isn't available on this deployment. Hibernate instead: it stops this sandbox and keeps its files, and Resume starts it again.";
+  "Pausing isn't available on this deployment. Hibernate instead: it ends the programs running in this sandbox and keeps its files, and Resume starts it again.";
+
+/** Said once a sandbox is hibernated: a job that ran in it does not go on. */
+export const hibernatedText = (name) =>
+  `Hibernated ${name}. Programs that ran in it have ended; its files are kept.`;
 
 /** True when EE refused a Pause because the deployment has pause turned off. */
 export function isPauseUnavailable(error) {
@@ -600,7 +676,7 @@ export function pauseErrorText(error, state) {
 
 /** The message for a failed Resume: the running-sandbox limit gets its own words. */
 export function resumeErrorText(error) {
-  if (error?.code === "quota_exceeded") {
+  if (error?.code === "quota_exceeded" && !isRefusedByBilling(error)) {
     return "You're at your running-sandbox limit. Stop or hibernate another sandbox, then resume this one.";
   }
   return sandboxErrorText(error);

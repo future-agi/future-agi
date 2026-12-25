@@ -25,6 +25,13 @@ server:
   # total, or up to a value set here. 0 = one organization can use the whole
   # limit. A value of your own, for example 64 MiB:
   # max_org_in_flight_body_bytes: 67108864
+  # How many bodies over 16 KiB of model calls wait until it is their turn to be
+  # decoded, for up to 10 s, and at most half of the most requests that it
+  # takes at once: max_in_flight when set, else 1.5 times its default. The gateway
+  # decodes one fewer than it has CPUs at once, at least one, so that the checks of
+  # all other calls stay fast. The next body gets 503 server_overloaded with
+  # Retry-After: 1. 0 or less = no waiting, every body is decoded at once.
+  # max_waiting_bodies: 512
   max_header_bytes: 1048576 # request header cap; 0 or unset = 1MB
   # max_in_flight: 1024 # concurrent requests, never exceeded; unset = 64 per CPU, at least 512, and 50% more for organizations below their share
   # max_in_flight_per_org: 512 # the most one organization holds at any time; unset = no limit with max_in_flight set, else a quarter of it when full
@@ -155,7 +162,9 @@ providers:
   #     - gemini-2.0-pro
   #     - gemini-1.5-pro
 
-  # Google Vertex AI (same api_format as gemini, different base URL + Bearer auth):
+  # Google Vertex AI (same api_format as gemini, different base URL + Bearer auth).
+  # It also serves the project's Claude, Mistral and open models, by the names of
+  # Vertex AI (claude-sonnet-5-6, meta/llama-4-scout-17b-16e-instruct-maas):
   # vertex:
   #   base_url: "https://us-central1-aiplatform.googleapis.com"
   #   api_key: "${GOOGLE_ACCESS_TOKEN}"        # Bearer token from gcloud/service account
@@ -450,15 +459,14 @@ providers:
   # ".../v1/v1/chat/completions". openai-format providers only.
 
   # Perplexity's Sonar API: chat completions at
-  # https://api.perplexity.ai/chat/completions, with no version segment, so
-  # api_path_prefix is "". Perplexity's Agent API (responses, third-party
+  # https://api.perplexity.ai/chat/completions, with no version segment. The
+  # gateway knows that, so api_path_prefix is not needed. Perplexity's Agent API (responses, third-party
   # models such as gpt-5.1) is not verified through this gateway and is not
   # listed here. See https://docs.perplexity.ai for full reference.
   # perplexity:
   #   base_url: "https://api.perplexity.ai"
   #   api_key: "${PERPLEXITY_API_KEY}"
   #   api_format: "openai"
-  #   api_path_prefix: ""
   #   type: "perplexity"
   #   models:
   #     - sonar-pro
@@ -938,10 +946,10 @@ guardrails:
 #         alice@example.com: {}
 
 # How long a finished batch and its results can be read. Its expires_at says
-# until when. In memory (no Redis), a longer time takes more of the gateway's
-# memory. A change needs a restart of the gateway.
+# until when. In memory (no Redis and no state_dir), a longer time takes more of
+# the gateway's memory. A change needs a restart of the gateway.
 # batches:
-#   result_retention: 72h    # 1m to 720h (env: AGENTCC_BATCH_RESULT_RETENTION); default 24h in Redis, 1h in memory
+#   result_retention: 72h    # 1m to 720h (env: AGENTCC_BATCH_RESULT_RETENTION); default 24h in Redis or state_dir, 1h in memory
 
 # Spend caps per org / team / user / key / tag. Requires cost_tracking enabled.
 # These are the node's own budgets; an org's budgets apply without this switch
@@ -1246,10 +1254,11 @@ guardrails:
 #   require_durable: false
 #   quota_url: ""                    # the backend's Redis as redis:// or rediss:// URL, when usage pauses and free limits are in another server or database than this one (env: AGENTCC_QUOTA_REDIS_URL)
 
-# Without Redis: the folder that keeps uploaded files and stored responses over
-# a restart. Use a volume that outlives the gateway, and one folder for each
-# gateway. Without it they are kept in memory. Files in it do not expire; a move
-# to Redis does not take them along (README, "State without Redis").
+# Without Redis: the folder that keeps uploaded files, stored responses, batches
+# and undelivered request logs over a restart. Use a volume that outlives the
+# gateway, and one folder for each gateway. Without it they are kept in memory.
+# Uploaded files do not expire there; a move to Redis does not take them along (README,
+# "State without Redis").
 # state_dir:
 #   path: "/var/lib/agentcc-gateway/state"   # env: AGENTCC_STATE_DIR
 #   max_mb: 4096                             # the most the folder may take (env: AGENTCC_STATE_DIR_MAX_MB)

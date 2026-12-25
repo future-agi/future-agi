@@ -76,6 +76,10 @@ func testPlugin(store *redisstate.AgentBudgetStore, card models.PriceCard, cfg *
 		Prices: func(providerID, model, _ string) (models.PriceCard, bool) {
 			return card, providerID == "p" && model == "m"
 		},
+		// An official API: it ends an answer at the output limit that is sent.
+		Facts: func(*models.RequestContext, string, string) ModelFacts {
+			return ModelFacts{ID: "openai/gpt-4o", Context: 128_000, KeepsLimit: true, RefusesLongPrompts: true}
+		},
 		OrgConfig: func(string) *tenant.OrgConfig { return cfg },
 	})
 }

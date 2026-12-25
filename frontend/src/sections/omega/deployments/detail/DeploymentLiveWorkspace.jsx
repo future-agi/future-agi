@@ -43,6 +43,7 @@ import {
   planMaxReplicasFor,
   readScaleContract,
   replicaCapOf,
+  saysReplicaLimit,
 } from "../lib/scalingTracing";
 import { useDeploymentPlan } from "../lib/useDeploymentPlan";
 import {
@@ -256,9 +257,7 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
   // number than it takes, and the plan the page reads can be another one than
   // the server counts with, so there the server decides when the change is sent.
   const { limits } = effectiveDeployment;
-  const isLimitKnown =
-    ["server", "plan"].includes(limits?.limitedBy) ||
-    limits?.maxReplicas === null;
+  const isLimitKnown = saysReplicaLimit(limits);
   // The card and the question before a lower maximum go by the same limit.
   const knownLimit = {
     plan: null,

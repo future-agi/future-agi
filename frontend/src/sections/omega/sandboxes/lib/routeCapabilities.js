@@ -37,8 +37,10 @@ export function isRouteRefusedByGateway(err) {
 }
 
 /**
- * Capabilities whose routes are outside the embedded gateway's console route
- * manifest. They are opt-in: a control for one is offered only when
+ * Capabilities that a deployment may well not have: persistent volumes, whose
+ * routes are outside the embedded gateway's console route manifest, and the
+ * live terminal, which needs an address of the server that a browser can
+ * reach. They are opt-in: a control for one is offered only when
  * the server's caps reply explicitly reports it supported (`caps.pty === true`,
  * or the same key set to true under `caps.features` / `caps.routes`). Missing,
  * unknown, or any explicit `false` means not supported, so the console never
@@ -59,6 +61,14 @@ export const UNSUPPORTED_CAPABILITY_COPY = Object.freeze({
   pty: "Live terminal sessions are not available in this deployment.",
   volumes: "Persistent volumes are not available in this deployment.",
 });
+
+/** The words where there is no live terminal, with the server's own reason when it gives one. */
+export function noLiveTerminalText(caps) {
+  const reason = caps?.ptyUnavailableReason;
+  return typeof reason === "string" && reason.trim()
+    ? `${UNSUPPORTED_CAPABILITY_COPY.pty} ${reason.trim()}`
+    : UNSUPPORTED_CAPABILITY_COPY.pty;
+}
 
 function capabilityValues(caps, featureKey) {
   return [

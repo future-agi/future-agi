@@ -257,6 +257,69 @@ describe("a saved budget", () => {
     expect(saved).not.toHaveTextContent("not compared");
   });
 
+  describe("that sees only a part of its usage", () => {
+    const missing = (fields) =>
+      budget("eval_judge_runs", {
+        action: "warn",
+        rest_counted_as: ["Credits"],
+        ...fields,
+      });
+    // The plan does not offer it, so its words come with the saved budgets.
+    const OFFERED = SCOPES.filter((s) => s.value !== "eval_judge_runs");
+    const SAVED = [
+      {
+        value: "eval_judge_runs",
+        label: "LLM-as-Judge Evals",
+        unit: "runs",
+        actions: ["notify", "warn"],
+      },
+    ];
+    const show = (...budgets) =>
+      mount({ budgets, scopes: OFFERED, saved_scopes: SAVED });
+
+    it("says which kind counts the rest, and names its own kind in words", async () => {
+      show(missing());
+
+      const saved = await row("eval_judge_runs");
+      expect(saved).toHaveTextContent("LLM-as-Judge Evals: 5 runs → Warn");
+      expect(saved).toHaveTextContent(
+        "This budget misses the usage that your plan counts as Credits. Add a budget on Credits too.",
+      );
+      expect(saved).not.toHaveTextContent("Pause is not offered");
+    });
+
+    it("names every kind that counts a part of the rest", async () => {
+      show(missing({ rest_counted_as: ["Storage", "Tracing Events"] }));
+
+      expect(await row("eval_judge_runs")).toHaveTextContent(
+        "This budget misses the usage that your plan counts as Storage and Tracing Events. Add budgets on Storage and Tracing Events too.",
+      );
+    });
+
+    it("says it beside what its saved pause does", async () => {
+      show(missing({ action: "pause" }));
+
+      const saved = await row("eval_judge_runs");
+      expect(saved).toHaveTextContent("Add a budget on Credits too.");
+      expect(saved).toHaveTextContent(
+        "Pause is not offered for this kind of usage. Don't rely on this budget to stop it.",
+      );
+    });
+
+    it("says nothing of it while it is off, and nothing where all of it is counted", async () => {
+      show(
+        missing({ is_active: false }),
+        budget("ai_feature_usd", { rest_counted_as: [] }),
+      );
+
+      expect(await row("eval_judge_runs")).toHaveTextContent(
+        "This budget is off.",
+      );
+      await row("ai_feature_usd");
+      expect(screen.queryByText(/misses the usage/)).not.toBeInTheDocument();
+    });
+  });
+
   it("claims nothing when its usage is counted, or when that is not known", async () => {
     mount({
       budgets: [

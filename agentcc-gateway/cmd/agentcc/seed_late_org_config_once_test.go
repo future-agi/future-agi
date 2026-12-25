@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/logspool"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -30,7 +31,8 @@ const (
 // seedLateSummary is each org's spend: $13 in all, $6 in each of teams eng
 // and ops, $7 on tag project:atlas.
 func seedLateSummary(orgs ...string) *tenant.SpendSummary {
-	s := &tenant.SpendSummary{Period: "monthly", Orgs: map[string]tenant.OrgSpendSummary{}}
+	s := &tenant.SpendSummary{Period: "monthly", PeriodStart: logspool.PeriodStart("monthly", time.Now()).Format(time.RFC3339),
+		Orgs: map[string]tenant.OrgSpendSummary{}}
 	for _, org := range orgs {
 		s.Orgs[org] = tenant.OrgSpendSummary{
 			TotalSpend: 13,
@@ -99,7 +101,9 @@ func TestAnOrgConfigSeenAgainByALaterSeedPassIsCountedOnce(t *testing.T) {
 			// The first pass seeds org A from its config; a later pass sees
 			// the same config again and seeds it again.
 			seedSummary(cfg, tenants, plugin, tracker, nil, "monthly", summary)
-			seedLateOrgConfigs(tenants, plugin, nil, "monthly", summary, []string{seedLateOrgA}, tc.nodeBudgets, time.Minute)
+			seeder := newSpendSeeder(cfg, tenants, plugin, tracker, nil, nil, nil)
+			seeder.periodSeeded("monthly", summary, []string{seedLateOrgA})
+			seeder.seedLateOrgs(false)
 
 			if res := plugin.ProcessRequest(context.Background(), seedLateRequest(seedLateOrgA, "ops", false)); res.Error == nil {
 				t.Error("team ops, $6 of $5: not refused, so org A was not seeded")
@@ -150,31 +154,34 @@ func captureSeedLateLogs(t *testing.T) *seedLateLogBuffer {
 
 // The window ends with org A's config never arrived; org B's arrived in time,
 // budgets on (seeded); org C's arrived in time, budgets off. One warning for
-// each org the window did not seed, none for org B.
+// each org the window did not seed, none for org B. Before the full list of
+// configs is loaded, org A's may still come, however long that takes.
 func TestEachOrgTheSeedWindowDidNotSeedIsLoggedOnce(t *testing.T) {
 	for _, tc := range seedLateModes {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureSeedLateLogs(t)
 			cfg := seedLateConfig(tc.nodeBudgets)
 			tenants := tenant.NewStore()
-			plugin, _ := buildBudgetPlugin(cfg, tenants, nil)
+			plugin, tracker := buildBudgetPlugin(cfg, tenants, nil)
 			if plugin == nil {
 				t.Fatal("no budget plugin")
 			}
-
-			const window = 600 * time.Millisecond
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				seedLateOrgConfigs(tenants, plugin, nil, "monthly", seedLateSummary(seedLateOrgA, seedLateOrgB, seedLateOrgC),
-					[]string{seedLateOrgA, seedLateOrgB, seedLateOrgC}, tc.nodeBudgets, window)
-			}()
+			seeder := newSpendSeeder(cfg, tenants, plugin, tracker, nil, nil, nil)
+			seeder.periodSeeded("monthly", seedLateSummary(seedLateOrgA, seedLateOrgB, seedLateOrgC),
+				[]string{seedLateOrgA, seedLateOrgB, seedLateOrgC})
 			tenants.Set(seedLateOrgB, seedLateOrgConfig(true))
 			tenants.Set(seedLateOrgC, seedLateOrgConfig(false))
-
-			select {
-			case <-done:
-			case <-time.After(10 * time.Second):
+			seeder.seedLateOrgs(true)
+			if seeder.late[seedLateOrgA] == nil || len(seeder.late) != 1 {
+				t.Fatalf("still waited for within the window: %v, want org A alone", seeder.late)
+			}
+			seeder.late[seedLateOrgA].until = time.Now()
+			seeder.seedLateOrgs(false)
+			if len(seeder.late) != 1 {
+				t.Fatal("org A was given up before the full list of configs was loaded")
+			}
+			seeder.seedLateOrgs(true)
+			if len(seeder.late) != 0 {
 				t.Fatal("the seed's window did not end")
 			}
 
@@ -194,11 +201,11 @@ func TestEachOrgTheSeedWindowDidNotSeedIsLoggedOnce(t *testing.T) {
 				levels = "levels=key,user,team,tag" // the org level is seeded without a config
 			}
 			want := map[string][]string{
-				seedLateOrgA: {"level=WARN", levels, `reason="its settings did not arrive within the seed window"`, "window=600ms"},
+				seedLateOrgA: {"level=WARN", levels, `reason="its settings did not arrive within the seed window"`, "window=2m0s"},
 			}
 			if !tc.nodeBudgets {
 				// With the node's budgets on, an org is seeded whatever its config says.
-				want[seedLateOrgC] = []string{"level=WARN", levels, `reason="its settings do not enable budgets"`, "window=600ms"}
+				want[seedLateOrgC] = []string{"level=WARN", levels, `reason="its settings do not enable budgets"`, "window=2m0s"}
 			}
 			for _, org := range []string{seedLateOrgA, seedLateOrgB, seedLateOrgC} {
 				parts, logged := want[org]

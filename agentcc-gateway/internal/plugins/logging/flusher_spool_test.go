@@ -119,7 +119,7 @@ func spoolRecord(id string) TraceRecord {
 	}
 }
 
-func spooledFlusher(t *testing.T, url string, store *logspool.Store, maxBuffer int) *LogFlusher {
+func spooledFlusher(t *testing.T, url string, store logspool.Spool, maxBuffer int) *LogFlusher {
 	t.Helper()
 	f := NewLogFlusher(url, spoolTestSecret, time.Hour, maxBuffer)
 	f.SetSpool(store, spoolTestKey)
@@ -131,7 +131,7 @@ func spooledFlusher(t *testing.T, url string, store *logspool.Store, maxBuffer i
 	return f
 }
 
-func pending(t *testing.T, store *logspool.Store) int64 {
+func pending(t *testing.T, store logspool.Spool) int64 {
 	t.Helper()
 	st, err := store.Stats(context.Background())
 	if err != nil {

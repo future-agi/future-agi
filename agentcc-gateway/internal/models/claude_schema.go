@@ -28,35 +28,36 @@ func AnswerSchema(rf *ResponseFormat) json.RawMessage {
 // and nil is the answer for one with something that Claude does not take.
 // https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules
 func ClaudeAnswerSchema(req *ChatCompletionRequest) json.RawMessage {
-	return claudeAnswerSchema(req, 24)
+	return claudeAnswerSchema(req, claudeSchema{mostOptional: 24})
 }
 
 // BedrockAnswerSchema is ClaudeAnswerSchema for a model on Bedrock, Claude or
-// not. The rules are the same, but for half as many optional fields:
+// not. It takes half as many optional fields, and no limit on a text's length,
+// which Anthropic accepts and does not enforce:
 // https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html
 func BedrockAnswerSchema(req *ChatCompletionRequest) json.RawMessage {
-	return claudeAnswerSchema(req, 12)
+	return claudeAnswerSchema(req, claudeSchema{mostOptional: 12, noLengths: true})
 }
 
-func claudeAnswerSchema(req *ChatCompletionRequest, optional int) json.RawMessage {
+func claudeAnswerSchema(req *ChatCompletionRequest, read claudeSchema) json.RawMessage {
 	if req == nil {
 		return nil
 	}
-	schema := AnswerSchema(req.ResponseFormat)
-	if schema == nil || req.TranslatedFrom == "" {
-		return schema
+	raw := AnswerSchema(req.ResponseFormat)
+	if raw == nil || req.TranslatedFrom == "" || req.AsBefore {
+		return raw
 	}
-	read := claudeSchema{uses: map[string][]string{"": nil}}
-	closed, ok := read.read(schema, 0)
-	if !ok || !read.resolved() {
+	read.uses = map[string][]string{"": nil}
+	schema := ReadSchema(raw)
+	if schema == nil || !read.close(schema, 0) || !read.resolved() {
 		return nil
 	}
 	// The models after 5.5 have no such limits.
 	_, version := claudeVersion(req.Model)
-	if version <= 505 && (read.optional > optional || read.unions > 16) {
+	if version <= 505 && (read.optional > read.mostOptional || read.unions > 16) {
 		return nil
 	}
-	return closed
+	return schema.JSON()
 }
 
 // LacksAnswerSchemas reports whether a model takes no schema for its answer
@@ -64,8 +65,8 @@ func claudeAnswerSchema(req *ChatCompletionRequest, optional int) json.RawMessag
 // schema. Claude takes one from 4.5 on, and Nova none, as its cards say:
 // https://docs.aws.amazon.com/bedrock/latest/userguide/model-cards.html
 func LacksAnswerSchemas(model string) bool {
-	if strings.Contains(model, "amazon.nova-") || strings.Contains(model, "claude-3") {
-		return true
+	if strings.Contains(model, "amazon.nova-") || strings.Contains(model, "claude-3") || strings.Contains(model, "claude-4-") {
+		return true // the older names have the version before the family
 	}
 	family, version := claudeVersion(model)
 	return (family == "opus" || family == "sonnet" || family == "haiku") && version < 405
@@ -75,6 +76,8 @@ func LacksAnswerSchemas(model string) bool {
 // optional, how many are choices, and which definitions the schema itself ("")
 // and each definition use.
 type claudeSchema struct {
+	mostOptional     int
+	noLengths        bool
 	optional, unions int
 	uses             map[string][]string
 	within           string
@@ -107,114 +110,109 @@ func (l *claudeSchema) resolved() bool {
 	return true
 }
 
-func (l *claudeSchema) read(raw json.RawMessage, depth int) (json.RawMessage, bool) {
-	fields, isObject := ObjectMembers(raw)
-	if !isObject || depth > 32 {
-		return nil, false
+// close closes the objects of a schema in their place, and reports whether
+// Claude takes it.
+func (l *claudeSchema) close(schema *Value, depth int) bool {
+	if !schema.IsObject() || depth > 32 {
+		return false
 	}
-	var kind string
+	var object bool
 	var properties, required []string
 	var closed bool
 	// The draft that a schema is written in says nothing about the answer.
-	fields = slices.DeleteFunc(fields, func(field Member) bool { return field.Name == "$schema" })
-	choice := slices.ContainsFunc(fields, func(field Member) bool { return field.Name == "anyOf" })
-	for i := range fields {
-		field := &fields[i]
-		ok := true
+	schema.Fields = slices.DeleteFunc(schema.Fields, func(field Member) bool { return field.Name == "$schema" })
+	choice := schema.Field("anyOf") != nil
+	for _, field := range schema.Fields {
+		value := field.Value
+		ok := !choice || slices.Contains(besideChoice, field.Name)
 		switch field.Name {
 		case "title", "description", "default":
 		case "enum":
-			var values []any
-			ok = json.Unmarshal(field.Value, &values) == nil && !slices.ContainsFunc(values, isNested)
+			ok = ok && value.IsList() && !slices.ContainsFunc(value.List, isNested)
 		case "const":
-			var value any
-			ok = json.Unmarshal(field.Value, &value) == nil && !isNested(value)
+			ok = ok && !isNested(value)
 		case "type":
-			var kinds []string
-			if json.Unmarshal(field.Value, &kind) != nil {
-				ok = json.Unmarshal(field.Value, &kinds) == nil
+			kinds, several := value.Texts()
+			if kind, single := value.Text(); single {
+				kinds = []string{kind}
+			} else {
+				ok = ok && several
 				l.unions++
 			}
+			object = slices.Contains(kinds, "object")
+			ok = ok && !slices.ContainsFunc(kinds, func(kind string) bool { return !slices.Contains(jsonTypes, kind) })
 		case "properties", "$defs", "definitions":
-			var children []Member
-			if children, ok = ObjectMembers(field.Value); !ok {
-				break
-			}
+			ok = ok && value.IsObject()
 			within := l.within
-			for j := range children {
+			for _, child := range value.Fields {
 				if field.Name == "properties" {
-					properties = append(properties, children[j].Name)
+					properties = append(properties, child.Name)
 				} else if depth == 0 {
-					l.within = "#/" + field.Name + "/" + children[j].Name
+					l.within = "#/" + field.Name + "/" + child.Name
 					l.uses[l.within] = nil
 				}
-				if children[j].Value, ok = l.read(children[j].Value, depth+1); !ok {
-					return nil, false
-				}
+				ok = ok && l.close(child.Value, depth+1)
 			}
 			l.within = within
-			field.Value = JoinMembers(children)
 		case "required":
-			ok = json.Unmarshal(field.Value, &required) == nil
+			var names bool
+			required, names = value.Texts()
+			ok = ok && names
 		case "items":
-			field.Value, ok = l.read(field.Value, depth+1)
+			ok = ok && l.close(value, depth+1)
 		case "anyOf":
 			l.unions++
-			var branches []json.RawMessage
-			if ok = json.Unmarshal(field.Value, &branches) == nil; !ok {
-				break
+			ok = ok && value.IsList()
+			for _, branch := range value.List {
+				ok = ok && l.close(branch, depth+1)
 			}
-			for j := range branches {
-				if branches[j], ok = l.read(branches[j], depth+1); !ok {
-					return nil, false
-				}
-			}
-			field.Value, _ = json.Marshal(branches)
 		case "$ref":
-			var target string
-			ok = json.Unmarshal(field.Value, &target) == nil
+			target, isText := value.Text()
+			ok = ok && isText
 			l.uses[l.within] = append(l.uses[l.within], target)
 		case "additionalProperties":
-			closed = string(field.Value) == "false"
-			ok = closed
+			closed = string(value.Raw) == "false"
+			ok = ok && closed
+		case "minLength", "maxLength":
+			ok = ok && !l.noLengths
 		case "minItems":
-			ok = string(field.Value) == "0" || string(field.Value) == "1"
+			ok = ok && (string(value.Raw) == "0" || string(value.Raw) == "1")
 		case "format":
-			var format string
-			ok = json.Unmarshal(field.Value, &format) == nil && slices.Contains(claudeFormats, format)
+			format, _ := value.Text()
+			ok = ok && slices.Contains(claudeFormats, format)
 		default:
 			ok = false
 		}
-		if !ok || choice && !slices.Contains(besideChoice, field.Name) {
-			return nil, false
+		if !ok {
+			return false
 		}
 	}
-	if kind == "object" {
+	if object {
 		// An object that names no fields may have any; closed, it would have none.
 		if len(properties) == 0 {
-			return nil, false
+			return false
+		}
+		needed := make(map[string]bool, len(required))
+		for _, name := range required {
+			needed[name] = true
 		}
 		for _, name := range properties {
-			if !slices.Contains(required, name) {
+			if !needed[name] {
 				l.optional++
 			}
 		}
 		if !closed {
-			fields = append(fields, Member{"additionalProperties", json.RawMessage("false")})
+			schema.Fields = append(schema.Fields, Member{"additionalProperties", RawValue("false")})
 		}
 	}
-	return JoinMembers(fields), true
+	return true
 }
 
 // besideChoice are the fields that may stand in one schema with anyOf.
 var besideChoice = []string{"anyOf", "title", "description", "default", "$defs", "definitions"}
 
-func isNested(value any) bool {
-	switch value.(type) {
-	case map[string]any, []any:
-		return true
-	}
-	return false
-}
+func isNested(value *Value) bool { return value.IsObject() || value.IsList() }
+
+var jsonTypes = []string{"object", "array", "string", "integer", "number", "boolean", "null"}
 
 var claudeFormats = []string{"date-time", "time", "date", "duration", "email", "hostname", "uri", "ipv4", "ipv6", "uuid"}

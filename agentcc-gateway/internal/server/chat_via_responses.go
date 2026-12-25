@@ -48,29 +48,33 @@ func withOutputLimit(rc *models.RequestContext, req *models.ChatCompletionReques
 	return &limited
 }
 
-// dispatchChatCompletion is the chat dispatch's one upstream call.
-func dispatchChatCompletion(ctx context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+// dispatchChatCompletion is the chat dispatch's one upstream call (sendChat can
+// make it in two forms).
+func (h *Handlers) dispatchChatCompletion(ctx context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	if rc != nil && rc.Flags.AdmissionDryRun != nil {
 		return nil, nil
 	}
-	req = withOutputLimit(rc, req)
-	if translatesDialect(rc) {
-		return translatedChatCompletion(ctx, provider, req)
-	}
-	return provider.ChatCompletion(ctx, req)
+	return h.sendChat(ctx, rc, provider, withOutputLimit(rc, req), func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+		if translatesDialect(rc) {
+			return translatedChatCompletion(ctx, provider, req)
+		}
+		return provider.ChatCompletion(ctx, req)
+	})
 }
 
 // dispatchStreamChatCompletion is dispatchChatCompletion for a stream.
-func dispatchStreamChatCompletion(ctx context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
+func (h *Handlers) dispatchStreamChatCompletion(ctx context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
 	if rc != nil && rc.Flags.AdmissionDryRun != nil {
 		chunks, errs := make(chan models.StreamChunk), make(chan error)
 		close(chunks)
 		close(errs)
 		return chunks, errs
 	}
-	req = withOutputLimit(rc, req)
-	if translatesDialect(rc) {
-		return translatedStreamChatCompletion(ctx, provider, req)
-	}
-	return provider.StreamChatCompletion(ctx, req)
+	translated := translatesDialect(rc) // read here: the stream can outlive the request
+	return h.sendStream(ctx, rc, provider, withOutputLimit(rc, req), func(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
+		if translated {
+			return translatedStreamChatCompletion(ctx, provider, req)
+		}
+		return provider.StreamChatCompletion(ctx, req)
+	})
 }

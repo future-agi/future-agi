@@ -3,10 +3,13 @@ package models
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 )
 
 func TestClaudeEffort(t *testing.T) {
+	defer func(was func(string) bool) { BedrockConverse = was }(BedrockConverse)
+	BedrockConverse = func(model string) bool { return strings.Contains(model, "us.") }
 	for _, tc := range []struct{ model, asked, direct, bedrock string }{
 		{"claude-opus-5-6", "low", "low", "low"},
 		{"claude-opus-5-6", "minimal", "low", "low"},
@@ -43,6 +46,10 @@ func TestClaudeEffort(t *testing.T) {
 		}
 		if got := BedrockClaudeEffort(req); got != tc.bedrock {
 			t.Errorf("%s, %s on Bedrock: %q, want %q", tc.model, tc.asked, got, tc.bedrock)
+		}
+		// The second form of an attempt has none, as before.
+		if before := WithoutAddedParts(req); ClaudeEffort(before) != "" || BedrockClaudeEffort(before) != "" || AddsParts(RouteMessages, req) != (tc.direct != "") || AddsParts(RouteBedrock, req) != (tc.bedrock != "") {
+			t.Errorf("%s, %s: the two forms of an attempt do not differ by the effort", tc.model, tc.asked)
 		}
 		// What is not sent is named.
 		for route, sent := range map[ChatRoute]string{RouteMessages: tc.direct, RouteBedrock: tc.bedrock} {

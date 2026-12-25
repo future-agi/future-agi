@@ -135,6 +135,7 @@ func TestGenAINativeChecksTheModelAQualifiedNameSends(t *testing.T) {
 		allowed      = "gemini-3.8-flash"
 		outside      = "gemini-3.8-pro"
 		fakePrefix   = "gemini-3.8-flash-x"
+		slashed      = "team/gemini-3.8-pro"
 	)
 
 	var mu sync.Mutex
@@ -175,6 +176,7 @@ func TestGenAINativeChecksTheModelAQualifiedNameSends(t *testing.T) {
 			allowed + "*",
 			"google_fixture/" + allowed + "*",
 			"google_fixture/" + outside,
+			"google_fixture/" + slashed,
 			"vertex_ai/" + outside,
 		}},
 	}
@@ -183,7 +185,7 @@ func TestGenAINativeChecksTheModelAQualifiedNameSends(t *testing.T) {
 		APIKey:    "provider-google-key",
 		APIFormat: "gemini",
 		// A qualified name listed as it is, under a provider of another id.
-		Models: []string{allowed, outside, "vertex_ai/" + outside},
+		Models: []string{allowed, outside, "vertex_ai/" + outside, slashed, allowed + "/listed"},
 	}
 	registry, err := providers.NewRegistry(cfg)
 	if err != nil {
@@ -211,6 +213,13 @@ func TestGenAINativeChecksTheModelAQualifiedNameSends(t *testing.T) {
 		{"the resolved provider as prefix", "/v1beta/models/google_fixture/" + outside + ":generateContent", groupedKey, "", true},
 		{"a qualified name a provider lists", "/v1beta/models/vertex_ai/" + outside + ":generateContent", groupedKey, "", true},
 		{"a model inside the wildcard", "/v1beta/models/" + allowed + ":generateContent", groupedKey, "", true},
+		{"the provider before a model with a '/' that it lists", "/v1beta/models/google_fixture/" + slashed + ":generateContent", groupedKey, "", true},
+		{"the same, countTokens", "/v1beta/models/google_fixture/" + slashed + ":countTokens", groupedKey, "", true},
+		{"the same with escaped slashes", "/v1beta/models/google_fixture%2Fteam%2F" + outside + ":generateContent", groupedKey, "", true},
+		{"a model with a '/' inside the wildcard, listed", "/v1beta/models/google_fixture/" + allowed + "/listed:generateContent", groupedKey, "", true},
+		{"a prefix that chose no provider, before a model with a '/'", "/v1beta/models/" + fakePrefix + "/" + slashed + ":generateContent", groupedKey, "", false},
+		{"a listed model with a '/' outside the groups", "/v1beta/models/google_fixture/vertex_ai/" + outside + ":generateContent", groupedKey, "", false},
+		{"a key with no groups, a model with a '/'", "/v1beta/models/google_fixture/" + slashed + ":generateContent", ungroupedKey, "", true},
 		{"a key with no groups", "/v1beta/models/" + fakePrefix + "/" + outside + ":generateContent", ungroupedKey, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

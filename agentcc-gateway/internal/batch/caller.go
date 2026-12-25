@@ -24,8 +24,29 @@ type Caller struct {
 	remoteAddr string
 	forwarded  http.Header
 	kind       string
+	keyPrint   string // auth.Identity.KeyPrint
 }
 type callerKey struct{}
+
+// submittedBy reports whether key submitted the batch whose record has keyID
+// and print. A record without a print is of a key that has none, or of a
+// gateway that did not store it yet.
+func submittedBy(key auth.Identity, keyID, print string) bool {
+	if print != "" {
+		return print == key.KeyPrint
+	}
+	return key.KeyID != "" && key.KeyID == keyID
+}
+
+// KeyName names key in what the processor keeps under an idempotency key. With
+// a replicated store it is the key's id also for a key of the config file: the
+// replicas of the last release look for that.
+func (p *Processor) KeyName(key auth.Identity) string {
+	if p.replicated == nil && key.KeyPrint != "" {
+		return key.KeyPrint
+	}
+	return key.KeyID
+}
 
 // How a batch's caller submitted it, as Meta.CallerKind records it. A batch
 // whose record has no kind was stored by an older gateway and is never run.
@@ -93,13 +114,14 @@ func (p *Processor) CallerFor(r *http.Request) (Caller, *models.APIError) {
 // CallerForAPIKey builds a Caller for an authenticated API key submitting a
 // batch via /v1/batches. Raw API key material is never stored; each batch item
 // resolves the live key from KeyStore so revocation or expiry stops queued items.
-func CallerForAPIKey(r *http.Request, keyID, orgID string) Caller {
+func CallerForAPIKey(r *http.Request, key auth.Identity) Caller {
 	c := Caller{
-		KeyID:      keyID,
-		OrgID:      orgID,
-		principal:  auth.WithBatchKeyPrincipal(context.Background(), keyID, orgID),
+		KeyID:      key.KeyID,
+		OrgID:      key.OrgID,
+		principal:  auth.WithBatchKeyPrincipal(context.Background(), key.KeyID, key.OrgID),
 		remoteAddr: r.RemoteAddr,
 		kind:       callerKindAPIKey,
+		keyPrint:   key.KeyPrint,
 	}
 	for _, h := range forwardedHeaders {
 		if v := r.Header.Values(h); len(v) > 0 {

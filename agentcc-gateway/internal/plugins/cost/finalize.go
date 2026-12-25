@@ -70,7 +70,7 @@ func (p *Plugin) FinalizeRequest(rc *models.RequestContext) {
 		return
 	}
 	if rc.Metadata["billing_mode"] == models.BillingModeManaged && rc.Request != nil && !rc.Request.Stream && rc.Response != nil && rc.Response.Usage.NeedsTokenEstimate() {
-		rc.Response.Usage = billing.CompleteUsage(rc.Response.Usage, billing.EstimateResponseUsage(rc.Request, rc.Response))
+		rc.Response.Usage = billing.CompleteUsage(rc.Response.Usage, billing.EstimateResponseUsage(rc.SentRequest(), rc.Response))
 	}
 	attempts := rc.AttemptsSnapshot()
 	recorded := len(attempts) > 0
@@ -331,11 +331,7 @@ func catalogueNames(rc *models.RequestContext, a *models.Attempt) []string {
 }
 
 func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Attempt, usage *models.Usage, card models.PriceCard, source models.CostSource) (usd float64, priced bool, handled bool) {
-	db := p.modelDB()
-	if db == nil || usage == nil {
-		return 0, false, false
-	}
-	if card.Request > 0 || (card.Image > 0 && !card.InputImage) || card.WebSearch > 0 || card.Reasoning > 0 {
+	if usage == nil {
 		return 0, false, false
 	}
 	fromCache := rc.Flags.CacheHit || rc.Metadata["cache_status"] == "hit_exact" || rc.Metadata["cache_status"] == "hit_semantic"
@@ -354,12 +350,22 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 			opts.HourWriteTokens = usage.HalfDayWriteTokens
 		}
 	}
+	return p.priceBYOKTokens(rc, a, usage.PromptTokens, usage.CompletionTokens, opts, card, source)
+}
+
+// priceBYOKTokens is priceBYOKModelDBOrOrg for these token counts. The price before a
+// call comes from it too (Admission.Written), so the two cannot differ.
+func (p *Plugin) priceBYOKTokens(rc *models.RequestContext, a *models.Attempt, prompt, completion int, opts modeldb.CostOptions, card models.PriceCard, source models.CostSource) (usd float64, priced bool, handled bool) {
+	db := p.modelDB()
+	if db == nil || card.Request > 0 || (card.Image > 0 && !card.InputImage) || card.WebSearch > 0 || card.Reasoning > 0 {
+		return 0, false, false
+	}
 	table := p.priceTableName(rc, a.Provider)
 	candidates := catalogueNames(rc, a)
 
 	if (source == models.CostSourceModelDB || source == models.CostSourceUnpriced || source == "") && (card.Source == models.PriceSourceModelDB || card.Source == "") {
 		for _, model := range candidates {
-			if cost, ok := p.pricer().ownKeyDB(db, a.Provider, model, endpointID(rc, a)).CalculateProviderCostAt(model, a.Provider, table, usage.PromptTokens, usage.CompletionTokens, opts, billingTime(rc)); ok {
+			if cost, ok := p.pricer().ownKeyDB(db, a.Provider, model, endpointID(rc, a)).CalculateProviderCostAt(model, a.Provider, table, prompt, completion, opts, billingTime(rc)); ok {
 				return cost * p.aliasFactor(rc), true, true
 			}
 		}
@@ -370,7 +376,7 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 		}
 		return 0, false, false
 	}
-	if source == models.CostSourceOrgCustom && !fromCache && (opts.ReadTokens > 0 || opts.WriteTokens > 0) && card.Prompt > 0 {
+	if source == models.CostSourceOrgCustom && (opts.ReadTokens > 0 || opts.WriteTokens > 0) && card.Prompt > 0 {
 		orgCandidates := candidates
 		if !movesDownModelChain(a.Kind) {
 			for _, extra := range []string{rc.RequestedModel, rc.Metadata["model_alias"]} {
@@ -381,8 +387,8 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 		}
 		for _, model := range orgCandidates {
 			if cat, ok := db.ProviderPricingAt(model, a.Provider, table, billingTime(rc)); ok && cat.InputPerToken > 0 {
-				input := cat.OrgPromptCost(usage.PromptTokens, opts, card.Prompt)
-				output := float64(usage.CompletionTokens) * card.Completion
+				input := cat.OrgPromptCost(prompt, opts, card.Prompt)
+				output := float64(completion) * card.Completion
 				return input + output, true, true
 			}
 		}

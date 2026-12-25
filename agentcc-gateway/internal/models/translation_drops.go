@@ -34,6 +34,8 @@ var chatParams = []chatParam{
 	{"n", func(r *ChatCompletionRequest) bool { return r.N != nil && *r.N > 1 }},
 	{"prediction", extraSet("prediction")},
 	{"web_search_options", extraSet("web_search_options")},
+	{"data_sources", extraSet("data_sources")},                   // Azure's
+	{"user_security_context", extraSet("user_security_context")}, // Azure's
 	{"response_format", func(r *ChatCompletionRequest) bool {
 		return r.ResponseFormat != nil && r.ResponseFormat.Type == "json_object"
 	}},
@@ -41,10 +43,13 @@ var chatParams = []chatParam{
 		return r.ResponseFormat != nil && r.ResponseFormat.Type == "json_schema"
 	}},
 	{"reasoning_effort", extraSet("reasoning_effort")},
-	{"reasoning", extraSet("reasoning")},
 	{"thinking", extraSet("thinking")},
 	{"thinking_budget", extraSet("thinking_budget")},
 	{"verbosity", extraSet("verbosity")},
+	{"top_k", extraNumber("top_k", 0)},
+	{"min_p", extraNumber("min_p", 0)},
+	{"repetition_penalty", extraNumber("repetition_penalty", 1)},
+	{"reasoning", extraSet("reasoning")},
 	{"service_tier", func(r *ChatCompletionRequest) bool {
 		return r.ServiceTier != "" && r.ServiceTier != "auto" && r.ServiceTier != "default"
 	}},
@@ -57,13 +62,6 @@ var chatParams = []chatParam{
 	{"input_audio", hasPart("input_audio")},
 	{"file", hasPart("file")},
 	{"image", hasPart("image_url")},
-}
-
-// BedrockTakesResultStatus reports whether the model takes the status of a tool
-// result: Claude and Nova do.
-// https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_ToolResultBlock.html
-func BedrockTakesResultStatus(model string) bool {
-	return strings.Contains(model, "anthropic.") || strings.Contains(model, "amazon.nova")
 }
 
 func hasPart(kind string) func(*ChatCompletionRequest) bool {
@@ -81,22 +79,31 @@ func extraSet(name string) func(*ChatCompletionRequest) bool {
 	}
 }
 
+// extraNumber is extraSet for a number that does nothing when it is neutral.
+func extraNumber(name string, neutral float64) func(*ChatCompletionRequest) bool {
+	set := extraSet(name)
+	return func(r *ChatCompletionRequest) bool {
+		var value float64
+		return set(r) && (json.Unmarshal(r.Extra[name], &value) != nil || value != neutral)
+	}
+}
+
 // omittedParams is the one support table: for each route, the settings its
 // translation has no place for. It serves the notes of a dispatch and those of
 // a response-cache hit, which reports about the request it answers.
 var omittedParams = map[ChatRoute]map[string]bool{
 	RouteResponses: names("stop", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias", "n",
-		"prediction", "web_search_options", "is_error", "image"),
+		"prediction", "web_search_options", "data_sources", "user_security_context", "is_error", "image"),
 	RouteChat: names("is_error", "image"),
-	RouteMessages: names("json_schema", "n", "seed", "reasoning", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "image"),
-	RouteMiniMax: names("json_schema", "n", "seed", "reasoning", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier", "input_audio", "image"),
-	RouteBedrock: names("json_schema", "n", "seed", "reasoning", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+	RouteMessages: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image"),
-	RouteGemini: names("n", "seed", "reasoning", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "thinking", "verbosity", "service_tier", "image"),
-	RouteCohere: names("n", "seed", "reasoning", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+	RouteMiniMax: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image"),
+	RouteBedrock: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image"),
+	RouteGemini: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+		"prediction", "web_search_options", "thinking", "verbosity", "service_tier", "is_error", "image"),
+	RouteCohere: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "json_schema", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier",
 		"parallel_tool_calls", "is_error", "input_audio", "file", "image"),
 }
@@ -107,26 +114,25 @@ var someSent = map[ChatRoute]map[string]func(*ChatCompletionRequest) bool{
 	RouteMessages: {"json_schema": claudeTakesSchema,
 		"reasoning_effort": func(r *ChatCompletionRequest) bool { return ClaudeEffort(r) != "" }},
 	RouteMiniMax: {"json_schema": claudeTakesSchema},
-	RouteBedrock: {
-		"json_schema":      func(r *ChatCompletionRequest) bool { return BedrockAnswerSchema(r) != nil },
-		"is_error":         func(r *ChatCompletionRequest) bool { return BedrockTakesResultStatus(r.Model) },
-		"reasoning_effort": func(r *ChatCompletionRequest) bool { return BedrockClaudeEffort(r) != "" },
-	},
+	RouteBedrock: {"json_schema": func(r *ChatCompletionRequest) bool { return BedrockAnswerSchema(r) != nil },
+		"reasoning_effort": func(r *ChatCompletionRequest) bool { return BedrockClaudeEffort(r) != "" }},
 	RouteCohere: {"json_schema": func(r *ChatCompletionRequest) bool { return CohereAnswerSchema(r) != nil }, "seed": CohereTakesSeed},
 	RouteGemini: {"seed": GeminiTakesSeed},
 }
 
-func claudeTakesSchema(r *ChatCompletionRequest) bool { return ClaudeAnswerSchema(r) != nil }
-
 // CohereTakesSeed is false for a negative seed, which Cohere refuses:
 // https://docs.cohere.com/reference/chat
-func CohereTakesSeed(r *ChatCompletionRequest) bool { return r.Seed != nil && *r.Seed >= 0 }
+func CohereTakesSeed(r *ChatCompletionRequest) bool {
+	return !r.AsBefore && r.Seed != nil && *r.Seed >= 0
+}
 
 // GeminiTakesSeed is false for a seed that is no 32-bit number, which Gemini
 // refuses: https://ai.google.dev/api/generate-content (generationConfig.seed)
 func GeminiTakesSeed(r *ChatCompletionRequest) bool {
-	return r.Seed != nil && *r.Seed >= math.MinInt32 && *r.Seed <= math.MaxInt32
+	return !r.AsBefore && r.Seed != nil && *r.Seed >= math.MinInt32 && *r.Seed <= math.MaxInt32
 }
+
+func claudeTakesSchema(r *ChatCompletionRequest) bool { return ClaudeAnswerSchema(r) != nil }
 
 func names(list ...string) map[string]bool {
 	set := make(map[string]bool, len(list))
@@ -148,12 +154,16 @@ func OmittedParams(route ChatRoute, req *ChatCompletionRequest) []string {
 		if sent := someSent[route][param.name]; sent != nil && sent(req) {
 			continue
 		}
-		if param.name == "image" { // which one goes depends on the route
-			if _, left := PicturesFor(route, req); !left {
-				continue
-			}
+		left := omitted[param.name] && param.set(req)
+		switch param.name { // these depend on the route and on the form
+		case "is_error":
+			left = left && !takesErrorMark(route, req)
+		case "image":
+			left = left && partsLeft(route, req, "image_url") > 0
+		case "file":
+			left = left || partsLeft(route, req, "file") > 0
 		}
-		if omitted[param.name] && param.set(req) {
+		if left {
 			params = append(params, param.name)
 		}
 	}

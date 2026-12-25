@@ -30,7 +30,7 @@ func TestClaudeAnswerSchema(t *testing.T) {
 		{"24 optional fields", many(24), many(24)},
 		{"25 optional fields", many(25), ""},
 		{"a limit on a number", object(`{"type":"integer","minimum":1}`), ""},
-		{"a limit on a length", object(`{"type":"string","maxLength":9}`), ""},
+		{"a limit on a length", object(`{"type":"string","maxLength":9}`), object(`{"type":"string","maxLength":9}`)},
 		{"two items at least", object(`{"type":"array","items":{"type":"string"},"minItems":2}`), ""},
 		{"any fields", object(`{"type":"object","additionalProperties":{"type":"string"}}`), ""},
 		{"an object without fields", object(`{"type":"object"}`), ""},
@@ -68,7 +68,7 @@ func TestClaudeAnswerSchema(t *testing.T) {
 
 // Bedrock takes half as many optional fields as Anthropic, for every model but
 // the Claude models after 5.5, which have no such limit on either.
-func TestOptionalFieldsOfAnAnswerSchema(t *testing.T) {
+func TestLimitsOfAnAnswerSchema(t *testing.T) {
 	for _, tc := range []struct {
 		model  string
 		route  ChatRoute
@@ -92,5 +92,10 @@ func TestOptionalFieldsOfAnAnswerSchema(t *testing.T) {
 		if taken := len(OmittedParams(tc.route, req)) == 0; taken != tc.taken {
 			t.Errorf("%s over %s, %d fields: taken = %v", tc.model, tc.route, tc.fields, taken)
 		}
+	}
+	length := &ChatCompletionRequest{TranslatedFrom: "google", ResponseFormat: &ResponseFormat{Type: "json_schema", JSONSchema: json.RawMessage(
+		`{"schema":{"type":"object","properties":{"a":{"type":"string","maxLength":9}},"required":["a"]}}`)}}
+	if BedrockAnswerSchema(length) != nil {
+		t.Error("Bedrock refuses a limit on a text's length")
 	}
 }

@@ -45,8 +45,7 @@ func ChatRequestForUpstream(req *models.ChatCompletionRequest, usesOpenRouter bo
 // goes on as it was sent.
 func textToolResults(req models.ChatCompletionRequest) models.ChatCompletionRequest {
 	if req.TranslatedFrom != "" {
-		messages, _ := models.PicturesFor(models.RouteChat, &req)
-		req.Messages = PicturesAfterToolResults(messages)
+		req.Messages = PicturesAfterToolResults(models.MessagesFor(models.RouteChat, &req))
 	}
 	return req
 }

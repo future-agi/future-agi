@@ -52,6 +52,7 @@ const maxSessionIDLen = 255
 // Handlers holds dependencies for HTTP handlers.
 // Routing fields use atomic.Pointer for hot-reload support.
 type Handlers struct {
+	refusedSchemas refusedSchemas // added_parts.go
 	registry       *providers.Registry
 	engine         *pipeline.Engine
 	catalogue      *modeldb.Catalogue
@@ -1789,6 +1790,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
+	h.noteTarget(rc, provider)
 	// After the managed allowlist, so a managed request keeps its
 	// unsupported_field_for_managed refusal naming n.
 	if req.N != nil && *req.N > 1 && h.providerRejectsMultipleChoices(rc, provider) {

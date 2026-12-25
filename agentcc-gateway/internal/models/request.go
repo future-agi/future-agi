@@ -58,6 +58,12 @@ type ChatCompletionRequest struct {
 	// request from ("anthropic" for /v1/messages, "google" for the GenAI
 	// routes); empty for a caller's own chat request. It is never sent.
 	TranslatedFrom string `json:"-"`
+	// FormatBefore is the response format that a translated request went out with
+	// before the gateway carried the schema of its answer over (added_parts.go).
+	FormatBefore *ResponseFormat `json:"-"`
+	// AsBefore marks the second form of an attempt: every adapter sends it as it
+	// did before the gateway added anything to a client's request (added_parts.go).
+	AsBefore bool `json:"-"`
 
 	Model               string          `json:"model"`
 	Messages            []Message       `json:"messages"`

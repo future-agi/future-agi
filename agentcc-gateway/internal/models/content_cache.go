@@ -50,6 +50,9 @@ type ParsedMessageContent struct {
 	HasImage         bool
 	StrictText       bool
 	StrictTextJoined string
+
+	mediaOnce sync.Once // for media, which is read when it is asked for
+	media     []mediaPart
 }
 
 type parsedContentCache struct {

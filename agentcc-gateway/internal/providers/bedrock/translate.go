@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -162,7 +163,7 @@ func (u *bedrockUsage) toUsage() *models.Usage {
 // --- Translation functions ---
 
 func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, string) {
-	modelID := resolveModelName(req.Model)
+	modelID := askedModelID(req.Model)
 
 	br := &bedrockRequest{
 		AnthropicVersion: "bedrock-2023-05-31",
@@ -196,7 +197,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 	// Extract system messages and convert remaining messages.
 	var systemParts []string
 	merged := false // the last message holds several, and its Content is ours to extend
-	messages, _ := models.PicturesFor(models.RouteBedrock, req)
+	messages := models.MessagesFor(models.RouteBedrock, req)
 	for _, msg := range messages {
 		if msg.Role == "system" {
 			text := extractTextContent(msg.Content)
@@ -873,6 +874,22 @@ func mustMarshal(v interface{}) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
+
+// askedModelID is the id Bedrock is asked for: model without the provider's name
+// in front. An ARN has a slash of its own and is an id as it stands, but for the one
+// that names a Claude, a model or an inference profile: what stands behind its slash is
+// the plain id, and by that it is decided how to ask (usesConverse), as before.
+// Routing goes by UpstreamModelName, which cuts that one too (see orgModelFor).
+func askedModelID(model string) string {
+	plain := resolveModelName(model)
+	if strings.HasPrefix(model, "arn:") && !claudeID.MatchString(plain) {
+		return model
+	}
+	return plain
+}
+
+// claudeID is Bedrock's own id of a Claude, with or without a region in front.
+var claudeID = regexp.MustCompile(`^(?:[a-z-]+\.)?anthropic\.`)
 
 func resolveModelName(model string) string {
 	for i := 0; i < len(model); i++ {

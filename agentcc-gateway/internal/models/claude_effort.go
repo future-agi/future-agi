@@ -11,7 +11,7 @@ import (
 // effort. Claude has no level below low, so minimal is low. The levels and the
 // models: https://platform.claude.com/docs/en/build-with-claude/effort
 func ClaudeEffort(req *ChatCompletionRequest) string {
-	if req == nil {
+	if req == nil || req.AsBefore {
 		return ""
 	}
 	var asked string
@@ -64,9 +64,7 @@ func BedrockClaudeEffort(req *ChatCompletionRequest) string {
 	if family, version := claudeVersion(req.Model); family == "opus" && version == 405 {
 		return ""
 	}
-	id := req.Model[strings.LastIndex(req.Model, "/")+1:]
-	overInvokeModel := strings.HasPrefix(id, "anthropic.")
-	if req.ResponseFormat != nil && req.ResponseFormat.Type == "json_schema" && !overInvokeModel {
+	if req.ResponseFormat != nil && req.ResponseFormat.Type == "json_schema" && BedrockConverse(req.Model) {
 		return ""
 	}
 	return ClaudeEffort(req)
