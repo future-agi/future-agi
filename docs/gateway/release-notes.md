@@ -2977,7 +2977,8 @@ to its true amount, also in budgets. **What to do:** nothing.
 - A response is read again, and continued with `previous_response_id`, at the resource
   that made it and with the same key.
 - A resource without this API answers for itself: 404 with Azure's words.
-- When Azure refuses such a request for its rate, `Retry-After` says how long to wait.
+- When Azure refuses a request for its rate or its load, `Retry-After` says how long to
+  wait: for these requests and for every other one to an Azure entry.
 
 - In a routing strategy with a failover, an Azure target that cannot serve the call at
   all is passed over, whatever statuses the failover names: the resource has no such API,
@@ -2992,7 +2993,7 @@ deployment that should not serve this API can be left out of these targets.
 
 Proof: `TestAzureEntryServesTheResponsesAPI`,
 `TestAzureResponseIsReadAndContinuedWhereItWasMade`,
-`TestAzureRefusalOfAResponseSaysHowLongToWait`,
+`TestAzureRefusalOfAResponseSaysHowLongToWait`, `TestAzureTellsHowLongToWait`,
 `TestResponsesPassAnAzureTargetOverThatCannotServeThem`,
 `TestAnAzureTargetThatIsPassedOverCostsNothing`.
 
