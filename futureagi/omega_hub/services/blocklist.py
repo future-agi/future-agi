@@ -5,13 +5,14 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Iterable
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from omega_hub.errors import HubError
-from omega_hub.models import BlockedDigest, Entry, Version
+from omega_hub.models import BlockedDigest, Entry, Publisher, Version
 from omega_hub.services import audit, cache_keys
 
 SCHEMA = "omega-hub-blocklist/v1"
@@ -65,8 +66,38 @@ def block_entry(entry: Entry, user, category: str, note: str) -> int:
     return len(rows)
 
 
+def _active_on(files: Iterable[tuple]) -> QuerySet[BlockedDigest]:
+    """The active blocks on these files, given as pairs of digest and bundle_sha256."""
+    files = list(files)
+    return BlockedDigest.objects.filter(lifted_at__isnull=True).filter(
+        Q(digest__in={digest for digest, _ in files if digest})
+        | Q(bundle_sha256__in={bundle for _, bundle in files if bundle})
+    )
+
+
+def _of_ended_suspensions(rows: list[BlockedDigest]) -> list[BlockedDigest]:
+    """Those of the blocks that a suspension made and that has ended since. They are left on an
+    entry that nobody brought back, and say nothing against the same files anywhere else."""
+    removals = audit.last_removals({row.entry_id for row in rows if row.entry_id})
+    suspended = {
+        entry: (removal.data or {}).get("suspended")
+        for entry, removal in removals.items()
+    }
+    ended = {
+        str(key)
+        for key in Publisher.objects.filter(
+            pk__in={key for key in suspended.values() if key}, suspended_at__isnull=True
+        ).values_list("pk", flat=True)
+    }
+    return [row for row in rows if suspended.get(str(row.entry_id)) in ended]
+
+
 def lift_entry(entry: Entry, user) -> int:
+    """Lift what the removal of this entry put on the blocklist, and what an ended suspension left
+    there on the same files with another entry."""
     rows = list(BlockedDigest.objects.filter(entry=entry, lifted_at__isnull=True))
+    files = entry.versions.values_list("digest", "bundle_sha256")
+    rows += _of_ended_suspensions(list(_active_on(files).exclude(entry=entry)))
     now = timezone.now()
     for row in rows:
         row.lifted_at, row.lifted_by = now, user
@@ -149,22 +180,23 @@ def is_blocked(
 
 def blocked_besides(entries: list[Entry]) -> set:
     """The keys of the entries with files on the blocklist for another reason than the removal of
-    one of `entries`: a restore of them all would leave these public with blocked files."""
+    one of `entries`: a restore of them all would leave these public with blocked files. A version
+    that was yanked stays off the Hub, so its files do not count."""
     files = list(
-        Version.objects.filter(entry__in=entries).values_list(
+        Version.objects.filter(entry__in=entries, yanked_at__isnull=True).values_list(
             "entry_id", "digest", "bundle_sha256"
         )
     )
-    active = (
-        BlockedDigest.objects.filter(lifted_at__isnull=True)
-        .exclude(entry__in=entries)
-        .filter(
-            Q(digest__in={digest for _, digest, _ in files if digest})
-            | Q(bundle_sha256__in={bundle for _, _, bundle in files if bundle})
-        )
-        .values_list("digest", "bundle_sha256")
-    )
-    blocked = {value for row in active for value in row if value}
+    pairs = [(digest, bundle) for _, digest, bundle in files]
+    active = list(_active_on(pairs).exclude(entry__in=entries))
+    ended = set(_of_ended_suspensions(active))
+    blocked = {
+        value
+        for row in active
+        if row not in ended
+        for value in (row.digest, row.bundle_sha256)
+        if value
+    }
     return {entry for entry, *values in files if blocked.intersection(values)}
 
 

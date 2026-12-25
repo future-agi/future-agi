@@ -342,16 +342,6 @@ def files_may_be_gone(publisher: Publisher) -> bool:
     return since is not None and timezone.now() - since >= timedelta(days=REMOVED_DAYS)
 
 
-def _last_removals(entries: list[Entry]) -> dict[str, AuditEvent]:
-    """The audit row of the latest removal of each entry."""
-    rows = AuditEvent.objects.filter(
-        target_type="entry",
-        action="entry.removed",
-        target_id__in=[str(entry.pk) for entry in entries],
-    ).order_by("at")
-    return {row.target_id: row for row in rows}
-
-
 def _removed_since(publisher: Publisher, since: datetime) -> QuerySet[Entry]:
     """The removed entries of the publisher, and those that a suspension of it removed before a
     maintainer moved them to another publisher. While that one is suspended itself, its entries
@@ -379,7 +369,7 @@ def removed_by_suspension(publisher: Publisher) -> list[Entry]:
     if publisher.suspended_at is None:
         return []
     entries = list(_removed_since(publisher, publisher.suspended_at))
-    removals = _last_removals(entries)
+    removals = audit.last_removals(entry.pk for entry in entries)
 
     def ours(entry: Entry) -> bool:
         removal = removals.get(str(entry.pk))
@@ -403,7 +393,7 @@ def left_by_suspension(publisher: Publisher) -> list[Entry]:
     still kept."""
     since = timezone.now() - timedelta(days=REMOVED_DAYS)
     entries = list(_removed_since(publisher, since))
-    removals = _last_removals(entries)
+    removals = audit.last_removals(entry.pk for entry in entries)
     return [
         entry
         for entry in entries
@@ -416,7 +406,7 @@ def unlisted_before(entry: Entry) -> bool:
     """Whether a removed entry was off the Hub already, because its publisher wanted that."""
     if entry.status != Entry.Status.REMOVED:
         return False
-    removal = _last_removals([entry]).get(str(entry.pk))
+    removal = audit.last_removals([entry.pk]).get(str(entry.pk))
     return removal is not None and _was_unlisted(entry, removal)
 
 

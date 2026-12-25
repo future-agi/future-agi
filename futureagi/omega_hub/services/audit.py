@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from omega_hub import pseudonym
 from omega_hub.models import AuditEvent
 
@@ -33,6 +35,16 @@ def record(
         publisher=publisher,
         data=data or {},
     )
+
+
+def last_removals(entry_ids: Iterable) -> dict[str, AuditEvent]:
+    """The row of the latest removal of each entry, by the entry's key."""
+    rows = AuditEvent.objects.filter(
+        target_type="entry",
+        action="entry.removed",
+        target_id__in=[str(key) for key in entry_ids],
+    ).order_by("at")
+    return {row.target_id: row for row in rows}
 
 
 def record_checker(

@@ -230,7 +230,7 @@ function Actions({ publisher }) {
                 typography="s2"
                 sx={{ mt: 1, overflowWrap: "anywhere" }}
               >
-                {`${blocked.length === 1 ? "One entry stays" : `${blocked.length} entries stay`} removed, because ${blocked.length === 1 ? "its" : "their"} files are on the blocklist: ${named(blocked)}. Lift the block first, or restore ${blocked.length === 1 ? "it on its page" : "each on its page"} later.`}
+                {`${blocked.length === 1 ? "One entry stays" : `${blocked.length} entries stay`} removed, because ${blocked.length === 1 ? "its" : "their"} files are on the blocklist: ${named(blocked)}. Look at the block on the Blocklist page and lift it only when it is wrong. Otherwise restore ${blocked.length === 1 ? "the entry on its page" : "each on its page"} later and yank the blocked version there.`}
               </Typography>
             )}
             {confirming === "unsuspend" && removed.length > 0 && (

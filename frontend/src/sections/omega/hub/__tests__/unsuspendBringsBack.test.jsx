@@ -74,7 +74,7 @@ describe("Unsuspend", () => {
       await pressUnsuspend(names, [], blocked);
       const box = await screen.findByRole("dialog");
       expect(box).toHaveTextContent(
-        "One entry stays removed, because its files are on the blocklist: notes-plugin. Lift the block first, or restore it on its page later.",
+        "One entry stays removed, because its files are on the blocklist: notes-plugin. Look at the block on the Blocklist page and lift it only when it is wrong. Otherwise restore the entry on its page later and yank the blocked version there.",
       );
       expect(within(box).queryAllByRole("checkbox")).toHaveLength(names.length);
       fireEvent.click(within(box).getByRole("button", { name: /Unsuspend/ }));

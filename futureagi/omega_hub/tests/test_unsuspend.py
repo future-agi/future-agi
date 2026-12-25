@@ -17,6 +17,7 @@ from omega_hub.models import (
 )
 from omega_hub.services import community, moderation
 from omega_hub.tests.flows import publish
+from omega_hub.tests.helpers import make_person
 
 pytestmark = pytest.mark.django_db
 
@@ -24,17 +25,17 @@ PUBLISHERS = "/omega-hub/v1/review/publishers"
 NOTE = {"note": "The wrong publisher."}
 
 
-def _act(world, action, **data):
+def _act(world, action, handle="c-test", **data):
     answer = world.b.post(
-        f"{PUBLISHERS}/c-test/{action}", {**NOTE, **data}, format="json"
+        f"{PUBLISHERS}/{handle}/{action}", {**NOTE, **data}, format="json"
     )
     assert answer.status_code == 200, answer.content
     return answer.json()
 
 
-def _row(world) -> dict:
+def _row(world, handle="c-test") -> dict:
     return next(
-        row for row in world.b.get(PUBLISHERS).json() if row["handle"] == "c-test"
+        row for row in world.b.get(PUBLISHERS).json() if row["handle"] == handle
     )
 
 
@@ -302,3 +303,76 @@ def test_an_entry_with_blocked_files_stays_removed_and_is_named(world):
     assert (data["entriesRemoved"], data["entriesRestored"]) == (2, 1)
     still = EmailOutbox.objects.get(template="unsuspended").body.split("still removed")
     assert "c-test/notes-plugin" in still[0] and "c-test/first-agent" in still[1]
+
+
+def _active(version: Version) -> int:
+    """How many blocks there are on the files of a version."""
+    return BlockedDigest.objects.filter(
+        digest=version.digest, lifted_at__isnull=True
+    ).count()
+
+
+def _give_the_files_of(version: Version, other: str) -> None:
+    Version.objects.filter(entry__name=other).update(
+        digest=version.digest, bundle_sha256=version.bundle_sha256
+    )
+
+
+@pytest.mark.parametrize("first", ["c-test", "d-test"])
+def test_the_same_files_at_two_suspended_publishers(world, first):
+    """The block of the other suspension counts while that one lasts, and not after it."""
+    publish(world, "first-agent", token=world.token_c, publisher="c-test")
+    publish(world, "notes-plugin", token=world.token_c, publisher="c-test")
+    files = Version.objects.get(entry__name="first-agent")
+    _give_the_files_of(files, "notes-plugin")
+    other = Publisher.objects.create(
+        handle="d-test", kind="user", owner_user=make_person("dora").user
+    )
+    Entry.objects.filter(name="notes-plugin").update(publisher=other)
+    names = {"c-test": "first-agent", "d-test": "notes-plugin"}
+    second = next(handle for handle in names if handle != first)
+    for handle in names:
+        _act(world, "suspend", handle=handle)
+    assert _row(world, first)["blockedFromComingBack"] == [names[first]]
+    _act(world, "unsuspend", handle=first, restoreEntries=True)
+    assert _status(names[first]) == "removed"
+    assert _row(world, second)["removedBySuspension"] == [names[second]]
+    _act(world, "unsuspend", handle=second, restoreEntries=True)
+    assert (_status(names[first]), _status(names[second])) == ("removed", "listed")
+    assert _active(files) == 0
+    page = f"/omega-hub/v1/review/entries/{first}/{names[first]}/restore"
+    assert world.b.post(page, NOTE, format="json").status_code == 200
+    assert _status(names[first]) == "listed"
+
+
+def _two_versions(world) -> tuple[Version, Version]:
+    for version in ("1.0.0", "1.1.0"):
+        manifest = {"version": version}
+        publish(world, token=world.token_c, publisher="c-test", manifest=manifest)
+    old, new = Version.objects.order_by("version")
+    assert old.digest != new.digest
+    return old, new
+
+
+def test_blocked_files_of_a_yanked_version_do_not_keep_the_entry_away(world):
+    old, new = _two_versions(world)
+    yank = "/omega-hub/v1/review/versions/c-test/first-agent/1.0.0/yank"
+    assert world.b.post(yank, {"reason": "It leaks."}, format="json").status_code == 200
+    BlockedDigest.objects.create(digest=old.digest, category="security issue")
+    _act(world, "suspend")
+    assert _row(world)["removedBySuspension"] == ["first-agent"]
+    _act(world, "unsuspend", restoreEntries=True)
+    states = dict(Version.objects.values_list("version", "status"))
+    assert states == {"1.0.0": "yanked", "1.1.0": "approved"}
+    assert (_status("first-agent"), _active(old), _active(new)) == ("listed", 1, 0)
+
+
+def test_an_entry_that_stays_removed_leaves_no_block_on_one_that_comes_back(world):
+    old, new = _two_versions(world)
+    publish(world, "notes-plugin", token=world.token_c, publisher="c-test")
+    _give_the_files_of(old, "notes-plugin")
+    BlockedDigest.objects.create(digest=new.digest, category="security issue")
+    _act(world, "suspend")
+    _act(world, "unsuspend", restoreEntries=True)
+    assert _states() == {"first-agent": "removed", "notes-plugin": "listed"}
+    assert (_active(old), _active(new)) == (0, 2)
