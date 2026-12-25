@@ -82,8 +82,14 @@ func responsesTextView(req *models.ResponsesRequest, selected bool) *models.Chat
 	if json.Unmarshal(req.Input, &rawItems) != nil {
 		return out
 	}
-	if selected { // most items give one message, also when it is empty
-		out.Messages = append(make([]models.Message, 0, len(out.Messages)+len(rawItems)), out.Messages...)
+	if selected {
+		n := len(out.Messages)
+		for _, rawItem := range rawItems {
+			if alwaysGivesMessage(rawItem) {
+				n++
+			}
+		}
+		out.Messages = append(make([]models.Message, 0, n), out.Messages...)
 	}
 	type responsesItem struct {
 		Type      string          `json:"type"`
@@ -158,6 +164,19 @@ func responsesTextView(req *models.ResponsesRequest, selected bool) *models.Chat
 		out.Messages = nil // the checks see null, not an empty list
 	}
 	return out
+}
+
+// alwaysGivesMessage says whether the selected view has a message for a Responses
+// input item even when the item has no text. The others have one only for a text.
+func alwaysGivesMessage(item json.RawMessage) bool {
+	if !bytes.HasPrefix(item, []byte("{")) {
+		return bytes.Equal(item, []byte("null")) // read as an empty item
+	}
+	switch string(models.FieldValue(item, "type")) {
+	case "", "null", `""`, `"message"`:
+		return true
+	}
+	return false
 }
 
 func toolOutputText(raw json.RawMessage) string {
