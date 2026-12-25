@@ -268,7 +268,7 @@ func TestInspectionR3RegistrationInventory(t *testing.T) {
 	if row.Contract.Input != models.InspectionSupported || row.Contract.Output != models.InspectionSupported {
 		t.Fatalf("missing explicit text contract: %+v", row)
 	}
-	row = found["POST /v1beta/models/{provider}/{model_action}"]
+	row = found["POST /v1beta/models/{provider}/{model_action...}"]
 	if row.Discriminator != "genai-action" || row.Auth != inspectionAuthGenAI {
 		t.Fatalf("native discriminator missing: %+v", row)
 	}

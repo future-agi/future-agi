@@ -32,6 +32,8 @@ var chatParams = []chatParam{
 	{"n", func(r *ChatCompletionRequest) bool { return r.N != nil && *r.N > 1 }},
 	{"prediction", extraSet("prediction")},
 	{"web_search_options", extraSet("web_search_options")},
+	{"data_sources", extraSet("data_sources")},                   // Azure's
+	{"user_security_context", extraSet("user_security_context")}, // Azure's
 	{"response_format", func(r *ChatCompletionRequest) bool {
 		return r.ResponseFormat != nil && r.ResponseFormat.Type == "json_object"
 	}},
@@ -75,7 +77,7 @@ func extraNumber(name string, neutral float64) func(*ChatCompletionRequest) bool
 // a response-cache hit, which reports about the request it answers.
 var omittedParams = map[ChatRoute]map[string]bool{
 	RouteResponses: names("stop", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias", "n",
-		"prediction", "web_search_options"),
+		"prediction", "web_search_options", "data_sources", "user_security_context"),
 	RouteMessages: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier"),
 	RouteMiniMax: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
