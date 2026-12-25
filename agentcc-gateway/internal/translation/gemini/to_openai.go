@@ -217,8 +217,10 @@ func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatComple
 					Type:       "json_schema",
 					JSONSchema: json.RawMessage(schemaWrapper),
 				}
+				out.FormatBefore = cfg.formatBefore()
 			} else {
 				out.ResponseFormat = &models.ResponseFormat{Type: "json_object"}
+				out.FormatBefore = out.ResponseFormat
 			}
 		}
 	}

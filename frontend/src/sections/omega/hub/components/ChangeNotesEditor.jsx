@@ -8,6 +8,7 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { CHANGE_NOTES_MAX, NOTES_MAX } from "../constants";
+import { noteToSend } from "../lib/decision";
 import { NO_NOTE } from "../lib/reviewDraft";
 
 import HubIcon from "./HubIcon";
@@ -24,9 +25,9 @@ export default function ChangeNotesEditor({ notes, onChange, files, open, onOpen
   const file = paths.includes(typed.file) ? typed.file : paths[0] || "";
   const type = (change) => (onOpen || setOwn)({ ...typed, file, ...change });
   const full = notes.length >= CHANGE_NOTES_MAX;
+  const ready = noteToSend({ file, line, note });
   const add = () => {
-    const parsed = Number.parseInt(line, 10);
-    onChange([...notes, { file, line: Number.isFinite(parsed) && parsed > 0 ? parsed : null, note: note.trim() }]);
+    onChange([...notes, ready]);
     type({ line: "", note: "" });
   };
   return (
@@ -82,6 +83,7 @@ export default function ChangeNotesEditor({ notes, onChange, files, open, onOpen
             onChange={(e) => type({ note: e.target.value })}
             multiline
             inputProps={{ maxLength: NOTES_MAX, "data-testid": "hub-change-note-text" }}
+            helperText={ready && onOpen ? "This note is sent with the decision too." : undefined}
             sx={{ gridColumn: "1 / -1" }}
           />
           <Box sx={{ gridColumn: "1 / -1" }}>
@@ -89,7 +91,7 @@ export default function ChangeNotesEditor({ notes, onChange, files, open, onOpen
               size="small"
               variant="outlined"
               startIcon={<HubIcon name="plus" size={14} />}
-              disabled={!file || !note.trim()}
+              disabled={!ready}
               onClick={add}
               data-testid="hub-change-note-add"
             >

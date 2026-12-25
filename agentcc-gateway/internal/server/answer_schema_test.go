@@ -202,8 +202,7 @@ func TestAnswerSchemaIsNotSentToAnAPIWithoutSchemas(t *testing.T) {
 		req := &models.ChatCompletionRequest{Model: "gpt-4o", TranslatedFrom: "anthropic", ResponseFormat: &models.ResponseFormat{Type: "json_schema", JSONSchema: json.RawMessage(`{"schema":{"type":"object"}}`)}}
 		rc := models.AcquireRequestContext()
 		rc.Model, rc.Provider, rc.Request = req.Model, "hosted", req
-		srv.handlers.leaveOutWhatTheModelLacks(rc, req, nil)
-		if left := req.ResponseFormat == nil; left != want {
+		if left := !srv.handlers.takesSchema(rc, p, req); left != want {
 			t.Errorf("%s: left out = %v, want %v", host, left, want)
 		}
 		rc.Release()
@@ -221,8 +220,7 @@ func TestAnswerSchemaGoesToAModelThatIsListedUnderItsProvider(t *testing.T) {
 		req := &models.ChatCompletionRequest{Model: "vendor/new-model", TranslatedFrom: "anthropic", ResponseFormat: &models.ResponseFormat{Type: "json_schema", JSONSchema: json.RawMessage(`{"schema":{"type":"object"}}`)}}
 		rc := models.AcquireRequestContext()
 		rc.Model, rc.Provider, rc.Request = req.Model, provider, req
-		(&Handlers{modelDB: db}).leaveOutWhatTheModelLacks(rc, req, nil)
-		if sent := req.ResponseFormat != nil; sent != want {
+		if sent := (&Handlers{modelDB: db}).takesSchema(rc, nil, req); sent != want {
 			t.Errorf("%s: sent = %v, want %v", provider, sent, want)
 		}
 		rc.Release()

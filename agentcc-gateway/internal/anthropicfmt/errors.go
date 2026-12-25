@@ -134,6 +134,27 @@ func WriteAPIError(w http.ResponseWriter, apiErr *models.APIError) {
 	json.NewEncoder(w).Encode(apiErrorResponse(apiErr))
 }
 
+// WriteThreadUnsupported refuses a request with a message thread as Anthropic
+// refuses one that it cannot thread. A client's helper knows it by the error_code
+// and can go on with the full conversation in every request.
+func WriteThreadUnsupported(w http.ResponseWriter, message string) {
+	var resp struct {
+		Type  string `json:"type"`
+		Error struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+			Details struct {
+				ErrorCode string `json:"error_code"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	resp.Type, resp.Error.Type, resp.Error.Message = "error", "invalid_request_error", models.RedactForCaller(message)
+	resp.Error.Details.ErrorCode = "thread_unsupported_request"
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusBadRequest)
+	json.NewEncoder(w).Encode(resp)
+}
+
 type errorResponse struct {
 	Type  string `json:"type"`
 	Error struct {

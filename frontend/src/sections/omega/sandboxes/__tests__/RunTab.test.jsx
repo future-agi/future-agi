@@ -642,6 +642,29 @@ describe("Run tab working folder", () => {
     expect(exec).not.toHaveBeenCalled();
   });
 
+  it("says so where a part of the path is a file, and gives no command that can't help", async () => {
+    const { exec } = controlledExec();
+    const listFiles = vi.fn(async () => {
+      throw new OmegaError({
+        state: "error",
+        status: 400,
+        code: "validation",
+        message: "The requested path is not a folder.",
+      });
+    });
+    await openRun(fakeApi({ exec, listFiles }));
+    fireEvent.click(screen.getByTestId("run-options-toggle"));
+    type("run-cwd", "notes.md/x");
+    type("run-command", "ls");
+    fireEvent.click(screen.getByTestId("run-submit"));
+    expect(
+      await screen.findByText(
+        "No folder /workspace/notes.md/x in this sandbox: a part of that path is a file.",
+      ),
+    ).toBeInTheDocument();
+    expect(exec).not.toHaveBeenCalled();
+  });
+
   it("does not blame the folder when the sandbox itself is gone", async () => {
     const { exec } = controlledExec();
     const listFiles = vi.fn(async () => {

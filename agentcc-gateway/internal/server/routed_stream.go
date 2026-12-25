@@ -97,7 +97,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		// the stream's reader with firstChunkLatency.
 		started := time.Now()
 		markScheduledDispatch(callCtx)
-		candidateChunks, candidateErrCh := dispatchStreamChatCompletion(attemptCtx, rc, callProvider, &request)
+		candidateChunks, candidateErrCh := h.dispatchStreamChatCompletion(attemptCtx, rc, callProvider, &request)
 		if candidateChunks == nil {
 			attemptCancel()
 			err := models.ErrUpstreamProvider(http.StatusBadGateway, "upstream provider returned no stream")
@@ -142,7 +142,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		unanswered := err != nil && usage.NeedsTokenEstimate() && !stopped && sent.unanswered(beginCtx, err)
 		// Why a start that was sent ended before its first chunk, including
 		// a caller's stop (not charged at the hold, but still why it ended).
-		if err != nil && (unanswered || (sent.written.Load() && stopped)) {
+		if err != nil && (unanswered || (sent.sent() && stopped)) {
 			markCallEnd(rc, callEndAfter(err, attemptCtx, beginCtx))
 		}
 		finish(chunk, usage, err)

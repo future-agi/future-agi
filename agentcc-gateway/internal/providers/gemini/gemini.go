@@ -34,6 +34,9 @@ type Provider struct {
 	httpClient    *http.Client
 	slots         *admission.Limiter
 	headers       map[string]string
+	// partners serve the models of Vertex AI that are not Gemini
+	// (vertex_partner.go).
+	partners map[vertexAPI]PartnerAdapter
 }
 
 func New(id string, cfg config.ProviderConfig) (*Provider, error) {
@@ -175,7 +178,10 @@ func priceTableName(vertexAI bool) string {
 // UpstreamModelName is the id every translated call sends the host for
 // model (providers.UpstreamModelNamer). The native GenAI pass-through sends
 // the model it is given as it is.
-func (p *Provider) UpstreamModelName(model string) string { return resolveModelName(model) }
+func (p *Provider) UpstreamModelName(model string) string {
+	_, name := p.modelTarget(model)
+	return name
+}
 
 // ClientTimeout reports the timeout on this provider's HTTP client. It bounds
 // the whole exchange, a streamed body included, so it is a hard ceiling on any
@@ -270,8 +276,26 @@ func (p *Provider) releaseSemaphore() {
 // Admission is the instance's upstream slots (providers.SlotHolder).
 func (p *Provider) Admission() *admission.Limiter { return p.slots }
 
+// AddsParts reports whether a schema goes out in another field than before, or a
+// tool result with more than it did (server/added_parts.go).
+func (p *Provider) AddsParts(req *models.ChatCompletionRequest) bool {
+	if api, model := p.modelTarget(req.Model); api != vertexGemini {
+		partner, ok := p.partners[api].(interface {
+			AddsParts(*models.ChatCompletionRequest) bool
+		})
+		asked := *req
+		asked.Model = model
+		return ok && partner.AddsParts(&asked)
+	}
+	schema := models.AnswerSchema(req.ResponseFormat)
+	return schema != nil && !genaifmt.FitsResponseSchema(schema) || models.AddsParts(models.RouteGemini, req)
+}
+
 // ChatRouteDrops reports drops only for an otherwise valid Gemini attempt.
 func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.ChatRoute, []string) {
+	if req != nil && !p.ServesNativeGenAI(req.Model) {
+		return "", nil
+	}
 	if req == nil || rejectUnsupportedTools(req.Tools, false) != nil {
 		return models.RouteGemini, nil
 	}
@@ -422,6 +446,9 @@ func enforcesSchemas(req *models.ChatCompletionRequest) bool {
 
 // ChatCompletion sends a non-streaming request to Gemini.
 func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+	if api, model := p.modelTarget(req.Model); api != vertexGemini {
+		return p.chatPartner(ctx, req, api, model)
+	}
 	if err := RejectUnsupportedTools(req.Tools); err != nil {
 		return nil, err
 	}
@@ -535,6 +562,9 @@ func nextStreamData(scanner *bufio.Scanner) (string, error) {
 
 // StreamChatCompletion sends a streaming request to Gemini.
 func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
+	if api, model := p.modelTarget(req.Model); api != vertexGemini {
+		return p.streamPartner(ctx, req, api, model)
+	}
 	// Capture routing fields before returning, not after the goroutine waits
 	// for admission. Nested payloads remain read-only for the call's lifetime.
 	snapshot := *req
@@ -646,23 +676,8 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				continue
 			}
 
-			// A failing upstream sends an error object in place of a chunk. Read it
-			// through parseStreamError/parseError so Vertex bodies that echo the
-			// bearer token are withheld, and drop a token the upstream rejected.
-			if apiErr := parseStreamError(data, p.apiKey, sentSecret); apiErr != nil || isStreamErrorEvent(data) {
-				if apiErr == nil {
-					apiErr = p.parseError(http.StatusBadGateway, []byte(data), sentSecret)
-					apiErr.ProviderStatus = 0
-					apiErr.ProviderRejected = true
-				} else if strings.TrimSpace(sentSecret) != "" {
-					if withheld := p.parseError(http.StatusBadGateway, []byte(data), sentSecret); withheld != nil && withheld.InspectedUpstreamRejection() != nil {
-						withheld.ProviderRejected = true
-						apiErr = withheld
-					}
-				}
-				if (apiErr.Status == http.StatusUnauthorized || apiErr.UpstreamStatus == http.StatusUnauthorized) && p.tokenProvider != nil {
-					p.tokenProvider.Invalidate(sentToken(httpReq))
-				}
+			// A failing upstream sends an error object in place of a chunk.
+			if apiErr := p.errorEvent(data, sentSecret); apiErr != nil {
 				errs <- apiErr
 				return
 			}

@@ -2,6 +2,7 @@ package budget
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"log/slog"
 	"math"
@@ -25,7 +26,6 @@ type Tracker struct {
 	warnThreshold float64
 	defaultPeriod string
 	reserveMu     sync.Mutex
-	holdSeq       atomic.Uint64
 	maxCallTime   time.Duration // SetMaxCallTime
 
 	org   *levelBudget
@@ -346,7 +346,7 @@ func (t *Tracker) ReserveBudgetUsersRouted(ctx context.Context, team string, use
 	var durableHolds []durableHoldSpec
 	if dh, ok := t.durable.(GlobalBudgetHoldBackend); ok {
 		durableHolder = dh
-		holdID := fmt.Sprintf("bh-%d-%d", now.UnixNano(), t.holdSeq.Add(1))
+		holdID := "bh-" + rand.Text() // no other gateway on this ledger may have it
 		ttl := HoldTTL(ctx, t.maxCallTime)
 		for _, h := range holds {
 			k := h.key

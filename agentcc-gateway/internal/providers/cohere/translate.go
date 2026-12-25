@@ -172,8 +172,7 @@ func translateRequest(req *models.ChatCompletionRequest) *cohereRequest {
 	}
 
 	// Convert messages.
-	messages, _ := models.PicturesFor(models.RouteCohere, req)
-	for _, msg := range common.PicturesAfterToolResults(messages) {
+	for _, msg := range common.PicturesAfterToolResults(models.MessagesFor(models.RouteCohere, req)) {
 		cm := cohereMessage{
 			Role:    mapRoleToCohere(msg.Role),
 			Content: extractTextContent(msg.Content),

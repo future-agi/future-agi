@@ -286,13 +286,13 @@ describe("Create sandbox drawer with sizes and templates", () => {
     );
     fireEvent.click(screen.getByTestId("create-network-toggle"));
     expect(screen.getByTestId("create-network-explain").textContent).toBe(
-      "With networking selected, outbound access depends on this deployment's network controls. Where per-sandbox network policy is enabled, sandboxes created here start with outbound IP traffic blocked until you set an allowed policy through the Sandboxes API.",
+      "Programs in the sandbox can reach every public address.",
     );
     expect(
       screen.getByTestId("create-network-explain").textContent,
     ).not.toMatch(/container host/i);
     expect(screen.getByTestId("create-summary").textContent).toContain(
-      "network policy-controlled",
+      "all public addresses",
     );
   });
 });
