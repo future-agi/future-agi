@@ -64,7 +64,11 @@ function CronJobsCard({ deployment, canManage }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const [makeJob, noteJobs] = useMake("cron", "Failed to create cron job.");
+  const [makeJob, noteJobs] = useMake(
+    deployment.id,
+    "cron",
+    "Failed to create cron job.",
+  );
 
   /** Gives the jobs, or null when they could not be read. */
   const load = async () => {
@@ -113,8 +117,8 @@ function CronJobsCard({ deployment, canManage }) {
     };
     const { answer, error: failed } = await makeJob({
       input,
-      send: (idempotencyKey) =>
-        api.createCronJob(deployment.id, input, { idempotencyKey }),
+      send: (asked, idempotencyKey) =>
+        api.createCronJob(deployment.id, asked, { idempotencyKey }),
       rows: jobs,
       read: load,
       like: (row) => hasFields(row, input, Object.keys(input)),
@@ -404,6 +408,7 @@ function DeployHooksCard({ deployment, canManage }) {
 
   // The server keeps no key for a hook: only the list tells of a lost answer.
   const [makeHook, noteHooks] = useMake(
+    deployment.id,
     "hook",
     "Failed to create deploy hook.",
     { keepsKeys: false },
@@ -445,7 +450,7 @@ function DeployHooksCard({ deployment, canManage }) {
     const input = { name: name.trim() };
     const { answer, error: failed } = await makeHook({
       input,
-      send: () => api.createDeployHook(deployment.id, input),
+      send: (asked) => api.createDeployHook(deployment.id, asked),
       rows: hooks,
       read: load,
       like: (row) => row.name === input.name,
@@ -901,6 +906,7 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
   const [notice, setNotice] = useState("");
 
   const [makeRule, noteRules] = useMake(
+    deployment.id,
     "notify",
     "Failed to add notification rule.",
   );
@@ -987,8 +993,8 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
     setNotice("");
     const { answer, error: failed } = await makeRule({
       input: payload,
-      send: (idempotencyKey) =>
-        api.createNotification(deployment.id, payload, { idempotencyKey }),
+      send: (asked, idempotencyKey) =>
+        api.createNotification(deployment.id, asked, { idempotencyKey }),
       rows: rules,
       read: loadRules,
       like: isRuleLike(payload),

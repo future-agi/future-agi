@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createAssertionMinter } from "../../shared/sessionAssertion";
 import { DeploymentEnvSecretsPane } from "../detail/DeploymentLiveWorkspace";
+import { forgetOpenWishesForTests } from "../detail/settings/useMake";
 import { absoluteTime } from "../lib/format";
 import {
   ID,
@@ -31,7 +32,7 @@ vi.mock("src/sections/omega/shared", async (importOriginal) => ({
 }));
 
 const LOST = "Your browser couldn't reach Omega.";
-const AGAIN = "Trying again does not make a second one.";
+const AGAIN = "Trying again on this page does not make a second one.";
 const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
 const refusal = (status, code, message) => [status, { error: { code, message } }];
 const UNKNOWN = refusal(404, "not_found", "Not found.");
@@ -234,10 +235,10 @@ function serverOf(thing) {
   return { server, ...realApi(answer, { mintAssertion }) };
 }
 
-async function open(thing, change = () => {}) {
-  const { server, api } = serverOf(thing);
+async function open(thing, change = () => {}, before = serverOf(thing)) {
+  const { server, api } = before;
   change(server);
-  renderDeployments(
+  const view = renderDeployments(
     <DeploymentEnvSecretsPane
       deployment={detailView({
         url: "https://agent.example.com",
@@ -255,6 +256,11 @@ async function open(thing, change = () => {}) {
   return {
     server,
     card,
+    /** Another part of the settings, and back. */
+    comeBack: () => {
+      view.unmount();
+      return open(thing, () => {}, before);
+    },
     press: async () => {
       await thing.fill?.();
       await userEvent.click(button());
@@ -274,6 +280,7 @@ const confirm = async (testId) => {
 };
 
 beforeEach(() => {
+  forgetOpenWishesForTests();
   Object.assign(session, { state: "ready", code: null, message: null });
 });
 afterEach(() => {
@@ -336,17 +343,43 @@ describe.each(Object.entries(THINGS))("%s", (_, thing) => {
     expect(within(card).getByTestId(thing.button)).toBeEnabled();
   });
 
-  it("is not taken for something else, nor for one that is older", async () => {
+  it("is not taken for something that is almost the same", async () => {
     const page = await open(thing, (server) => (server.next = ["never"]));
-    // Both came after this page read the list.
     page.server.rows.push({ id: "row-7", createdAt: ago(0), ...thing.almost });
-    if (DATED.has(thing.route))
-      page.server.rows.push({ id: "row-8", createdAt: ago(60), ...thing.mine });
     await page.press();
     expect(page.card).toHaveTextContent(
       `${LOST} Check your connection and try again. It is not in the list so far.`,
     );
     expect(page.card).not.toHaveTextContent(thing.made);
+  });
+
+  if (DATED.has(thing.route))
+    it("is not taken for an older one that came since, a colleague's or one by a slow clock", async () => {
+      const page = await open(thing, (server) => (server.next = ["never"]));
+      page.server.rows.push({ id: "row-8", createdAt: ago(60), ...thing.mine });
+      await page.press();
+      expect(page.card).toHaveTextContent(
+        "The list has one like it now, from an earlier time by the server's clock: look whether it is yours before you try again.",
+      );
+      expect(page.card).not.toHaveTextContent(thing.made);
+    });
+
+  it("is still known after a look at another part of the settings", async () => {
+    const first = await open(thing, (server) => (server.next = ["cut"]));
+    await first.press();
+    first.server.line = "on";
+    const page = await first.comeBack();
+    await page.press();
+    expect(page.made()).toBe(1);
+  });
+
+  it("was not made when the server says that it does not have this any more", async () => {
+    const page = await open(thing);
+    page.server.next = [
+      refusal(503, "this_unavailable", "Not available here."),
+    ];
+    await page.press();
+    expect(page.card).not.toHaveTextContent(/may be made|not in the list/);
   });
 });
 
@@ -429,6 +462,19 @@ it("makes no second alert when another one is made in between", async () => {
   expect(page.server.rows.map((row) => row.threshold)).toEqual([0.5, 0.05, 0.7]);
 });
 
+it("knows a notification rule again when its events were ticked in another order", async () => {
+  const page = await open(THINGS["a notification rule"]);
+  page.server.next = ["lost"];
+  page.server.reads = ["lost"];
+  await page.press();
+  const failed = within(page.card).getByRole("checkbox", { name: /^failed/i });
+  await userEvent.click(failed);
+  await userEvent.click(failed);
+  await page.press();
+  expect(new Set(page.keys()).size).toBe(1);
+  expect(page.made()).toBe(1);
+});
+
 describe("a deploy hook, for which the server keeps no key", () => {
   const hook = THINGS["a deploy hook"];
 
@@ -437,7 +483,9 @@ describe("a deploy hook, for which the server keeps no key", () => {
     page.server.next = ["lost"];
     page.server.reads = ["lost"];
     await page.press();
-    expect(page.card).toHaveTextContent("Trying again looks there first.");
+    expect(page.card).toHaveTextContent(
+      "Trying again on this page looks there first.",
+    );
     await page.press();
     expect(page.card).toHaveTextContent(hook.made);
     expect(page.server.posts).toHaveLength(1);

@@ -728,6 +728,7 @@ function DeploymentAlertsCard({ deployment, canManage }) {
   const [notice, setNotice] = useState("");
 
   const [makeAlert, noteAlerts] = useMake(
+    deployment.id,
     "alert",
     "Failed to create alert rule.",
   );
@@ -797,8 +798,8 @@ function DeploymentAlertsCard({ deployment, canManage }) {
     setNotice("");
     const { answer, error: failed } = await makeAlert({
       input: payload,
-      send: (idempotencyKey) =>
-        api.createAlert(deployment.id, payload, { idempotencyKey }),
+      send: (asked, idempotencyKey) =>
+        api.createAlert(deployment.id, asked, { idempotencyKey }),
       rows: alerts,
       read: load,
       like: isAlertLike(payload),

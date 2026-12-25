@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useReducer, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -23,6 +23,7 @@ import {
   MONO_FONT,
   RoleReadOnlyNotice,
   SettingsCard,
+  Unread,
   errorText,
   isFeatureUnavailable,
 } from "./SettingsPrimitives";
@@ -41,6 +42,7 @@ function AccessKeysCard({ deployment, canManage, onUpdated }) {
   const [notice, setNotice] = useState("");
 
   const [makeKey, noteKeys] = useMake(
+    deployment.id,
     "ak-create",
     "Failed to create access key.",
   );
@@ -85,8 +87,8 @@ function AccessKeysCard({ deployment, canManage, onUpdated }) {
     const input = { name: name.trim() };
     const { answer, error: failed } = await makeKey({
       input,
-      send: (idempotencyKey) =>
-        api.createAccessKey(deployment.id, input, { idempotencyKey }),
+      send: (asked, idempotencyKey) =>
+        api.createAccessKey(deployment.id, asked, { idempotencyKey }),
       rows: keys,
       read: load,
       like: (row) => row.name === input.name,
@@ -126,7 +128,7 @@ function AccessKeysCard({ deployment, canManage, onUpdated }) {
    */
   const rotationWords = async (keyRow, reason) => {
     const row = (await load())?.find(({ id }) => id === keyRow.id);
-    const again = "Trying again does not make a second one.";
+    const again = "Trying again on this page does not make a second one.";
     if (reason && !row)
       return `${reason} The key may have a new secret all the same. ${again}`;
     if (reason && row.rotatedAt === keyRow.rotatedAt)
@@ -450,6 +452,7 @@ ApiIntegrationsGuideCard.propTypes = {
 function MetricsPushCard({ deployment, canManage }) {
   const api = useDeploymentsApi();
   const [view, setView] = useState(null);
+  const [tries, readAgain] = useReducer((n) => n + 1, 0);
   const [url, setUrl] = useState("");
   const [headerName, setHeaderName] = useState("Authorization");
   const [token, setToken] = useState("");
@@ -461,11 +464,12 @@ function MetricsPushCard({ deployment, canManage }) {
   useEffect(() => {
     let cancelled = false;
     if (typeof api?.getMetricsPush !== "function") return undefined;
+    setError("");
     api
       .getMetricsPush(deployment.id)
       .then((res) => {
         if (cancelled) return;
-        setView(res);
+        setView(res ?? {});
         setUrl(res?.url || "");
         setHeaderName(res?.headerName || "Authorization");
       })
@@ -477,7 +481,7 @@ function MetricsPushCard({ deployment, canManage }) {
     return () => {
       cancelled = true;
     };
-  }, [api, deployment.id]);
+  }, [api, deployment.id, tries]);
 
   const handleSave = async () => {
     if (typeof api?.updateMetricsPush !== "function") return;
@@ -532,6 +536,8 @@ function MetricsPushCard({ deployment, canManage }) {
         <Typography typography="s2" color="text.secondary">
           Metrics push is not available for this workspace.
         </Typography>
+      ) : !view ? (
+        <Unread error={error} />
       ) : (
         <>
           {view?.enabled ? (
@@ -610,7 +616,12 @@ function MetricsPushCard({ deployment, canManage }) {
           ) : null}
         </>
       )}
-      <FeedbackBanners error={error} notice={notice} testIdPrefix="metrics-push" />
+      <FeedbackBanners
+        error={error}
+        notice={notice}
+        onRefresh={view ? undefined : readAgain}
+        testIdPrefix="metrics-push"
+      />
     </SettingsCard>
   );
 }

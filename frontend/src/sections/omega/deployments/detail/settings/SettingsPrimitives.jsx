@@ -26,7 +26,7 @@ export function errorText(err, fallback = "The change could not be saved.") {
 }
 
 /** Codes of the sign-in step and of the gateway: about the way to EE. */
-const ON_THE_WAY = /^(?:invalid_)?(?:session|omega)_/;
+const ON_THE_WAY = /^(?:(?:invalid_)?(?:session|omega)|verification)_/;
 
 /**
  * Whether EE itself says that it does not have this. A connection that breaks,
@@ -45,6 +45,21 @@ export function isFeatureUnavailable(err) {
 /** Whether a row has everything that was asked for. An older EE may not list a field. */
 export const hasFields = (row, input, names) =>
   names.every((name) => row[name] === undefined || row[name] === input[name]);
+
+/**
+ * What stands in a card in place of a form or a list that was not read. An
+ * empty one would say something that nobody knows, and could be saved over what
+ * is there. The reason stands below, with a button to read again.
+ */
+export function Unread({ error }) {
+  return error ? null : (
+    <Typography typography="s2" color="text.secondary">
+      Loading…
+    </Typography>
+  );
+}
+
+Unread.propTypes = { error: PropTypes.string };
 
 export const sameSet = (a = [], b = []) =>
   a.length === b.length && a.every((item) => b.includes(item));
