@@ -15,6 +15,9 @@ export const hubPaths = {
   publishers: `${HUB_ROOT}/publishers`,
   publisher: (handle) => `${HUB_ROOT}/publishers/${seg(handle)}`,
   publish: `${HUB_ROOT}/publish`,
+  // Publish, for an upload that answers one of this publisher's entry.
+  answer: (publisher, entry) =>
+    `${HUB_ROOT}/publish?${new URLSearchParams({ publisher, ...(entry ? { entry } : {}) })}`,
   submissions: `${HUB_ROOT}/submissions`,
   submission: (id) => `${HUB_ROOT}/submissions/${seg(id)}`,
   settings: `${HUB_ROOT}/settings`,

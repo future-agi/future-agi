@@ -35,19 +35,22 @@ const { default: CreateSandboxDrawer } = await import(
 );
 const { default: DetailActions } = await import("../detail/DetailActions");
 
-const refusal = (message = "insufficient_credits") =>
+const refusal = (message = "insufficient_credits", reason = message) =>
   new OmegaError({
     state: "error",
     status: 402,
     code: "quota_exceeded",
-    reason: "insufficient_credits",
+    reason,
     message,
   });
 const WORDS =
   "Your organization has no credit left, so nothing was started. An owner can add credit or choose a plan.";
 const ON_HOLD =
   "This organization's account is on hold because a payment is open, so no sandbox can start.";
+const NOT_ALLOWED =
+  "Nothing was started: billing does not allow it at the moment. An owner can look under Billing.";
 const PLANS = "/dashboard/settings/pricing";
+const BILLING = "/dashboard/settings/billing";
 const refuse = vi.fn(async () => {
   throw refusal();
 });
@@ -61,7 +64,8 @@ describe("Out of credit", () => {
   it("is said in words, with the server's own sentence when it sends one", () => {
     for (const text of [sandboxErrorText, resumeErrorText]) {
       expect(text(refusal())).toBe(WORDS);
-      expect(text(refusal(ON_HOLD))).toBe(ON_HOLD);
+      expect(text(refusal(ON_HOLD, "receivable_open"))).toBe(ON_HOLD);
+      expect(text(refusal(ON_HOLD, undefined))).toBe(ON_HOLD);
     }
     // The running limit is another refusal with the same code.
     expect(
@@ -69,6 +73,20 @@ describe("Out of credit", () => {
         new OmegaError({ state: "error", status: 409, code: "quota_exceeded" }),
       ),
     ).toMatch(/running-sandbox limit/);
+  });
+
+  it("is not said of an account that is on hold for another reason", () => {
+    for (const word of ["receivable_open", "dispute_open", "a_later_word"]) {
+      expect(sandboxErrorText(refusal(word))).toBe(NOT_ALLOWED);
+      expect(resumeErrorText(refusal(word))).toBe(NOT_ALLOWED);
+      // A server without a sentence for its reason speaks of credit.
+      const wrong =
+        "Insufficient Future AGI credit balance to run hosted sandboxes. Add credits or upgrade your plan to continue.";
+      expect(sandboxErrorText(refusal(wrong, word))).toBe(NOT_ALLOWED);
+      expect(sandboxErrorText(refusal(wrong, "insufficient_credits"))).toBe(
+        wrong,
+      );
+    }
   });
 
   it("is why a command did not run, awake or asleep, and not the running limit", () => {
@@ -116,6 +134,26 @@ describe("Out of credit", () => {
     fireEvent.click(screen.getByRole("button", { name: "See plans" }));
     await waitFor(() =>
       expect(screen.getByTestId("location")).toHaveTextContent(PLANS),
+    );
+  });
+
+  it.each([
+    ["an account on hold", refusal(ON_HOLD, "receivable_open"), BILLING],
+    ["a word nobody knows", refusal("dispute_open"), BILLING],
+    ["a plan without sandboxes", refusal("sandbox_concurrency_zero"), PLANS],
+  ])("of %s leads to where it is put right", async (_why, error, place) => {
+    renderSandboxes(<DetailActions sandbox={sandboxView()} />, {
+      api: fakeApi({
+        fork: vi.fn(async () => {
+          throw error;
+        }),
+      }),
+    });
+    fireEvent.click(await screen.findByTestId("sandbox-fork"));
+    const label = place === PLANS ? "See plans" : "Open Billing";
+    fireEvent.click(await screen.findByRole("button", { name: label }));
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(place),
     );
   });
 

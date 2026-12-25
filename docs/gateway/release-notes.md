@@ -129,6 +129,17 @@ Proof: `test_a_typed_key_hugging_face_rejects_lists_no_models`,
 the backend may only reach listed hosts, allow `huggingface.co` beside
 `router.huggingface.co`, or the key is saved without this check.
 
+### Perplexity's chat completions and Responses at their own addresses
+
+- On `api.perplexity.ai`, chat completions go to `/chat/completions` and every
+  other API to its address with `/v1`, whatever `api_path_prefix` says. Before,
+  one prefix counted for all of them, and none was right: with `/v1`, which
+  `type: perplexity` sets, each chat call was answered 404, and with an empty one,
+  which the dashboard sets, each call to `/v1/responses` was.
+- Nothing has to be changed. An `api_path_prefix: ""` that was set for this can
+  stay or go. A `base_url` of another host, or with a path of its own on this
+  one, keeps its prefix.
+
 ### The Webhooks page says when nothing is sent
 
 - While request logging is off, the gateway makes no webhook events for
@@ -175,6 +186,19 @@ Proof: `test_an_unknown_cost_is_null`,
 price. **What to do:** treat `null` as "not known", or set a price for the model
 in the gateway's settings.
 
+### A model named with its provider in front reaches every provider
+
+- `openai/gpt-5.2`, `groq/llama-3.3-70b-versatile` and the like, the form that
+  the gateway's own error text names, now also work with a provider of
+  config.yaml that speaks the OpenAI format. The provider got the whole name
+  before, and most vendors do not know it. Providers with another format, and an
+  organization's own providers, were right already.
+- The part in front is taken off when the provider lists the model without it, in
+  `models` or by discovery, and does not list the whole name. A vendor's own names
+  such as `groq/compound-mini` and `openrouter/auto`, and names that the provider
+  does not list, are sent as they are. Perplexity gets every name as it is, since its
+  Agent API knows `perplexity/sonar` and not `sonar`.
+
 ### Some refusals change their status and code
 
 - A model id in another letter case than the one your provider lists answers 404
@@ -207,6 +231,34 @@ Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
 
 **Who notices:** a client that matches the old status or code. **What to do:**
 match the new ones.
+
+### Vertex AI serves Claude, Mistral and open models
+
+- A provider for Vertex AI (`api_format: gemini` with a Vertex AI `base_url`)
+  now also serves the models of its project that are not Gemini: Claude, Mistral,
+  and the open models and Grok that Vertex AI offers as a service
+  (`meta/llama-4-scout-17b-16e-instruct-maas`, `openai/gpt-oss-120b-maas`,
+  `xai/grok-4.7`). Before, every call for one of them went to the address of
+  Google's own models and was answered 404.
+- Name them as Vertex AI does: Claude and Mistral by their name, with a version
+  behind an `@` or without (`claude-haiku-4-5@20251001`), the others with their
+  publisher in front. Nothing has to be set: they use the provider's project,
+  location, login, limits and prices. The model has to be enabled in the project
+  and offered in the location.
+- Chat completions, `/v1/messages` and Google's `generateContent` reach them,
+  streamed or not, with tools. A request in the form of `/v1/messages` or
+  `generateContent` is translated.
+- A refusal by Vertex AI keeps its status (404 for a model that is not enabled, 429
+  for a used-up quota). The text of a refused login is not shown, as for Gemini.
+- A provider without a project and location cannot serve them: another provider of
+  the model is asked, if failover is on, or else the answer is 400
+  `vertex_project_missing`.
+- A model without a price for Vertex AI (`claude-sonnet-5-6` and `claude-opus-5-6`
+  today) is recorded as `unpriced`, without a cost, as everywhere. Its price can be
+  set in `model_database.overrides`.
+- Left out for now: more than one choice (`n` above 1) on Claude, which answers with
+  one; `thinking`, `reasoning_effort` and `cache_control` on a message on
+  `/v1/messages`; `count_tokens`; the Responses API; and AI21's models.
 
 ### With the default limit, a full gateway keeps places for the other organizations
 
@@ -281,6 +333,27 @@ Proof: `TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders`,
 `TestMaxInFlightPerOrgValueWithTheOperatorsLimit`,
 `TestInFlightExtraSlotsCanAllGoToTheBackendsKey`,
 `TestMaxInFlightPerOrgRefusalShape`.
+
+### A chat request reaches a model that only the Responses API serves
+
+- `gpt-5-pro`, `gpt-5.2-pro`, `gpt-5.4-pro`, `gpt-5.5-pro` and `gpt-5.3-codex` are
+  served on the Responses API only, and Azure has further ones: `gpt-5-codex`, the
+  Codex models of GPT-5.1 and GPT-5.2, `codex-mini` and `o3-pro`. A chat request for
+  one of them now goes there, on OpenAI's own API and on Azure OpenAI, streamed or
+  not, and its answer comes back as a chat completion. Before, only a request with
+  tools for `gpt-5.4-pro` and `gpt-5.5-pro` did; the others were refused by the
+  provider.
+- An Azure deployment with a name of its own is found by Azure's refusal: the first
+  request is sent twice, the next ones go to the right API at once.
+- Settings that the Responses API does not have are left out and named in
+  `x-agentcc-translation-drops`, as for a request with tools.
+- `/v1/responses` for these models is unchanged.
+
+Proof: `TestToolRouteOfEachModel`, `TestModelsThatAzureServesOnResponsesOnly`,
+`TestAModelThatIsNotOnChatCompletions`.
+
+**Who notices:** clients that ask one of these models with chat completions or
+`/v1/messages`. **What to do:** nothing.
 
 ### Finished batches say until when they are kept, and there is a setting
 
@@ -624,6 +697,38 @@ wait, and some get a 503 where the gateway ran out of memory before.
 **What to do:** nothing. If you see that 503 often, give the gateway more
 memory, and raise `GOMEMLIMIT` with it where it is set, or raise the limit.
 
+### A key check no longer waits behind large requests
+
+- The gateway decodes only a few large request bodies at once: one fewer than it
+  has CPUs, and at least one. The others wait for their turn, so the checks that
+  every call needs stay fast. This is for bodies over 16 KiB of chat completions,
+  completions, responses, messages and embeddings.
+- The next turn goes to the organization whose bodies cost least so far, by their
+  size or their time. A body that takes longer than a quarter of a second lets the
+  next one in.
+- A body waits up to 10 seconds, then it gets `503 server_overloaded` with
+  `Retry-After: 1`. At most 512 wait, and at most half of the most requests that
+  the gateway takes at once. When all these places are taken, an
+  organization with fewer waiting bodies gets the place of the newest one of the
+  organization with the most.
+- A batch item waits until `server.max_request_timeout` instead.
+- `server.max_waiting_bodies` (`AGENTCC_MAX_WAITING_BODIES`) sets the 512. `0` or
+  a negative value turns this off.
+
+Proof: `TestBodyLineTurnGoesToTheLeastWork`,
+`TestBodyLineFullLineMakesRoom`,
+`TestBodyLineSlowBodyDoesNotBlock`,
+`TestBodyLineSlowBodiesCostTheirTime`,
+`TestBodyLineHowTheWaitEnds`,
+`TestBodyLineWhoWaits`,
+`TestBodyLineIsFreeWhileTheProviderWorks`,
+`TestBodyLineBatchItemWaits`,
+`TestBodyLineShutdown`.
+
+**Who notices:** callers that send many large requests at the same time: some
+wait, and some get this 503.
+**What to do:** nothing. If you see that 503 often, give the gateway more CPU.
+
 ### A chat request takes less memory
 
 - The gateway kept a chat request's body in memory a second time until the
@@ -657,6 +762,28 @@ Proof: `TestDecodedListsHaveTheirOwnSize`, `TestResponsesViewHasTheSizeOfItsInpu
 
 **Who notices:** a gateway with many requests with long lists at the same time.
 **What to do:** nothing.
+
+### Bedrock: models of every family work without a region in front
+
+- A Bedrock model that is not Claude's is asked through the Converse API,
+  whatever its id begins with: `amazon.nova-pro-v1:0`, `apac.amazon.nova-pro-v1:0`,
+  `meta.llama3-3-70b-instruct-v1:0`, `mistral.mistral-large-2407-v1:0`,
+  `openai.gpt-oss-120b-1:0`. Before, only ids that began with `us.`, `eu.`,
+  `ap.` or `global.` and ARNs were. The others got a request in Claude's form,
+  which Bedrock refuses.
+- Claude models are asked as before, and so is a name that an organization gives its
+  model itself, such as `my.model` or `prod.claude-sonnet-4-5`: only the makers that
+  Bedrock has count.
+- An ARN is asked for as it stands when the request names it without `bedrock/`
+  in front. Before, only its last part was sent. An ARN that names a Claude, a
+  model (`foundation-model/anthropic.…`) or an inference profile
+  (`inference-profile/apac.anthropic.…`), is asked for as before.
+
+**Who notices:** callers of Nova, Llama, Mistral, gpt-oss and other models at
+Bedrock. **What to do:** nothing.
+
+Proof: `TestEveryFamilyButClaudeUsesConverse`,
+`TestModelsOfOtherFamiliesAreAskedInConversesForm`.
 
 ### Calls to Bedrock with many tool results in a row are prepared faster
 
@@ -992,12 +1119,27 @@ Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
   result was refused with 400 `native_tool_policy_unavailable`, so an agent stopped
   after its first call. The gateway now finds the call that a result belongs to in
   the same request and takes the tools out as in the first one.
-- A result whose call is not in the request is refused, as before.
+- The same holds for these histories, which were refused too: a request with
+  `previous_response_id` that brings only the results (the gateway looks the call up
+  in the response that it keeps), calls and results of a tool that the provider runs
+  and the policy allows (a search, a page, code, an MCP server), the names of tools
+  that a tool search found, and reasoning with empty fields sent as `null`.
+- A result is refused, as before, when its call is neither in the request nor in that
+  response, and so is the result of a call of a tool that the policy takes out.
+- These are still refused, as before: a `conversation`, which only the provider knows;
+  the calls of custom tools and MCP tools and the compaction items of the Responses API;
+  a version of a provider's tool that the gateway does not know; the calls of a
+  provider's tool that the request no longer offers; and a background response that was
+  not read yet. **What to do** there: leave the forbidden tool out of the request.
 
 **Who notices:** organizations with a tool policy that takes tools out. **What
 to do:** nothing.
 
-Proof: `TestNativeStripReadsTheResultsOfAnsweredCalls`.
+Proof: `TestNativeStripReadsTheResultsOfAnsweredCalls`,
+`TestNativeStripReadsTheCallsOfTheProvidersOwnTools`,
+`TestNativeStripReadsTheCallsOfTheStoredResponse`,
+`TestNativeStripTakesEveryDocumentedFieldOfAResult`,
+`TestNativePolicyContinuesAStoredResponse`, `TestNativePolicyWaitsForAnAnswerOnItsWay`.
 
 ### The action `redact` applies on every route
 
@@ -1067,6 +1209,30 @@ Proof: `TestMessagePartHasOneTypeAndOneText`, `TestTextFieldsAreSentOnce`,
 
 **Who notices:** nobody with requests in the documented form.
 **What to do:** nothing.
+
+### The answer names the settings that a provider is not sent
+
+- Not every provider has a field for every setting of a chat request. Before,
+  Claude, Bedrock, Cohere and Gemini models answered as if a setting that they
+  have no place for had been used. Now `x-agentcc-translation-drops` names each
+  one that was set and left out, for example
+  `seed_unsupported,reasoning_effort_unsupported`. Requests that come in through
+  the Messages or GenAI routes get the names without `_unsupported`.
+- It covers `seed`, `logprobs`, `top_logprobs`, the penalties, `logit_bias`,
+  `prediction`, `web_search_options`, `verbosity`, `top_k`, `min_p`,
+  `repetition_penalty`, `reasoning`, `n` above 1, `service_tier` other than `auto`
+  or `default`, and where the provider does not take them also
+  `reasoning_effort`, `thinking`, `thinking_budget`, a `response_format` of
+  `json_object`, the schema of `json_schema` (Cohere gets plain JSON mode) and
+  `parallel_tool_calls: false`.
+- The names also come with a streamed answer and with one from the response cache,
+  and they are in the request log. A value that asks for nothing, such as a
+  penalty of 0, is not named.
+- A Gemini client whose request is translated for another provider now also sees
+  the fields that the translation has no place for, for example
+  `thinking_config_unsupported`, `seed_unsupported` or
+  `response_json_schema_unsupported`.
+- What is sent to the providers does not change.
 
 ### A field that is named twice in different spellings counts once
 
@@ -3522,6 +3688,22 @@ does one whose only account belongs to another person or needs a new sign-in.
 
 **Who notices:** a client that handled this 404 or 403. **What to do:** wait for
 the time in `Retry-After`, then send the request again.
+
+### Every stream on Azure OpenAI is recorded with Azure's own token counts
+
+Azure tells the usage of a stream only when it is asked for it. For streams of the
+Gemini API (`:streamGenerateContent`), and for those of `/v1/completions` without
+`stream_options`, the gateway did not ask. It estimated the tokens from the text of the
+answer, so the recorded cost was far too low: it left out long instructions, tools and
+reasoning. Gemini clients saw no counts either. An entry with an `api-version` before
+`2024-09-01-preview`, which does not know the field, works as before.
+
+Proof: `TestAzureStreamCostsWhatAzureCounted`,
+`TestAStreamAsksForItsUsageWhereAzureKnowsTheField`.
+
+**Who notices:** organizations that call Azure models with a Gemini client or through
+`/v1/completions`. Their recorded cost rises to its true amount, also in budgets and on
+credits. **What to do:** nothing.
 
 ### A rate limit on one model no longer rests the whole connected account
 

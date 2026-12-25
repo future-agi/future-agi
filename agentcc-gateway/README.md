@@ -412,6 +412,7 @@ state_dir:
   ```
 
   `logs`, `log-journal` and `logs-refused` hold the request logs of all organizations together, and neither the route nor the command removes any of them. The first two are empty again once the control plane has taken what waits; delete `logs-refused`.
+
 - A batch of waiting logs that got damaged goes to `logs/unreadable` at the next start, and a part of `log-journal` that cannot be read gets the ending `.unreadable`, with one line in the log for each. `logs/unreadable` takes no part in the limits; the part of `log-journal` takes room there until you delete it.
 - On Windows a state folder is not supported: the gateway says so and keeps this state in memory.
 - Only the gateway's user can read the folder. It holds uploads, answers and the waiting logs as they are, so protect its backups.
@@ -788,10 +789,10 @@ Each provider block names its `api_format`; the gateway speaks that format to th
 
 | `api_format`                | Providers                                                                                                                                                                                                                                                   | Notes                                                                                                                                                                                         |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `openai`                    | OpenAI · Groq · Together · Fireworks · OpenRouter · Perplexity (`api_path_prefix: ""`, as in config.example.yaml) · Mistral · DeepInfra · Cerebras · xAI · Hugging Face · self-hosted vLLM · LM Studio · Ollama · TGI · any other OpenAI-compatible service | streaming, logprobs, tool calling, structured output, vision, JSON mode                                                                                                                       |
+| `openai`                    | OpenAI · Groq · Together · Fireworks · OpenRouter · Perplexity · Mistral · DeepInfra · Cerebras · xAI · Hugging Face · self-hosted vLLM · LM Studio · Ollama · TGI · any other OpenAI-compatible service | streaming, logprobs, tool calling, structured output, vision, JSON mode                                                                                                                       |
 | `azure`                     | Azure OpenAI                                                                                                                                                                                                                                                | deployment names, the `api-version` header, api-key or Azure AD bearer auth (`auth-type: bearer`)                                                                                             |
 | `anthropic`                 | Anthropic                                                                                                                                                                                                                                                   | native `/messages` round-trip, `cache_control` blocks                                                                                                                                         |
-| `gemini` (or `google`)      | Google AI Studio; Vertex AI, with a service-account `credentials_file` or a bearer token                                                                                                                                                                    | `/v1beta/models/{action}` native routing                                                                                                                                                      |
+| `gemini` (or `google`)      | Google AI Studio; Vertex AI, with a service-account `credentials_file` or a bearer token, also for its Claude, Mistral and open models                                                                                                                                                                    | `/v1beta/models/{action}` native routing                                                                                                                                                      |
 | `bedrock`                   | AWS Bedrock                                                                                                                                                                                                                                                 | SigV4 signing with AWS credentials                                                                                                                                                            |
 | `cohere`                    | Cohere                                                                                                                                                                                                                                                      | chat, embeddings, rerank                                                                                                                                                                      |
 | `systemone` (or `typesafe`) | TypeSafe (Jev) · Perplexity Decider · any System One endpoint (Microsoft Foundry, Strands, vLLM)                                                                                                                                                            | structured decisions only (`/v1/systemone`, `/v1/decisions`): `noul` / `choice` / `score` questions and any new type passed through untouched, vendor-reported usage; never probed for models |
@@ -841,8 +842,10 @@ and the missing field.
 
 These are the existing preset values, not new endpoint mappings or a guarantee
 that every upstream exposes every gateway API. Keep endpoint-specific overrides:
-Perplexity Sonar uses `api_path_prefix: ""`; DeepInfra's OpenAI-compatible endpoint
-uses `api_path_prefix: /v1/openai`. Type does not fill credentials, models,
+DeepInfra's OpenAI-compatible endpoint uses `api_path_prefix: /v1/openai`. On
+`api.perplexity.ai` no prefix counts: chat completions have no version segment there,
+and the other APIs have `/v1`. It counts as usual when the `base_url` has a path of its
+own there. Type does not fill credentials, models,
 `managed`, or any tenant policy. Organization overrides keep their existing
 precedence: an org's own upstream is independent of the config.yaml provider,
 and an org inheriting that provider's endpoint uses its own key and may override
@@ -1296,7 +1299,21 @@ The default follows the Go memory limit: (limit - 240 MiB) / 7, at least 16 MiB 
 
 **With less than 4 GiB**, many large requests of one organization can still make the large requests of others wait. Some of them then get the `503`, above all when the provider takes longer than the 30 seconds of the wait. What helps: more memory, or a `server.max_org_in_flight_body_bytes` that is lower than "Most of one organization" in the table. If you use a response cache in memory, it also helps to make it smaller (`cache.max_size_bytes`) or to keep it in Redis (`cache.backend: redis`).
 
-Give the gateway more memory if it refuses bodies that you need, and raise `GOMEMLIMIT` with it where it is set. For more than 256 MiB, set the limit yourself, and give the gateway more CPU too. The values are in bytes. `server.max_in_flight_body_bytes: 0` turns both limits off. An organization limit that you set yourself stays on then, as a fixed limit for each organization. The environment variables `AGENTCC_MAX_IN_FLIGHT_BODY_BYTES` and `AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES` override the config file. Bodies that wait in the request log, in an async job or in a batch after the answer are not counted. The limit protects memory, not CPU: many bodies of about 1 MB can still keep the CPU of a small gateway busy.
+Give the gateway more memory if it refuses bodies that you need, and raise `GOMEMLIMIT` with it where it is set. For more than 256 MiB, set the limit yourself, and give the gateway more CPU too. The values are in bytes. `server.max_in_flight_body_bytes: 0` turns both limits off. An organization limit that you set yourself stays on then, as a fixed limit for each organization. The environment variables `AGENTCC_MAX_IN_FLIGHT_BODY_BYTES` and `AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES` override the config file. Bodies that wait in the request log, in an async job or in a batch after the answer are not counted. The limit protects memory; the next section is about the CPU.
+
+### Large request bodies take turns
+
+To decode a large body is work for the CPU. The gateway decodes only a few at once: one fewer than it has CPUs, and at least one. The others wait for their turn (`server.max_waiting_bodies`). So the short checks that every call needs, such as the check of its key, stay fast.
+
+- This is for bodies over 16 KiB of chat completions, completions, responses, messages and embeddings. A smaller body never waits.
+- The next turn goes to the organization whose bodies cost least so far. A body costs its size, or its time when it was slow. So one that sends many or large bodies waits longer than one that sends a few. After a pause, an organization starts level with the others.
+- A body waits up to 10 seconds. Then it gets `503` `server_overloaded` with `Retry-After: 1`, and the caller can send it again. The wait counts toward `server.max_request_timeout` and `x-agentcc-timeout`.
+- At most 512 bodies wait, and at most half of the most requests that the gateway takes at once: `server.max_in_flight` when you set it, else half as many again as its default. When all these places are taken, a body of an organization with fewer waiting bodies takes the place of the newest one of the organization with the most. That one, or the new body when nobody has two more, gets the `503` at once.
+- The turn is over when the body is decoded, before the guardrails and the provider call. A body that takes longer than a quarter of a second lets the next one in.
+- An item of a batch waits until `server.max_request_timeout` and takes none of these places. The platform's own calls keep up to half of them.
+- Each gateway has its own line. When a gateway stops, the bodies that wait still get their turn within `server.shutdown_timeout`.
+
+`server.max_waiting_bodies: 0`, or a negative value, turns this off. The environment variable `AGENTCC_MAX_WAITING_BODIES` overrides the config file.
 
 ### CAT-2 catalogue activation
 

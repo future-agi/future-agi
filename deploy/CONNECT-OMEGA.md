@@ -81,6 +81,11 @@ until you switch it on.
 [Internet access for sandboxes](../INSTALLATION.md#internet-access-for-sandboxes)
 says how, and what they can reach then.
 
+Agents can work on the repositories of the Git hosts you name, for example
+`OMEGA_REPOSITORY_HOSTS=github.com,gitlab.com`. Without this setting a connected
+Omega EE allows none, and the Console does not offer repositories. A Git host in
+your own network cannot be used there.
+
 ## 4. Future AGI's settings
 
 In `.env`, next to the lines of step 1:

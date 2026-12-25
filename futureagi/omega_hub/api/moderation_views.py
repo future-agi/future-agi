@@ -317,12 +317,13 @@ class ReviewPublishersView(MaintainerView):
     @staticmethod
     def _row(publisher) -> dict:
         removed = moderation.removed_by_suspension(publisher)
-        blocked = blocklist.blocked_besides(removed)
-        names = [
-            (moderation.called(entry, publisher), entry.pk in blocked)
-            for entry in removed
-        ]
+        versions = blocklist.blocked_versions(removed)
+        blocked = {v.entry_id for v in versions if v.yanked_at is None}
+        called = {e.pk: moderation.called(e, publisher) for e in removed}
+        names = [(called[entry.pk], entry.pk in blocked) for entry in removed]
         gone = moderation.files_may_be_gone(publisher)
+        back = [e for e in removed if e.pk not in blocked and not gone]
+        yanked = [v for v in versions if v.entry_id not in blocked and not gone]
         return {
             **owned(publisher),
             "verificationRequest": publisher.verification_request,
@@ -330,6 +331,12 @@ class ReviewPublishersView(MaintainerView):
             "removedBySuspension": [n for n, off in names if not off and not gone],
             "blockedFromComingBack": [n for n, off in names if off and not gone],
             "tooLateToBringBack": [n for n, _ in names if gone],
+            # What else a maintainer has to know before the end: yanked versions that come back
+            # with blocked files, and entries elsewhere that only waited for this suspension.
+            "blockedYankedVersions": [
+                f"{called[v.entry_id]} {v.version}" for v in yanked
+            ],
+            "freeAfterThis": blocklist.freed_by(back),
         }
 
 

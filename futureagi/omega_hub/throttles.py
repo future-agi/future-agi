@@ -26,6 +26,13 @@ class _HashedIdent:
             f"{salt}|throttle|{client_ip(request)}".encode()
         ).hexdigest()[:16]
 
+    def allow_request(self, request, view):
+        allowed = super().allow_request(request, view)  # type: ignore[misc]
+        if not allowed:
+            # The refusal names it (errors.py).
+            view.hub_limit = getattr(self, "rate", "")
+        return allowed
+
 
 class HubAnonReadThrottle(_HashedIdent, AnonRateThrottle):
     scope = "omega_hub_anon"

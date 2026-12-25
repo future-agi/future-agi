@@ -50,6 +50,37 @@ func (p *Provider) parseError(status int, body []byte, sentSecret string) *model
 	return parseGeminiError(status, body, p.apiKey, sentSecret)
 }
 
+// errorEvent is the error that an upstream sent in place of a chunk or an
+// answer, nil when data is none. It is read through parseStreamError and
+// parseError, so that a Vertex body that repeats the bearer token is withheld,
+// and a token that the upstream rejected is dropped.
+func (p *Provider) errorEvent(data, sentSecret string) *models.APIError {
+	apiErr := parseStreamError(data, p.apiKey, sentSecret)
+	switch {
+	case apiErr == nil && !isStreamErrorEvent(data):
+		return nil
+	case apiErr == nil:
+		apiErr = p.parseError(http.StatusBadGateway, []byte(data), sentSecret)
+		apiErr.ProviderStatus = 0
+		apiErr.ProviderRejected = true
+	case strings.TrimSpace(sentSecret) != "":
+		if withheld := p.parseError(http.StatusBadGateway, []byte(data), sentSecret); withheld != nil && withheld.InspectedUpstreamRejection() != nil {
+			withheld.ProviderRejected = true
+			apiErr = withheld
+		}
+	}
+	p.dropRefusedToken(apiErr, sentSecret)
+	return apiErr
+}
+
+// dropRefusedToken makes the next call ask for a new access token when apiErr
+// says that the upstream refused the one sent.
+func (p *Provider) dropRefusedToken(apiErr *models.APIError, sentSecret string) {
+	if (apiErr.Status == http.StatusUnauthorized || apiErr.UpstreamStatus == http.StatusUnauthorized) && p.tokenProvider != nil {
+		p.tokenProvider.Invalidate(sentSecret)
+	}
+}
+
 // effectiveGeminiErrorStatus maps a Gemini/Vertex error status when present in
 // either an error object or the first error in an array. Unavailable or
 // incomplete envelopes retain the HTTP status for a withheld rejection.

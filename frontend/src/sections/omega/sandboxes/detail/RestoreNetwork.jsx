@@ -50,17 +50,17 @@ export function useRestoreNetwork({ sandbox, caps, error, sending }) {
   const [seen, setSeen] = useState(null);
   // The words of the last refusal go when another choice is made.
   const [changed, setChanged] = useState(false);
-  if (on && error && error !== seen) {
-    setSeen(error);
-    setChanged(false);
-    setRefused([...refused, ...(refusedModes(error) ?? [])]);
-  }
-
   // Only an answer that came for this dialog counts: an older one may name a
   // list that has changed since, and without a connection none has come yet.
   const kept = read.isFetchedAfterMount
     ? keptNetwork(read, caps)
     : { state: "reading" };
+  if (on && error && error !== seen) {
+    setSeen(error);
+    setChanged(false);
+    const keptMode = kept.policy?.desired.mode;
+    setRefused([...refused, ...(refusedModes(error, keptMode) ?? [])]);
+  }
   const waits = on && kept.state === "reading";
   useEffect(() => {
     if (!waits) return undefined;
@@ -88,9 +88,10 @@ export function useRestoreNetwork({ sandbox, caps, error, sending }) {
     return { ...shared, ready: true, body: carriedPolicy(kept.policy) };
   }
   // Where nobody can say what the source may reach, the usual network is what
-  // the server gives; it is said, and stands until a person chooses.
+  // the server gives; it is said, and stands until a person chooses. When what
+  // they chose falls away, nothing wider is chosen for them.
   const first = choices.includes(USUAL) ? USUAL : null;
-  const chosen = choices.includes(mode) ? mode : first;
+  const chosen = choices.includes(mode) ? mode : mode === null ? first : null;
   const listError = chosen === ONLY_LISTED ? parseRanges(list).error : null;
   const choose = (set) => (value) => {
     set(value);
@@ -120,10 +121,14 @@ function why({ kept, usual }, name, choices) {
       return `Which addresses ${name} may reach is still not known. Wait for the answer, or choose what the new sandbox may reach.`;
     case "unread":
       return `Which addresses ${name} may reach could not be read. Choose what the new sandbox may reach.`;
-    case "not_started":
-      return `Which addresses ${name} may reach is not known until it runs, and a list from earlier may not be kept. The usual network of this deployment${usual ? ` is ${usual}` : " is used unless you choose another"}.`;
+    case "not_started": {
+      const then = !choices.includes(USUAL)
+        ? "Choose what the new sandbox may reach"
+        : `The usual network of this deployment${usual ? ` is ${usual}` : " is used unless you choose another"}`;
+      return `Which addresses ${name} may reach is not known until it runs, and a list from earlier may not be kept. ${then}.`;
+    }
     case "no_policies":
-      return `This deployment keeps no lists of addresses. If ${name} had one, it is not kept: the new sandbox can reach every public address, unless it has no network.`;
+      return `This deployment keeps no lists of addresses. If ${name} had one, it is not kept${choices.includes(USUAL) ? ": the new sandbox can reach every public address, unless it has no network" : ""}.`;
     default:
       return choices.includes(SAME)
         ? `The network of ${name}: ${text ?? "On"}. Choose what the new sandbox may reach.`
