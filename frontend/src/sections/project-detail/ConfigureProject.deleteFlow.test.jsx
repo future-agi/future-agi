@@ -82,7 +82,9 @@ describe("ConfigureProject delete confirmation flow", () => {
     expect(onParentClose).not.toHaveBeenCalled();
     expect(screen.getByTestId("delete-project-dialog")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Cancel delete" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Cancel delete", hidden: true }),
+    );
 
     expect(onParentClose).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("unmounted")).toBeInTheDocument();
