@@ -7,10 +7,15 @@ import Switch from "@mui/material/Switch";
 import Typography from "@mui/material/Typography";
 
 import { observeSettingOf } from "../api/deploymentsApi";
+import { TRACES_NOT_SENT } from "../lib/observeState";
 
-/** Whether the calls of this version are traced, and with what in them. */
-export default function TracingField({ value, projectName, onChange }) {
+/**
+ * Whether the calls of this version are traced, and with what in them. Where the
+ * server sends no traces (`sent` false) it cannot be turned on, only off.
+ */
+export default function TracingField({ value, projectName, sent, onChange }) {
   const { enabled, captureContent } = observeSettingOf(value);
+  const notSent = sent === false;
   return (
     <Box
       data-testid="tracing-field"
@@ -20,6 +25,7 @@ export default function TracingField({ value, projectName, onChange }) {
         control={
           <Switch
             checked={enabled}
+            disabled={notSent && !enabled}
             onChange={(e) => onChange({ ...value, enabled: e.target.checked })}
             inputProps={{
               "aria-label": "Trace calls in Observe",
@@ -32,14 +38,24 @@ export default function TracingField({ value, projectName, onChange }) {
             <Typography typography="s1" fontWeight="fontWeightMedium">
               Trace calls in Observe
             </Typography>
-            <Typography typography="s2" color="text.secondary">
-              From this version on, every call is recorded in the Observe
-              project{" "}
-              <Box component="span" sx={{ fontFamily: "monospace" }}>
-                {projectName}
-              </Box>
-              . Omega creates it with the first trace.
-            </Typography>
+            {notSent ? (
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                data-testid="tracing-not-sent"
+              >
+                {TRACES_NOT_SENT}
+              </Typography>
+            ) : (
+              <Typography typography="s2" color="text.secondary">
+                From this version on, every call is recorded in the Observe
+                project{" "}
+                <Box component="span" sx={{ fontFamily: "monospace" }}>
+                  {projectName}
+                </Box>
+                . Omega creates it with the first trace.
+              </Typography>
+            )}
           </Box>
         }
         sx={{
@@ -76,5 +92,7 @@ export default function TracingField({ value, projectName, onChange }) {
 TracingField.propTypes = {
   value: PropTypes.object.isRequired,
   projectName: PropTypes.string.isRequired,
+  /** False: the server sends no traces. Undefined: it does not say. */
+  sent: PropTypes.bool,
   onChange: PropTypes.func.isRequired,
 };

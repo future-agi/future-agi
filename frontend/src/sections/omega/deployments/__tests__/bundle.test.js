@@ -136,6 +136,33 @@ describe("a bundle written by `omega deploy bundle --out`", () => {
   });
 });
 
+describe("the packages that a deploy would install", () => {
+  const studio = { "omega.studio.json": '{"name":"desk","entries":[{"id":"order"}]}' };
+  it.each([
+    [
+      "what the project needs to run, without what the server brings along",
+      JSON.stringify({
+        dependencies: { zod: "^3", "@omega/core": "*" },
+        optionalDependencies: { "date-fns": "4.1.0", zod: "^3" },
+        devDependencies: { typescript: "^5" },
+      }),
+      ["date-fns", "zod"],
+    ],
+    ["nothing", '{"type":"module"}', []],
+    ["nothing where the file cannot be read", "{", []],
+    ["nothing where the list is none", '{"dependencies":["zod"]}', []],
+  ])("are %s", async (_name, text, packages) => {
+    const bundle = await bundleFolder(
+      picked({ ...studio, "package.json": text }, "desk"),
+    );
+    expect(bundle.packages).toEqual(packages);
+    const again = await readBundleArchive(
+      new File([bundle.archive], "desk.tar.gz"),
+    );
+    expect(again.packages).toEqual(packages);
+  });
+});
+
 // The upstream LangGraph.js template's langgraph.json, byte for byte
 // (langchain-ai/new-langgraphjs-project 04905cdec, the OSS adapter's fixture).
 const UPSTREAM_LANGGRAPH_JSON = `{
