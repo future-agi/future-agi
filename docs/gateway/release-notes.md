@@ -2589,6 +2589,23 @@ Proof: `TestToolRouteOfEachModel`, `TestGPT6ToolsOnEveryWayIn`,
 answered. The recorded cost of GPT-5.6 calls with tools and long prompts can rise
 to its true amount, also in budgets. **What to do:** nothing.
 
+### A stream that broke off ends with an error
+
+- When Gemini, Vertex or Cohere broke off a stream, the gateway ended it as a complete
+  answer: with Cohere for all clients, with Gemini and Vertex for clients of
+  `/v1/messages`. They get an error now, as with the other providers.
+- An answer that Cohere itself marks as failed (`ERROR`, `TIMEOUT`) was a 200 with half
+  a text. It is a 502 now, and nothing is recorded or charged for it.
+- **Managed credits:** what these streams cost stays the same. New for every cut stream:
+  it is never settled below the use that the provider told before the cut, also where
+  that is more than was reserved for the call.
+
+Proof: `TestAStreamThatBrokeDoesNotEndAsComplete`,
+`TestACutStreamIsNotChargedBelowTheUseItTold`, `TestUsagePresenceGeminiInterimFrames`.
+
+**Who notices:** callers who took a half answer for a whole one. **What to do:**
+nothing, or send the request again on this error.
+
 ### A limit refusal says which limit it is, also with a guardrail
 
 - With an enforced guardrail on a key, a request that a gateway limit refused
