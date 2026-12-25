@@ -83,7 +83,12 @@ function RestoreDialog({ sandbox, caps, snapshot, onClose }) {
       },
     },
   );
-  const network = useRestoreNetwork({ sandbox, caps, error: restore.error });
+  const network = useRestoreNetwork({
+    sandbox,
+    caps,
+    error: restore.error,
+    sending: restore.isPending,
+  });
   const submit = () =>
     restore.press({
       ...(name.trim() ? { name: name.trim() } : {}),
@@ -113,7 +118,7 @@ function RestoreDialog({ sandbox, caps, snapshot, onClose }) {
           onChange={(event) => setName(event.target.value)}
           inputProps={{ maxLength: 120, "data-testid": "restore-name" }}
         />
-        {restore.error && (
+        {restore.error && !network.refusalIsOld && (
           <Typography
             typography="s2"
             color={isMade(restore.error) ? "text.secondary" : "error.main"}

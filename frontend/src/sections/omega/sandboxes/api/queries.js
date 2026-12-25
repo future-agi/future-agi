@@ -302,13 +302,13 @@ export function useSandboxServices(id, enabled = true) {
 
 /**
  * The policy the server keeps for a sandbox. A 404 is an answer (NO_POLICY),
- * not a failure: this server keeps none. `poll`: read as often as the sandbox.
- * `anew`: ask the server on opening, however lately another part of the page did.
+ * not a failure: this server keeps none. It is read on opening and on coming back
+ * to the page. `anew`: on opening also when another part of the page just did.
  */
 export function useSandboxNetworkPolicy(
   id,
   enabled = true,
-  { poll = false, anew = false } = {},
+  { anew = false } = {},
 ) {
   const api = useSandboxesApi();
   const scope = useScope();
@@ -319,9 +319,6 @@ export function useSandboxNetworkPolicy(
         if (error?.status === 404) return NO_POLICY;
         throw error;
       }),
-    refetchInterval: poll
-      ? pollIntervalUnlessGatewayRefused(DETAIL_POLL_MS)
-      : false,
     enabled:
       Boolean(id) &&
       Boolean(enabled) &&

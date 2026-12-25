@@ -58,7 +58,7 @@ function sizeLabel(caps, id) {
 /** What the sandbox may reach, as the server keeps it: never more than that is said. */
 function NetworkFact({ sandbox, caps }) {
   const on = sandbox.network === "full";
-  const read = useSandboxNetworkPolicy(sandbox.id, on, { poll: true });
+  const read = useSandboxNetworkPolicy(sandbox.id, on);
   if (!on) return networkLabel(sandbox.network);
   const { state, policy } = keptNetwork(read, caps);
   switch (state) {

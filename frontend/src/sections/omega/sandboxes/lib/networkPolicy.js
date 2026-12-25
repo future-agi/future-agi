@@ -7,13 +7,18 @@
 
 export const ALL_PUBLIC = "full";
 export const ONLY_LISTED = "allowlist";
-/** Only when a snapshot is restored: the way to its files that is always open. */
+/** Only when a snapshot is restored: no network, the way to its files that is always open. */
 export const WITHOUT = "none";
+/** Only then, too: what a new sandbox gets here when nothing is said, and what the one of the snapshot has. */
+export const USUAL = "usual";
+export const SAME = "same";
 
 export const NETWORK_MODE_LABELS = {
   [ONLY_LISTED]: "Only listed addresses",
   [ALL_PUBLIC]: "All public addresses",
   [WITHOUT]: "Without a network",
+  [USUAL]: "The usual network",
+  [SAME]: "The same network",
 };
 
 export const LIST_HELP =
@@ -246,16 +251,29 @@ export function keptNetwork(query, caps) {
 const offersNetwork = (caps) =>
   !Array.isArray(caps?.networkModes) || caps.networkModes.includes("full");
 
-/** What a person may choose for a restored sandbox. */
-export function restoreChoices(caps) {
-  const offered = offersNetwork(caps)
-    ? networkChoices(caps).filter((choice) => choice.offered)
-    : [];
-  return [...offered.map(({ mode }) => mode), WITHOUT];
+/** What a person may choose for a restored sandbox; `refused`: what the server just refused. */
+export function restoreChoices(kept, caps, refused = []) {
+  if (!offersNetwork(caps)) return [WITHOUT];
+  const offered = networkChoices(caps)
+    .filter((choice) => choice.offered)
+    .map(({ mode }) => mode);
+  let choices = offered;
+  if (kept.state === "no_policies") choices = [USUAL];
+  if (kept.state === "known" && stillAllowed(kept, caps))
+    choices = [SAME, ...offered];
+  if (kept.state === "not_started") {
+    // Where the usual network is every public address, that is one choice and not two.
+    const isUsual = usualNetworkText(caps) === EVERY_PUBLIC;
+    choices = [
+      USUAL,
+      ...offered.filter((mode) => !(isUsual && mode === ALL_PUBLIC)),
+    ];
+  }
+  return [...choices.filter((mode) => !refused.includes(mode)), WITHOUT];
 }
 
 /** Whether a restored sandbox can still be given what the server keeps for its source. */
-export function stillAllowed({ state, policy }, caps) {
+function stillAllowed({ state, policy }, caps) {
   if (!offersNetwork(caps)) return false;
   const named = namedModes(caps);
   return (
@@ -263,34 +281,51 @@ export function stillAllowed({ state, policy }, caps) {
   );
 }
 
+const EVERY_PUBLIC = "every public address";
+
 /** What a sandbox gets here when nothing is sent, as the limits say it; null when they don't. */
 export function usualNetworkText(caps) {
   const reason = caps?.egressAllowList?.reason;
   if (typeof reason !== "string") return null;
-  if (/default to public internet egress/.test(reason))
-    return "every public address";
+  if (/default to public internet egress/.test(reason)) return EVERY_PUBLIC;
   return /default to denied egress/.test(reason) ? "no address" : null;
 }
 
-/** The part of the restore body for what a person chose. */
-export function chosenNetwork(mode, list, caps) {
-  if (mode === WITHOUT) return { network: "none" };
-  return networkPolicyBody(
-    { network: "full", networkPolicyMode: mode, networkAllowlistCidrs: list },
-    caps,
-  );
+/** The part of the restore body for what a person chose, word for word. */
+export function chosenNetwork(mode, list, kept) {
+  switch (mode) {
+    case WITHOUT:
+      return { network: "none" };
+    case SAME:
+      return carriedPolicy(kept.policy);
+    case ALL_PUBLIC:
+      return { networkPolicy: { mode: MODE_ON_SERVER[ALL_PUBLIC] } };
+    case ONLY_LISTED:
+      return networkPolicyBody({
+        network: "full",
+        networkPolicyMode: mode,
+        networkAllowlistCidrs: list,
+      });
+    default:
+      return {};
+  }
 }
 
-/** The server refused because of the network, so another choice can help. */
-export function isNetworkRefusal(error) {
-  const field = error?.detail?.field;
-  return (
-    field === "network" ||
+/**
+ * What there is no use in choosing again after this refusal; null when the
+ * server refused for another reason than the network, or did not refuse.
+ */
+export function refusedModes(error) {
+  const { field, mode, reason = error?.reason } = error?.detail ?? {};
+  if (field === "network") return [SAME, USUAL, ONLY_LISTED, ALL_PUBLIC];
+  if (reason === "network_policy_unenforceable") return [SAME, ONLY_LISTED];
+  const isAboutIt =
     field === "networkPolicy" ||
-    [error?.code, error?.reason, error?.detail?.reason].some((word) =>
-      /^network_policy_/.test(word ?? ""),
-    )
-  );
+    [error?.code, reason].some((word) => /^network_policy_/.test(word ?? ""));
+  if (!isAboutIt) return null;
+  return mode === MODE_ON_SERVER[ALL_PUBLIC]
+    ? [SAME, USUAL, ALL_PUBLIC]
+    : [SAME];
 }
 
 /** The same policy, for a new sandbox made from this one: it begins at revision zero. */

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -12,69 +12,100 @@ import {
   LIST_HELP,
   NETWORK_MODE_LABELS,
   ONLY_LISTED,
+  SAME,
+  USUAL,
   carriedPolicy,
   chosenNetwork,
-  isNetworkRefusal,
   keptNetwork,
   parseRanges,
   policyText,
+  refusedModes,
   restoreChoices,
-  stillAllowed,
   usualNetworkText,
 } from "../lib/networkPolicy";
+
+/** So long a person waits for the answer before they may choose without it. */
+const WAIT_MS = 15_000;
 
 /**
  * What a restored sandbox may reach. The server gives it the usual network of
  * the deployment unless the restore says otherwise, so what the source may
- * reach is sent along. When that is not allowed any more, or can't be read, the
+ * reach is sent along. When that is not known or not allowed any more, the
  * person chooses: a list is never lost without a word, and nobody is kept from
  * their files.
  */
 // eslint-disable-next-line react-refresh/only-export-components
-export function useRestoreNetwork({ sandbox, caps, error }) {
+export function useRestoreNetwork({ sandbox, caps, error, sending }) {
   const on = sandbox.network === "full";
-  const read = useSandboxNetworkPolicy(sandbox.id, on, { anew: true });
+  // Not while the restore is sent: it ends when every open read has its answer,
+  // and this one may have none.
+  const read = useSandboxNetworkPolicy(sandbox.id, on && !sending, {
+    anew: true,
+  });
+  // Once a person has chosen, their choice stays, whatever comes in later.
   const [mode, setMode] = useState(null);
   const [list, setList] = useState("");
-  // Once the server has refused the network, the choice stays on the page.
-  const [refused, setRefused] = useState(false);
-  if (on && !refused && isNetworkRefusal(error)) setRefused(true);
-  if (!on) return { on, ready: true, body: {} };
+  const [late, setLate] = useState(false);
+  const [refused, setRefused] = useState([]);
+  const [seen, setSeen] = useState(null);
+  // The words of the last refusal go when another choice is made.
+  const [changed, setChanged] = useState(false);
+  if (on && error && error !== seen) {
+    setSeen(error);
+    setChanged(false);
+    setRefused([...refused, ...(refusedModes(error) ?? [])]);
+  }
 
   // Only an answer that came for this dialog counts: an older one may name a
   // list that has changed since, and without a connection none has come yet.
   const kept = read.isFetchedAfterMount
     ? keptNetwork(read, caps)
     : { state: "reading" };
-  const choosing =
-    kept.state !== "reading" &&
-    (kept.state === "unread" || refused || !stillAllowed(kept, caps));
-  const choices = restoreChoices(caps);
-  const chosen = choices.includes(mode) ? mode : null;
-  const listError = chosen === ONLY_LISTED ? parseRanges(list).error : null;
+  const waits = on && kept.state === "reading";
+  useEffect(() => {
+    if (!waits) return undefined;
+    const timer = setTimeout(() => setLate(true), WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [waits]);
+  if (!on) return { on, ready: true, body: {} };
+
+  const choices = restoreChoices(kept, caps, refused);
   const shared = {
     on,
     kept,
-    waiting: read.fetchStatus === "paused",
     usual: usualNetworkText(caps),
+    refusalIsOld: changed && refusedModes(error) !== null,
   };
-  if (!choosing) {
+  if (mode === null && waits && !late) {
     return {
       ...shared,
-      ready: kept.state !== "reading",
-      body: carriedPolicy(kept.policy),
+      waiting: read.fetchStatus === "paused",
+      ready: false,
+      body: {},
     };
   }
+  if (mode === null && kept.state === "known" && choices.includes(SAME)) {
+    return { ...shared, ready: true, body: carriedPolicy(kept.policy) };
+  }
+  // Where nobody can say what the source may reach, the usual network is what
+  // the server gives; it is said, and stands until a person chooses.
+  const first = choices.includes(USUAL) ? USUAL : null;
+  const chosen = choices.includes(mode) ? mode : first;
+  const listError = chosen === ONLY_LISTED ? parseRanges(list).error : null;
+  const choose = (set) => (value) => {
+    set(value);
+    setChanged(true);
+  };
   return {
     ...shared,
     ready: chosen !== null && listError === null,
-    body: chosen === null ? {} : chosenNetwork(chosen, list, caps),
+    body: chosenNetwork(chosen, list, kept),
     choice: {
       choices,
       mode: chosen,
-      setMode,
+      setMode: choose(setMode),
       list,
-      setList,
+      setList: choose(setList),
       listError,
       again: read.refetch,
       reading: read.isFetching,
@@ -82,36 +113,41 @@ export function useRestoreNetwork({ sandbox, caps, error }) {
   };
 }
 
-function sentence({ kept, waiting, usual }, name) {
+function why({ kept, usual }, name, choices) {
+  const text = policyText(kept.policy);
   switch (kept.state) {
     case "reading":
-      return waiting
-        ? `Waiting for the connection, to read which addresses ${name} may reach.`
-        : `Reading which addresses ${name} may reach.`;
+      return `Which addresses ${name} may reach is still not known. Wait for the answer, or choose what the new sandbox may reach.`;
+    case "unread":
+      return `Which addresses ${name} may reach could not be read. Choose what the new sandbox may reach.`;
     case "not_started":
-      return `Which addresses ${name} may reach is not known until it runs. The new sandbox gets the usual network of this deployment${usual ? `: ${usual}` : ""}.`;
+      return `Which addresses ${name} may reach is not known until it runs, and a list from earlier may not be kept. The usual network of this deployment${usual ? ` is ${usual}` : " is used unless you choose another"}.`;
     case "no_policies":
-      return "Network: All public addresses";
-    default: {
-      const text = policyText(kept.policy);
-      return text ? `Network: ${text}` : null;
-    }
+      return `This deployment keeps no lists of addresses. If ${name} had one, it is not kept: the new sandbox can reach every public address, unless it has no network.`;
+    default:
+      return choices.includes(SAME)
+        ? `The network of ${name}: ${text ?? "On"}. Choose what the new sandbox may reach.`
+        : `The new sandbox can't get the network of ${name}${text ? ` (${text})` : ""} on this deployment. Choose what it may reach.`;
   }
 }
 
-function why({ kept }, name) {
-  if (kept.state === "unread")
-    return `Which addresses ${name} may reach could not be read. Choose what the new sandbox may reach.`;
-  const text = policyText(kept.policy);
-  return `The new sandbox can't get the network of ${name}${text ? ` (${text})` : ""} on this deployment. Choose what it may reach.`;
-}
+const labelOf = (mode, { kept }) =>
+  mode === USUAL && kept.state === "no_policies"
+    ? "All public addresses"
+    : NETWORK_MODE_LABELS[mode];
 
 /** The part of the Restore dialog about the network; nothing for a sandbox without one. */
 export default function RestoreNetwork({ name, choice, ...network }) {
   if (!network.on) return null;
   if (!choice) {
-    const text = sentence(network, name);
-    return text ? (
+    const { kept, waiting } = network;
+    let text = `Network: ${policyText(kept.policy) ?? "On"}`;
+    if (kept.state === "reading") {
+      text = waiting
+        ? `Waiting for the connection, to read which addresses ${name} may reach.`
+        : `Reading which addresses ${name} may reach.`;
+    }
+    return (
       <Typography
         typography="s1"
         color="text.secondary"
@@ -119,7 +155,7 @@ export default function RestoreNetwork({ name, choice, ...network }) {
       >
         {text}
       </Typography>
-    ) : null;
+    );
   }
   return (
     <Box
@@ -127,13 +163,16 @@ export default function RestoreNetwork({ name, choice, ...network }) {
       data-testid="restore-network-choice"
     >
       <Typography typography="s1" color="text.primary">
-        {why(network, name)}{" "}
+        <span data-testid="restore-network-why">
+          {why(network, name, choice.choices)}
+        </span>{" "}
         {network.kept.state === "unread" && (
+          // Not disabled while it reads: a button that is loses the focus.
           <Button
             size="small"
-            onClick={() => choice.again()}
-            disabled={choice.reading}
-            sx={{ minWidth: 0, p: 0 }}
+            onClick={() => !choice.reading && choice.again()}
+            aria-disabled={choice.reading}
+            sx={{ minWidth: 0, p: 0, opacity: choice.reading ? 0.5 : 1 }}
             data-testid="restore-network-again"
           >
             Try again
@@ -154,7 +193,7 @@ export default function RestoreNetwork({ name, choice, ...network }) {
             value={mode}
             data-testid={`restore-network-${mode}`}
           >
-            {NETWORK_MODE_LABELS[mode]}
+            {labelOf(mode, network)}
           </ToggleButton>
         ))}
       </ToggleButtonGroup>
@@ -182,5 +221,6 @@ RestoreNetwork.propTypes = {
   kept: PropTypes.object,
   waiting: PropTypes.bool,
   usual: PropTypes.string,
+  refusalIsOld: PropTypes.bool,
   choice: PropTypes.object,
 };

@@ -1,6 +1,6 @@
 import React from "react";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { onlineManager } from "@tanstack/react-query";
+import { focusManager, onlineManager } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { OmegaError } from "src/sections/omega/shared/omegaStates";
@@ -43,6 +43,12 @@ const capsWith = (modes, base = CAPS) => ({
   },
 });
 const EVERY_MODE = capsWith(["off", "allow-list", "allow-all-public"]);
+/** The same on a server that gives a new sandbox every public address. */
+const OPEN = capsWith(["off", "allow-list", "allow-all-public"]);
+OPEN.egressAllowList.reason = OPEN.egressAllowList.reason.replace(
+  "new sandboxes default to denied egress",
+  "new network-on sandboxes default to public internet egress, with cloud metadata, private ranges and other sandboxes always blocked",
+);
 const policy = (mode, allow = [], deny = []) => ({
   desired: { version: 1, revision: 4, mode, allow, deny },
   desiredRevision: 4,
@@ -382,31 +388,37 @@ describe("What the page of a sandbox says about its network", () => {
     );
   });
 
-  it("reads the policy again as often as the sandbox, and says when that fails", async () => {
+  it("reads the policy on opening and on coming back to the page, not in between", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
+    const networkPolicy = vi
+      .fn()
+      .mockResolvedValueOnce(
+        policy("allow-list", [{ cidr: "1.1.1.1/32", protocol: "all" }]),
+      )
+      .mockResolvedValueOnce(policy("allow-all-public"))
+      .mockRejectedValue(refused("x", {}, 503));
+    const comeBack = () =>
+      act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
     try {
-      const networkPolicy = vi
-        .fn()
-        .mockResolvedValueOnce(
-          policy("allow-list", [{ cidr: "1.1.1.1/32", protocol: "all" }]),
-        )
-        .mockResolvedValueOnce(policy("allow-all-public"))
-        .mockRejectedValue(refused("x", {}, 503));
       show({ network: "full" }, { networkPolicy });
       await waitFor(() => expect(fact()).toBe("Only 1.1.1.1"));
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(60_000);
       });
+      expect(networkPolicy).toHaveBeenCalledTimes(1);
+      await comeBack();
       await waitFor(() => expect(fact()).toBe("All public addresses"));
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(10_000);
-      });
+      await comeBack();
       await waitFor(() =>
         expect(fact()).toBe(
           "On. Which addresses it may reach could not be read.",
         ),
       );
     } finally {
+      focusManager.setFocused(undefined);
       vi.useRealTimers();
     }
   });
@@ -463,10 +475,18 @@ describe("Restoring a snapshot of a sandbox with a list", () => {
     waitFor(() =>
       expect(screen.getByTestId("restore-network").textContent).toBe(words),
     );
+  const asks = (words) =>
+    waitFor(() =>
+      expect(screen.getByTestId("restore-network-why").textContent).toBe(words),
+    );
   const pick = (mode) =>
     fireEvent.click(screen.getByTestId(`restore-network-${mode}`));
+  const picked = (mode) =>
+    screen
+      .getByTestId(`restore-network-${mode}`)
+      .getAttribute("aria-pressed") === "true";
   const offered = () =>
-    ["allowlist", "full", "none"].filter((mode) =>
+    ["same", "usual", "allowlist", "full", "none"].filter((mode) =>
       screen.queryByTestId(`restore-network-${mode}`),
     );
   const ONE = [{ cidr: "1.1.1.1/32", protocol: "all" }];
@@ -482,20 +502,33 @@ describe("Restoring a snapshot of a sandbox with a list", () => {
     });
   });
 
-  it("sends nothing for a sandbox that has no policy stored, and says before what the new one gets", async () => {
-    const open = capsWith(["off", "allow-list", "allow-all-public"]);
-    open.egressAllowList.reason = open.egressAllowList.reason.replace(
-      "new sandboxes default to denied egress",
-      "new network-on sandboxes default to public internet egress, with cloud metadata, private ranges and other sandboxes always blocked",
-    );
+  it("gives a sandbox with nothing stored the usual network, says so before, and offers another", async () => {
     const api = await openRestore(
       { networkPolicy: vi.fn(async () => NOT_STARTED) },
-      { caps: open },
+      { caps: OPEN },
     );
-    await says(
-      "Which addresses data-cleanup may reach is not known until it runs. The new sandbox gets the usual network of this deployment: every public address.",
+    await asks(
+      "Which addresses data-cleanup may reach is not known until it runs, and a list from earlier may not be kept. The usual network of this deployment is every public address.",
     );
+    expect(offered()).toEqual(["usual", "allowlist", "none"]);
+    expect(picked("usual")).toBe(true);
     expect(await restoredWith(api)).toEqual({ name: NAME });
+  });
+
+  it("sends a list or every public address for it, word for word", async () => {
+    const api = await openRestore(
+      { networkPolicy: vi.fn(async () => NOT_STARTED) },
+      { caps: EVERY_MODE },
+    );
+    await asks(
+      "Which addresses data-cleanup may reach is not known until it runs, and a list from earlier may not be kept. The usual network of this deployment is no address.",
+    );
+    expect(offered()).toEqual(["usual", "allowlist", "full", "none"]);
+    pick("full");
+    expect(await restoredWith(api)).toEqual({
+      name: NAME,
+      networkPolicy: { mode: "allow-all-public" },
+    });
   });
 
   it("lets a person choose when the kept network is not allowed any more", async () => {
@@ -552,6 +585,110 @@ describe("Restoring a snapshot of a sandbox with a list", () => {
     expect(await restoredWith(api)).toEqual({ name: NAME, network: "none" });
   });
 
+  it("sends every public address word for word also where the limits don't name it", async () => {
+    const api = await openRestore(
+      { networkPolicy: vi.fn().mockRejectedValue(refused("x", {}, 503)) },
+      { caps: undefined },
+    );
+    await screen.findByTestId("restore-network-choice");
+    pick("full");
+    expect(await restoredWith(api)).toEqual({
+      name: NAME,
+      networkPolicy: { mode: "allow-all-public" },
+    });
+  });
+
+  it("keeps the focus on Try again while it reads", async () => {
+    let answer;
+    const networkPolicy = vi
+      .fn()
+      .mockRejectedValueOnce(refused("x", {}, 503))
+      .mockReturnValue(
+        new Promise((_, reject) => {
+          answer = () => reject(refused("x", {}, 503));
+        }),
+      );
+    await openRestore({ networkPolicy });
+    const again = await screen.findByTestId("restore-network-again");
+    again.focus();
+    fireEvent.click(again);
+    await waitFor(() => expect(again).toHaveAttribute("aria-disabled", "true"));
+    expect(again).toHaveFocus();
+    fireEvent.click(again);
+    expect(networkPolicy).toHaveBeenCalledTimes(2);
+    await act(async () => answer());
+    await waitFor(() =>
+      expect(again).toHaveAttribute("aria-disabled", "false"),
+    );
+    expect(again).toHaveFocus();
+  });
+
+  it("offers the choice beside the read that has no answer after 15 seconds, and keeps what was chosen", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let answer;
+      const networkPolicy = vi.fn(
+        () =>
+          new Promise((resolve) => {
+            answer = () => resolve(policy("allow-list", ONE));
+          }),
+      );
+      const api = await openRestore({ networkPolicy }, { caps: EVERY_MODE });
+      await says("Reading which addresses data-cleanup may reach.");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(14_000);
+      });
+      expect(screen.queryByTestId("restore-network-choice")).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+      await asks(
+        "Which addresses data-cleanup may reach is still not known. Wait for the answer, or choose what the new sandbox may reach.",
+      );
+      expect(button()).toBeDisabled();
+      pick("none");
+      await act(async () => answer());
+      await asks(
+        "The network of data-cleanup: Only 1.1.1.1. Choose what the new sandbox may reach.",
+      );
+      expect(picked("none")).toBe(true);
+      expect(offered()).toEqual(["same", "allowlist", "full", "none"]);
+      expect(networkPolicy).toHaveBeenCalledTimes(1);
+      pick("same");
+      expect((await restoredWith(api)).networkPolicy.allow).toEqual(ONE);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("restores while the read still has no answer", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = await openRestore({
+        networkPolicy: vi.fn(() => new Promise(() => {})),
+        restore: vi.fn(async () => {
+          // As over a network: the page has drawn that the restore is on its way.
+          await new Promise((resolve) => {
+            setTimeout(resolve, 20);
+          });
+          return sandboxView({ id: "sbx_restored0000000000000000" });
+        }),
+      });
+      await says("Reading which addresses data-cleanup may reach.");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      pick("none");
+      expect(await restoredWith(api)).toEqual({ name: NAME, network: "none" });
+      // The dialog closes when the new sandbox is there.
+      await waitFor(() =>
+        expect(screen.queryByTestId("restore-confirm")).toBeNull(),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("goes on with the list when it can be read again", async () => {
     const networkPolicy = vi
       .fn()
@@ -585,8 +722,14 @@ describe("Restoring a snapshot of a sandbox with a list", () => {
       mode: "allow-all-public",
     });
     await screen.findByTestId("restore-network-choice");
+    expect(await screen.findByTestId("restore-error")).toHaveTextContent(
+      "This deployment doesn't let a sandbox reach every public address",
+    );
+    // What was just refused is not offered again, and its words go with the next choice.
+    expect(offered()).toEqual(["allowlist", "none"]);
     expect(button()).toBeDisabled();
     pick("none");
+    expect(screen.queryByTestId("restore-error")).toBeNull();
     expect(await restoredWith(api, 2)).toEqual({ name: NAME, network: "none" });
   });
 
@@ -621,13 +764,58 @@ describe("Restoring a snapshot of a sandbox with a list", () => {
     expect((await restoredWith(api)).networkPolicy.allow).toEqual(ONE);
   });
 
-  it("says that a server without policies gives every public address", async () => {
+  it("says that a server without policies keeps no list and gives every public address", async () => {
     const api = await openRestore({
       networkPolicy: vi.fn().mockRejectedValue(refused("x", {}, 404)),
     });
-    await says("Network: All public addresses");
+    await asks(
+      "This deployment keeps no lists of addresses. If data-cleanup had one, it is not kept: the new sandbox can reach every public address, unless it has no network.",
+    );
+    expect(offered()).toEqual(["usual", "none"]);
+    expect(screen.getByTestId("restore-network-usual")).toHaveTextContent(
+      "All public addresses",
+    );
     expect(await restoredWith(api)).toEqual({ name: NAME });
   });
+
+  it("offers no network there, too", async () => {
+    const api = await openRestore({
+      networkPolicy: vi.fn().mockRejectedValue(refused("x", {}, 404)),
+    });
+    await screen.findByTestId("restore-network-choice");
+    pick("none");
+    expect(await restoredWith(api)).toEqual({ name: NAME, network: "none" });
+  });
+
+  it.each([
+    ["the network", { field: "network" }, "x", ["none"]],
+    [
+      "a list",
+      { field: "networkPolicy", mode: "allow-list" },
+      "network_policy_unenforceable",
+      ["full", "none"],
+    ],
+    [
+      "this list",
+      { field: "networkPolicy", mode: "allow-list" },
+      "network_policy_exceeds_ceiling",
+      ["allowlist", "full", "none"],
+    ],
+  ])(
+    "offers what is left after the server refused %s",
+    async (_, detail, reason, left) => {
+      const api = await openRestore(
+        {
+          networkPolicy: vi.fn(async () => policy("allow-list", ONE)),
+          restore: vi.fn().mockRejectedValue(refused(reason, detail)),
+        },
+        { caps: EVERY_MODE },
+      );
+      await restoredWith(api);
+      await screen.findByTestId("restore-network-choice");
+      expect(offered()).toEqual(left);
+    },
+  );
 
   it("restores as before with the network off", async () => {
     const networkPolicy = vi.fn();
