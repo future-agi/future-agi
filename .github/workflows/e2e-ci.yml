@@ -2019,8 +2019,7 @@ jobs:
         run: |
           df -h / /mnt
           cat /tmp/e2e-pull.log || true
-          bin/e2e ps
-          bin/e2e logs --tail 200
+          bin/e2e failure-report
 
   # Same source images, boot graph and browser as the ordinary legs (the steps
   # are shared through YAML anchors), on fresh machines for the Skills cohorts'
