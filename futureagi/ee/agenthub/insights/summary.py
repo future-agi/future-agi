@@ -25,6 +25,9 @@ MAX_HIGHLIGHTS = 6
 EXAMPLES_PER_CATEGORY = 2
 MAX_FINDING_QUOTES = 3
 EXAMPLE_QUOTE_CHARS = 200
+# The status of the categories that hold what fitted none: they are the run's,
+# and are never saved on its report as something to sort into.
+UNMATCHED = "unmatched"
 # A highlight card's title, as the design writes one: six words at most
 # ("Offer repeated, cancel ignored"), the full title in its tooltip.
 SHORT_TITLE_WORDS = 6
@@ -330,7 +333,8 @@ def write_summary(
     noun = UNIT_WORDS.get(unit, "items")
     # A call has no user: the clause naming users is left out for calls.
     by_users = unit != "calls"
-    categories = result["categories"]
+    # What fitted no category has no theme to write of.
+    categories = [c for c in result["categories"] if c.get("status") != UNMATCHED]
     tops = [c for c in categories if c["level"] == 1]
     lines = []
     for top in sorted(tops, key=lambda c: -c["stats"]["count"]):

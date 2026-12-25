@@ -1,11 +1,19 @@
-"""Discover a two-level category hierarchy from lens answers (Clio-style),
-or classify into a saved one.
+"""Discover a two-level category hierarchy from lens answers, or classify into
+a saved one.
 
-Discovery: vectorise each unit's lens sentence (MiniLM embeddings when model
-serving is up, TF-IDF otherwise), k-means into base clusters (k ~ sqrt(n)),
-name each cluster with the thinking model against its nearest outside items,
-sort every item with the fast model into the named cluster it fits, then have
-the thinking model organise the clusters into top-level categories.
+Discovery: the thinking model designs the categories from all the answers at
+once and the fast model sorts each answer into them, as Topics does
+(``_designed``). Of the 323 failures of two reports of 300 real chats, held
+against labels one reader gave them beforehand, 29 sat badly that way (14 of
+them in no category) against 75 in clusters that were named afterwards, where
+broken code had no category (Claude Haiku 5.5 and Sonnet 5.5; no other models
+were measured).
+When the model can't, or the Insights agent names the categories: vectorise
+each unit's lens sentence (MiniLM embeddings when model serving is up, TF-IDF
+otherwise), k-means into base clusters (k ~ sqrt(n)), name each cluster with
+the thinking model against its nearest outside items, sort every item with the
+fast model into the named cluster it fits, then have the thinking model
+organise the clusters into top-level categories.
 Classification: the fast model sorts units into a saved taxonomy, leaving
 "none" for anything that does not fit so new categories can still emerge.
 """
@@ -390,16 +398,94 @@ def _sorted_again(
     return [sub for sub in named if sub.members]
 
 
-def discover(
-    items: list[Item], *, context: str, spend: Spend, namer=None
-) -> tuple[list[Node], list[Node], dict]:
-    """Return (top-level categories, subcategories, info) for the items.
+def _same_below(node: Node) -> Node:
+    """The subcategory of a category without parts: the category itself, which
+    the page shows as one."""
+    return Node(
+        id=_new_id(),
+        name=node.name,
+        description=node.description,
+        level=2,
+        parent_id=node.id,
+        members=list(node.members),
+    )
 
-    ``namer(clusters, target_top_count)`` names and organises the clusters
-    (the Insights agent); without one, the built-in model calls do it, and
-    the fast model then sorts each item into the named cluster it fits."""
+
+def _designed(
+    items: list[Item], context: str, question: str, spend: Spend, silence: bool
+) -> tuple[list[Node], list[Node], dict] | None:
+    """The categories the thinking model designs from all the statements at
+    once, each holding what the fast model sorts into it: the way Topics makes
+    its topics (``ee.agenthub.topics.discover``). None when they can't be had.
+
+    Every item has a subcategory: what fits a category and none of its parts is
+    in one that says so. What fits no category is in none. A larger set is
+    designed from an even sample, and the rest is sorted into it."""
+    from ee.agenthub.topics import discover as topics
+
+    step = max(1, math.ceil(len(items) / topics.SAMPLE_SIZE))
+    sample, rest = items[::step], [i for n, i in enumerate(items) if n % step]
+    nodes = topics._designed(sample, context, question, spend, silence=silence)
+    if not nodes:
+        return None
+    tops, subs = [], []
+    for top, parts in nodes:
+        tops.append(top)
+        if not parts:
+            subs.append(_same_below(top))
+            continue
+        for part in parts:
+            part.parent_id = top.id
+        subs.extend(parts)
+        within = {key for part in parts for key in part.members}
+        beside = [key for key in top.members if key not in within]
+        if beside:
+            subs.append(
+                Node(
+                    id=_new_id(),
+                    name=f"Other {top.name}"[:80],
+                    description=f"{top.description} None of its other parts fits.",
+                    level=2,
+                    parent_id=top.id,
+                    members=beside,
+                )
+            )
+    if rest:
+        listed = [sub.as_dict() for sub in subs]
+        chosen = classify(rest, listed, context=context, spend=spend)
+        above = {top.id: top for top in tops}
+        for sub in subs:
+            more = [item.key for item in rest if chosen.get(item.key) == sub.id]
+            sub.members += more
+            above[sub.parent_id].members += more
+    return tops, subs, {"method": "designed", "namer": "builtin"}
+
+
+def discover(
+    items: list[Item],
+    *,
+    context: str,
+    spend: Spend,
+    namer=None,
+    question: str = "",
+    silence: bool = True,
+) -> tuple[list[Node], list[Node], dict]:
+    """Return (top-level categories, subcategories, info) for the items. An
+    item can be in none of them, when no category fits it.
+
+    Without a ``namer`` the categories are designed from the statements
+    (``_designed``), as answers to ``question``; ``silence`` says whether one
+    may say that nothing was observed, which is no category. Where the model
+    can't, and with a ``namer(clusters, target_top_count)`` (the Insights
+    agent), the statements' vectors are clustered and the clusters named and
+    organised; the built-in engine then sorts each item into the named cluster
+    it fits."""
     if not items:
         return [], [], {"method": "none", "k": 0}
+    if namer is None:
+        designed = _designed(items, context, question, spend, silence)
+        if designed is not None:
+            return designed
     vectors, method = vectorise([item.text for item in items])
     n = len(items)
     k = base_cluster_count(n)
