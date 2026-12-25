@@ -852,6 +852,39 @@ Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
 **Who notices:** organizations with a check that masks or redacts requests.
 **What to do:** nothing.
 
+### The action `redact` applies on every route
+
+- `pii-detection`, `secret-detection` and `keyword-blocklist` can take the action
+  `redact`: as an organization check, in a key policy in Enforce mode, and as a rule
+  in the gateway's config file. The provider then gets the request without what the
+  check found in message texts and tool-call arguments, on every route.
+- When such a check fails or times out, `fail_open` decides, as with `block`: off,
+  the request gets 503 `guardrail_unavailable`; on, it goes on and the log records
+  the failure.
+- A request with a part that no check can read (audio, a document, token ids, tool
+  arguments nested too deep) gets 403 `request_unavailable`, as with `block`.
+- A realtime speech session cannot rewrite text. When `redact` applies to what the
+  client sends, the session is refused before it opens: 403
+  `realtime_guardrail_unsupported`.
+- `secret-detection` and `keyword-blocklist` also rewrite the arguments of tool calls.
+  With a `remediation` of their own they follow the same rules on every route.
+- For a key policy, a masked value that the gateway cannot take out of the body is
+  refused in every spelling, as it was in the plain one: 403
+  `remediation_unavailable`. This holds for `pii-detection` with a `remediation` too.
+- `redact` rewrites requests, not answers. Under Monitor, `log-only` and `async` it
+  records and changes nothing.
+
+Proof: `TestKeyPolicyRedactReachesPassThroughUpstream`,
+`TestRequestCheck_FailedRedactFollowsFailOpenOnEveryRoute`,
+`TestRequestCheck_OtherAPIsUnreadableInputIsRefused`,
+`TestFailedRedactFollowsFailOpen`, `TestRedact_ToolCallArguments`,
+`TestRealtimeSessionIsRefusedUnderRedact`, `TestRemovedWordsRemain`.
+
+**Who notices:** organizations that use the action `redact`, or a `remediation`, on
+requests. **What to do:** use `redact` only where a refusal is right for audio,
+documents and realtime sessions. Turn `fail_open` on where a failed check must not
+stop a request.
+
 ### All guardrail checks read a message part in one way
 
 - The checks of a chat message, and the rewrite of its text, now use the same
@@ -2375,6 +2408,30 @@ Proof: `TestMemoryStoresEvictByBytes`,
 replies take more than the default: it keeps fewer of them, so it has fewer
 hits. **What to do:** nothing, or set the limits to the memory you want to
 give the cache.
+
+### GPT-6 models take function tools in a chat request
+
+- OpenAI takes function tools for GPT-6 Astra, GPT-6.1, GPT-6.2 and GPT-6.3 on its
+  Responses API only, and for GPT-6 Sol and GPT-6 Luna on chat completions only
+  with `reasoning_effort` set to `none`. GPT-5.4 and GPT-5.5 refuse them on chat
+  completions beside any other effort. A chat request with tools for one of these
+  models came back with OpenAI's 400.
+- The gateway now sends such a request to the Responses API and answers in the
+  shape that the caller used, as it does for GPT-5.6. This holds for
+  `/v1/chat/completions`, `/v1/messages`, the GenAI routes, streams, batches,
+  scheduled requests, async jobs and fallbacks. A GPT-6 or later name that the
+  gateway does not know yet goes there too.
+- On that way `stop`, `seed`, `logprobs`, `top_logprobs`, the penalties,
+  `logit_bias` and `n` above 1 are left out, and `x-agentcc-translation-drops`
+  names them. Custom tools beside function tools are refused with a 400.
+- This is for providers at `api.openai.com`. Azure OpenAI has the same limits, and
+  the gateway still sends its chat requests to chat completions there.
+
+Proof: `TestToolRouteOfEachModel`, `TestGPT6ToolsOnEveryWayIn`,
+`TestToolsWithAReasoningEffortReachAnEndpointThatTakesThem`.
+
+**Who notices:** callers that use tools with these models: their requests are
+answered. **What to do:** nothing.
 
 ### A limit refusal says which limit it is, also with a guardrail
 

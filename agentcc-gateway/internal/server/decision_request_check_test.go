@@ -217,11 +217,15 @@ func decisionWithout(t *testing.T, body string) map[string]any {
 }
 
 // pii-detection's mask (a remediation, in a check's own config or as its
-// action) reaches the vendor: the decision it gets is the caller's, with the
+// action) and its action redact reach the vendor: the decision it gets is the caller's, with the
 // social security number masked wherever it was (the state, the input or a
 // question's instructions) and every other value as sent.
 func TestDecisionRequestCheck_MaskReachesTheVendor(t *testing.T) {
-	for _, shape := range remediationShapes("mask") {
+	for _, shape := range append(remediationShapes("mask"), redactActionShapes(requestCheck)...) {
+		mask := "***"
+		if strings.HasSuffix(shape.name, "action redact") {
+			mask = "[REDACTED:ssn]"
+		}
 		t.Run(shape.name, func(t *testing.T) {
 			g, calls := newDecisionCheckGateway(t, shape.setup)
 			for _, sf := range decisionCheckSurfaces {
@@ -240,10 +244,10 @@ func TestDecisionRequestCheck_MaskReachesTheVendor(t *testing.T) {
 					if strings.Contains(sent, requestCheckSSN) || strings.Contains(decodedJSON(t, sent), requestCheckSSN) {
 						t.Errorf("the vendor got the social security number: %s", sent)
 					}
-					if n := strings.Count(sent, "***"); n != 1 {
+					if n := strings.Count(sent, mask); n != 1 {
 						t.Errorf("the vendor got the mask %d times, want 1: %s", n, sent)
 					}
-					want := decisionWithout(t, sf.body(strings.ReplaceAll(requestCheckPrompt, requestCheckSSN, "***")))
+					want := decisionWithout(t, sf.body(strings.ReplaceAll(requestCheckPrompt, requestCheckSSN, mask)))
 					if got := decisionWithout(t, sent); !reflect.DeepEqual(got, want) {
 						t.Errorf("the vendor got %v, want the caller's decision with only the number masked: %v", got, want)
 					}
@@ -309,7 +313,7 @@ func TestDecisionRequestCheck_LabelsAreRead(t *testing.T) {
 // decision is refused before the vendor (remediation_unavailable), saying in
 // plain words what to change, and the refusal does not echo the text.
 func TestDecisionRequestCheck_MaskOfALabelIsRefused(t *testing.T) {
-	for _, shape := range remediationShapes("mask") {
+	for _, shape := range append(remediationShapes("mask"), redactActionShapes(requestCheck)...) {
 		t.Run(shape.name, func(t *testing.T) {
 			g, calls := newDecisionCheckGateway(t, shape.setup)
 			for _, sf := range decisionLabelSurfaces {
@@ -324,7 +328,11 @@ func TestDecisionRequestCheck_MaskOfALabelIsRefused(t *testing.T) {
 					if code != http.StatusForbidden || resp.Error.Type != models.ErrTypeGuardrail || resp.Error.Code != "remediation_unavailable" {
 						t.Fatalf("status %d %s/%s %q, want 403 remediation_unavailable", code, resp.Error.Type, resp.Error.Code, resp.Error.Message)
 					}
-					for _, want := range []string{requestCheck, "a question's", "take that text out of it"} {
+					named := requestCheck
+					if strings.HasPrefix(shape.name, "key policy") {
+						named = "remediation_unavailable" // the log names the policy and its check
+					}
+					for _, want := range []string{named, "a question's", "take that text out of it"} {
 						if !strings.Contains(resp.Error.Message, want) {
 							t.Errorf("message %q, want it to name %q", resp.Error.Message, want)
 						}
