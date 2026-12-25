@@ -2792,8 +2792,13 @@ gateway tries Redis again after 1 second. Only when Redis still does not answer,
 rests longer: 2, 4, 8 and then 15 seconds. After 15 seconds without a new failure
 it begins with 1 second again. One call tries at a time.
 
+After a handover the gateway also no longer uses idle connections that still lead to
+the old primary, which is a read-only replica then. Without key authentication each of
+them could keep it away from Redis for another rest, and rate limits and budgets
+counted on each gateway alone.
+
 Proof: `TestCooldownGrowsOnlyWhileRedisIsAway`, `TestOneProbeRunsAtATime`,
-`TestShortOutageEndsSoon`.
+`TestShortOutageEndsSoon`, `TestConnectionsToTheOldPrimaryAreNotUsedAgain`.
 
 **Who notices:** everybody who calls a gateway whose Redis restarts or hands over.
 **What to do:** nothing. In a longer outage, four calls instead of one wait for
