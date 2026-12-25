@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -12,7 +13,9 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
+	"github.com/futureagi/agentcc-gateway/internal/providers/gauth"
 	"github.com/futureagi/agentcc-gateway/internal/providers/openai"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 )
 
 // upstream answers every call and keeps the last one.
@@ -263,7 +266,7 @@ func TestVertexPartnerRefusals(t *testing.T) {
 			for range chunks {
 				t.Error("a chunk of a refused call")
 			}
-			for _, err := range []error{err, <-errs} {
+			for _, err := range []error{err, waiting(t, errs)} {
 				var apiErr *models.APIError
 				if !errors.As(err, &apiErr) {
 					t.Fatalf("error %v", err)
@@ -282,6 +285,113 @@ func TestVertexPartnerRefusals(t *testing.T) {
 	}
 }
 
+// waiting is the error that is there when the chunks have ended. The server looks
+// for it then and does not wait: an error that comes later is lost, with its status.
+func waiting(t *testing.T, errs <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-errs:
+		return err
+	default:
+		t.Error("no error yet when the chunks have ended")
+		return <-errs
+	}
+}
+
+type sender func(*http.Request) (*http.Response, error)
+
+func (s sender) RoundTrip(req *http.Request) (*http.Response, error) { return s(req) }
+
+// An error in an answer that began with status 200: its text is shown without the
+// access token of the service account, and a token that it refuses is not used again.
+func TestVertexPartnerErrorInAnAnswer(t *testing.T) {
+	const (
+		claude = "claude-sonnet-5-6"
+		open   = "meta/llama-4-scout-17b-16e-instruct-maas"
+		hello  = `event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello"}}
+
+`
+		openHello = `data: {"id":"c1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"content":"Hello"}}]}
+
+`
+	)
+	for _, tc := range []struct {
+		name, model, body string
+		whole             bool
+		text              string
+		want              int
+		says              string
+		newToken          bool
+	}{
+		{name: "Claude's own error with the token", model: claude, text: "Hello", want: 502, says: "provider",
+			body: hello + "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"broke with TOKEN\"}}\n\n"},
+		{name: "the same as the first event", model: claude, want: 502, says: "provider",
+			body: "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"broke with TOKEN\"}}\n\n"},
+		{name: "Claude's own error", model: claude, text: "Hello", want: 502, says: "Overloaded",
+			body: hello + "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n"},
+		{name: "Google's error in a Claude stream", model: claude, text: "Hello", want: 502, says: "try again later",
+			body: hello + "data: {\"error\":{\"code\":503,\"message\":\"try again later\",\"status\":\"UNAVAILABLE\"}}\n\n"},
+		{name: "a refused login in a Claude stream", model: claude, text: "Hello", want: 401, says: "credential", newToken: true,
+			body: hello + "data: {\"error\":{\"code\":401,\"message\":\"who asked\",\"status\":\"UNAUTHENTICATED\"}}\n\n"},
+		{name: "an open model's error with the token", model: open, text: "Hello", want: 502, says: "provider",
+			body: openHello + "data: {\"error\":{\"message\":\"broke with TOKEN\",\"code\":500}}\n\n"},
+		{name: "an open model's error in a whole answer", model: open, whole: true, want: 502, says: "provider",
+			body: `{"error":{"message":"broke with TOKEN","code":500}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureGeminiLogs(t)
+			newVertexMetadataServer(t, func(hit int32) string { return fmt.Sprintf("ya29.service-account-%06d", hit) })
+			tokens, err := gauth.NewTokenProvider("", gauth.ScopeCloudPlatform)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := vertexProvider(t, vertexHost, &upstream{})
+			p.tokenProvider = tokens
+			var sent []string
+			p.httpClient.Transport = sender(func(req *http.Request) (*http.Response, error) {
+				token := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+				sent = append(sent, token)
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Request: req,
+					Body: io.NopCloser(strings.NewReader(strings.ReplaceAll(tc.body, "TOKEN", token)))}, nil
+			})
+
+			var text string
+			for call := 0; call < 2; call++ {
+				if text = ""; tc.whole {
+					_, err = p.ChatCompletion(context.Background(), ask(tc.model))
+				} else {
+					chunks, errs := p.StreamChatCompletion(context.Background(), ask(tc.model))
+					for chunk := range chunks {
+						for _, choice := range chunk.Choices {
+							if choice.Delta.Content != nil {
+								text += *choice.Delta.Content
+							}
+						}
+					}
+					err = waiting(t, errs)
+				}
+			}
+			var apiErr *models.APIError
+			if !errors.As(err, &apiErr) || apiErr.Status != tc.want || !strings.Contains(strings.ToLower(apiErr.Message), strings.ToLower(tc.says)) {
+				t.Errorf("error %v, want status %d", err, tc.want)
+			}
+			if text != tc.text {
+				t.Errorf("text %q before the error, want %q", text, tc.text)
+			}
+			if len(sent) != 2 || !strings.HasPrefix(sent[0], "ya29.service-account-") || (sent[0] != sent[1]) != tc.newToken {
+				t.Fatalf("tokens %v", sent)
+			}
+			if said := fmt.Sprint(err) + logs(); strings.Contains(said, "ya29.") || strings.Contains(said, "who asked") {
+				t.Errorf("shows what it must not: %s", said)
+			}
+			if n := p.slots.InFlight(); n != 0 {
+				t.Errorf("%d slots still taken", n)
+			}
+		})
+	}
+}
+
 func TestVertexPartnerNeedsAProject(t *testing.T) {
 	p := withPartners(t, config.ProviderConfig{APIFormat: "gemini", BaseURL: vertexHost, APIKey: "ya29.fixture-token"})
 	_, err := p.ChatCompletion(context.Background(), ask("claude-sonnet-5-6"))
@@ -290,6 +400,9 @@ func TestVertexPartnerNeedsAProject(t *testing.T) {
 		var apiErr *models.APIError
 		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusBadRequest || !strings.Contains(apiErr.Message, "project") {
 			t.Errorf("error %v", err)
+		}
+		if !routing.MatchesFailoverStatus(routing.DefaultFailoverStatusCodes, err) {
+			t.Error("no other provider would be asked")
 		}
 	}
 }

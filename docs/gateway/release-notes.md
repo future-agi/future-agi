@@ -25,6 +25,15 @@ no test is not listed here as a feature.
   `generateContent` is translated.
 - A refusal by Vertex AI keeps its status (404 for a model that is not enabled, 429
   for a used-up quota). The text of a refused login is not shown, as for Gemini.
+- A provider without a project and location cannot serve them: another provider of
+  the model is asked, if failover is on, or else the answer is 400
+  `vertex_project_missing`.
+- A model without a price for Vertex AI (`claude-sonnet-5-6` and `claude-opus-5-6`
+  today) is recorded as `unpriced`, without a cost, as everywhere. Its price can be
+  set in `model_database.overrides`.
+- Left out for now: more than one choice (`n` above 1) on Claude, which answers with
+  one; `thinking`, `reasoning_effort` and `cache_control` on a message on
+  `/v1/messages`; `count_tokens`; the Responses API; and AI21's models.
 
 ### An event from a connected app waits while its receiver is away
 

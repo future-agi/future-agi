@@ -14,6 +14,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
 // A Vertex AI project serves more than Gemini, each kind of model at an address
@@ -170,8 +171,12 @@ func (p *Provider) ServePartners(cfg config.ProviderConfig, messages, chat Partn
 // partnerRequest is the adapter for api and the copy of req that it gets.
 func (p *Provider) partnerRequest(req *models.ChatCompletionRequest, api vertexAPI, model string) (PartnerAdapter, *models.ChatCompletionRequest, error) {
 	if !strings.Contains(p.baseURL, "/projects/") {
-		return nil, nil, models.ErrBadRequest("vertex_project_missing", fmt.Sprintf(
+		missing := models.ErrBadRequest("vertex_project_missing", fmt.Sprintf(
 			"Vertex AI serves model %q only under a project. Set the project and the location of provider %q.", model, p.id))
+		// Vertex AI's own answer without a project: it sends the request on to
+		// another provider of the model, if there is one.
+		missing.UpstreamStatus = http.StatusNotFound
+		return nil, nil, missing
 	}
 	adapter, ok := p.partners[api]
 	if !ok {
@@ -190,41 +195,66 @@ func (p *Provider) chatPartner(ctx context.Context, req *models.ChatCompletionRe
 	}
 	refusal := &vertexRefusal{}
 	resp, err := adapter.ChatCompletion(context.WithValue(ctx, vertexRefusalKey{}, refusal), partnerReq)
-	return resp, refusal.or(err)
+	return resp, p.partnerError(refusal, err)
 }
 
-// streamPartner is chatPartner for a streamed answer.
+// streamPartner is chatPartner for a streamed answer. Like every adapter, it
+// has the error ready before it closes the chunks: the server looks for it then
+// and does not wait.
 func (p *Provider) streamPartner(ctx context.Context, req *models.ChatCompletionRequest, api vertexAPI, model string) (<-chan models.StreamChunk, <-chan error) {
+	chunks := make(chan models.StreamChunk, 64)
 	errs := make(chan error, 1)
 	adapter, partnerReq, err := p.partnerRequest(req, api, model)
 	if err != nil {
-		chunks := make(chan models.StreamChunk)
 		close(chunks)
 		errs <- err
 		close(errs)
 		return chunks, errs
 	}
 	refusal := &vertexRefusal{}
-	chunks, adapterErrs := adapter.StreamChatCompletion(context.WithValue(ctx, vertexRefusalKey{}, refusal), partnerReq)
+	adapterChunks, adapterErrs := adapter.StreamChatCompletion(context.WithValue(ctx, vertexRefusalKey{}, refusal), partnerReq)
 	go func() {
+		defer close(chunks)
 		defer close(errs)
+		for chunk := range adapterChunks {
+			select {
+			case chunks <- chunk:
+			case <-ctx.Done(): // nobody reads on; the adapter ends too
+			}
+		}
 		for err := range adapterErrs {
-			errs <- refusal.or(err)
+			errs <- p.partnerError(refusal, err)
 		}
 	}()
 	return chunks, errs
 }
 
-// vertexRefusal holds the error that vertexCall read from a refusal in Google's
-// form, or from one whose text may not be shown. The adapters know only the
-// errors of their own API.
-type vertexRefusal struct{ err *models.APIError }
+// vertexRefusal holds the error that vertexCall read from an answer in Google's
+// form, or from one whose text may not be shown, and the token that it sent. The
+// adapters know only the errors of their own API, and no token.
+type vertexRefusal struct {
+	err        *models.APIError
+	sentSecret string
+}
 
 type vertexRefusalKey struct{}
 
-func (r *vertexRefusal) or(err error) error {
-	if err != nil && r.err != nil {
-		return r.err
+// partnerError is the error of a call that an adapter ended with err.
+func (p *Provider) partnerError(refusal *vertexRefusal, err error) error {
+	if err == nil {
+		return nil
+	}
+	if refusal.err != nil {
+		return refusal.err
+	}
+	status := http.StatusBadGateway
+	var apiErr *models.APIError
+	if errors.As(err, &apiErr) {
+		p.dropRefusedToken(apiErr, refusal.sentSecret)
+		status = apiErr.Status
+	}
+	if errorBodyEchoesSecret([]byte(err.Error()), refusal.sentSecret) {
+		return models.UpstreamRejection(status)
 	}
 	return err
 }
@@ -253,11 +283,20 @@ func (v vertexCall) RoundTrip(req *http.Request) (*http.Response, error) {
 			out.Header.Set(name, value) // as on the calls to Gemini
 		}
 	}
-	resp, err := v.p.httpClient.Transport.RoundTrip(out)
-	if err != nil || resp.StatusCode < http.StatusBadRequest {
-		return resp, err
+	refusal, _ := req.Context().Value(vertexRefusalKey{}).(*vertexRefusal)
+	if refusal == nil {
+		refusal = &vertexRefusal{}
 	}
-	if err := v.readRefusal(req.Context(), resp, sentToken(out)); err != nil {
+	*refusal = vertexRefusal{sentSecret: sentToken(out)}
+	resp, err := v.p.httpClient.Transport.RoundTrip(out)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < http.StatusBadRequest {
+		v.inspect(resp, refusal, req.Header.Get("Accept") == "text/event-stream")
+		return resp, nil
+	}
+	if err := v.readRefusal(resp, refusal); err != nil {
 		return nil, err
 	}
 	return resp, nil
@@ -324,7 +363,8 @@ func (v vertexCall) address(req *http.Request) error {
 // readRefusal reads the body of a refusal and puts it back. It keeps the
 // gateway's error for one in Google's form, for a refused credential, and for one
 // that repeats the token: those are read as on the calls to Gemini.
-func (v vertexCall) readRefusal(ctx context.Context, resp *http.Response, sentSecret string) error {
+func (v vertexCall) readRefusal(resp *http.Response, refusal *vertexRefusal) error {
+	sentSecret := refusal.sentSecret
 	if resp.StatusCode == http.StatusUnauthorized && v.p.tokenProvider != nil {
 		v.p.tokenProvider.Invalidate(sentSecret)
 	}
@@ -334,13 +374,7 @@ func (v vertexCall) readRefusal(ctx context.Context, resp *http.Response, sentSe
 		return err
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(body))
-	refusal, ok := ctx.Value(vertexRefusalKey{}).(*vertexRefusal)
-	if !ok {
-		return nil
-	}
-	const noGoogleStatus = 0
-	google := effectiveGeminiErrorStatus(noGoogleStatus, body) != noGoogleStatus
-	if !google && !vertexRefusalStatus(resp.StatusCode) && len(body) <= maxVertexErrorInspectionBytes && !errorBodyEchoesSecret(body, sentSecret) {
+	if !inGoogleForm(body) && !vertexRefusalStatus(resp.StatusCode) && len(body) <= maxVertexErrorInspectionBytes && !errorBodyEchoesSecret(body, sentSecret) {
 		return nil
 	}
 	refusal.err = v.p.parseError(resp.StatusCode, body, sentSecret)
@@ -348,4 +382,86 @@ func (v vertexCall) readRefusal(ctx context.Context, resp *http.Response, sentSe
 		refusal.err.RetryAfter = strings.TrimSpace(resp.Header.Get("Retry-After"))
 	}
 	return nil
+}
+
+// inGoogleForm reports whether body is an error with a status of Google's.
+func inGoogleForm(body []byte) bool {
+	const none = 0
+	return effectiveGeminiErrorStatus(none, body) != none
+}
+
+// errPartnerRefused ends an answer whose error vertexRefusal holds.
+var errPartnerRefused = errors.New("the answer holds an error")
+
+// inspect puts a body on resp from which the adapter gets no error that it may not
+// or cannot read: refusal holds that one. A stream is looked at event by event, a
+// whole answer at its start, where an error fits.
+func (v vertexCall) inspect(resp *http.Response, refusal *vertexRefusal, stream bool) {
+	body := resp.Body
+	refused := func(data []byte) bool {
+		refusal.err = v.answerError(data, refusal.sentSecret)
+		return refusal.err != nil
+	}
+	answer := struct {
+		io.Reader
+		io.Closer
+	}{nil, body}
+	if stream {
+		answer.Reader = &partnerEvents{events: streaming.NewEventReader(body), refused: refused}
+	} else {
+		start, err := io.ReadAll(io.LimitReader(body, maxVertexErrorInspectionBytes))
+		answer.Reader = io.MultiReader(bytes.NewReader(start), body)
+		if err == nil && refused(start) {
+			answer.Reader = &partnerEvents{err: errPartnerRefused}
+		}
+	}
+	resp.Body = answer
+}
+
+// answerError is the error in data, an event or a whole answer, when it is in
+// Google's form, repeats the token, or has no type in a Claude answer. nil leaves it
+// to the adapter.
+func (v vertexCall) answerError(data []byte, sentSecret string) *models.APIError {
+	if !bytes.Contains(data, []byte(`"error"`)) || !isStreamErrorEvent(string(data)) {
+		return nil
+	}
+	var event struct {
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(data, &event)
+	known := v.api != vertexClaude || event.Type == "error"
+	if known && !inGoogleForm(data) && !errorBodyEchoesSecret(data, sentSecret) {
+		return nil
+	}
+	return v.p.errorEvent(string(data), sentSecret)
+}
+
+// partnerEvents reads a stream event by event, and ends it at a refused one.
+type partnerEvents struct {
+	events  *streaming.EventReader
+	refused func(data []byte) bool
+	pending []byte
+	err     error
+}
+
+func (a *partnerEvents) Read(b []byte) (int, error) {
+	for len(a.pending) == 0 {
+		if a.err != nil {
+			return 0, a.err
+		}
+		var event streaming.Event
+		event, a.err = a.events.Next()
+		data := event.Data()
+		if len(data) == 0 {
+			data = event.Raw // an error that came as a whole answer
+		}
+		if a.refused(data) {
+			a.err = errPartnerRefused
+			continue
+		}
+		a.pending = event.Raw
+	}
+	n := copy(b, a.pending)
+	a.pending = a.pending[n:]
+	return n, nil
 }

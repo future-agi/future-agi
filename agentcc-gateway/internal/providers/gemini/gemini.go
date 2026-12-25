@@ -661,23 +661,8 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				continue
 			}
 
-			// A failing upstream sends an error object in place of a chunk. Read it
-			// through parseStreamError/parseError so Vertex bodies that echo the
-			// bearer token are withheld, and drop a token the upstream rejected.
-			if apiErr := parseStreamError(data, p.apiKey, sentSecret); apiErr != nil || isStreamErrorEvent(data) {
-				if apiErr == nil {
-					apiErr = p.parseError(http.StatusBadGateway, []byte(data), sentSecret)
-					apiErr.ProviderStatus = 0
-					apiErr.ProviderRejected = true
-				} else if strings.TrimSpace(sentSecret) != "" {
-					if withheld := p.parseError(http.StatusBadGateway, []byte(data), sentSecret); withheld != nil && withheld.InspectedUpstreamRejection() != nil {
-						withheld.ProviderRejected = true
-						apiErr = withheld
-					}
-				}
-				if (apiErr.Status == http.StatusUnauthorized || apiErr.UpstreamStatus == http.StatusUnauthorized) && p.tokenProvider != nil {
-					p.tokenProvider.Invalidate(sentToken(httpReq))
-				}
+			// A failing upstream sends an error object in place of a chunk.
+			if apiErr := p.errorEvent(data, sentSecret); apiErr != nil {
 				errs <- apiErr
 				return
 			}
