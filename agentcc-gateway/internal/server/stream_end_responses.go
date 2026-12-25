@@ -214,7 +214,7 @@ func responsesAPIEvent(ev streaming.Event) bool {
 var responsesOutputEventKeys = map[string]bool{
 	"response": true, "item": true, "part": true, "delta": true, "text": true,
 	"refusal": true, "arguments": true, "input": true, "code": true,
-	"annotation": true, "logprobs": true, "obfuscation": true,
+	"command": true, "output": true, "annotation": true, "logprobs": true, "obfuscation": true,
 	"partial_image_b64": true, "transcript": true,
 }
 
@@ -250,6 +250,8 @@ var responsesOutputEventTypes = func() map[string]bool {
 		"response.code_interpreter_call_code.delta", "response.code_interpreter_call_code.done",
 		"response.code_interpreter_call.code.delta", "response.code_interpreter_call.code.done",
 		"response.custom_tool_call_input.delta", "response.custom_tool_call_input.done",
+		"response.shell_call_command.added", "response.shell_call_command.delta", "response.shell_call_command.done",
+		"response.shell_call_output_content.delta", "response.shell_call_output_content.done",
 		"response.audio.delta", "response.audio.done",
 		"response.audio.transcript.delta", "response.audio.transcript.done",
 	} {

@@ -11,6 +11,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/secrets"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
 const forbiddenWord = "AKIA" + "ABCDEFGHIJKLMNOP" // in the form of a key
@@ -129,28 +130,38 @@ func TestNativeStreamsAreReadInEveryForm(t *testing.T) {
 		"Gemini: parts that contradict each other":    {gemini, sse(genaiCalls("STOP", `{"name":"lookup","partialArgs":[{"jsonPath":"$.n","numberValue":4},{"jsonPath":"$.n","numberValue":5}]}`)), unread, unread},
 		"Gemini: a second call before the first ends": {gemini, sse(genaiCalls("", `{"name":"lookup","willContinue":true}`), genaiCalls("STOP", `{"name":"`+tool+`","args":`+word+`}`)), blocked, blocked},
 		// Responses
-		"Responses: cut off":                            {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesPart(0, half)), "", ""},
-		"Responses: cut off after the word":             {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesPart(0, word[:len(word)-2])), "", blocked},
-		"Responses: incomplete":                         {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesPart(0, half), responsesEnd("incomplete", responsesCallItem(0, "lookup", half))), "", ""},
-		"Responses: failed after a call":                {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesPart(0, half), responsesEnd("failed")), "", ""},
-		"Responses: failed, a call in its output":       {responses, sse(responsesEnd("failed", responsesCallItem(0, tool, "{}"))), blocked, ""},
-		"Responses: an error after a call":              {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesPart(0, half), responsesError), "", ""},
-		"Responses: three calls without ids":            {responses, strings.NewReplacer(`"id":"i0",`, "", `"id":"i1",`, "", `"id":"i2",`, "", `"item_id":"i0",`, "", `"item_id":"i1",`, "", `"item_id":"i2",`, "").Replace(sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesPart(0, "{}"), responsesItem("added", 1, responsesCallItem(1, "find", "")), responsesPart(1, "{}"), responsesItem("added", 2, responsesCallItem(2, "list", "")), responsesPart(2, "{}"), responsesEnd("completed", responsesCallItem(0, "lookup", "{}"), responsesCallItem(1, "find", "{}"), responsesCallItem(2, "list", "{}")))), "", ""},
-		"Responses: 300 calls":                          {responses, many(300, func(i int) string { return responsesItem("done", i, responsesCallItem(i, "lookup", "{}")) }) + sse(responsesEnd("completed")), "", ""},
-		"Responses: no line end at last, allowed":       {responses, noNewline(sse(responsesEnd("completed", responsesCallItem(0, "lookup", "{}")))), "", ""},
-		"Responses: no line end at last, forbidden":     {responses, noNewline(sse(responsesEnd("completed", responsesCallItem(0, tool, word)))), blocked, blocked},
-		"Responses: arguments in the done event":        {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), fmt.Sprintf(`{"type":"response.function_call_arguments.done","item_id":"i0","output_index":0,"arguments":%q}`, word), responsesEnd("completed")), "", blocked},
-		"Responses: arguments in the item that is done": {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesItem("done", 0, responsesCallItem(0, "lookup", word)), responsesEnd("completed")), "", blocked},
-		"Responses: arguments in the last event":        {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesEnd("completed", responsesCallItem(0, "lookup", word))), "", blocked},
-		"Responses: other arguments in the last event":  {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesPart(0, `{"id":7}`), responsesEnd("completed", responsesCallItem(0, "lookup", word))), "", blocked},
-		"Responses: another name in the last event":     {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesPart(0, `{}`), responsesEnd("completed", responsesCallItem(0, tool, `{}`))), blocked, ""},
-		"Responses: arguments that are an object":       {responses, sse(responsesEnd("completed", `{"type":"function_call","id":"i0","call_id":"c0","name":"lookup","arguments":`+word+`}`)), "", blocked},
-		"Responses: a call that is only done":           {responses, sse(responsesItem("done", 0, responsesCallItem(0, tool, word)), responsesEnd("completed")), blocked, blocked},
-		"Responses: beside a tool search":               {responses, sse(responsesEnd("completed", `{"type":"tool_search_call","id":"s1","arguments":{"query":"x"}}`, responsesCallItem(1, tool, word))), blocked, blocked},
-		"Responses: a tool search alone":                {responses, sse(responsesEnd("completed", `{"type":"tool_search_call","id":"s1","arguments":{"query":"x"}}`)), "", ""},
-		"Responses: a part before another call":         {responses, sse(`{"type":"response.function_call_arguments.delta","item_id":"i9","delta":"{}"}`, responsesItem("added", 0, responsesCallItem(0, "lookup", "{}")), responsesEnd("completed", responsesCallItem(0, "lookup", "{}"))), blocked, ""},
-		"Responses: a part before its own call":         {responses, sse(responsesPart(0, `{"id":`), responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesPart(0, `7}`), responsesEnd("completed", responsesCallItem(0, "lookup", `{"id":7}`))), "", ""},
-		"Responses: an output that is no list":          {responses, sse(`{"type":"response.completed","response":{"id":"r1","output":"` + tool + `"}}`), unread, unread},
+		"Responses: cut off":                                    {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesPart(0, half)), "", ""},
+		"Responses: cut off after the word":                     {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesPart(0, word[:len(word)-2])), "", blocked},
+		"Responses: incomplete":                                 {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesPart(0, half), responsesEnd("incomplete", responsesCallItem(0, "lookup", half))), "", ""},
+		"Responses: failed after a call":                        {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesPart(0, half), responsesEnd("failed")), "", ""},
+		"Responses: failed, a call in its output":               {responses, sse(responsesEnd("failed", responsesCallItem(0, tool, "{}"))), blocked, ""},
+		"Responses: an error after a call":                      {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesPart(0, half), responsesError), "", ""},
+		"Responses: three calls without ids":                    {responses, strings.NewReplacer(`"id":"i0",`, "", `"id":"i1",`, "", `"id":"i2",`, "", `"item_id":"i0",`, "", `"item_id":"i1",`, "", `"item_id":"i2",`, "").Replace(sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesPart(0, "{}"), responsesItem("added", 1, responsesCallItem(1, "find", "")), responsesPart(1, "{}"), responsesItem("added", 2, responsesCallItem(2, "list", "")), responsesPart(2, "{}"), responsesEnd("completed", responsesCallItem(0, "lookup", "{}"), responsesCallItem(1, "find", "{}"), responsesCallItem(2, "list", "{}")))), "", ""},
+		"Responses: 300 calls":                                  {responses, many(300, func(i int) string { return responsesItem("done", i, responsesCallItem(i, "lookup", "{}")) }) + sse(responsesEnd("completed")), "", ""},
+		"Responses: no line end at last, allowed":               {responses, noNewline(sse(responsesEnd("completed", responsesCallItem(0, "lookup", "{}")))), "", ""},
+		"Responses: no line end at last, forbidden":             {responses, noNewline(sse(responsesEnd("completed", responsesCallItem(0, tool, word)))), blocked, blocked},
+		"Responses: arguments in the done event":                {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), fmt.Sprintf(`{"type":"response.function_call_arguments.done","item_id":"i0","output_index":0,"arguments":%q}`, word), responsesEnd("completed")), "", blocked},
+		"Responses: arguments in the item that is done":         {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesItem("done", 0, responsesCallItem(0, "lookup", word)), responsesEnd("completed")), "", blocked},
+		"Responses: arguments in the last event":                {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesEnd("completed", responsesCallItem(0, "lookup", word))), "", blocked},
+		"Responses: other arguments in the last event":          {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesPart(0, `{"id":7}`), responsesEnd("completed", responsesCallItem(0, "lookup", word))), "", blocked},
+		"Responses: another name in the last event":             {responses, sse(responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesPart(0, `{}`), responsesEnd("completed", responsesCallItem(0, tool, `{}`))), blocked, ""},
+		"Responses: arguments that are an object":               {responses, sse(responsesEnd("completed", `{"type":"function_call","id":"i0","call_id":"c0","name":"lookup","arguments":`+word+`}`)), "", blocked},
+		"Responses: a call that is only done":                   {responses, sse(responsesItem("done", 0, responsesCallItem(0, tool, word)), responsesEnd("completed")), blocked, blocked},
+		"Responses: beside a tool search":                       {responses, sse(responsesEnd("completed", `{"type":"tool_search_call","id":"s1","execution":"server","arguments":{"query":"x"}}`, responsesCallItem(1, tool, word))), blocked, blocked},
+		"Responses: a shell command":                            {responses, sse(responsesEnd("completed", `{"type":"shell_call","id":"s1","call_id":"c1","action":{"commands":["ls","echo `+forbiddenWord+`"]},"environment":{"type":"local"}}`)), "", blocked},
+		"Responses: a shell command in parts, cut off":          {responses, sse(responsesItem("added", 0, `{"type":"shell_call","id":"s1","call_id":"c1","action":{"commands":[]}}`), `{"type":"response.shell_call_command.added","output_index":0,"command_index":0,"command":"echo "}`, `{"type":"response.shell_call_command.delta","output_index":0,"command_index":0,"delta":"AKIAABCDEF"}`, `{"type":"response.shell_call_command.delta","output_index":0,"command_index":0,"delta":"GHIJKLMNOP"}`), "", blocked},
+		"Responses: a shell command in one part, cut off":       {responses, sse(responsesItem("added", 0, `{"type":"shell_call","id":"s1","call_id":"c1","action":{"commands":[]}}`), `{"type":"response.shell_call_command.added","output_index":0,"command_index":0,"command":"echo `+forbiddenWord+`"}`), "", blocked},
+		"Responses: a shell command that is only done, cut off": {responses, sse(responsesItem("added", 0, `{"type":"shell_call","id":"s1","call_id":"c1","action":{"commands":[]}}`), `{"type":"response.shell_call_command.done","output_index":0,"command_index":0,"command":"echo `+forbiddenWord+`"}`), "", blocked},
+		"Responses: a shell of the provider's own":              {responses, sse(responsesEnd("completed", `{"type":"shell_call","id":"s1","call_id":"c1","action":{"commands":["ls"]},"environment":{"type":"container_reference","container_id":"x"}}`)), "", ""},
+		"Responses: a local shell command":                      {responses, sse(responsesItem("done", 0, `{"type":"local_shell_call","id":"s1","call_id":"c1","action":{"type":"exec","command":["echo","`+forbiddenWord+`"],"env":{}}}`)), "", blocked},
+		"Responses: a patch":                                    {responses, sse(responsesItem("done", 0, `{"type":"apply_patch_call","id":"p1","call_id":"c1","operation":{"type":"update_file","path":"a","diff":"+`+forbiddenWord+`"}}`)), "", blocked},
+		"Responses: a text to type":                             {responses, sse(responsesEnd("completed", `{"type":"computer_call","id":"u1","call_id":"c1","action":null,"actions":[{"type":"click","x":1,"y":2},{"type":"type","text":"`+forbiddenWord+`"}]}`)), "", blocked},
+		"Responses: a call that is to be approved":              {responses, sse(responsesEnd("completed", `{"type":"mcp_approval_request","id":"m1","server_label":"docs","name":"`+tool+`","arguments":"{\"id\":\"`+forbiddenWord+`\"}"}`)), blocked, blocked},
+		"Responses: a tool search of the caller's":              {responses, sse(responsesEnd("completed", `{"type":"tool_search_call","id":"s1","call_id":"c1","execution":"client","arguments":{"query":"`+forbiddenWord+`"}}`)), "", blocked},
+		"Responses: a tool search alone":                        {responses, sse(responsesEnd("completed", `{"type":"tool_search_call","id":"s1","execution":"server","arguments":{"query":"x"}}`)), "", ""},
+		"Responses: a part before another call":                 {responses, sse(`{"type":"response.function_call_arguments.delta","item_id":"i9","delta":"{}"}`, responsesItem("added", 0, responsesCallItem(0, "lookup", "{}")), responsesEnd("completed", responsesCallItem(0, "lookup", "{}"))), blocked, ""},
+		"Responses: a part before its own call":                 {responses, sse(responsesPart(0, `{"id":`), responsesItem("added", 0, responsesCallItem(0, "lookup", "")), responsesPart(0, `7}`), responsesEnd("completed", responsesCallItem(0, "lookup", `{"id":7}`))), "", ""},
+		"Responses: an output that is no list":                  {responses, sse(`{"type":"response.completed","response":{"id":"r1","output":"` + tool + `"}}`), unread, unread},
 	} {
 		var route streamedCall
 		for _, r := range streamedCalls {
@@ -293,6 +304,27 @@ func TestManyCallsOfAHeldAnswerAreRead(t *testing.T) {
 		}
 		if a.complete() != whole || time.Since(start) > 20*time.Second {
 			t.Errorf("%d calls: read whole %t, want %t, in %v", calls, a.complete(), whole, time.Since(start))
+		}
+	}
+}
+
+// A command that a stream carries for the caller to run goes out as the model wrote it,
+// also with an address that holds a password, like the arguments of a function.
+func TestACommandForTheCallerGoesOutUnchanged(t *testing.T) {
+	const command = `"git clone https://user:pass@example.com/a.git"`
+	for _, data := range []string{
+		`{"type":"response.function_call_arguments.delta","output_index":0,"delta":` + command + `}`,
+		`{"type":"response.shell_call_command.added","output_index":0,"command_index":0,"command":` + command + `}`,
+		`{"type":"response.shell_call_command.delta","output_index":0,"command_index":0,"delta":` + command + `}`,
+		`{"type":"response.shell_call_command.done","output_index":0,"command_index":0,"command":` + command + `}`,
+		`{"type":"response.shell_call_output_content.done","output_index":0,"output":[{"stdout":` + command + `}]}`,
+	} {
+		event, err := streaming.NewEventReader(strings.NewReader("data: " + data + "\n\n")).Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !responsesAPIEvent(event) {
+			t.Errorf("would be changed: %s", data)
 		}
 	}
 }

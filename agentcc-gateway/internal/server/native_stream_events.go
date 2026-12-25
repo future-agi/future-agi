@@ -412,6 +412,7 @@ func (e *responsesEvents) read(data []byte) bool {
 		Name      string          `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
 		Input     json.RawMessage `json:"input"`
+		Command   json.RawMessage `json:"command"`
 		Item      json.RawMessage `json:"item"`
 		Response  json.RawMessage `json:"response"`
 	}
@@ -437,13 +438,16 @@ func (e *responsesEvents) read(data []byte) bool {
 			break
 		}
 		e.whole(key, call.ToolCall)
-	case "response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
-		if part := openai.ResponsesText(ev.Delta); part != "" && !e.out.truncated {
+	case "response.function_call_arguments.delta", "response.custom_tool_call_input.delta",
+		"response.shell_call_command.added", "response.shell_call_command.delta":
+		if part := openai.ResponsesText(ev.Delta) + openai.ResponsesText(ev.Command); part != "" && !e.out.truncated {
 			e.part(key, part)
 		}
-	case "response.function_call_arguments.done", "response.custom_tool_call_input.done":
+	case "response.function_call_arguments.done", "response.custom_tool_call_input.done",
+		"response.shell_call_command.done":
 		if !e.out.truncated {
-			e.whole(key, models.ToolCall{Function: models.FunctionCall{Name: ev.Name, Arguments: openai.ResponsesText(ev.Arguments) + openai.ResponsesText(ev.Input)}})
+			arguments := openai.ResponsesText(ev.Arguments) + openai.ResponsesText(ev.Input) + openai.ResponsesText(ev.Command)
+			e.whole(key, models.ToolCall{Function: models.FunctionCall{Name: ev.Name, Arguments: arguments}})
 		}
 	case "response.completed", "response.incomplete", "response.failed":
 		text, calls, err := openai.ResponsesOutput(ev.Response)

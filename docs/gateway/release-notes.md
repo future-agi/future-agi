@@ -4245,6 +4245,20 @@ When a stored virtual server gets its id, this happens once:
   again.
 - With flat tool names, the owner of a name that two servers share is chosen again.
 
+### Rules on an answer read every call that is for the caller to carry out
+
+On `/v1/responses` a model can ask the caller's own program for more than a function: a
+shell command, a patch, an action on a computer, a tool search, or the approval of a call
+to an MCP server. The rules on an answer read these like calls of functions now, streamed
+or not. The tool has the name `shell`, `local_shell`, `apply_patch`, `computer` or
+`tool_search`, and a call that is to be approved the name of the tool on the MCP server.
+What the provider runs itself is not read, as before.
+
+Proof: `TestResponsesAnswerReadsTheCallersCalls`, `TestNativeStreamsAreReadInEveryForm`.
+
+**Who notices:** organizations with a rule on answers that reads tool calls, and such
+tools. **What to do:** when a list allows only some tools, add these names to it.
+
 ### Provider type defaults before validation
 
 **PROVIDER-PRESET-ORDER-1.** A config.yaml provider's `type` now fills preset
