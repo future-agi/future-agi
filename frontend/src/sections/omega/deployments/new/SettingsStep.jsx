@@ -191,6 +191,9 @@ export default function SettingsStep({
   checks,
   plan,
   replicaLimit,
+  replicaFiles,
+  tracesSent,
+  hostOnly = false,
   grandfatheredMaxReplicas,
   nameLocked,
   existing,
@@ -307,6 +310,8 @@ export default function SettingsStep({
         plan={plan}
         limit={replicaLimit}
         grandfatheredMaxReplicas={grandfatheredMaxReplicas}
+        replicaFiles={replicaFiles}
+        hostOnly={hostOnly}
         problems={checks.scalingProblems}
         onChange={handleScalingChange}
       />
@@ -315,6 +320,8 @@ export default function SettingsStep({
         projectName={
           value.base?.observe?.projectName || tracesProjectOf(value.name)
         }
+        sent={tracesSent}
+        savedOn={value.base?.observe?.enabled === true}
         onChange={(tracing) => set({ tracing })}
       />
       {value.name && value.tracingLeftOut && (
@@ -385,6 +392,12 @@ SettingsStep.propTypes = {
   plan: PropTypes.string,
   /** What the server allows (lib/useDeploymentLimits.js). */
   replicaLimit: PropTypes.number,
+  /** What the server says about files (lib/replicaFiles.js). */
+  replicaFiles: PropTypes.object,
+  /** Whether traces can reach Observe (lib/observeState.js). */
+  tracesSent: PropTypes.bool,
+  /** The deployment that gets a new version has no public address. */
+  hostOnly: PropTypes.bool,
   grandfatheredMaxReplicas: PropTypes.number,
   nameLocked: PropTypes.bool,
   existing: PropTypes.object,

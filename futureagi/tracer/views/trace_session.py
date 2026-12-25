@@ -1,5 +1,5 @@
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from contextlib import contextmanager
@@ -4582,13 +4582,23 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             else:
                 display = val
 
+            # A categorical row-level score is a per-choice count map, the
+            # shape the traces and spans lists send; each annotator's own
+            # entry keeps its selected list.
+            is_categorical = label_type == AnnotationTypeChoices.CATEGORICAL.value
+            selected = (
+                [c for c in display if isinstance(c, str)]
+                if isinstance(display, list)
+                else []
+            )
+
             # For multi-annotator, keep the latest (scores are ordered by -created_at)
             if lid not in result[sid]:
                 annotator_name = ""
                 if score.annotator:
                     annotator_name = score.annotator.name or score.annotator.email
                 result[sid][lid] = {
-                    "score": display,
+                    "score": dict(Counter(selected)) if is_categorical else display,
                     "annotators": (
                         {
                             str(score.annotator_id): {
@@ -4602,6 +4612,10 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     ),
                 }
             else:
+                if is_categorical:
+                    counts = result[sid][lid]["score"]
+                    for choice in selected:
+                        counts[choice] = counts.get(choice, 0) + 1
                 # Add this annotator's score
                 if score.annotator_id:
                     aid = str(score.annotator_id)

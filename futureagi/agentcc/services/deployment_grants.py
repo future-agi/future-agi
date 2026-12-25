@@ -76,7 +76,7 @@ from typing import Any
 import httpx
 import structlog
 from django.db import router, transaction
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, Exists, OuterRef, Q, Sum
 from django.utils import timezone
 
 from accounts.models.audit_log import AuditScope
@@ -656,7 +656,9 @@ def answer(grant: AgentccDeploymentGrant) -> dict:
 
 def spend_of(grants) -> dict:
     """``{grant id: (spent_micros, calls)}`` for ``grants``, from one aggregate
-    query over the request log. A grant counts only the requests of its own
+    query that joins the request log with the grants: a workspace has one for
+    each start of its apps, and a condition for each of them made the query
+    slower with every start. A grant counts only the requests of its own
     gateway key (in its organization) made since the grant was; the parent's and
     other grants' requests never reach it, and revoking changes nothing. The
     cost is summed as ``ee_agent_key_policy.workspace_agent_keys`` sums it (a
@@ -666,16 +668,18 @@ def spend_of(grants) -> dict:
     out = {grant.pk: (0, 0) for grant in grants}
     if not grants:
         return out
-    since = Q()
-    for grant in grants:
-        since |= Q(
-            organization_id=grant.organization_id,
-            api_key_id=grant.api_key.gateway_key_id,
-            created_at__gte=grant.created_at,
-        )
+    own = AgentccDeploymentGrant.objects.filter(
+        pk__in=[grant.pk for grant in grants],
+        organization_id=OuterRef("organization_id"),
+        api_key__gateway_key_id=OuterRef("api_key_id"),
+        created_at__lte=OuterRef("created_at"),
+    )
     rows = {
         (row["organization_id"], row["api_key_id"]): row
-        for row in AgentccRequestLog.no_workspace_objects.filter(since)
+        for row in AgentccRequestLog.no_workspace_objects.filter(
+            Exists(own),
+            api_key_id__in={grant.api_key.gateway_key_id for grant in grants},
+        )
         .values("organization_id", "api_key_id")
         .annotate(total=Sum("cost"), calls=Count("id"))
     }

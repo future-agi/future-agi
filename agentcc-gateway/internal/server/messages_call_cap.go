@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 
@@ -76,6 +75,9 @@ func (h *Handlers) messagesCallCap(ctx context.Context, r *http.Request, rc *mod
 	if !ok {
 		return capbudget.CapUnenforceable("This gateway cannot enforce a per-call cost limit on /v1/messages.")
 	}
+	if caller {
+		view.Billing.DearerField = agentbudget.DearerField(agentbudget.FieldText(models.FieldValue(body, "service_tier")), agentbudget.DearSpeed(models.FieldValue(body, "speed")))
+	}
 	// Per-call terms only: no run scope, so the plugin reads and holds nothing
 	// on a run (skipStore).
 	a.RunID, a.BudgetScope, view.Runtime = "", "", nil
@@ -90,6 +92,7 @@ func (h *Handlers) messagesCallCap(ctx context.Context, r *http.Request, rc *mod
 		return res.Error
 	}
 	rc.Billing.CallCapUSD = view.Billing.CallCapUSD
+	rc.Billing.Maximum, rc.Billing.OutputCeiling, rc.Billing.DearerField = view.Billing.Maximum, view.Billing.OutputCeiling, view.Billing.DearerField
 	for _, hdr := range view.ResponseHeaders() {
 		rc.SetResponseHeader(hdr.Name, hdr.Value)
 	}
@@ -210,21 +213,7 @@ func messagesNamesRun(r *http.Request, carrier *models.ChatCompletionRequest) bo
 // metadata (its agent and omega objects) and session_id. The Messages
 // translator drops both, so they are read from the original bytes.
 func messagesAgentCarrier(body []byte) *models.ChatCompletionRequest {
-	var fields struct {
-		Metadata  json.RawMessage `json:"metadata"`
-		SessionID json.RawMessage `json:"session_id"`
-	}
-	if json.Unmarshal(body, &fields) != nil {
-		return nil
-	}
-	extra := map[string]json.RawMessage{}
-	if len(fields.Metadata) > 0 {
-		extra["metadata"] = fields.Metadata
-	}
-	if len(fields.SessionID) > 0 {
-		extra["session_id"] = fields.SessionID
-	}
-	return &models.ChatCompletionRequest{Extra: extra}
+	return capGateCarrier(body)
 }
 
 // messagesSendsCallCap reports whether the request names a per-call limit of

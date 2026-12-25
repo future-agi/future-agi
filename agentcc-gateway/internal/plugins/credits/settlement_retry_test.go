@@ -57,8 +57,8 @@ func TestManagedCredits_SpendSurvivesTwoFailedSettleCallsAndReplays(t *testing.T
 	if out := g.mem.Outbox(testOrg); len(out) != 0 {
 		t.Fatalf("outbox immediately after 2 failed settles = %v, want empty", out)
 	}
-	if a := g.account(t); a.HeldMicros != 1_607 || a.SpentMicros != 0 {
-		t.Fatalf("account after 2 failed settles = %+v, want HeldMicros=1607 SpentMicros=0", a)
+	if a := g.account(t); a.HeldMicros != 3_541 || a.SpentMicros != 0 {
+		t.Fatalf("account after 2 failed settles = %+v, want HeldMicros=3541 SpentMicros=0", a)
 	}
 	if got := g.plugin.PendingSettlementCount(); got != 1 {
 		t.Fatalf("PendingSettlementCount() = %d, want 1", got)

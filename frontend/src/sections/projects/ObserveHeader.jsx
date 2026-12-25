@@ -402,18 +402,26 @@ const ObserveHeader = ({
   const handleBoundedCsvExport = useCallback(async () => {
     if (!observeId || isExportingCsv) return;
     const isSessionsExport = text === "Sessions";
-    const endpoint = isSessionsExport
-      ? endpoints.project.projectSessionListExport
-      : endpoints.project.getTraceForObserveExport;
-    if (!endpoint) return;
-
     const searchParams = new URLSearchParams(
       location.search || window.location.search,
     );
-    const activeTab = selectedTab ?? headerConfig?.selectedTab ?? "trace";
+    const activeTab =
+      selectedTab ??
+      headerConfig?.selectedTab ??
+      searchParams.get("selectedTab") ??
+      "trace";
+    const isSpansExport =
+      !isSessionsExport && (activeTab === "spans" || activeTab === "span");
+    const endpoint = isSessionsExport
+      ? endpoints.project.projectSessionListExport
+      : isSpansExport
+        ? endpoints.project.getSpansForObserveExport
+        : endpoints.project.getTraceForObserveExport;
+    if (!endpoint) return;
+
     const localFilters = isSessionsExport
       ? filterSession ?? headerConfig?.filterSession
-      : activeTab === "span"
+      : isSpansExport
         ? filterSpan ?? headerConfig?.filterSpan
         : filterTrace ?? headerConfig?.filterTrace;
 
@@ -437,7 +445,7 @@ const ObserveHeader = ({
     if (combinedFilters.length === 0) {
       const urlKeys = isSessionsExport
         ? ["sessionFilter", "filters"]
-        : activeTab === "span"
+        : isSpansExport
           ? ["primarySpanFilter", "primaryTraceFilter", "filters"]
           : ["primaryTraceFilter", "filters"];
       for (const key of urlKeys) {
@@ -470,7 +478,11 @@ const ObserveHeader = ({
           .trim()
           .replace(/[^a-zA-Z0-9._-]+/g, "_")
           .replace(/^_+|_+$/g, "") || "project";
-      const fileSlug = isSessionsExport ? "sessions" : "traces";
+      const fileSlug = isSessionsExport
+        ? "sessions"
+        : isSpansExport
+          ? "spans"
+          : "traces";
       const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");

@@ -30,6 +30,8 @@ type streamState struct {
 	blockIsToolUse bool
 	// currentBlockIndex records the Anthropic content block index for the active block.
 	currentBlockIndex int
+	// begun is set when the model has begun, if only to think, which gives no chunk.
+	begun bool
 	// secrets are the provider's own keys, removed exactly from a stream
 	// error's text.
 	secrets []string
@@ -88,6 +90,7 @@ func (s *streamState) parseSSELine(eventType, data string) (*models.StreamChunk,
 		return nil, false, err
 	}
 
+	s.begun = s.begun || strings.HasPrefix(event.Type, "content_block")
 	switch event.Type {
 	case "message_start":
 		return s.handleMessageStart(event)
@@ -311,6 +314,7 @@ func (s *streamState) handleMessageDelta(event streamEvent) (*models.StreamChunk
 			CacheReadInputTokens:     max(s.cacheReadTokens, event.Usage.CacheReadInputTokens),
 			CacheCreationInputTokens: max(s.cacheWriteTokens, event.Usage.CacheCreationInputTokens),
 			OutputTokens:             event.Usage.OutputTokens,
+			ServerToolUse:            event.Usage.ServerToolUse,
 		}
 		chunk.Usage = u.toUsage()
 		chunk.Usage.CacheCreation = largerSplit(s.cacheSplit, event.Usage.cacheSplit())

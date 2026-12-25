@@ -54,9 +54,8 @@ import re
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -71,6 +70,7 @@ from agentcc.contracts.gateway_admin import (
     MCPOrgConfig,
     MCPServerCredential,
 )
+from agentcc.mcp_settings import MCP_CREDENTIAL_PLACEHOLDER
 from agentcc.models.mcp_credential import URL_MAX_LENGTH, AgentccMCPCredential
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services import (
@@ -126,9 +126,6 @@ URL_VARIABLE = "url_variable"
 PLACEMENTS = (HEADER, QUERY, URL_VARIABLE)
 _QUERY_NAME = re.compile(r"^[A-Za-z0-9._~-]{1,64}$")
 _VARIABLE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,31}$")
-_CATALOG_BUNDLE_PATH = (
-    Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json.gz"
-)
 
 
 def _field_input_names(contract_model, field_name: str) -> set[str]:
@@ -152,7 +149,7 @@ def _server_catalog_ref(entry: dict) -> str | None:
 
 
 def _connector_catalog_parts():
-    return connector_catalog_parts.load(_CATALOG_BUNDLE_PATH)
+    return connector_catalog_parts.load(connector_catalog_parts.bundle_path())
 
 
 # mcp.managed_tools under every spelling the contract reads, managed_tools first.
@@ -421,6 +418,34 @@ def new_secret(kind, value, header_name=None, *, placement=None, name=None) -> S
             "header_name must be an HTTP header name the gateway does not set itself"
         )
     return Secret(str(kind), value, header_name)
+
+
+def secret_from_form(form: dict[str, Any]) -> Secret:
+    """The checked ``Secret`` of an MCPCredentialSecret, which
+    ``Secret.push_form`` writes. Raises ``MCPCredentialError`` for one the
+    vault cannot hold."""
+    placement = form.get("in") or HEADER
+    parts = form.get("parts") or []
+    if not isinstance(form.get("header") or "", str) or not isinstance(parts, list):
+        raise MCPCredentialError("header must be a text and parts a list")
+    secret = new_secret(
+        form.get("type"),
+        form.get("value"),
+        form.get("header"),
+        placement=placement,
+        name=form.get("name"),
+    )
+    if not parts:
+        return secret
+    if placement != HEADER or not all(
+        isinstance(part, dict) and (part.get("in") or HEADER) == HEADER
+        for part in parts
+    ):
+        raise MCPCredentialError("a credential of several parts goes in headers only")
+    others = [
+        new_secret(Kind.API_KEY, part.get("value"), part.get("name")) for part in parts
+    ]
+    return replace(secret, parts=tuple((o.header_name, o.value) for o in others))
 
 
 def _placed_secret(kind, value, header_name, placement, name) -> Secret:
@@ -1000,6 +1025,28 @@ def pasted_prefix_problem(secret: Secret, catalog_ref, catalog) -> str | None:
     return None
 
 
+def unplaceable(mcp: dict[str, Any], server_id: str, secret: Secret) -> bool:
+    """Whether the gateway would refuse ``secret`` for the server ``server_id``
+    of the mcp section ``mcp``, and with it the whole config: its url or its
+    catalog record does not take a key there. Raises ``MCPCredentialError``
+    when the catalog cannot be read: that says nothing about the key."""
+    entry = _server_entries(mcp).get(server_id) or {}
+    catalog_ref, catalog = _server_catalog_ref(entry), _connector_catalog_parts()
+    if catalog_ref and catalog is None:
+        raise MCPCredentialError("the connector catalog could not be read")
+    try:
+        problem = pushed_placement_problem(
+            secret.push_form(),
+            configured_url(mcp, server_id),
+            catalog_ref=catalog_ref,
+            catalog=catalog,
+            part_values=entry.get("part_values"),
+        )
+    except ValueError:  # a url that does not parse: the gateway refuses it too
+        return True
+    return problem is not None
+
+
 def refuse_pasted_prefix(secret: Secret, entry) -> None:
     """Refuse ``secret`` for the server config ``entry`` when it was added
     from the catalog and the value carries the prefix the gateway places
@@ -1541,12 +1588,21 @@ def store(
 
 
 def rotate_in_place(row: AgentccMCPCredential, secret: Secret, *, origin: str) -> None:
-    """Give a locked row a new secret, bound to ``origin``: ``version`` plus
-    one, ``rotated_at`` now, and for a shared one its slot's next grant
-    revision. The caller evicts the replaced one (``evict_shared``)."""
+    """Give a locked row a new static secret, bound to ``origin``: ``version``
+    plus one, ``rotated_at`` now, any OAuth metadata and expiry cleared, and
+    for a shared one its slot's next grant revision. The caller evicts the
+    replaced one (``evict_shared``)."""
     row.kind = secret.kind
     row.header_name = secret.stored_header_name
     row.encrypted_secret = encrypt_token(secret.sealed())
+    row.encrypted_refresh = None
+    row.token_expires_at = None
+    row.expiry_alerted_at = None
+    row.oauth_issuer = ""
+    row.oauth_client_id = ""
+    row.oauth_resource = None
+    row.oauth_org_only = False
+    row.scopes = []
     row.origin = origin
     row.version += 1
     row.rotated_at = timezone.now()
@@ -1557,6 +1613,14 @@ def rotate_in_place(row: AgentccMCPCredential, secret: Secret, *, origin: str) -
             "kind",
             "header_name",
             "encrypted_secret",
+            "encrypted_refresh",
+            "token_expires_at",
+            "expiry_alerted_at",
+            "oauth_issuer",
+            "oauth_client_id",
+            "oauth_resource",
+            "oauth_org_only",
+            "scopes",
             "origin",
             "version",
             "rotated_at",
@@ -1777,6 +1841,104 @@ def console_server_entry(
     return entry
 
 
+def sent_servers(mcp) -> dict:
+    """``mcp.servers`` as a request has it, a server set to null included."""
+    servers = mcp.get("servers") if isinstance(mcp, dict) else None
+    return servers if isinstance(servers, dict) else {}
+
+
+def without_kept_secret(entry, shown):
+    """``entry`` without each ``auth`` value that ``shown`` has as the placeholder
+    a read shows: the vault keeps the stored one when none is sent."""
+    auth, shown_auth = entry.get("auth"), shown.get("auth")
+    if not isinstance(auth, dict) or not isinstance(shown_auth, dict):
+        return entry
+    kept = {
+        key: value
+        for key, value in auth.items()
+        if shown_auth.get(key) != MCP_CREDENTIAL_PLACEHOLDER
+    }
+    return {**entry, "auth": kept}
+
+
+def vault_sent_tokens(
+    org: Organization, value, stored, *, sent, shown, actor: User | None
+):
+    """``value`` (an mcp section a general route is about to save) with each
+    token or key the request sends moved into the vault, as update-mcp-server
+    does (``console_server_entry``); ``auth: {type: none}`` revokes the shared
+    one. Refused: a secret in any other place, and a stored credential whose
+    server moves to another origin without a new one.
+
+    ``sent`` is the request's own section: a server it gives no ``auth`` stays
+    as ``value`` has it. ``shown`` is ``value`` with every kept secret as the
+    placeholder. ``stored`` is the active version's section. The caller holds
+    the org lock and saves in the same transaction."""
+    named, held = _server_entries(sent), _server_entries(stored)
+    entries = _server_entries(value)
+    changed = {}
+    for server_id in sorted(named.keys() & entries.keys()):
+        if not isinstance(named[server_id].get("auth"), dict):
+            continue
+        entry = without_kept_secret(
+            entries[server_id], _server_entries(shown)[server_id]
+        )
+        new = _sent_secret(entry.get("auth"))
+        if new is None:
+            continue
+        old = held.get(server_id) or {}
+        credential, old_credential = entry.get("credential"), old.get("credential")
+        mode = credential.get("mode") if isinstance(credential, dict) else None
+        if new is _REMOVE and (
+            mode not in (None, "none", "shared")
+            or (
+                entry["auth"] == old.get("auth")
+                and credential == old_credential
+                and not moves_origin(old.get("url"), entry.get("url"))
+            )
+        ):
+            # Read and sent back: a server without a shared credential, or one
+            # stored with this auth beside the credential in use.
+            continue
+        if (
+            isinstance(credential, dict)
+            and isinstance(old_credential, dict)
+            and credential.get("secret") == old_credential.get("secret")
+        ):
+            # A stored one the new token replaces, not one the request sends.
+            kept = {k: v for k, v in credential.items() if k != "secret"}
+            entry = {**entry, "credential": kept}
+        changed[server_id] = console_server_entry(
+            org, server_id, entry, old, actor=actor
+        )
+    if changed:
+        value = {**value, "servers": {**value["servers"], **changed}}
+    kept_secrets = config_secrets(stored)
+    if added := sorted(
+        path
+        for path, secret in config_secrets(value).items()
+        if kept_secrets.get(path) != secret
+    ):
+        raise SecretInRequest(
+            f"{', '.join(added)} cannot be saved in an org config. Send a server's "
+            "token or key as its auth.token or auth.key, and a managed app's to "
+            "/agentcc/mcp/credentials/."
+        )
+    # A server where each person signs in uses no shared credential, and the push
+    # holds one it still names back from another origin (at_bound_origin).
+    kept = {
+        server_id: entry
+        for server_id, entry in _server_entries(value).items()
+        if server_id not in changed
+        and _entry_reference(value, server_id).get("mode") != "per_user"
+    }
+    if moved := credential_origin_moves({"servers": kept}, stored):
+        raise MCPCredentialOriginChanged(
+            f"{', '.join(moved)} {ORIGIN_CHANGED_MESSAGE}."
+        )
+    return value
+
+
 def set_reference(config, server_id: str, credential, state: str) -> None:
     """Point ``server_id``'s config entry at ``credential`` with ``state``,
     dropping any legacy inline ``auth`` and any ``secret`` there."""
@@ -1964,7 +2126,10 @@ def legacy_secret(entry) -> Secret | None:
     credential = entry.get("credential")
     secret = credential.get("secret") if isinstance(credential, dict) else None
     if isinstance(secret, dict):
-        return _usable(secret.get("type"), secret.get("value"), secret.get("header"))
+        try:
+            return secret_from_form(secret)
+        except MCPCredentialError:
+            return None
     auth = entry.get("auth")
     if not isinstance(auth, dict):
         return None

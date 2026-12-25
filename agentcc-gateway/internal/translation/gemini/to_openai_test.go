@@ -578,3 +578,57 @@ func TestRequestToCanonical_InvalidJSON(t *testing.T) {
 		t.Error("expected error for invalid JSON, got nil")
 	}
 }
+
+func TestRequestToCanonical_FunctionCallIDsAreDeterministic(t *testing.T) {
+	input := `{
+		"contents": [
+			{"role": "user", "parts": [{"text": "Compare Paris and Tokyo weather"}]},
+			{"role": "model", "parts": [
+				{"functionCall": {"name": "get_weather", "args": {"city": "Paris"}}},
+				{"functionCall": {"name": "get_weather", "args": {"city": "Tokyo"}}}
+			]},
+			{"role": "user", "parts": [
+				{"functionResponse": {"name": "get_weather", "response": {"temp": 20}}},
+				{"functionResponse": {"name": "get_weather", "response": {"temp": 25}}}
+			]}
+		]
+	}`
+	tr := translator()
+	req1, _, err := tr.RequestToCanonical([]byte(input))
+	if err != nil {
+		t.Fatalf("first RequestToCanonical: %v", err)
+	}
+	req2, _, err := tr.RequestToCanonical([]byte(input))
+	if err != nil {
+		t.Fatalf("second RequestToCanonical: %v", err)
+	}
+
+	b1, err := json.Marshal(req1.Messages)
+	if err != nil {
+		t.Fatalf("marshal req1: %v", err)
+	}
+	b2, err := json.Marshal(req2.Messages)
+	if err != nil {
+		t.Fatalf("marshal req2: %v", err)
+	}
+	if string(b1) != string(b2) {
+		t.Fatalf("canonical messages differed across identical Gemini requests:\n1: %s\n2: %s", b1, b2)
+	}
+
+	calls := req1.Messages[1].ToolCalls
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 tool calls, got %d", len(calls))
+	}
+	if calls[0].ID == calls[1].ID {
+		t.Fatalf("repeated calls to same function must keep distinct IDs, both got %q", calls[0].ID)
+	}
+	for i, tc := range calls {
+		if !strings.HasPrefix(tc.ID, "call_") || len(tc.ID) > 40 {
+			t.Errorf("call[%d].ID = %q, want call_ prefix and len <= 40", i, tc.ID)
+		}
+	}
+	if req1.Messages[2].ToolCallID != calls[0].ID || req1.Messages[3].ToolCallID != calls[1].ID {
+		t.Fatalf("tool responses did not match call order: responses=(%q, %q), calls=(%q, %q)",
+			req1.Messages[2].ToolCallID, req1.Messages[3].ToolCallID, calls[0].ID, calls[1].ID)
+	}
+}

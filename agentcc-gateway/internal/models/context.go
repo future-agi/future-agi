@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -146,6 +147,9 @@ type RequestContext struct {
 	BudgetHopRefusal        *APIError // why the org budget had no room for a hop
 	FallbackUnbound         bool
 	RefusedFallbackProvider string
+	// UnbuiltPrimary is the provider the request was routed to, when the
+	// gateway could not set it up and a model fallback took its place.
+	UnbuiltPrimary *UnbuiltProvider
 
 	// logSecrets are the provider credentials this request may be served
 	// with, removed from any error text the gateway records for it.
@@ -442,6 +446,10 @@ type RequestFlags struct {
 	// trigger. The checks on the request run as before, and so does every
 	// other post-plugin.
 	NoAnswerToCheck bool
+	// SettlesRequest is set when rc is not a request of its own: it books the
+	// usage of the request RequestID names, which became known only after that
+	// request was logged. The log entry says so, and the request count stays.
+	SettlesRequest bool
 	// ClientIncludeUsage is whether the client itself set
 	// stream_options.include_usage on a streaming chat or completions
 	// request. The gateway asks the upstream for usage on every chat stream,
@@ -595,6 +603,7 @@ func (rc *RequestContext) Release() {
 	rc.BudgetHopRefusal = nil
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
+	rc.UnbuiltPrimary = nil
 	clear(rc.logSecrets)
 	rc.logSecrets = rc.logSecrets[:0]
 	clear(rc.removedSecretFingerprints)
@@ -647,6 +656,7 @@ func (rc *RequestContext) Release() {
 	rc.BudgetHopRefusal = nil
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
+	rc.UnbuiltPrimary = nil
 	rc.GuardrailResults = rc.GuardrailResults[:0]
 	rc.WithheldUsage = nil
 	rc.ProviderUsage = nil
@@ -1023,6 +1033,15 @@ func (rc *RequestContext) SetResponseHeader(name, value string) {
 		}
 	}
 	rc.responseHeaders = append(rc.responseHeaders, ResponseHeader{Name: name, Value: value})
+}
+
+// DeleteResponseHeader removes a header set with SetResponseHeader.
+func (rc *RequestContext) DeleteResponseHeader(name string) {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	rc.responseHeaders = slices.DeleteFunc(rc.responseHeaders, func(h ResponseHeader) bool {
+		return strings.EqualFold(h.Name, name)
+	})
 }
 
 // ResponseHeaders returns a copy of the headers set with SetResponseHeader, in

@@ -1,4 +1,5 @@
 import {
+  keepPreviousData,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -11,7 +12,10 @@ import {
   scopedConfig,
   useIntegrationsWorkspaceId,
 } from "src/sections/settings/integrations/scope";
-import useSyncCompletion, { SYNC_READ_TIMEOUT_MS } from "./useSyncCompletion";
+import useSyncCompletion, {
+  SYNC_LOG_PAGE_SIZE,
+  SYNC_READ_TIMEOUT_MS,
+} from "./useSyncCompletion";
 
 // ---------------------------------------------------------------------------
 // Query Keys
@@ -27,10 +31,11 @@ export const integrationKeys = {
   lists: () => [...integrationKeys.all, "connections", "list"],
   list: (workspaceId) => [...integrationKeys.lists(), workspaceId || "current"],
   connection: (id) => [...integrationKeys.all, "connections", id],
-  syncLogs: (connectionId) => [
+  syncLogs: (connectionId, page) => [
     ...integrationKeys.all,
     "sync-logs",
     connectionId,
+    ...(page === undefined ? [] : [page]),
   ],
 };
 
@@ -238,27 +243,33 @@ export const useIntegrationConnection = (connectionId, options = {}) => {
   });
 };
 
-export const useSyncLogs = (connectionId, options = {}) => {
+export const useSyncLogs = (connectionId, page = 0, options = {}) => {
   const workspaceId = useIntegrationsWorkspaceId();
   return useQuery({
-    queryKey: integrationKeys.syncLogs(connectionId),
+    queryKey: integrationKeys.syncLogs(connectionId, page),
     queryFn: ({ signal }) =>
       axios.get(
         endpoints.integrations.syncLogs,
         scopedConfig(workspaceId, {
-          params: { connection_id: connectionId },
+          params: {
+            connection_id: connectionId,
+            page_number: page,
+            page_size: SYNC_LOG_PAGE_SIZE,
+          },
           signal,
           timeout: SYNC_READ_TIMEOUT_MS,
         }),
       ),
+    placeholderData: keepPreviousData,
     select: (d) => {
       const raw = d.data;
       const result = raw?.result || raw;
-      return (
+      const logs =
         result?.sync_logs ||
         result?.results ||
-        (Array.isArray(result) ? result : [])
-      );
+        (Array.isArray(result) ? result : []);
+      const totalCount = result?.metadata?.total_count ?? 0;
+      return { logs, totalCount };
     },
     enabled: !!connectionId,
     staleTime: 1000 * 30,

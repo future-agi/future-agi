@@ -106,6 +106,10 @@ type TraceRecord struct {
 	TotalTokens        int    `json:"total_tokens"`
 	FinishReason       string `json:"finish_reason,omitempty"`
 	NativeFinishReason string `json:"native_finish_reason,omitempty"`
+	// OutputLimit is the output limit the gateway chose for a credit call that
+	// set none (models.BillingState.OutputLimit). It is in the gateway's own log
+	// only.
+	OutputLimit int `json:"-"`
 
 	// Pipeline flags.
 	CacheHit           bool `json:"cache_hit"`
@@ -113,6 +117,7 @@ type TraceRecord struct {
 	GuardrailTriggered bool `json:"guardrail_triggered"`
 	ShortCircuited     bool `json:"short_circuited"`
 	Timeout            bool `json:"timeout"`
+	SettlesRequest     bool `json:"settles_request,omitempty"`
 
 	// Pipeline timings.
 	Timings map[string]int64 `json:"timings,omitempty"` // stage name → microseconds
@@ -155,6 +160,15 @@ func answerUsage(rc *models.RequestContext) *models.Usage {
 	return rc.UsageForAccounting()
 }
 
+// stateKey names the record among the buffered ones: a request and its late
+// cost have one request ID.
+func (r *TraceRecord) stateKey() string {
+	if r.SettlesRequest {
+		return r.RequestID + "/settles"
+	}
+	return r.RequestID
+}
+
 // buildRecord constructs a TraceRecord from a RequestContext.
 func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) TraceRecord {
 	rec := TraceRecord{
@@ -166,6 +180,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		ResolvedModel: rc.ResolvedModel,
 		Provider:      rc.Provider,
 		IsStream:      rc.IsStream,
+		OutputLimit:   rc.Billing.OutputLimit,
 		UserID:        rc.UserID,
 		SessionID:     rc.SessionID,
 		RequestOrigin: rc.RequestOrigin(),
@@ -177,6 +192,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		GuardrailTriggered: rc.Flags.GuardrailTriggered || rc.Flags.GuardrailMonitored,
 		ShortCircuited:     rc.Flags.ShortCircuited,
 		Timeout:            rc.Flags.Timeout,
+		SettlesRequest:     rc.Flags.SettlesRequest,
 	}
 
 	// Auth context from metadata.
@@ -197,6 +213,12 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 	}
 	if rec.ResolvedModel == "" && (models.AnswerStatus(rc) > 0 || rc.Flags.ResponsePayloadObserved) {
 		rec.ResolvedModel = rc.Model
+	}
+
+	// A late cost has the start time of its request, whose own record has the
+	// latency: the time until the cost was known is nobody's latency.
+	if rec.SettlesRequest {
+		rec.LatencyMs = 0
 	}
 
 	// Determine status code from errors. The record reaches the request log,

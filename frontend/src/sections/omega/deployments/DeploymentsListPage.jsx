@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import MenuItem from "@mui/material/MenuItem";
@@ -16,6 +17,7 @@ import CodeButton from "../code/CodeButton";
 import { deploymentListRequests } from "../code/deploymentRequests";
 import {
   useCredentials,
+  useDeployment,
   useDeploymentList,
   useRowsAfterDelete,
 } from "./api/queries";
@@ -28,10 +30,21 @@ import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
 import StatePanel from "./components/StatePanel";
 import ManageDialog from "./detail/manage/ManageDialog";
-import { deriveDeploymentStatus, lastFailureOf } from "./lib/deploymentStatus";
-import { UNDELETED, UNDELETED_LABEL, isBusy } from "./lib/format";
+import { usableToken } from "./lib/accessTokens";
+import {
+  WAITING_LABEL,
+  deriveDeploymentStatus,
+  lastFailureOf,
+} from "./lib/deploymentStatus";
+import {
+  UNDELETED,
+  UNDELETED_LABEL,
+  absoluteTime,
+  isBusy,
+} from "./lib/format";
 import { deleteFailureOf, holdOf } from "./lib/holdState";
 import { newDeploymentPath, secretsPath } from "./lib/links";
+import { useAccessTokenEntry } from "./lib/useAccessToken";
 import { useNamedChanges } from "./lib/useNamedChanges";
 import { isDeploymentsOff } from "./lib/engineHint";
 import { errorWithoutData } from "./lib/queryState";
@@ -43,6 +56,7 @@ const STATUS_OPTIONS = [
   { value: "building", label: "Building" },
   { value: "deploying", label: "Deploying" },
   { value: "queued", label: "Queued" },
+  { value: "waiting", label: WAITING_LABEL },
   { value: "paused", label: "Paused" },
   { value: "stopped", label: "Stopped" },
   { value: "failed", label: "Failed" },
@@ -66,7 +80,9 @@ function matchesStatus(deployment, wanted) {
   const hold = holdOf(deployment)?.kind;
   if (hold === "stopped" || (hold && !isBusy(deployment.status)))
     return wanted === hold;
-  if (wanted === "live") return deriveDeploymentStatus(deployment).isLive;
+  const { isLive, isWaiting } = deriveDeploymentStatus(deployment);
+  if (wanted === "live") return isLive;
+  if (wanted === "waiting") return isWaiting;
   return deployment.status === wanted;
 }
 
@@ -276,6 +292,29 @@ function ListBody() {
       }
     >
       <DeploymentPreviewNotice />
+      {list.error && !errorWithoutData(list) && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 1.5 }}
+          data-testid="deployments-stale"
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              // Never disabled: that would take the keyboard's place on the page away.
+              onClick={() => {
+                if (!list.isFetching) list.refetch();
+              }}
+              data-testid="deployments-stale-retry"
+            >
+              Try again
+            </Button>
+          }
+        >
+          Could not refresh the deployments. This is the list as it was at{" "}
+          {absoluteTime(new Date(list.dataUpdatedAt).toISOString())}.
+        </Alert>
+      )}
       {/* A token nobody has copied yet: the browser asks before it is lost,
           so the page shows what it asks about. */}
       <Box
@@ -288,7 +327,7 @@ function ListBody() {
         }}
       >
         {deployments.map(({ id, name }) => (
-          <AccessTokenNotice key={id} id={id} name={name} />
+          <HeldToken key={id} id={id} name={name} />
         ))}
       </Box>
       {content}
@@ -305,6 +344,22 @@ function ListBody() {
     </DeploymentsFrame>
   );
 }
+
+/**
+ * The token this tab holds for a deployment of the list. That a newer one was
+ * made in another tab or by somebody else stands only in the deployment's own
+ * detail, so that is read for as long as the token is shown as good.
+ */
+function HeldToken({ id, name }) {
+  const isGood = usableToken(useAccessTokenEntry(id)) !== null;
+  useDeployment(id, { enabled: isGood });
+  return <AccessTokenNotice id={id} name={name} />;
+}
+
+HeldToken.propTypes = {
+  id: PropTypes.string.isRequired,
+  name: PropTypes.string,
+};
 
 export default function DeploymentsListPage() {
   const words = useProjectWords();

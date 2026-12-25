@@ -61,11 +61,13 @@ import {
   NOT_REPORTED,
   batchPipelineNote,
   formatBytes,
+  formatKeptFor,
   isBlock,
 } from "../gatewayReport";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import { FIELD_LABEL_OFFSET } from "../../components/frame/fieldRow";
 import CopyButton from "../ui/CopyButton";
+import { ALL_FAILED, batchEndReason, batchStorageText } from "./batchEnd";
 import { batchResultsExport } from "./batchResultsExport";
 
 const NotReported = ({ what }) => (
@@ -328,10 +330,14 @@ const BatchJobsView = ({
             rows={[
               {
                 label: "Storage",
+                value: batchStorageText(batchConfig.storage),
+              },
+              {
+                label: "Results kept",
                 value:
-                  batchConfig.storage === "memory"
-                    ? "In this gateway node's memory: a restart loses its batches"
-                    : batchConfig.storage || NOT_REPORTED,
+                  typeof batchConfig.result_retention_s === "number"
+                    ? `At least ${formatKeptFor(batchConfig.result_retention_s)} after a batch ends`
+                    : NOT_REPORTED,
               },
               {
                 label: "Concurrency",
@@ -839,15 +845,20 @@ const BatchDetailDialog = ({
   const unknownCompletion = batch?.outcome === "unknown";
   const isRunning =
     !unknownCompletion && ["pending", "processing"].includes(batch?.status);
-  const reportedError = typeof batch?.error === "string" ? batch.error : "";
+  const readError = typeof batch?.error === "string" ? batch.error : "";
+  const reportedError = [readError, batchEndReason(batch?.error_code)]
+    .filter(Boolean)
+    .join(" ");
   const canRetry =
     error ||
     !batch?.status ||
     unknownCompletion ||
-    reportedError ||
+    readError ||
     batch?.status === "failed";
   const hasProgress =
     batch?.total > 0 && summary?.completed != null && summary?.failed != null;
+  // The gateway gives no reason of its own when each request ended in an error.
+  const allFailed = batch?.total > 0 && summary?.failed === batch.total;
 
   return (
     <ClosableDialog
@@ -931,7 +942,9 @@ const BatchDetailDialog = ({
                 work.
               </Alert>
             ) : batch.status === "failed" ? (
-              <Alert severity="error">Batch failed. {reportedError}</Alert>
+              <Alert severity="error">
+                Batch failed. {reportedError || (allFailed && ALL_FAILED)}
+              </Alert>
             ) : reportedError ? (
               <Alert severity="warning">{reportedError}</Alert>
             ) : !batch.status ? (
@@ -983,6 +996,13 @@ const BatchDetailDialog = ({
                 },
               ]}
             />
+
+            {isTerminal && batch.expires_at && (
+              <Typography variant="body2" color="text.secondary">
+                Results can be read until <EventTime value={batch.expires_at} />
+                .
+              </Typography>
+            )}
 
             {isRunning && (
               <LinearProgress

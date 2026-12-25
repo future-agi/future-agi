@@ -12,7 +12,6 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/ratelimit"
-	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -71,7 +70,7 @@ func (p *Pool) apply(specs map[string]spec, errs map[string]error, snapshot *ten
 		msgs := make(map[string]string, len(errs))
 		for id, err := range errs {
 			// Served as last_error by /-/mcp/status.
-			msgs[id] = "config_invalid: " + models.RedactCredentials(err.Error())
+			msgs[id] = "config_invalid: " + withoutAddresses(err.Error())
 		}
 		p.loadErrs.Store(&msgs)
 		p.touch()

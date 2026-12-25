@@ -38,7 +38,8 @@ export default function RevisionDiffPanel({ diff }) {
       </Typography>
       {!diff.hasChanges ? (
         <Typography typography="s2" color="text.secondary">
-          Bundle, variables, and secret references match the live revision.
+          The same project files, variable names and secrets. The values of
+          variables are not shown here and can differ.
         </Typography>
       ) : (
         <>

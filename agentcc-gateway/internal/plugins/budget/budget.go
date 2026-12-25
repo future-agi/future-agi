@@ -43,7 +43,6 @@ type Plugin struct {
 	capStates    sync.Map
 	trackerHolds sync.Map // *models.RequestContext -> []*budgetpkg.Reservation
 	orgHolds     sync.Map // *models.RequestContext -> *orgBudgetReservation
-	orgHoldSeq   atomic.Uint64
 	tracker      *budgetpkg.Tracker
 	pricing      *PricingLookup
 	enabled      bool
@@ -61,65 +60,46 @@ type Plugin struct {
 	notCountedWarned   warnOnce     // models warnNotCountedNodeWide named
 	unpricedAlertCount atomic.Int64 // total requests hitting cost_source=unpriced in budget metering
 
-	// seedPending is set from RequireSpendSeed until MarkSpendSeeded: the
-	// start-up spend seed has not read the recorded spend yet, so every
-	// blocking org budget level, and every blocking level of the node's own
-	// budgets (nodeSeedHold), fails closed (OME-1159). lateOrgs holds the
-	// orgs in the spend summary whose config had not arrived when it was
-	// seeded (HoldLateOrg), until their own seed (ReleaseLateOrg).
-	seedPending atomic.Bool
-	lateOrgs    sync.Map // orgID -> struct{}
+	// seedHold is set from RequireSpendSeed until MarkSpendSeeded: the
+	// start-up spend seed has not read the recorded spend of every budget
+	// yet, so the blocking org budget levels whose spend it has not read, and
+	// those levels of the node's own budgets (nodeSeedHold), fail closed.
+	// lateOrgs holds the orgs in the spend summary whose config had not
+	// arrived when it was seeded (HoldLateOrg), until their own seed
+	// (ReleaseLateOrg).
+	seedHold atomic.Pointer[seedHold]
+	lateOrgs sync.Map // orgID -> struct{}
 	// seedStatus is what the hold reports (SpendSeedHold, SpendSeedMetrics):
 	// since when it holds and why the seed last failed.
 	seedStatus spendSeedStatus
 }
 
-// RequireSpendSeed makes every blocking org budget level of the seeded period,
-// and every blocking level of the node's own budgets, fail closed with 503
-// budget_state_unavailable until MarkSpendSeeded: before
-// the start-up seed has read what each org spent this period, a counter would
-// start from zero and an exhausted budget would admit again. Calls held to no
-// budget level are not affected. cmd/agentcc calls it before serving when it
-// seeds.
-func (p *Plugin) RequireSpendSeed() {
-	p.seedStatus.held(time.Now())
-	p.seedPending.Store(true)
-}
-
-// MarkSpendSeeded lifts RequireSpendSeed's hold once the seed has succeeded.
-func (p *Plugin) MarkSpendSeeded() {
-	p.seedPending.Store(false)
-	p.seedStatus.lifted()
-}
-
-// HoldLateOrg keeps RequireSpendSeed's hold on one org after MarkSpendSeeded:
-// the org has recorded spend but its config had not arrived when the summary
-// was seeded, so its levels are seeded later. ReleaseLateOrg lifts it.
+// HoldLateOrg keeps an org held after SpendSeedRead and MarkSpendSeeded: the
+// org has recorded spend but its config had not arrived when the summary was
+// seeded, so its levels are seeded later. ReleaseLateOrg lifts it. Budgets
+// whose spend was read for the org on its own are not held.
 func (p *Plugin) HoldLateOrg(orgID string) { p.lateOrgs.Store(orgID, struct{}{}) }
 
 // ReleaseLateOrg lifts HoldLateOrg once the org is seeded or given up on.
 func (p *Plugin) ReleaseLateOrg(orgID string) { p.lateOrgs.Delete(orgID) }
 
-func (p *Plugin) seedHeld(orgID string) bool {
-	if p.seedPending.Load() {
+func (p *Plugin) seedHeld(orgID, period string) bool {
+	h := p.seedHold.Load()
+	if h.unread(orgID, period) {
 		return true
 	}
-	_, held := p.lateOrgs.Load(orgID)
-	return held
+	_, late := p.lateOrgs.Load(orgID)
+	return late && !h.ownRead(orgID, period)
 }
 
 // unseededBudget is the refusal of a call held to an org budget level that
 // blocks past its limit while its seed is still pending, unless the org sets
-// budgets.fail_mode=open. Only a level counted over the seeded period is
-// held: a level of another period is never seeded (SeedOrgSpend), and a warn
-// or throttle level never refuses a call for its spend. The message names the
-// level only, never spend; the metadata asks for a retry, as the other
-// transient budget_state_unavailable refusals do.
+// budgets.fail_mode=open. A warn or throttle level is not held: it never
+// refuses a call for its spend. The message names the level only, never
+// spend; the metadata asks for a retry, as the other transient
+// budget_state_unavailable refusals do.
 func (p *Plugin) unseededBudget(c orgLevelCheck) *models.APIError {
-	if c.action != tenant.BudgetActionBlock || !p.seedHeld(c.orgID) {
-		return nil
-	}
-	if budgetpkg.RefusalPeriod(c.period) != budgetpkg.RefusalPeriod(p.seedPeriod()) {
+	if c.action != tenant.BudgetActionBlock || !p.seedHeld(c.orgID, c.period) {
 		return nil
 	}
 	if p.tenantStore != nil {
@@ -134,11 +114,12 @@ func (p *Plugin) unseededBudget(c orgLevelCheck) *models.APIError {
 // levels (the node tracker, budgets: in the gateway's config) while the
 // start-up spend seed is pending: the seed reads those levels' spend too
 // (seedNodeTracker), so until then their counters start from zero. Only a
-// level that blocks (hard) over the seeded period is held
+// level that blocks (hard) over a period not read yet is held
 // (budgetpkg.Tracker.SeedHeldLevel); a call from an org that sets
 // budgets.fail_mode=open is not, as for its own levels.
 func (p *Plugin) nodeSeedHold(rc *models.RequestContext, id identity) *models.APIError {
-	if !p.seedPending.Load() {
+	hold := p.seedHold.Load()
+	if hold == nil {
 		return nil
 	}
 	if orgID := rc.Metadata[tenant.MetadataKeyOrgID]; orgID != "" && p.tenantStore != nil {
@@ -146,7 +127,7 @@ func (p *Plugin) nodeSeedHold(rc *models.RequestContext, id identity) *models.AP
 			return nil
 		}
 	}
-	level, key, held := p.tracker.SeedHeldLevel(id.team, id.users, id.keyName, []string{id.model, rc.Model}, id.tags)
+	level, key, held := p.tracker.SeedHeldLevel(func(period string) bool { return hold.unread("", period) }, id.team, id.users, id.keyName, []string{id.model, rc.Model}, id.tags)
 	if !held {
 		return nil
 	}
@@ -156,7 +137,8 @@ func (p *Plugin) nodeSeedHold(rc *models.RequestContext, id identity) *models.AP
 // seedHoldRefusal is the 503 budget_state_unavailable of a budget level held
 // until the spend seed succeeds. The message names the level only, never
 // spend; the metadata asks for a retry, as the other transient
-// budget_state_unavailable refusals do.
+// budget_state_unavailable refusals do, under a reason of its own: the budget
+// is there and will be checked (the app sends no such call another way).
 func seedHoldRefusal(level, key string) *models.APIError {
 	name := "org budget"
 	if level != "org" {
@@ -164,7 +146,7 @@ func seedHoldRefusal(level, key string) *models.APIError {
 	}
 	return models.ErrLimit(http.StatusServiceUnavailable, models.ErrTypeServer, "budget_state_unavailable",
 		"The "+name+" cannot be checked right now: this gateway has not yet read the spend recorded this period. Retry shortly.",
-		models.PaymentMeta{RemedyHint: "retry", Reason: models.ReasonRedisUnavailable, RetryAfterSec: 5})
+		models.PaymentMeta{RemedyHint: "retry", Reason: models.ReasonSpendNotRead, RetryAfterSec: 5})
 }
 
 // maxUnpricedWarnings bounds each warn-once set so a caller cycling through
@@ -277,6 +259,7 @@ type orgBudgetCounter struct {
 	heldSpend   int64 // micro-dollars, as the shared ledger holds them: a sum of floats need not return to 0
 	modelHeld   map[string]int64
 	periodStart time.Time
+	doubts      budgetpkg.Doubts // SeedDoubt
 
 	// The level's throttle (K9): the wall-clock minute and the requests
 	// admitted in it past the limit. Guarded by orgHierarchyCounters.throttleMu.
@@ -367,35 +350,19 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		}
 
 		var est float64
+		longPrompt := false
 		if p.estimate != nil && isChat(rc) && rc.Request != nil {
 			if e := p.estimate(ctx, rc, Attempt{Provider: rc.Provider, FullOutput: true}); e.State == Estimated && e.USD > 0 {
-				est = e.USD
+				est, longPrompt = e.USD, e.LongPrompt
 			}
 		}
 
-		var holds []*budgetpkg.Reservation
-		result, hold := p.tracker.ReserveBudgetUsers(id.team, id.users, id.keyName, id.model, id.tags, est)
-		if hold != nil {
-			holds = append(holds, hold)
-		}
+		p.startTrackerHolds(rc)
 		// Through an alias, the model named is held to its own per-model
 		// budget too (OME-1005): both must pass.
+		result, hold := p.tracker.ReserveBudgetUsersRouted(ctx, id.team, id.users, id.keyName, rc.Model, id.model, id.tags, est)
 		if requested := rc.Model; requested != id.model && requested != "" {
-			if result.Allowed {
-				reqRes, reqHold := p.tracker.ReserveBudgetUsers(id.team, id.users, id.keyName, requested, id.tags, est)
-				if reqHold != nil {
-					holds = append(holds, reqHold)
-				}
-				result = mergeChecks(asRequested(result, id.model, requested), reqRes)
-			} else {
-				result = mergeChecks(asRequested(result, id.model, requested), p.tracker.CheckBudgetUsers(id.team, id.users, id.keyName, requested, id.tags))
-			}
-		}
-
-		releaseHolds := func() {
-			for _, h := range holds {
-				h.Release()
-			}
+			result = asRequested(result, id.model, requested)
 		}
 
 		if result.Remaining >= 0 {
@@ -407,14 +374,13 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		// A store outage is never reported as an exhausted budget. Ordinary
 		// requests were checked against local counters; video needs the ledger.
 		if result.StoreUnavailable && rc.EndpointType == "video" {
-			releaseHolds()
+			hold.Release()
 			return budgetStoreUnavailable()
 		}
 
 		if !result.Allowed {
-			releaseHolds()
 			rc.Metadata["budget_blocked_by"] = result.BlockedBy
-			if est > 0 { // the message states the spend alone, which can be below the limit
+			if est > 0 {
 				budget := result.BlockedBy
 				if strings.HasPrefix(budget, "user:") {
 					budget = "user" // the caller's value, which can be an e-mail address
@@ -423,14 +389,14 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 					"estimate_usd", est, "prompt_tokens", billing.EstimateInputTokens(rc.Request))
 			}
 			stampRefusal(rc, result.BlockedLevel, result.BlockedPeriod, result.BlockedPeriodStart, tenant.BudgetActionBlock)
+			if result.OnEstimate {
+				return pipeline.ResultError(trackerEstimateBlock(trackerScope(result.BlockedBy), result.BlockMsg, est, result.Left, longPrompt, result.BlockedPeriod, result.BlockedPeriodStart, p.clock()))
+			}
 			return pipeline.ResultError(trackerBudgetBlock(trackerScope(result.BlockedBy), result.BlockMsg, result.BlockedPeriod, result.BlockedPeriodStart, p.clock()))
 		}
 
-		if len(holds) > 0 {
-			p.trackerHolds.Store(rc, holds)
-			rc.AddFinalizer(func() {
-				p.releaseTrackerHolds(rc)
-			})
+		if hold != nil {
+			p.addTrackerHold(rc, hold)
 		}
 	}
 
@@ -657,11 +623,14 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 			*lowestRemaining = remaining
 		}
 	}
-	past := func(message string) *models.APIError {
+	past := func(message string, onEstimate bool) *models.APIError {
 		switch c.action {
 		case tenant.BudgetActionBlock:
 			rc.Metadata["org_budget_blocked"] = "true"
 			stampRefusal(rc, refusalLevel, period, start, tenant.BudgetActionBlock)
+			if onEstimate {
+				return orgEstimateBlock(orgScope(c.level, c.key), message, c.estimate.LongPrompt, period, start, now)
+			}
 			return orgBudgetBlock(orgScope(c.level, c.key), message, period, start, now)
 		case tenant.BudgetActionThrottle:
 			for _, t := range *throttled {
@@ -687,11 +656,11 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 		}
 		switch judgeHold(c.limit, spend, held, holdAmt, strict) {
 		case limitSpent:
-			if err := past(spentMessage(c.level, c.key, "", spend, c.limit, c.period)); err != nil {
+			if err := past(spentMessage(c.level, c.key, "", spend, c.limit, c.period), false); err != nil {
 				return err
 			}
 		case overWorstCase:
-			if err := past(worstCaseMessage(c.level, c.key, c.estimate.USD, c.limit-spend)); err != nil {
+			if err := past(worstCaseMessage(c.level, c.key, c.estimate.USD, c.limit-spend), true); err != nil {
 				return err
 			}
 		case holdsFull:
@@ -727,11 +696,11 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 			}
 			switch judgeHold(modelLimit, ms, modelHeld[cm], holdAmt, strict) {
 			case limitSpent:
-				if err := past(spentMessage(c.level, c.key, named, ms, modelLimit, c.period)); err != nil {
+				if err := past(spentMessage(c.level, c.key, named, ms, modelLimit, c.period), false); err != nil {
 					return err
 				}
 			case overWorstCase:
-				if err := past(worstCaseMessage(c.level, c.key, c.estimate.USD, modelLimit-ms) + " (" + named + " per-model budget)"); err != nil {
+				if err := past(worstCaseMessage(c.level, c.key, c.estimate.USD, modelLimit-ms)+" ("+named+" per-model budget)", true); err != nil {
 					return err
 				}
 			case holdsFull:
@@ -756,10 +725,11 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 // routed, never the routed target, as the other OME-1005 refusals do
 // (OME-1057). BlockedBy, read only by the audit log, keeps the routed name.
 func asRequested(r budgetpkg.CheckResult, routed, requested string) budgetpkg.CheckResult {
-	if r.Allowed || !strings.HasSuffix(r.BlockedBy, ":model:"+routed) {
+	name := budgetpkg.NodeModel(routed)
+	if r.Allowed || !strings.HasSuffix(r.BlockedBy, ":model:"+name) {
 		return r
 	}
-	r.BlockMsg = strings.ReplaceAll(r.BlockMsg, "'"+routed+"'", "'"+requested+"' as routed")
+	r.BlockMsg = strings.ReplaceAll(r.BlockMsg, "model '"+name+"'", "model '"+requested+"' as routed")
 	return r
 }
 
@@ -843,10 +813,41 @@ func (p *Plugin) getCounterSpend(bc *orgBudgetCounter, period string, now time.T
 	return bc.totalSpend, ms
 }
 
+// startTrackerHolds lets the request hold from here on; before, CheckHop only
+// reads. Until then the request may be handed to a copy (an async job), which
+// would count its hold as another call's. The holds of an earlier run of the
+// plugin go first.
+func (p *Plugin) startTrackerHolds(rc *models.RequestContext) {
+	p.releaseTrackerHolds(rc)
+	p.trackerHolds.Store(rc, []*budgetpkg.Reservation(nil))
+	rc.AddFinalizer(func() {
+		p.releaseTrackerHolds(rc)
+	})
+}
+
+// addTrackerHold keeps hold until the request ends. If it has ended already,
+// hold goes back at once.
+func (p *Plugin) addTrackerHold(rc *models.RequestContext, hold *budgetpkg.Reservation) {
+	holds, started := p.trackerHoldsOf(rc)
+	if !started {
+		hold.Release()
+		return
+	}
+	p.trackerHolds.Store(rc, append(holds, hold))
+}
+
+// trackerHoldsOf are the tracker's holds of the request, and whether it may
+// hold (startTrackerHolds).
+func (p *Plugin) trackerHoldsOf(rc *models.RequestContext) ([]*budgetpkg.Reservation, bool) {
+	v, started := p.trackerHolds.Load(rc)
+	holds, _ := v.([]*budgetpkg.Reservation)
+	return holds, started
+}
+
 func (p *Plugin) releaseTrackerHolds(rc *models.RequestContext) {
 	if v, ok := p.trackerHolds.LoadAndDelete(rc); ok {
-		for _, h := range v.([]*budgetpkg.Reservation) {
-			h.Release()
+		for _, hold := range v.([]*budgetpkg.Reservation) {
+			hold.Release()
 		}
 	}
 }
@@ -1346,10 +1347,16 @@ func extractIdentity(rc *models.RequestContext) identity {
 		keyName:   rc.Metadata["auth_key_name"],
 		keyID:     rc.Metadata["auth_key_id"],
 		keyPrefix: rc.Metadata["auth_key_prefix"],
-		// Per-model spend is booked, and checked, under the model sent: a
+		// Per-model spend is booked, and checked, under the model sent: the
+		// fallback model when a scheduled replay already chose one, otherwise a
 		// routing override's model when it renamed the request (OME-1005).
-		model: rc.SpendModel(),
-		tags:  extractTags(rc),
+		model: func() string {
+			if rc.FallbackModel != "" {
+				return budgetpkg.CanonicalModel(rc.FallbackModel)
+			}
+			return rc.SpendModel()
+		}(),
+		tags: extractTags(rc),
 	}
 	if id.team == "" {
 		id.team = rc.Metadata["rbac_team"]

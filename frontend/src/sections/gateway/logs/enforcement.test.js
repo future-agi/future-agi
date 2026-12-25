@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { DENIED_BY_LABELS, denialReason, isDenied } from "./enforcement";
+import {
+  DENIED_BY_LABELS,
+  deniedLayerOf,
+  denialReason,
+  isDenied,
+  refuserLabel,
+} from "./enforcement";
 
 // A denied MCP tool call reads in plain language: the reason comes from the
 // denial's typed code first, then from the layer that refused it, else a
@@ -26,7 +32,7 @@ describe("denialReason", () => {
   it.each([
     [
       "agent_run_stopped",
-      "This agent run was stopped, so the call was refused. An Owner or Admin can resume this run in Gateway > MCP > Tool calls, or with POST /agentcc/mcp/runs/<run scope>/resume/. Resuming reopens the run with a fresh tool-call allowance; it doesn't clear the run's model or tool budgets. Or the agent can start a new run with a new budget scope (or, if it sends none, a new run id; an agent on an Agent runtime token needs a new token with a new budget scope, because the token fixes the scope).",
+      "This agent run was stopped, so the call was refused. An Owner or Admin can resume this run in Connectors & MCP > Analytics & tool calls > Call log, or with POST /agentcc/mcp/runs/<run scope>/resume/. Resuming reopens the run with a fresh tool-call allowance; it doesn't clear the run's model or tool budgets. Or the agent can start a new run with a new budget scope (or, if it sends none, a new run id; an agent on an Agent runtime token needs a new token with a new budget scope, because the token fixes the scope).",
     ],
     [
       "agent_envelope_exceeded",
@@ -34,7 +40,7 @@ describe("denialReason", () => {
     ],
     [
       "agent_run_paused",
-      "This agent run reached its tool-call limit and is paused, so the call was refused. This refusal didn't create an approval, and the Approvals tab can't release the run. An Owner or Admin can resume this run in Gateway > MCP > Tool calls, or with POST /agentcc/mcp/runs/<run scope>/resume/. Resuming reopens the run with a fresh tool-call allowance; it doesn't clear the run's model or tool budgets. To go on, the agent can start a new run with a new budget scope (or, if it sends none, a new run id; an agent on an Agent runtime token needs a new token with a new budget scope, because the token fixes the scope), as long as the limit is above zero. Or an Owner or Admin can raise the limit (routing.agents.envelopes.defaults.max_calls) in Gateway > Settings > Run guard, or through the org-config API. Once the gateway applies a limit above the number of calls it has counted for this run, this run can make calls again.",
+      "This agent run reached its tool-call limit and is paused, so the call was refused. This refusal didn't create an approval, and the Approvals tab can't release the run. An Owner or Admin can resume this run in Connectors & MCP > Analytics & tool calls > Call log, or with POST /agentcc/mcp/runs/<run scope>/resume/. Resuming reopens the run with a fresh tool-call allowance; it doesn't clear the run's model or tool budgets. To go on, the agent can start a new run with a new budget scope (or, if it sends none, a new run id; an agent on an Agent runtime token needs a new token with a new budget scope, because the token fixes the scope), as long as the limit is above zero. Or an Owner or Admin can raise the limit (routing.agents.envelopes.defaults.max_calls) in Gateway > Settings > Run guard, or through the org-config API. Once the gateway applies a limit above the number of calls it has counted for this run, this run can make calls again.",
     ],
     [
       "policy_unavailable",
@@ -53,6 +59,7 @@ describe("denialReason", () => {
     ["tool_budget_exhausted", "The tool budget for this period is used up."],
     ["tool_rate_limited", "This tool's rate limit was reached."],
     ["tool_call_blocked", "A guardrail blocked this call."],
+    ["tool_result_blocked", "A guardrail blocked the result of this call."],
   ])("reads code %s as %j", (code, sentence) => {
     expect(denialReason({ error_code: code })).toBe(sentence);
   });
@@ -75,7 +82,7 @@ describe("denialReason", () => {
     expect(
       denialReason({ error_code: "agent_run_stopped", denied_by: "run_guard" }),
     ).toBe(
-      "This agent run was stopped, so the call was refused. An Owner or Admin can resume this run in Gateway > MCP > Tool calls, or with POST /agentcc/mcp/runs/<run scope>/resume/. Resuming reopens the run with a fresh tool-call allowance; it doesn't clear the run's model or tool budgets. Or the agent can start a new run with a new budget scope (or, if it sends none, a new run id; an agent on an Agent runtime token needs a new token with a new budget scope, because the token fixes the scope).",
+      "This agent run was stopped, so the call was refused. An Owner or Admin can resume this run in Connectors & MCP > Analytics & tool calls > Call log, or with POST /agentcc/mcp/runs/<run scope>/resume/. Resuming reopens the run with a fresh tool-call allowance; it doesn't clear the run's model or tool budgets. Or the agent can start a new run with a new budget scope (or, if it sends none, a new run id; an agent on an Agent runtime token needs a new token with a new budget scope, because the token fixes the scope).",
     );
     expect(
       denialReason({ error_code: "tool_denied", denied_by: "registry" }),
@@ -129,5 +136,36 @@ describe("isDenied", () => {
     expect(isDenied({})).toBe(false);
     expect(Boolean(isDenied(undefined))).toBe(false);
     expect(Boolean(isDenied(null))).toBe(false);
+  });
+});
+
+describe("refuserLabel", () => {
+  it("names a guardrail for both guardrail codes, whatever layer was recorded", () => {
+    for (const code of ["tool_call_blocked", "tool_result_blocked"]) {
+      expect(refuserLabel(code, "policy")).toBe("Guardrail");
+      expect(refuserLabel(code, undefined)).toBe("Guardrail");
+    }
+  });
+
+  it("keeps the recorded layer for a call an access rule refused", () => {
+    expect(refuserLabel("tool_denied", "policy")).toBe("Gateway policy");
+    expect(refuserLabel("tool_rate_limited", "rate_limit")).toBe("Rate limit");
+  });
+
+  it("is empty when the call names neither a guardrail code nor a known layer", () => {
+    expect(refuserLabel("tool_denied", "something_else")).toBe("");
+    expect(refuserLabel(undefined, undefined)).toBe("");
+  });
+
+  it("gives the Logs page the same words as the Call log", () => {
+    for (const [code, by] of [
+      ["tool_call_blocked", "policy"],
+      ["tool_result_blocked", "policy"],
+      ["tool_denied", "policy"],
+    ]) {
+      expect(deniedLayerOf({ error_code: code, metadata: { denied_by: by } })).toBe(
+        refuserLabel(code, by),
+      );
+    }
   });
 });

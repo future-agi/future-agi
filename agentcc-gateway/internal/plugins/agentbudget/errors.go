@@ -56,24 +56,72 @@ func ErrBudgetExhausted(scope string, requiredMicros, availableMicros int64) *mo
 		meta.RequiredUSD = usdPtr(requiredMicros)
 		msg = fmt.Sprintf("The run budget for %s has $%.6f left, which does not cover this call's worst-case cost ($%.6f). "+
 			"Raise the run's budget or start a new run.", scope, *meta.AvailableUSD, *meta.RequiredUSD)
-		if scope == "" {
-			msg = fmt.Sprintf("This call's budget (x-agentcc-budget-usd, $%.6f; it sent no run id, so the budget covers this call alone) "+
-				"does not cover its worst-case cost ($%.6f). Raise the budget, lower max_tokens or choose a cheaper model.",
-				*meta.AvailableUSD, *meta.RequiredUSD)
-		}
 	}
 	return models.ErrPaymentRequired(models.ErrTypePaymentRequired, CodeBudgetExhausted, msg, meta)
+}
+
+// errCallBudgetExhausted is ErrBudgetExhausted for a call that sent a budget and
+// no run id. lowerTokens is as in ErrCallCapExceeded.
+func errCallBudgetExhausted(requiredMicros, availableMicros int64, lowerTokens bool) *models.APIError {
+	err := ErrBudgetExhausted("", requiredMicros, availableMicros)
+	advice := "Raise the budget or choose a cheaper model."
+	if lowerTokens {
+		advice = "Raise the budget, lower max_tokens or choose a cheaper model."
+	}
+	err.Message = fmt.Sprintf("This call's budget (x-agentcc-budget-usd, $%.6f; it sent no run id, so the budget covers this call alone) "+
+		"does not cover its worst-case cost ($%.6f). %s", billing.MicrosToUSD(availableMicros), billing.MicrosToUSD(requiredMicros), advice)
+	return err
 }
 
 // ErrCallCapExceeded is the 402 for a call whose worst case is over its
 // per-call cap (max-cost-usd, budget-remaining-usd or the org's
 // managed_models.max_call_cost_usd) even with max_tokens clamped to 256.
-func ErrCallCapExceeded(scope string, requiredMicros, capMicros int64) *models.APIError {
+// lowerTokens says that a lower max_tokens can still fit the call; the remedy
+// hint is the same without it, as clients accept only that one.
+func ErrCallCapExceeded(scope string, requiredMicros, capMicros int64, lowerTokens bool) *models.APIError {
 	meta := runMeta(models.LimitSourceCallCap, remedyLowerTokens, scope)
 	meta.RequiredUSD, meta.AvailableUSD = usdPtr(max(requiredMicros, 0)), usdPtr(max(capMicros, 0))
+	advice := "Choose a cheaper model or raise the cap."
+	if lowerTokens {
+		advice = "Lower max_tokens, choose a cheaper model or raise the cap."
+	}
 	return models.ErrPaymentRequired(models.ErrTypePaymentRequired, CodeCallCapExceeded,
-		fmt.Sprintf("This call's worst-case cost ($%.6f) is over its per-call cap ($%.6f). "+
-			"Lower max_tokens, choose a cheaper model or raise the cap.", *meta.RequiredUSD, *meta.AvailableUSD), meta)
+		fmt.Sprintf("This call's worst-case cost ($%.6f) is over its per-call cap ($%.6f). %s",
+			*meta.RequiredUSD, *meta.AvailableUSD, advice), meta)
+}
+
+// explain adds to a refusal on the estimate e why e is high. With nothing
+// left (leftMicros) the estimate is not the reason, so it adds nothing.
+func (e estimate) explain(refusal *models.APIError, leftMicros int64) *models.APIError {
+	if refusal != nil && e.longPrompt && leftMicros > 0 && (refusal.Code == CodeBudgetExhausted || refusal.Code == CodeCallCapExceeded) {
+		refusal.Message = strings.TrimSuffix(refusal.Message, ".") + ". " + billing.LongPromptReason
+	}
+	return refusal
+}
+
+// maximumRefusal is the 402 of an attempt that can cost required, with available left of
+// the call's maximum. orgLimit says that the org's limit for credits is the one.
+func maximumRefusal(m *models.CallMaximum, required, available int64, orgLimit, lowerTokens bool) *models.APIError {
+	switch {
+	case orgLimit:
+		err := ErrCallCapExceeded(m.Scope, required, available, lowerTokens)
+		err.Message += " Your organization sets this cap (managed_models.max_call_cost_usd)."
+		return err
+	case !m.FromBudget:
+		return ErrCallCapExceeded(m.Scope, required, available, lowerTokens)
+	case m.Scope == "":
+		return errCallBudgetExhausted(required, available, lowerTokens)
+	}
+	return ErrBudgetExhausted(m.Scope, required, available)
+}
+
+// errCallCapUnknown is ErrCallCapUnenforceable for a model with a price, when
+// what is not known is another part of the most that the call can cost.
+func errCallCapUnknown(scope, model, what string) *models.APIError {
+	err := ErrCallCapUnenforceable(scope, model)
+	err.Message = fmt.Sprintf("The %s of model %q is not known, so the most that this call can cost is not known either, "+
+		"and its cost cap cannot be kept. Choose another model, or send the call without the cap.", what, model)
+	return err
 }
 
 // ErrCallCapUnenforceable is the 402 for a call to a model with no price
@@ -126,7 +174,7 @@ func ErrRunStopped(scope, reason string) *models.APIError {
 	meta := runMeta(models.LimitSourceRunStop, remedyStartNewRun, scope)
 	meta.Reason = reason
 	return models.ErrPaymentRequired(models.ErrTypePaymentRequired, CodeRunStopped,
-		"This run was stopped ("+reason+"). An Owner or Admin can resume it in Gateway > MCP > Tool calls, or with POST "+RunResumePath(scope)+". "+
+		"This run was stopped ("+reason+"). An Owner or Admin can resume it in Connectors & MCP > Analytics & tool calls > Call log, or with POST "+RunResumePath(scope)+". "+
 			"Or start a new run in a new run scope: a new x-agentcc-budget-scope if the run sends one, "+
 			"else a new x-agentcc-run-id (a runtime token pins the scope, so it needs a new token with a new budget_scope).", meta)
 }

@@ -36,13 +36,13 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 	// (resolveRoute, AnthropicMessages, and an async job's clone carries it),
 	// so this only ever fixes one for a request that reached dispatch without
 	// routing, from its state before any attempt (fallback_plan.go).
-	fixFallbackRoute(rc)
+	h.fixFallbackRoute(rc)
 	if rc.Flags.AdmissionDryRun != nil {
 		return provider, nil
 	}
 	// Fix the request's fallback route before any attempt or failover rewrites
 	// rc.Request.Model (no-op if routing already fixed it).
-	fixFallbackRoute(rc)
+	h.fixFallbackRoute(rc)
 
 	// Determine effective failover: org routing config takes priority over global.
 	effectiveFailover := h.effectiveFailover(orgCfg)
@@ -71,7 +71,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 		activeProvider := provider
 		err := h.retryRoutedCall(ctx, orgCfg, false, models.AttemptPrimary, nil, func(kind models.AttemptKind, previous error) error {
 			return h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, activeProvider, func() error {
-				attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, originalModel)
+				attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, rc.Model, originalModel)
 				defer attemptCancel()
 				var err error
 				resp, err = h.callChat(attemptCtx, rc, activeProvider, rc.Provider, kind, previous)
@@ -157,7 +157,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 				var fbResp *models.ChatCompletionResponse
 				fbCallErr := h.retryRoutedCall(ctx, orgCfg, false, fallbackKind(rc), lastErr, func(kind models.AttemptKind, previous error) error {
 					return h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, fbProvider, func() error {
-						attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, resolvedModel)
+						attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, fbModel, resolvedModel)
 						defer attemptCancel()
 						var err error
 						fbResp, err = h.callChat(attemptCtx, rc, fbProvider, fbProviderID, kind, previous)
@@ -302,15 +302,36 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 // sees every HTTP request they make for it.
 type dispatchTrace struct {
 	written, reused, answered atomic.Bool
+	wroteAt                   atomic.Pointer[time.Time] // of the latest send, once it is written
+	earlier                   atomic.Bool               // a send before the latest was at the upstream
+}
+
+// closedConnFails is the time in which a send on a connection that the upstream
+// had already closed fails. One that fails later was at the upstream.
+const closedConnFails = time.Second
+
+// atUpstream reports whether the latest send was taken by the upstream: it was
+// written on a fresh connection, or on a reused one that did not fail at once.
+func (d *dispatchTrace) atUpstream() bool {
+	at := d.wroteAt.Load()
+	return at != nil && (!d.reused.Load() || time.Since(*at) > closedConnFails)
 }
 
 // trace returns ctx observed by d.
 func (d *dispatchTrace) trace(ctx context.Context) context.Context {
 	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GetConn: func(string) { // the first send, or an adapter sends again
+			if d.atUpstream() {
+				d.earlier.Store(true)
+			}
+			d.wroteAt.Store(nil)
+		},
 		GotConn: func(info httptrace.GotConnInfo) { d.reused.Store(info.Reused) },
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			if info.Err == nil {
 				d.written.Store(true)
+				now := time.Now()
+				d.wroteAt.Store(&now)
 			}
 		},
 		GotFirstResponseByte: func() { d.answered.Store(true) },
@@ -320,14 +341,15 @@ func (d *dispatchTrace) trace(ctx context.Context) context.Context {
 // unanswered reports whether a call that ended with err on ctx (its attempt's
 // context, read before the attempt's finish releases it) was sent and ended
 // without an answer from the upstream, so what it used is unknown: the caller
-// left or a timeout cut it, or the transport failed after the send (once the
-// upstream began answering, or on a fresh connection: a reused idle one the
-// upstream had closed fails the same way without having taken the request).
+// left or a timeout cut it, or the transport failed after a send that was at the
+// upstream (atUpstream; a reused idle connection the upstream had closed fails
+// at once, without the upstream having taken the request). An answer that began
+// counts as sent: the connection can break before WroteRequest is seen.
 // An upstream status (a refusal, a 5xx, its own 408 or 504) is an answer, and
 // a call never written (a wait for an upstream slot, a refused dial) was never
 // dispatched.
 func (d *dispatchTrace) unanswered(ctx context.Context, err error) bool {
-	if err == nil || !d.written.Load() {
+	if err == nil || !d.written.Load() && !d.answered.Load() {
 		return false
 	}
 	outcome, class, origin := routing.AttemptResult(ctx, err)
@@ -337,7 +359,7 @@ func (d *dispatchTrace) unanswered(ctx context.Context, err error) bool {
 	case outcome == models.OutcomeTimeout:
 		return origin == models.OriginGateway
 	case class == models.ErrClassNetwork, class == models.ErrClassUnknown:
-		return d.answered.Load() || !d.reused.Load()
+		return d.answered.Load() || d.earlier.Load() || d.atUpstream()
 	}
 	return false
 }
@@ -347,10 +369,11 @@ func (d *dispatchTrace) unanswered(ctx context.Context, err error) bool {
 // (credits chargeAtHold) rather than voiding it or billing a visible-text
 // estimate, whatever the request's later attempts do
 // (Attempt.DispatchedWithoutUsage), and marks the request, whose latest
-// attempt it is (usage_unreadable). An attempt or a request on the caller's
-// own credentials is never marked.
+// attempt it is (usage_unreadable). On the caller's own credentials only the
+// attempt is marked (Attempt.Unanswered), for the call's maximum and its run.
 func markDispatchedWithoutUsage(rc *models.RequestContext, attemptID string) {
 	rc.UpdateAttempt(attemptID, func(a *models.Attempt) {
+		a.Unanswered = true
 		if a.CredentialType == models.CredentialManaged {
 			a.DispatchedWithoutUsage = true
 		}
@@ -377,7 +400,7 @@ func clearDispatchedWithoutUsage(rc *models.RequestContext) {
 // over its providers, which tries the chain on any error. key is the model
 // fo's router knows the request by.
 func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.RequestContext, fo, effective *routing.Failover, orgCfg *tenant.OrgConfig, of *orgFailover, key string) (providers.Provider, error) {
-	originalModel := rc.Request.Model
+	originalModel, routedProvider := rc.Request.Model, rc.Provider
 	originalOverride := rc.Flags.UpstreamOverride
 	originalGroupModel := rc.Flags.FallbackAccessGroupModel
 	orgID := rc.Metadata["org_id"]
@@ -429,7 +452,11 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 			// The model's own timeout (model_timeouts) bounds each attempt,
 			// as on the plain path: an attempt it cuts is a 504 the failover
 			// and the model fallbacks move on from.
-			attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, model)
+			asked := ""
+			if providerID == routedProvider && model == originalModel {
+				asked = rc.Model
+			}
+			attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, asked, model)
 			defer attemptCancel()
 			resp, err := h.callChat(attemptCtx, rc, p, providerID, kind, hops.lastErr)
 			err = wrapAttemptTimeout(ctx, attemptCtx, err)
@@ -532,7 +559,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 					}
 					var fbResp *models.ChatCompletionResponse
 					fbCallErr := h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, fbProvider, func() error {
-						attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, resolvedModel)
+						attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, fbModel, resolvedModel)
 						defer attemptCancel()
 						var err error
 						fbResp, err = h.callChat(attemptCtx, rc, fbProvider, fbProviderID, fallbackKind(rc), lastErr)
@@ -641,13 +668,17 @@ func (f *failoverHops) book(rc *models.RequestContext, providerID, model string)
 }
 
 // hopNames are the names a failover attempt sending model is judged on: none
-// new for the model routing judged (its provider is still judged), else
-// model, a target's model_override.
-func (f *failoverHops) hopNames(model string) []string {
+// new for the model routing judged or the requested model under its other
+// provider-prefixed/bare spelling (its provider is still judged), else model,
+// a target's model_override.
+func (f *failoverHops) hopNames(rc *models.RequestContext, providerID, model string) []string {
 	if f.judged != nil && model == f.judged.model {
 		return nil
 	}
-	return []string{model}
+	if routed := hopRouted(rc, providerID, model, ""); routed != "" {
+		return []string{routed}
+	}
+	return nil
 }
 
 // next returns the kind of the attempt about to be made on model at
@@ -695,7 +726,7 @@ func (f *failoverHops) admit(h *Handlers, rc *models.RequestContext, orgCfg *ten
 	}
 	// The full routed check on the hop's model and provider (OME-1057),
 	// before its eligibility verdict and hold.
-	if err := h.hopPolicyRefusal(rc, providerID, f.hopNames(model)...); err != nil {
+	if err := h.hopPolicyRefusal(rc, providerID, f.hopNames(rc, providerID, model)...); err != nil {
 		h.recordSkippedHop(rc, kind, models.ReasonPolicy, providerID, model)
 		f.lastErr = routing.SkipHop(f.lastErr, models.ReasonPolicy)
 		return false

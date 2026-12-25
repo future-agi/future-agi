@@ -9,7 +9,6 @@ package server
 // cross-mode mirroring to provider keys only.
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -55,8 +54,9 @@ func (r *mixedHopRecord) snapshot() ([]models.Attempt, int, []models.SkippedHop)
 }
 
 // captureLogs returns what the gateway logged while fn ran.
+// safeBuffer guards concurrent writes from background provider goroutines.
 func captureLogs(fn func()) string {
-	var logs bytes.Buffer
+	var logs safeBuffer
 	orig := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	defer slog.SetDefault(orig)

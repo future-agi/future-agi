@@ -29,6 +29,9 @@ const saveError = (error) =>
     ? new Error("The sandbox went to sleep. Resume it and save again.")
     : error;
 
+/** How often Save starts again when the file changes while it is written. */
+const SAVE_ROUNDS = 3;
+
 const isText = (file) => file?.encoding === "utf8" && !file.truncated;
 
 /** A draft over a file's current text. */
@@ -70,7 +73,9 @@ function mayReplace(draft, now) {
  *
  * Text that is not saved is kept (lib/fileDrafts) until it is saved or
  * discarded. Save reads the file again first: when it changed in the sandbox
- * since Edit was pressed, nothing is written and the person decides.
+ * since Edit was pressed, nothing is written and the person decides. The write
+ * itself replaces only the file just read, so of two people who save at the
+ * same moment the second one decides too.
  */
 export default function FileViewer({
   sandboxId,
@@ -113,22 +118,40 @@ export default function FileViewer({
     sandboxId,
     path,
     async (api, sent) => {
-      const now = await readFile(api, sandboxId, path).catch((error) => {
-        if (error?.pathGone) return null;
-        throw saveError(error);
-      });
-      if (!mayReplace(sent, now)) {
-        setFound({ now, at: Date.now() });
-        return { file: now, saved: false };
+      for (let round = 1; round <= SAVE_ROUNDS; round += 1) {
+        const now = await readFile(api, sandboxId, path).catch((error) => {
+          if (error?.pathGone) return null;
+          throw saveError(error);
+        });
+        if (!mayReplace(sent, now)) {
+          setFound({ now, at: Date.now() });
+          return { file: now, saved: false };
+        }
+        // The line ends are the file's own, also when they changed meanwhile.
+        const crlf = isText(now) ? usesCrlf(now.content) : sent.crlf;
+        const content = fromEditorText(sent.text, crlf);
+        // Only over the file just read: somebody else may save at this moment.
+        const written = await api
+          .writeFile(sandboxId, path, content, now)
+          .catch((error) => {
+            if (error?.code === "file_changed") return null;
+            throw error;
+          });
+        if (written)
+          return {
+            file: {
+              ...written,
+              path,
+              encoding: "utf8",
+              content,
+              truncated: false,
+            },
+            saved: true,
+          };
       }
-      // The line ends are the file's own, also when they changed meanwhile.
-      const crlf = isText(now) ? usesCrlf(now.content) : sent.crlf;
-      const content = fromEditorText(sent.text, crlf);
-      const written = await api.writeFile(sandboxId, path, content);
-      return {
-        file: { ...written, path, encoding: "utf8", content, truncated: false },
-        saved: true,
-      };
+      throw new Error(
+        "The file keeps changing in the sandbox, so it was not saved. Save again in a moment.",
+      );
     },
     {
       onSaved: (now, sent) => {
@@ -193,6 +216,11 @@ export default function FileViewer({
   };
 
   const data = file.data;
+  // `bytes` is what was read; of a large file that is only its beginning.
+  const wholeSize =
+    data?.truncated && typeof size === "number" && size > data.bytes
+      ? size
+      : data?.bytes;
   const text = data?.encoding === "utf8" ? data.content : null;
 
   let body;
@@ -239,7 +267,7 @@ export default function FileViewer({
   else if (text === null) {
     body = (
       <Typography typography="s1" color="text.secondary">
-        Binary file ({formatBytes(data?.bytes)}). It isn&apos;t shown here
+        Binary file ({formatBytes(wholeSize)}). It isn&apos;t shown here
         {canDownload ? "; download it to open it on your computer." : "."}
       </Typography>
     );
@@ -290,9 +318,11 @@ export default function FileViewer({
           </Typography>
           {data && !editing && (
             <Typography typography="s2" color="text.secondary">
-              {formatBytes(data.bytes)} · modified{" "}
+              {formatBytes(wholeSize)} · modified{" "}
               {formatDateTime(data.modifiedAt)}
-              {data.truncated ? " · showing the first part only" : ""}
+              {data.truncated
+                ? ` · showing the first ${formatBytes(data.bytes)}`
+                : ""}
             </Typography>
           )}
           {editing && isDirty(draft) && (
@@ -324,21 +354,33 @@ export default function FileViewer({
           </LoadingButton>
         )}
         {canEdit && !editing && (text !== null || isNew) && !file.error && (
-          <Button
-            size="small"
-            variant="outlined"
-            color="inherit"
-            onClick={() => {
-              setSaved(null);
-              setFound(null);
-              save.reset();
-              change(text === null ? NEW_FILE : draftOver(text));
-            }}
-            disabled={data?.truncated}
-            data-testid="file-edit"
-          >
-            Edit
-          </Button>
+          <>
+            {data?.truncated && (
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                data-testid="file-too-large"
+              >
+                Too large to edit here. Download it, or change it with a
+                command.
+              </Typography>
+            )}
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              onClick={() => {
+                setSaved(null);
+                setFound(null);
+                save.reset();
+                change(text === null ? NEW_FILE : draftOver(text));
+              }}
+              disabled={data?.truncated}
+              data-testid="file-edit"
+            >
+              Edit
+            </Button>
+          </>
         )}
         {editing && (
           <Box sx={{ display: "flex", gap: 1 }}>

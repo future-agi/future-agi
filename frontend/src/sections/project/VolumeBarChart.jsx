@@ -1,7 +1,37 @@
 import { Box, Typography, useTheme } from "@mui/material";
 import PropTypes from "prop-types";
 import { useMemo, useState } from "react";
-import { format, subDays } from "date-fns";
+
+const UTC_MONTH_NAMES = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+/**
+ * Format the UTC calendar day for a 30-day volume bar anchored on UTC today
+ * (index 29), matching the backend's UTC daily buckets in every timezone.
+ */
+export function formatVolumeUtcDayLabel(idx, now = new Date(), totalDays = 30) {
+  const daysBack = totalDays - 1 - idx;
+  const utcDay = new Date(
+    Date.UTC(
+      now.getUTCFullYear(),
+      now.getUTCMonth(),
+      now.getUTCDate() - daysBack,
+    ),
+  );
+  return `${UTC_MONTH_NAMES[utcDay.getUTCMonth()]} ${utcDay.getUTCDate()}`;
+}
 
 /**
  * Minimal bar chart for 30-day trace volume.
@@ -21,10 +51,10 @@ const VolumeBarChart = ({
   );
 
   const days = useMemo(() => {
-    const today = new Date();
+    const now = new Date();
     return dailyVolume.map((val, idx) => ({
       value: val || 0,
-      label: format(subDays(today, 29 - idx), "MMM d"),
+      label: formatVolumeUtcDayLabel(idx, now),
     }));
   }, [dailyVolume]);
 

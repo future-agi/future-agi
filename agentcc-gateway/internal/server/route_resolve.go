@@ -236,7 +236,7 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 	// The route is chosen: fix the identity the request's fallback plan is
 	// resolved for, before admission judges that plan and before any attempt
 	// (fallback_plan.go).
-	fixFallbackRoute(rc)
+	h.fixFallbackRoute(rc)
 	// An auto-chosen route passed as a candidate; it is judged again as the
 	// route, so it takes its verdict's endpoint set and data policy.
 	if v := h.checkEligibility(rc, orgCfg, rc.Provider, rc.Request.Model, provider); v != nil {

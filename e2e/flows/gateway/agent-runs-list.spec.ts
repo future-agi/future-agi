@@ -16,6 +16,10 @@ const UI_READY = 60_000;
 // One page of request logs is 200 rows, so the busy run is longer than that.
 const BUSY_CALLS = 230;
 const BATCH = 100;
+// The Runs page shows 50 runs at a time, so these fill one page and start a
+// second.
+const TEAM_RUNS = 53;
+const PAGE = 50;
 
 interface Run {
   run_id: string;
@@ -37,6 +41,7 @@ test(
         `deliver ${BUSY_CALLS} logged requests of one run, then 2 older ones of another run`,
         "open Runs and see both runs with their request counts",
         "search for the quiet agent and see only its run",
+        `page through the ${TEAM_RUNS} runs of a team while one of them goes on working, and see each run once`,
         "open the busy run by its id and read its summary",
       ],
       backendChecks: [
@@ -52,6 +57,11 @@ test(
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const busy = { runId: `e2e-busy-${suffix}`, agentId: `e2e-busy-agent-${suffix}` };
     const quiet = { runId: `e2e-quiet-${suffix}`, agentId: `e2e-quiet-agent-${suffix}` };
+    const teamName = `e2e-team-${suffix}`;
+    const team = Array.from({ length: TEAM_RUNS }, (_, i) => ({
+      runId: `${teamName}-run-${String(i).padStart(2, "0")}`,
+      agentId: teamName,
+    }));
     await testInfo.attach("agent-runs-identity", {
       body: JSON.stringify({ organizationId: actor.organizationId, busy, quiet }),
       contentType: "application/json",
@@ -90,24 +100,26 @@ test(
       entry(quiet, 1, 601_000),
     ];
 
-    await test.step("Storage: every request is stored", async () => {
-      for (let start = 0; start < logs.length; start += BATCH) {
+    const store = async (entries: ReturnType<typeof entry>[]) => {
+      for (let start = 0; start < entries.length; start += BATCH) {
         const res = await req.post(`${E2E.apiUrl}${LOGS_WEBHOOK_PATH}`, {
           headers: { "X-Webhook-Secret": WEBHOOK_SECRET },
-          data: { logs: logs.slice(start, start + BATCH) },
+          data: { logs: entries.slice(start, start + BATCH) },
         });
         expect(res.status(), await res.text()).toBe(200);
       }
       await expect
         .poll(async () => {
           const [stored] = await probe.pg<{ n: string }>(
-            "SELECT count(*) AS n FROM agentcc_request_log WHERE organization_id = $1 AND agent_run_id = ANY($2)",
-            [actor.organizationId, [busy.runId, quiet.runId]],
+            "SELECT count(*) AS n FROM agentcc_request_log WHERE organization_id = $1 AND request_id = ANY($2)",
+            [actor.organizationId, entries.map((log) => log.request_id)],
           );
           return Number(stored.n);
         }, LOG_VISIBLE)
-        .toBe(logs.length);
-    });
+        .toBe(entries.length);
+    };
+
+    await test.step("Storage: every request is stored", () => store(logs));
 
     await test.step("API: both runs are listed with all of their requests", async () => {
       const listed = await actor.api.get<{ results: Run[] }>(RUNS_PATH, {
@@ -145,6 +157,40 @@ test(
         .fill(quiet.agentId);
       await expect(row(busy.agentId)).toHaveCount(0, { timeout: UI_READY });
       await expect(row(quiet.agentId)).toHaveCount(1);
+    });
+
+    await test.step("UI: paging shows each run once while one goes on working", async () => {
+      await store(team.map((run, i) => entry(run, 0, 1_000_000 + i * 1000)));
+      const answered = async (pageNumber: number) => {
+        const response = await page.waitForResponse((res) => {
+          const { pathname, searchParams } = new URL(res.url());
+          return (
+            pathname.endsWith(RUNS_PATH) &&
+            searchParams.get("search") === teamName &&
+            searchParams.get("page") === String(pageNumber)
+          );
+        });
+        const { results } = (await response.json()) as { results: Run[] };
+        return results.map((run) => run.run_id);
+      };
+      const first = answered(1);
+      await page
+        .getByLabel("Search by run, agent, step or model")
+        .fill(teamName);
+      const shown = await first;
+      expect(shown).toHaveLength(PAGE);
+
+      // The run at the end of page 2 makes the newest request of all.
+      await store([entry(team[TEAM_RUNS - 1], 1, 0)]);
+      const second = answered(2);
+      await page.getByRole("button", { name: /next page/i }).click();
+      expect([...shown, ...(await second)]).toEqual(
+        team.map((run) => run.runId),
+      );
+      await expect(row(teamName)).toHaveCount(TEAM_RUNS - PAGE);
+      await expect(
+        page.getByText(`${TEAM_RUNS} matching runs in the last 7 days, as of`),
+      ).toBeVisible();
     });
 
     await test.step("UI: the opened run counts all of its requests", async () => {

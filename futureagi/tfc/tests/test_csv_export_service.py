@@ -119,6 +119,7 @@ def test_agentcc_export_csv_uses_shared_service_and_escapes_cells() -> None:
         user_id="+user-1",
         session_id="sess-1",
         routing_strategy="default",
+        failed_attempt_rows=[],
     )
 
     class _FakeQS:
@@ -143,7 +144,9 @@ def test_agentcc_export_csv_enforces_max_export_rows() -> None:
     class _FakeQS:
         def iterator(self, chunk_size: int = 1000):
             for idx in range(5):
-                yield SimpleNamespace(request_id=f"req-{idx}", cost=0)
+                yield SimpleNamespace(
+                    request_id=f"req-{idx}", cost=0, failed_attempt_rows=[]
+                )
 
     with (
         patch.object(agentcc_export, "MAX_EXPORT_ROWS", 2),
@@ -175,6 +178,7 @@ def test_agentcc_export_json_streams_one_array() -> None:
         user_id="u1",
         session_id="s1",
         routing_strategy="primary",
+        failed_attempt_rows=[],
     )
 
     class _FakeQS:

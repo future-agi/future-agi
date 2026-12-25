@@ -457,6 +457,34 @@ describe("Run tab on a hibernated sandbox", () => {
     expect(screen.getByTestId("run-resume-note")).toBeInTheDocument();
   });
 
+  it("names the plan when a resume is refused at the plan's limit", async () => {
+    const api = fakeApi({
+      get: vi.fn(async () => asleep()),
+      list: vi.fn(async () => ({
+        sandboxes: [asleep()],
+        caps: { ...CAPS, maxActiveSandboxes: 5, limitedBy: "plan" },
+      })),
+      exec: vi.fn(() => ({
+        close: vi.fn(),
+        done: Promise.resolve({
+          ok: false,
+          state: "error",
+          status: 409,
+          code: "conflict",
+          reason: "quota_exceeded",
+          message: "The limit is reached.",
+        }),
+      })),
+    });
+    await openRun(api);
+    type("run-command", "ls");
+    fireEvent.click(screen.getByTestId("run-submit"));
+    // None runs in this workspace: the plan counts the others too.
+    expect(await screen.findByTestId("run-error")).toHaveTextContent(
+      "You are at the limit of your plan: 5 running sandboxes, in all workspaces of your organization together. Hibernate or delete one, then run the command again.",
+    );
+  });
+
   it("shows any other refused resume in the sandbox's own words", async () => {
     const message =
       "This server is busy right now, so the sandbox was not started. Try again in a few minutes.";
@@ -587,6 +615,50 @@ describe("Run tab working folder", () => {
       ),
     );
     expect(screen.queryByText(/No folder \/workspace\/nope\/here/)).toBeNull();
+  });
+
+  it("says the same when the folder above it is missing too", async () => {
+    const { exec } = controlledExec();
+    const listFiles = vi.fn(async (_id, path) => {
+      if (path)
+        throw new OmegaError({
+          state: "error",
+          status: 404,
+          code: "not_found",
+          message: "The requested folder was not found.",
+        });
+      return { path, entries: [] };
+    });
+    await openRun(fakeApi({ exec, listFiles }));
+    fireEvent.click(screen.getByTestId("run-options-toggle"));
+    type("run-cwd", "reports/2026");
+    type("run-command", "ls");
+    fireEvent.click(screen.getByTestId("run-submit"));
+    expect(
+      await screen.findByText(
+        "No folder /workspace/reports/2026 in this sandbox. Make it first, for example with mkdir -p reports/2026",
+      ),
+    ).toBeInTheDocument();
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it("does not blame the folder when the sandbox itself is gone", async () => {
+    const { exec } = controlledExec();
+    const listFiles = vi.fn(async () => {
+      throw new OmegaError({
+        state: "error",
+        status: 404,
+        code: "not_found",
+        message: "Sandbox not found.",
+      });
+    });
+    await openRun(fakeApi({ exec, listFiles }));
+    fireEvent.click(screen.getByTestId("run-options-toggle"));
+    type("run-cwd", "reports/2026");
+    type("run-command", "ls");
+    fireEvent.click(screen.getByTestId("run-submit"));
+    await waitFor(() => expect(exec).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(/No folder/)).toBeNull();
   });
 
   it("leaves the command to EE when the folder check itself fails", async () => {

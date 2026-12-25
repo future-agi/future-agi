@@ -5,6 +5,7 @@ import {
   WORKSPACE_ADMIN,
   workspaceAdminWho,
 } from "./recipients";
+import { limitReached } from "./runningLimit";
 
 /**
  * Future AGI's words for why a template, or any create at all, is not offered.
@@ -420,10 +421,17 @@ export function createRefusalText(refusal) {
  * or a resume past the cap with 409 quota_exceeded. The page is at the cap
  * when the sandboxes it can see reach the limit; the workspace's own count is
  * at least that, so "at its limit" holds for a member who sees only their own.
+ * `limit` is of runningLimit.js: a plan counts more than this workspace.
  */
-export function capReason(max) {
-  return `This workspace is at its limit of ${max} running sandbox${max === 1 ? "" : "es"}. Hibernate or delete one to start another; hibernated and paused sandboxes don't count.`;
-}
+export const capReason = (limit, { own, others = 0 } = {}) =>
+  limitReached(
+    limit,
+    others === 0
+      ? "Hibernate or delete one to start another; hibernated and paused sandboxes don't count."
+      : own > 0
+        ? "Hibernate or delete one of yours, or ask an owner or admin to stop another."
+        : "None of them is yours: ask an owner or admin to stop one.",
+  );
 
 /** The code EE answers with when sandboxes can't run on this deployment. */
 export const SANDBOXES_UNAVAILABLE = "sandboxes_unavailable";
@@ -499,15 +507,28 @@ export function isSandboxesOff(error) {
   );
 }
 
+/**
+ * 402: the organization has no credit left, or its account is on hold. The
+ * server's sentence says which; an older server sends only a code word.
+ */
+export const isOutOfCredit = (error) => error?.status === 402;
+const outOfCreditText = (error) =>
+  /\s/.test(error.message || "")
+    ? error.message
+    : "Your organization has no credit left, so nothing was started. An owner can add credit or choose a plan.";
+
 /** The message for a failed create, resume or restore, in words that fit it. */
 export function sandboxErrorText(error) {
   if (!error) return null;
+  if (isOutOfCredit(error)) return outOfCreditText(error);
   if (
     error.code === SANDBOXES_UNAVAILABLE &&
     NETWORK_ON_REASONS.has(error.reason)
   ) {
     return "Sandboxes with the network on can't start on this deployment right now, so nothing was started. Sandboxes with the network off are not affected.";
   }
+  if (error.detail?.managedCode === "content_too_large")
+    return "This sandbox holds more files than can be copied or saved at once. Delete large files you no longer need, then try again.";
   return error.message;
 }
 
@@ -522,7 +543,11 @@ export const PAUSE_HELPER =
  * next step.
  */
 export const PAUSE_UNAVAILABLE_TEXT =
-  "Pausing isn't available on this deployment. Hibernate instead: it stops this sandbox and keeps its files, and Resume starts it again.";
+  "Pausing isn't available on this deployment. Hibernate instead: it ends the programs running in this sandbox and keeps its files, and Resume starts it again.";
+
+/** Said once a sandbox is hibernated: a job that ran in it does not go on. */
+export const hibernatedText = (name) =>
+  `Hibernated ${name}. Programs that ran in it have ended; its files are kept.`;
 
 /** True when EE refused a Pause because the deployment has pause turned off. */
 export function isPauseUnavailable(error) {
@@ -594,7 +619,7 @@ export function pauseErrorText(error, state) {
 
 /** The message for a failed Resume: the running-sandbox limit gets its own words. */
 export function resumeErrorText(error) {
-  if (error?.code === "quota_exceeded") {
+  if (error?.code === "quota_exceeded" && !isOutOfCredit(error)) {
     return "You're at your running-sandbox limit. Stop or hibernate another sandbox, then resume this one.";
   }
   return sandboxErrorText(error);

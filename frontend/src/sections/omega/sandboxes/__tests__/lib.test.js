@@ -16,6 +16,7 @@ import {
   startExec,
 } from "../lib/execOutput";
 import {
+  formatBytes,
   formatDuration,
   formatExactTime,
   formatLimits,
@@ -168,7 +169,10 @@ describe("exec output (unit)", () => {
   });
 
   it("says a command on a hibernated sandbox waits for it to resume, then runs as any other", () => {
-    const waking = startExec("echo woke", { waking: true, runningLimit: 4 });
+    const waking = startExec("echo woke", {
+      waking: true,
+      runningLimit: { max: 4, by: "server" },
+    });
     expect(describeOutcome(waking)).toBe("Resuming the sandbox…");
     const running = applyExecEvent(waking, {
       event: "started",
@@ -187,8 +191,11 @@ describe("exec output (unit)", () => {
       message:
         "Sandbox is hibernated and could not resume for this call: This workspace already has 4 active sandboxes (the limit is 4). Hibernate or destroy one first. Then retry this call.",
     };
-    const waking = (runningLimit) =>
-      startExec("ls", { waking: true, runningLimit });
+    const waking = (max, by = "server") =>
+      startExec("ls", {
+        waking: true,
+        runningLimit: max === null ? null : { max, by },
+      });
     expect(applyExecEnd(waking(4), atCap)).toMatchObject({
       status: "failed",
       error:
@@ -196,6 +203,12 @@ describe("exec output (unit)", () => {
     });
     expect(applyExecEnd(waking(1), atCap).error).toBe(
       "The sandbox couldn't resume, so the command didn't run. This workspace is at its limit of 1 running sandbox. Hibernate or delete one, then run the command again.",
+    );
+    expect(applyExecEnd(waking(5, "plan"), atCap).error).toBe(
+      "The sandbox couldn't resume, so the command didn't run. You are at the limit of your plan: 5 running sandboxes, in all workspaces of your organization together. Hibernate or delete one, then run the command again.",
+    );
+    expect(applyExecEnd(waking(0, "plan"), atCap).error).toBe(
+      "The sandbox couldn't resume, so the command didn't run. Your plan allows no running sandboxes.",
     );
     expect(applyExecEnd(waking(null), atCap).error).toBe(
       "The sandbox couldn't resume, so the command didn't run. This workspace is at its limit of running sandboxes. Hibernate or delete one, then run the command again.",
@@ -220,11 +233,24 @@ describe("format and links (unit)", () => {
     expect(formatLimits({ cpus: 0.5, memoryMb: 2048 })).toBe("0.5 CPU · 2 GiB");
     expect(formatLimits(null)).toBe("—");
     expect(formatDuration(5400)).toBe("1 h 30 min");
+    // Rounded as a whole, so no unit ever reaches the next one.
+    expect(formatDuration(59 * 60 + 40)).toBe("1 h");
+    expect(formatDuration(3 * 3600 + 59 * 60 + 40)).toBe("4 h");
+    expect(formatDuration(23 * 3600 + 59 * 60 + 40)).toBe("1 d");
+    expect(formatDuration(6 * 86400 + 23 * 3600 + 40 * 60)).toBe("7 d");
+    expect(formatDuration(3 * 3600 + 59 * 60 + 20)).toBe("3 h 59 min");
+    expect(formatDuration(26 * 3600)).toBe("1 d 2 h");
     expect(timeAgo("2026-10-13T11:55:00Z", now)).toBe("5 min ago");
     expect(hibernatesIn("2026-10-13T12:28:00Z", now)).toBe("in 28 min");
     expect(hibernatesIn(undefined, now)).toBe("—");
     expect(verbLabel("sandbox.file.write")).toBe("Wrote a file");
-    expect(verbLabel("sandbox.future")).toBe("sandbox.future");
+    expect(verbLabel("sandbox.file.write", false)).toBe(
+      "Tried to write a file",
+    );
+    expect(verbLabel("sandbox.future")).toBe("Other activity");
+    expect(verbLabel("constructor")).toBe("Other activity");
+    expect(formatBytes(5 * 1024 ** 3)).toBe("5 GiB");
+    expect(formatBytes(1023 * 1024 ** 2)).toBe("1023 MiB");
   });
 
   it("gives the exact time with its time zone, for the hover on a relative time", () => {

@@ -11,7 +11,7 @@ import (
 
 // A price step or a dear kind of output raises the hold of a call, because it
 // may apply. A call that was sent and never answered shows no such use, so it
-// is charged what the same call is held for at the base text prices.
+// is charged the estimate of the same call at the base text prices.
 func TestUnansweredCallIsNotChargedForAPriceThatMayNotHaveApplied(t *testing.T) {
 	base := models.PriceCard{Prompt: 1e-6, Completion: 2e-6, Source: models.PriceSourceCatalog}
 	dear := models.PriceCard{Prompt: 5e-6, Completion: 9e-6}
@@ -71,8 +71,8 @@ func TestUnansweredCallIsNotChargedForAPriceThatMayNotHaveApplied(t *testing.T) 
 	} {
 		for _, maxTokens := range []int{0, 1000} {
 			held, charged := send(t, tc.set, tc.content, maxTokens)
-			_, want := send(t, tc.plain, tc.content, maxTokens)
-			if want == 0 || charged != want || held > charged != tc.raised {
+			plain, want := send(t, tc.plain, tc.content, maxTokens)
+			if want == 0 || charged != want || held <= charged || held > plain != tc.raised {
 				t.Errorf("%s, max_tokens %d: held %d and charged %d, want a charge of %d", tc.name, maxTokens, held, charged, want)
 			}
 		}

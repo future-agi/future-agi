@@ -2213,10 +2213,10 @@ MANAGED_REFUSAL_ERROR_CODES.update(
             "x-agentcc-budget-scope header if the run sends one, else a new "
             "x-agentcc-run-id header. An agent on an Agent runtime token needs a new "
             "token with a new budget scope, because the token fixes the scope. Or an "
-            "Owner or Admin can resume this run in Gateway > MCP > Tool calls, or with "
-            "POST /agentcc/mcp/runs/<run scope>/resume/. Resuming reopens the run with "
-            "a fresh tool-call allowance; it doesn't clear the run's model or tool "
-            "budgets."
+            "Owner or Admin can resume this run in Connectors & MCP > Analytics & "
+            "tool calls > Call log, or with POST /agentcc/mcp/runs/<run scope>/"
+            "resume/. Resuming reopens the run with a fresh tool-call allowance; it "
+            "doesn't clear the run's model or tool budgets."
         ],
         "MANAGED_BUDGET_STATE_UNAVAILABLE": [
             "The budget state could not be checked. Ask an administrator to check "

@@ -519,11 +519,15 @@ func (p *CodexUpstreamProvider) doRequest(ctx context.Context, req *models.ChatC
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer resp.Body.Close()
-		_, _ = io.ReadAll(io.LimitReader(resp.Body, 4096))
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		code := "codex_upstream_error"
+		if resp.StatusCode == http.StatusTooManyRequests && codexPlanUsedUp(body, resp.Header) {
+			code = "codex_quota_exceeded"
+		}
 		return nil, payload.Model, &models.APIError{
 			Status:         resp.StatusCode,
 			UpstreamStatus: resp.StatusCode,
-			Code:           "codex_upstream_error",
+			Code:           code,
 			Message:        fmt.Sprintf("OpenAI Codex upstream returned HTTP %d", resp.StatusCode),
 		}
 	}
@@ -741,6 +745,9 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 			var ev codexSSEEvent
 			if json.Unmarshal([]byte(data), &ev) != nil {
 				continue
+			}
+			if common.ResponsesModelBegun(ev.Type) {
+				models.StreamStarted(ctx)
 			}
 			switch ev.Type {
 			case "response.created":
@@ -960,6 +967,19 @@ type codexSSEError struct {
 	Message string `json:"message,omitempty"`
 }
 
+// codexPlanUsedUp reports whether a 429 says that the plan's usage limit is
+// reached. Codex also has limits for some models only, and names the reached one
+// in a header: "codex_<name>" is such a limit, anything else the plan's.
+func codexPlanUsedUp(body []byte, h http.Header) bool {
+	var answer struct {
+		Error struct {
+			Type string `json:"type"`
+		} `json:"error"`
+	}
+	limit := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(h.Get("x-codex-active-limit"))), "-", "_")
+	return json.Unmarshal(body, &answer) == nil && answer.Error.Type == "usage_limit_reached" && !strings.HasPrefix(limit, "codex_")
+}
+
 // sanitizeCodexStreamError maps upstream Codex SSE error payloads to safe,
 // generic error codes and fixed messages. Raw upstream error text is NEVER
 // echoed to callers because it can expose a shared account owner's email,
@@ -1054,9 +1074,9 @@ func codexIncompleteFinishReason(resp *codexResponseBody) string {
 }
 
 type codexUsage struct {
-	InputTokens        int `json:"input_tokens"`
-	OutputTokens       int `json:"output_tokens"`
-	TotalTokens        int `json:"total_tokens"`
+	InputTokens        *int `json:"input_tokens"`
+	OutputTokens       *int `json:"output_tokens"`
+	TotalTokens        int  `json:"total_tokens"`
 	InputTokensDetails *struct {
 		CachedTokens int `json:"cached_tokens"`
 	} `json:"input_tokens_details,omitempty"`
@@ -1066,14 +1086,9 @@ func codexUsageToModelUsage(u *codexUsage) *models.Usage {
 	if u == nil {
 		return nil
 	}
-	total := u.TotalTokens
-	if total == 0 {
-		total = u.InputTokens + u.OutputTokens
-	}
-	out := &models.Usage{
-		PromptTokens:     u.InputTokens,
-		CompletionTokens: u.OutputTokens,
-		TotalTokens:      total,
+	out := models.NewUsage(u.InputTokens, u.OutputTokens) // counts that were reported, not estimated
+	if u.TotalTokens != 0 {
+		out.TotalTokens = u.TotalTokens
 	}
 	if u.InputTokensDetails != nil && u.InputTokensDetails.CachedTokens > 0 {
 		out.PromptDetails.CachedTokens = u.InputTokensDetails.CachedTokens

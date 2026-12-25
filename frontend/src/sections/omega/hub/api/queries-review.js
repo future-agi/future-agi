@@ -2,7 +2,14 @@
 // server enforces every action regardless.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { hubDelete, hubGet, hubGetBlob, hubGetText, hubPost } from "./client";
+import {
+  hubDelete,
+  hubGet,
+  hubGetBlob,
+  hubGetFresh,
+  hubGetText,
+  hubPost,
+} from "./client";
 import { hubApi } from "./endpoints";
 import { hubKeys, noRetryOn4xx, quiet } from "./queries-catalog";
 
@@ -70,9 +77,15 @@ export const useReviewReports = (status = "open", enabled = true) =>
 export const useReviewPicks = (enabled = true) =>
   useRead(reviewKeys.picks(), () => hubGet(R.picks), { enabled });
 
+// While a longer list or another search loads, the rows on the page stay. The
+// other tab is another list, so its rows are never shown for this one.
 export const useReviewPublishers = (params, enabled = true) =>
   useRead(reviewKeys.publishers(params), () => hubGet(R.publishers, params), {
     enabled,
+    placeholderData: (rows, query) =>
+      query?.queryKey[3]?.verification === params.verification
+        ? rows
+        : undefined,
   });
 
 export const useReviewBlocklist = (enabled = true) =>
@@ -146,11 +159,47 @@ export const useEntryAction = (publisher, name) =>
     [publicAll],
   );
 
+// The browser may keep the answer "removed" from before the restore. So the
+// entry is asked for past that store first, then the page reads everything
+// again; also when somebody else had changed the entry in the meantime.
+// `onRefused` hears of a refusal before that, because the page then draws anew.
+export const useRestoreEntry = (publisher, name, onRefused) => {
+  const client = useQueryClient();
+  const readAgain = async () => {
+    await hubGetFresh(hubApi.entry(publisher, name)).catch(() => undefined);
+    await client.invalidateQueries({ queryKey: publicAll });
+  };
+  return useMutation({
+    mutationFn: (data) =>
+      hubPost(R.entryAction(publisher, name, "restore"), data),
+    meta: quiet,
+    onSuccess: readAgain,
+    onError: (error) => {
+      onRefused(error.message);
+      return error?.status === 409 ? readAgain() : undefined;
+    },
+  });
+};
+
+// Refused: somebody else changed the version or the entry after the page was
+// read, so the page reads them again.
+const useVersionAction = (post) => {
+  const client = useQueryClient();
+  return useReviewMutation(post, [publicAll], (error) => {
+    if (error?.status === 409) {
+      client.invalidateQueries({ queryKey: publicAll });
+    }
+  });
+};
+
 export const useMaintainerYank = (publisher, name) =>
-  useReviewMutation(
-    ({ version, reason }) =>
-      hubPost(R.yank(publisher, name, version), { reason }),
-    [publicAll],
+  useVersionAction(({ version, reason }) =>
+    hubPost(R.yank(publisher, name, version), { reason }),
+  );
+
+export const useMaintainerUnyank = (publisher, name) =>
+  useVersionAction(({ version, note }) =>
+    hubPost(R.unyank(publisher, name, version), { note }),
   );
 
 export const useAddPick = () =>
@@ -180,10 +229,3 @@ export const useAddBlock = () =>
 
 export const useLiftBlock = () =>
   useReviewMutation((id) => hubPost(R.liftBlock(id)), [reviewKeys.blocklist()]);
-
-export const useMaintainerUnyank = (publisher, name) =>
-  useReviewMutation(
-    ({ version, note }) =>
-      hubPost(R.unyank(publisher, name, version), { note }),
-    [publicAll],
-  );

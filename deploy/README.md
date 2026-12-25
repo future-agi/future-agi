@@ -1166,6 +1166,10 @@ names the service that does not run and exits with 1; Future AGI keeps running.
   adds a file that is there, as the last one. If you make the file later, or
   your own setting leaves it out, add `:docker-compose.override.yml` to
   `COMPOSE_FILE` yourself; until then the installer says that it is not used.
+- **What the installer leaves off:** sandboxes, and their internet access
+  ([Sandboxes on Omega EE](../INSTALLATION.md#sandboxes-on-omega-ee-optional)),
+  and on Standalone the approval of tool calls
+  ([Tool approvals on Standalone](../INSTALLATION.md#tool-approvals-on-standalone)).
 - **Take Omega out:** remove the Omega overlay from `COMPOSE_FILE` and the
   `omega`, `omega-console-bundle` and `omega-ee` entries from
   `COMPOSE_PROFILES`, then run the Compose command `up -d --remove-orphans`.

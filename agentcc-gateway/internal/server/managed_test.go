@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -45,6 +46,8 @@ type recordingUpstream struct {
 	auths         []string
 	providerPrefs []json.RawMessage
 	modalities    [][]string
+	maxTokens     []int        // the output limit each call carried, 0 for none
+	body          string       // of the last call, as sent
 	status        atomic.Int32 // non-zero: reply with this status
 	failFor       sync.Map     // model → status to reply with for that model
 	noUsage       atomic.Bool  // streams end without a usage chunk
@@ -77,6 +80,12 @@ func (u *recordingUpstream) lastModel() string {
 	return u.models[len(u.models)-1]
 }
 
+func (u *recordingUpstream) lastBody() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.body
+}
+
 func startRecordingUpstream(t *testing.T) *recordingUpstream {
 	t.Helper()
 	u := &recordingUpstream{}
@@ -86,12 +95,16 @@ func startRecordingUpstream(t *testing.T) *recordingUpstream {
 			return
 		}
 		var req models.ChatCompletionRequest
-		_ = json.NewDecoder(r.Body).Decode(&req)
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &req)
+		r.Body = io.NopCloser(bytes.NewReader(raw)) // for a script
 		u.mu.Lock()
+		u.body = string(raw)
 		u.models = append(u.models, req.Model)
 		u.auths = append(u.auths, r.Header.Get("Authorization"))
 		u.providerPrefs = append(u.providerPrefs, req.Extra["provider"])
 		u.modalities = append(u.modalities, req.Modalities)
+		u.maxTokens = append(u.maxTokens, billing.OutputCap(&req, 0))
 		u.mu.Unlock()
 		if s, ok := u.failFor.Load(req.Model); ok {
 			w.WriteHeader(s.(int))
@@ -283,6 +296,7 @@ func newManagedTestGatewayWith(t *testing.T, orgCfg *tenant.OrgConfig, opts mana
 		return h.Deps().Prices(providerID, model, endpointID)
 	})
 	credits.SetOrgMaxTokens(h.OrgDefaultMaxTokensEstimate)
+	credits.SetContextLength(h.ManagedContextLength)
 	h.SetBilling(credits)
 	srv.ready.Store(true)
 	g := &managedTestGateway{srv: srv, ledger: ledger, credits: credits, cost: cost, tenants: tenants, managed: managed, operator: operator}
@@ -343,6 +357,16 @@ func (g *managedTestGateway) grant(t *testing.T, org string, micros int64) {
 
 func managedOptIn() *tenant.OrgConfig {
 	return &tenant.OrgConfig{ManagedModels: &tenant.ManagedModelsConfig{Enabled: true}}
+}
+
+func (g *managedTestGateway) post(t *testing.T, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("POST", path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+managedOrgKey)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	g.srv.httpServer.Handler.ServeHTTP(w, req)
+	return w
 }
 
 func (g *managedTestGateway) chat(t *testing.T, body string, headers map[string]string) *httptest.ResponseRecorder {
@@ -981,7 +1005,9 @@ func TestOrgDefaultMaxTokensEstimate(t *testing.T) {
 	fmt.Sscan(out[0]["hold_micros"], &held)
 	// "hi" is 8 input tokens: (8 × $2 + 2000 × $10) per million × 1.05 =
 	// 21,016.8 → 21,017 micros, the org's 2000 tokens under the model's 64,000.
-	if held != 21_017 {
-		t.Fatalf("held %d micros, want 21017 at the org's 2000-token estimate", held)
+	// The hold also covers the most tokens
+	// that so short a prompt can count as, up to 700.
+	if held < 21_017 || held > 21_017+1_500 {
+		t.Fatalf("held %d micros, want 21017 and at most 1500 more (the org's 2000-token estimate)", held)
 	}
 }

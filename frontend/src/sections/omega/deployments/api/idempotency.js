@@ -6,6 +6,11 @@ export function newIdempotencyKey(kind = "deploy") {
   return `fa-dep-${kind}-${random}`;
 }
 
+/** No answer, or none that says so: the change may be made or not. */
+export const isUncertain = (error) =>
+  !(error?.status >= 400 && error.status < 500) &&
+  error?.code !== "deployments_unavailable";
+
 /** Require a non-empty Idempotency-Key header on a write request. */
 export function idempotencyHeader(idempotencyKey) {
   if (typeof idempotencyKey !== "string" || !idempotencyKey.trim())

@@ -10,6 +10,21 @@ server:
   idle_timeout: 120s
   shutdown_timeout: 30s
   max_request_body_size: 10485760 # 10MB
+  # Bytes of request bodies in progress at once, so that many large bodies do
+  # not use up the gateway's memory. A body that does not fit waits up to 30 s,
+  # then gets 503 server_overloaded with Retry-After: 1. A larger single body
+  # runs when no other large one does. Unset, it follows the Go memory limit
+  # (80% of the container's memory unless GOMEMLIMIT is set): (limit - 240 MiB)
+  # / 7, at most 256 MiB, so 75 MiB with GOMEMLIMIT=768MiB. The limit of a
+  # memory cache that is on is subtracted first. 0 = no limit, also none per
+  # organization unless the next setting is set.
+  # max_in_flight_body_bytes: 79092589
+  # The most that one organization holds. Unset, it is three eighths of the limit
+  # above, at least 64 MiB. When that limit is full, all organizations share a
+  # quarter more, and one uses it only up to five sixteenths of the limit in
+  # total, or up to a value set here. 0 = one organization can use the whole
+  # limit. A value of your own, for example 64 MiB:
+  # max_org_in_flight_body_bytes: 67108864
   max_header_bytes: 1048576 # request header cap; 0 or unset = 1MB
   # max_in_flight: 1024 # concurrent requests, never exceeded; unset = 64 per CPU, at least 512, and 50% more for organizations below their share
   # max_in_flight_per_org: 512 # the most one organization holds at any time; unset = no limit with max_in_flight set, else a quarter of it when full
@@ -319,6 +334,20 @@ providers:
   #     - mistral-large-latest
   #     - mistral-small-latest
 
+  # MiniMax global OpenAI-compatible endpoint (preset default):
+  # minimax:
+  #   api_key: "${MINIMAX_API_KEY}"
+  #   type: "minimax"
+  #   models:
+  #     - MiniMax-M3.1-Flash
+  #     - MiniMax-M3
+  #
+  # Alternative MiniMax endpoints use the same model list. The gateway appends
+  # each protocol's request path to these API roots:
+  #   China OpenAI:     base_url: "https://api.minimaxi.com", api_format: "openai"
+  #   Global Anthropic: base_url: "https://api.minimax.io/anthropic", api_format: "anthropic"
+  #   China Anthropic:  base_url: "https://api.minimaxi.com/anthropic", api_format: "anthropic"
+
   # together:
   #   api_key: "${TOGETHER_API_KEY}"
   #   base_url: "https://api.together.xyz"
@@ -560,6 +589,8 @@ managed:
 #                            # Env AGENTCC_MANAGED_CATALOGUE_FAMILIES=cat2 overrides this.
 #                            # Empty env disables it. Mixed catalogue/token chains stay refused.
 #   markup_percent: 0        # added to upstream cost; BYOK requests carry none
+#   default_max_output_tokens: 65536  # output limit of a credit call that sets none, at most the model's maximum;
+#                            # a small balance lowers it to 16384, then to reserve_default_output_tokens. 0 sends no limit
 #   require_credits: true    # hold managed requests on the org's managed credit (granted by PUT /-/orgs/{org_id}/credits/granted)
 #   mixed_billing_chains: false  # true lets a fallback, failover or retry move a request between Future AGI credits and the org's own key
 #   catalog_refresh: 6h      # re-fetch each managed provider's model catalog; 0 = bundled snapshot only
@@ -732,6 +763,9 @@ routing:
 # N replicas can admit up to N times that limit. The org's per_key_tpm is a
 # separate, shared counter (see README, Governance & access control).
 # Alert windows are per replica either way; IP ACLs and tool policies keep no state.
+# So a rule for too little traffic (<, <= or ==) is checked every 10 s only without
+# redis. With redis it is checked when a request ends, like the other rules, and
+# when one begins after a pause.
 
 # The response cache boundary is the execution path, not the provider's API
 # format. It covers non-streaming requests executed through the canonical/chat
@@ -827,7 +861,8 @@ guardrails:
   #   - name: "pii-detection"           # Must match a registered guardrail name
   #     stage: "pre"                    # "pre" (before provider) or "post" (after provider)
   #     mode: "sync"                    # "sync" (blocks pipeline) or "async" (fire-and-forget)
-  #     action: "block"                 # "block", "warn", or "log"
+  #     action: "block"                 # "block", "warn", "log", or "redact". redact rewrites requests, not
+  #                                     # answers; pii-detection, secret-detection and keyword-blocklist can do it
   #     threshold: 0.8                  # Score above this triggers the action
   #     timeout: 3s                     # Per-rule timeout override
   #     config:                         # Rule-specific config passed to the guardrail
@@ -903,10 +938,10 @@ guardrails:
 #         alice@example.com: {}
 
 # How long a finished batch and its results can be read. Its expires_at says
-# until when. In memory (no Redis), a longer time takes more of the gateway's
-# memory. A change needs a restart of the gateway.
+# until when. In memory (no Redis and no state_dir), a longer time takes more of
+# the gateway's memory. A change needs a restart of the gateway.
 # batches:
-#   result_retention: 72h    # 1m to 720h (env: AGENTCC_BATCH_RESULT_RETENTION); default 24h in Redis, 1h in memory
+#   result_retention: 72h    # 1m to 720h (env: AGENTCC_BATCH_RESULT_RETENTION); default 24h in Redis or state_dir, 1h in memory
 
 # Spend caps per org / team / user / key / tag. Requires cost_tracking enabled.
 # These are the node's own budgets; an org's budgets apply without this switch
@@ -928,7 +963,7 @@ guardrails:
 #     platform:
 #       limit: 5000.0
 #       period: "monthly"
-#       per_model:
+#       per_model:                 # by the last part of the name: this limit also holds for openai/gpt-4o and openrouter/openai/gpt-4o
 #         gpt-4o: 2000.0
 #   users:
 #     alice@example.com:
@@ -1209,11 +1244,13 @@ guardrails:
 #   prefix: "agentcc:"
 #   file_ttl: 168h                   # shared Files API retention TTL (default 7d; env: AGENTCC_REDIS_FILE_TTL)
 #   require_durable: false
+#   quota_url: ""                    # the backend's Redis as redis:// or rediss:// URL, when usage pauses and free limits are in another server or database than this one (env: AGENTCC_QUOTA_REDIS_URL)
 
-# Without Redis: the folder that keeps uploaded files and stored responses over
-# a restart. Use a volume that outlives the gateway, and one folder for each
-# gateway. Without it they are kept in memory. Files in it do not expire; a move
-# to Redis does not take them along (README, "State without Redis").
+# Without Redis: the folder that keeps uploaded files, stored responses, batches
+# and undelivered request logs over a restart. Use a volume that outlives the
+# gateway, and one folder for each gateway. Without it they are kept in memory.
+# Uploaded files do not expire there; a move to Redis does not take them along (README,
+# "State without Redis").
 # state_dir:
 #   path: "/var/lib/agentcc-gateway/state"   # env: AGENTCC_STATE_DIR
 #   max_mb: 4096                             # the most the folder may take (env: AGENTCC_STATE_DIR_MAX_MB)

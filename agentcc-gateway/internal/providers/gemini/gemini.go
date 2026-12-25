@@ -668,6 +668,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 
 			chunk, err := state.parseStreamData(data)
+			if state.begun {
+				models.StreamStarted(ctx)
+			}
 			if err != nil {
 				var apiErr *models.APIError
 				if errors.As(err, &apiErr) {
@@ -973,4 +976,12 @@ func (p *Provider) Close() error {
 	p.slots.Close()
 	p.httpClient.CloseIdleConnections()
 	return nil
+}
+
+// OutputLimitVendor implements providers.OutputLimitVendor.
+func (p *Provider) OutputLimitVendor() string {
+	if googleVertexEndpoint(p.baseURL) {
+		return "google"
+	}
+	return common.VendorAt(p.baseURL, "google", "generativelanguage.googleapis.com")
 }

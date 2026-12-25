@@ -10,6 +10,7 @@ import { useCanManageDeployments } from "../../code/manageRole";
 import { observeSettingOf } from "../api/deploymentsApi";
 import { useDeployment } from "../api/queries";
 import AccessTokenNotice from "../components/AccessTokenNotice";
+import CallExample from "../components/CallExample";
 import CopyField from "../components/CopyField";
 import DeployIcon from "../components/DeployIcon";
 import { errorCopy, ownWords } from "../components/DeploymentErrorState";
@@ -20,8 +21,10 @@ import { formatBytes, PROJECT_MANIFEST } from "../lib/bundle";
 import { TRACE_ENV_NAMES } from "../lib/envNames";
 import { envTooLargeCopy } from "../lib/envSize";
 import { isBusy, shortDigest } from "../lib/format";
+import { startWaitWords } from "../lib/holdState";
 import { deploymentPath } from "../lib/links";
 import { redeployChanges } from "../lib/redeploy";
+import { replicaFilesNote } from "../lib/replicaFiles";
 import { normalizeScaling, tracesProjectOf } from "../lib/scalingTracing";
 import { useLogStream } from "../lib/useLogStream";
 import DeployProgress from "./DeployProgress";
@@ -65,10 +68,17 @@ const contentWords = ({ captureContent }) =>
   captureContent ? "with inputs and outputs" : "without inputs and outputs";
 
 /** What will be sent, before it is sent. */
-export function DeployReview({ bundle, settings, checks }) {
+export function DeployReview({
+  bundle,
+  settings,
+  checks,
+  replicaFiles,
+  tracesSent,
+}) {
   const changes = redeployChanges(settings, checks);
   const before = changes?.scaling.before;
   const scaling = normalizeScaling(settings.scaling);
+  const filesNote = replicaFilesNote(scaling.maxReplicas, replicaFiles);
   const tracing = observeSettingOf(settings.tracing);
   const tracedBefore = changes?.tracing.known ? changes.tracing.before : null;
   const project =
@@ -127,12 +137,23 @@ export function DeployReview({ bundle, settings, checks }) {
               change={changes?.scaling}
               before={changes?.scaling.known ? replicaRange(before) : undefined}
             />
+            {filesNote && (
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                data-testid="review-own-disk-note"
+              >
+                {filesNote}
+              </Typography>
+            )}
           </>
         )}
       </Row>
       <Row label="Observe tracing">
         {unreported(changes?.tracing) ? (
           "Stays as it is"
+        ) : tracing.enabled && tracesSent === false ? (
+          "On, but this server does not send deployment traces to Observe"
         ) : tracing.enabled ? (
           <>
             {"On → "}
@@ -168,6 +189,10 @@ DeployReview.propTypes = {
   bundle: PropTypes.object.isRequired,
   settings: PropTypes.object.isRequired,
   checks: PropTypes.object.isRequired,
+  /** What the server says about files (lib/replicaFiles.js). */
+  replicaFiles: PropTypes.object,
+  /** Whether traces can reach Observe (lib/observeState.js). */
+  tracesSent: PropTypes.bool,
 };
 
 /** The revision this wizard started, as EE reports it now. */
@@ -190,6 +215,23 @@ function trackedStatus(detail, revision) {
   };
 }
 
+/** After the deploy: the server, or somebody, starts the revision afresh. */
+const isRestarting = ({ status, operation }) =>
+  isBusy(status) && ["restart", "token_rotation"].includes(operation?.action);
+
+/** What became of the deploy, in one line. */
+function trackerTitle({ detail, revision, live, failed, waits, restarts }) {
+  if (waits) return `${detail.name} is down`;
+  if (restarts) return `${detail.name} is restarting`;
+  if (live)
+    return isHostOnly(detail)
+      ? `${detail?.name} is running on this host`
+      : `${detail?.name} is live`;
+  return failed
+    ? `Revision ${revision} did not go live`
+    : `Deploying ${detail?.name ?? ""} · revision ${revision}`;
+}
+
 /** Live progress of one accepted deploy: status line, build log, then the result. */
 export function DeployTracker({ id, revision, onEdit }) {
   const navigate = useNavigate();
@@ -199,6 +241,9 @@ export function DeployTracker({ id, revision, onEdit }) {
   const log = useLogStream(id, { source: "build", revision });
   const live = status === "live";
   const failed = status === "failed";
+  // It went live and is down since: the server starts it again by itself.
+  const waits = live ? startWaitWords(detail) : null;
+  const restarts = live && isRestarting(detail);
 
   return (
     <Box
@@ -215,20 +260,26 @@ export function DeployTracker({ id, revision, onEdit }) {
         }}
       >
         <Typography typography="m3" fontWeight="fontWeightMedium" role="status">
-          {live
-            ? isHostOnly(detail)
-              ? `${detail?.name} is running on this host`
-              : `${detail?.name} is live`
-            : failed
-              ? `Revision ${revision} did not go live`
-              : `Deploying ${detail?.name ?? ""} · revision ${revision}`}
+          {trackerTitle({ detail, revision, live, failed, waits, restarts })}
         </Typography>
       </Box>
-      <DeployProgress
-        status={status}
-        message={isBusy(status) || failed ? message : null}
-        hostOnly={isHostOnly(detail)}
-      />
+      {waits && (
+        <Alert severity="warning" variant="outlined" data-testid="deploy-waits">
+          {waits}
+        </Alert>
+      )}
+      {restarts && (
+        <Alert severity="info" variant="outlined" data-testid="deploy-restarts">
+          Calls may get no answer until it has started again.
+        </Alert>
+      )}
+      {!waits && !restarts && (
+        <DeployProgress
+          status={status}
+          message={isBusy(status) || failed ? message : null}
+          hostOnly={isHostOnly(detail)}
+        />
+      )}
       {/* The only copy: shown from the first moment, not once the build ends. */}
       <AccessTokenNotice id={id} />
       {live && detail?.url && (
@@ -241,6 +292,7 @@ export function DeployTracker({ id, revision, onEdit }) {
             label="deployment URL"
             testId="deploy-url"
           />
+          <CallExample deployment={detail} />
           <Box
             sx={{
               display: "flex",

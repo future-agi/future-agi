@@ -63,3 +63,26 @@ func TestNodeBudgetsSurviveARestartOfANodeServingTwoOrganizations(t *testing.T) 
 		}
 	}
 }
+
+// The spend that is read back at a start counts for the model's limit in the
+// config file, whatever spelling the logs, the limit and the call use.
+func TestNodeModelLimitCountsSpendReadBackInEverySpelling(t *testing.T) {
+	spellings := []string{"m", "maker/m", "openrouter/maker/m", "a/b/c/m"}
+	for _, limit := range spellings {
+		for _, call := range spellings {
+			cfg := &config.Config{Budgets: config.BudgetsConfig{Enabled: true, DefaultPeriod: "monthly",
+				Org: &config.BudgetLevelConfig{Limit: 100, PerModel: map[string]float64{limit: 5}}}}
+			tenants := tenant.NewStore()
+			tracker := budgetpkg.NewTracker(cfg.Budgets)
+			plugin := budgetplugin.New(tracker, budgetplugin.NewPricingLookup(nil), true, tenants)
+			// Two orgs, two spellings: only their sum reaches the limit.
+			seedSummary(cfg, tenants, plugin, tracker, nil, "monthly", &tenant.SpendSummary{Period: "monthly", Orgs: map[string]tenant.OrgSpendSummary{
+				"org-x": {TotalSpend: 3, PerModel: map[string]float64{call: 3}},
+				"org-y": {TotalSpend: 2, PerModel: map[string]float64{"other/" + call: 2}},
+			}})
+			if tracker.CheckBudget("", "", "", call, nil).Allowed {
+				t.Errorf("limit on %s, $5 of %s read back: the next call is admitted", limit, call)
+			}
+		}
+	}
+}

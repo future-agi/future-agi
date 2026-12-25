@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -33,6 +34,30 @@ func TestResponsesPromptCacheCostMatchesChatBridge(t *testing.T) {
 		plugin.ProcessResponse(t.Context(), rc)
 		if rc.Metadata["cost"] != "0.000400" {
 			t.Errorf("cost=%s, want 200 ordinary and 800 cached tokens", rc.Metadata["cost"])
+		}
+	}
+}
+
+// The counts of the answer are the provider's, and a count that it left out is not one.
+func TestResponsesUsageKeepsWhatWasReported(t *testing.T) {
+	for raw, want := range map[string]struct {
+		prompt, completion    bool
+		in, out, total, think int
+	}{
+		`{"input_tokens":1200,"output_tokens":400,"output_tokens_details":{"reasoning_tokens":398},"total_tokens":1600}`: {true, true, 1200, 400, 1600, 398},
+		`{"input_tokens":1200,"output_tokens":400}`:                   {true, true, 1200, 400, 1600, 0},
+		`{"input_tokens":1200,"output_tokens":0,"total_tokens":1200}`: {true, true, 1200, 0, 1200, 0},
+		`{"input_tokens":1200,"total_tokens":1600}`:                   {true, false, 1200, 0, 1600, 0},
+		`{"total_tokens":1600}`:                                       {false, false, 0, 0, 1600, 0},
+	} {
+		var u responsesUsage
+		if err := json.Unmarshal([]byte(raw), &u); err != nil {
+			t.Fatal(err)
+		}
+		got := u.toChat()
+		if got.HasPromptTokens() != want.prompt || got.HasCompletionTokens() != want.completion || got.PromptTokens != want.in ||
+			got.CompletionTokens != want.out || got.TotalTokens != want.total || got.CompletionDetails.ReasoningTokens != want.think {
+			t.Errorf("%s: %+v, reported %v and %v", raw, got, got.HasPromptTokens(), got.HasCompletionTokens())
 		}
 	}
 }
@@ -901,5 +926,83 @@ func TestStreamViaResponsesCarriesAFunctionCallOnlyInTheFinalResponse(t *testing
 	}
 	if name != "get_weather" || args != `{"city":"Paris"}` || finish != "tool_calls" {
 		t.Errorf("tool call %q %q, finish %q", name, args, finish)
+	}
+}
+
+// A model that reasons has begun its stream, although the caller gets nothing of
+// it. That the answer was accepted says nothing yet.
+func TestReasoningBeginsAStreamViaResponses(t *testing.T) {
+	const reasons = `{"type":"response.reasoning_summary_text.delta","delta":"so"}`
+	for name, events := range map[string][]string{
+		"accepted only": {`{"type":"response.created","response":{"id":"resp_1"}}`, `{"type":"response.in_progress"}`},
+		"reasoning":     {`{"type":"response.created","response":{"id":"resp_1"}}`, reasons},
+	} {
+		ts := fakeOpenAI(t, func(w http.ResponseWriter, r *http.Request) { sse(w, events...) })
+		defer ts.Close()
+		ctx, cancel := models.WithStreamLimit(t.Context(), time.Minute)
+		defer cancel()
+		_, _ = collect(newTestProvider(t, ts.URL).StreamChatCompletionViaResponses(ctx, toolTurnRequest("gpt-5.6-terra")))
+		if _, waits := models.StreamStartDeadline(ctx); waits != (name == "accepted only") {
+			t.Errorf("%s: the stream still has to begin: %v", name, waits)
+		}
+	}
+}
+
+// What a caller sets for the prompt cache and for moderation goes over, and what
+// moderation found comes back as chat completions name it.
+func TestCacheSettingsAndModerationOverResponses(t *testing.T) {
+	req := toolTurnRequest("gpt-6.2-sol")
+	req.Messages = []models.Message{{Role: "user", Content: json.RawMessage(`[
+		{"type":"text","text":"a","prompt_cache_breakpoint":{"mode":"explicit"}},
+		{"type":"image_url","image_url":{"url":"https://example.test/a.png"},"prompt_cache_breakpoint":{"mode":"explicit"}},
+		{"type":"file","file":{"file_id":"file-1"},"prompt_cache_breakpoint":{"mode":"explicit"}},
+		{"type":"text","text":"b"}]`)}}
+	req.Extra = map[string]json.RawMessage{
+		"prompt_cache_retention": json.RawMessage(`"24h"`),
+		"prompt_cache_options":   json.RawMessage(`{"mode":"explicit"}`),
+		"moderation":             json.RawMessage(`{"model":"omni-moderation-latest"}`),
+	}
+	body, err := json.Marshal(mustResponsesRequest(t, req))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent struct {
+		Retention  string            `json:"prompt_cache_retention"`
+		Options    map[string]string `json:"prompt_cache_options"`
+		Moderation map[string]string `json:"moderation"`
+		Input      []struct {
+			Content []struct {
+				Breakpoint map[string]string `json:"prompt_cache_breakpoint"`
+			} `json:"content"`
+		} `json:"input"`
+	}
+	if err := json.Unmarshal(body, &sent); err != nil {
+		t.Fatal(err)
+	}
+	if sent.Retention != "24h" || sent.Options["mode"] != "explicit" || sent.Moderation["model"] != "omni-moderation-latest" {
+		t.Errorf("sent %s", body)
+	}
+	for i, part := range sent.Input[0].Content {
+		if (part.Breakpoint["mode"] == "explicit") != (i < 3) {
+			t.Errorf("part %d has the breakpoint %v", i, part.Breakpoint)
+		}
+	}
+
+	const found = `{"id":"resp_1","status":"completed","model":"gpt-6.2-sol","output":[],"moderation":{
+		"input":{"type":"moderation_result","model":"omni","flagged":true,"categories":{"hate":true}},
+		"output":{"type":"error","code":"x","message":"y"}}}`
+	const want = `{"input":{"model":"omni","results":[{"type":"moderation_result","model":"omni","flagged":true,"categories":{"hate":true}}],"type":"moderation_results"},"output":{"type":"error","code":"x","message":"y"}}`
+	var resp responsesResponse
+	if err := json.Unmarshal([]byte(found), &resp); err != nil {
+		t.Fatal(err)
+	}
+	chat, err := resp.toChat()
+	if err != nil || string(chat.Extra["moderation"]) != want {
+		t.Errorf("moderation = %s (%v)\nwant         %s", chat.Extra["moderation"], err, want)
+	}
+	conv := responsesStreamConverter{}
+	chunks, apiErr := conv.convert(&responsesStreamEvent{Type: "response.completed", Response: &resp})
+	if apiErr != nil || len(chunks) == 0 || string(chunks[len(chunks)-1].Extra["moderation"]) != want {
+		t.Errorf("the stream's last chunk: %+v (%v)", chunks, apiErr)
 	}
 }

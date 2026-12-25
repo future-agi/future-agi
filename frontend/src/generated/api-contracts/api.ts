@@ -17683,6 +17683,11 @@ export type agentccConnectorsAppsAddCreateResponse409 = {
   status: 409;
 };
 
+export type agentccConnectorsAppsAddCreateResponse429 = {
+  data: AgentccErrorResponseApi;
+  status: 429;
+};
+
 export type agentccConnectorsAppsAddCreateResponse502 = {
   data: AgentccErrorResponseApi;
   status: 502;
@@ -17697,7 +17702,7 @@ export type agentccConnectorsAppsAddCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<
     HTTPStatusCodes,
-    200 | 201 | 400 | 401 | 403 | 404 | 409 | 502 | 503
+    200 | 201 | 400 | 401 | 403 | 404 | 409 | 429 | 502 | 503
   >;
 };
 
@@ -17713,6 +17718,7 @@ export type agentccConnectorsAppsAddCreateResponseError = (
   | agentccConnectorsAppsAddCreateResponse403
   | agentccConnectorsAppsAddCreateResponse404
   | agentccConnectorsAppsAddCreateResponse409
+  | agentccConnectorsAppsAddCreateResponse429
   | agentccConnectorsAppsAddCreateResponse502
   | agentccConnectorsAppsAddCreateResponse503
   | agentccConnectorsAppsAddCreateResponseDefault
@@ -17729,9 +17735,10 @@ export const getAgentccConnectorsAppsAddCreateUrl = (appId: string) => {
 };
 
 /**
- * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a
-catalog connector (including Instant Managed / ``managed_vendor`` providers)
-on the org's MCP configuration and push it to the gateway.
+ * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/``: add or remove a
+catalog connector. It is served on its own virtual server only
+(``connector_catalog.add_connector``). An add lists the provider's tools
+through the gateway's probe, so it spends the probe's budget too.
  */
 export const agentccConnectorsAppsAddCreate = async (
   appId: string,
@@ -17823,9 +17830,10 @@ export const getAgentccConnectorsAppsAddDeleteUrl = (appId: string) => {
 };
 
 /**
- * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a
-catalog connector (including Instant Managed / ``managed_vendor`` providers)
-on the org's MCP configuration and push it to the gateway.
+ * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/``: add or remove a
+catalog connector. It is served on its own virtual server only
+(``connector_catalog.add_connector``). An add lists the provider's tools
+through the gateway's probe, so it spends the probe's budget too.
  */
 export const agentccConnectorsAppsAddDelete = async (
   appId: string,
@@ -31977,6 +31985,12 @@ GET /agentcc/spend-summary/?period=monthly
 With page_size=N an answer has at most N organizations, and next_cursor:
 send it as cursor to get the next page, until it is empty. Every
 organization is on one page. With org_id=ID it has that organization only.
+
+With since=T, until=T or both it counts the requests of the period that
+started in [since, until), and names both. What is known by the day only
+counts in the window that the day begins in. The answers for windows that
+cover the period add up to the one for all of it, so a caller can read a
+period that is too long for one answer in pieces.
  */
 export const agentccSpendSummaryList = async (
   params?: AgentccSpendSummaryListParams,
@@ -109411,6 +109425,9 @@ export const getOmegaHubV1ReviewPublishersListUrl = () => {
   return `/omega-hub/v1/review/publishers`;
 };
 
+/**
+ * By handle. `q` finds publishers by handle or name; `limit` ends the list there.
+ */
 export const omegaHubV1ReviewPublishersList = async (
   options?: RequestInit,
 ): Promise<omegaHubV1ReviewPublishersListResponse> => {
@@ -129154,6 +129171,8 @@ export const getSimulateApiHarnessJobsHealthUrl = () => {
 /**
  * ``private_github_available`` is false exactly where job creation refuses a
 private GitHub source, so the source panel can say so before a submit.
+The internal sandbox ``snapshot`` identity is included only for
+certification-allowlisted organizations.
  * @summary The provider's health, and whether a private GitHub source is offered.
  */
 export const simulateApiHarnessJobsHealth = async (
@@ -184012,7 +184031,7 @@ export const getUsageV2AddAddonUpdateUrl = () => {
 };
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const usageV2AddAddonUpdate = async (
   usageEmptyRequestApi: UsageEmptyRequestApi,
@@ -184252,7 +184271,7 @@ export const getUsageV2AddonUpdateUrl = () => {
 };
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const usageV2AddonUpdate = async (
   usageEmptyRequestApi: UsageEmptyRequestApi,
@@ -186785,7 +186804,7 @@ export const getUsageV2ReinstateAddonUpdateUrl = () => {
 };
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const usageV2ReinstateAddonUpdate = async (
   usageEmptyRequestApi: UsageEmptyRequestApi,
@@ -187028,7 +187047,7 @@ export const getUsageV2RemoveAddonUpdateUrl = () => {
 };
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const usageV2RemoveAddonUpdate = async (
   usageEmptyRequestApi: UsageEmptyRequestApi,

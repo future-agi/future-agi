@@ -132,7 +132,7 @@ describe("Sandbox panels respect embedded gateway route refusals and capabilitie
     expect(screen.getByText(/42/)).toBeTruthy();
   });
 
-  it("hides Connect Live PTY and geometry picker when PTY is disabled or refused by gateway", async () => {
+  it("hides Open live session and geometry picker when PTY is disabled or refused by gateway", async () => {
     const apiDisabled = { channelToken: vi.fn(), exec: vi.fn() };
     const { unmount } = wrap(
       <InteractiveTerminal

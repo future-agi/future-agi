@@ -7,8 +7,15 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from omega_hub.models import AuditEvent, EmailOutbox, Entry, Publisher
-from omega_hub.services import moderation
+from omega_hub.models import (
+    AuditEvent,
+    BlockedDigest,
+    EmailOutbox,
+    Entry,
+    Publisher,
+    Version,
+)
+from omega_hub.services import community, moderation
 from omega_hub.tests.flows import publish
 
 pytestmark = pytest.mark.django_db
@@ -101,6 +108,24 @@ def test_without_the_choice_the_entries_stay_removed_and_the_email_says_so(world
     assert "90 days after the suspension began" in " ".join(body.split())
     event = AuditEvent.objects.get(action="publisher.unsuspended")
     assert event.data["entriesRemoved"] == 2 and event.data["entriesRestored"] == 0
+
+
+def test_a_second_suspension_does_not_bring_back_what_the_first_left_removed(world):
+    _three_entries(world)
+    _act(world, "suspend")
+    _act(world, "unsuspend")
+    restored = world.b.post(
+        "/omega-hub/v1/review/entries/c-test/first-agent/restore", NOTE, format="json"
+    )
+    assert restored.status_code == 200, restored.content
+    _act(world, "suspend")
+    assert _row(world)["removedBySuspension"] == ["first-agent"]
+    _act(world, "unsuspend", restoreEntries=True)
+    assert _states() == {
+        "first-agent": "listed",
+        "notes-plugin": "removed",
+        "engineering-team": "removed",
+    }
 
 
 @pytest.fixture
@@ -206,3 +231,74 @@ def test_entries_whose_files_may_be_gone_are_named_and_stay_removed(world):
     assert "engineering-team" not in body and "still removed" not in body
     data = AuditEvent.objects.get(action="publisher.unsuspended").data
     assert (data["entriesRemoved"], data["entriesRestored"]) == (2, 0)
+
+
+def _moved_while_suspended(world) -> None:
+    _three_entries(world)
+    _act(world, "suspend")
+    moved = world.b.post(
+        "/omega-hub/v1/review/entries/c-test/first-agent/move",
+        {"toPublisher": "future-agi", **NOTE},
+        format="json",
+    )
+    assert moved.status_code == 200, moved.content
+
+
+def _status(name: str) -> str:
+    return Entry.objects.get(name=name).status
+
+
+def test_an_entry_that_moved_during_the_suspension_comes_back_where_it_is(world):
+    _moved_while_suspended(world)
+    assert _row(world)["removedBySuspension"] == [
+        "future-agi/first-agent",
+        "notes-plugin",
+    ]
+    _act(world, "unsuspend", restoreEntries=True)
+    assert (_status("first-agent"), _status("notes-plugin")) == ("listed", "unlisted")
+    public = world.c.get("/omega-hub/v1/entries/future-agi/first-agent")
+    assert public.status_code == 200, public.content
+    data = AuditEvent.objects.get(action="publisher.unsuspended").data
+    assert (data["entriesRemoved"], data["entriesRestored"]) == (2, 2)
+    # It belongs to somebody else now, so the publisher's email does not speak of it.
+    body = EmailOutbox.objects.get(template="unsuspended").body
+    assert "c-test/notes-plugin" in body and "first-agent" not in body
+
+
+def test_an_entry_that_moved_is_named_when_nothing_was_brought_back(world):
+    _moved_while_suspended(world)
+    _act(world, "unsuspend")
+    assert _status("first-agent") == "removed"
+    publisher = Publisher.objects.get(handle="c-test")
+    assert community.appealed("publisher", str(publisher.pk))["nextStep"] == (
+        "Restore the entries that the suspension removed, each on its page: "
+        "future-agi/first-agent, notes-plugin."
+    )
+
+
+def test_a_suspension_of_the_new_publisher_does_not_stop_the_end_of_this_one(world):
+    _moved_while_suspended(world)
+    new = Publisher.objects.filter(handle="future-agi")
+    new.update(suspended_at=timezone.now())
+    assert _row(world)["removedBySuspension"] == ["notes-plugin"]
+    _act(world, "unsuspend", restoreEntries=True)
+    assert (_status("first-agent"), _status("notes-plugin")) == ("removed", "unlisted")
+
+
+def test_an_entry_with_blocked_files_stays_removed_and_is_named(world):
+    _three_entries(world)
+    _act(world, "suspend")
+    # The blocks of the removals themselves do not count, also not when two entries share files.
+    assert _row(world)["removedBySuspension"] == ["first-agent", "notes-plugin"]
+    blocked = Version.objects.get(entry__name="first-agent")
+    BlockedDigest.objects.create(digest=blocked.digest, category="security issue")
+    row = _row(world)
+    assert row["removedBySuspension"] == ["notes-plugin"]
+    assert row["blockedFromComingBack"] == ["first-agent"]
+    _act(world, "unsuspend", restoreEntries=True)
+    assert _states()["first-agent"] == "removed"
+    assert _states()["notes-plugin"] == "unlisted"
+    data = AuditEvent.objects.get(action="publisher.unsuspended").data
+    assert (data["entriesRemoved"], data["entriesRestored"]) == (2, 1)
+    still = EmailOutbox.objects.get(template="unsuspended").body.split("still removed")
+    assert "c-test/notes-plugin" in still[0] and "c-test/first-agent" in still[1]

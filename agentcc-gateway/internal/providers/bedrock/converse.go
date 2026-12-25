@@ -291,10 +291,14 @@ func buildConverseMessage(msg models.Message) converseMessage {
 
 	if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
 		for _, tc := range msg.ToolCalls {
+			input := json.RawMessage(strings.TrimSpace(tc.Function.Arguments))
+			if !json.Valid(input) || string(input) == "null" {
+				input = json.RawMessage("{}")
+			}
 			cm.Content = append(cm.Content, converseContentPart{ToolUse: &converseToolUse{
 				ToolUseID: tc.ID,
 				Name:      tc.Function.Name,
-				Input:     json.RawMessage(tc.Function.Arguments),
+				Input:     input,
 			}})
 		}
 	}
@@ -553,6 +557,9 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 				return
 			}
 
+			if strings.HasPrefix(msg.Headers[":event-type"], "contentBlock") {
+				models.StreamStarted(ctx) // also when the model thinks, which gives no chunk
+			}
 			chunk, done, err := state.parseConverseEvent(msg)
 			if err != nil {
 				if msg.Headers[":message-type"] == "exception" {

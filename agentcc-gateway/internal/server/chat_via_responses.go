@@ -9,7 +9,8 @@ import (
 
 // translatedChatCompletion calls provider with a request translated from
 // another dialect: over the Responses API when the model refuses the request on
-// chat completions, as gpt-5.6 refuses function tools while it reasons.
+// chat completions, as gpt-5.6 and the GPT-6 models refuse function tools while
+// they reason.
 func translatedChatCompletion(ctx context.Context, provider providers.Provider, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	if rp, ok := provider.(providers.ChatViaResponsesProvider); ok && rp.ChatNeedsResponses(req) {
 		return rp.ChatCompletionViaResponses(ctx, req)
@@ -33,11 +34,26 @@ func translatesDialect(rc *models.RequestContext) bool {
 	return rc != nil && rc.EndpointType == "anthropic_messages"
 }
 
+// withOutputLimit is req with the output limit its credit hold was taken for
+// (rc.Billing.OutputLimit), when the caller set none. It is written into a copy
+// for this one upstream call: rc.Request keeps the caller's own fields, which
+// the budget holds and the next attempt read.
+func withOutputLimit(rc *models.RequestContext, req *models.ChatCompletionRequest) *models.ChatCompletionRequest {
+	if rc == nil || req == nil || rc.Billing.OutputLimit <= 0 || credentialType(rc) != models.CredentialManaged ||
+		req.MaxTokens != nil || req.MaxCompletionTokens != nil {
+		return req
+	}
+	limited, limit := *req, rc.Billing.OutputLimit
+	limited.MaxTokens = &limit
+	return &limited
+}
+
 // dispatchChatCompletion is the chat dispatch's one upstream call.
 func dispatchChatCompletion(ctx context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	if rc != nil && rc.Flags.AdmissionDryRun != nil {
 		return nil, nil
 	}
+	req = withOutputLimit(rc, req)
 	if translatesDialect(rc) {
 		return translatedChatCompletion(ctx, provider, req)
 	}
@@ -52,6 +68,7 @@ func dispatchStreamChatCompletion(ctx context.Context, rc *models.RequestContext
 		close(errs)
 		return chunks, errs
 	}
+	req = withOutputLimit(rc, req)
 	if translatesDialect(rc) {
 		return translatedStreamChatCompletion(ctx, provider, req)
 	}

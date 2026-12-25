@@ -188,6 +188,41 @@ func TestConfigureConnectorTriggerControlPlaneFailsSafelyWhenDisabledOrUnconfigu
 	}
 }
 
+// loadTenants does the first load from a control plane that has no organization yet.
+func loadTenants(t *testing.T, tenants *tenant.Store) {
+	t.Helper()
+	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"status":true,"result":{}}`))
+	}))
+	defer controlPlane.Close()
+	if err := tenant.SyncFromControlPlane(context.Background(), controlPlane.URL, "token", tenants); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// With a control plane, no trigger work begins before its settings are loaded.
+func TestConnectorTriggerWorkWaitsForTheControlPlane(t *testing.T) {
+	redisClient, prefix := testRedisClientForTriggers(t)
+	for _, url := range []string{"", "http://control-plane.invalid"} {
+		cfg := config.DefaultConfig()
+		cfg.MCP.Enabled = true
+		cfg.MCP.StateKeys = []string{strings.Repeat("k", 32)}
+		cfg.Redis.Prefix = prefix
+		cfg.ControlPlane.URL = url
+		d := &wiringDeps{cfg: cfg, redis: redisClient, tenantStore: tenant.NewStore()}
+		if err := configureConnectorTriggerControlPlane(d); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.triggerControlPlane.Organizations(context.Background()); (err != nil) != (url != "") {
+			t.Errorf("control plane %q: %v", url, err)
+		}
+		loadTenants(t, d.tenantStore)
+		if _, err := d.triggerControlPlane.Organizations(context.Background()); err != nil {
+			t.Errorf("control plane %q, after the load: %v", url, err)
+		}
+	}
+}
+
 type captureTriggerSender struct {
 	mu          sync.Mutex
 	destination string
@@ -213,6 +248,7 @@ func (s *captureTriggerSender) Send(_ context.Context, destination, subscription
 func TestProductionConnectorTriggerControlPlaneEndToEndRedis(t *testing.T) {
 	redisClient, prefix := testRedisClientForTriggers(t)
 	tenants := tenant.NewStore()
+	loadTenants(t, tenants)
 	enabled := true
 	if err := tenants.Set("org-a", &tenant.OrgConfig{
 		MCP: &tenant.MCPOrgConfig{
@@ -532,6 +568,7 @@ func TestProductionConnectorTriggerControlPlaneEndToEndRedis(t *testing.T) {
 func TestProductionWiringPerUserGmailPollTargetToInternalDelivery(t *testing.T) {
 	redisClient, prefix := testRedisClientForTriggers(t)
 	tenants := tenant.NewStore()
+	loadTenants(t, tenants)
 	enabled := true
 	if err := tenants.Set("org-gmail", &tenant.OrgConfig{
 		MCP: &tenant.MCPOrgConfig{

@@ -132,6 +132,9 @@ func ownKeyGateway(t *testing.T, ctx context.Context, store *catalog.Store, mdb 
 	d := &wiringDeps{cfg: cfg, registry: registry, keyStore: keys, catalogStore: store, ctx: ctx}
 	d.seedInjected(mdb.Load)
 	d.prices = store.PriceLookup(d.prices)
+	cost := costplugin.New(true, mdb.Load, nil, nil)
+	cost.SetPricer(costplugin.NewPricer(mdb.Load, func() models.PriceLookup { return d.handlers.Deps().Prices }))
+	d.plugins = append(d.plugins, cost)
 	d.step = "agentbudget"
 	if err := initAgentBudget(d); err != nil {
 		t.Fatal(err)
@@ -140,7 +143,13 @@ func ownKeyGateway(t *testing.T, ctx context.Context, store *catalog.Store, mdb 
 	d.server = server.New(cfg, "", registry, pipeline.NewEngine(d.plugins...), keys, nil, nil, nil, mdb, nil, nil)
 	d.handlers = d.server.Handlers()
 	d.handlers.SetInjectedDeps(d.injected())
+	caps.UseModelFacts(ownKeyFacts)
 	return d, caps
+}
+
+// ownKeyFacts is a model on its maker's own API.
+func ownKeyFacts(*models.RequestContext, string, string) agentbudget.ModelFacts {
+	return agentbudget.ModelFacts{ID: "openai/gpt-5.5", Context: 1_050_000, MaxOutput: 128_000, KeepsLimit: true, RefusesLongPrompts: true}
 }
 
 func ownKeyCall(model string) *models.RequestContext {
@@ -261,12 +270,13 @@ func TestPrepaidKeyHoldsTheTablePriceOnTheOrgsOwnProvider(t *testing.T) {
 		store        *catalog.Store
 		model        string
 		own, managed int64 // managed 0: refused, as the model is not sold on credits; -1: not checked
+		credit       int64 // the org's hold: 3,098 tokens, the most the prompt can be
 	}{
-		"bundled list": {bundledStore(), "google/gemini-3.8-flash", 4243, 0},
-		"live list":    {liveStore(t, ctx, live), "google/gemini-3.8-flash", 4243, 0},
+		"bundled list": {bundledStore(), "google/gemini-3.8-flash", 4243, 0, 0},
+		"live list":    {liveStore(t, ctx, live), "google/gemini-3.8-flash", 4243, 0, 0},
 		// cat2 sells the model on credits, with a card that no text hold may use.
-		"bundled list, cat2":         {bundledStoreWithCAT2(t), "google/gemini-3.8-flash", 4243, -1},
-		"live list, sold on credits": {liveStore(t, ctx, live), speech, 13285, 16971},
+		"bundled list, cat2":         {bundledStoreWithCAT2(t), "google/gemini-3.8-flash", 4243, -1, 0},
+		"live list, sold on credits": {liveStore(t, ctx, live), speech, 13285, 16971, 24294},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var mdb atomic.Pointer[modeldb.ModelDB]
@@ -286,6 +296,7 @@ func TestPrepaidKeyHoldsTheTablePriceOnTheOrgsOwnProvider(t *testing.T) {
 			d.orgLedger.SetMicros("org", 5_000_000)
 			held := func(mode, keyType string) (key, credits int64) {
 				rc := ownKeyCall(tt.model)
+				rc.RequestID += mode + keyType // each call has its own id
 				rc.Metadata["billing_mode"], rc.Metadata["key_type"] = mode, keyType
 				rc.Metadata["auth_key_id"] = d.keyStore.List()[0].ID
 				_ = d.creditsPlugin.ProcessRequest(ctx, rc)
@@ -298,11 +309,11 @@ func TestPrepaidKeyHoldsTheTablePriceOnTheOrgsOwnProvider(t *testing.T) {
 			if tt.managed < 0 {
 				return
 			}
-			if key, credits := held(models.BillingModeManaged, "managed"); key != tt.managed || credits != tt.managed {
-				t.Errorf("prepaid key, managed model: held %d micros, and %d on the org's credit, want %d", key, credits, tt.managed)
+			if key, credits := held(models.BillingModeManaged, "managed"); key != tt.managed || credits != tt.credit {
+				t.Errorf("prepaid key, managed model: held %d micros, and %d on the org's credit, want %d and %d", key, credits, tt.managed, tt.credit)
 			}
-			if _, credits := held(models.BillingModeManaged, "byok"); credits != tt.managed {
-				t.Errorf("the org's credit: held %d micros, want %d", credits, tt.managed)
+			if _, credits := held(models.BillingModeManaged, "byok"); credits != tt.credit {
+				t.Errorf("the org's credit: held %d micros, want %d", credits, tt.credit)
 			}
 		})
 	}

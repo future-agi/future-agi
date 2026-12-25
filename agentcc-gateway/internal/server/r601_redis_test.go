@@ -2,9 +2,13 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +16,15 @@ import (
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
+
+var r601PrefixSeq atomic.Uint64
+
+func uniqueTestRedisPrefix(tag string) string {
+	var rnd [4]byte
+	_, _ = rand.Read(rnd[:])
+	return fmt.Sprintf("%s-%d-%d-%d-%s:",
+		tag, os.Getpid(), time.Now().UnixNano(), r601PrefixSeq.Add(1), hex.EncodeToString(rnd[:]))
+}
 
 func TestR601FamilyRedisHTTP(t *testing.T) {
 	t.Run("calendar_boundary", func(t *testing.T) {
@@ -27,7 +40,7 @@ func TestR601FamilyRedisHTTP(t *testing.T) {
 					want       int64
 				}{{"actual", "0.0000095", 10}, {"missing", "missing", -1}, {"zero", "0", 0}, {"overhold", "100", 100000000}} {
 					t.Run(fmt.Sprintf("%s/%s/%t/%s", id, surface, stream, tc.name), func(t *testing.T) {
-						prefix := fmt.Sprintf("test-r601-%d:", time.Now().UnixNano())
+						prefix := uniqueTestRedisPrefix("test-r601")
 						client := r7AgentRedis(t, prefix)
 						g, _, _ := r601Gateway(t)
 						store := redisstate.NewManagedCreditStore(client, prefix)

@@ -36,11 +36,12 @@ import SettingsTab from "./detail/SettingsTab";
 import { forgetAccessToken } from "./lib/accessTokens";
 import {
   MISSING_ENDPOINT_URL_COPY,
+  NO_ENDPOINT_URL_NOW_COPY,
   deriveDeploymentStatus,
   formatReplicaSummary,
 } from "./lib/deploymentStatus";
-import { isBusy } from "./lib/format";
-import { holdOf } from "./lib/holdState";
+import { UNDELETED, isBusy } from "./lib/format";
+import { holdOf, mayBeGone } from "./lib/holdState";
 import {
   DEPLOYMENT_TABS,
   deploymentPath,
@@ -93,19 +94,23 @@ function DetailBody({ id, tab }) {
 
   const [testOpen, setTestOpen] = useState(false);
   const [redeployOpen, setRedeployOpen] = useState(false);
-  const [rollbackOpen, setRollbackOpen] = useState(false);
+  // The revision that was offered when the question was opened: a switch
+  // under way must not turn it into a question about the one before.
+  const [rollbackTarget, setRollbackTarget] = useState(null);
   // null, "copied" or "failed": what really happened to the last copy.
   const [urlCopy, setUrlCopy] = useState(null);
 
   const leave = () => navigate(deploymentsPath());
 
-  // Somebody else deleted it while this page was open.
+  // Somebody else deleted it while this page was open, or this person may no
+  // longer see it: the server answers both the same.
   const gone = Boolean(deployment) && isDeploymentGone(query.error);
   useEffect(() => {
     if (gone) forgetAccessToken(id);
   }, [gone, id]);
 
   if (gone) {
+    const wasDeleted = holdOf(deployment)?.kind === "deleting";
     return (
       <DeploymentsFrame
         title={deployment.name}
@@ -116,8 +121,16 @@ function DetailBody({ id, tab }) {
         <StatePanel
           testId="deployment-gone"
           icon="trash"
-          title={`${deployment.name} is deleted`}
-          description="It is gone with its revisions, settings and stored runs. Programs that call it get an error."
+          title={
+            wasDeleted
+              ? `${deployment.name} is deleted`
+              : `${deployment.name} is no longer available`
+          }
+          description={
+            wasDeleted
+              ? "It is gone with its revisions, settings and stored runs. Programs that call it get an error."
+              : "It was deleted, or your access to it changed. Ask an owner or admin of the organization."
+          }
           action={
             <Button
               size="small"
@@ -160,6 +173,9 @@ function DetailBody({ id, tab }) {
   // One that may still be running stays in sight, also when no other can start.
   const offersTest = deployment.test?.available === true || testRun.isOpen;
   const replicaSummary = formatReplicaSummary(statusInfo.replicas);
+  const servedBefore =
+    statusInfo.isWaiting ||
+    (deployment.revisions || []).some(({ liveAt }) => Boolean(liveAt));
 
   const copyUrl = async () => {
     const copied = await copyText(endpointUrl);
@@ -170,7 +186,9 @@ function DetailBody({ id, tab }) {
   const canRedeploy =
     Number.isSafeInteger(deployment.liveRevision) &&
     deployment.liveRevision >= 1 &&
-    !holdOf(deployment) &&
+    // For the server that is a restart, which one that is down after a failed
+    // delete can still try.
+    [undefined, UNDELETED].includes(holdOf(deployment)?.kind) &&
     !isBusy(deployment.status);
 
   const previousRevision =
@@ -241,7 +259,7 @@ function DetailBody({ id, tab }) {
             }}
           />
           {deployment.region ? <QuietTag>{deployment.region}</QuietTag> : null}
-          {!statusInfo.hold && (
+          {!statusInfo.hold && !statusInfo.isWaiting && !mayBeGone(deployment) && (
             <QuietTag testId="deployment-replicas">{replicaSummary}</QuietTag>
           )}
           <QuietTag testId="live-revision">
@@ -270,7 +288,10 @@ function DetailBody({ id, tab }) {
               }}
               data-testid="deployment-endpoint-url"
             >
-              {endpointUrl || MISSING_ENDPOINT_URL_COPY}
+              {endpointUrl ||
+                (servedBefore
+                  ? NO_ENDPOINT_URL_NOW_COPY
+                  : MISSING_ENDPOINT_URL_COPY)}
             </Typography>
             <Button
               size="small"
@@ -325,7 +346,7 @@ function DetailBody({ id, tab }) {
               size="small"
               variant="outlined"
               color="warning"
-              onClick={() => setRollbackOpen(true)}
+              onClick={() => setRollbackTarget(previousRevision)}
               data-testid="deployment-rollback-btn"
             >
               Rollback
@@ -385,12 +406,12 @@ function DetailBody({ id, tab }) {
         />
       )}
 
-      {rollbackOpen && previousRevision && (
+      {rollbackTarget && (
         <RollbackDialog
           deployment={deployment}
-          target={previousRevision}
+          target={rollbackTarget}
           liveRevisionRecord={liveRevisionRecord}
-          onClose={() => setRollbackOpen(false)}
+          onClose={() => setRollbackTarget(null)}
         />
       )}
     </DeploymentsFrame>

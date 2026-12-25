@@ -136,6 +136,44 @@ def test_price_at_uses_at_most_two_queries(
         model.price_at(_dt("2025-01-01T00:00:00Z"))
 
 
+@pytest.mark.parametrize(
+    "when,expected",
+    [
+        ("2024-01-01T00:00:00Z", 0),
+        ("2025-01-01T00:00:00Z", 0),
+        ("2025-01-15T00:00:00Z", 0),
+        ("2025-02-01T00:00:00Z", 1),
+        ("2025-06-01T00:00:00Z", 2),
+    ],
+)
+def test_effective_index_selects_latest_lte_or_earliest(when, expected):
+    from model_hub.models.custom_models import effective_index
+
+    froms = [
+        _dt("2025-01-01T00:00:00Z"),
+        _dt("2025-02-01T00:00:00Z"),
+        _dt("2025-03-01T00:00:00Z"),
+    ]
+    assert effective_index(froms, _dt(when)) == expected
+    assert effective_index([], _dt(when)) is None
+
+
+@pytest.mark.django_db
+def test_effective_index_matches_price_at_across_instants(
+    organization, workspace, user
+):
+    from model_hub.models.custom_models import effective_index
+
+    model = _fixture_model(organization, workspace, user)
+    history = list(model.price_history.order_by("effective_from"))
+    froms = [row.effective_from for row in history]
+    for span_time, _ in SELECTION:
+        when = _dt(span_time)
+        idx = effective_index(froms, when)
+        assert idx is not None
+        assert history[idx].pk == model.price_at(when).pk
+
+
 # --- write paths -------------------------------------------------------------
 
 
