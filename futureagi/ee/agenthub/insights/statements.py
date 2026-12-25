@@ -253,8 +253,8 @@ def _answer(asked: list[Statement], raw) -> None:
         if not isinstance(answer, dict):
             continue
         # As many answers as statements need no number to be told apart.
-        given = answer.get("number", place if in_order else None)
-        number = int(given) if str(given).isdecimal() else 0
+        given = str(answer.get("number", place if in_order else ""))
+        number = int(given) if given.isdecimal() else 0
         if not 0 < number <= len(asked):
             continue
         parts = [p for p in model_list(answer.get("parts")) if isinstance(p, dict)]
