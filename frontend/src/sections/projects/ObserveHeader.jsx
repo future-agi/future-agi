@@ -76,7 +76,8 @@ const ObserveHeader = ({
   refreshData,
   resetFilters,
 }) => {
-  const { headerConfig, getViewConfig } = useObserveHeader() || {};
+  const { headerConfig, getViewConfig, setActiveViewConfig } =
+    useObserveHeader() || {};
   const [openConfigDialog, setOpenConfigDialog] = useState(false);
   const queryClient = useQueryClient();
   const [openShareUrl, setOpenShareUrl] = useState(false);
@@ -372,18 +373,17 @@ const ObserveHeader = ({
       targetPath = `/dashboard/observe/${project.value}/${currentTab}`;
     }
 
-    // Reset filters if resetFilters callback is provided (e.g., for LLM Tracing tab)
+    // Reset filters before navigating if resetFilters callback is provided
+    // (e.g., for LLM Tracing tab), then clear any active saved view after
+    // navigating so the new project starts on its default tab without
+    // inheriting the previous project's view filters, columns, or view id.
     if (resetFilters) {
       flushSync(() => resetFilters());
-      navigate(targetPath);
-      setProjectDropdownOpen(false);
-      setSearchText("");
-    } else {
-      // No filters to reset, navigate immediately
-      navigate(targetPath);
-      setProjectDropdownOpen(false);
-      setSearchText("");
     }
+    navigate(targetPath);
+    setActiveViewConfig?.(null);
+    setProjectDropdownOpen(false);
+    setSearchText("");
   };
 
   const handleDropdownClose = () => {
