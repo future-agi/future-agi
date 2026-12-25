@@ -95,7 +95,7 @@ func (s *redisSwitch) config() Config {
 
 // endCooldown moves an open breaker to the end of its cooldown.
 func endCooldown(c *Client) {
-	c.breaker.openedAt.Store(time.Now().Add(-c.breaker.cooldown).UnixNano())
+	c.breaker.openedAt.Store(time.Now().Add(-time.Duration(c.breaker.cooldown.Load())).UnixNano())
 }
 
 // fallbackLimiter counts the calls the local limiter answers instead of Redis.

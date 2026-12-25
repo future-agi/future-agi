@@ -54,7 +54,8 @@ func (c *Client) WithOwnBreaker() *Client {
 	if c == nil {
 		return nil
 	}
-	cb := newCircuitBreaker(int(c.breaker.threshold), c.breaker.cooldown)
+	cb := newCircuitBreaker(int(c.breaker.threshold), c.breaker.first)
+	cb.longest = c.breaker.longest
 	if c.breaker.open() {
 		cb.openNow()
 	}
@@ -105,7 +106,7 @@ func NewClient(cfg Config) (*Client, error) {
 
 	return &Client{
 		rdb:     rdb,
-		breaker: newCircuitBreaker(3, 15*time.Second),
+		breaker: newRedisBreaker(),
 		timeout: cfg.Timeout,
 	}, nil
 }
@@ -138,7 +139,7 @@ func NewResilientClient(cfg Config) (*Client, bool, error) {
 	})
 	rdb.AddHook(callerHook{timeout: cfg.Timeout})
 
-	cb := newCircuitBreaker(3, 15*time.Second)
+	cb := newRedisBreaker()
 	ctx, cancel := context.WithTimeout(context.Background(), cfg.Timeout)
 	defer cancel()
 	if err := rdb.Ping(ctx).Err(); err != nil {
@@ -162,10 +163,11 @@ func (c *Client) Ping(ctx context.Context) error {
 	})
 }
 
-// SetCooldown overrides the circuit breaker cooldown duration (used in tests).
+// SetCooldown makes every cooldown of the circuit breaker d long (used in tests).
 func (c *Client) SetCooldown(d time.Duration) {
 	if c != nil && c.breaker != nil && d > 0 {
-		c.breaker.cooldown = d
+		c.breaker.first, c.breaker.longest = d, d
+		c.breaker.cooldown.Store(int64(d))
 	}
 }
 
@@ -192,7 +194,7 @@ func (c *Client) Do(fn func(rdb redis.UniversalClient) error) error {
 	err := fn(c.rdb)
 	var end commandEnd
 	if !errors.As(err, &end) || !end.byCaller {
-		c.breaker.record(err)
+		c.breaker.probeEnded(probe, c.breaker.record(err))
 	} else if probe != 0 {
 		c.askRedis(probe)
 	}
@@ -222,6 +224,7 @@ func (c *Client) askRedis(probe int64) {
 	}
 	if !c.asking.CompareAndSwap(false, true) {
 		pings.RUnlock()
+		c.breaker.probeEnded(probe, false)
 		return
 	}
 	go func() {
@@ -231,7 +234,7 @@ func (c *Client) askRedis(probe int64) {
 		defer cancel()
 		err := c.rdb.Ping(ctx).Err()
 		if c.breaker.openedAt.Load() == probe {
-			c.breaker.record(err)
+			c.breaker.probeEnded(probe, c.breaker.record(err))
 		}
 	}()
 }
@@ -348,18 +351,35 @@ var ErrCircuitOpen = fmt.Errorf("redis circuit breaker open")
 // Circuit breaker: closed -> open -> half-open -> closed
 // ---------------------------------------------------------------------------
 
+// While the breaker is open, calls with an API key are refused. So it asks Redis
+// again after a short cooldown, and one twice as long follows only when Redis still
+// does not answer: 1, 2, 4, 8 and then 15 seconds.
+const (
+	firstCooldown   = time.Second
+	longestCooldown = 15 * time.Second
+)
+
 type circuitBreaker struct {
-	failures  atomic.Int64
-	threshold int64
-	cooldown  time.Duration
-	openedAt  atomic.Int64 // unix nano; 0 = closed
+	failures       atomic.Int64
+	threshold      int64
+	first, longest time.Duration
+	cooldown       atomic.Int64 // the present one, a time.Duration
+	openedAt       atomic.Int64 // unix nano: when it opened, or its last probe began or ended; 0 = closed
+	probe          atomic.Int64 // openedAt of the last probe; equal to openedAt while it runs
+	closedAt       atomic.Int64 // unix nano
 }
 
+// newCircuitBreaker returns a breaker whose cooldowns are all equally long.
 func newCircuitBreaker(threshold int, cooldown time.Duration) *circuitBreaker {
-	return &circuitBreaker{
-		threshold: int64(threshold),
-		cooldown:  cooldown,
-	}
+	cb := &circuitBreaker{threshold: int64(threshold), first: cooldown, longest: cooldown}
+	cb.cooldown.Store(int64(cooldown))
+	return cb
+}
+
+func newRedisBreaker() *circuitBreaker {
+	cb := newCircuitBreaker(3, firstCooldown)
+	cb.longest = longestCooldown
+	return cb
 }
 
 // take reports whether a call may go to Redis. probe is the opening time that
@@ -375,17 +395,62 @@ func (cb *circuitBreaker) take() (probe int64, ok bool) {
 		cb.openedAt.CompareAndSwap(0, time.Now().UnixNano())
 		return 0, false
 	}
-	if time.Since(time.Unix(0, opened)) >= cb.cooldown {
+	if !cb.resting(opened) {
 		// Half-open: allow exactly ONE probe using CAS.
 		// If another goroutine already advanced openedAt, this CAS fails
 		// and the second goroutine is rejected — preventing double probes.
 		probe = time.Now().UnixNano()
 		if cb.openedAt.CompareAndSwap(opened, probe) {
+			cb.probe.Store(probe)
 			return probe, true
 		}
 		return 0, false // another goroutine already took the probe slot
 	}
 	return 0, false // open
+}
+
+// resting reports whether an open breaker lets nothing through: in its cooldown,
+// and while a probe runs. One that does not end within the longest cooldown, as when
+// its caller panicked, no longer keeps others from trying.
+func (cb *circuitBreaker) resting(opened int64) bool {
+	rest := time.Duration(cb.cooldown.Load())
+	if opened != 0 && opened == cb.probe.Load() {
+		rest = cb.longest
+	}
+	return time.Since(time.Unix(0, opened)) < rest
+}
+
+// probeEnded begins the cooldown after a probe that did not close the breaker, a
+// longer one when it failed. It does nothing for a call that was no probe (0), and
+// when the breaker has closed or opened again since.
+func (cb *circuitBreaker) probeEnded(probe int64, failed bool) {
+	if probe == 0 || !cb.openedAt.CompareAndSwap(probe, time.Now().UnixNano()) {
+		return
+	}
+	if failed {
+		cb.longerCooldown()
+	}
+}
+
+func (cb *circuitBreaker) longerCooldown() {
+	next := cb.longest
+	if now := time.Duration(cb.cooldown.Load()); now < cb.longest/2 {
+		next = 2 * now
+	}
+	cb.cooldown.Store(int64(next))
+}
+
+// nextCooldown sets the cooldown of a breaker that opens: the first one, or a longer
+// one when it had closed less than the longest cooldown before. An overloaded Redis
+// answers a probe and not the calls that follow, and they need a second or two each to
+// notice. If one answer were enough to begin anew, such a Redis would never get a
+// longer rest.
+func (cb *circuitBreaker) nextCooldown() {
+	if closed := cb.closedAt.Load(); closed != 0 && time.Since(time.Unix(0, closed)) < cb.longest {
+		cb.longerCooldown()
+		return
+	}
+	cb.cooldown.Store(int64(cb.first))
 }
 
 // open reports whether the breaker is open and still inside its cooldown
@@ -395,11 +460,11 @@ func (cb *circuitBreaker) open() bool {
 		return false
 	}
 	// Without an opening time (0) no cooldown runs yet: the next take starts it.
-	opened := cb.openedAt.Load()
-	return time.Since(time.Unix(0, opened)) < cb.cooldown
+	return cb.resting(cb.openedAt.Load())
 }
 
-// record counts err, the result of a call to Redis.
+// record counts err, the result of a call to Redis, and reports whether it is a
+// failure.
 //
 // Only transport failures (timeouts, refused or reset connections, EOF, a
 // closed or exhausted pool) count against the breaker. A Redis error reply
@@ -407,7 +472,7 @@ func (cb *circuitBreaker) open() bool {
 // answered: it is returned to the caller, whose own fail-closed handling still
 // applies to that write, but it never opens the breaker for every other read.
 // READONLY and MASTERDOWN replies are the exception: they count as failures.
-func (cb *circuitBreaker) record(err error) {
+func (cb *circuitBreaker) record(err error) (failed bool) {
 	switch {
 	case err == nil:
 		cb.recordSuccess()
@@ -415,6 +480,7 @@ func (cb *circuitBreaker) record(err error) {
 		// The address is not a writable, in-sync primary: its reads may be
 		// stale, so revocation freshness must fail closed like an outage.
 		cb.recordFailure()
+		return true
 	case isRedisReply(err):
 		if redis.IsOOMError(err) {
 			warnStoreFull()
@@ -422,11 +488,16 @@ func (cb *circuitBreaker) record(err error) {
 		cb.recordSuccess()
 	case isTransportError(err):
 		cb.recordFailure()
+		return true
 	}
+	return false
 }
 
 func (cb *circuitBreaker) recordSuccess() {
-	if cb.failures.Load() > 0 {
+	if failures := cb.failures.Load(); failures > 0 {
+		if failures >= cb.threshold {
+			cb.closedAt.Store(time.Now().UnixNano())
+		}
 		cb.failures.Store(0)
 		cb.openedAt.Store(0)
 		slog.Info("redis circuit breaker closed")
@@ -434,6 +505,7 @@ func (cb *circuitBreaker) recordSuccess() {
 }
 
 func (cb *circuitBreaker) openNow() {
+	cb.nextCooldown()
 	cb.failures.Store(cb.threshold)
 	cb.openedAt.Store(time.Now().UnixNano())
 }
@@ -441,8 +513,9 @@ func (cb *circuitBreaker) openNow() {
 func (cb *circuitBreaker) recordFailure() {
 	n := cb.failures.Add(1)
 	if n == cb.threshold {
+		cb.nextCooldown()
 		cb.openedAt.Store(time.Now().UnixNano())
-		slog.Warn("redis circuit breaker opened", "consecutive_failures", n, "cooldown", cb.cooldown)
+		slog.Warn("redis circuit breaker opened", "consecutive_failures", n, "cooldown", time.Duration(cb.cooldown.Load()))
 	}
 }
 

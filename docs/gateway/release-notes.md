@@ -2762,8 +2762,8 @@ Proof: `TestLogFlusher_NetworkGoesOnWhileAFlushEncodes`,
 
 ### Credits, budgets and rate limits use Redis again by themselves after an outage
 
-When Redis fails, the gateway stops calling it. About 15 seconds after the
-failure, the next call tries Redis again. A check that only asked whether Redis
+When Redis fails, the gateway stops calling it. After a while, the next call
+tries Redis again. A check that only asked whether Redis
 is back, such as a metrics scrape, could use up that try. A gateway with few
 calls could then stay without Redis although it was back: calls with an API key
 got 503. Without key authentication this also happened with steady traffic: rate
@@ -2782,6 +2782,22 @@ Redis loses its data while the gateway runs, calls on prepaid keys are still
 refused until Redis is restored or a gateway is restarted. A gateway that started
 without Redis now sets the start balances itself: see "A prepaid key keeps a
 right balance when Redis loses its data".
+
+### After a short failure of Redis, calls are served again within about a second
+
+When three calls to Redis in a row fail, the gateway stops calling it, and calls
+with an API key get 503. It rested for 15 seconds every time. So a Redis that
+handed over to its replica in one second cost 15 seconds of refused calls. Now the
+gateway tries Redis again after 1 second. Only when Redis still does not answer, it
+rests longer: 2, 4, 8 and then 15 seconds. After 15 seconds without a new failure
+it begins with 1 second again. One call tries at a time.
+
+Proof: `TestCooldownGrowsOnlyWhileRedisIsAway`, `TestOneProbeRunsAtATime`,
+`TestShortOutageEndsSoon`.
+
+**Who notices:** everybody who calls a gateway whose Redis restarts or hands over.
+**What to do:** nothing. In a longer outage, four calls instead of one wait for
+Redis in the first 15 seconds.
 
 ### A caller's own time limit no longer counts as a Redis failure
 

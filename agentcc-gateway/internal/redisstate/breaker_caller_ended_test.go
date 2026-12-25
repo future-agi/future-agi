@@ -409,8 +409,8 @@ func TestOnlyAProbeEndedByItsCallerSendsAPing(t *testing.T) {
 	})
 }
 
-// Without an answer to the PING the breaker stays open for the cooldown that
-// began with the probe: when Redis is silent, and when no connection is free.
+// Without an answer to the PING the breaker stays open for a cooldown that begins
+// when the PING ends: when Redis is silent, and when no connection is free.
 func TestPingWithoutAnAnswerLeavesTheBreakerOpen(t *testing.T) {
 	stops := map[string]func(*testing.T, *slowRedis, *Client){
 		"silent Redis":       func(_ *testing.T, s *slowRedis, _ *Client) { s.silent.Store(true) },
@@ -427,8 +427,8 @@ func TestPingWithoutAnAnswerLeavesTheBreakerOpen(t *testing.T) {
 				if got := c.breaker.failures.Load(); got != c.breaker.threshold+1 {
 					t.Errorf("%d failures, want one more than %d", got, c.breaker.threshold)
 				}
-				if !c.breaker.open() || c.breaker.openedAt.Load() != probe {
-					t.Error("the breaker did not keep the probe's cooldown")
+				if !c.breaker.open() || c.breaker.openedAt.Load() <= probe {
+					t.Error("no new cooldown began when the PING ended")
 				}
 			})
 		})
