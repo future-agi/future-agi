@@ -1049,8 +1049,9 @@ Proof: `TestMessagePartHasOneTypeAndOneText`, `TestTextFieldsAreSentOnce`,
   `seed_unsupported,reasoning_effort_unsupported`. Requests that come in through
   the Messages or GenAI routes get the names without `_unsupported`.
 - It covers `seed`, `logprobs`, `top_logprobs`, the penalties, `logit_bias`,
-  `prediction`, `web_search_options`, `verbosity`, `service_tier` other than
-  `auto` or `default`, and where the provider does not take them also
+  `prediction`, `web_search_options`, `verbosity`, `top_k`, `min_p`,
+  `repetition_penalty`, `reasoning`, `n` above 1, `service_tier` other than `auto`
+  or `default`, and where the provider does not take them also
   `reasoning_effort`, `thinking`, `thinking_budget`, a `response_format` of
   `json_object`, the schema of `json_schema` (Cohere gets plain JSON mode) and
   `parallel_tool_calls: false`.
