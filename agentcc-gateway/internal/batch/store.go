@@ -59,6 +59,7 @@ type Meta struct {
 	// batch.
 	KeyID      string
 	CallerKind string
+	KeyPrint   string // see submittedBy
 }
 
 // Lease proves that one replica is the batch's single executor. The fence

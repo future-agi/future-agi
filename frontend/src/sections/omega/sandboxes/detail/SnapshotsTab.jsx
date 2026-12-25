@@ -95,8 +95,10 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
       </DialogTitle>
       <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
         <Typography typography="s1" color="text.secondary">
-          A new sandbox starts with this snapshot&apos;s files, {sandbox.name}
-          &apos;s image and its limits.
+          {snapshot.subpath
+            ? `This snapshot holds only ${snapshot.subpath}. A new sandbox starts with that and no other files,`
+            : "A new sandbox starts with this snapshot\u2019s files,"}{" "}
+          {sandbox.name}&apos;s image and its limits.
           {` ${snapshot.statement}`}
         </Typography>
         <TextField
@@ -391,7 +393,10 @@ export default function SnapshotsTab({ sandbox }) {
                   typography="s1"
                   title={formatDateTime(snapshot.createdAt)}
                 >
-                  Files snapshot · {timeAgo(snapshot.createdAt)}
+                  {snapshot.subpath
+                    ? `Only ${snapshot.subpath}`
+                    : "Files snapshot"}{" "}
+                  · {timeAgo(snapshot.createdAt)}
                 </Typography>
                 <Typography
                   typography="s2"

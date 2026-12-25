@@ -241,11 +241,16 @@ export default function SourceStep({
   onBundle,
   tracingEnabled,
   onToggleTracing,
+  tracesSent,
+  tracingSavedOn,
+  installsPackages,
 }) {
   const cliReleased = useOmegaPart(OMEGA_PART.DEPLOY_CLI);
   const langgraphReleased = useOmegaPart(OMEGA_PART.DEPLOY_LANGGRAPH_JS);
   const options = [
-    ...(bundle?.source === "hub" ? [{ value: "hub", label: "Hub source", icon: "archive" }] : []),
+    ...(bundle?.source === "hub"
+      ? [{ value: "hub", label: "Hub source", icon: "archive" }]
+      : []),
     ...OPTIONS.filter((option) => !option.part || cliReleased),
   ];
   const [chosen, setMode] = useState(bundle?.source || "folder");
@@ -281,6 +286,9 @@ export default function SourceStep({
       <AnyAgentFrameworkPanel
         tracingEnabled={tracingEnabled}
         onToggleTracing={onToggleTracing}
+        tracesSent={tracesSent}
+        tracingSavedOn={tracingSavedOn}
+        installsPackages={installsPackages}
         cliReleased={cliReleased}
         langgraphReleased={langgraphReleased}
       />
@@ -333,6 +341,27 @@ export default function SourceStep({
         </Alert>
       )}
       {bundle && <BundleSummary bundle={bundle} />}
+      {installsPackages === false && bundle?.packages?.length > 0 && (
+        <Alert
+          severity="warning"
+          variant="outlined"
+          data-testid="source-needs-packages"
+        >
+          This server adds no packages, and package.json names{" "}
+          {firstOf(bundle.packages)}. A deploy of this project will be refused,
+          with a lockfile too.
+        </Alert>
+      )}
+      {installsPackages === false && bundle?.buildSteps?.length > 0 && (
+        <Alert
+          severity="warning"
+          variant="outlined"
+          data-testid="source-needs-build-steps"
+        >
+          This server runs no build steps of a project, and this one asks for{" "}
+          {bundle.buildSteps.join(", ")}. A deploy of it will be refused.
+        </Alert>
+      )}
     </Box>
   );
 }
@@ -342,4 +371,9 @@ SourceStep.propTypes = {
   onBundle: PropTypes.func.isRequired,
   tracingEnabled: PropTypes.bool,
   onToggleTracing: PropTypes.func,
+  /** Whether traces can reach Observe (lib/observeState.js). */
+  tracesSent: PropTypes.bool,
+  tracingSavedOn: PropTypes.bool,
+  /** Whether the server installs packages; undefined when it does not say. */
+  installsPackages: PropTypes.bool,
 };
