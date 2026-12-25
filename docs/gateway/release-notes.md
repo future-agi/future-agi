@@ -641,6 +641,24 @@ Proof: `TestDecodedListsHaveTheirOwnSize`, `TestResponsesViewHasTheSizeOfItsInpu
 **Who notices:** a gateway with many requests with long lists at the same time.
 **What to do:** nothing.
 
+### Bedrock: models of every family work without a region in front
+
+- A Bedrock model that is not Claude's is asked through the Converse API,
+  whatever its id begins with: `amazon.nova-pro-v1:0`, `apac.amazon.nova-pro-v1:0`,
+  `meta.llama3-3-70b-instruct-v1:0`, `mistral.mistral-large-2407-v1:0`,
+  `openai.gpt-oss-120b-1:0`. Before, only ids that began with `us.`, `eu.`,
+  `ap.` or `global.` and ARNs were. The others got a request in Claude's form,
+  which Bedrock refuses.
+- Claude models are asked as before.
+- An ARN is asked for as it stands when the request names it without `bedrock/`
+  in front. Before, only its last part was sent.
+
+**Who notices:** callers of Nova, Llama, Mistral, gpt-oss and other models at
+Bedrock. **What to do:** nothing.
+
+Proof: `TestEveryFamilyButClaudeUsesConverse`,
+`TestModelsOfOtherFamiliesAreAskedInConversesForm`.
+
 ### Calls to Bedrock with many tool results in a row are prepared faster
 
 - The gateway puts the tool results that follow each other into one message for

@@ -9,12 +9,32 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
+
+// usesConverse reports whether modelID is asked through Bedrock's Converse
+// API, whose body is the same for every family of models. InvokeModel takes the
+// body of the model's own maker, and the one this adapter writes is Claude's,
+// so every other family goes to Converse, whatever region its id begins with
+// (amazon.nova-pro-v1:0, apac.amazon.nova-pro-v1:0, openai.gpt-oss-120b-1:0).
+// The inference profiles go there for every family.
+func usesConverse(modelID string) bool {
+	if isInferenceProfile(modelID) {
+		return true
+	}
+	id := foundationModelID.FindStringSubmatch(modelID)
+	return id != nil && id[1] != "anthropic"
+}
+
+// foundationModelID is an id of Bedrock's own, "[<region>.]<maker>.<model>". An
+// entry behind another address can name its models freely; such a name says
+// nothing about the family.
+var foundationModelID = regexp.MustCompile(`^(?:[a-z]+(?:-gov)?\.)?([a-z0-9]+)\.[a-z]`)
 
 func isInferenceProfile(modelID string) bool {
 	return strings.HasPrefix(modelID, "arn:") ||
@@ -145,7 +165,7 @@ type converseUsage struct {
 }
 
 func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, string) {
-	modelID := resolveModelName(req.Model)
+	modelID := askedModelID(req.Model)
 	cr := &converseRequest{}
 
 	cfg := converseInference{Temperature: req.Temperature, TopP: req.TopP}

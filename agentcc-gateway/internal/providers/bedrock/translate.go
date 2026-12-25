@@ -159,7 +159,7 @@ func (u *bedrockUsage) toUsage() *models.Usage {
 // --- Translation functions ---
 
 func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, string) {
-	modelID := resolveModelName(req.Model)
+	modelID := askedModelID(req.Model)
 
 	br := &bedrockRequest{
 		AnthropicVersion: "bedrock-2023-05-31",
@@ -862,6 +862,16 @@ func extractTextContent(content json.RawMessage) string {
 func mustMarshal(v interface{}) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+// askedModelID is the id Bedrock is asked for: model without the provider's name
+// in front. An ARN has a slash of its own and is an id as it stands. Routing
+// goes by UpstreamModelName, which cuts that one too (see orgModelFor).
+func askedModelID(model string) string {
+	if strings.HasPrefix(model, "arn:") {
+		return model
+	}
+	return resolveModelName(model)
 }
 
 func resolveModelName(model string) string {

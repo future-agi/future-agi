@@ -2021,3 +2021,16 @@ func TestTranslateRequest_MergesManyToolMessages(t *testing.T) {
 		t.Errorf("%d results: %d bytes allocated, want at most %d", n, used, limit)
 	}
 }
+
+// An ARN is asked for as it stands, also when the provider's name is not in front.
+func TestAskedModelID(t *testing.T) {
+	const profile = "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123"
+	for model, want := range map[string]string{
+		profile: profile, "bedrock/" + profile: profile,
+		"bedrock/amazon.nova-pro-v1:0": "amazon.nova-pro-v1:0", "amazon.nova-pro-v1:0": "amazon.nova-pro-v1:0",
+	} {
+		if got := askedModelID(model); got != want {
+			t.Errorf("askedModelID(%q) = %q, want %q", model, got, want)
+		}
+	}
+}
