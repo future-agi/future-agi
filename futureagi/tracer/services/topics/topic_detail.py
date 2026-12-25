@@ -65,6 +65,7 @@ from tracer.services.topics import freshness, growth, measures, pg_memory
 from tracer.services.topics.alerts import ALERT_ORDER
 from tracer.services.topics.alerts import status_of as alert_status
 from tracer.services.topics.measures import error_q, signal_q
+from tracer.services.topics.stats import apart, fisher_p
 from tracer.utils.skill_files_read import (
     RESERVED_KEY_MESSAGE,
     reserved_value_key,
@@ -108,19 +109,19 @@ COMPARE_DAYS = {"prev7": 7, "prev30": 30}
 # With no compare, the goal reads the period before as the change cards do:
 # the 7 days before a window of up to 8 days, else the 30 days before.
 GOAL_WEEK_DAYS = 8
-# A rate moves when it changes by 3 points and the change is significant;
-# money and time move at 8% on 30 or more units in both windows (topic.js
-# 1033-1038). On a falls-short topic, a volume that grew or is fading takes a
-# tone, by the rule the topic's row says it by (``growth``).
+# A rate moves when it changes by 3 points and the change is significant. A
+# change of money, time or a score is not tested, so it is none, whatever its
+# size (the prototype coloured one from 8%, topic.js 1033-1038). On a
+# falls-short topic, a volume that grew or is fading takes a tone, by the rule
+# the topic's row says it by (``growth``).
 RATE_POINTS = 0.03
-RELATIVE_MOVE = 0.08
 MIN_N = 30
 # A cheaper route is offered only when it saves at least this share of the
 # cost a unit (new: the prototype's routes save 52-68%).
 ROUTE_MIN_SAVING = 0.2
-# A sub-topic is worse at 10 points (rates) or 12% (other measures).
+# A sub-topic is worse at a rate 10 points behind its topic's, or more, where
+# chance does not give it (``_worse_subs``).
 SUB_WORSE_POINTS = 0.10
-SUB_WORSE_RELATIVE = 0.12
 # Cross lens: a topic of the other lens is "high" at twice its usual share
 # and at least 10% of this one.
 CROSS_TOP = 4
@@ -537,15 +538,22 @@ def _rate_change(v1: float, n1: int, v0: float, n0: int) -> bool:
 
 
 def significant(unit: str, value, previous, n1: int, n0: int) -> bool:
-    """A rate moved ≥3 points and significantly; money, time and scores
-    moved ≥8% on 30 or more units in both windows. ``n1`` and ``n0`` are the
-    units with a reading of the measure, however many there are."""
-    delta = delta_of(value, previous, unit)
-    if delta is None:
+    """Whether a rate moved ≥3 points and significantly. Money, time and scores
+    never do: nothing tells their change from chance. ``n1`` and ``n0`` are
+    the units with a reading of the measure, however many there are."""
+    if unit != "pct" or value is None or previous is None:
         return False
-    if unit == "pct":
-        return abs(delta) >= RATE_POINTS and _rate_change(value, n1, previous, n0)
-    return abs(delta) >= RELATIVE_MOVE and n1 >= MIN_N and n0 >= MIN_N
+    if abs(value - previous) < RATE_POINTS:
+        return False
+    return _rate_change(value, n1, previous, n0)
+
+
+def _chance(unit: str, value, previous, n1: int, n0: int) -> float | None:
+    """The chance of a rate's change by itself (Fisher's test), as a row's
+    ``q``; None for any other measure, which is not tested."""
+    if unit != "pct" or value is None or previous is None:
+        return None
+    return fisher_p(round(value * n1), n1, round(previous * n0), n0)
 
 
 # ─── The compare window ──────────────────────────────────────────────────────
@@ -1339,7 +1347,7 @@ def _fallback_row(ctx) -> dict:
             "value": _r4(value),
             "previous": _r4(previous),
             "delta": _r4(delta_of(value, previous, ctx.measure["unit"])),
-            "q": None,
+            "q": _chance(ctx.measure["unit"], value, previous, read_now, read_prev),
             "significant": significant(
                 ctx.measure["unit"], value, previous, read_now, read_prev
             ),
@@ -2120,19 +2128,27 @@ def _outcome_labels(ctx) -> dict | None:
 
 
 # ─── Sub-topics and the other lens ───────────────────────────────────────────
-def _sub_worse(
-    n: int, value: float | None, topic_value: float | None, unit: str, higher: bool
-) -> bool:
-    """Whether a sub-topic is clearly worse than its topic, on ``n`` units
-    with a reading of the measure."""
-    if n < MIN_N or value is None or topic_value is None:
-        return False
-    gap = (topic_value - value) if higher else (value - topic_value)
-    if unit == "pct":
-        return gap >= SUB_WORSE_POINTS - 1e-9
-    if not topic_value:
-        return False
-    return gap / abs(topic_value) >= SUB_WORSE_RELATIVE - 1e-9
+def _worse_subs(ctx, read: list[tuple[float | None, int]]) -> list[bool]:
+    """Whether each sub-topic, ``(its measure, the units with a reading of
+    it)``, is clearly worse than its topic: SUB_WORSE_POINTS or more behind it
+    on MIN_N units or more, and by more than chance gives against the rest of
+    the topic. Money, time and scores never are: nothing tests them."""
+    whole, total = ctx.reading_now(ctx.measure_id)
+    if ctx.measure["unit"] != "pct" or whole is None:
+        return [False] * len(read)
+    sign = 1 if ctx.measure["higher_is_better"] else -1
+    every = round(whole * total)
+    tables = []
+    for value, n in read:
+        k = round((value or 0) * n)
+        tables.append((k, n, every - k, total - n))
+    return [
+        told
+        and n >= MIN_N
+        and value is not None
+        and sign * (whole - value) >= SUB_WORSE_POINTS - 1e-9
+        for (value, n), told in zip(read, apart(tables), strict=True)
+    ]
 
 
 def _sub_groups(asg, facts, sub_ids, measure_id: str) -> dict | None:
@@ -2234,12 +2250,13 @@ def _subtopics(ctx) -> list[dict]:
     if now is None or (ctx.facts_prev is not None and before is None):
         return _subtopics_one_by_one(ctx, subs)
     unit = ctx.measure["unit"]
-    higher = ctx.measure["higher_is_better"]
     out: list[dict] = []
+    readings: list[tuple] = []
     for sub in subs:
         found = now.get(str(sub.id)) or {}
         n = int(found.get("n") or 0)
-        value, measured = found["value"] if n else (None, 0)
+        value, _ = reading = found["value"] if n else (None, 0)
+        readings.append(reading)
         previous = None
         if before is not None:
             prior = before.get(str(sub.id)) or {}
@@ -2255,9 +2272,10 @@ def _subtopics(ctx) -> list[dict]:
                     "value": _r4(value),
                     "delta": _r4(delta_of(value, previous, unit)),
                 },
-                "worse": _sub_worse(measured, value, ctx.measure_now, unit, higher),
             }
         )
+    for item, worse in zip(out, _worse_subs(ctx, readings), strict=True):
+        item["worse"] = worse
     out.sort(key=lambda item: (-item["sessions"], item["name"]))
     return out
 
@@ -2266,14 +2284,15 @@ def _subtopics_one_by_one(ctx, subs) -> list[dict]:
     """Each sub-topic read on its own: the measure could not be read in one
     pass (no measures module, or one it refuses)."""
     unit = ctx.measure["unit"]
-    higher = ctx.measure["higher_is_better"]
-    out = []
+    out: list[dict] = []
+    readings: list[tuple] = []
     for sub in subs:
         facts = ctx.facts_now.filter(
             id__in=ctx.asg_now.filter(sub_topic_id=sub.id).values("fact_id")
         )
         n = facts.count()
-        value, measured = measure_reading(ctx.measure_id, facts) if n else (None, 0)
+        value, _ = reading = measure_reading(ctx.measure_id, facts) if n else (None, 0)
+        readings.append(reading)
         previous = None
         if ctx.facts_prev is not None:
             before = ctx.facts_prev.filter(
@@ -2291,9 +2310,10 @@ def _subtopics_one_by_one(ctx, subs) -> list[dict]:
                     "value": _r4(value),
                     "delta": _r4(delta_of(value, previous, unit)),
                 },
-                "worse": _sub_worse(measured, value, ctx.measure_now, unit, higher),
             }
         )
+    for item, worse in zip(out, _worse_subs(ctx, readings), strict=True):
+        item["worse"] = worse
     out.sort(key=lambda item: (-item["sessions"], item["name"]))
     return out
 

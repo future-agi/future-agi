@@ -362,6 +362,32 @@ def test_a_worse_rise_is_called_a_rise(observe_project):
     assert "drop" not in tooltip
 
 
+def test_a_rise_of_a_cost_is_no_alarm(observe_project):
+    # Half as much again: a card that says it is not tested, never "Got
+    # worse", and not the topic to fix first.
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    many(observe_project, refunds, 40, 40, metrics={"cost_usd": 0.15})
+    many(
+        observe_project,
+        refunds,
+        40,
+        40,
+        started_at=LAST_WEEK,
+        metrics={"cost_usd": 0.1},
+    )
+    result = cards(observe_project, measure_id="cost_per_session")
+    card = by_topic(result)[str(refunds.id)]
+    assert card["title"] == "Refund status: cost per session up"
+    assert card["value"]["delta"] == pytest.approx(0.05)
+    assert card["chip"] == "worth_a_look"
+    assert card["tooltip"].startswith(
+        "Cost per session $0.10 to $0.15 this week, not tested against chance."
+    )
+    assert card["action"]["id"] == "open_topic"
+    assert result["hero_id"] is None
+
+
 @pytest.mark.parametrize("handoff", [False, True])
 def test_an_expected_handoff_is_never_concentrated_or_the_hero(
     observe_project, monkeypatch, handoff

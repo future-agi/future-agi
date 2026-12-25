@@ -48,6 +48,9 @@ MAX_REPORT = 1000
 MAX_FILTERED = 50_000
 # The name of a measure over every topic of a lens.
 ALL_TOPICS = "All topics"
+# From what share of itself money, time or a score over every topic is
+# explained; a topic's own from ``analytics.REL_CHANGE``.
+ALL_TOPICS_MOVED = 0.08
 
 
 def _resolve_eval(project, metric):
@@ -448,7 +451,12 @@ def judged(project, metric, before: dict, after: dict) -> dict:
     show a gap that passes alone.
 
     A number over every topic is no one of them: it is judged by itself, by
-    the topic page's floor (``topic_detail.significant``)."""
+    the topic page's floor (``topic_detail.significant``).
+
+    Money, time and a score have no test: the list and the page give their
+    changes no colour and say so. One large enough to be asked about
+    (``analytics.moved_far``) is explained here all the same, with no ``p``,
+    rather than called no change at all, which nothing tells either."""
     from tracer.services.topics import analytics, stats, topic_detail
 
     nothing: dict = {"moved": False, "p": None, "among": None}
@@ -460,12 +468,9 @@ def judged(project, metric, before: dict, after: dict) -> dict:
     now, was = after["value"] / scale, before["value"] / scale
     n1, n0 = after["n"], before["n"]
     if not rate:
-        if is_all_topics(metric):
-            told = topic_detail.significant(unit, now, was, n1, n0)
-        else:
-            enough = min(n1, n0) >= analytics.MIN_N
-            told = enough and bool(was) and _moved_by(now, was) >= analytics.REL_CHANGE
-        return {**nothing, "moved": bool(told)}
+        least = ALL_TOPICS_MOVED if is_all_topics(metric) else analytics.REL_CHANGE
+        far = bool(was) and _moved_by(now, was) >= least
+        return {**nothing, "moved": far and min(n1, n0) >= analytics.MIN_N}
     k1, k0 = round(now * n1), round(was * n0)
     p = stats.fisher_p(k1, n1, k0, n0)
     if is_all_topics(metric):

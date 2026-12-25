@@ -28,7 +28,7 @@ import TopicRowMenu, { ROW_MENU_CLASS } from "../TopicRowMenu";
 import TopicTrend from "../TopicTrend";
 import { Delta, QuietChange, TopicChip } from "../TopicAttention";
 import { metric } from "../exploreModel";
-import { chipTip, shownChips, strongChange, worsened } from "./liveModel";
+import { chipTip, shownChange, shownChips, worsened } from "./liveModel";
 import { silentChipTip } from "../topic/topicPageModel";
 
 // Live Topics' Table view, as the design draws it: Topic (with its chips),
@@ -133,7 +133,7 @@ function OtherTableRow({ row, max, model, tip, feel }) {
       </TableCell>
       <TableCell sx={quiet}>
         {Number.isFinite(delta) && Math.abs(delta) > 1e-8 ? (
-          <QuietChange delta={delta} unit={measure.unit} />
+          <QuietChange reading={row.measure} unit={measure.unit} />
         ) : (
           "–"
         )}
@@ -290,8 +290,8 @@ export default function LiveTopicTable({
         </TableHead>
         <TableBody>
           {rows.map((topic) => {
-            const strong = strongChange(topic.measure, measure.unit);
-            const chips = shownChips(topic.chips, strong ? ["got_worse"] : []);
+            const changed = shownChange(topic.measure, measure.unit);
+            const chips = shownChips(topic.chips, changed ? ["got_worse"] : []);
             const delta = topic.measure?.delta;
             const open = () => navigate(topicPath(topic));
             return (
@@ -372,7 +372,7 @@ export default function LiveTopicTable({
                   {metric(topic.measure?.value, measure.unit)}
                 </TableCell>
                 <TableCell sx={right}>
-                  {strong ? (
+                  {changed ? (
                     <Delta
                       reading={topic.measure}
                       measure={measure}
@@ -381,11 +381,7 @@ export default function LiveTopicTable({
                       {...whyOf(topic)}
                     />
                   ) : Number.isFinite(delta) && Math.abs(delta) > 1e-8 ? (
-                    <QuietChange
-                      delta={delta}
-                      unit={measure.unit}
-                      unproven={topic.measure.significant === false}
-                    />
+                    <QuietChange reading={topic.measure} unit={measure.unit} />
                   ) : (topic.chips ?? []).includes("new") &&
                     topic.measure?.previous == null ? (
                     // Nothing before it to compare with.

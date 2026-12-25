@@ -148,7 +148,9 @@ export function waterfall(items, extra = {}, { expand = false } = {}) {
   const mode = extra?.mode ?? "compare";
   const pull = mode === "pull";
   const direction = extra?.higher_is_better;
-  const hib = typeof direction === "boolean" ? direction : null;
+  // Nothing tests a step of money, time or a score: none is better or worse.
+  const toned = unit === "points" || unit === "count";
+  const hib = toned && typeof direction === "boolean" ? direction : null;
   const startItem = list.find((item) => item.kind === "start");
   const endItem = list.find((item) => item.kind === "end");
   const startValue = extra?.start?.value ?? startItem?.value;

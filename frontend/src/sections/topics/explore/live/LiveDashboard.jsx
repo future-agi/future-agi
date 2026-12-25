@@ -78,7 +78,7 @@ import {
   liveTopicPath,
   liveRows,
   rankedHighlights,
-  strongChange,
+  shownChange,
   liveCsv,
   noFeelingRow,
   otherRow,
@@ -1255,7 +1255,7 @@ function ReadyDashboard({
     ? attentionLead(shown, goalCards, source?.measure)
     : null;
   const leadMoved =
-    Boolean(lead) && strongChange(lead.measure, source?.measure?.unit);
+    Boolean(lead) && shownChange(lead.measure, source?.measure?.unit);
   const reading = measures.find((m) => m.id === measure) ?? source?.measure;
   // The Compare choice names the window the server compared with ("Same day
   // last week" on a 24-hour period), not only the kind of compare.

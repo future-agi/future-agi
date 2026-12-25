@@ -4,7 +4,7 @@ import {
   requestSnippets,
 } from "src/sections/common/commands/requestSnippets";
 import { csvCell } from "../topicsCsv";
-import { defaultMeasureId } from "../measures";
+import { defaultMeasureId, isTested } from "../measures";
 import { SIMULATE_CAP } from "../topic/loop/loopModel";
 
 // The time range's presets, as the hub's other tabs offer them. Today and
@@ -800,19 +800,31 @@ export function rankedHighlights(rows, payload, measureId) {
   return shown;
 }
 
-// A change big enough to show as a chip: 5 points or more on a rate, or a
-// tenth or more of the value before on any other measure. One the server
-// can't tell from the usual ups and downs (`significant` false: too few
-// sessions, or too small a move for as many) is never one, however big.
-export function strongChange(reading, unit) {
+// 5 points or more on a rate, or a tenth or more of the value before on any
+// other measure.
+function bigChange(reading, unit) {
   const delta = reading?.delta;
   if (!Number.isFinite(delta) || Math.abs(delta) < 1e-8) return false;
-  if (reading.significant === false) return false;
   if (unit === "pct") return Math.abs(delta) >= 0.05 - 1e-9;
   const previous = reading?.previous;
   if (!Number.isFinite(previous)) return false;
   return Math.abs(delta) >= 0.1 * Math.abs(previous || 1) - 1e-12;
 }
+
+// A big change that was tested, as only a rate's is: it takes a colour. One
+// the server can't tell from the usual ups and downs (`significant` false:
+// too few sessions, or too small a move for as many) is never one, however
+// big.
+export const strongChange = (reading, unit) =>
+  isTested(reading, unit) &&
+  reading?.significant !== false &&
+  bigChange(reading, unit);
+
+// A change drawn as a chip: a strong one, or, in grey, one as big that
+// nothing tested (money, time, a score).
+export const shownChange = (reading, unit) =>
+  strongChange(reading, unit) ||
+  (!isTested(reading, unit) && bigChange(reading, unit));
 
 // A topic that got worse by a change big enough to show. Only these rows keep
 // full-strength colours; every other row is drawn calm.

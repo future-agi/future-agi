@@ -12,7 +12,14 @@ import {
   useExpectedMarks,
 } from "src/sections/topics/why/releaseMarkers";
 import { FEW_ROWS } from "src/sections/topics/why/whyApi";
-import { readingsOf, settledDays, strongChange, worsened } from "./liveModel";
+import { isTested } from "../measures";
+import {
+  readingsOf,
+  settledDays,
+  shownChange,
+  strongChange,
+  worsened,
+} from "./liveModel";
 
 // Live Topics' Over time view, as the design draws it: one small card per
 // topic in a three-column grid, its measure a day as a line over faint
@@ -26,18 +33,15 @@ import { readingsOf, settledDays, strongChange, worsened } from "./liveModel";
 const W = 100;
 const H = 40;
 
-// A change the server could not tell from noise (`significant` false: too
-// few units on a side, as a previous window before the data starts has) is
-// not called better or worse, and draws no change chip.
-const sampled = (topic) => topic.measure?.significant !== false;
-const showsChange = (topic, measure) =>
-  sampled(topic) && strongChange(topic.measure, measure.unit);
-
-/** worse, better, new or same: how a card is outlined. */
+/**
+ * worse, better, new or same: how a card is outlined. A change the server
+ * could not tell from noise (`significant` false: too few units on a side, as
+ * a previous window before the data starts has), or that nothing tested (a
+ * cost), is not called better or worse.
+ */
 function toneOf(topic, measure) {
-  if (sampled(topic) && worsened(topic.measure, measure)) return "worse";
+  if (worsened(topic.measure, measure)) return "worse";
   if (
-    sampled(topic) &&
     measure?.higher_is_better != null &&
     strongChange(topic.measure, measure.unit)
   )
@@ -93,15 +97,19 @@ const KEY = [
 
 /**
  * The header's line, as the design words it: "1 got worse, 2 new vs
- * previous 7 days. Changes first. Faint bars are sessions a day."
+ * previous 7 days. Changes first. Faint bars are sessions a day." Of a measure
+ * whose changes nothing tests, a cost, it says that instead.
  */
-function timeHeader({ worse, better, fresh, against, units }) {
+function timeHeader({ worse, better, fresh, against, units, tested }) {
   const parts = [
     worse ? `${worse} got worse` : "None got worse",
     better ? `${better} got better` : null,
     fresh ? `${fresh} new` : null,
   ].filter(Boolean);
-  return `${parts.join(", ")} vs ${against}. Changes first. Faint bars are ${units.toLowerCase()} a day.`;
+  const told = tested
+    ? `${parts.join(", ")} vs ${against}. Changes first.`
+    : `Changes vs ${against} are not tested, so they may be chance.`;
+  return `${told} Faint bars are ${units.toLowerCase()} a day.`;
 }
 
 // The server's 14 days of a card: its daily volume (the unsliced trend)
@@ -504,7 +512,14 @@ export default function LiveTimeGrid({
           sx={{ flex: 1, minWidth: 0 }}
           data-testid="time-grid-header"
         >
-          {timeHeader({ worse, better, fresh, against, units })}
+          {timeHeader({
+            worse,
+            better,
+            fresh,
+            against,
+            units,
+            tested: isTested(null, measure.unit),
+          })}
         </Typography>
         <Stack
           direction="row"
@@ -603,7 +618,7 @@ export default function LiveTimeGrid({
                   <TopicChip id="new" dense live tip={newSince(topic)} />
                 </Box>
               )}
-              {showsChange(topic, measure) && (
+              {shownChange(topic.measure, measure.unit) && (
                 <Delta
                   reading={topic.measure}
                   measure={measure}

@@ -24,6 +24,7 @@ import {
   stripSources,
   timeOf,
   unitOf,
+  untestedChange,
   wholePoints,
   whyKeys,
   windowText,
@@ -754,7 +755,7 @@ export function cardDelta(explanation) {
   return {
     value: formatPair(change.before, change.after, unit)[1],
     change: `${change.delta < 0 ? "↓" : "↑"}${size}`,
-    worse: changeIsWorse(request, change.delta),
+    worse: untestedChange(result) ? null : changeIsWorse(request, change.delta),
   };
 }
 

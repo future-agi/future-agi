@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { Box, ButtonBase, Typography, useTheme } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { seriesColor } from "src/theme/data-colors";
+import { isTested } from "../measures";
 import { panel } from "../TopicAttention";
 import { DIAGNOSTICS } from "./liveModel";
 import { tileDiscs } from "./mapLayers";
@@ -49,7 +50,8 @@ const unresolvedOf = (topic) => topic.outcomes?.unresolved ?? 0;
 // The chart each view draws, as marks in a 120 × 48 box. Each returns null
 // when the overview holds nothing for it.
 function movedColumns(topics, measure) {
-  const hib = measure?.higher_is_better;
+  // Nothing tests a change of money, time or a score: none is the wrong way.
+  const hib = isTested(null, measure?.unit) ? measure?.higher_is_better : null;
   const steps = topics
     .filter((t) => Number.isFinite(t.measure?.delta) && t.sessions > 0)
     .map((t) => ({ id: t.id, c: t.sessions * t.measure.delta }))

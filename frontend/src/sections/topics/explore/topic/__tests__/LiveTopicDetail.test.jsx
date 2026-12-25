@@ -239,7 +239,7 @@ const metrics = [
     value: 0.049,
     previous: 0.042,
     delta: 0.17,
-    significant: true,
+    significant: false,
     unit: "usd",
     higher_is_better: false,
   },
@@ -1830,8 +1830,9 @@ describe("a new topic's metric strip", () => {
 describe("live topic metric strip", () => {
   // Each chip is written as the design writes a change: points on a rate
   // ("↓ 31 pp"), and the relative change on money ("↑ 17%") and on a count.
-  // One the server can't tell from noise takes a sign for its arrow ("+6%").
-  it("draws an arrow and a colour only on the changes that count", () => {
+  // One the server can't tell from noise takes a sign for its arrow ("+6%");
+  // money, which nothing tests, keeps it, in grey.
+  it("draws a colour only on the changes that were tested", async () => {
     mount();
     const strip = screen.getByRole("region", { name: "Topic metrics" });
     expect(within(strip).getByText("12,480")).toBeVisible();
@@ -1845,8 +1846,12 @@ describe("live topic metric strip", () => {
     // $0.042 → $0.049: as a share of what it was, so it reads next to
     // "$0.049" (a difference of $0.0070 can't be read off the values).
     const cost = within(strip).getByText("↑ 17%");
-    expect(cost.closest(".MuiChip-root")).toHaveClass("MuiChip-colorError");
+    expect(cost.closest(".MuiChip-root")).toHaveClass("MuiChip-colorDefault");
     expect(cost.closest("a")).toBeNull();
+    fireEvent.mouseOver(cost);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^Up 17% vs .*before\)\. Not tested, so it may be chance$/,
+    );
     // Sessions and users never take a colour on this lens.
     const volume = within(strip).getAllByText("+6%");
     expect(volume).toHaveLength(2);
@@ -1931,7 +1936,8 @@ describe("live topic metric strip", () => {
     mount();
     const strip = screen.getByRole("region", { name: "Topic metrics" });
     const chip = within(strip).getByText("↑ 0.30");
-    expect(chip.closest(".MuiChip-root")).toHaveClass("MuiChip-colorSuccess");
+    // Nothing tests a score, whatever a kept answer says of it.
+    expect(chip.closest(".MuiChip-root")).toHaveClass("MuiChip-colorDefault");
     // Its chart names the server's 14 days, whatever the time range.
     expect(
       screen.getByRole("heading", { name: "Sentiment · last 14 days" }),

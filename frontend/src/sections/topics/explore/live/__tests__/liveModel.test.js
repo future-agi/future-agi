@@ -28,6 +28,7 @@ import {
   rankedHighlights,
   reportWindow,
   scopeParams,
+  shownChange,
   shownChips,
   simulateTip,
   smoothPath,
@@ -713,10 +714,24 @@ describe("calm topics table", () => {
     expect(strongChange({ delta: 0, previous: 0.5 }, "pct")).toBe(false);
   });
   it("shows a change chip for a tenth or more of any other measure", () => {
-    expect(strongChange({ delta: 0.01, previous: 0.1 }, "usd")).toBe(true);
-    expect(strongChange({ delta: 0.009, previous: 0.1 }, "usd")).toBe(false);
-    expect(strongChange({ delta: 120, previous: 900 }, "ms")).toBe(true);
-    expect(strongChange({ delta: 50, previous: null }, "ms")).toBe(false);
+    expect(shownChange({ delta: 0.01, previous: 0.1 }, "usd")).toBe(true);
+    expect(shownChange({ delta: 0.009, previous: 0.1 }, "usd")).toBe(false);
+    expect(shownChange({ delta: 120, previous: 900 }, "ms")).toBe(true);
+    expect(shownChange({ delta: 50, previous: null }, "ms")).toBe(false);
+    // A rate's only where it takes a colour.
+    const rate = { delta: 0.2, previous: 0.5, q: 0.4, significant: false };
+    expect(shownChange({ delta: 0.2, previous: 0.5 }, "pct")).toBe(true);
+    expect(shownChange(rate, "pct")).toBe(false);
+  });
+  it("gives a colour only to a change that was tested", () => {
+    const cost = { unit: "usd", higher_is_better: false };
+    const twice = { delta: 0.1, previous: 0.1, significant: true };
+    expect(strongChange(twice, "usd")).toBe(false);
+    expect(worsened(twice, cost)).toBe(false);
+    // An eval read by its mean score is written as a rate, and not tested.
+    const score = { delta: -0.3, previous: 0.8, q: null, significant: false };
+    expect(strongChange(score, "pct")).toBe(false);
+    expect(shownChange(score, "pct")).toBe(true);
   });
   it("keeps full colour only for a strong change the wrong way", () => {
     expect(worsened({ delta: -0.31, previous: 0.92 }, rate)).toBe(true);

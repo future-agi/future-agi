@@ -1946,6 +1946,46 @@ describe("A topic's change within what chance gives", () => {
     });
     expect(screen.queryByTestId("why-not-real")).toBeNull();
   });
+
+  // Of a cost nothing tells either: it is explained for its size, in grey.
+  it("gives a change that nothing tested no colour, and says so", async () => {
+    const cost = withinChance();
+    cost.request.metric = {
+      ...cost.request.metric,
+      id: "cost_per_session",
+      higher_is_better: false,
+    };
+    cost.result = {
+      ...cost.result,
+      family: "agent",
+      verdict: { kind: "timing", headline: "Not sure yet" },
+      series: { ...cost.result.series, unit: "USD" },
+      change: {
+        ...cost.result.change,
+        is_noise: false,
+        p: null,
+        among: null,
+        onset: { t: "2026-11-25T00:00:00+00:00", delta: 0.05, p: null },
+        segments: [
+          { ...cost.result.change.segments[0], mean: 0.1 },
+          { ...cost.result.change.segments[1], mean: 0.15 },
+        ],
+      },
+    };
+    state.query = loaded(cost);
+    renderPage();
+    const badge = screen.getByTestId("why-delta");
+    expect(within(badge).getByText("↑$0.05")).toHaveStyle({
+      color: theme.palette.text.secondary,
+    });
+    expect(screen.getByText("−37")).toHaveStyle({
+      color: theme.palette.text.secondary,
+    });
+    fireEvent.mouseOver(badge);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Not tested, so it may be chance",
+    );
+  });
 });
 
 const crumbs = () => {

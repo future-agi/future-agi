@@ -133,6 +133,7 @@ export default function Hero({
   explanation,
   sources,
   worse = null,
+  tone = worse,
   marked = false,
   openLane = null,
   onOpenChip,
@@ -244,7 +245,7 @@ export default function Hero({
           <Box sx={{ mt: 1 }} data-testid="why-strip">
             <CheckedStrip
               sources={sources}
-              worse={worse}
+              worse={tone}
               openLane={openLane}
               onOpen={onOpenChip}
               onFocusLead={onFocusLead}
@@ -267,7 +268,7 @@ export default function Hero({
           result={result}
           transition={transition}
           onTransition={onTransition}
-          worse={worse}
+          worse={tone}
           bucket={explanation?.request?.window?.bucket ?? null}
           metric={explanation?.request?.metric ?? null}
           marked={marked}
@@ -331,6 +332,8 @@ Hero.propTypes = {
   sources: PropTypes.array.isRequired,
   /** true for a change for the worse, false for the better, null if neither. */
   worse: PropTypes.bool,
+  /** The change's colour, as `worse`: null as well where nothing tested it. */
+  tone: PropTypes.bool,
   /** Whether the change is marked as expected. */
   marked: PropTypes.bool,
   /** The lane whose popover is open, if any. */

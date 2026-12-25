@@ -11,6 +11,7 @@ import {
   PROPERTY_CATALOG_LEGACY_PAGE_SIZE,
 } from "src/config/runtime_limits";
 import { errorStatus } from "src/sections/projects/requestErrors";
+import { UNTESTED_CHANGE } from "src/sections/topics/explore/measures";
 import { paths } from "src/routes/paths";
 import { laneDetail } from "./markedDetail";
 const WHY_SEED_SOURCE = "Change explanation";
@@ -968,6 +969,16 @@ export function chanceChangeOf(result) {
   return { before: was.mean, after: now.mean, delta: now.mean - was.mean };
 }
 
+/**
+ * Whether nothing tested the change against chance: money, time or a score
+ * over two stretches of a topic's days, which is explained for its size
+ * alone. Its numbers take no colour, as on the topic's page.
+ */
+export function untestedChange(result) {
+  if (!comparesStretches(result) || unitOf(result) === "%") return false;
+  return !isText(result.change.segments[0].group) && changeOf(result) !== null;
+}
+
 const HOUR_MS = 60 * 60 * 1000;
 // How long after the onset the backend compares the two groups.
 export const COMPARE_AFTER_MS = 7 * 24 * HOUR_MS;
@@ -1801,8 +1812,13 @@ export function deltaTip(explanation) {
   const windows = chance
     ? daysOfSides(explanation)
     : changeDayWindows(explanation);
-  if (!windows) return levels;
-  return `${levels} · Before ${windows.before} · After ${windows.after}`;
+  return [
+    levels,
+    windows && `Before ${windows.before} · After ${windows.after}`,
+    untestedChange(result) && UNTESTED_CHANGE,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 // ---------------------------------------------------------------- headline
@@ -4058,7 +4074,7 @@ export function whereModel(result, saved = result?.decompose) {
     rows,
     even,
     unit,
-    grey: chance !== null,
+    grey: chance !== null || untestedChange(result),
     moreEven: flat.length,
     // What can be said of all of them: even, or only that no value stands
     // out from the others by more than chance.

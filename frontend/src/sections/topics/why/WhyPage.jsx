@@ -107,6 +107,7 @@ import {
   changeIsWorse,
   chanceChangeOf,
   changeOf,
+  untestedChange,
   compareGroups,
   deltaChip,
   deltaTip,
@@ -1325,6 +1326,8 @@ export default function WhyPage() {
   const result = explanation?.result ?? null;
   const sources = useMemo(() => stripSources(result), [result]);
   const worse = changeIsWorse(explanation?.request, changeOf(result)?.delta);
+  // The colour of the change: none where nothing tested it.
+  const tone = untestedChange(result) ? null : worse;
   const completed =
     !refused && explanation?.status === "completed" && hasContent(result);
   // A link that names another project than the explanation's: the page
@@ -1819,6 +1822,7 @@ export default function WhyPage() {
           explanation={explanation}
           sources={sources}
           worse={worse}
+          tone={tone}
           // A change marked as expected says so on the chart, whatever the
           // page offers now.
           marked={marked}
@@ -1868,7 +1872,7 @@ export default function WhyPage() {
         result={result}
         explanation={explanation}
         sources={sources}
-        worse={worse}
+        worse={tone}
         label={metricLabel(explanation)}
         lowerWorse={lowerIsWorse(explanation.request)}
         onOpenLead={openLead}
@@ -1955,6 +1959,6 @@ export default function WhyPage() {
         />
       )}
     </>,
-    <DeltaBadge explanation={explanation} worse={worse} />,
+    <DeltaBadge explanation={explanation} worse={tone} />,
   );
 }

@@ -76,6 +76,7 @@ import {
   shortDay,
   signedChange,
 } from "../exploreModel";
+import { UNTESTED_CHANGE, isTested } from "../measures";
 import { panel, titleStyle } from "../TopicAttention";
 import { Choice, NoMatches, ScopeChips, ScopeFilter } from "../TopicsScope";
 import TopicTimeline from "../TopicTimeline";
@@ -155,8 +156,10 @@ function againstOf(compared, compare) {
 // time and scores ("↑ $0.0070"), and the relative change for a count
 // ("↑ 6%"), so every chip carries its unit. An arrow and a colour only when
 // the server calls the move significant (else a sign, "+6%"); the colour
-// says better or worse, not up or down.
-function changeOf(cell, against, fresh = false) {
+// says better or worse, not up or down. Money, time and a score are not
+// tested: their change is grey, with its arrow. `row` is the topic's reading
+// of its measure, for that measure's cell: it says whether it was tested.
+function changeOf(cell, against, fresh = false, row = null) {
   if (!cell) return null;
   // Nothing to compare with: a topic new in this time range says so where
   // its change would be.
@@ -204,13 +207,20 @@ function changeOf(cell, against, fresh = false) {
     : amountMoved != null && cell.unit !== "usd"
       ? deltaText(amountMoved, cell.unit)
       : `${down ? "↓" : "↑"} ${size}%`;
-  const proven = moved && Boolean(cell.significant);
+  const tested = isTested(row, points ? "pct" : cell.unit);
+  // A count is no measure: how many sessions there were has a rule of its own.
+  const amounts = !tested && cell.unit !== "count";
+  const proven = moved && Boolean(cell.significant) && !amounts;
+  const arrow = proven || amounts;
   const tip = `${moved ? `${down ? "Down" : "Up"} ${amount}${share}` : "No change"} vs ${against}${before}`;
   return {
-    label: moved ? (proven ? label : signedChange(label)) : "–",
+    label: moved ? (arrow ? label : signedChange(label)) : "–",
     color: proven ? (worse ? "error" : "success") : "default",
     moved,
-    tip: moved && !proven ? `${tip}. ${UNPROVEN_CHANGE}` : tip,
+    tip:
+      moved && !proven
+        ? `${tip}. ${tested ? UNPROVEN_CHANGE : UNTESTED_CHANGE}`
+        : tip,
   };
 }
 
@@ -1383,7 +1393,8 @@ function ScopedTopic({
   // first seen in it is only as old as they are.
   const fresh = compare !== "none" && (topic.chips ?? []).includes("new");
   const strip = (data.metrics ?? []).map((cell) => {
-    const change = changeOf(cell, against, fresh);
+    const row = cell === value ? topic.measure : null;
+    const change = changeOf(cell, against, fresh, row);
     // Under filters a saved explanation opens unfiltered, and says so.
     const explained =
       why.on && change?.moved && cell.why?.explanation_id

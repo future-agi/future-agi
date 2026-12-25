@@ -613,13 +613,12 @@ def _rate_change(measure_id: str, now_group: dict, before_group: dict) -> dict:
 
 
 def _relative_change(change: dict) -> bool:
-    """A non-rate change worth a card: 12% or more, on 30+ units with a
-    reading each side."""
-    previous = change["previous"]
-    if change["n"] < MIN_N or change["n0"] < MIN_N or not previous:
+    """A change of money, time or a score worth a card: large
+    (``analytics.moved_far``), on 30+ units with a reading each side. Nothing
+    tests it, so its card says that and is no alarm."""
+    if change["n"] < MIN_N or change["n0"] < MIN_N:
         return False
-    ratio: float = abs(change["delta"]) / abs(previous)
-    return ratio >= analytics.REL_CHANGE
+    return analytics.moved_far(change["value"], change["previous"])
 
 
 def _effective_compare(compare: str, window) -> str:
@@ -1060,10 +1059,8 @@ def _cards_body(
                 "bad": behind(value, previous, average, hib),
                 "count": False,
             }
-        worse = row["measure"]["significant"] and analytics.is_worse(
-            row["measure"]["delta"], hib
-        )
-        return {"goal": None, "bad": bool(worse), "count": False}
+        # Money, time or a score: nothing tests its change, so none is bad.
+        return {"goal": None, "bad": False, "count": False}
 
     candidates: dict[str, list[dict]] = {}
 
@@ -1181,6 +1178,8 @@ def _cards_body(
             continue
         elif not _relative_change(change):
             continue
+        tested = m_unit == measures.PCT
+        untold = "" if tested else ", not tested against chance"
         add(
             "regression",
             tid,
@@ -1191,9 +1190,11 @@ def _cards_body(
             title=f"{name} dropped" if hib else f"{name}: {m_label.lower()} up",
             tooltip=(
                 f"{m_label} {fmt(change['previous'], m_unit)} to {fmt(change['value'], m_unit)} "
-                f"{this_period}. Biggest {move} {this_period}: picked by the {move} in "
+                f"{this_period}{untold}. Biggest {move} {this_period}: picked by the {move} in "
                 f"{m_label.lower()} times {words['many']}{FIX_TESTED}."
             ),
+            # "Got worse" is of a change that was tested.
+            chip=None if tested else "worth_a_look",
             value={
                 "now": change["value"],
                 "before": change["previous"],

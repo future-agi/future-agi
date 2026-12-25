@@ -73,6 +73,19 @@ def test_wilson_edges():
     assert (narrow[1] - narrow[0]) < (wide[1] - wide[0])
 
 
+# ── apart ───────────────────────────────────────────────────────────────────
+def test_a_group_is_apart_beyond_what_chance_gives_among_all():
+    # 10 of 70 against 6 of 22, 13 points apart: p 0.2.
+    assert stats.apart([(10, 70, 6, 22), (6, 22, 10, 70)]) == [False, False]
+    assert stats.apart([(10, 100, 40, 100)]) == [True]
+    # 12 of 40 against 40 of 80 passes alone (p 0.05), not as one of eight.
+    alone = (12, 40, 40, 80)
+    assert stats.apart([alone]) == [True]
+    held = (20, 40, 40, 80)
+    assert not any(stats.apart([alone, *[held] * 7]))
+    assert stats.apart([]) == []
+
+
 # ── significant_rate_change ─────────────────────────────────────────────────
 def test_a_big_change_on_enough_units_is_significant():
     assert stats.significant_rate_change(61, 100, 92, 100) is True

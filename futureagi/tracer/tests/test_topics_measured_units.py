@@ -160,24 +160,22 @@ def test_a_rate_moves_by_the_sessions_that_have_it(refunds, measure, now, before
 
 
 @pytest.mark.parametrize("measure", NUMBERS)
-@pytest.mark.parametrize("now, before, real", [(30, 29, False), (30, 30, True)])
-def test_a_number_moves_on_thirty_sessions_that_have_it(
-    refunds, measure, now, before, real
-):
-    """Twice as bad on every reading, on enough sessions a week either way."""
+@pytest.mark.parametrize("now, before, shown", [(30, 29, False), (30, 30, True)])
+def test_a_number_is_never_called_worse(refunds, measure, now, before, shown):
+    """Twice as bad on every reading: nothing tests that against chance, so no
+    page calls it a change. On thirty readings a week it has a card, which
+    says that it is not tested."""
     sessions(refunds, 40, [NUMBERS[measure](True)] * now)
     sessions(refunds, 40, [NUMBERS[measure](False)] * before, week=LAST_WEEK)
-    assert told(refunds, measure) == everywhere(real)
+    assert told(refunds, measure) == {**everywhere(False), "card": shown}
 
 
-@pytest.mark.parametrize("n, real", [(29, False), (30, True)])
-def test_an_eval_read_by_its_score_moves_on_thirty_scores(refunds, n, real):
+def test_an_eval_read_by_its_score_is_never_called_worse(refunds):
     measure = f"eval:{EVAL_ID}"
     low, high = ({"evals": {EVAL_ID: {"score": score}}} for score in (0.2, 0.8))
-    sessions(refunds, 40, [low] * n)
+    sessions(refunds, 40, [low] * 30)
     sessions(refunds, 40, [high] * 30, week=LAST_WEEK)
-    found = told(refunds, measure)
-    assert (found["row"], found["chip"], found["page"]) == (real, real, real)
+    assert told(refunds, measure) == everywhere(False)
 
 
 def test_topics_counted_as_one_add_up_their_readings(refunds):
@@ -197,8 +195,9 @@ def test_topics_counted_as_one_add_up_their_readings(refunds):
     day = THIS_WEEK - timedelta(days=2)
     sessions(refunds, 20, rated("thumbs_down_rate", 1, 1), week=day)
     sessions(merged, 20, rated("thumbs_down_rate", 0, 4), week=day)
-    for measure in ("thumbs_down_rate", "cost_per_session"):
-        assert told(refunds, measure)["row"] is True, measure
+    assert told(refunds, "thumbs_down_rate")["row"] is True
+    # Twenty costs a week in either: enough for a card only together.
+    assert told(refunds, "cost_per_session")["card"] is True
     days = analytics.daily(
         project,
         "want",

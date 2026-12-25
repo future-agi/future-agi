@@ -314,6 +314,19 @@ describe("What moved waterfall", () => {
     expect(others.to).toBeCloseTo(70.7);
   });
 
+  it("calls no step of a cost better or worse, as nothing tests one", () => {
+    const cost = { ...extra, step_unit: "usd", higher_is_better: false };
+    const { columns } = waterfall(items, cost);
+    expect(columns.map((c) => c.tone)).toEqual([
+      "anchor",
+      "volume",
+      "neutral",
+      "volume",
+      "neutral",
+      "anchor",
+    ]);
+  });
+
   it("stands the anchors on one floor and keeps every bar in the chart", () => {
     const { columns } = waterfall(items, extra);
     for (const column of columns) {

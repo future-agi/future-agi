@@ -401,9 +401,9 @@ def test_rows_carry_outcomes_share_and_the_measure_change(observe_project):
     assert steady["measure"]["q"] >= row["measure"]["q"]
 
 
-def test_a_cost_that_was_nothing_before_did_not_get_worse(observe_project):
-    """Of a change from 0 nobody can say how much it is, on the list as on the
-    topic's page; one between two costs is told by its size."""
+def test_no_change_of_a_cost_is_called_one(observe_project):
+    """Nothing tests a cost against chance, so the list never calls it worse,
+    not even at twice as much on 40 sessions a week."""
     live(observe_project)
     costs = {"Refunds": (0.0, 0.02), "Login": (0.01, 0.02)}
     for name, (before, now) in costs.items():
@@ -422,8 +422,27 @@ def test_a_cost_that_was_nothing_before_did_not_get_worse(observe_project):
     found = {row["name"]: row for row in rows}
     refunds, login = found["Refunds"]["measure"], found["Login"]["measure"]
     assert (refunds["previous"], refunds["value"]) == pytest.approx((0, 0.02))
-    assert refunds["significant"] is False
-    assert login["significant"] is True
+    assert login["delta"] == pytest.approx(0.01)
+    for row in found.values():
+        assert row["measure"]["significant"] is False
+        assert row["measure"]["q"] is None
+        assert "got_worse" not in row["chips"]
+
+
+@pytest.mark.parametrize(
+    "value, previous, far",
+    [
+        (112, 100, True),
+        (88, 100, True),
+        (111, 100, False),
+        # Of a change from 0 nobody can say how much it is.
+        (0.02, 0.0, False),
+        (0.02, None, False),
+        (None, 0.02, False),
+    ],
+)
+def test_a_large_change_of_a_number_is_worth_asking_about(value, previous, far):
+    assert analytics.moved_far(value, previous) is far
 
 
 def test_merged_topics_fold_into_their_target(observe_project):
